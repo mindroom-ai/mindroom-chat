@@ -805,6 +805,7 @@ export function RoomViewHeader({
             {roomName}
           </Text>
           {!mobile && topic && (
+            // eslint-disable-next-line mindroom/no-raw-button -- The truncated topic subtitle is the dialog's opening and return target.
             <button
               type="button"
               className={classNames(HeaderTopic, css.Topic)}

@@ -1,8 +1,10 @@
 import { Fragment, ReactNode, useRef } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { Page } from '../ui/page/Page';
+import { KitButton } from '../ui/kit/Button';
+import { actionLinkClass } from '../ui/styles/actionLink';
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../matrix/matrix';
@@ -19,41 +21,37 @@ import { HomeRecentThreads } from './HomeRecentThreads';
 import { useHomeAgents } from '../sidebar/home/homeAgents';
 import * as css from './Home.css';
 
-/** How a footer link looks: small, quiet, in a row with the others. */
-const footerLink = {
-  size: '300',
-  radii: '300',
-  variant: 'Secondary',
-  fill: 'None',
-} as const;
-
 type FooterLinkProps = { children: ReactNode } & ({ href: string } | { onClick: () => void });
 
 /** A link of the page's footer: with `href` opened in a new tab, with `onClick` an action here. */
 function FooterLink({ children, ...target }: FooterLinkProps) {
   const label = (
-    <Text size="T200" priority="300">
+    <Text as="span" size="T200" priority="300">
       {children}
     </Text>
   );
   if ('onClick' in target) {
     return (
-      <Button type="button" onClick={target.onClick} {...footerLink}>
+      <KitButton
+        size="sm"
+        tone="neutral"
+        fill="None"
+        style={{ maxInlineSize: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+        onClick={target.onClick}
+      >
         {label}
-      </Button>
+      </KitButton>
     );
   }
   return (
-    <Button
-      as="a"
+    <a
       href={target.href}
       target="_blank"
       rel="noreferrer noopener"
-      style={{ textDecoration: 'none' }}
-      {...footerLink}
+      className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'None' })}
     >
       {label}
-    </Button>
+    </a>
   );
 }
 

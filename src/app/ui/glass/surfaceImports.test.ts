@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { dirname, basename, join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from '@typescript-eslint/parser';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  LEGACY_FOLDS_OVERLAY_FILES,
-  LEGACY_RAW_CONTROL_FILES,
-} from '../../../../scripts/eslint-legacy-ui.mjs';
 import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -77,12 +74,11 @@ describe('shared surface import boundary', () => {
     expect(result.messages).toEqual([]);
   });
 
-  it('allows raw primitives only in the adapter implementation', async () => {
-    const result = await lint(
-      "import { Menu, MenuItem, Modal, Dialog, Header, Line } from 'folds';\n\nexport { Menu, MenuItem, Modal, Dialog, Header, Line };",
-      adapterPath
-    );
-    expect(result.messages).toEqual([]);
+  it('allows the adapter declaration, not arbitrary raw imports in the same file', async () => {
+    const source = readFileSync(join(root, adapterPath), 'utf8');
+    expect((await lint(source, adapterPath)).messages.filter(isImportRestriction)).toEqual([]);
+    const probe = `${source}\nexport { Header as RawHeader } from 'folds';`;
+    expect((await lint(probe, adapterPath)).messages.filter(isImportRestriction)).toHaveLength(1);
   });
 
   // Pop-outs and tooltips come from the directional wrappers, which place them in reading order:
@@ -128,7 +124,9 @@ describe('shared surface import boundary', () => {
 });
 
 const appConsumer = 'src/app/example/FormConsumer.tsx';
+const rawButtonRule = 'mindroom/no-raw-button';
 type LintMessage = { ruleId: string | null; message: string };
+const isImportRestriction = ({ ruleId }: LintMessage) => ruleId === 'no-restricted-imports';
 const isControl = ({ ruleId, message }: LintMessage) =>
   ruleId === 'no-restricted-syntax' && message.includes('src/app/ui/kit');
 const isOverlay = ({ ruleId, message }: LintMessage) =>
@@ -144,7 +142,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     '<dialog />',
     '<input data-child={<input type="file" />} />',
     '<input type={"file"} />',
-  ])('rejects raw controls outside the kit: %s', async (control) => {
+  ])('rejects unguarded intrinsic fields and dialogs: %s', async (control) => {
     expect(
       (await lint(`export const Control = () => ${control};`, appConsumer)).messages.filter(
         isControl
@@ -152,20 +150,203 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    'Button',
+    'IconButton',
+    'Chip',
+    'Input',
+    'TextArea',
+    'Switch',
+    'Checkbox',
+    'RadioButton',
+  ])('rejects aliased imports and re-exports of %s even in shared UI', async (name) => {
+    const sources = [
+      `import { ${name} as Control } from 'folds'; export { Control };`,
+      `export { ${name} as Control } from 'folds';`,
+    ];
+    for (const source of sources) {
+      for (const file of [appConsumer, 'src/app/ui/UnrelatedControl.tsx']) {
+        expect((await lint(source, file)).messages).toEqual([
+          expect.objectContaining({
+            ruleId: 'no-restricted-imports',
+            message: expect.stringContaining('Quiet Glass'),
+          }),
+        ]);
+      }
+    }
+  });
+
+  it('also rejects raw JSX controls in JS sources', async () => {
+    const result = await lint(
+      'export const Control = () => <textarea />;',
+      'src/app/example/control.js'
+    );
+    expect(result.messages.filter(isControl)).toHaveLength(1);
+  });
+
+  it.each(['"button"', '"input"', "{choice ? 'span' : 'button'}", '{`button`}'])(
+    'rejects a Folds layout alias rendered as a standard control with as=%s',
+    async (as) => {
+      const source = `import { Box as Layout } from 'folds';
+        export const Probe = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
+      expect((await lint(source, appConsumer)).messages).toEqual([
+        expect.objectContaining({ ruleId: 'mindroom/no-raw-folds-element' }),
+      ]);
+    }
+  );
+
+  it('rejects a direct Folds Button even when it renders a button', async () => {
+    const source = `import { Button } from 'folds';
+      export const Probe = () => <form><Button as="button" type="submit">Save</Button></form>;`;
+    expect((await lint(source, appConsumer)).messages).toEqual([
+      expect.objectContaining({ ruleId: 'no-restricted-imports' }),
+      expect.objectContaining({ ruleId: 'mindroom/no-raw-folds-element' }),
+    ]);
+  });
+
+  it('allows kit controls and native links', async () => {
+    const source = `import { Box, Icons, color } from 'folds';
+      import { KitButton } from '../ui/kit/Button';
+      import { Switch } from '../ui/kit/Switch';
+      export { Icons, color, Switch };
+      export const Probe = () => <Box as="section">
+        <form>
+          <KitButton type="submit">Save</KitButton>
+        </form>
+        <a href="/notes">Notes</a>
+      </Box>;`;
+    expect((await lint(source, appConsumer)).messages).toEqual([]);
+  });
+
+  it.each([
+    [appConsumer, '<button type="submit">Save</button>'],
+    ['src/app/example/control.js', '<button type="button">Save</button>'],
+    ['src/app/ui/UnrelatedControl.jsx', '<button />'],
+    ['src/app/plugins/__fixtures__/example-plugin/index.tsx', '<button>Save</button>'],
+  ])('rejects a literal native button in %s', async (file, button) => {
+    const result = await lint(`export const Probe = () => ${button};`, file);
+    expect(result.messages).toEqual([
+      expect.objectContaining({ ruleId: rawButtonRule, severity: 2 }),
+    ]);
+  });
+
+  it('allows one specialist opening without hiding its other violations or the next button', async () => {
+    const reason = 'The kit root preserves native form and ref semantics.';
+    const source = [
+      'export const Probe = () => <>',
+      `  {/* eslint-disable-next-line mindroom/no-raw-button -- ${reason} */}`,
+      '  <button type="button" style={{ paddingLeft: window.mindroomDesktop ? 2 : 0 }}>Kit host</button>',
+      '  <button type="button">Ordinary action</button>',
+      '</>;',
+    ].join('\n');
+    const { messages, suppressedMessages } = await lint(source, 'src/app/ui/kit/Button.tsx');
+    expect(suppressedMessages).toEqual([
+      expect.objectContaining({
+        ruleId: 'mindroom/no-raw-button',
+        line: 3,
+        suppressions: [{ kind: 'directive', justification: reason }],
+      }),
+    ]);
+    expect(messages).toEqual([
+      expect.objectContaining({
+        line: 3,
+        ruleId: 'no-restricted-syntax',
+        message: expect.stringContaining('right-to-left languages'),
+      }),
+      expect.objectContaining({
+        line: 3,
+        ruleId: 'no-restricted-properties',
+        message: expect.stringContaining('desktopBridge'),
+      }),
+      expect.objectContaining({ line: 4, ruleId: 'mindroom/no-raw-button' }),
+    ]);
+  });
+
+  it('ties every production native button exception to one opening and a reason', async () => {
+    const audit = syntaxOnlyEslint(root, { ruleFilter: ({ ruleId }) => ruleId === rawButtonRule });
+    const src = join(root, 'src');
+    const blanket = /\beslint-disable(?:-next-line|-line)?(?=\s*(?:--|\*\/|$))/m;
+    let count = 0;
+    for (const entry of readdirSync(src, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.(?:tsx?|jsx?|mjs|cjs)$/.test(entry.name)) continue;
+      const file = join(entry.parentPath, entry.name);
+      const source = readFileSync(file, 'utf8');
+      if (!source.includes(rawButtonRule) && !blanket.test(source)) continue;
+      const config = await audit.calculateConfigForFile(file);
+      if (!config?.rules?.[rawButtonRule]) continue;
+
+      const [result] = await audit.lintText(source, { filePath: file });
+      if (!result) throw new Error(`No lint result for ${file}`);
+      expect(
+        result.messages.filter(({ fatal, ruleId }) => fatal || ruleId === rawButtonRule),
+        file
+      ).toEqual([]);
+      // Read real comments because ESLint only reports directives that suppressed a diagnostic.
+      const { comments } = parse(source, { filePath: file, ecmaFeatures: { jsx: true } });
+      const expected = (comments ?? []).flatMap((comment) => {
+        const match = /^(eslint(?:-disable(?:-next-line|-line)?|-enable)?)(?:\s+|$)([\s\S]*)$/.exec(
+          comment.value.trim()
+        );
+        if (!match) return [];
+        const [, kind = '', text = ''] = match;
+        const [targets = '', reason = ''] = text
+          .split(/(?:^|\s)--+(?:\s+|$)/, 2)
+          .map((s) => s.trim());
+        if (!targets.includes(rawButtonRule) && (targets || !kind.startsWith('eslint-disable'))) {
+          return [];
+        }
+        const { start, end } = comment.loc;
+        expect(
+          { kind, targets, lines: end.line - start.line, reason },
+          `${file}:${start.line}`
+        ).toEqual({
+          kind: 'eslint-disable-next-line',
+          targets: rawButtonRule,
+          lines: 0,
+          reason: expect.stringMatching(/\S/),
+        });
+        return [
+          { line: end.line + 1, suppressions: [{ kind: 'directive', justification: reason }] },
+        ];
+      });
+      const actual = result.suppressedMessages
+        .filter(({ ruleId }) => ruleId === rawButtonRule)
+        .map(({ line, suppressions }) => ({ line, suppressions }));
+      expect(actual, file).toEqual(expected);
+      count += expected.length;
+    }
+    expect(count).toBeLessThanOrEqual(207);
+  }, 30_000);
+
   it.each(['Overlay', 'OverlayBackdrop', 'OverlayCenter'])(
-    'restricts %s to the UI layer',
+    'restricts %s to overlay owners',
     async (name) => {
       const source = `export { ${name} } from 'folds';`;
       expect((await lint(source, appConsumer)).messages.filter(isOverlay)).toHaveLength(1);
-      expect((await lint(source, 'src/app/ui/Layer.tsx')).messages).toEqual([]);
+      expect((await lint(source, 'src/app/ui/Layer.tsx')).messages.filter(isOverlay)).toHaveLength(
+        1
+      );
+      expect(
+        (await lint(source, 'src/app/ui/OverlayLayer.tsx')).messages.filter(isOverlay)
+      ).toHaveLength(1);
       expect((await lint(source, 'src/app/example/Layer.test.tsx')).messages).toEqual([]);
     }
   );
 
+  it('allows the documented import in the overlay implementation', async () => {
+    const file = 'src/app/ui/OverlayLayer.tsx';
+    const source = readFileSync(join(root, file), 'utf8');
+    const { messages, suppressedMessages } = await lint(source, file);
+    expect(messages.filter(isOverlay)).toEqual([]);
+    expect(suppressedMessages.some(isOverlay)).toBe(true);
+  });
+
   it.each([
     ['<input type="file" />', appConsumer],
-    ['<textarea />', 'src/app/ui/kit/Control.tsx'],
+    ['<textarea />', 'src/app/ui/kit/Control.test.tsx'],
     ['<input />', 'src/app/example/FormConsumer.test.tsx'],
+    ['<button>Fixture action</button>', 'src/app/ui/kit/Control.test.tsx'],
+    ['<button>Fixture action</button>', 'src/app/ui/kit/__tests__/Control.jsx'],
   ])('allows %s in %s', async (control, filePath) => {
     expect((await lint(`export const Control = () => ${control};`, filePath)).messages).toEqual([]);
   });
@@ -181,18 +362,25 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     expect(jsx.some(isDesktopBridge)).toBe(true);
   });
 
-  const assertException = async (file: string, isViolation: typeof isOverlay) => {
-    const source = readFileSync(join(root, file), 'utf8');
-    expect((await lint(source, file)).messages.filter(isViolation)).toEqual([]);
-    const withoutExemption = join(dirname(file), `unlisted-${basename(file)}`);
-    expect((await lint(source, withoutExemption)).messages.some(isViolation)).toBe(true);
-  };
-  it.each(LEGACY_RAW_CONTROL_FILES)(
-    'keeps a raw control exception only while it is needed: %s',
-    (file) => assertException(file, isControl)
-  );
-  it.each(LEGACY_FOLDS_OVERLAY_FILES)(
-    'keeps an overlay exception only while it is needed: %s',
-    (file) => assertException(file, isOverlay)
+  it.each([
+    ['src/app/computer/ComputerScreen.tsx', '<textarea'],
+    ['src/app/messages/content/voice/VoiceWaveform.tsx', '<input'],
+    ['src/app/rich-text/TaskList.tsx', '<input'],
+    ['src/app/ui/kit/NativeSelect.tsx', '<select'],
+  ])(
+    'allows the documented specialized target but not a second raw control in %s',
+    async (file, tag) => {
+      const source = readFileSync(join(root, file), 'utf8');
+      const { messages, suppressedMessages } = await lint(source, file);
+      expect(messages.filter(isControl)).toEqual([]);
+      const lines = source.split('\n');
+      expect(
+        suppressedMessages
+          .filter(isControl)
+          .map(({ line }) => lines[line - 1]?.trim().match(/^<\w+/)?.[0])
+      ).toEqual([tag]);
+      const probe = `${source}\nexport const Probe = () => <textarea />;`;
+      expect((await lint(probe, file)).messages.filter(isControl)).toHaveLength(1);
+    }
   );
 });

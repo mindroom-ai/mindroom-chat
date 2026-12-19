@@ -9,7 +9,7 @@ import { getLocalMindroomConnections, revokeLocalMindroomConnection } from './ap
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   type Props = { children?: React.ReactNode; [key: string]: unknown };
   const element =
@@ -24,6 +24,7 @@ vi.mock('folds', async () => {
       );
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: element('div'),
     Button: element('button'),
     Icon: () => null,
@@ -33,12 +34,6 @@ vi.mock('folds', async () => {
     Scroll: element('div'),
     Spinner: () => null,
     Text: element('span'),
-    color: {
-      Critical: { Main: 'critical' },
-      Secondary: { Main: 'secondary' },
-      Success: { Main: 'success' },
-      Warning: { Main: 'warning' },
-    },
   };
 });
 

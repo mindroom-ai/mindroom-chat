@@ -1,6 +1,6 @@
 import { type CSSProperties, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, Icons, Input, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -61,7 +61,7 @@ export function NewRecoveryPasswordFields({ disabled }: NewRecoveryPasswordField
           a password manager may offer to overwrite the saved login with them. This username,
           for password managers only, makes the recovery password an entry of its own. */}
       <div aria-hidden="true" style={UNSEEN}>
-        <Input
+        <TextField
           type="text"
           autoComplete="username"
           value={`${userId} recovery password`}

@@ -75,11 +75,12 @@ vi.mock('./callStore', async (importOriginal) => ({
   }),
 }));
 vi.mock('./IncomingCalls.css', () => ({ Card: 'card' }));
-vi.mock('../ui/glass/GlassPrimitives', () => ({
+vi.mock('../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ui/glass/GlassPrimitives')>()),
   Surface: ({ children, ...props }: Record<string, unknown> & { children?: React.ReactNode }) =>
     React.createElement('section', props, children),
 }));
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
   const plain =
     (tag: string) =>
     ({
@@ -89,6 +90,7 @@ vi.mock('folds', () => {
     }: Record<string, unknown> & { children?: React.ReactNode }) =>
       React.createElement(tag, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: plain('div'),
     Button: plain('button'),
     Text: plain('span'),
@@ -484,7 +486,10 @@ describe('IncomingCalls ring alerts', () => {
       renderer = mountAndRing(createStore(), '$desktop-hidden-ringtone');
       expect(calls.startRingtone).toHaveBeenCalledTimes(1);
       act(() => {
-        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        Object.defineProperty(document, 'visibilityState', {
+          value: 'visible',
+          configurable: true,
+        });
         document.dispatchEvent(new Event('visibilitychange'));
         Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         document.dispatchEvent(new Event('visibilitychange'));

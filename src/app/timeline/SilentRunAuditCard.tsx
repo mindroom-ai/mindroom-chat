@@ -183,6 +183,7 @@ function AuditRunRow({
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
     <div className={css.AuditItem}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The wrapped audit disclosure needs an inset focus ring inside clipped row chrome. */}
       <button
         type="button"
         className={css.AuditRowButton}
@@ -299,6 +300,7 @@ export function SilentRunBreak({
                   />
                 ))}
               {!all && count > DEFAULT_RUNS && (
+                // eslint-disable-next-line mindroom/no-raw-button -- The clipped audit footer owns the full Show All target and its inset focus ring.
                 <button type="button" className={css.AuditFooter} onClick={() => setAll(true)}>
                   {t('mindroomUi.messages.silentRun.showAll', { count })}
                 </button>

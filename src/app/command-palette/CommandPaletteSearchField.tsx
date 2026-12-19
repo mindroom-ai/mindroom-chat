@@ -22,6 +22,7 @@ export function CommandPaletteSearchField({ className }: CommandPaletteSearchFie
   const { t } = useTranslation();
   const [openTab, setOpenTab] = useAtom(commandPaletteOpenAtom);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The palette opener owns the search-field silhouette and clipped shortcut text.
     <button
       type="button"
       className={classNames(css.SearchField, className)}

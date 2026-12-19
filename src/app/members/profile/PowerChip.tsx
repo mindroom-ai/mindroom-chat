@@ -1,9 +1,11 @@
 import React, { type MouseEvent, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, color, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { MenuItem } from '../../ui/glass/GlassPrimitives';
+import { KitButton } from '../../ui/kit/Button';
+import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
+import { MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import type { MemberPowerTag } from '../useMemberPowerTag';
@@ -96,16 +98,18 @@ export function PowerChip({ room, userId, tag, mine, editable, onManagePowers }:
         <Text size="H6">{t(`${KEY}.${title}` as never)}</Text>
         <Text size="T200">{t(`${KEY}.${text}` as never)}</Text>
         {failure}
-        <Button
-          size="300"
-          radii="300"
-          variant="Critical"
+        <KitButton
+          fill="Solid"
+          fullWidth
+          tone="critical"
           disabled={busy}
-          before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
+          before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
           onClick={() => apply(pending.level)}
         >
-          <Text size="B300">{t(`${KEY}.${action}` as never)}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t(`${KEY}.${action}` as never)}
+          </Text>
+        </KitButton>
       </Box>
     );
   } else {

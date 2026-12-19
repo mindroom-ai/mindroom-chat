@@ -137,6 +137,7 @@ function ReasoningTop({ label, open, thinking, onToggle, bulbRef }: ReasoningTop
   return (
     <div className={css.Reasoning}>
       <div className={css.Line}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The reasoning bulb anchors the disclosure ref and ripple in one compact row. */}
         <button
           ref={bulbRef}
           type="button"

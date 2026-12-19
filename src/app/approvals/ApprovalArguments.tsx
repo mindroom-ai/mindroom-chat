@@ -1,12 +1,14 @@
 import { useTranslation } from 'react-i18next';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ToolApprovalData } from '../matrix/protocol/toolApproval';
 import { downloadSidecarBlob } from '../event-store/cache/sidecarDownload';
 import { useRevealOnOpen } from '../ui/disclosureReveal';
 import { ApprovalArgumentFields } from './ApprovalArgumentFields';
 import { approvalPreviewArguments, approvalPreviewCaptions } from './approvalLabels';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './ApprovalArgumentFields.css';
 
 const PREVIEW_FIELDS = 3;
@@ -69,13 +71,9 @@ export function ApprovalArguments({
           captions={approvalPreviewCaptions([approval], t)}
         />
       )}
-      <Button
+      <KitButton
         ref={toggleRef}
         type="button"
-        size="300"
-        variant="Secondary"
-        fill="Soft"
-        radii="300"
         className={css.Toggle}
         data-message-disclosure-toggle=""
         aria-expanded={open}
@@ -84,19 +82,21 @@ export function ApprovalArguments({
           setOpen((value) => !value);
         }}
         before={<Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} />}
-        outlined
       >
-        <Text size="B300">
+        <Text as="span" size="B300">
           {open
             ? t('mindroomUi.messages.approvalArguments.hideArguments')
             : t('mindroomUi.messages.approvalArguments.showAllArguments')}
         </Text>
         {!open && total > 0 && !approval.argumentsTruncated && (
-          <Text size="B300" className={css.Count}>
-            {total}
-          </Text>
+          <>
+            {/* Separate the accessible label and count without adding a flex item. */}{' '}
+            <Text as="span" size="B300" className={css.Count}>
+              {total}
+            </Text>
+          </>
         )}
-      </Button>
+      </KitButton>
       {open && (
         <div className={css.Expanded}>
           {approval.argumentsTruncated && !complete && (
@@ -107,9 +107,15 @@ export function ApprovalArguments({
                   ? t('mindroomUi.messages.approvalArguments.loadingCompleteArguments')
                   : t('mindroomUi.messages.approvalArguments.onlyATruncatedPreviewIsAvailable')}
               {error && (
-                <button type="button" onClick={() => setRetry((value) => value + 1)}>
-                  {t('mindroomUi.messages.approvalArguments.retry')}
-                </button>
+                <>
+                  {' '}
+                  <InlineAction
+                    className={css.Retry}
+                    onClick={() => setRetry((value) => value + 1)}
+                  >
+                    {t('mindroomUi.messages.approvalArguments.retry')}
+                  </InlineAction>
+                </>
               )}
             </p>
           )}

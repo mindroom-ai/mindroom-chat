@@ -1,6 +1,8 @@
+import { InlineAction } from '../../ui/kit/InlineAction';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsPageFrame } from '../../ui/settings/SettingsPageFrame';
@@ -22,28 +24,10 @@ function ArchivedRoomRow({ roomId, name, onOpen }: ArchivedRoomRowProps) {
   return (
     <SettingTile
       focusId="archivedRooms"
-      title={
-        <Box
-          as="button"
-          type="button"
-          onClick={onOpen}
-          style={{
-            all: 'unset',
-            cursor: 'pointer',
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {name}
-        </Box>
-      }
+      title={<InlineAction onClick={onOpen}>{name}</InlineAction>}
       after={
-        <Button
-          size="300"
-          variant="Secondary"
+        <KitButton
           fill="Soft"
-          radii="300"
           disabled={busy}
           aria-label={t('archivedRooms.restoreNamed', { room: name })}
           onClick={() => {
@@ -53,8 +37,10 @@ function ArchivedRoomRow({ roomId, name, onOpen }: ArchivedRoomRowProps) {
             });
           }}
         >
-          <Text size="B300">{t('archivedRooms.restore')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('archivedRooms.restore')}
+          </Text>
+        </KitButton>
       }
     >
       {failed && (

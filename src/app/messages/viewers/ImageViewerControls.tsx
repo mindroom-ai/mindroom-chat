@@ -83,6 +83,7 @@ export function ImageViewerControls({
 
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Close occupies the dark corner hit zone and takes the overlay's initial focus. */}
       <button
         className={cornerClass}
         data-corner="close"
@@ -93,6 +94,7 @@ export function ImageViewerControls({
         <Icon size="100" src={Icons.Cross} aria-hidden />
       </button>
       {download && (
+        // eslint-disable-next-line mindroom/no-raw-button -- Download keeps the same dark corner target while pending or disabled.
         <button
           className={cornerClass}
           data-corner="download"
@@ -117,6 +119,7 @@ export function ImageViewerControls({
           )}
         </button>
       )}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The dark More corner receives focus back when the viewer menu closes. */}
       <button
         className={cornerClass}
         data-corner="more"

@@ -1,7 +1,8 @@
 import { ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, config } from 'folds';
+import { Box, Text, config } from 'folds';
 import type { AuthDict, IAuthData, MatrixError } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { ActionUIA, ActionUIAFlowsLoader } from './ActionUIA';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
 import { SettingsOverlay } from '../../ui/settings/SettingsOverlay';
@@ -59,9 +60,11 @@ function UnsupportedStages({ stages, onClose }: { stages: string[]; onClose: () 
             <code>{stages.join(', ')}</code>
           </Text>
         )}
-        <Button variant="Secondary" fill="Soft" onClick={onClose}>
-          <Text size="B400">{t('featureUi.settings.devices.otherDevices.cancel')}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth onClick={onClose}>
+          <Text as="span" size="B400">
+            {t('featureUi.settings.devices.otherDevices.cancel')}
+          </Text>
+        </KitButton>
       </Box>
     </Dialog>
   );

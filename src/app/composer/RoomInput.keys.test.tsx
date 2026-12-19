@@ -1,5 +1,4 @@
 import React, { createRef, useEffect } from 'react';
-import { Button } from 'folds';
 import { Provider, atom, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
@@ -113,13 +112,15 @@ vi.mock('folds', async (importOriginal) => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
-    Button: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
     Icon: () => null,
     IconButton: passthrough,
     Icons: {},
     PopOut: () => null,
-    Text: (props: React.ComponentProps<typeof Text>) =>
-      props.role === 'status' ? <Text {...props} /> : <>{props.children}</>,
+    Text: (props: React.ComponentProps<typeof Text>) => {
+      if (props.role === 'status') return <Text {...props} />;
+      if (props.as === 'span') return <span>{props.children}</span>;
+      return <>{props.children}</>;
+    },
     DefaultReset,
     color,
     config,
@@ -1336,7 +1337,14 @@ describe('composer', () => {
         });
         expect(state.startSendSession).not.toHaveBeenCalled();
         act(() => state.editorProps?.onKeyDown?.({ key: 'Tab', preventDefault: vi.fn() }));
-        await act(async () => renderer!.root.findByType(Button).props.onClick());
+        const confirm = renderer!.root.find(
+          (node) =>
+            node.type === 'button' &&
+            node
+              .findAllByType('span')
+              .some((span) => span.children.join('') === 'Send to room anyway')
+        );
+        await act(async () => confirm.props.onClick());
         expect(state.startSendSession).toHaveBeenCalledWith(
           expect.objectContaining({ midTurnMode: mode, explicitMidTurnMode: true })
         );

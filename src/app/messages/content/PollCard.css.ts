@@ -41,18 +41,6 @@ export const Badge = style({
   color: color.Surface.OnContainer,
 });
 export const Options = style({ display: 'flex', flexDirection: 'column', gap: toRem(7) });
-export const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
-export const focusVisible = {
-  outline: `${toRem(2)} solid ${color.Primary.Main}`,
-  outlineOffset: toRem(2),
-};
-export const errorPanel = {
-  background: color.Critical.Container,
-  color: color.Critical.OnContainer,
-  padding: toRem(7),
-  borderRadius: config.radii.R300,
-  fontSize: toRem(13),
-};
 const optionBackground = createVar();
 export const Option = style({
   position: 'relative',
@@ -64,7 +52,7 @@ export const Option = style({
   boxSizing: 'border-box',
   paddingBlock: toRem(8),
   paddingInline: toRem(10),
-  border: `${config.borderWidth.B300} solid ${controlLine}`,
+  border: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`,
   borderRadius: config.radii.R400,
   vars: { [optionBackground]: color.Surface.Container },
   background: optionBackground,
@@ -75,7 +63,10 @@ export const Option = style({
   overflow: 'hidden',
   selectors: {
     '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
-    '&:focus-visible': focusVisible,
+    '&:focus-visible': {
+      outline: `${toRem(2)} solid ${color.Primary.Main}`,
+      outlineOffset: toRem(2),
+    },
     '&:disabled': { cursor: 'default' },
   },
 });
@@ -125,20 +116,10 @@ export const Actions = style({
   gap: toRem(8),
   marginBlockStart: toRem(12),
 });
-export const Button = style({
-  border: `${config.borderWidth.B300} solid ${controlLine}`,
-  borderRadius: config.radii.R300,
-  paddingBlock: toRem(7),
-  paddingInline: toRem(10),
-  background: color.Surface.Container,
-  color: color.Surface.OnContainer,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
-    '&:focus-visible': focusVisible,
-    '&:disabled': { opacity: 0.55, cursor: 'default' },
-  },
+export const ActionButton = style({
+  maxInlineSize: '100%',
+  overflowWrap: 'anywhere',
+  selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.2 } },
 });
 export const Status = style({
   marginBlock: toRem(9),
@@ -155,7 +136,11 @@ export const Warning = style({
 });
 export const Error = style({
   marginBlock: toRem(8),
-  ...errorPanel,
+  background: color.Critical.Container,
+  color: color.Critical.OnContainer,
+  padding: toRem(7),
+  borderRadius: config.radii.R300,
+  fontSize: toRem(13),
 });
 export const VoterList = style({
   display: 'flex',

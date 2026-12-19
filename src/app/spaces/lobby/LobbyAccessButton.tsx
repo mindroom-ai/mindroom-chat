@@ -1,4 +1,6 @@
-import { Button, Chip, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
+import { Chip } from '../../ui/glass/GlassPrimitives';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { RoomAccessControl } from '../../rooms/RoomAccessControl';
 import { ReportJoinFailure } from '../../rooms/JoinFailure';
@@ -86,19 +88,17 @@ export function LobbyAccessButton({
         return (
           <>
             {failure}
-            <Button
+            <KitButton
               {...cardActionProps}
-              variant={knock ? 'Secondary' : 'Primary'}
+              tone={knock ? 'neutral' : 'primary'}
               fill="Soft"
-              radii="300"
-              size="300"
               disabled={disabled}
               onClick={control.activate}
             >
-              <Text size="B300" truncate>
+              <Text as="span" size="B300" truncate>
                 {label}
               </Text>
-            </Button>
+            </KitButton>
           </>
         );
       }}

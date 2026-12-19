@@ -22,6 +22,7 @@ export function NativeSelect({
     <FieldChrome {...{ id, label, ariaLabel, describedBy, hint, error }}>
       {(a11y) => (
         <div className={css.SelectFrame}>
+          {/* eslint-disable-next-line no-restricted-syntax -- Native select is the implementation of the OS picker. */}
           <select
             {...a11y}
             {...props}

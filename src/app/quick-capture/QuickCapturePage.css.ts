@@ -5,8 +5,8 @@ import {
   style,
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
-import { touchInlineReach } from '../ui/kit/Button.css';
+import { color, toRem } from 'folds';
+import { ButtonFace } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -260,10 +260,9 @@ export const EntryTools = style({
   ...strip,
   minBlockSize: toRem(34),
   columnGap: toRem(4),
-  vars: { [touchInlineReach]: toRem(2) },
 });
 
-const EntryButton = style({
+export const EntryButton = style({
   selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
   '@media': {
     '(pointer: coarse)': {
@@ -272,15 +271,14 @@ const EntryButton = style({
   },
 });
 
+globalStyle(`${EntryButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: toRem(32), minInlineSize: 0, paddingInline: 0 } },
+});
+
 export const ToolButton = style([EntryButton, { selectors: { '&&': { color: dim } } }]);
 
-/** Send: an arrow in a disc, gray until there is something to send, then the accent. */
-export const SendButton = style([
-  EntryButton,
-  { selectors: { '&&': { borderRadius: config.radii.Pill } } },
-]);
 export const IdleSendButton = style([
-  SendButton,
+  EntryButton,
   {
     // The kit's Soft highlight follows the app theme, not the system appearance of this panel.
     '@media': {
@@ -523,7 +521,6 @@ export const PeekActions = style({
   columnGap: toRem(6),
   rowGap: toRem(6),
   flexWrap: 'wrap',
-  vars: { [touchInlineReach]: toRem(3) },
   '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
 });
 

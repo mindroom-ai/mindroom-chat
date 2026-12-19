@@ -1,6 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
+import { TextField } from '../ui/kit/TextField';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Text } from 'folds';
+import { Text } from 'folds';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import {
   ApprovalControlProps,
@@ -68,11 +70,9 @@ export function ApprovalDecisionControls({
       {eligibility.deny && !submitted && !denying && (
         <>
           <div className={css.Actions}>
-            <Button
+            <KitButton
               ref={denyTrigger}
-              size="300"
-              variant="Critical"
-              fill="Soft"
+              tone="critical"
               disabled={disabled}
               onClick={() => {
                 if (!disabled) {
@@ -80,15 +80,14 @@ export function ApprovalDecisionControls({
                   setDenying(true);
                 }
               }}
-              outlined
-              radii="300"
             >
-              <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.deny')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('mindroomUi.messages.approvalDecisionControls.deny')}
+              </Text>
+            </KitButton>
             {eligibility.approve && (
-              <Button
-                size="300"
-                variant="Primary"
+              <KitButton
+                tone="primary"
                 fill="Soft"
                 disabled={disabled}
                 onClick={() => {
@@ -100,39 +99,33 @@ export function ApprovalDecisionControls({
                       : { status: 'approved' }
                   );
                 }}
-                outlined
-                radii="300"
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {scheduledScopes.length > 0
                     ? t('mindroomUi.messages.approvalDecisionControls.approveExactCall')
                     : durations.length > 0 || offersDurations
                       ? t('mindroomUi.messages.approvalDecisionControls.approveOnce')
                       : t('mindroomUi.messages.approvalDecisionControls.approve')}
                 </Text>
-              </Button>
+              </KitButton>
             )}
           </div>
           {scheduledScopes.includes('any_arguments') && (
             <div className={css.Stack}>
               <div className={css.Actions}>
-                <Button
+                <KitButton
                   type="button"
-                  size="300"
-                  variant="Warning"
-                  fill="Soft"
-                  outlined
+                  tone="warning"
                   disabled={disabled}
                   onClick={() => {
                     if (canSend)
                       void submit(record, { status: 'approved', scheduledScope: 'any_arguments' });
                   }}
-                  radii="300"
                 >
-                  <Text size="B300">
+                  <Text as="span" size="B300">
                     {t('mindroomUi.messages.approvalDecisionControls.approveAnyArguments')}
                   </Text>
-                </Button>
+                </KitButton>
               </div>
               <Text size="T200">
                 {t('mindroomUi.messages.approvalDecisionControls.anyArgumentsWarning', {
@@ -164,26 +157,24 @@ export function ApprovalDecisionControls({
             if (canSend) void submit(record, { status: 'denied', reason });
           }}
         >
-          <Input
-            ref={reasonInput}
-            aria-label={
-              index === undefined
-                ? t('mindroomUi.messages.approvalDecisionControls.denyReasonOptional')
-                : t('mindroomUi.messages.approvalDecisionControls.denyCallReasonOptional', {
-                    number: index + 1,
-                  })
-            }
-            placeholder={t('mindroomUi.messages.approvalDecisionControls.denialReasonOptional')}
-            value={reason}
-            onChange={(event) => setReason(event.currentTarget.value)}
-          />
+          <div className={css.DenyField}>
+            <TextField
+              ref={reasonInput}
+              aria-label={
+                index === undefined
+                  ? t('mindroomUi.messages.approvalDecisionControls.denyReasonOptional')
+                  : t('mindroomUi.messages.approvalDecisionControls.denyCallReasonOptional', {
+                      number: index + 1,
+                    })
+              }
+              placeholder={t('mindroomUi.messages.approvalDecisionControls.denialReasonOptional')}
+              value={reason}
+              onChange={(event) => setReason(event.currentTarget.value)}
+            />
+          </div>
           <div className={css.Actions}>
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              variant="Secondary"
-              fill="Soft"
-              outlined
               disabled={disabled}
               onClick={() => {
                 if (disabled) return;
@@ -191,25 +182,18 @@ export function ApprovalDecisionControls({
                 setDenying(false);
                 setReason('');
               }}
-              radii="300"
             >
-              <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.cancel')}</Text>
-            </Button>
-            <Button
-              type="submit"
-              size="300"
-              variant="Critical"
-              fill="Soft"
-              disabled={disabled}
-              outlined
-              radii="300"
-            >
-              <Text size="B300">
+              <Text as="span" size="B300">
+                {t('mindroomUi.messages.approvalDecisionControls.cancel')}
+              </Text>
+            </KitButton>
+            <KitButton type="submit" tone="critical" disabled={disabled}>
+              <Text as="span" size="B300">
                 {index === undefined
                   ? t('mindroomUi.messages.approvalDecisionControls.confirmDeny')
                   : t('mindroomUi.messages.approvalDecisionControls.confirmDeny2')}
               </Text>
-            </Button>
+            </KitButton>
           </div>
         </form>
       )}

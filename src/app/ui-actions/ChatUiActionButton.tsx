@@ -2,7 +2,9 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
+import { TouchControl } from '../ui/kit/Fields.css';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { ChatUiActionContext, type TextRequest } from './ChatUiActionProvider';
 import { copyToClipboard } from '../lib/dom';
@@ -12,8 +14,6 @@ import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
-import { KitButton } from '../ui/kit/Button';
-import { TouchControl } from '../ui/kit/Fields.css';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 
@@ -57,11 +57,11 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
       </Text>
       {canPost && (
         <Box alignItems="Center" gap="300" wrap="Wrap">
-          <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onClick}>
-            <Text size="B300">
+          <KitButton onClick={onClick}>
+            <Text as="span" size="B300">
               {t(`mindroomUi.uiActions.${composer === 'empty' ? 'askForText' : 'copyRequest'}`)}
             </Text>
-          </Button>
+          </KitButton>
           <Text size="T200" priority="400" role="status">
             {t(`mindroomUi.uiActions.askForTextStatus.${status[composer]}`)}
           </Text>
@@ -124,18 +124,16 @@ export function ChatUiActionButton({
       </KitButton>
     );
   const button = (
-    <Button
+    <KitButton
       data-inline-canvas-control={placement === 'header' ? 'open' : undefined}
-      size="300"
-      variant="Secondary"
-      fill="Soft"
-      radii="300"
       disabled={!!reason}
       before={<Icon size="100" src={actionIcon(action)} />}
       onClick={activate}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
+    </KitButton>
   );
   if (placement === 'header') return button;
 

@@ -1,6 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
+import { TextField } from '../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Input, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { normalizePairCode } from './devicePairing';
 
 type PairCodeFormProps = {
@@ -32,12 +34,8 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
     <Box as="form" direction="Column" gap="200" onSubmit={handleSubmit}>
       <Box gap="200" alignItems="Center">
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             id={inputId}
-            size="400"
-            variant="Background"
-            radii="300"
-            outlined
             autoComplete="one-time-code"
             autoCapitalize="characters"
             spellCheck={false}
@@ -51,9 +49,11 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
             }}
           />
         </Box>
-        <Button type="submit" variant="Primary" size="400" radii="300">
-          <Text size="B400">{t('mindroomUi.local-mindroom.connect.continue')}</Text>
-        </Button>
+        <KitButton type="submit" tone="primary" size="lg">
+          <Text as="span" size="B400">
+            {t('mindroomUi.local-mindroom.connect.continue')}
+          </Text>
+        </KitButton>
       </Box>
       {invalid && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

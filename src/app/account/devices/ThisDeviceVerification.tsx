@@ -1,6 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import { CSSProperties, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { VerificationRequest } from 'matrix-js-sdk/lib/crypto-api';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -15,16 +17,10 @@ const KEY = 'featureUi.settings.devices.verification';
 
 const EMPHASIS = { strong: <strong /> };
 
-/** A button that reads as a link inside a sentence: no box, the sentence's own type and color. */
+/** Keep the link appearance at rest, not only on hover or focus. */
 const INLINE_BUTTON: CSSProperties = {
   appearance: 'none',
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  color: 'inherit',
-  font: 'inherit',
   textDecoration: 'underline',
-  cursor: 'pointer',
 };
 
 type StepsProps = {
@@ -65,13 +61,7 @@ function StepsFromOtherDevice({ onManual }: StepsProps) {
             i18nKey={'sharedUi.recoveryPassword.manualHint'}
             components={{
               action: (
-                <Text
-                  as="button"
-                  type="button"
-                  size="T200"
-                  onClick={onManual}
-                  style={{ ...INLINE_BUTTON, fontWeight: 'bold' }}
-                />
+                <InlineAction onClick={onManual} style={{ ...INLINE_BUTTON, fontWeight: 'bold' }} />
               ),
             }}
           />
@@ -152,10 +142,7 @@ export function ThisDeviceVerification({
                 components={{
                   ...EMPHASIS,
                   toggle: (
-                    <Text
-                      as="button"
-                      type="button"
-                      size="T200"
+                    <InlineAction
                       aria-expanded={learnMore}
                       onClick={() => setLearnMore((open) => !open)}
                       style={INLINE_BUTTON}
@@ -167,10 +154,8 @@ export function ThisDeviceVerification({
             {learnMore && <StepsFromOtherDevice onManual={openManual} />}
             {/* Under the text rather than beside it, so a phone keeps the sentence readable. */}
             <Box gap="200" alignItems="Center" wrap="Wrap">
-              <Button
-                size="300"
-                radii="300"
-                variant="Warning"
+              <KitButton
+                tone="warning"
                 fill="Solid"
                 disabled={requesting}
                 before={
@@ -178,12 +163,16 @@ export function ThisDeviceVerification({
                 }
                 onClick={requestVerification}
               >
-                <Text size="B300">{t(`${KEY}.verify`)}</Text>
-              </Button>
+                <Text as="span" size="B300">
+                  {t(`${KEY}.verify`)}
+                </Text>
+              </KitButton>
               {openManual && !manual && (
-                <Button size="300" radii="300" variant="Warning" fill="Soft" onClick={openManual}>
-                  <Text size="B300">{t('sharedUi.recoveryPassword.useRecoveryPassword')}</Text>
-                </Button>
+                <KitButton tone="warning" onClick={openManual}>
+                  <Text as="span" size="B300">
+                    {t('sharedUi.recoveryPassword.useRecoveryPassword')}
+                  </Text>
+                </KitButton>
               )}
             </Box>
             {error && (

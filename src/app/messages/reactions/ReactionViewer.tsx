@@ -139,6 +139,7 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
             </Text>
           );
           return (
+            // eslint-disable-next-line mindroom/no-raw-button -- Reaction filters use roving tabs sized to their emoji content.
             <button
               key={key}
               ref={active ? activeTab : undefined}

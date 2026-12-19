@@ -5,19 +5,18 @@ import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { RoomVersionSelector } from './RoomVersionSelector';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Button: ({ children }: { children?: React.ReactNode }) => (
     <button type="button">{children}</button>
   ),
   Chip: ({ children }: { children?: React.ReactNode }) => <button type="button">{children}</button>,
-  config: { space: { S200: '8px', S300: '12px' } },
   Icon: () => null,
   Icons: { ChevronBottom: 'down', ChevronTop: 'up' },
   Menu: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   PopOut: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
-  toRem: (value: number) => `${value / 16}rem`,
 }));
 
 vi.mock('focus-trap-react', () => ({

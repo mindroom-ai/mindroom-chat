@@ -92,6 +92,7 @@ vi.mock('./ThreadApprovals.css', () => ({
   SingleCall: 'SingleCall',
   CallsToggle: 'CallsToggle',
   DenyRow: 'DenyRow',
+  DenyField: 'DenyField',
   SectionBody: 'SectionBody',
   SectionTool: 'SectionTool',
   BarTitle: 'BarTitle',

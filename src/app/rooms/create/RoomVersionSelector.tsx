@@ -1,9 +1,10 @@
 import { MouseEventHandler, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Button, Chip, config, Icon, Icons, type RectCords, Text, toRem } from 'folds';
+import { Box, config, Icon, Icons, type RectCords, Text, toRem } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { PopOut } from '../../ui/directional';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Menu, Chip } from '../../ui/glass/GlassPrimitives';
 import { SettingTile } from '../../ui/SettingTile';
 import { SequenceCard } from '../../ui/SequenceCard';
 
@@ -35,20 +36,18 @@ function VersionMenu({ versions, selected, onPick, onDismiss }: VersionMenuProps
   const renderVersion = (version: string) => {
     const isSelected = version === selected;
     return (
-      <Button
+      <KitButton
         key={version}
         aria-pressed={isSelected}
         onClick={() => onPick(version)}
         fill={isSelected ? 'Solid' : 'Soft'}
-        variant={isSelected ? 'Primary' : 'Secondary'}
-        radii="300"
-        size="300"
+        tone={isSelected ? 'primary' : 'neutral'}
         type="button"
       >
         <Text size="B300" as="span">
           {version}
         </Text>
-      </Button>
+      </KitButton>
     );
   };
 

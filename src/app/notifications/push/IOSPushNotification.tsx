@@ -1,8 +1,9 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useTranslation } from 'react-i18next';
-import { Box, Switch, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { SettingTile } from '../../ui/SettingTile';
 import { MINDROOM_APP_NAME } from '../../ui/branding/branding';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -165,8 +166,7 @@ function IOSPushNotificationTile() {
       }
       after={
         <Switch
-          variant="Primary"
-          value={!!pushConfig && enabled && permission === 'granted'}
+          checked={!!pushConfig && enabled && permission === 'granted'}
           disabled={busy || !pushConfig}
           onChange={handleChange}
         />

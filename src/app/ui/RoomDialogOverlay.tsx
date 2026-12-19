@@ -10,22 +10,13 @@ import {
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
-import {
-  Box,
-  Icon,
-  IconButton,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Text,
-  Tooltip,
-  type IconSrc,
-} from 'folds';
+import { Box, Icon, Text, Tooltip, type IconSrc } from 'folds';
 import { useResizeObserver } from '../lib/hooks/useResizeObserver';
 import { localDigits } from '../lib/localDigits';
 import { DialogCloseButton } from './DialogChrome';
+import { OverlayLayer } from './OverlayLayer';
 import { TooltipProvider } from './directional';
-import { Header, Modal } from './glass/GlassPrimitives';
+import { Header, IconButton, Modal } from './glass/GlassPrimitives';
 import { PageScroll } from './page/PageScroll';
 import { headerDismissTrap } from './useHeaderPopup';
 import * as css from './RoomDialogOverlay.css';
@@ -59,17 +50,16 @@ export function RoomDialogOverlay({
 }) {
   const centerX = useCenterX(headerRef);
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter
-        style={
+    <OverlayLayer
+      center={{
+        style:
           centerX === undefined
             ? undefined
-            : ({ [css.ROOM_VIEW_CENTER]: `${centerX}px` } as CSSProperties)
-        }
-      >
-        <FocusTrap focusTrapOptions={headerDismissTrap(onClose)}>{children}</FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+            : ({ [css.ROOM_VIEW_CENTER]: `${centerX}px` } as CSSProperties),
+      }}
+    >
+      <FocusTrap focusTrapOptions={headerDismissTrap(onClose)}>{children}</FocusTrap>
+    </OverlayLayer>
   );
 }
 

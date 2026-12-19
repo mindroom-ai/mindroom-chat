@@ -1,3 +1,4 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import React, {
   lazy,
   Suspense,
@@ -13,7 +14,7 @@ import React, {
 import classNames from 'classnames';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import { Room } from 'matrix-js-sdk';
@@ -46,6 +47,7 @@ import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import { LinkedThreadsChip } from './links/LinkedThreadsChip';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -790,6 +792,7 @@ export function ThreadContextBanner({
                     {hasTriggers && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled) && metadataDot}
+                        {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger count occupies the metadata lane and anchors dialog focus return. */}
                         <button
                           type="button"
                           className={css.TriggerChip}
@@ -818,15 +821,14 @@ export function ThreadContextBanner({
                         {(title || hasScheduled || hasTriggers) && metadataDot}
                         <SubtitleStatus snoozed text={snoozedText} />
                         {headerModel.canEdit && (
-                          <button
-                            type="button"
+                          <InlineAction
                             className={css.SubtitleAction}
                             data-thread-unsnooze="true"
                             disabled={headerModel.pickerDisabled}
                             onClick={handleUnsnooze}
                           >
                             {t('thread.unsnooze')}
-                          </button>
+                          </InlineAction>
                         )}
                       </Box>
                     )}
@@ -834,14 +836,13 @@ export function ThreadContextBanner({
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled || hasTriggers || snoozedText) && metadataDot}
                         <SubtitleStatus text={t('threadActions.ignored')} />
-                        <button
-                          type="button"
+                        <InlineAction
                           className={css.SubtitleAction}
                           data-thread-unignore="true"
                           onClick={() => unignoreThread(store, room.roomId, threadRootId)}
                         >
                           {t('threadActions.unignore')}
-                        </button>
+                        </InlineAction>
                       </Box>
                     )}
                     {showResolver && (

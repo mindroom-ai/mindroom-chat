@@ -76,7 +76,7 @@ export function PasteAttachmentContent({
             encInfo={encryptedFile}
             buttonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.open')}
             errorButtonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')}
-            buttonSize="300"
+            buttonSize="md"
             renderViewer={(props) => <TextViewer {...props} />}
           />
           {hasAttachmentLink(owner) && <AttachmentCopyLink owner={owner} name={fileName} />}
@@ -89,7 +89,7 @@ export function PasteAttachmentContent({
             info={fileInfo}
             buttonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.download')}
             errorButtonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')}
-            buttonSize="300"
+            buttonSize="md"
           />
         </Box>
       </Box>

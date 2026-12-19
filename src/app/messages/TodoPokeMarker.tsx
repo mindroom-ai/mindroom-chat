@@ -118,6 +118,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
             </Text>
           )}
         </span>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The trailing Show/Hide button fits the compact heading and anchors the list's scroll reveal. */}
         <button
           ref={toggleRef}
           type="button"
@@ -154,6 +155,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
                     <span className={css.PriorityPill[item.priority]}>
                       {t(`${KEY}.priority.${item.priority}`)}
                     </span>
+                    {/* eslint-disable-next-line mindroom/no-raw-button -- The copy target replaces the identifier itself with feedback in the metadata lane. */}
                     <button
                       type="button"
                       className={css.IdButton}

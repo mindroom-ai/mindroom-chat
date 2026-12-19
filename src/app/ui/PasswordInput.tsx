@@ -1,25 +1,27 @@
-import { ComponentPropsWithRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons, Input } from 'folds';
+import { Icon, Icons } from 'folds';
+import { IconButton } from './glass/GlassPrimitives';
+import { TextField, type TextFieldProps } from './kit/TextField';
 
-type PasswordInputProps = Omit<ComponentPropsWithRef<typeof Input>, 'type' | 'after'>;
+type PasswordInputProps = Omit<TextFieldProps, 'type' | 'after'>;
 
 /** A password field with a button that shows or hides what was typed. */
-export function PasswordInput({ size = '400', ref, ...props }: PasswordInputProps) {
+export function PasswordInput({ ref, ...props }: PasswordInputProps) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
 
   return (
-    <Input
+    <TextField
       {...props}
       ref={ref}
       type={visible ? 'text' : 'password'}
-      size={size}
       autoComplete={props.autoComplete ?? 'current-password'}
       after={
         <IconButton
           type="button"
-          variant={props.variant}
+          fill="None"
+          disabled={props.disabled}
           size="300"
           radii="300"
           aria-label={visible ? t('sharedUi.passwordInput.hide') : t('sharedUi.passwordInput.show')}

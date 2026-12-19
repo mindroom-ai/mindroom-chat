@@ -43,22 +43,26 @@ export function FieldChrome({
   const errorId = error ? `${controlId}-error` : undefined;
   const countId = count ? `${controlId}-count` : undefined;
   const invalid = !!error || count?.overLimit;
+  const control = children({
+    id: controlId,
+    'aria-label': ariaLabel,
+    'aria-describedby':
+      [describedBy, hintId, errorId, countId].filter(Boolean).join(' ') || undefined,
+    'aria-invalid': invalid ? true : undefined,
+    'data-invalid': invalid ? '' : undefined,
+  });
+  const hasLabel = label != null && label !== false;
+  const hasFeedback = Boolean(hint || error || count);
+  // A status message must not remount the control and discard its value or focus.
   return (
-    <div className={compact ? css.CompactField : css.Field}>
-      {label != null && label !== false && (
+    <div className={compact || (!hasLabel && !hasFeedback) ? css.CompactField : css.Field}>
+      {hasLabel && (
         <label htmlFor={controlId} className={css.Label}>
           {label}
         </label>
       )}
-      {children({
-        id: controlId,
-        'aria-label': ariaLabel,
-        'aria-describedby':
-          [describedBy, hintId, errorId, countId].filter(Boolean).join(' ') || undefined,
-        'aria-invalid': invalid ? true : undefined,
-        'data-invalid': invalid ? '' : undefined,
-      })}
-      {(hint || error || count) && (
+      {control}
+      {hasFeedback && (
         <div className={css.FooterRow}>
           {(hint || error) && (
             <div className={css.Feedback}>

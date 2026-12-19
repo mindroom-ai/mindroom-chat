@@ -3,37 +3,14 @@ import { act, create } from 'react-test-renderer';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
+import { Modal } from '../ui/glass/GlassPrimitives';
 import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspectionActions';
 
-vi.mock('folds', () => ({
-  as:
-    (render: (props: object, ref: React.Ref<unknown>) => React.ReactNode) =>
-    ({ ref, ...props }: { ref?: React.Ref<unknown> } & Record<string, unknown>) =>
-      render(props, ref ?? null),
-  Icon: () => null,
-  Icons: { BlockCode: 'code', CheckTwice: 'read' },
-  MenuItem: ({ children, ref, ...props }: React.ComponentPropsWithRef<'button'>) => (
-    <button ref={ref} type="button" {...props}>
-      {children}
-    </button>
-  ),
-  Modal: ({
-    children,
-    role,
-    appearance,
-    'aria-modal': ariaModal,
-    'aria-label': ariaLabel,
-  }: React.HTMLAttributes<HTMLDivElement> & { appearance?: string }) => (
-    <div role={role} aria-modal={ariaModal} aria-label={ariaLabel} data-appearance={appearance}>
-      {children}
-    </div>
-  ),
+// Render the layer inline here so the test renderer can inspect the dialog and its surface.
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Overlay: ({ open, children }: { open: boolean; children?: React.ReactNode }) =>
     open ? <div>{children}</div> : null,
-  OverlayBackdrop: () => null,
-  OverlayCenter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  PopOutContainerProvider: ({ children }: { children: React.ReactNode }) => children,
-  Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
 }));
 
 vi.mock('focus-trap-react', () => ({
@@ -83,7 +60,7 @@ describe('MessageSourceCodeItem', () => {
     await act(() => renderer.root.findByType('button').props.onClick());
     expect(findDialog().props['aria-modal']).toBe('true');
     expect(findDialog().props['aria-label']).toBe('Source Code');
-    expect(findDialog().findByProps({ 'data-appearance': 'plain' })).toBeDefined();
+    expect(findDialog().findByType(Modal).props.appearance).toBe('plain');
     expect(findDialog().findByProps({ 'data-viewer-name': 'Source Code' })).toBeDefined();
     await act(async () => {
       await language.changeLanguage('es');
@@ -123,6 +100,6 @@ describe('MessageReadReceiptItem', () => {
     );
     expect(dialog.props['aria-modal']).toBe('true');
     expect(dialog.props['aria-label']).toBe('Read by');
-    expect(dialog.findAllByProps({ 'data-appearance': 'plain' })).toHaveLength(0);
+    expect(dialog.findByType(Modal).props.appearance).toBeUndefined();
   });
 });

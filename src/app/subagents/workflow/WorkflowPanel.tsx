@@ -335,6 +335,7 @@ export function WorkflowPanel({
             const { label, countText } = tabMeta[id];
             const selected = activeTab === id;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- The workflow panel strip tracks one active tab and owns roving focus.
               <button
                 key={id}
                 id={`${tabsId}-tab-${id}`}

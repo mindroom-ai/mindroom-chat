@@ -1,6 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Switch } from '../../ui/kit/Switch';
 import React, { useCallback, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Button, Spinner, Switch, Text, color } from 'folds';
+import { Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -81,7 +83,7 @@ function EmailNotification() {
             <Spinner variant="Secondary" />
           ) : (
             <Switch
-              value={result.enabled}
+              checked={result.enabled}
               onChange={(value: boolean) => void setEnabled(result.email as string, value)}
             />
           )
@@ -122,11 +124,13 @@ function DesktopNotificationTile({ permission }: { permission: PermissionState }
 
   const control =
     shown === 'prompt' ? (
-      <Button size="300" radii="300" fill="Soft" onClick={enable}>
-        <Text size="B300">{t('featureUi.settings.notifications.systemNotification.enable')}</Text>
-      </Button>
+      <KitButton tone="primary" fill="Soft" onClick={enable}>
+        <Text as="span" size="B300">
+          {t('featureUi.settings.notifications.systemNotification.enable')}
+        </Text>
+      </KitButton>
     ) : (
-      <Switch value={granted && enabled} disabled={!granted} onChange={setEnabled} />
+      <Switch checked={granted && enabled} disabled={!granted} onChange={setEnabled} />
     );
 
   const description =
@@ -156,7 +160,7 @@ function NotificationSoundTile() {
       description={t(
         'featureUi.settings.notifications.systemNotification.playSoundWhenNewMessageArrive'
       )}
-      after={<Switch value={sounds} onChange={setSounds} />}
+      after={<Switch checked={sounds} onChange={setSounds} />}
     />
   );
 }

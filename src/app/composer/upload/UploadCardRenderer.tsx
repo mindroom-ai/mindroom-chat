@@ -1,7 +1,8 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, type Atom } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, color } from 'folds';
+import { Box, Icon, Icons, Text, color } from 'folds';
 import { UploadCard, UploadCardCancel, UploadCardError, UploadCardProgress } from './UploadCard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';

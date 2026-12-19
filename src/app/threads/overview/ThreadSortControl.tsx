@@ -40,6 +40,7 @@ export function ThreadSortControl({
       }
     >
       {(triggerRef) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Sort direction keeps the mirrored label and the toolbar's animated hit area.
         <button
           {...bind(onChange, triggerRef)}
           type="button"

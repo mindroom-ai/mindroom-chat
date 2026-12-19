@@ -1,6 +1,7 @@
+import { Checkbox } from '../ui/kit/Checkbox';
 import { useId } from 'react';
 import classNames from 'classnames';
-import { Box, Checkbox, Text } from 'folds';
+import { Box, Text } from 'folds';
 import type { InstalledMacApp } from '../lib/desktopBridge';
 import { SheetScrollArea } from '../ui/DialogChrome';
 import { SheetRow } from '../ui/DialogChrome.css';
@@ -66,14 +67,12 @@ export function LimitsResources({
                 >
                   <Checkbox
                     id={checkboxId}
-                    variant="Primary"
-                    size="200"
+                    size="sm"
                     checked={selectedAppIds.includes(app.bundleId)}
                     aria-label={app.name}
                     aria-describedby={`${checkboxId}-bundle`}
-                    readOnly
                     disabled={busy}
-                    onClick={() => toggleApp(app.bundleId)}
+                    onChange={() => toggleApp(app.bundleId)}
                   />
                   <span className={css.WrapText}>
                     <Text as="span" size="T300" className={css.Block}>

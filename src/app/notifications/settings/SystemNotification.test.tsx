@@ -10,22 +10,14 @@ const mocks = vi.hoisted(() => ({
   setPusher: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type="button" {...props}>
       {children}
     </button>
   ),
-  color: { Critical: { Main: 'red' } },
   Spinner: () => null,
-  Switch: ({ onChange, value }: { onChange: (value: boolean) => void; value: boolean }) => (
-    <button
-      type="button"
-      aria-label="Mock notification switch"
-      data-switch-value={value}
-      onClick={() => onChange(true)}
-    />
-  ),
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
 }));
 
@@ -115,11 +107,13 @@ describe('SystemNotification email pusher', () => {
       );
     });
 
+    const emailSwitch = renderer.root
+      .findByProps({ 'data-setting-title': 'Email' })
+      .find((node) => node.type === 'button' && node.props.role === 'switch');
+    expect(emailSwitch.props['aria-checked']).toBe(false);
+
     await act(async () => {
-      renderer.root
-        .findByProps({ 'data-setting-title': 'Email' })
-        .findByType('button')
-        .props.onClick();
+      emailSwitch.props.onClick();
       await Promise.resolve();
     });
     expect(mocks.setPusher).toHaveBeenLastCalledWith(expect.objectContaining({ lang: 'en' }));

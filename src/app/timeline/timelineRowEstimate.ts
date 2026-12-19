@@ -431,7 +431,7 @@ const estimatePollPx = (
   const statusPx = showTally
     ? 0
     : 9 + pollSmallTextPx(i18n.t('featureUi.polls.hiddenResults'), innerWidth);
-  // Button: about 20px of text, 7px block padding and 1px border.
+  // Estimate 36px between the default KitButton's 32px fine minimum and 44px touch target.
   const actionsPx = 12 + (!pollEnded || pollHasVotes ? 36 : 0);
   return cardPx + headPx + optionsPx + statusPx + actionsPx;
 };

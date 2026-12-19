@@ -30,6 +30,7 @@ export function InlineEditableText({
   const canceled = useRef(false);
   return (
     <span tabIndex={-1} className={css.FocusReturn}>
+      {/* eslint-disable-next-line no-restricted-syntax -- The inline draft owns focus, commit and cancel within the text surface. */}
       <input
         type="text"
         aria-label={label}

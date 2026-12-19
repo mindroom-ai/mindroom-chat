@@ -6,7 +6,7 @@ import { color, configClass, varsClass } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
-import '../../src/app/i18n/i18n';
+import i18n from '../../src/app/i18n/i18n';
 import { darkTheme, lightTheme } from '../../src/app/theme/colors.css';
 import {
   RoomSchedulesButton,
@@ -17,9 +17,15 @@ import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../src/app/matrix/protocol/sch
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { useRoomEscapeReadReceipts } from '../../src/app/room/useRoomEscapeReadReceipts';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
+import { RoomTriggersDialog } from '../../src/app/triggers/RoomTriggersDialog';
+import { parseRoomTriggersResponse } from '../../src/app/triggers/roomTriggersApi';
+import { RoomDialogOverlay } from '../../src/app/ui/RoomDialogOverlay';
 
 const params = new URLSearchParams(window.location.search);
 const dark = params.has('dark');
+if (params.has('longAction')) {
+  i18n.addResource('en', 'translation', 'roomSchedules.details', 'Details'.repeat(20));
+}
 document.documentElement.className = `${configClass} ${varsClass} ${dark ? darkTheme : lightTheme}`;
 const client = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
 const room = new Room('!schedules:example.org', client, '@alice:example.org');
@@ -154,10 +160,53 @@ function Fixture() {
     </main>
   );
 }
+function TriggersFixture() {
+  const [open, setOpen] = useState(false);
+  const [enabled, setEnabled] = useState(true);
+  const close = () => setOpen(false);
+  useEffect(() => installOverlayFocus(document), []);
+  const triggers =
+    parseRoomTriggersResponse({
+      triggers: [
+        {
+          trigger_id: 'inbox-watch',
+          kind: 'room_message',
+          relation: 'target',
+          description: 'Inbox watch',
+          owner_user_id: '@alice:example.org',
+          target_thread_id: '$inbox',
+          thread_mode: 'thread',
+          enabled,
+          can_manage: true,
+        },
+      ],
+    }) ?? [];
+  return (
+    <main style={{ padding: 16 }}>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open triggers
+      </button>
+      {open && (
+        <RoomDialogOverlay onClose={close}>
+          <RoomTriggersDialog
+            roomId={room.roomId}
+            triggers={triggers}
+            onClose={close}
+            onOpenThread={close}
+            onToggleTrigger={(_, value) => {
+              setEnabled(value);
+              return Promise.resolve();
+            }}
+            onDeleteTrigger={() => Promise.reject(new Error('Unexpected deletion'))}
+          />
+        </RoomDialogOverlay>
+      )}
+    </main>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <MatrixClientProvider value={client}>
-    <MemoryRouter>
-      <Fixture />
-    </MemoryRouter>
+    <MemoryRouter>{params.has('triggers') ? <TriggersFixture /> : <Fixture />}</MemoryRouter>
   </MatrixClientProvider>
 );

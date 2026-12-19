@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { openConnectionsSystemBrowser } from './connectionsExternalBrowser';
 import { externalOpenProps, isBundledApp, isCapacitorApp } from '../lib/nativeShell';
 import { KitButton } from '../ui/kit/Button';
-import { Box, Button, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
@@ -40,12 +40,9 @@ function ConnectedAccountsTile() {
         {/* A found server is named, so the user sees where the portal opens before signing in there. */}
         {(backendUrls.length > 0 ? backendUrls : [undefined]).map((backendUrl) => (
           <Box key={backendUrl ?? 'none'} gap="200" wrap="Wrap" alignItems="Center">
-            <Button
-              size="300"
-              variant="Primary"
+            <KitButton
+              tone="primary"
               fill="Soft"
-              outlined
-              radii="300"
               disabled={!backendUrl}
               aria-label={
                 backendUrl && discovered
@@ -54,8 +51,10 @@ function ConnectedAccountsTile() {
               }
               onClick={() => backendUrl && open(backendUrl)}
             >
-              <Text size="B300">{t('settings.general.connections.open')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('settings.general.connections.open')}
+              </Text>
+            </KitButton>
             {backendUrl && discovered && <Text size="T200">{backendUrl}</Text>}
           </Box>
         ))}

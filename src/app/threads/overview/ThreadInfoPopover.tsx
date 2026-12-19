@@ -120,11 +120,11 @@ export function ThreadInfoPopover({
             {staleCleanup && (
               <>
                 <div className={css.InfoSectionDivider} />
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Cleanup keeps focus inside the popover on pointer press, including in Safari, then restores Info focus before opening the dialog. */}
                 <button
                   type="button"
                   className={css.InfoCleanupAction}
                   data-stale-cleanup-trigger="info-popover"
-                  // Keep focus inside the popover until click, including on Safari.
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     close();

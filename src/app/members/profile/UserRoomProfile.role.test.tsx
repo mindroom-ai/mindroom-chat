@@ -133,7 +133,9 @@ describe('UserRoomProfile role', () => {
       navigate.mockClear();
       cardText(await roomWith(claim ? { [HELPER]: { api_origin: claim } } : {}), HELPER);
       const action = renderer!.root.find(
-        (node) => node.type === 'button' && node.children.includes('Manage agent connections')
+        (node) =>
+          node.type === 'button' &&
+          node.findAll((child) => child.children.includes('Manage agent connections')).length > 0
       );
       act(() => {
         action.props.onClick();

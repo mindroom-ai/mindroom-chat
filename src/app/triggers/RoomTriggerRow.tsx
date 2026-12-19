@@ -130,6 +130,7 @@ export function RoomTriggerRow(props: Props) {
       data-expanded={open ? 'true' : undefined}
     >
       <div role="heading" aria-level={grouped ? 4 : 3} className={s.RowHeading}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger's name and status form one accordion header with a tracked focus ref. */}
         <button
           ref={toggleRef}
           type="button"
@@ -293,6 +294,7 @@ function TriggerDrawer({
           {onOpenThread && (
             <KitButton
               size="sm"
+              className={s.CompactAction}
               before={<Icon size="100" src={Icons.Thread} aria-hidden />}
               onClick={onOpenThread}
             >
@@ -301,6 +303,7 @@ function TriggerDrawer({
           )}
           <KitButton
             size="sm"
+            className={s.CompactAction}
             fill="None"
             aria-expanded={detailsOpen}
             aria-controls={detailsOpen ? `${id}-details` : undefined}
@@ -312,6 +315,7 @@ function TriggerDrawer({
         <div className={s.ActionsSecondary}>
           <KitButton
             size="sm"
+            className={s.CompactAction}
             fill="None"
             before={copied ? <Icon size="100" src={Icons.Check} aria-hidden /> : <CopyIcon />}
             onClick={(event) => void copyId(event.currentTarget)}
@@ -326,6 +330,7 @@ function TriggerDrawer({
               {!expiredOff && (
                 <KitButton
                   size="sm"
+                  className={s.CompactAction}
                   aria-describedby={titleId}
                   aria-disabled={isBusy}
                   onClick={() => void onMutate('toggle')}

@@ -49,18 +49,6 @@ export const Actions = style({
 /** The way to the transcript message: a quiet link-like button under the header. */
 export const Link = style({
   alignSelf: 'flex-start',
-  padding: 0,
-  border: 0,
-  font: 'inherit',
-  color: color.Primary.Main,
-  background: 'none',
-  cursor: 'pointer',
   borderRadius: config.radii.R300,
-  selectors: {
-    '&:hover': { textDecoration: 'underline' },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(1),
-    },
-  },
+  selectors: { '&&': { color: color.Primary.Main } },
 });

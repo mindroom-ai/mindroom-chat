@@ -2,9 +2,10 @@ import type React from 'react';
 import { useId, useMemo, useState } from 'react';
 import { IconArrowDown, IconCheck, IconFilter } from '@tabler/icons-react';
 import classNames from 'classnames';
-import { Button, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import {
   effectiveIgnoredFilter,
   type ThreadFilterState,
@@ -21,6 +22,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { useThreadRootReady } from './useThreadRootReady';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './CompactRoomEmptyState.css';
 import {
   COMPACT_THREAD_TITLE_LIMIT,
@@ -192,6 +194,7 @@ function RecentlyResolvedRow({
 
   return (
     <li className={css.PeekRow} data-recent-resolved-row={record.threadRootId}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The resolved thread's check and title form one opener next to Reopen. */}
       <button
         type="button"
         className={css.PeekThreadButton}
@@ -218,6 +221,7 @@ function RecentlyResolvedRow({
         )}
       </button>
       {canToggle && (
+        // eslint-disable-next-line mindroom/no-raw-button -- Reopen fits beside the resolved title and transfers keyboard focus when the row disappears.
         <button
           type="button"
           className={css.ReopenButton}
@@ -303,13 +307,12 @@ export function CompactRoomEmptyState({
           </div>
           {model.totalCount > 0 && (
             <div className={css.SummaryRow}>
-              <button
-                type="button"
+              <InlineAction
                 className={css.InlineLink}
                 onClick={(event) => activateWithFocusRestore(event, onShowAll)}
               >
                 {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
-              </button>
+              </InlineAction>
             </div>
           )}
         </div>
@@ -349,15 +352,14 @@ export function CompactRoomEmptyState({
           )}
           {model.snoozedCount > 0 && (
             <>
-              <button
-                type="button"
+              <InlineAction
                 className={css.InlineLink}
                 onClick={(event) => activateWithFocusRestore(event, onShowSnoozed)}
               >
                 {t('mindroomUi.threads.compactRoomEmptyState.snoozedCount', {
                   count: model.snoozedCount,
                 })}
-              </button>
+              </InlineAction>
               <span className={css.Separator} aria-hidden="true">
                 ·
               </span>
@@ -365,13 +367,12 @@ export function CompactRoomEmptyState({
           )}
           {model.ignoredCount > 0 && onShowIgnored && (
             <>
-              <button
-                type="button"
+              <InlineAction
                 className={css.InlineLink}
                 onClick={(event) => activateWithFocusRestore(event, onShowIgnored)}
               >
                 {t('compactRoom.ignoredCount', { count: model.ignoredCount })}
-              </button>
+              </InlineAction>
               {showAll && (
                 <span className={css.Separator} aria-hidden="true">
                   ·
@@ -380,13 +381,12 @@ export function CompactRoomEmptyState({
             </>
           )}
           {showAll && (
-            <button
-              type="button"
+            <InlineAction
               className={css.InlineLink}
               onClick={(event) => activateWithFocusRestore(event, onShowAll)}
             >
               {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
-            </button>
+            </InlineAction>
           )}
         </div>
         {model.resolvedCount > 0 && model.recentlyResolved.length > 0 && (
@@ -461,48 +461,35 @@ export function CompactRoomEmptyState({
       <div className={css.Actions}>
         {filterState.forMe && onToggleForMe ? (
           <>
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Primary"
+            <KitButton
+              tone="primary"
               fill="Soft"
-              outlined
               onClick={(event) => activateWithFocusRestore(event, onToggleForMe)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.threads.compactRoomEmptyState.turnOffForMe')}
               </Text>
-            </Button>
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
+            </KitButton>
+            <KitButton
               fill="None"
-              outlined
               className={css.SecondaryActionButton}
               onClick={(event) => activateWithFocusRestore(event, onReset)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.threads.compactRoomEmptyState.resetAll')}
               </Text>
-            </Button>
+            </KitButton>
           </>
         ) : (
-          <Button
-            type="button"
-            size="300"
-            radii="300"
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Soft"
-            outlined
             onClick={(event) => activateWithFocusRestore(event, onReset)}
           >
             <Text as="span" size="B300">
               {t('mindroomUi.threads.compactRoomEmptyState.resetFilters')}
             </Text>
-          </Button>
+          </KitButton>
         )}
       </div>
     </div>

@@ -262,6 +262,7 @@ export function ComputerScreen({
       tabIndex={0}
     >
       {/* Inside the screen, so its paste and keys stay with the computer like the canvas's. */}
+      {/* eslint-disable-next-line no-restricted-syntax -- Native hidden keyboard capture forwards the IME to the remote computer. */}
       <textarea
         ref={keyboardInputRef}
         className={css.KeyboardInput}

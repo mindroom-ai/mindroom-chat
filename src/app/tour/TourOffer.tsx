@@ -2,7 +2,8 @@ import { useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useClientConfig } from '../config/useClientConfig';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useSetAccountSettings } from '../matrix/hooks/useAccountSettings';
@@ -15,7 +16,7 @@ import {
   MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
   sanitizeAccountSettings,
 } from '../preferences/accountSettings';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import { listNoticeSlotAtom, pageNoticeSlotAtom, useNoticePresence } from '../ui/noticeSlots';
 import * as css from './TourOffer.css';
 
@@ -110,11 +111,9 @@ export function TourOffer() {
           </Text>
         </div>
         <div className={css.Actions({ layout })}>
-          <Button
+          <KitButton
             className={css.Action({ layout })}
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Solid"
             data-tour-offer-action="quick"
             onClick={() => answer('quick')}
@@ -122,20 +121,16 @@ export function TourOffer() {
             <Text as="span" size="B300" truncate>
               {t('tour.offer.quick')}
             </Text>
-          </Button>
-          <Button
+          </KitButton>
+          <KitButton
             className={css.Action({ layout })}
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
             data-tour-offer-action="full"
             onClick={() => answer('full')}
           >
             <Text as="span" size="B300" truncate>
               {t('tour.offer.full')}
             </Text>
-          </Button>
+          </KitButton>
         </div>
       </div>
       <IconButton

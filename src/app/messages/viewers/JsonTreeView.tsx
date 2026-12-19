@@ -47,6 +47,7 @@ const TreeRow = ({ gutter, copy, children }: TreeRowProps) => {
       </span>
       <span className={css.TreeText}>{children}</span>
       {copy && (
+        // eslint-disable-next-line mindroom/no-raw-button -- The copy icon stays inside the JSON row and shares its copied feedback.
         <button
           type="button"
           className={classNames(css.RowCopyBtn, copy.copied && css.RowCopyBtnCopied)}
@@ -125,6 +126,7 @@ function JsonTreeNode({
         onClick: (el: Element) => ctx.copy(`row:${path}`, formatCopyValue(value), el),
       };
   const foldBtn = (collapsed: boolean, disabled: boolean, name: string, onClick: () => void) => (
+    // eslint-disable-next-line mindroom/no-raw-button -- Tree expansion uses an aligned caret with conditional focus and availability.
     <button
       ref={foldBtnRef}
       type="button"
@@ -179,6 +181,7 @@ function JsonTreeNode({
             {ctx.compact ? (
               <IsolatedText text={summary} />
             ) : (
+              // eslint-disable-next-line mindroom/no-raw-button -- The folded node is a syntax token whose replacement restores focus.
               <button
                 type="button"
                 className={css.FoldPill}
@@ -273,6 +276,7 @@ function JsonTreeNode({
     >
       {keyPrefix}
       {folded && typeof value === 'string' ? (
+        // eslint-disable-next-line mindroom/no-raw-button -- The quoted preview participates in JSON line breaks and restores focus on replacement.
         <button
           type="button"
           className={css.StringPreviewBtn}
@@ -286,6 +290,7 @@ function JsonTreeNode({
       )}
       {isLong && typeof value === 'string' ? (
         <span className={css.StringPillWrap}>
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The string toggle stays with the trailing comma and cannot collapse an expanded search match. */}
           <button
             type="button"
             className={css.StringLenPill}

@@ -126,6 +126,7 @@ export const WorkflowPlumbingChip = memo(function WorkflowPlumbingChip({
 }) {
   const elapsed = formatWorkflowElapsed(node.startedAt, node.endedAt, null, language);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- Plumbing chips select nodes within the constrained graph positions.
     <button
       type="button"
       className={css.PlumbingPill}
@@ -176,6 +177,7 @@ export function PlumbingGroupPill({
   const more = tokens.length - MAX_SUMMARY_KINDS;
   return (
     <div className={css.CenterWrap}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The dashed pill expands its chips into the same wrapping graph slot. */}
       <button
         type="button"
         className={css.PlumbingPill}

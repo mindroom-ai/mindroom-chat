@@ -41,7 +41,6 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
-vi.mock('../../ui/glass/GlassPrimitives', () => ({ Line: 'hr', Menu: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
   PageNav: passthrough,
   PageNavContent: ({

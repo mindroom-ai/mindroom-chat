@@ -10,32 +10,6 @@ import { UrlPreviewCard } from '../../url-preview/UrlPreviewCard';
 
 const renderAgentMessageContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('folds', () => ({
-  Box: ({ children, as: asElement = 'div', ...props }: any) =>
-    React.createElement(asElement, props, children),
-  Icon: ({ src }: { src?: string }) => React.createElement('span', null, src ?? 'icon'),
-  Icons: {
-    Clock: 'Clock',
-    Delete: 'Delete',
-    Lock: 'Lock',
-    Warning: 'Warning',
-  },
-  Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-    React.createElement('span', props, children),
-  as:
-    (render: (props: Record<string, unknown>, ref: React.Ref<unknown>) => React.ReactNode) =>
-    ({ ref, ...props }: Record<string, unknown> & { ref?: React.Ref<unknown> }) =>
-      render(props, ref ?? null),
-  color: {
-    Critical: { Main: '#f00' },
-  },
-  config: {
-    opacity: {
-      P300: '0.6',
-    },
-  },
-}));
-
 vi.mock('../MsgTypeRenderers', () => ({
   MAudio: ({ renderAsFile }: React.ComponentProps<typeof MAudio>) => renderAsFile(),
   MBadEncrypted: () => React.createElement('div', { 'data-renderer': 'bad-encrypted' }),

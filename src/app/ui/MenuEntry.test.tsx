@@ -5,7 +5,6 @@ import { Icons } from 'folds';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Menu } from './glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from './MenuEntry';
-import * as css from './MenuEntry.css';
 
 vi.unmock('./glass/GlassPrimitives');
 
@@ -154,15 +153,10 @@ describe('MenuSwitchEntry', () => {
     expect(item.getAttribute('tabindex')).toBe('0');
     expect(item.hasAttribute('data-tool-calls-toggle')).toBe(true);
 
-    const innerSwitch = item.querySelector<HTMLButtonElement>('button[role="switch"]');
-    expect(innerSwitch).not.toBeNull();
-    expect(innerSwitch?.disabled).toBe(true);
-    expect(innerSwitch?.getAttribute('aria-hidden')).toBe('true');
-    expect(innerSwitch?.getAttribute('tabindex')).toBe('-1');
-    expect(innerSwitch?.classList.contains(css.DecorativeSwitch)).toBe(true);
-
-    innerSwitch?.focus();
-    expect(document.activeElement).not.toBe(innerSwitch);
+    const mark = item.querySelector('[data-checked]');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
+    expect(mark?.tagName).toBe('SPAN');
+    expect(item.querySelector('button')).toBeNull();
 
     fireEvent.click(item);
     expect(onToggle).toHaveBeenCalledTimes(1);

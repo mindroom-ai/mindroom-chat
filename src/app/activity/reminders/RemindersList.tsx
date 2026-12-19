@@ -1,7 +1,9 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import { reminderErrorKind, type ReminderErrorKind } from '../../messages/reminders/api';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
-import { Button, Chip, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import {
   REMINDER_STATUSES,
@@ -81,15 +83,11 @@ export function RemindersList({
             {t(`featureUi.reminders.errors.${reminderErrorKind(list.error)}`)}
           </Text>
           {!list.hasNextPage && (
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="None"
-              disabled={list.isFetching}
-              onClick={() => void list.refresh()}
-            >
-              <Text size="B300">{t('featureUi.reminders.retry')}</Text>
-            </Button>
+            <KitButton fill="None" disabled={list.isFetching} onClick={() => void list.refresh()}>
+              <Text as="span" size="B300">
+                {t('featureUi.reminders.retry')}
+              </Text>
+            </KitButton>
           )}
         </div>
       )}
@@ -115,19 +113,17 @@ export function RemindersList({
       )}
       {list.hasNextPage && (
         <div className={activity.ShowMore}>
-          <Button
-            size="300"
-            variant="Secondary"
+          <KitButton
             fill="None"
             disabled={list.isFetching}
             onClick={() => void list.fetchNextPage()}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {list.isFetchingNextPage
                 ? t('featureUi.reminders.loading')
                 : t('featureUi.reminders.more')}
             </Text>
-          </Button>
+          </KitButton>
         </div>
       )}
       {editing && (

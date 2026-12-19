@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Avatar, Badge, Box, Button, Text } from 'folds';
+import { Avatar, Badge, Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import type { IHierarchyRoom } from 'matrix-js-sdk/lib/@types/spaces';
+import { KitButton } from '../../ui/kit/Button';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
@@ -113,6 +114,7 @@ export function RoomItemCard({
         ) : (
           <Box className={css.RoomNameRow} alignItems="Center">
             {opensByCard ? (
+              // eslint-disable-next-line mindroom/no-raw-button -- The lobby title belongs to the whole-card target beside separate room actions.
               <button type="button" className={css.CardOpener} data-card-opener>
                 <Text as="span" className={css.RoomName} size="T400" {...ownDirectionLine}>
                   {roomName}
@@ -156,17 +158,15 @@ export function RoomItemCard({
       {!loading && (
         <Box shrink="No" gap="200" alignItems="Center">
           {joined && !opensByCard && (
-            <Button
-              variant="Secondary"
-              fill="Soft"
-              radii="300"
-              size="300"
+            <KitButton
               onClick={() => onOpen(roomId)}
               // Names the room this button opens.
               data-room-id={roomId}
             >
-              <Text size="B300">{t('featureUi.lobby.roomItem.openRoom')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('featureUi.lobby.roomItem.openRoom')}
+              </Text>
+            </KitButton>
           )}
           {!joined && (
             <LobbyAccessButton

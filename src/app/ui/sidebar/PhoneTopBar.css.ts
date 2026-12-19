@@ -1,5 +1,6 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { ButtonFace } from '../kit/Button.css';
 import { touchTarget } from '../styles/touchTarget';
 import { railWidth } from './SidebarItem.css';
 
@@ -32,13 +33,21 @@ globalStyle(`${phoneLayout}:has(> .${PhoneChrome} > .${ReturnToCallRow})`, {
   vars: { [phoneChromeHeight]: `calc(${phoneTopBarHeight} + ${returnToCallRowHeight})` },
 });
 
+const speakingRing = `inset 0 0 0 2px ${color.Success.Main}`;
 export const ReturnToCallButton = style({
-  inlineSize: '100%',
   blockSize: callButtonHeight,
   minBlockSize: callButtonHeight,
-  selectors: {
-    '&[data-speaking]': { boxShadow: `inset 0 0 0 2px ${color.Success.Main}` },
+  '@media': {
+    'not all and (pointer: coarse)': {
+      selectors: { '&[data-speaking]': { boxShadow: speakingRing } },
+    },
   },
+});
+globalStyle(`${ReturnToCallButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: callButtonHeight } },
+});
+globalStyle(`${ReturnToCallButton}[data-speaking] > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse) and (forced-colors: none)': { boxShadow: speakingRing } },
 });
 
 // A phone's top bar: menu, search and account in one row on the rail's colour. No line rules it off:

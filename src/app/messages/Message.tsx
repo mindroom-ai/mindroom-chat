@@ -20,22 +20,11 @@ import classNames from 'classnames';
 import { useFocusWithin, useHover } from 'react-aria';
 import { FocusTrap } from 'focus-trap-react';
 import type { MatrixEvent, Relations, Room } from 'matrix-js-sdk';
-import {
-  Avatar,
-  Box,
-  Icon,
-  IconButton,
-  Icons,
-  Text,
-  config,
-  toRem,
-  type IconSrc,
-  type RectCords,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, Text, config, toRem, type IconSrc, type RectCords } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { useRowInteraction } from '../ui/rowInteraction';
-import { Line, Menu } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, IconButton } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';
 import { RunStatsIcon } from './RunStatsIcon';
