@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Box, Button, Text, config } from 'folds';
+import { Box, Text, config } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
+import { KitButton } from '../../ui/kit/Button';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
 import { OverlayLayer } from '../../ui/OverlayLayer';
 import { localizeVoiceErrorMessage } from './voiceErrorMessage';
@@ -208,24 +209,20 @@ export function VoiceRecorderComposer({
                   </Text>
                 </Box>
                 <Box justifyContent="End" gap="200">
-                  <Button
-                    variant="Secondary"
+                  <KitButton
+                    size="lg"
                     onClick={handleRequestDiscard}
-                    fill="Soft"
-                    outlined
-                    radii="300"
                   >
                     {t('mindroomUi.voice.voiceRecorderDialog.discard')}
-                  </Button>
-                  <Button
-                    variant="Primary"
+                  </KitButton>
+                  <KitButton
+                    size="lg"
+                    tone="primary"
                     onClick={onRetryRequest}
                     fill="Soft"
-                    outlined
-                    radii="300"
                   >
                     {t('mindroomUi.voice.voiceRecorderDialog.retry')}
-                  </Button>
+                  </KitButton>
                 </Box>
               </Box>
             </Dialog>

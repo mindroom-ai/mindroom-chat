@@ -1,5 +1,6 @@
-import { Avatar, Box, Button, Icon, Icons, Text, config } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { nameInitials } from '../../lib/common';
@@ -22,8 +23,6 @@ type AccountSwitcherProps = {
   onClose: () => void;
 };
 
-/** The actions under an account all share one compact button shape. */
-const rowActionProps = { size: '300', radii: '300' } as const;
 
 function AccountRow({
   account,
@@ -67,27 +66,25 @@ function AccountRow({
       </Box>
       <Box gap="200" wrap="Wrap">
         {active ? (
-          <Button {...rowActionProps} variant="Secondary" fill="Soft" onClick={onOpenSettings}>
-            <Text size="B300">{t('accountSwitcher.openSettings')}</Text>
-          </Button>
+          <KitButton onClick={onOpenSettings}>
+            <Text as="span" size="B300">{t('accountSwitcher.openSettings')}</Text>
+          </KitButton>
         ) : (
           <>
-            <Button
-              {...rowActionProps}
-              variant="Primary"
+            <KitButton
+              tone="primary"
               fill="Soft"
               onClick={() => onSwitchAccount(session)}
             >
-              <Text size="B300">{t('accountSwitcher.switch')}</Text>
-            </Button>
-            <Button
-              {...rowActionProps}
-              variant="Critical"
+              <Text as="span" size="B300">{t('accountSwitcher.switch')}</Text>
+            </KitButton>
+            <KitButton
+              tone="critical"
               fill="None"
               onClick={() => onRemoveAccount(session)}
             >
-              <Text size="B300">{t('accountSwitcher.removeFromDevice')}</Text>
-            </Button>
+              <Text as="span" size="B300">{t('accountSwitcher.removeFromDevice')}</Text>
+            </KitButton>
           </>
         )}
       </Box>
@@ -131,13 +128,13 @@ export function AccountSwitcher({
       ))}
       <Box gap="200" justifyContent="End">
         {onAddAccount && (
-          <Button size="300" variant="Primary" radii="300" onClick={onAddAccount}>
-            <Text size="B300">{t('accountSwitcher.addAccount')}</Text>
-          </Button>
+          <KitButton tone="primary" onClick={onAddAccount}>
+            <Text as="span" size="B300">{t('accountSwitcher.addAccount')}</Text>
+          </KitButton>
         )}
-        <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onClose}>
-          <Text size="B300">{t('accountSwitcher.close')}</Text>
-        </Button>
+        <KitButton onClick={onClose}>
+          <Text as="span" size="B300">{t('accountSwitcher.close')}</Text>
+        </KitButton>
       </Box>
     </Box>
   );

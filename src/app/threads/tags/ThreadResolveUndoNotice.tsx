@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ShortcutKeys, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { useShortcut } from '../../shortcuts/useShortcut';
@@ -119,12 +120,11 @@ export function ThreadResolveUndoNotice() {
           +{earlier}
         </Text>
       )}
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        radii="Pill"
+        pill
         fill="Soft"
-        variant="Primary"
+        tone="primary"
         className={css.Undo}
         {...shortcutAttributes(shortcut)}
         data-thread-resolve-undo-button="true"
@@ -134,7 +134,7 @@ export function ThreadResolveUndoNotice() {
           {t('sharedUi.imageTile.undo')}
         </Text>
         {shortcut && <ShortcutKeys id={shortcut} />}
-      </Button>
+      </KitButton>
       <IconButton
         type="button"
         size="300"

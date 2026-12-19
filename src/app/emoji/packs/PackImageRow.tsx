@@ -1,7 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Text, color, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, color, config, toRem } from 'folds';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -119,23 +120,19 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
             <UsageSelector value={usage} options={IMAGE_USAGE_OPTIONS} onChange={setUsage} />
           </Box>
           <Box gap="200">
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
               onClick={onCancel}
             >
               <Text as="span" size="B300">
                 {t('sharedUi.imageTile.cancel')}
               </Text>
-            </Button>
-            <Button type="submit" size="300" radii="300" variant="Success" disabled={!!problem}>
+            </KitButton>
+            <KitButton fill="Solid" type="submit" tone="success" disabled={!!problem}>
               <Text as="span" size="B300">
                 {t('sharedUi.imageTile.save')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </Box>
       </Box>
@@ -209,19 +206,15 @@ export function PackImageRow(props: PackImageRowProps) {
         </Text>
       )}
       {canEdit && removed && (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
           aria-label={t('sharedUi.imageTile.keepImage', { shortcode })}
           onClick={props.onUndo}
         >
           <Text as="span" size="B300">
             {t('sharedUi.imageTile.undo')}
           </Text>
-        </Button>
+        </KitButton>
       )}
       {canEdit && !removed && (
         <Box gap="100" shrink="No">

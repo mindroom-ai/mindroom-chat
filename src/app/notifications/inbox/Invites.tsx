@@ -3,7 +3,6 @@ import {
   Avatar,
   Badge,
   Box,
-  Button,
   Icon,
   Icons,
   Spinner,
@@ -23,6 +22,7 @@ import {
   type Room,
   type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { Button as kitButton } from '../../ui/kit/Button.css';
 import { flowActionLink } from '../../ui/styles/actionLink.css';
@@ -354,32 +354,24 @@ export function InviteCard({
           </Box>
         </Box>
         <Box gap="200" shrink="No" style={ACTIONS_STYLE}>
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
             className={QUIET_BUTTON}
-            radii="300"
             disabled={busy}
             aria-describedby={nameId}
             onClick={() => void handleDecline()}
             before={state === 'leaving' ? <Spinner size="100" variant="Secondary" /> : undefined}
           >
-            <Text size="B300">{t('sharedUi.invites.decline')}</Text>
-          </Button>
-          <Button
-            size="300"
-            variant="Success"
-            fill="Soft"
-            outlined
-            radii="300"
+            <Text as="span" size="B300">{t('sharedUi.invites.decline')}</Text>
+          </KitButton>
+          <KitButton
+            tone="success"
             disabled={busy}
             aria-describedby={nameId}
             onClick={() => void handleAccept()}
             before={state === 'joining' ? <Spinner size="100" variant="Success" /> : undefined}
           >
-            <Text size="B300">{t('sharedUi.invites.accept')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('sharedUi.invites.accept')}</Text>
+          </KitButton>
         </Box>
       </Box>
       {(invite.senderName || time) && (
@@ -546,18 +538,14 @@ export function Invites() {
                     {t(INVITE_CATEGORY_LABEL_KEYS[category])}
                   </Text>
                   {acceptAllShown && (
-                    <Button
-                      size="300"
-                      radii="300"
-                      variant="Secondary"
-                      fill="Soft"
+                    <KitButton
                       className={QUIET_BUTTON}
                       disabled={acceptingAll}
                       onClick={() => void handleAcceptAll()}
                       before={acceptingAll ? <Spinner size="100" variant="Secondary" /> : undefined}
                     >
-                      <Text size="B300">{t('sharedUi.invites.acceptAll')}</Text>
-                    </Button>
+                      <Text as="span" size="B300">{t('sharedUi.invites.acceptAll')}</Text>
+                    </KitButton>
                   )}
                 </Box>
                 {shownInvites.length === 0 ? (

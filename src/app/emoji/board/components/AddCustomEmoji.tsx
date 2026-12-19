@@ -1,7 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { TextField } from '../../../ui/kit/TextField';
 import { ChangeEventHandler, FormEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
@@ -203,18 +204,17 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
         )}
       </Box>
       <Box gap="200" justifyContent="End">
-        <Button type="button" variant="Secondary" fill="Soft" size="300" onClick={onCancel}>
-          <Text size="B300">{t('sharedUi.emojiBoard.cancel')}</Text>
-        </Button>
-        <Button
+        <KitButton type="button" onClick={onCancel}>
+          <Text as="span" size="B300">{t('sharedUi.emojiBoard.cancel')}</Text>
+        </KitButton>
+        <KitButton
           type="submit"
-          variant="Primary"
-          size="300"
+          tone="primary"
           disabled={!canSubmit}
           before={busy ? <Spinner size="100" variant="Primary" fill="Solid" /> : undefined}
         >
-          <Text size="B300">{t('sharedUi.emojiBoard.add')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('sharedUi.emojiBoard.add')}</Text>
+        </KitButton>
       </Box>
     </Box>
   );

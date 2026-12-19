@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EventType, type Room } from 'matrix-js-sdk';
-import { Box, Button, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Spinner, Text, color, config, toRem } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Chip, Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../../ui/ModalLayer';
@@ -347,17 +348,18 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
               {problem}
             </Text>
           )}
-          <Button
-            variant="Primary"
-            size="500"
+          <KitButton
+            fullWidth
+            tone="primary"
+            size="xl"
             disabled={looking}
             onClick={() => {
               void openTimeline();
             }}
             before={looking ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
           >
-            <Text size="B500">{t('featureUi.room.jumpToTime.openTimeline')}</Text>
-          </Button>
+            <Text as="span" size="B500">{t('featureUi.room.jumpToTime.openTimeline')}</Text>
+          </KitButton>
         </Box>
       </Dialog>
     </ModalLayer>

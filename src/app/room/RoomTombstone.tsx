@@ -1,7 +1,8 @@
 import { type CSSProperties, useState } from 'react';
-import { Box, Button, Spinner, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KnownMembership, type MatrixEvent } from 'matrix-js-sdk';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -72,16 +73,14 @@ export function RoomTombstone({
         )}
       </Box>
       {replacement && (
-        <Button
-          size="300"
-          radii="300"
-          variant="Primary"
+        <KitButton
+          tone="primary"
           disabled={joining}
           before={joining ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
           onClick={go}
         >
-          <Text size="B300">{t(`${KEY}.${joined ? 'openNewRoom' : 'joinNewRoom'}`)}</Text>
-        </Button>
+          <Text as="span" size="B300">{t(`${KEY}.${joined ? 'openNewRoom' : 'joinNewRoom'}`)}</Text>
+        </KitButton>
       )}
     </Box>
   );

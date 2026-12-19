@@ -1,6 +1,7 @@
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import type { ReminderPublic } from '../../messages/reminders/api';
 import { formatReminderTime } from '../../messages/reminders/reminderPresets';
@@ -28,21 +29,16 @@ function PendingActions({
   const { cancel, cancelling } = useCancelReminder(route, item.reminder_id);
   return (
     <div className={css.Meta}>
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        variant="Secondary"
-        fill="Soft"
         disabled={cancelling}
         aria-haspopup="dialog"
         onClick={(event) => onEdit(item, event.currentTarget)}
       >
-        <Text size="B300">{t('featureUi.reminders.edit')}</Text>
-      </Button>
-      <Button
+        <Text as="span" size="B300">{t('featureUi.reminders.edit')}</Text>
+      </KitButton>
+      <KitButton
         type="button"
-        size="300"
-        variant="Secondary"
         fill="None"
         disabled={cancelling}
         onClick={() => {
@@ -50,10 +46,10 @@ function PendingActions({
           if (request) onCancel(request);
         }}
       >
-        <Text size="B300">
+        <Text as="span" size="B300">
           {cancelling ? t('featureUi.reminders.cancelling') : t('featureUi.reminders.cancel')}
         </Text>
-      </Button>
+      </KitButton>
     </div>
   );
 }

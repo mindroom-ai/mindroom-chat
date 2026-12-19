@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type {
   DesktopAccessBrowserExtensionInstall,
@@ -292,35 +292,27 @@ export function ExtensionSetupTile({
               </Text>
             </summary>
             <Box alignItems="Center" gap="200" wrap="Wrap" className={css.ExtensionGuideActions}>
-              <Button
+              <KitButton
                 type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
                 disabled={disabled || openingExtensionDir}
                 before={openingExtensionDir ? <Spinner size="100" /> : undefined}
                 onClick={handleOpenExtensionDir}
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {t('featureUi.desktopAccess.browserControl.openExtensionFolder')}
                 </Text>
-              </Button>
-              <Button
+              </KitButton>
+              <KitButton
                 type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
                 disabled={disabled}
                 onClick={handleCopyExtensionPath}
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {pathCopied
                     ? t('featureUi.desktopAccess.browserControl.copied')
                     : t('featureUi.desktopAccess.browserControl.copyPath')}
                 </Text>
-              </Button>
+              </KitButton>
             </Box>
             {extensionActionError && (
               <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

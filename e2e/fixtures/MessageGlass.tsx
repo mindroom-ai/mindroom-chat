@@ -1,5 +1,6 @@
-import { Button, Text, color } from 'folds';
+import { Text, color } from 'folds';
 import parse from 'html-react-parser';
+import { KitButton } from '../../src/app/ui/kit/Button';
 import { CustomEditor, useEditor } from '../../src/app/editor/Editor';
 import { ThreadSummaryCard } from '../../src/app/messages/thread-summary/ThreadSummaryCard';
 import { ToolApprovalCard } from '../../src/app/approvals/ToolApprovalCard';
@@ -86,21 +87,21 @@ export function MessageGlass() {
             <b>web_search · 2 calls</b>
             <small>Research · Requested by Avery</small>
             <div className={approvals.Actions}>
-              <Button size="300" variant="Success" fill="Soft" outlined>
+              <KitButton tone="success">
                 Approve all 2 once
-              </Button>
-              <Button size="300" variant="Critical" fill="Soft" outlined>
+              </KitButton>
+              <KitButton tone="critical">
                 Deny all 2
-              </Button>
+              </KitButton>
             </div>
           </ApprovalGroup>
         </div>
         <div>
           <div className={approvals.Bar} data-testid="approval-bar">
             <small>2 calls paused for approval</small>
-            <Button size="300" variant="Warning" fill="Soft">
+            <KitButton tone="warning">
               Review 2
-            </Button>
+            </KitButton>
           </div>
           <div data-testid="composer">
             <CustomEditor editor={editor} editableName="Message" placeholder="Send a message" />

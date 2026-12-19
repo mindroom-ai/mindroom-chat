@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Box, Button, Icon, Icons, Text, color } from 'folds';
+import { Box, Icon, Icons, Text, color } from 'folds';
+import { KitButton } from '../../src/app/ui/kit/Button';
 import { Chip } from '../../src/app/ui/glass/GlassPrimitives';
 import { VoiceRecordingCapsule } from '../../src/app/composer/voice/VoiceRecordingCapsule';
 import { CollapsibleMessage } from '../../src/app/timeline/CollapsibleMessage';
@@ -115,9 +116,9 @@ export function ChatControlsGlass() {
               }}
               renderFileContent={(_file, renderRow) =>
                 renderRow(
-                  <Button size="300" variant="Secondary" fill="Soft">
+                  <KitButton>
                     Download · 2.4 KB
-                  </Button>
+                  </KitButton>
                 )
               }
             />

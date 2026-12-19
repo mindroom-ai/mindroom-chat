@@ -1,10 +1,11 @@
+import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { useId, useState, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { PHONE_NAV_MENU_BUTTON_ID, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
@@ -109,12 +110,12 @@ function ReturnToCallButton({ active }: { active: ActiveCall }) {
 
   return (
     <div className={css.ReturnToCallRow}>
-      <Button
+      <KitButton
         type="button"
-        variant="Success"
-        fill="Soft"
-        radii="Pill"
-        size="400"
+        tone="success"
+        pill
+        size="lg"
+        fullWidth
         className={css.ReturnToCallButton}
         data-speaking={speaking || undefined}
         aria-describedby={microphone ? undefined : mutedId}
@@ -124,7 +125,7 @@ function ReturnToCallButton({ active }: { active: ActiveCall }) {
         <Text as="span" size="T300" truncate>
           {label}
         </Text>
-      </Button>
+      </KitButton>
       {!microphone && (
         <span id={mutedId} hidden>
           {t('featureUi.calls.panel.microphoneOff')}

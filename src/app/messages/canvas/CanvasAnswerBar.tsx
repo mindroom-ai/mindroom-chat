@@ -1,7 +1,8 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { FailedSendActions } from '../FailedSendActions';
 import { summarizeCanvasData, type CanvasSubmission } from './canvasMessages';
 import { CANVAS_UNDO_DELAY_MS, inUndoFlow, type CanvasHost } from './useCanvasHost';
@@ -117,44 +118,35 @@ export function CanvasAnswerBar({
               )}
             </div>
             <div className={css.StagedActions}>
-              <Button
-                size="300"
-                variant="Secondary"
+              <KitButton
                 fill={inspecting ? 'Soft' : 'None'}
-                radii="300"
                 data-message-disclosure-toggle=""
                 aria-expanded={inspecting}
                 onClick={handleToggleInspect}
                 data-canvas-inspect
               >
-                <Text size="B300">{t('mindroomUi.canvas.data')}</Text>
-              </Button>
-              <Button
-                size="300"
-                variant="Secondary"
+                <Text as="span" size="B300">{t('mindroomUi.canvas.data')}</Text>
+              </KitButton>
+              <KitButton
                 fill={isCountdown ? 'Soft' : 'None'}
-                outlined={isCountdown}
-                radii="300"
                 onClick={host.discard}
                 data-canvas-discard
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {t(isUndoFlow ? 'mindroomUi.canvas.undo' : 'mindroomUi.canvas.discard')}
                 </Text>
-              </Button>
-              <Button
-                size="300"
-                variant={isCountdown ? 'Secondary' : 'Primary'}
+              </KitButton>
+              <KitButton
+                tone={isCountdown ? 'neutral' : 'primary'}
                 fill={isCountdown ? 'None' : 'Solid'}
                 disabled={staged.phase === 'arming' || busy}
                 onClick={host.send}
                 data-canvas-send
-                radii="300"
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {t(isUndoFlow ? 'mindroomUi.canvas.sendNow' : 'mindroomUi.canvas.send')}
                 </Text>
-              </Button>
+              </KitButton>
             </div>
           </div>
           {staged.resubmitted && (

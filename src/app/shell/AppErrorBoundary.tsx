@@ -1,7 +1,8 @@
 import { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
-import { Box, Button, Text, config } from 'folds';
+import { Box, Text, config } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { ErrorDetail } from '../ui/ErrorDetail';
@@ -43,11 +44,11 @@ export function AppCrashScreen({ error }: { error: unknown }) {
                 <ErrorDetail error={error} />
               </Text>
             </Box>
-            <Button variant="Primary" disabled={reloading} onClick={reload}>
+            <KitButton size="lg" fullWidth tone="primary" disabled={reloading} onClick={reload}>
               <Text as="span" size="B400">
                 {t('sharedUi.appUpdate.reload')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </Dialog>
       </Box>

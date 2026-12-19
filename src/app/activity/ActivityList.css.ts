@@ -1,10 +1,10 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
+import { ButtonFace } from '../ui/kit/Button.css';
 import { approvalArgumentsArea } from '../approvals/ApprovalArgumentFields.css';
-import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
-import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
+import { globalTouchTarget } from '../ui/styles/touchTarget';
 
 const { space, borderWidth } = config;
 /** A flex column, and a flex row centred across, the two layouts the list is built of. */
@@ -114,6 +114,7 @@ export const OpenButton = style({
     outline: `${borderWidth.B400} solid ${color.Primary.Main}`,
     outlineOffset: borderWidth.B400,
   },
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px', minInlineSize: '44px' } },
 });
 
 export const Muted = style({ fontWeight: 400 });
@@ -166,21 +167,12 @@ export const KindStopped = style({
   color: color.Critical.OnMain,
 });
 
-const bodyRowGap = toRem(2);
-export const Body = style({ ...stack, flexGrow: 1, minInlineSize: 0, rowGap: bodyRowGap });
+export const Body = style({ ...stack, flexGrow: 1, minInlineSize: 0, rowGap: toRem(2) });
 
-// The arguments toggle reaches above and below its box. Count the space already provided by
-// Body and Actions before reserving room between it, the opener and the answer buttons.
+// Activity supplies the width; timeline bubbles still size to their argument content.
 globalStyle(`${Body} > [data-approval-arguments]`, {
-  // Activity supplies the width; timeline bubbles still size to their argument content.
   containerName: approvalArgumentsArea,
   containerType: 'inline-size',
-  '@media': {
-    '(pointer: coarse)': {
-      paddingBlockStart: `max(0px, ${ACTION_TOUCH_ROW_GAP} / 2 - ${bodyRowGap})`,
-      paddingBlockEnd: `max(0px, ${ACTION_TOUCH_ROW_GAP} - ${bodyRowGap} - ${space.S200})`,
-    },
-  },
 });
 
 export const Line = style({
@@ -219,9 +211,7 @@ export const Actions = style({
   paddingBlockStart: space.S100,
   // The answer that replaces the buttons repeats the label: it wraps the same way.
   overflowWrap: 'anywhere',
-  // To a finger each 32 px action button reaches 6 px up and down (44 px); 12 px (`S300`) between
-  // wrapped rows keeps neighbours disjoint. Above the buttons, `S200` clears the opener;
-  // the arguments wrapper reserves any extra space its toggle needs.
+  // Keep the coarse gutters between in-flow targets, including when the actions wrap.
   '@media': {
     '(pointer: coarse)': {
       rowGap: space.S300,
@@ -236,20 +226,20 @@ export const Actions = style({
  * label's lines over the button above and the one below. A long word, such as a path, wraps too
  * rather than run past the button's sides.
  */
-export const ActionButton = style([
-  touchTarget('2px'),
-  {
-    selectors: {
-      '&&': {
-        height: 'auto',
-        minBlockSize: toRem(32),
-        paddingBlock: toRem(6),
-        textAlign: 'start',
-        overflowWrap: 'anywhere',
-      },
+export const ActionButton = style({
+  gap: space.S100,
+  selectors: {
+    '&&': {
+      paddingBlock: toRem(6),
+      textAlign: 'start',
+      overflowWrap: 'anywhere',
+      whiteSpace: 'normal',
     },
   },
-]);
+});
+globalStyle(`.${ActionButton} > .${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { paddingBlock: toRem(6) } },
+});
 
 /**
  * The footer's count of hidden runs: it takes the room its button leaves, so the button keeps
@@ -262,7 +252,6 @@ export const ShowMore = style({
   justifyContent: 'center',
   padding: `${space.S200} ${space.S300}`,
 });
-globalTouchTarget(`${ShowMore} > button`, '22px');
 
 export const Footer = style({
   ...strip,

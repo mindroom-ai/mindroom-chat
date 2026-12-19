@@ -1,6 +1,6 @@
 import { CSSProperties, ReactNode, useCallback, useEffect, useReducer, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import {
   VerificationPhase,
   VerificationRequestEvent,
@@ -11,6 +11,7 @@ import {
   type VerificationRequest,
   type Verifier,
 } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../../ui/kit/Button';
 import { SecurityDialog } from './SecurityDialog';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ContainerColor } from '../../ui/styles/ContainerColor.css';
@@ -146,24 +147,25 @@ function CompareEmoji({ sas }: CompareProps) {
       <Text size="T300">{t(`${KEY}.confirmTheEmojiBelowAreDisplayedOnBothDevicesInTheSame`)}</Text>
       <EmojiRow emoji={sas.sas.emoji} />
       <Box gap="200">
-        <Button
+        <KitButton
+          size="lg"
           style={{ flexGrow: 1 }}
-          variant="Primary"
+          tone="primary"
           fill="Solid"
           onClick={confirm}
           before={<Icon size="100" src={Icons.Check} />}
         >
-          <Text size="B400">{t(`${KEY}.theyMatch`)}</Text>
-        </Button>
-        <Button
+          <Text as="span" size="B400">{t(`${KEY}.theyMatch`)}</Text>
+        </KitButton>
+        <KitButton
+          size="lg"
           style={{ flexGrow: 1 }}
-          variant="Critical"
-          fill="Soft"
+          tone="critical"
           onClick={() => sas.mismatch()}
           before={<Icon size="100" src={Icons.Cross} />}
         >
-          <Text size="B400">{t(`${KEY}.doNotMatch`)}</Text>
-        </Button>
+          <Text as="span" size="B400">{t(`${KEY}.doNotMatch`)}</Text>
+        </KitButton>
       </Box>
     </Box>
   );
@@ -206,9 +208,9 @@ function VerificationStep({ request, onClose }: StepProps) {
           <b>{describeError(t, failure.error)}</b>
           <ErrorDetail error={failure.error} />
         </Text>
-        <Button variant="Secondary" fill="Soft" onClick={onClose}>
-          <Text size="B400">{t(`${KEY}.close`)}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth onClick={onClose}>
+          <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+        </KitButton>
       </Box>
     );
   }
@@ -231,9 +233,9 @@ function VerificationStep({ request, onClose }: StepProps) {
             <Text size="T300" style={{ color: color.Critical.Main }}>
               {t(`${KEY}.acceptStalled`)}
             </Text>
-            <Button variant="Secondary" fill="Soft" onClick={onClose}>
-              <Text size="B400">{t(`${KEY}.close`)}</Text>
-            </Button>
+            <KitButton size="lg" fullWidth onClick={onClose}>
+              <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+            </KitButton>
           </Box>
         );
       }
@@ -248,8 +250,10 @@ function VerificationStep({ request, onClose }: StepProps) {
       return (
         <Box direction="Column" gap="400">
           <Text size="T300">{t(`${KEY}.clickAcceptToStartTheVerificationProcess`)}</Text>
-          <Button
-            variant="Primary"
+          <KitButton
+            size="lg"
+            fullWidth
+            tone="primary"
             fill="Solid"
             disabled={accepting || request.accepting}
             before={
@@ -259,8 +263,8 @@ function VerificationStep({ request, onClose }: StepProps) {
             }
             onClick={accept}
           >
-            <Text size="B400">{t(`${KEY}.accept`)}</Text>
-          </Button>
+            <Text as="span" size="B400">{t(`${KEY}.accept`)}</Text>
+          </KitButton>
         </Box>
       );
     }
@@ -293,9 +297,9 @@ function VerificationStep({ request, onClose }: StepProps) {
             <Icon src={Icons.ShieldUser} style={{ color: color.Success.Main }} />
             <Text size="T300">{t(`${KEY}.yourDeviceIsVerified`)}</Text>
           </Box>
-          <Button variant="Primary" fill="Solid" onClick={onClose}>
-            <Text size="B400">{t(`${KEY}.okay`)}</Text>
-          </Button>
+          <KitButton size="lg" fullWidth tone="primary" fill="Solid" onClick={onClose}>
+            <Text as="span" size="B400">{t(`${KEY}.okay`)}</Text>
+          </KitButton>
         </Box>
       );
     case VerificationPhase.Cancelled:
@@ -303,9 +307,9 @@ function VerificationStep({ request, onClose }: StepProps) {
       return (
         <Box direction="Column" gap="400">
           <Text size="T300">{t(`${KEY}.verificationHasBeenCanceled`)}</Text>
-          <Button variant="Secondary" fill="Soft" onClick={onClose}>
-            <Text size="B400">{t(`${KEY}.close`)}</Text>
-          </Button>
+          <KitButton size="lg" fullWidth onClick={onClose}>
+            <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+          </KitButton>
         </Box>
       );
   }

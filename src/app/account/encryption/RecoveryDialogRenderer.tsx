@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import { useAtom } from 'jotai';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { hasServerEncryptionSetup } from '../devices/serverEncryptionSetup';
 import { DeviceVerificationSetup } from '../verification/DeviceVerificationSetup';
@@ -146,9 +147,9 @@ function OpenRecoveryDialog({ dialog, onChange }: OpenDialogProps) {
         <Text as="p" size="T300" role="alert" style={{ margin: 0 }}>
           {t(`${KEY}.setupCheckFailed`)}
         </Text>
-        <Button onClick={retry} fill="Solid" variant="Primary">
-          <Text size="B400">{t('sharedUi.partUnavailable.retry')}</Text>
-        </Button>
+        <KitButton size="lg" onClick={retry} fill="Solid" tone="primary">
+          <Text as="span" size="B400">{t('sharedUi.partUnavailable.retry')}</Text>
+        </KitButton>
       </SecurityDialog>
     );
   } else if (check === 'existing' && !resetConfirmed) {

@@ -1,5 +1,6 @@
 import { ComponentProps } from 'react';
-import { Box, Button, Text, color, config } from 'folds';
+import { Box, Text, color, config } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import { ClientConfigAuthenticationError } from '../config/ClientConfigLoader';
@@ -22,7 +23,7 @@ type ConfigConfigErrorProps = {
   authenticate: () => void;
 };
 
-type ConfigActionProps = Omit<ComponentProps<typeof Button>, 'onClick' | 'children'> & {
+type ConfigActionProps = Omit<ComponentProps<typeof KitButton>, 'onClick' | 'children'> & {
   label: string;
   /** Called without the click event, so callbacks never receive it as an argument. */
   onPress: () => void;
@@ -31,11 +32,11 @@ type ConfigActionProps = Omit<ComponentProps<typeof Button>, 'onClick' | 'childr
 function ConfigAction({ label, onPress, ...buttonProps }: ConfigActionProps) {
   const handleClick = () => onPress();
   return (
-    <Button {...buttonProps} onClick={handleClick}>
+    <KitButton size="lg" {...buttonProps} onClick={handleClick}>
       <Text as="span" size="B400">
         {label}
       </Text>
-    </Button>
+    </KitButton>
   );
 }
 
@@ -62,12 +63,12 @@ export function ConfigConfigError({ error, retry, ignore, authenticate }: Config
   );
   const recovery = sessionExpired ? (
     <ConfigAction
-      variant="Primary"
+      tone="primary"
       label={t('sharedUi.configConfig.signInAgain')}
       onPress={authenticate}
     />
   ) : (
-    <ConfigAction variant="Critical" label={t('sharedUi.configConfig.retry')} onPress={retry} />
+    <ConfigAction tone="critical" fill="Solid" label={t('sharedUi.configConfig.retry')} onPress={retry} />
   );
 
   return (
@@ -82,8 +83,6 @@ export function ConfigConfigError({ error, retry, ignore, authenticate }: Config
             {recovery}
             {ignore ? (
               <ConfigAction
-                variant="Secondary"
-                fill="Soft"
                 label={t('sharedUi.configConfig.continueOffline')}
                 onPress={ignore}
               />

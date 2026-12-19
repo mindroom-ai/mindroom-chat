@@ -993,9 +993,9 @@ test.describe('375 px', () => {
     const empty = compact.locator('[data-compact-room-empty-state="filtered"]');
     const reset = empty.getByRole('button', { name: 'Reset all', exact: true });
     await boxedTouchPoint(reset);
-    const line = await empty.locator('[data-empty-state-ring="neutral"]').evaluate((ring) =>
-      getComputedStyle(ring).borderTopColor
-    );
+    const line = await empty
+      .locator('[data-empty-state-ring="neutral"]')
+      .evaluate((ring) => getComputedStyle(ring).borderTopColor);
     const face = reset.locator(':scope > span');
     await expect(face).toHaveCSS('border-top-color', line);
     await expect(face).toHaveCSS('border-top-style', 'solid');

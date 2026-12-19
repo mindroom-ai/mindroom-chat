@@ -1,6 +1,7 @@
+import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler, useEffect, useState } from 'react';
-import { Avatar, Box, Button, Spinner, Text, color } from 'folds';
+import { Avatar, Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type MatrixClient, User, UserEvent } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -111,53 +112,40 @@ function AvatarTile() {
     <Box direction="Column" gap="200">
       <Text size="T200">{t('featureUi.settings.account.profile.areYouSureYouWantToRemove')}</Text>
       <Box gap="200" wrap="Wrap">
-        <Button
-          size="300"
-          radii="300"
-          variant="Critical"
-          fill="Soft"
+        <KitButton
+          tone="critical"
           disabled={busy !== undefined}
           before={busy === 'removing' ? <Spinner size="50" variant="Critical" /> : undefined}
           onClick={removeAvatar}
         >
-          <Text size="B300">{t('featureUi.settings.account.profile.removeAvatar')}</Text>
-        </Button>
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
+          <Text as="span" size="B300">{t('featureUi.settings.account.profile.removeAvatar')}</Text>
+        </KitButton>
+        <KitButton
           disabled={busy !== undefined}
           onClick={() => setConfirmRemove(false)}
         >
-          <Text size="B300">{t('featureUi.settings.account.accountDeactivation.cancel')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.settings.account.accountDeactivation.cancel')}</Text>
+        </KitButton>
       </Box>
     </Box>
   ) : (
     <Box gap="200" wrap="Wrap">
-      <Button
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
+      <KitButton
         disabled={locked || busy !== undefined}
         before={busy === 'uploading' ? <Spinner size="50" variant="Secondary" /> : undefined}
         onClick={pickImage}
       >
-        <Text size="B300">{t('featureUi.settings.account.profile.upload')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('featureUi.settings.account.profile.upload')}</Text>
+      </KitButton>
       {avatarUrl && !locked && (
-        <Button
-          size="300"
-          radii="300"
-          variant="Critical"
+        <KitButton
+          tone="critical"
           fill="None"
           disabled={busy !== undefined}
           onClick={() => setConfirmRemove(true)}
         >
-          <Text size="B300">{t('featureUi.settings.account.profile.remove')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.settings.account.profile.remove')}</Text>
+        </KitButton>
       )}
     </Box>
   );
@@ -225,17 +213,16 @@ function DisplayNameTile() {
             onChange={(event) => setDraft(event.currentTarget.value)}
           />
         </Box>
-        <Button
+        <KitButton
           type="submit"
-          variant="Primary"
+          tone="primary"
           fill="Soft"
-          size="400"
-          radii="300"
+          size="lg"
           disabled={saving || !canSave}
           before={saving ? <Spinner variant="Primary" fill="Soft" size="100" /> : undefined}
         >
-          <Text size="B400">{t('featureUi.settings.account.profile.save')}</Text>
-        </Button>
+          <Text as="span" size="B400">{t('featureUi.settings.account.profile.save')}</Text>
+        </KitButton>
       </Box>
       <FailureNote shown={failed} />
     </SettingTile>

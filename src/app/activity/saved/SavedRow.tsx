@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
 import type { SavedMessage } from '../../messages/saved/savedMessages';
@@ -77,15 +78,13 @@ export function SavedRow({
   return (
     <div role="listitem" className={css.Row}>
       <MessageReferencePreview item={item} onNavigate={onNavigate} />
-      <Button
-        size="300"
-        variant="Secondary"
+      <KitButton
         fill="None"
         disabled={readOnly || pending}
         onClick={() => onRemove(item)}
       >
-        <Text size="B300">{t('featureUi.savedMessages.remove')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('featureUi.savedMessages.remove')}</Text>
+      </KitButton>
     </div>
   );
 }

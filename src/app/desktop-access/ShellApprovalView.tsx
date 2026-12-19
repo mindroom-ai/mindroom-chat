@@ -1,7 +1,8 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import type { DesktopShellApprovalRequest } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
@@ -422,46 +423,37 @@ function ShellApprovalPending({
           </Box>
         )}
         <Box alignItems="Center" justifyContent="End" gap="200" wrap="Wrap">
-          <Button
+          <KitButton
             type="button"
-            size="300"
-            radii="300"
-            variant="Critical"
-            fill="Soft"
+            tone="critical"
             disabled={submitting}
             onClick={() => decide(false)}
           >
-            <Text size="B300">{t('deny')}</Text>
-          </Button>
-          <Button
+            <Text as="span" size="B300">{t('deny')}</Text>
+          </KitButton>
+          <KitButton
             type="button"
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
             disabled={!canApprove || submitting}
             onClick={() => decide(true, AUTO_APPROVE_15_MIN_SECONDS)}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {isArmed
                 ? t('autoApprove15m')
                 : t('autoApprove15mCountdown', { seconds: countdownText })}
             </Text>
-          </Button>
-          <Button
+          </KitButton>
+          <KitButton
             type="button"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Solid"
             disabled={!canApprove || submitting}
             before={submitting ? <Spinner size="100" /> : undefined}
             onClick={() => decide(true)}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {isArmed ? t('approveOnce') : t('approveOnceCountdown', { seconds: countdownText })}
             </Text>
-          </Button>
+          </KitButton>
         </Box>
       </div>
     </>

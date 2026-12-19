@@ -1,6 +1,7 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, useCallback, useMemo, useState } from 'react';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import type { IIdentityProvider, MatrixClient, MatrixError } from 'matrix-js-sdk';
@@ -123,11 +124,11 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
           )}
         </Text>
         {loginLink && (
-          <Button variant="Primary" size="500" onClick={() => void navigate(loginLink)}>
+          <KitButton fullWidth tone="primary" size="xl" onClick={() => void navigate(loginLink)}>
             <Text as="span" size="B500">
               {t('sharedUi.passwordResetForm.login')}
             </Text>
-          </Button>
+          </KitButton>
         )}
       </Box>
     );
@@ -189,10 +190,11 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
               value1: emailToken.email,
             })}
           </Text>
-          <Button
+          <KitButton
+            fullWidth
             type="button"
-            variant="Primary"
-            size="500"
+            tone="primary"
+            size="xl"
             disabled={busy}
             before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
             onClick={() => void resetPassword(emailToken).catch(() => undefined)}
@@ -200,20 +202,20 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
             <Text as="span" size="B500">
               {t('sharedUi.emailStage.continue')}
             </Text>
-          </Button>
+          </KitButton>
         </Box>
       ) : (
-        <Button
+        <KitButton
           type="submit"
-          variant="Primary"
-          size="500"
+          tone="primary"
+          size="xl"
           disabled={busy}
           before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
         >
           <Text as="span" size="B500">
             {t('sharedUi.passwordResetForm.resetPassword')}
           </Text>
-        </Button>
+        </KitButton>
       )}
     </Box>
   );

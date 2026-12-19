@@ -1,7 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { Checkbox } from '../../../ui/kit/Checkbox';
 import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type { AuthDict, IAuthData, MatrixClient } from 'matrix-js-sdk';
 import { PasswordInput } from '../../../ui/PasswordInput';
@@ -114,16 +115,16 @@ function WaitingPanel({
         </>
       )}
       <Box gap="200">
-        <Button type="button" variant="Primary" size="400" onClick={onContinue}>
+        <KitButton type="button" tone="primary" size="lg" onClick={onContinue}>
           <Text as="span" size="B400">
             {t('sharedUi.emailStage.continue')}
           </Text>
-        </Button>
-        <Button type="button" variant="Secondary" fill="Soft" size="400" onClick={onCancel}>
+        </KitButton>
+        <KitButton type="button" size="lg" onClick={onCancel}>
           <Text as="span" size="B400">
             {t('sharedUi.emailStage.cancel')}
           </Text>
-        </Button>
+        </KitButton>
       </Box>
     </Box>
   );
@@ -411,17 +412,18 @@ export function PasswordRegisterForm(props: {
           onCancel={() => resume(false)}
         />
       ) : (
-        <Button
+        <KitButton
+          fullWidth
           type="submit"
-          variant="Primary"
-          size="500"
+          tone="primary"
+          size="xl"
           disabled={busy}
           before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
         >
           <Text as="span" size="B500">
             {t('sharedUi.passwordRegisterForm.register')}
           </Text>
-        </Button>
+        </KitButton>
       )}
     </Box>
   );

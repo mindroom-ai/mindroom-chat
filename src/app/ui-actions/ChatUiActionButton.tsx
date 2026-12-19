@@ -2,7 +2,8 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { ChatUiActionContext, type TextRequest } from './ChatUiActionProvider';
 import { copyToClipboard } from '../lib/dom';
@@ -55,11 +56,11 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
       </Text>
       {canPost && (
         <Box alignItems="Center" gap="300" wrap="Wrap">
-          <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onClick}>
-            <Text size="B300">
+          <KitButton onClick={onClick}>
+            <Text as="span" size="B300">
               {t(`mindroomUi.uiActions.${composer === 'empty' ? 'askForText' : 'copyRequest'}`)}
             </Text>
-          </Button>
+          </KitButton>
           <Text size="T200" priority="400" role="status">
             {t(`mindroomUi.uiActions.askForTextStatus.${status[composer]}`)}
           </Text>
@@ -106,17 +107,13 @@ export function ChatUiActionButton({
   }
   const reason = actions.unavailable(action);
   const button = (
-    <Button
-      size="300"
-      variant="Secondary"
-      fill="Soft"
-      radii="300"
+    <KitButton
       disabled={!!reason}
       before={<Icon size="100" src={actionIcon(action)} />}
       onClick={() => actions.activate(event)}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">{label}</Text>
+    </KitButton>
   );
   if (compact) return button;
 

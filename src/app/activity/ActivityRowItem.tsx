@@ -1,8 +1,9 @@
 import { memo, useState, type MouseEvent, type JSX } from 'react';
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
@@ -120,11 +121,9 @@ function RowActions({
   let buttons: JSX.Element[] = [];
   if (row.type === 'invite') {
     buttons = [
-      <Button
+      <KitButton
         key="join"
-        size="300"
-        variant="Primary"
-        radii="300"
+        tone="primary"
         className={css.ActionButton}
         disabled={busy || !room}
         onClick={run(
@@ -132,20 +131,16 @@ function RowActions({
           t('activity.actions.joined')
         )}
       >
-        <Text size="B300">{t('activity.actions.join')}</Text>
-      </Button>,
-      <Button
+        <Text as="span" size="B300">{t('activity.actions.join')}</Text>
+      </KitButton>,
+      <KitButton
         key="decline"
-        size="300"
-        variant="Secondary"
-        fill="Soft"
-        radii="300"
         className={css.ActionButton}
         disabled={busy}
         onClick={run(() => declineInvite(mx, row.roomId), t('activity.actions.declined'))}
       >
-        <Text size="B300">{t('activity.actions.decline')}</Text>
-      </Button>,
+        <Text as="span" size="B300">{t('activity.actions.decline')}</Text>
+      </KitButton>,
     ];
   } else if (row.kind === 'approval' && row.signals.pendingApproval) {
     const record = row.signals.pendingApproval;
@@ -173,12 +168,10 @@ function RowActions({
     const question = row.signals.pendingQuestion;
     const threadId = row.entry.threadRootId;
     buttons = question.options.map((option) => (
-      <Button
+      <KitButton
         key={option.key}
-        size="300"
-        variant="Primary"
+        tone="primary"
         fill={option.key === question.recommendedKey ? 'Solid' : 'Soft'}
-        radii="300"
         className={css.ActionButton}
         disabled={busy}
         onClick={run(
@@ -186,13 +179,13 @@ function RowActions({
           t('activity.actions.answered', { label: option.label })
         )}
       >
-        <Text size="B300" {...ownDirectionBlock}>
+        <Text as="span" size="B300" {...ownDirectionBlock}>
           {option.label}
           {option.key === question.recommendedKey && (
             <> · {t('mindroomUi.messages.questionCard.recommended')}</>
           )}
         </Text>
-      </Button>
+      </KitButton>
     ));
   }
   if (buttons.length === 0) return null;

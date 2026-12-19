@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { PackAvatar } from '../packs/PackMetaEditor';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -40,15 +41,11 @@ export function UserPack({ onViewPack }: { onViewPack: (pack: ImagePack) => void
           title={name}
           description={t(`${USER_PACK}.imageCount`, { count: pack.images.collection.size })}
           after={
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
+            <KitButton
               onClick={() => onViewPack(pack)}
             >
-              <Text size="B300">{t(`${USER_PACK}.view`)}</Text>
-            </Button>
+              <Text as="span" size="B300">{t(`${USER_PACK}.view`)}</Text>
+            </KitButton>
           }
         />
       </SettingsCard>

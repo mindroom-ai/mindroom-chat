@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useSavedMessageItems, useToggleSaveMessage } from '../../messages/saved/useSavedMessages';
 import * as css from '../ActivityList.css';
 import { SavedRow } from './SavedRow';
@@ -39,14 +40,12 @@ export function SavedList({ onNavigate }: { onNavigate?: () => void }) {
       )}
       {items.length > limit && (
         <div className={css.ShowMore}>
-          <Button
-            size="300"
-            variant="Secondary"
+          <KitButton
             fill="None"
             onClick={() => setLimit(limit + PAGE_SIZE)}
           >
-            <Text size="B300">{t('featureUi.savedMessages.showMore')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.savedMessages.showMore')}</Text>
+          </KitButton>
         </div>
       )}
     </>

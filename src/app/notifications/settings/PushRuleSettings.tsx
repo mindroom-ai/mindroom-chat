@@ -1,7 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type IPushRule, type IPushRules, PushRuleKind } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -314,17 +315,15 @@ export function KeywordNotifications() {
               autoComplete="off"
             />
           </Box>
-          <Button
+          <KitButton
             type="submit"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Soft"
             disabled={!canAdd || adding}
             before={adding ? <Spinner size="50" variant="Primary" /> : undefined}
           >
-            <Text size="B300">{t(`${key}.save`)}</Text>
-          </Button>
+            <Text as="span" size="B300">{t(`${key}.save`)}</Text>
+          </KitButton>
         </Box>
         <FailedNote shown={failed} />
       </SettingTile>

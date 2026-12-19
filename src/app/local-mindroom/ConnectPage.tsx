@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import classNames from 'classnames';
-import { Box, Button, Scroll, Spinner, Text, color } from 'folds';
+import { Box, Scroll, Spinner, Text, color } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { Header } from '../ui/glass/GlassPrimitives';
 import * as css from '../account/auth/styles.css';
 import {
@@ -182,16 +183,14 @@ export function ConnectPage() {
         <Text size="T300" style={{ color: color.Warning.Main }}>
           {t('mindroomUi.local-mindroom.connect.frameWarning')}
         </Text>
-        <Button
-          variant="Primary"
-          size="400"
-          radii="300"
+        <KitButton
+          tone="primary"
+          size="lg"
           onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
           fill="Soft"
-          outlined
         >
-          <Text size="B400">{t('mindroomUi.local-mindroom.connect.openInNewTab')}</Text>
-        </Button>
+          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.openInNewTab')}</Text>
+        </KitButton>
       </>
     );
   } else if (!pairCode) {
@@ -211,16 +210,14 @@ export function ConnectPage() {
         <Text size="T300" priority="300">
           {t('mindroomUi.local-mindroom.connect.noAccountAppGuidance', { code: pairCode })}
         </Text>
-        <Button
-          variant="Primary"
-          size="400"
-          radii="300"
+        <KitButton
+          tone="primary"
+          size="lg"
           onClick={() => handleSignIn()}
           fill="Soft"
-          outlined
         >
-          <Text size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
-        </Button>
+          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
+        </KitButton>
       </>
     );
   } else {
@@ -236,24 +233,27 @@ export function ConnectPage() {
             {accounts.map(({ session }) => {
               const selected = session.sessionId === sessionId;
               return (
-                <Button
+                <KitButton
                   key={session.sessionId}
-                  variant={selected ? 'Primary' : 'Secondary'}
+                  tone={selected ? 'primary' : 'neutral'}
                   fill={selected ? 'Soft' : 'None'}
-                  size="400"
-                  radii="300"
+                  size="lg"
                   aria-pressed={selected}
                   disabled={pairState.status === 'approving'}
                   onClick={() => setChosenSessionId(session.sessionId)}
-                  style={{ justifyContent: 'flex-start' }}
-                  outlined={selected}
+                  fullWidth
                 >
-                  <Text size="B400" truncate>
+                  <Text
+                    as="span"
+                    size="B400"
+                    truncate
+                    style={{ inlineSize: '100%', textAlign: 'start' }}
+                  >
                     {session.lastKnownDisplayName
                       ? `${session.lastKnownDisplayName} (${session.userId})`
                       : session.userId}
                   </Text>
-                </Button>
+                </KitButton>
               );
             })}
           </Box>
@@ -320,21 +320,18 @@ export function ConnectPage() {
               </>
             )}
             {pairError instanceof HomeserverSignedOutError ? (
-              <Button
-                variant="Primary"
-                size="400"
-                radii="300"
+              <KitButton
+                tone="primary"
+                size="lg"
                 onClick={() => handleSignIn(getMxIdServer(account.session.userId))}
                 fill="Soft"
-                outlined
               >
-                <Text size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
-              </Button>
+                <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
+              </KitButton>
             ) : (
-              <Button
-                variant="Primary"
-                size="400"
-                radii="300"
+              <KitButton
+                tone="primary"
+                size="lg"
                 disabled={!canApprove}
                 onClick={() => void handleApprove()}
                 before={
@@ -342,15 +339,14 @@ export function ConnectPage() {
                     <Spinner variant="Primary" fill="Soft" size="200" />
                   )
                 }
-                outlined
                 fill="Soft"
               >
-                <Text size="B400">
+                <Text as="span" size="B400">
                   {t('mindroomUi.local-mindroom.connect.approveAs', {
                     userId: account.session.userId,
                   })}
                 </Text>
-              </Button>
+              </KitButton>
             )}
           </>
         )}
@@ -363,16 +359,12 @@ export function ConnectPage() {
       <Text size="H2">{t('mindroomUi.local-mindroom.localMindroom.connectLocalMindroom')}</Text>
       {content}
       {activeSession && (
-        <Button
-          variant="Secondary"
-          fill="Soft"
-          size="400"
-          radii="300"
+        <KitButton
+          size="lg"
           onClick={() => void navigate(getRootPath())}
-          outlined
         >
-          <Text size="B400">{t('mindroomUi.local-mindroom.connect.backToChat')}</Text>
-        </Button>
+          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.backToChat')}</Text>
+        </KitButton>
       )}
     </ConnectCard>
   );

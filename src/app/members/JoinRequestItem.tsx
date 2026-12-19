@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Avatar, Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room, RoomMember } from 'matrix-js-sdk';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../i18n/useRelativeTime';
@@ -127,11 +128,8 @@ export function JoinRequestItem({ room, member, canApprove, canDecline }: JoinRe
       )}
       <Box className={css.JoinRequestActions} gap="200" style={{ paddingTop: config.space.S100 }}>
         {canApprove && (
-          <Button
-            size="300"
-            variant="Success"
-            fill="Soft"
-            radii="300"
+          <KitButton
+            tone="success"
             disabled={busy}
             aria-label={t('featureUi.room.joinRequestItem.approveFromUser', { userId })}
             onClick={() => void run('approve')}
@@ -143,15 +141,12 @@ export function JoinRequestItem({ room, member, canApprove, canDecline }: JoinRe
               )
             }
           >
-            <Text size="B300">{t('featureUi.room.joinRequestItem.approve')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.room.joinRequestItem.approve')}</Text>
+          </KitButton>
         )}
         {canDecline && (
-          <Button
-            size="300"
-            variant="Critical"
-            fill="Soft"
-            radii="300"
+          <KitButton
+            tone="critical"
             disabled={busy}
             aria-label={t('featureUi.room.joinRequestItem.declineFromUser', { userId })}
             onClick={() => void run('decline')}
@@ -161,8 +156,8 @@ export function JoinRequestItem({ room, member, canApprove, canDecline }: JoinRe
               ) : undefined
             }
           >
-            <Text size="B300">{t('featureUi.room.joinRequestItem.decline')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.room.joinRequestItem.decline')}</Text>
+          </KitButton>
         )}
       </Box>
     </Box>

@@ -1,9 +1,10 @@
+import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
 import { Switch } from '../ui/kit/Switch';
 import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { type FormEvent, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   DesktopAccessSetBrowserConfigRequest,
@@ -315,24 +316,18 @@ export function BrowserControlSection({
       </span>
       {showExtensionInstall && <ExtensionStoreButton disabled={disabled} />}
       {connectionState === 'connected' ? (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
           disabled={disabled || busyKey !== null || !bridgeActive}
           before={busyKey === 'disconnect' ? <Spinner size="100" /> : undefined}
           onClick={handleDisconnect}
         >
-          <Text size="B300">{t('featureUi.desktopAccess.browserControl.disconnect')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.disconnect')}</Text>
+        </KitButton>
       ) : (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          radii="300"
-          variant={showExtensionInstall ? 'Secondary' : 'Primary'}
+          tone={showExtensionInstall ? 'neutral' : 'primary'}
           fill="Soft"
           disabled={
             disabled ||
@@ -346,8 +341,8 @@ export function BrowserControlSection({
           before={busyKey === 'connect' ? <Spinner size="100" /> : undefined}
           onClick={handleConnect}
         >
-          <Text size="B300">{t('featureUi.desktopAccess.browserControl.connect')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.connect')}</Text>
+        </KitButton>
       )}
     </Box>
   );
@@ -435,17 +430,15 @@ export function BrowserControlSection({
                   size="sm"
                 />
               </Box>
-              <Button
+              <KitButton
                 type="submit"
-                size="300"
-                radii="300"
-                variant="Primary"
+                tone="primary"
                 fill="Soft"
                 disabled={controlsDisabled || !cdpNeedsSave}
                 before={busyKey === 'cdp' ? <Spinner size="100" /> : undefined}
               >
-                <Text size="B300">{t('featureUi.desktopAccess.browserControl.save')}</Text>
-              </Button>
+                <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.save')}</Text>
+              </KitButton>
             </Box>
             {cdpError && (
               <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>

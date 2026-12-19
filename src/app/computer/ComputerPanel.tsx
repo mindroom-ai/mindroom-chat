@@ -8,8 +8,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { ConnectionError, type MatrixClient } from 'matrix-js-sdk';
+import { KitButton } from '../ui/kit/Button';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import {
   COMPUTER_UNREACHABLE_MESSAGE,
@@ -30,7 +31,7 @@ import * as css from './ComputerPanel.css';
 const LazyComputerScreen = lazyPart(() => import('./ComputerScreen'), ComputerScreenUnavailable);
 
 // Soft, outlined actions read as controls without a bright solid fill in dark themes.
-const actionButtonProps = { size: '300', fill: 'Soft', outlined: true, radii: '300' } as const;
+const actionButtonProps = { fill: 'Soft' } as const;
 
 type PanelPhase =
   'selecting' | 'connecting' | 'reconnecting' | 'ready' | 'disconnected' | 'stopped' | 'error';
@@ -731,41 +732,41 @@ export function ComputerPanel({
 
             <div className={css.Actions}>
               {phase === 'selecting' && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   disabled={!chosenAgent}
                   onClick={() => {
                     if (chosenAgent) setActiveAgentId(chosenAgent.userId);
                   }}
-                  variant="Primary"
+                  tone="primary"
                 >
-                  <Text size="B300">Watch computer</Text>
-                </Button>
+                  <Text as="span" size="B300">Watch computer</Text>
+                </KitButton>
               )}
               {canControl && status?.mode === 'view' && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleTakeControl()}
-                  variant="Primary"
+                  tone="primary"
                 >
-                  <Text size="B300">
+                  <Text as="span" size="B300">
                     {operation === 'take' ? 'Taking control…' : 'Take control'}
                   </Text>
-                </Button>
+                </KitButton>
               )}
               {inControl && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   disabled={!!operation || !continuationReady}
                   onClick={() => void handleResumeAgent()}
-                  variant="Primary"
+                  tone="primary"
                 >
-                  <Text size="B300">{operation === 'resume' ? 'Releasing…' : 'Resume agent'}</Text>
-                </Button>
+                  <Text as="span" size="B300">{operation === 'resume' ? 'Releasing…' : 'Resume agent'}</Text>
+                </KitButton>
               )}
               {inControl && connected && hasCoarsePointer() && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   aria-pressed={keyboardOpen}
                   // Focus stays in the keyboard's textarea, so a second tap closes the keyboard.
@@ -776,39 +777,37 @@ export function ComputerPanel({
                       ? screenRef.current?.closeKeyboard()
                       : screenRef.current?.openKeyboard()
                   }
-                  variant="Secondary"
                 >
-                  <Text size="B300">Keyboard</Text>
-                </Button>
+                  <Text as="span" size="B300">Keyboard</Text>
+                </KitButton>
               )}
               {(phase === 'disconnected' || phase === 'error') && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleReconnect()}
-                  variant="Secondary"
                 >
-                  <Text size="B300">Reconnect</Text>
-                </Button>
+                  <Text as="span" size="B300">Reconnect</Text>
+                </KitButton>
               )}
               {phase === 'stopped' && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   onClick={() => void handleReconnect()}
-                  variant="Primary"
+                  tone="primary"
                 >
-                  <Text size="B300">Start computer</Text>
-                </Button>
+                  <Text as="span" size="B300">Start computer</Text>
+                </KitButton>
               )}
               {sessionRef.current && phase !== 'stopped' && (
-                <Button
+                <KitButton
                   {...actionButtonProps}
                   disabled={!!operation}
                   onClick={() => void handleStop()}
-                  variant="Critical"
+                  tone="critical"
                 >
-                  <Text size="B300">{operation === 'stop' ? 'Stopping…' : 'Stop'}</Text>
-                </Button>
+                  <Text as="span" size="B300">{operation === 'stop' ? 'Stopping…' : 'Stop'}</Text>
+                </KitButton>
               )}
             </div>
           </div>

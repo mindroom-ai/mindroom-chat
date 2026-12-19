@@ -9,7 +9,8 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
-import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { Chip, IconButton, Modal } from '../../ui/glass/GlassPrimitives';
 import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
@@ -201,19 +202,17 @@ function OpenButton({
     ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed'))
     : (buttonText ?? defaultText);
   return (
-    <Button
+    <KitButton
       ref={buttonRef}
-      size={buttonSize}
-      radii="300"
-      variant={failed ? 'Critical' : 'Secondary'}
-      fill="Soft"
+      size={buttonSize === '300' ? 'md' : 'lg'}
+      tone={failed ? 'critical' : 'neutral'}
       before={icon}
       data-message-disclosure-toggle=""
       disabled={busy}
       onClick={onOpen}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">{label}</Text>
+    </KitButton>
   );
 }
 
@@ -423,11 +422,9 @@ export function DownloadFile({
   const failed = status === 'error';
 
   return (
-    <Button
-      size={buttonSize}
-      radii="300"
-      variant={failed ? 'Critical' : 'Secondary'}
-      fill="Soft"
+    <KitButton
+      size={buttonSize === '300' ? 'md' : 'lg'}
+      tone={failed ? 'critical' : 'neutral'}
       before={
         busy ? (
           <Spinner size="100" variant="Secondary" />
@@ -440,12 +437,12 @@ export function DownloadFile({
         save().catch(() => undefined);
       }}
     >
-      <Text size="B300">
+      <Text as="span" size="B300">
         {failed
           ? (errorButtonText ?? t('sharedUi.fileContent.retryDownload', { size }))
           : (buttonText ?? t('sharedUi.fileContent.downloadSize', { size }))}
       </Text>
-    </Button>
+    </KitButton>
   );
 }
 

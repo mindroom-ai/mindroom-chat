@@ -1,9 +1,10 @@
+import { KitButton } from '../ui/kit/Button';
 import { Chip, IconButton } from '../ui/glass/GlassPrimitives';
 import { Switch } from '../ui/kit/Switch';
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Avatar, Button, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Avatar, Icon, Icons, Text, type IconSrc } from 'folds';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { ownDirectionLine } from '../ui/directional';
@@ -361,39 +362,29 @@ export function ActivityApprovalButtons({
   return (
     <>
       {approvable && (
-        <Button
-          size="300"
-          variant="Success"
-          fill="Soft"
-          radii="300"
+        <KitButton
+          tone="success"
           className={css.ActionButton}
           disabled={disabled}
           onClick={onApprove}
         >
-          <Text size="B300">{t('activity.actions.approve')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('activity.actions.approve')}</Text>
+        </KitButton>
       )}
-      <Button
-        size="300"
-        variant="Secondary"
-        fill="Soft"
-        radii="300"
+      <KitButton
         className={css.ActionButton}
         disabled={disabled}
         onClick={onDeny}
       >
-        <Text size="B300">{t('activity.actions.deny')}</Text>
-      </Button>
-      <Button
-        size="300"
-        variant="Secondary"
+        <Text as="span" size="B300">{t('activity.actions.deny')}</Text>
+      </KitButton>
+      <KitButton
         fill="None"
-        radii="300"
         className={css.ActionButton}
         onClick={onDetails}
       >
-        <Text size="B300">{t('activity.actions.details')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('activity.actions.details')}</Text>
+      </KitButton>
     </>
   );
 }

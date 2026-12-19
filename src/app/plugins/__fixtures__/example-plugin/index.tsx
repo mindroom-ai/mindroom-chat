@@ -97,7 +97,7 @@ import {
   type RefObject,
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Avatar, Box, Button, Icon, Icons, Text, color, config, type RectCords } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, color, config, type RectCords } from 'folds';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import {
   commandUsage,
@@ -156,6 +156,7 @@ import {
   type RoomComputer,
 } from '@mindroom/client-sdk/server';
 import {
+  Button as SDKButton,
   animatePanel,
   Dialog,
   Header,
@@ -1300,12 +1301,11 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
       gap="100"
       style={{ marginBlockStart: config.space.S200 }}
     >
-      <Button
+      <SDKButton
         type="button"
-        variant="Primary"
+        tone="primary"
         fill="Soft"
-        size="300"
-        radii="Pill"
+        pill
         style={{
           minBlockSize: 44,
           blockSize: 'auto',
@@ -1324,7 +1324,7 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
         <Text as="span" size="B300" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           Save example transcript
         </Text>
-      </Button>
+      </SDKButton>
       {failed && (
         <Text as="span" size="T200" role="alert" style={{ color: color.Critical.Main }}>
           Could not save the transcript. Try again.

@@ -1,6 +1,7 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { TextAreaField } from '../../../ui/kit/TextAreaField';
 import { type FormEvent, useId, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, color } from 'folds';
+import { Box, Icon, Icons, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import type { RoomTextSettingDefinition } from './roomSettingDefinitions';
@@ -92,25 +93,19 @@ export function RoomTextSettingTile({
         </Text>
         <Box grow="Yes" />
         {canEdit && baseline !== '' && (
-          <Button
+          <KitButton
             type="button"
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
             disabled={sending}
             aria-label={t(`${STRINGS}.clearSetting`, { setting: label })}
             onClick={() => void write('').then((took) => took && setDraft(undefined))}
           >
-            <Text size="B300">{t(`${STRINGS}.clear`)}</Text>
-          </Button>
+            <Text as="span" size="B300">{t(`${STRINGS}.clear`)}</Text>
+          </KitButton>
         )}
         {canEdit && (
-          <Button
+          <KitButton
             type="submit"
-            size="300"
-            radii="300"
-            variant="Success"
+            tone="success"
             fill={justSaved ? 'None' : 'Solid'}
             className={justSaved ? css.Saved : undefined}
             disabled={!canSave}
@@ -123,8 +118,8 @@ export function RoomTextSettingTile({
               ) : undefined
             }
           >
-            <Text size="B300">{t(justSaved ? `${STRINGS}.saved` : `${STRINGS}.save`)}</Text>
-          </Button>
+            <Text as="span" size="B300">{t(justSaved ? `${STRINGS}.saved` : `${STRINGS}.save`)}</Text>
+          </KitButton>
         )}
       </Box>
       {/* A disabled button's new text is not read out; this line says the save went through. */}

@@ -1,7 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { Switch } from '../../ui/kit/Switch';
 import { useEffect, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { ClientEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { useSetting } from '../../preferences/useSetting';
@@ -28,17 +29,13 @@ function AccessTokenTile() {
       title={t(`${TOOLS}.accessToken`)}
       description={t(`${TOOLS}.copyAccessTokenToClipboard`)}
       after={
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
+        <KitButton
           onClick={() => void copyToClipboard(client.getAccessToken() ?? '').then(setCopied)}
         >
-          <Text size="B300">
+          <Text as="span" size="B300">
             {copied ? t('featureUi.settings.account.matrixId.copied') : t(`${TOOLS}.copy`)}
           </Text>
-        </Button>
+        </KitButton>
       }
     />
   );

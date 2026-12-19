@@ -1,7 +1,8 @@
 import { type CSSProperties, useState } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   buildCanvasDocument,
@@ -174,17 +175,12 @@ export function CanvasPanel({
       {versions && onSelectVersion && versions.current < versions.total && (
         <div className={css.Notice} role="status">
           <Text size="T300">{t('mindroomUi.canvas.earlierVersion')}</Text>
-          <Button
-            size="300"
-            variant="Secondary"
+          <KitButton
             disabled={host.locked}
             onClick={() => selectVersion(versions.total)}
-            fill="Soft"
-            outlined
-            radii="300"
           >
-            <Text size="B300">{t('mindroomUi.canvas.showLatest')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('mindroomUi.canvas.showLatest')}</Text>
+          </KitButton>
         </div>
       )}
 
@@ -202,16 +198,11 @@ export function CanvasPanel({
               : t('mindroomUi.canvas.loadFailed')}
           </Text>
           {displayed.status === 'failed' && onRetry && (
-            <Button
-              size="300"
-              variant="Secondary"
+            <KitButton
               onClick={onRetry}
-              fill="Soft"
-              outlined
-              radii="300"
             >
-              <Text size="B300">{t('mindroomUi.canvas.retry')}</Text>
-            </Button>
+              <Text as="span" size="B300">{t('mindroomUi.canvas.retry')}</Text>
+            </KitButton>
           )}
         </Box>
       )}
@@ -220,17 +211,12 @@ export function CanvasPanel({
           <Text className={css.Error} size="T300" role="alert">
             {t('mindroomUi.canvas.escaped')}
           </Text>
-          <Button
-            size="300"
-            variant="Secondary"
+          <KitButton
             data-canvas-reload
             onClick={() => setReloads((count) => count + 1)}
-            fill="Soft"
-            outlined
-            radii="300"
           >
-            <Text size="B300">{t('mindroomUi.canvas.reload')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('mindroomUi.canvas.reload')}</Text>
+          </KitButton>
         </Box>
       )}
       {host.linkDialog && <ExternalLinkDialog {...host.linkDialog} />}

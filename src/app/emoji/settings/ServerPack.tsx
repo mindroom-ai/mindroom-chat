@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { ImagePack } from '../custom/ImagePack';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useServerEmojiRoom } from '../server/useServerEmojiRoom';
@@ -37,8 +38,6 @@ const packName = (pack: ImagePack, fallback: string): string => {
 
 const SERVER_PACK_KEY = 'featureUi.settings.emojisStickers.serverPack';
 
-/** Shared look of the section's tile buttons; Permissions adds an outline. */
-const tileButton = { size: '300', variant: 'Secondary', fill: 'Soft', radii: '300' } as const;
 
 type ServerPackSectionProps = {
   room: Room;
@@ -74,9 +73,9 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
   const openPermissions = () => openRoomSettings(room.roomId, RoomSettingsPage.PermissionsPage);
 
   const permissionsButton = canChangePermissions ? (
-    <Button {...tileButton} outlined onClick={openPermissions}>
-      <Text size="B300">{t(`${SERVER_PACK_KEY}.permissions`)}</Text>
-    </Button>
+    <KitButton onClick={openPermissions}>
+      <Text as="span" size="B300">{t(`${SERVER_PACK_KEY}.permissions`)}</Text>
+    </KitButton>
   ) : undefined;
 
   const packTiles = shownPacks.map((pack) => (
@@ -85,9 +84,9 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
       key={pack.address?.stateKey ?? pack.id}
       title={packName(pack, sectionTitle)}
       after={
-        <Button {...tileButton} onClick={() => onViewPack(pack)}>
-          <Text size="B300">{viewLabel}</Text>
-        </Button>
+        <KitButton onClick={() => onViewPack(pack)}>
+          <Text as="span" size="B300">{viewLabel}</Text>
+        </KitButton>
       }
     />
   ));

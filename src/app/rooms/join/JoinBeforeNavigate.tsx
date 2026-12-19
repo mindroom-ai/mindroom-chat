@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { Avatar, Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -13,6 +13,7 @@ import {
   type RoomSummary,
   SyncState,
 } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { Page, PageHeader } from '../../ui/page/Page';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
@@ -171,17 +172,15 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
 
   return (
     <Box direction="Column" gap="200">
-      <Button
+      <KitButton
         className={roomCardCss.ActionButton}
-        variant={action.critical ? 'Critical' : 'Secondary'}
-        fill="Soft"
-        radii="300"
-        size="400"
+        tone={action.critical ? 'critical' : 'neutral'}
+        size="lg"
         disabled={busy || (!action.critical && pending?.preview && pending.roomId === roomId)}
         onClick={action.onClick}
       >
-        <Text size="B400">{action.label}</Text>
-      </Button>
+        <Text as="span" size="B400">{action.label}</Text>
+      </KitButton>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {t(action.critical ? 'sharedUi.invites.actionFailed' : 'sharedUi.roomCard.forgetFailed')}
@@ -324,9 +323,9 @@ function UnreachableRoom({
   const { t } = useTranslation();
   const { room, membership } = useMyMembership(roomId);
   const retryButton = (
-    <Button variant="Secondary" fill="Soft" radii="300" size="300" onClick={retry}>
-      <Text size="B300">{t('sharedUi.roomCard.retryRoomInfo')}</Text>
-    </Button>
+    <KitButton onClick={retry}>
+      <Text as="span" size="B300">{t('sharedUi.roomCard.retryRoomInfo')}</Text>
+    </KitButton>
   );
   const banned = membership === Membership.Ban;
   const left = membership === Membership.Leave || banned;
@@ -489,23 +488,22 @@ function SummaryCard({
                     isSpace={isSpace}
                   />
                 ))}
-              <Button
+              <KitButton
                 className={roomCardCss.ActionButton}
-                variant={knock ? 'Secondary' : 'Primary'}
+                tone={knock ? 'neutral' : 'primary'}
                 fill="Solid"
-                radii="300"
-                size="400"
+                size="lg"
                 disabled={knock ? access.requested : access.succeeded}
                 onClick={access.activate}
               >
-                <Text size="B400" truncate>
+                <Text as="span" size="B400" truncate>
                   {knock
                     ? access.requested
                       ? t('sharedUi.roomCard.requestSent')
                       : t('sharedUi.roomCard.requestToJoin')
                     : t('sharedUi.roomCard.join')}
                 </Text>
-              </Button>
+              </KitButton>
               {access.joinError !== undefined && <JoinFailure error={access.joinError} />}
             </>
           )}
@@ -545,9 +543,9 @@ function PageBack({ addresses, phone }: { addresses: string[]; phone: boolean })
   return phone ? (
     <PhoneBackButton onBack={leave} />
   ) : (
-    <Button variant="Secondary" fill="Soft" radii="300" size="300" onClick={leave}>
-      <Text size="B300">{t('mindroomUi.threads.mindroomRoomViewHeader.back')}</Text>
-    </Button>
+    <KitButton onClick={leave}>
+      <Text as="span" size="B300">{t('mindroomUi.threads.mindroomRoomViewHeader.back')}</Text>
+    </KitButton>
   );
 }
 

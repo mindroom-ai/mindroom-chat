@@ -1,9 +1,10 @@
+import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Switch } from '../../ui/kit/Switch';
 import { Button as kitButton } from '../../ui/kit/Button.css';
 import { flowActionLink } from '../../ui/styles/actionLink.css';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { ViewerOverlay } from '../../messages/content/FileContent';
@@ -87,18 +88,13 @@ function DiagnosticsExport() {
       title={t('featureUi.settings.about.onDeviceDiagnostics')}
       description={description}
       after={
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          outlined
+        <KitButton
           disabled={exporting}
           onClick={() => void handleExport()}
           before={exporting ? <Spinner size="100" /> : undefined}
         >
-          <Text size="B300">{t('featureUi.settings.about.exportDiagnostics')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.settings.about.exportDiagnostics')}</Text>
+        </KitButton>
       }
     />
   );
@@ -182,17 +178,12 @@ function DeepTraceSetting() {
       description={description}
       after={
         <Box alignItems="Center" gap="200">
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="Soft"
-            radii="300"
-            outlined
+          <KitButton
             disabled={pending}
             onClick={() => void handleClear()}
           >
-            <Text size="B300">{t('featureUi.settings.about.clearTrace')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.settings.about.clearTrace')}</Text>
+          </KitButton>
           <Switch
             checked={enabled}
             onChange={(next) => void handleToggle(next)}
@@ -276,12 +267,12 @@ function TourSetting({ onStart }: { onStart: () => void }) {
 
   const buttons = (
     <Box wrap="Wrap" gap="200">
-      <Button size="300" radii="300" variant="Primary" fill="Soft" onClick={() => start('quick')}>
-        <Text size="B300">{t('tour.offer.quick')}</Text>
-      </Button>
-      <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={() => start('full')}>
-        <Text size="B300">{t('tour.offer.full')}</Text>
-      </Button>
+      <KitButton tone="primary" fill="Soft" onClick={() => start('quick')}>
+        <Text as="span" size="B300">{t('tour.offer.quick')}</Text>
+      </KitButton>
+      <KitButton onClick={() => start('full')}>
+        <Text as="span" size="B300">{t('tour.offer.full')}</Text>
+      </KitButton>
     </Box>
   );
 
@@ -377,11 +368,9 @@ function AppUpdateSetting() {
       description={<span role="status">{description}</span>}
       after={
         readyVersion !== undefined ? (
-          <Button
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Solid"
-            size="300"
-            radii="300"
             before={
               restarting ? (
                 <Spinner variant="Primary" fill="Solid" size="100" />
@@ -392,25 +381,20 @@ function AppUpdateSetting() {
             disabled={restarting}
             onClick={handleRestart}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {restarting
                 ? t('sharedUi.appUpdate.updating')
                 : t('featureUi.settings.about.restartToUpdate')}
             </Text>
-          </Button>
+          </KitButton>
         ) : (
-          <Button
-            variant="Secondary"
-            fill="Soft"
-            size="300"
-            radii="300"
-            outlined
+          <KitButton
             before={checking ? <Spinner size="100" /> : undefined}
             disabled={checking}
             onClick={() => void handleCheck()}
           >
-            <Text size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
+          </KitButton>
         )
       }
     />
@@ -615,17 +599,13 @@ function ThirdPartyNotices() {
           <TextViewer name={title} langName="text" text={text} requestClose={close} />
         </ViewerOverlay>
       )}
-      <Button
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
+      <KitButton
         disabled={loading}
         onClick={() => void open()}
         before={loading ? <Spinner size="100" /> : <Icon size="100" src={Icons.File} />}
       >
-        <Text size="B300">{title}</Text>
-      </Button>
+        <Text as="span" size="B300">{title}</Text>
+      </KitButton>
       {failed && (
         <Text size="T200" style={{ color: color.Critical.Main }}>
           {t('errors.noConnection')}

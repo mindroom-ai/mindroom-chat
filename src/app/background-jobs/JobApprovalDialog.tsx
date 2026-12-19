@@ -1,7 +1,8 @@
+import { KitButton } from '../ui/kit/Button';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   ApprovalDialog,
@@ -137,20 +138,15 @@ function ThreadJobApprovalDialog({
   const activeEventIds = eventIds ?? candidateEventIds;
   const openThreadButton =
     threadId !== viewThreadId ? (
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        variant="Secondary"
-        fill="Soft"
-        outlined
-        radii="300"
         onClick={() => {
           navigateRoomThread(room.roomId, threadId);
           onClose();
         }}
       >
-        <Text size="B300">{t('roomSchedules.openThread')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('roomSchedules.openThread')}</Text>
+      </KitButton>
     ) : null;
 
   let pendingBody: React.ReactNode = null;
@@ -169,19 +165,16 @@ function ThreadJobApprovalDialog({
             {t(HISTORY_ERROR_KEYS[context.error])}
           </Text>
           <div className={approvalCss.Actions}>
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              variant="Primary"
+              tone="primary"
               fill="Soft"
-              outlined
-              radii="300"
               onClick={context.refresh}
             >
-              <Text size="B300">
+              <Text as="span" size="B300">
                 {t('mindroomUi.messages.threadApprovalControls.retryHistory')}
               </Text>
-            </Button>
+            </KitButton>
             {openThreadButton}
           </div>
         </>

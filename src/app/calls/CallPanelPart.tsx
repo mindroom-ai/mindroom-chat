@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../matrix/hooks/useRoomMeta';
 import { type PartLoadRetry, lazyPart } from '../lib/lazyPart';
@@ -32,30 +33,24 @@ export function CallPanelUnavailable({
   const unavailable = (
     <PartUnavailable retryLoad={retryLoad}>
       {callHere && (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          radii="300"
-          variant="Critical"
-          fill="Soft"
+          tone="critical"
           onClick={() => {
             // The call is over for this device either way; a failed leave leaves nothing to do.
             endCall().catch(() => undefined);
           }}
         >
-          <Text size="B300">{t('featureUi.call.callControls.end')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.call.callControls.end')}</Text>
+        </KitButton>
       )}
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        radii="300"
-        variant="Secondary"
         fill="None"
         onClick={onClose}
       >
-        <Text size="B300">{t('featureUi.calls.panel.dismiss')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('featureUi.calls.panel.dismiss')}</Text>
+      </KitButton>
     </PartUnavailable>
   );
   if (!frame) return unavailable;

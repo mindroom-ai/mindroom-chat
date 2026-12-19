@@ -1,7 +1,8 @@
-import { Box, Button, Text, config } from 'folds';
+import { Box, Text, config } from 'folds';
 import { useSetAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
@@ -40,16 +41,14 @@ export function CompactRoomWithoutThreads({ room }: { room: Room }) {
               {t('tour.entries.noThreadsHint')}
             </Text>
           )}
-          <Button
+          <KitButton
             data-tour-entry="empty-room"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="None"
             onClick={() => setTour({ level: 'quick' })}
           >
-            <Text size="B300">{t('tour.entries.howThreadsWork')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('tour.entries.howThreadsWork')}</Text>
+          </KitButton>
         </Box>
       </Box>
     </div>

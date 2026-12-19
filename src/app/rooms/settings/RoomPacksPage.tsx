@@ -1,6 +1,7 @@
+import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import React, { type FormEvent, useMemo, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
@@ -86,16 +87,13 @@ function NewPackForm({
             size="sm"
           />
         </Box>
-        <Button
+        <KitButton
           type="submit"
-          size="300"
-          radii="300"
-          variant="Success"
-          fill="Soft"
+          tone="success"
           disabled={!trimmed || creating}
         >
-          <Text size="B300">{t(`${PACKS}.create`)}</Text>
-        </Button>
+          <Text as="span" size="B300">{t(`${PACKS}.create`)}</Text>
+        </KitButton>
       </Box>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -130,15 +128,15 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
       after={
         <Box gap="200" alignItems="Center">
           {!marked && (
-            <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={onView}>
-              <Text size="B300">{t(`${PACKS}.view`)}</Text>
-            </Button>
+            <KitButton onClick={onView}>
+              <Text as="span" size="B300">{t(`${PACKS}.view`)}</Text>
+            </KitButton>
           )}
           {canEdit &&
             (marked ? (
-              <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={onToggleMark}>
-                <Text size="B300">{t('sharedUi.imageTile.undo')}</Text>
-              </Button>
+              <KitButton onClick={onToggleMark}>
+                <Text as="span" size="B300">{t('sharedUi.imageTile.undo')}</Text>
+              </KitButton>
             ) : (
               <IconButton
                 size="300"
@@ -193,26 +191,21 @@ function DeletePacksBar({
           <Text size="T300">{t(`${PACKS}.deleteSelectedPacks`, { count })}</Text>
         </Box>
         <Box gap="200">
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
             disabled={deleting}
             onClick={onCancel}
           >
-            <Text size="B300">{t(`${PACKS}.cancel`)}</Text>
-          </Button>
-          <Button
-            size="300"
-            radii="300"
-            variant="Critical"
+            <Text as="span" size="B300">{t(`${PACKS}.cancel`)}</Text>
+          </KitButton>
+          <KitButton
+            fill="Solid"
+            tone="critical"
             disabled={deleting}
             before={deleting ? <Spinner size="100" variant="Critical" fill="Solid" /> : undefined}
             onClick={onDelete}
           >
-            <Text size="B300">{t(`${PACKS}.delete`)}</Text>
-          </Button>
+            <Text as="span" size="B300">{t(`${PACKS}.delete`)}</Text>
+          </KitButton>
         </Box>
       </Box>
       {failed && (

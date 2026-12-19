@@ -10,10 +10,11 @@ import {
 } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useAtom, useAtomValue } from 'jotai';
-import { Button, Icon, Icons, Spinner, Text } from 'folds';
+import { Icon, Icons, Spinner, Text } from 'folds';
 import { IconListSearch } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { useAgentAuditAvailable } from '../agent-audit/useAgentAudit';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
@@ -414,15 +415,12 @@ function ActivityListContent({
               </div>
               {hasMore && (
                 <div ref={moreRef} className={css.ShowMore}>
-                  <Button
-                    size="300"
-                    variant="Secondary"
+                  <KitButton
                     fill="None"
-                    radii="300"
                     onClick={appendPage}
                   >
-                    <Text size="B300">{t('threadsPage.showMore')}</Text>
-                  </Button>
+                    <Text as="span" size="B300">{t('threadsPage.showMore')}</Text>
+                  </KitButton>
                 </div>
               )}
             </>
@@ -431,47 +429,39 @@ function ActivityListContent({
             <div className={css.Footer}>
               <Icon size="100" src={Icons.Thread} />
               {showAutomations ? (
-                <Button
-                  size="300"
-                  variant="Secondary"
+                <KitButton
                   fill="None"
-                  radii="300"
                   className={css.ActionButton}
                   onClick={() => setShowAutomations(false)}
                 >
-                  <Text size="B300">{t('activity.hideAutomations')}</Text>
-                </Button>
+                  <Text as="span" size="B300">{t('activity.hideAutomations')}</Text>
+                </KitButton>
               ) : (
                 <>
                   <Text size="T200" className={css.FooterText}>
                     {t('activity.automationsHidden', { count: hiddenAutomations })}
                   </Text>
-                  <Button
-                    size="300"
-                    variant="Primary"
+                  <KitButton
+                    tone="primary"
                     fill="None"
-                    radii="300"
                     className={css.ActionButton}
                     onClick={() => setShowAutomations(true)}
                   >
-                    <Text size="B300">{t('activity.showAutomations')}</Text>
-                  </Button>
+                    <Text as="span" size="B300">{t('activity.showAutomations')}</Text>
+                  </KitButton>
                 </>
               )}
             </div>
           )}
           {hasInvites && (
             <div className={css.Footer}>
-              <Button
-                size="300"
-                variant="Secondary"
+              <KitButton
                 fill="None"
-                radii="300"
                 className={css.ActionButton}
                 onClick={openInvites}
               >
-                <Text size="B300">{t('activity.allInvites')}</Text>
-              </Button>
+                <Text as="span" size="B300">{t('activity.allInvites')}</Text>
+              </KitButton>
             </div>
           )}
         </>

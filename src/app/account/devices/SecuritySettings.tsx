@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { SettingTile } from '../../ui/SettingTile';
 import { DeviceVerificationSetup } from '../verification/DeviceVerificationSetup';
 import { ResetVerificationDialog } from '../verification/ResetVerificationDialog';
@@ -53,31 +54,26 @@ function DeviceVerificationTile({ crossSigning }: { crossSigning: boolean }) {
       description={t('featureUi.settings.devices.toVerifyDeviceIdentityAndGrantAccess')}
       after={
         crossSigning ? (
-          <Button
+          <KitButton
             // Not the Enable button reused: focus returning to Enable after the setup must not
             // land on Reset.
             key="reset"
-            size="300"
-            radii="300"
-            variant="Critical"
-            fill="Soft"
+            tone="critical"
             onClick={() => setStep('confirm-reset')}
           >
-            <Text size="B300">{t('featureUi.settings.devices.verification.reset')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.settings.devices.verification.reset')}</Text>
+          </KitButton>
         ) : (
-          <Button
+          <KitButton
             key="enable"
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="Solid"
             disabled={checking}
             before={checking ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
             onClick={enable}
           >
-            <Text size="B300">{t('featureUi.settings.devices.verification.enable')}</Text>
-          </Button>
+            <Text as="span" size="B300">{t('featureUi.settings.devices.verification.enable')}</Text>
+          </KitButton>
         )
       }
     >

@@ -8,9 +8,10 @@ import React, {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, as } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, as } from 'folds';
 import classNames from 'classnames';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
+import { KitButton } from '../../ui/kit/Button';
 import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { BlurHash, getInfoBlurHash } from '../../ui/media/BlurHash';
@@ -287,20 +288,18 @@ export const ImageContent = as<'div', ImageContentProps>(
     );
 
     const more = !!albumMore && !markedAsSpoiler && (
-      <Button
+      <KitButton
         type="button"
-        variant="Secondary"
         fill="None"
-        radii="Pill"
-        size="300"
+        pill
         className={classNames(css.PhotoMore, !fallback && css.PhotoMoreOverlay)}
         aria-label={t('sharedUi.imageContent.viewMorePhotos', { count: albumMore })}
         onClick={showViewer}
       >
-        <Text size="B300" dir="ltr">
+        <Text as="span" size="B300" dir="ltr">
           {t('sharedUi.imageContent.morePhotos', { count: albumMore })}
         </Text>
-      </Button>
+      </KitButton>
     );
     const previewStyle = albumMore === undefined ? (style ?? { aspectRatio }) : undefined;
     const preview = (
@@ -374,19 +373,16 @@ export const ImageContent = as<'div', ImageContentProps>(
         )}
         {needsLoad && (
           <CenteredLayer aboveBadge={!!more}>
-            <Button
-              variant="Secondary"
+            <KitButton
               fill="Solid"
-              radii="300"
-              size="300"
               aria-labelledby={showFilename ? `${filenameId}-view ${filenameId}` : undefined}
               data-message-disclosure-toggle=""
               onClick={load}
             >
-              <Text id={`${filenameId}-view`} size="B300">
+              <Text as="span" id={`${filenameId}-view`} size="B300">
                 {t('sharedUi.imageContent.view')}
               </Text>
-            </Button>
+            </KitButton>
           </CenteredLayer>
         )}
         {(srcState.status === AsyncStatus.Loading || (src && !loaded && !failed)) &&
@@ -397,11 +393,8 @@ export const ImageContent = as<'div', ImageContentProps>(
           )}
         {loadFailed && (
           <CenteredLayer aboveBadge={!!more}>
-            <Button
-              variant="Critical"
-              fill="Soft"
-              radii="300"
-              size="300"
+            <KitButton
+              tone="critical"
               aria-labelledby={showFilename ? `${filenameId}-retry ${filenameId}` : undefined}
               data-message-disclosure-toggle=""
               onClick={() => {
@@ -411,10 +404,10 @@ export const ImageContent = as<'div', ImageContentProps>(
               }}
               before={<Icon size="50" src={Icons.Warning} />}
             >
-              <Text id={`${filenameId}-retry`} size="B300">
+              <Text as="span" id={`${filenameId}-retry`} size="B300">
                 {t('sharedUi.imageContent.retry')}
               </Text>
-            </Button>
+            </KitButton>
           </CenteredLayer>
         )}
         {ready && actions}

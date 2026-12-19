@@ -609,7 +609,7 @@ test.describe('lone Settings actions', () => {
           if (zoom === PAGE_ZOOM_MIN) expect(faceHeight).toBeLessThan(44);
           else expect(faceHeight).toBeGreaterThan(44);
 
-          // SettingTile expands each axis to 44px without shrinking a larger face.
+          // Kit owns a 44px in-flow root minimum; SettingTile reserves a slot for that root.
           const targetWidth = Math.max(44, width);
           const targetHeight = Math.max(44, height);
           expect(slotBox.width).toBeGreaterThanOrEqual(targetWidth);

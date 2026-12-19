@@ -1,5 +1,6 @@
 import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
 import { Dialog, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
@@ -298,8 +299,10 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
             <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
               {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
             </Text>
-            <Button
-              variant="Primary"
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="primary"
               disabled={busy}
               before={
                 recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined
@@ -309,12 +312,12 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.signInAgain')}
               </Text>
-            </Button>
-            <Button variant="Critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
+            </KitButton>
+            <KitButton size="lg" fullWidth tone="critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.removeAccount')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </Dialog>
       </Box>
@@ -351,14 +354,14 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <Button variant="Primary" disabled={busy} onClick={onRetry}>
+            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={onRetry}>
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.retry')}
               </Text>
-            </Button>
-            <Button
-              variant="Secondary"
-              fill="Soft"
+            </KitButton>
+            <KitButton
+              size="lg"
+              fullWidth
               disabled={busy}
               before={recovery.clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
               onClick={recovery.clearCache}
@@ -366,12 +369,12 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               <Text as="span" size="B400">
                 {recovery.clearCacheLabel}
               </Text>
-            </Button>
-            <Button variant="Critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
+            </KitButton>
+            <KitButton size="lg" fullWidth tone="critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.removeAccount')}
               </Text>
-            </Button>
+            </KitButton>
           </Box>
         </Dialog>
       </Box>

@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { type PartLoadRetry, lazyPart } from '../lib/lazyPart';
 import { PartUnavailable } from '../ui/PartUnavailable';
 import type { SubagentsPanel } from './SubagentsPanel';
@@ -16,9 +17,9 @@ function SubagentsPanelUnavailable({
   const { t } = useTranslation();
   return (
     <PartUnavailable retryLoad={retryLoad}>
-      <Button type="button" size="300" variant="Secondary" fill="None" onClick={onClose}>
-        <Text size="B300">{t('mindroomUi.subagents.close')}</Text>
-      </Button>
+      <KitButton type="button" fill="None" onClick={onClose}>
+        <Text as="span" size="B300">{t('mindroomUi.subagents.close')}</Text>
+      </KitButton>
     </PartUnavailable>
   );
 }

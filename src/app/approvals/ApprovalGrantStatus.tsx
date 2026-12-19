@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import {
   ApprovalControlProps,
   getApprovalCapabilities,
@@ -45,19 +46,15 @@ export function ApprovalGrantStatus({
       )}
       <small>{t('mindroomUi.messages.approvalGrantStatus.argumentsMayDifferBetweenCalls')}</small>
       {canRevoke && (
-        <Button
-          size="300"
-          variant="Critical"
-          fill="Soft"
-          outlined
+        <KitButton
+          tone="critical"
           disabled={!!action && action.status !== 'error'}
           onClick={() => {
             if (canSend) void submit(record, { revoke: true });
           }}
-          radii="300"
         >
-          <Text size="B300">{t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}</Text>
+        </KitButton>
       )}
       {action?.status === 'submitted' && (
         <p role="status">

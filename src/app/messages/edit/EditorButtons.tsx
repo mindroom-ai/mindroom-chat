@@ -1,5 +1,6 @@
+import { KitButton } from '../../ui/kit/Button';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 
 export function EditorButtons({
   busy,
@@ -14,29 +15,23 @@ export function EditorButtons({
   return (
     <Box gap="200" alignItems="Center">
       {onSave && (
-        <Button
+        <KitButton
           type="button"
-          size="300"
-          radii="300"
-          variant="Primary"
+          tone="primary"
           disabled={busy}
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
           onClick={onSave}
         >
-          <Text size="B300">{t('featureUi.room.message.messageEditor.save')}</Text>
-        </Button>
+          <Text as="span" size="B300">{t('featureUi.room.message.messageEditor.save')}</Text>
+        </KitButton>
       )}
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
         disabled={busy}
         onClick={onCancel}
       >
-        <Text size="B300">{t('featureUi.room.message.messageEditor.cancel')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('featureUi.room.message.messageEditor.cancel')}</Text>
+      </KitButton>
     </Box>
   );
 }

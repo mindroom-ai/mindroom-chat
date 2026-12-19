@@ -1,7 +1,8 @@
 import { FormEventHandler, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixError, UIAuthCallback } from 'matrix-js-sdk';
-import { Box, Button, Spinner, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
 import { DialogTitleBar } from './DialogTitleBar';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -139,13 +140,13 @@ function SetupVerification({
       <Box as="form" onSubmit={handleSubmit} direction="Column" gap="400">
         <Text size="T300">{t('sharedUi.recoveryPassword.setupIntro')}</Text>
         <NewRecoveryPasswordFields disabled={busy} />
-        <Button type="submit" before={spinner} disabled={busy} variant="Primary">
-          <Text size="B400">{t('sharedUi.deviceVerificationSetup.continue')}</Text>
-        </Button>
+        <KitButton size="lg" fullWidth type="submit" before={spinner} disabled={busy} tone="primary">
+          <Text as="span" size="B400">{t('sharedUi.deviceVerificationSetup.continue')}</Text>
+        </KitButton>
         {!busy && (
-          <Button type="button" variant="Secondary" fill="None" onClick={onCancel}>
-            <Text size="B400">{t('sharedUi.recoveryPassword.notNow')}</Text>
-          </Button>
+          <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
+            <Text as="span" size="B400">{t('sharedUi.recoveryPassword.notNow')}</Text>
+          </KitButton>
         )}
         {inputError !== undefined && (
           <Text role="alert" style={{ color: color.Critical.Main }} size="T200">

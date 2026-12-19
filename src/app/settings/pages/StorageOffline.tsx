@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
@@ -36,12 +37,7 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
             </span>
           }
           after={
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              outlined
+            <KitButton
               onClick={() => {
                 setNotice(undefined);
                 void clearAllCacheAndReload(client).catch((error: unknown) => {
@@ -51,8 +47,8 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
                 });
               }}
             >
-              <Text size="B300">{t('featureUi.settings.about.clearCache')}</Text>
-            </Button>
+              <Text as="span" size="B300">{t('featureUi.settings.about.clearCache')}</Text>
+            </KitButton>
           }
         />
       </SettingsSection>

@@ -1,6 +1,7 @@
+import { KitButton } from '../../../ui/kit/Button';
 import { TextField } from '../../../ui/kit/TextField';
 import React, { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { Badge, Box, Button, Spinner, Text, color } from 'folds';
+import { Badge, Box, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { MatrixError, type Room } from 'matrix-js-sdk';
 import { SettingTile } from '../../../ui/SettingTile';
@@ -47,16 +48,13 @@ function SmallButton({
   critical?: boolean;
 }) {
   return (
-    <Button
-      size="300"
-      radii="300"
-      fill="Soft"
-      variant={critical ? 'Critical' : 'Secondary'}
+    <KitButton
+      tone={critical ? 'critical' : 'neutral'}
       disabled={disabled}
       onClick={onClick}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">{label}</Text>
+    </KitButton>
   );
 }
 
@@ -262,15 +260,13 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
                 }
               />
             </Box>
-            <Button
+            <KitButton
               type="submit"
-              size="300"
-              radii="300"
-              variant="Primary"
+              tone="primary"
               disabled={busy || !draft.trim()}
             >
-              <Text size="B300">{t(`${KEY}.save`)}</Text>
-            </Button>
+              <Text as="span" size="B300">{t(`${KEY}.save`)}</Text>
+            </KitButton>
           </Box>
           <Text size="T200" priority="300">
             {t(`${KEY}.publishRequiresLocalAddress`)}

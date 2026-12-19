@@ -1,5 +1,6 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 
@@ -120,9 +121,11 @@ export const Actions = style({
 });
 
 export const SecondaryActionButton = style({
-  borderColor: color.SurfaceVariant.ContainerLine,
-  selectors: {
-    '&:hover:not(:disabled), &:active:not(:disabled)': {
+  selectors: { '&&': { borderColor: color.SurfaceVariant.ContainerLine } },
+});
+globalStyle(`${SecondaryActionButton} > ${ButtonFace}`, {
+  '@media': {
+    '(pointer: coarse) and (forced-colors: none)': {
       borderColor: color.SurfaceVariant.ContainerLine,
     },
   },

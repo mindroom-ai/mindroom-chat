@@ -1,5 +1,4 @@
 import React, { createRef, useEffect } from 'react';
-import { Button } from 'folds';
 import { Provider, atom, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
@@ -19,6 +18,7 @@ import {
   type UploadResponse,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../ui/kit/Button';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import type { TUploadContent } from '../matrix/matrix';
 import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
@@ -1336,7 +1336,7 @@ describe('composer', () => {
         });
         expect(state.startSendSession).not.toHaveBeenCalled();
         act(() => state.editorProps?.onKeyDown?.({ key: 'Tab', preventDefault: vi.fn() }));
-        await act(async () => renderer!.root.findByType(Button).props.onClick());
+        await act(async () => renderer!.root.findByType(KitButton).props.onClick());
         expect(state.startSendSession).toHaveBeenCalledWith(
           expect.objectContaining({ midTurnMode: mode, explicitMidTurnMode: true })
         );

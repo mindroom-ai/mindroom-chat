@@ -1,7 +1,8 @@
 import { type MouseEvent, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import type { Options as FocusTrapOptions } from 'focus-trap';
-import { Box, Button, Icon, Icons, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Text, color, config } from 'folds';
+import { KitButton } from '../../../ui/kit/Button';
 import { PopOut } from '../../../ui/directional';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -306,16 +307,12 @@ export function RoomPermissionsPage({ room, space = false, requestClose }: Permi
             title={t(`${POWERS}.powerLevels`)}
             description={t(`${POWERS}.manageAndCustomizeIncrementalPowerLevelsFor`)}
             after={
-              <Button
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
+              <KitButton
                 disabled={!canEdit}
                 onClick={() => setEditingPowers(true)}
               >
-                <Text size="B300">{t(`${POWERS}.edit`)}</Text>
-              </Button>
+                <Text as="span" size="B300">{t(`${POWERS}.edit`)}</Text>
+              </KitButton>
             }
           />
           <Box gap="200" wrap="Wrap">
