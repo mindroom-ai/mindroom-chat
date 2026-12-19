@@ -52,8 +52,7 @@ type CanvasSlots = ReturnType<typeof createCanvasPlacementSlots>;
 type CanvasPortal = {
   slots: CanvasSlots;
   slot?: CanvasSlot;
-  uploading: boolean;
-  onUploadPendingChange: (pending: boolean) => void;
+  onUploadPendingChange: (host: symbol, pending: boolean) => void;
 };
 
 const inSlot = (portal: CanvasPortal | undefined, body: ReactNode) => {
@@ -183,6 +182,12 @@ function InteractiveInlineCanvas({
   const share = useCanvasStateShare(mx, room, action.eventId, shared);
   // The page waits until its saved state is read, so it starts from it.
   const loaded = page.status === 'ready' && saved.ready ? page : undefined;
+  const [uploadOwner] = useState(() => Symbol());
+  const onUploadPendingChange = portal?.onUploadPendingChange;
+  useLayoutEffect(
+    () => () => onUploadPendingChange?.(uploadOwner, false),
+    [onUploadPendingChange, uploadOwner]
+  );
   const authorized = () => {
     const config = getClientConfig();
     return (
@@ -247,7 +252,7 @@ function InteractiveInlineCanvas({
         );
       },
       canFinishUpload: authorized,
-      onUploadPendingChange: portal.onUploadPendingChange,
+      onUploadPendingChange: (pending) => portal.onUploadPendingChange(uploadOwner, pending),
     },
     onSaveState: (change, byUser) => {
       saved.save(change);
@@ -544,32 +549,30 @@ function InlineCanvas({
     );
   return (
     <InlineCanvasControlsFocus>
-      {(controlsRef) => (
-        <>
-          {(!inPanel || portal?.uploading) && (
-            <InteractiveInlineCanvas
-              {...props}
+      {(controlsRef) =>
+        inPanel ? (
+          inSlot(
+            portal,
+            <InlineCanvasPresentation
+              action={action}
+              canvas={action.canvas}
               agentName={agentName}
               controlsRef={controlsRef}
-              portal={inPanel && portal ? { ...portal, slot: undefined } : portal}
-            />
-          )}
-          {inPanel &&
-            inSlot(
-              portal,
-              <InlineCanvasPresentation
-                action={action}
-                canvas={action.canvas}
-                agentName={agentName}
-                controlsRef={controlsRef}
-              >
-                <Text size="T300" priority="300" role="status" data-canvas-in-panel>
-                  {t('mindroomUi.canvas.shownInPanel')}
-                </Text>
-              </InlineCanvasPresentation>
-            )}
-        </>
-      )}
+            >
+              <Text size="T300" priority="300" role="status" data-canvas-in-panel>
+                {t('mindroomUi.canvas.shownInPanel')}
+              </Text>
+            </InlineCanvasPresentation>
+          )
+        ) : (
+          <InteractiveInlineCanvas
+            {...props}
+            agentName={agentName}
+            controlsRef={controlsRef}
+            portal={portal}
+          />
+        )
+      }
     </InlineCanvasControlsFocus>
   );
 }
@@ -612,11 +615,13 @@ function OwnedInlineCanvas({
   slots: CanvasSlots;
 }) {
   const location = useSyncExternalStore(slots.subscribe, () => slots.locationOf(eventId));
-  const uploading = useRef(false);
+  const uploading = useRef<symbol>(undefined);
   const [, refresh] = useReducer((count: number) => count + 1, 0);
-  const onUploadPendingChange = useCallback((pending: boolean) => {
+  const onUploadPendingChange = useCallback((host: symbol, pending: boolean) => {
+    // A detached host's upload can finish after a new host has started its own.
+    if (!pending && uploading.current !== host) return;
     // Record this synchronously in case the row leaves before the host can render again.
-    uploading.current = pending;
+    uploading.current = pending ? host : undefined;
     refresh();
   }, []);
   // Eviction drops the portal and iframe, but keeps the host until a confirmed upload settles.
@@ -627,7 +632,6 @@ function OwnedInlineCanvas({
       portal={{
         slots,
         slot: typeof location === 'object' ? location : undefined,
-        uploading: uploading.current,
         onUploadPendingChange,
       }}
     />

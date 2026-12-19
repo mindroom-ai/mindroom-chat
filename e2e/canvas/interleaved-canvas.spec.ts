@@ -379,6 +379,64 @@ const expectOneAnswer = async (room: PanelRoom, canvasId: string) => {
     ]);
 };
 
+test('restores the panel draft while the original confirmed answer is still uploading', async ({
+  page,
+  context,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, room.rootId);
+  const replyId = await beginReply();
+  const html = `${SAVING_FORM}<script>
+    document.querySelector('form').addEventListener('formdata', ({ formData }) =>
+      formData.set('detail', 'Dispatch note. '.repeat(6000)));
+  </script>`;
+  const canvasId = await canvas(FIRST, { canvas: { title: FIRST, html } });
+  await replaceReply(replyId, {
+    msgtype: 'm.text',
+    body: `[Canvas: ${FIRST}](${href(canvasId)})`,
+    format: LINK_FORMAT,
+    formatted_body: `<p><a href="${href(canvasId)}">Canvas: ${FIRST}</a></p>`,
+    'io.mindroom.stream_status': 'completed',
+  });
+  const inline = row(replyId).getByRole('group', { name: FIRST, exact: true });
+  const form = inline.frameLocator('iframe').frameLocator('iframe');
+  const panel = panelLocator(page, 'canvas');
+  const finish = deferred<void>();
+  const upload = (url: URL) => url.searchParams.get('filename') === 'message-content.json';
+  await context.route(upload, async (route) => {
+    await finish.promise;
+    await route.continue();
+  });
+
+  try {
+    await form.getByRole('textbox', { name: 'Choice' }).fill('North region');
+    await form.getByRole('button', { name: 'Choose' }).click();
+    await inline.locator('[data-canvas-inspect]').click();
+    const [request] = await Promise.all([
+      page.waitForRequest((candidate) => upload(new URL(candidate.url()))),
+      inline.locator('[data-canvas-send]').click(),
+    ]);
+    const payload = request.postDataJSON() as {
+      'io.mindroom.canvas_response': { data: { choice: string } };
+    };
+    expect(payload['io.mindroom.canvas_response'].data.choice).toBe('North region');
+
+    await inline.getByRole('button', { name: 'Open canvas', exact: true }).click();
+    await expect(inline.getByText('Shown in the panel')).toBeVisible();
+    const panelInput = panel.frameLocator('iframe').frameLocator('iframe').getByRole('textbox');
+    await panelInput.fill('South region');
+    await closePanel(page, 'canvas');
+    await expect(form.getByRole('textbox')).toHaveValue('South region');
+    await expect(form.locator('output')).toHaveText('South region');
+    expect(await responses(room)).toEqual([]);
+  } finally {
+    finish.resolve();
+  }
+  await expect
+    .poll(() => responses(room))
+    .toEqual([expect.objectContaining({ canvas_event_id: canvasId, label: 'Region chosen' })]);
+});
+
 test('keeps a staged standalone Canvas on resume while an untouched Canvas yields', async ({
   page,
   context,

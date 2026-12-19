@@ -824,19 +824,20 @@ describe('InlineCanvasFrame as a host', () => {
     renderRow(true);
     return { request, evict, renderRow, location: () => slots.locationOf(eventId) };
   };
-  const startLongAnswer = async () => {
+  const startLongAnswer = async (label = 'Draft') => {
     let finishUpload: (() => void) | undefined;
-    const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementation(
+    const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finishUpload = () => resolve({ content_uri: 'mxc://example.org/answer' });
         }) as never
     );
-    post(submit(true, 'Draft', { text: 'A long paragraph. '.repeat(4000) }));
+    const previousUploads = upload.mock.calls.length;
+    post(submit(true, label, { text: 'A long paragraph. '.repeat(4000) }));
     await later(CANVAS_SEND_ARM_DELAY_MS + CANVAS_UNDO_DELAY_MS);
-    expect(upload).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(previousUploads);
     await act(async () => sendButton()!.click());
-    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(previousUploads + 1);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(status()).not.toMatch(/^Sent to /);
     return () => act(async () => finishUpload!());
@@ -1393,6 +1394,26 @@ describe('InlineCanvasFrame as a host', () => {
     await finishUpload();
     expect(sendMessage).not.toHaveBeenCalled();
     expect(status()).toBe('');
+  });
+
+  it('keeps Discard for the new host when a detached host finishes its upload', async () => {
+    const { evict, renderRow } = boundCanvas();
+    const finishFirst = await startLongAnswer('First');
+    renderRow(true, true, { panel: true });
+    renderRow(true);
+    expect(discardButton()).toBeNull();
+    const finishSecond = await startLongAnswer('Second');
+
+    await finishFirst();
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+      [CANVAS_RESPONSE_KEY]: { label: 'First' },
+    });
+    evict();
+    renderRow(true);
+    expect(discardButton()?.textContent).toBe('Discard');
+    act(() => discardButton()!.click());
+    await finishSecond();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it('keeps an answer still uploading, and its Discard, when the page starts again', async () => {
