@@ -47,6 +47,7 @@ import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import { LinkedThreadsChip } from './links/LinkedThreadsChip';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -819,15 +820,14 @@ export function ThreadContextBanner({
                         {(title || hasScheduled || hasTriggers) && metadataDot}
                         <SubtitleStatus snoozed text={snoozedText} />
                         {headerModel.canEdit && (
-                          <button
-                            type="button"
+                          <InlineAction
                             className={css.SubtitleAction}
                             data-thread-unsnooze="true"
                             disabled={headerModel.pickerDisabled}
                             onClick={handleUnsnooze}
                           >
                             {t('thread.unsnooze')}
-                          </button>
+                          </InlineAction>
                         )}
                       </Box>
                     )}
@@ -835,14 +835,13 @@ export function ThreadContextBanner({
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled || hasTriggers || snoozedText) && metadataDot}
                         <SubtitleStatus text={t('threadActions.ignored')} />
-                        <button
-                          type="button"
+                        <InlineAction
                           className={css.SubtitleAction}
                           data-thread-unignore="true"
                           onClick={() => unignoreThread(store, room.roomId, threadRootId)}
                         >
                           {t('threadActions.unignore')}
-                        </button>
+                        </InlineAction>
                       </Box>
                     )}
                     {showResolver && (

@@ -20,6 +20,7 @@ import { useSnoozeNow } from '../threads/tags/useSnoozeNow';
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { Badge } from './HomeAsk';
 import * as noticeCss from '../account/onboarding/WelcomeNotice.css';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './Home.css';
 
 /** How many threads Home lists. */
@@ -134,15 +135,14 @@ export function HomeRecentThreads() {
         <Text as="h2" size="L400" priority="300" id="home-recent-threads">
           {t('home.recent.title')}
         </Text>
-        <button
-          type="button"
+        <InlineAction
           className={noticeCss.NoticeAction}
           onClick={() => void navigate(getThreadsPath())}
         >
           <Text as="span" size="T200">
             {t('home.recent.allThreads')}
           </Text>
-        </button>
+        </InlineAction>
       </div>
       <ul className={css.ThreadList}>
         {entries.map((entry) => (

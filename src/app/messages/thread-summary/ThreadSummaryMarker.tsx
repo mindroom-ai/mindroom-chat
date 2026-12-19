@@ -8,6 +8,7 @@ import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { ThreadSummaryMarkerPlan } from '../../event-store/threads/threadSummaryTimeline';
 import { OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
 import { threadSummaryProvenance } from './threadSummaryProvenance';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './ThreadSummaryMarker.css';
 
 type ThreadSummaryMarkerProps = {
@@ -68,9 +69,8 @@ export function ThreadSummaryMarker({
         </Text>
       )}
       {onOpenSettings && (
-        <button
+        <InlineAction
           ref={linkRef}
-          type="button"
           className={css.MarkerSettingsLink}
           onClick={() => {
             close();
@@ -78,7 +78,7 @@ export function ThreadSummaryMarker({
           }}
         >
           {t('mindroomUi.messages.mindroomThreadSummaryMarker.titleSettings')}
-        </button>
+        </InlineAction>
       )}
     </div>
   );

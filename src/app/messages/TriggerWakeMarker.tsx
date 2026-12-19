@@ -51,6 +51,7 @@ import {
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
 import { Time } from './Time';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './TriggerWakeMarker.css';
 
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
@@ -246,8 +247,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
     const label = t(`${KEY}.triggerLabel`, { id });
     metaItems.push(
       roomId && currentRoom?.roomId === roomId ? (
-        <button
-          type="button"
+        <InlineAction
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
@@ -260,7 +260,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
           }
         >
           {label}
-        </button>
+        </InlineAction>
       ) : (
         label
       )

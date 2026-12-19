@@ -191,17 +191,21 @@ export function AccountMenu({
                     {t('featureUi.accountMenu.otherAccounts')}
                   </Text>
                   {onManageAccounts && (
-                    <button
-                      type="button"
+                    <MenuItem
                       role="menuitem"
+                      size="300"
+                      radii="300"
+                      variant="Surface"
                       className={css.ManageButton}
                       // Named by its visible label, as voice control needs; the heading tells
                       // a screen reader what it manages.
                       aria-describedby={othersHeadingId}
                       onClick={closeThen(onManageAccounts)}
                     >
-                      {t('featureUi.accountMenu.manage')}
-                    </button>
+                      <Text as="span" size="T200">
+                        {t('featureUi.accountMenu.manage')}
+                      </Text>
+                    </MenuItem>
                   )}
                 </div>
                 {others.map((account) => (

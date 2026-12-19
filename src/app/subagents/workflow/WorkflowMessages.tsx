@@ -11,6 +11,7 @@ import type {
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { ownDirectionBlock } from '../../ui/directional';
 import { messageEndpointName, routeEndpointName } from './workflowGraphModel';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as msgCss from './workflowMessages.css';
 import * as css from './workflowPanel.css';
 
@@ -165,9 +166,9 @@ export function WorkflowMessagesTab({
 
   const renderEndpoint = (id: string | null, name: string) =>
     id && nodesById.has(id) ? (
-      <button type="button" className={msgCss.MessageNodeLink} onClick={() => onJumpToNode(id)}>
+      <InlineAction className={msgCss.MessageNodeLink} onClick={() => onJumpToNode(id)}>
         <bdi>{name}</bdi>
-      </button>
+      </InlineAction>
     ) : (
       <bdi className={css.StrongText}>{name}</bdi>
     );

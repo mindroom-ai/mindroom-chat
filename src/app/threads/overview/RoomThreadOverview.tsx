@@ -14,6 +14,7 @@ import { IconCheck, IconRobot } from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './RoomThreadOverview.css';
 import { useFilterIconGesture } from './useFilterIconGesture';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
@@ -318,14 +319,13 @@ export function RoomThreadOverview({
         <Text size="T200">
           {t('mindroomUi.threads.roomThreadOverview.noThreadsMatchCurrentFilters')}
         </Text>
-        <button
-          type="button"
+        <InlineAction
           className={css.ResetLink}
           onClick={onReset}
           aria-label={t('mindroomUi.threads.roomThreadOverview.resetAllThreadFilters')}
         >
           <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.reset')}</Text>
-        </button>
+        </InlineAction>
       </div>
     );
 

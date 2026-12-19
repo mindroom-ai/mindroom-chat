@@ -1,8 +1,6 @@
 import { globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 
-const reducedMotion = '(prefers-reduced-motion: reduce)';
-
 const cardBase = style({
   display: 'flex',
   flexDirection: 'column',

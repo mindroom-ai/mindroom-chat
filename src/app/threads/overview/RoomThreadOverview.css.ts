@@ -536,18 +536,7 @@ export const EmptyState = style({
 });
 
 export const ResetLink = style({
-  color: color.SurfaceVariant.OnContainer,
   textDecoration: 'underline',
   textUnderlineOffset: toRem(2),
-  cursor: 'pointer',
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  font: 'inherit',
-  selectors: {
-    '&:focus-visible': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: '1px',
-    },
-  },
+  selectors: { '&&': { color: color.SurfaceVariant.OnContainer } },
 });

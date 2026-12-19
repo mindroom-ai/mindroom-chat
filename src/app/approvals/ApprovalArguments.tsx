@@ -8,6 +8,7 @@ import { downloadSidecarBlob } from '../event-store/cache/sidecarDownload';
 import { useRevealOnOpen } from '../ui/disclosureReveal';
 import { ApprovalArgumentFields } from './ApprovalArgumentFields';
 import { approvalPreviewArguments, approvalPreviewCaptions } from './approvalLabels';
+import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './ApprovalArgumentFields.css';
 
 const PREVIEW_FIELDS = 3;
@@ -106,9 +107,12 @@ export function ApprovalArguments({
                   ? t('mindroomUi.messages.approvalArguments.loadingCompleteArguments')
                   : t('mindroomUi.messages.approvalArguments.onlyATruncatedPreviewIsAvailable')}
               {error && (
-                <button type="button" onClick={() => setRetry((value) => value + 1)}>
-                  {t('mindroomUi.messages.approvalArguments.retry')}
-                </button>
+                <>
+                  {' '}
+                  <InlineAction onClick={() => setRetry((value) => value + 1)}>
+                    {t('mindroomUi.messages.approvalArguments.retry')}
+                  </InlineAction>
+                </>
               )}
             </p>
           )}
