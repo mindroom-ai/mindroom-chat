@@ -1222,12 +1222,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
-  const isOpeningRowHidden = (event: MatrixEvent, id = event.getId() ?? '') =>
-    threadHiddenIds.has(id) ||
-    closedBreakKeys.has(id) ||
-    ignoredUsersSet.has(event.getSender() ?? '') ||
-    isHiddenBeforeTurnFolds(event) ||
-    isTurnQuietMarker(event);
+  const isOpeningRowHidden = useCallback(
+    (event: MatrixEvent, id = event.getId() ?? '') =>
+      threadHiddenIds.has(id) ||
+      closedBreakKeys.has(id) ||
+      ignoredUsersSet.has(event.getSender() ?? '') ||
+      isHiddenBeforeTurnFolds(event) ||
+      isTurnQuietMarker(event),
+    [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+  );
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1467,6 +1470,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ready: !hideOpeningThreadRows && threadTailLoaded,
     findOpen: find.open,
     rows: ownThreadEvents,
+    revision: dataRevision + session.snapshot.timelineRevision,
     isHidden: isOpeningRowHidden,
     scrollElement,
     range: virtualizer.range,

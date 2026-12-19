@@ -105,8 +105,7 @@ export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent,
-  boundary?: ThreadReceiptState
+  detached?: MatrixEvent
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
@@ -118,7 +117,7 @@ export const getUnreadThreadReply = (
     ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest) return undefined;
-  return isReplyUnread(thread, userId, latest, boundary, lookup, detached) ? latest : undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (

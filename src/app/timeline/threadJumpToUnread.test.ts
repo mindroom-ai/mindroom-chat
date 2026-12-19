@@ -1,10 +1,7 @@
 import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import {
-  getThreadReadState,
-  getUnreadThreadReply,
-} from '../event-store/threads/roomThreadList';
-import { findThreadUnreadBeforeLanding } from './threadJumpToUnread';
+import { getThreadReadState, getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { findFirstThreadUnread } from './threadJumpToUnread';
 
 const roomId = '!garden:example.org';
 const viewer = '@reader:example.org';
@@ -28,8 +25,17 @@ const message = (
       ...content,
     },
   });
+const finish = (id: string, ts: number) =>
+  message(`$finish-${id}`, ts, {
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: 'Ready',
+      'io.mindroom.stream_status': 'completed',
+    },
+  });
 
-it('finds the first eligible reply above the landing, or nothing for just one unread', () => {
+it('finds the first eligible reply after the receipt snapshot', () => {
   const room = new Room(
     roomId,
     createClient({ baseUrl: 'https://example.org', userId: viewer }),
@@ -51,14 +57,7 @@ it('finds the first eligible reply above the landing, or nothing for just one un
     rows.find((event) => event.getId() === id)
   );
   const find = (boundary = getThreadReadState(thread, viewer)!, loaded = rows) =>
-    findThreadUnreadBeforeLanding(
-      loaded,
-      thread,
-      viewer,
-      boundary,
-      '$latest',
-      (event) => event.getId() === '$hidden'
-    );
+    findFirstThreadUnread(loaded, thread, viewer, boundary, (event) => event.getId() === '$hidden');
   const read = (id: string, ts: number) =>
     room.addReceipt(
       new MatrixEvent({
@@ -72,19 +71,10 @@ it('finds the first eligible reply above the landing, or nothing for just one un
   read(rootId, 8);
   expect(find()?.getId()).toBe('$first');
   read('$first', 9);
-  expect(find()).toBeUndefined();
+  expect(find()?.getId()).toBe('$latest');
   expect(
-    find({ readPositions: new Map([['$unloaded', 5]]), readUpToTs: 5 }, rows.slice(-1))
+    find({ readPositions: new Map([['$unloaded', 5]]), readUpToTs: 5 }, rows.slice(0, 5))
   ).toBeUndefined();
-  const finish = (id: string, ts: number) =>
-    message(`$finish-${id}`, ts, {
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Ready',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
   rows.at(-2)!.makeReplaced(finish('$first', 11));
   rows.at(-1)!.makeReplaced(finish('$latest', 10));
   expect(find()?.getId()).toBe('$first');
@@ -108,15 +98,6 @@ it('includes the first row when it finishes last and is itself the unread badge 
   const thread = room.createThread(rootId, root, [], false);
   const early = message('$early', 2);
   const later = message('$later', 3);
-  const finish = (id: string, ts: number) =>
-    message(`$finish-${id}`, ts, {
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Ready',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
   later.makeReplaced(finish('$later', 4));
   early.makeReplaced(finish('$early', 5));
   const rows = [root, early, later];
@@ -124,13 +105,6 @@ it('includes the first row when it finishes last and is itself the unread badge 
   const badge = getUnreadThreadReply(thread, viewer)!;
   expect(badge).toBe(early);
   expect(
-    findThreadUnreadBeforeLanding(
-      rows,
-      thread,
-      viewer,
-      getThreadReadState(thread, viewer)!,
-      badge.getId()!,
-      () => false
-    )
+    findFirstThreadUnread(rows, thread, viewer, getThreadReadState(thread, viewer)!, () => false)
   ).toBe(early);
 });
