@@ -240,7 +240,7 @@ function AgentRenderBody({
                 <InlineCanvasFrame
                   key={slot.eventId}
                   event={event}
-                  drawn={drawnCanvases}
+                  placement={{ drawn: drawnCanvases, label: slot.label }}
                   fallback={domToReact([domNode], resolved)}
                 />
               );

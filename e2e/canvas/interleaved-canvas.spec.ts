@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
-import { seedRoomOverviewState, sendRoomMessage } from '../helpers/matrix';
+import {
+  allowActiveRunsState,
+  publishActiveRuns,
+  seedRoomOverviewState,
+  sendRoomMessage,
+} from '../helpers/matrix';
 import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 import { deferred } from '../helpers/threadHistory';
 
@@ -9,6 +14,31 @@ const SECOND = 'Choose a date';
 const WORK = 'Read the available options before answering.';
 const REPLY_ID = 'e2e-interleaved-primary';
 const LINK_FORMAT = 'org.matrix.custom.html';
+
+const expectFindLabel = async (page: Page, eventId: string, label: string, linked: boolean) => {
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('search', { name: 'Find in conversation' });
+  const input = find.getByRole('searchbox');
+  await input.fill(label);
+  await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ({ eventId, label, linked }) =>
+          [...(CSS.highlights.get('mindroom-find-active') ?? [])].some((range) => {
+            const text = range.startContainer.parentElement;
+            return (
+              range.toString() === label &&
+              text?.closest('[data-message-id]')?.getAttribute('data-message-id') === eventId &&
+              !!text?.closest('a') === linked
+            );
+          }),
+        { eventId, label, linked }
+      )
+    )
+    .toBe(true);
+  await input.press('Escape');
+};
 
 test.use({ viewport: { width: 1280, height: 1000 }, video: 'off' });
 test.describe.configure({ timeout: 180_000 });
@@ -79,8 +109,9 @@ for (const surface of ['thread', 'room'] as const) {
 
     const firstId = await canvas(FIRST);
     const secondId = await canvas(SECOND);
+    // The second paragraph before the first slot used to reuse a prose key after it on fold.
     const replace = async (tail: string, complete = false, removed = false) => {
-      const body = `${WORK}\n\n🔧 \`read_file\` [1]\n\nParagraph A\n\n${
+      const body = `${WORK}\n\n🔧 \`read_file\` [1]\n\n**Paragraph A**\n\nParagraph A continued\n\n${
         removed ? '' : `[Canvas: ${FIRST}](${href(firstId)})\n\n`
       }Paragraph B\n\n[Canvas: ${SECOND}](${href(secondId)})\n\nParagraph C ${tail}`;
       const next = {
@@ -88,7 +119,7 @@ for (const surface of ['thread', 'room'] as const) {
         body,
         format: LINK_FORMAT,
         formatted_body:
-          `<p>${WORK}</p>\n<p>🔧 <code>read_file</code> [1]</p>\n<p><strong>Paragraph A</strong></p>\n` +
+          `<p>${WORK}</p>\n<p>🔧 <code>read_file</code> [1]</p>\n<p><strong>Paragraph A</strong></p>\n<p>Paragraph A continued</p>\n` +
           (removed ? '' : `<p><a href="${href(firstId)}">Canvas: ${FIRST}</a></p>\n`) +
           `<p>Paragraph B</p>\n<p><a href="${href(secondId)}">Canvas: ${SECOND}</a></p>\n<p>Paragraph C ${tail}</p>`,
         'io.mindroom.stream_status': complete ? 'completed' : 'streaming',
@@ -149,7 +180,14 @@ for (const surface of ['thread', 'room'] as const) {
         .map((node) => node.getAttribute('aria-label') ?? node.textContent)
         .filter((text) => /^Paragraph [ABC]|^Choose a /.test(text ?? ''))
     );
-    expect(order).toEqual(['Paragraph A', FIRST, 'Paragraph B', SECOND, 'Paragraph C begins']);
+    expect(order).toEqual([
+      'Paragraph A',
+      'Paragraph A continued',
+      FIRST,
+      'Paragraph B',
+      SECOND,
+      'Paragraph C begins',
+    ]);
 
     const outer = first.locator('iframe');
     const original = await outer.elementHandle();
@@ -211,6 +249,7 @@ for (const surface of ['thread', 'room'] as const) {
     await expect(input).toHaveValue('North region');
     await expect(second.locator('iframe')).toHaveCount(1);
 
+    await expectFindLabel(page, replyId, `Canvas: ${FIRST}`, false);
     await replace('without the first link', true, true);
     await expect(first).toHaveCount(0);
     await expect(row(firstId).locator('iframe')).toBeVisible();
@@ -230,18 +269,31 @@ for (const enabled of [true, false]) {
     const missing = await canvas('Missing placement');
     const other = await canvas('For another member', { requester_id: room.agent.userId });
     const legacy = await canvas('Legacy notice', { reply_id: undefined });
-    const links = enabled ? [other, legacy] : [other, legacy, missing];
-    const replace = (status: string, lead: string) =>
+    const links: (readonly [string, string])[] = [
+      [other, 'Canvas for another member'],
+      [legacy, 'Legacy Canvas link'],
+    ];
+    const shownLinks = enabled ? links : [...links, [missing, 'Disabled Canvas link'] as const];
+    if (enabled) {
+      await page.reload();
+      await expect(row(replyId).getByText('Starting a draft')).toBeVisible();
+      await expect(row(missing).locator('iframe')).toBeVisible();
+      await allowActiveRunsState(HOMESERVER, room.viewer.accessToken, room.roomId);
+      await publishActiveRuns(HOMESERVER, room.agent, room.roomId, [room.rootId]);
+    }
+    const replace = (status: string, lead: string, targets = shownLinks) =>
       replaceReply(replyId, {
         msgtype: 'm.text',
         format: LINK_FORMAT,
-        body: `${lead}\n\n${links.map((id) => `[Canvas link](${href(id)})`).join('\n\n')}`,
-        formatted_body: `<p>${lead}</p>${links.map((id) => `<p><a href="${href(id)}">Canvas link</a></p>`).join('')}`,
+        body: `${lead}\n\n${targets.map(([id, label]) => `[${label}](${href(id)})`).join('\n\n')}`,
+        formatted_body: `<p>${lead}</p>${targets.map(([id, label]) => `<p><a href="${href(id)}">${label}</a></p>`).join('')}`,
         'io.mindroom.stream_status': status,
       });
     await replace('streaming', 'Draft with links');
     await expect(row(replyId).getByText('Draft with links')).toBeVisible();
-    await expect(row(replyId).getByRole('link', { name: 'Canvas link' })).toHaveCount(links.length);
+    for (const [, label] of shownLinks) {
+      await expect(row(replyId).getByRole('link', { name: label })).toBeVisible();
+    }
     await expect(row(replyId).locator('iframe')).toHaveCount(0);
     await expect(row(other).locator('iframe')).toHaveCount(0);
     if (!enabled) {
@@ -253,9 +305,22 @@ for (const enabled of [true, false]) {
     }
     await expect(row(legacy).locator('iframe')).toBeVisible();
     await expect(row(missing)).toHaveCount(0);
+    const removable = await canvas('Live placement');
+    await replace('streaming', 'Draft with a placement', [
+      ...shownLinks,
+      [removable, 'Live placement'],
+    ]);
+    await expect(
+      row(replyId).getByRole('group', { name: 'Live placement' }).locator('iframe')
+    ).toBeVisible();
+    await expect(row(removable)).toHaveCount(0);
+    await replace('streaming', 'Draft after removing a placement');
+    await expect(row(replyId).getByRole('group', { name: 'Live placement' })).toHaveCount(0);
+    await expect(row(removable).locator('iframe')).toBeVisible();
     await replace('stopped', 'Stopped without a placement');
     await expect(row(replyId).getByText('Stopped without a placement')).toBeVisible();
     await expect(row(missing).locator('iframe')).toBeVisible();
+    await expectFindLabel(page, replyId, 'Canvas for another member', true);
     const panel = panelLocator(page, 'canvas');
     await expect(panel).toHaveCount(0);
     await row(other).getByRole('button', { name: 'Open canvas', exact: true }).click();

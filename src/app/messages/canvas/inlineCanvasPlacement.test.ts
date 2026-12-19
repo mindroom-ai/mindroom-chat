@@ -10,6 +10,7 @@ const replyId = '0123456789abcdef0123456789abcdef';
 const bindingKey = 'io.mindroom.reply_id';
 const streamKey = 'io.mindroom.stream_status';
 const thread = { rel_type: 'm.thread', event_id: '$thread' };
+const activeRuns = [{ agentId, threadId: '$thread' }];
 const reply = (content: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}) =>
   new MatrixEvent({
     event_id: '$reply',
@@ -45,6 +46,7 @@ const project = (
     index: indexCanvasPlacements(events, roomId),
     room,
     viewerId,
+    activeRuns,
     ignored: new Set(),
     revealed: new Set(),
     blocked: () => false,
@@ -104,9 +106,15 @@ describe('inline Canvas projection', () => {
     expect(project([original, canvas()]).byReply.size).toBe(0);
   });
 
-  it('parks only a positively live latest reply and restores standalone on jump or stop', () => {
+  it('requires a live writer as well as a live latest reply to park the notice', () => {
     const owner = reply({ [streamKey]: 'streaming' });
     const notice = canvas();
+    const reopened = project([owner, notice], { activeRuns: [] });
+    expect(reopened.byReply.get('$reply')?.has('$request')).toBe(true);
+    expect(reopened.parked.size).toBe(0);
+    expect(
+      project([owner, notice], { activeRuns: [{ agentId, threadId: null }] }).parked.size
+    ).toBe(0);
     expect(project([owner, notice]).parked).toEqual(new Set(['$request']));
     expect(project([owner, notice], { revealed: new Set(['$request']) }).byReply.size).toBe(0);
     expect(project([owner, notice], { blocked: (event) => event === owner }).byReply.size).toBe(0);
@@ -170,7 +178,7 @@ describe('inline Canvas projection', () => {
       undefined,
       undefined,
       undefined,
-      { kind: 'canvas', eventId: '$request' },
+      { kind: 'canvas', eventId: '$request', label: 'Canvas: Choice' },
       undefined,
     ]);
     expect(dom.every((node) => !getReplySlot(node))).toBe(true);

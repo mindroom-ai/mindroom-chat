@@ -373,13 +373,15 @@ function InlineCanvasPresentation({
   );
 }
 
+type EmbeddedPlacement = { drawn: DrawnSecretRequests; label: string };
+
 function EmbeddedCanvas({
-  drawn,
+  placement: { drawn, label },
   eventId,
   fallback,
   children,
 }: {
-  drawn: DrawnSecretRequests;
+  placement: EmbeddedPlacement;
   eventId: string;
   fallback: ReactNode;
   children: ReactNode;
@@ -387,7 +389,10 @@ function EmbeddedCanvas({
   const { line, lineRef } = useInlineRowClaim(drawn, eventId, true);
   return line ? (
     <MessageInlineCanvasContext value={undefined}>
-      <div ref={lineRef}>{children}</div>
+      <div ref={lineRef}>
+        <p>{label}</p>
+        <div data-find-ignore>{children}</div>
+      </div>
     </MessageInlineCanvasContext>
   ) : (
     fallback
@@ -404,13 +409,13 @@ export function InlineCanvasFrame({
   event,
   readOnly = false,
   fallback = null,
-  drawn,
+  placement,
 }: {
   event: MatrixEvent;
   readOnly?: boolean;
   /** Shown when no inline canvas renders here (disabled, non-inline, or another member's). */
   fallback?: ReactNode;
-  drawn?: DrawnSecretRequests;
+  placement?: EmbeddedPlacement;
 }) {
   const { t } = useTranslation();
   const config = useClientConfig();
@@ -476,8 +481,8 @@ export function InlineCanvasFrame({
       }
     </InlineCanvasControlsFocus>
   );
-  return drawn ? (
-    <EmbeddedCanvas drawn={drawn} eventId={action.eventId} fallback={fallback}>
+  return placement ? (
+    <EmbeddedCanvas placement={placement} eventId={action.eventId} fallback={fallback}>
       {canvas}
     </EmbeddedCanvas>
   ) : (

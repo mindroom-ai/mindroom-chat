@@ -16,6 +16,8 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
+import type { ActiveRun } from '../../matrix/protocol/activeRunsContract';
 import {
   getLatestSyncedReplyRevision,
   getSyncedOwnReplyPhase,
@@ -92,6 +94,7 @@ export const projectCanvasPlacements = ({
   index,
   room,
   viewerId,
+  activeRuns,
   ignored,
   revealed,
   blocked,
@@ -100,6 +103,7 @@ export const projectCanvasPlacements = ({
   index: ReturnType<typeof indexCanvasPlacements>;
   room: Room;
   viewerId: string;
+  activeRuns: readonly ActiveRun[];
   ignored: ReadonlySet<string>;
   revealed: ReadonlySet<string>;
   blocked: (event: MatrixEvent) => boolean;
@@ -144,7 +148,11 @@ export const projectCanvasPlacements = ({
         !!revision &&
         (revision !== reply || !reply.replacingEventId()) &&
         getSyncedOwnReplyPhase(revision) === 'live' &&
-        !hasStreamEnded(reply, revision);
+        !hasStreamEnded(reply, revision) &&
+        // A persisted streaming phase can outlive the writer, including on reload.
+        activeRuns.some(
+          (run) => run.agentId === action.agentUserId && run.threadId === (action.threadId ?? null)
+        );
       owners.set(
         reply,
         renderable
@@ -209,6 +217,7 @@ export const useInlineCanvasPlacement = ({
     void decrypted;
     return indexCanvasPlacements(enabled ? events : [], room.roomId);
   }, [decrypted, enabled, events, room.roomId]);
+  const { runs: activeRuns } = useRoomActiveRuns(index.notices.size ? room : null);
   useEffect(() => {
     if (!enabled) return undefined;
     const onDecrypted = (event: MatrixEvent) => {
@@ -246,6 +255,7 @@ export const useInlineCanvasPlacement = ({
       index,
       room,
       viewerId: viewerId ?? '',
+      activeRuns,
       ignored,
       revealed,
       blocked,
@@ -260,6 +270,7 @@ export const useInlineCanvasPlacement = ({
     index,
     room,
     viewerId,
+    activeRuns,
     ignored,
     revealed,
     blocked,
@@ -278,8 +289,15 @@ export const useInlineCanvasPlacement = ({
     drawn.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
   }, [drawn, revisions]);
   const claimed = useSyncExternalStore(drawn.subscribe, drawn.getIds);
+  // Parking is only for the first placement; a released claim goes back to its own row.
+  const previouslyDrawn = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    for (const id of claimed) previouslyDrawn.current.add(id);
+    for (const id of previouslyDrawn.current)
+      if (!index.notices.has(id)) previouslyDrawn.current.delete(id);
+  }, [claimed, index]);
   const hidden = useRef<ReadonlySet<string>>(new Set());
-  const nextHidden = new Set(parked);
+  const nextHidden = new Set([...parked].filter((id) => !previouslyDrawn.current.has(id)));
   for (const id of claimed) if (revisions.has(id)) nextHidden.add(id);
   if (
     nextHidden.size !== hidden.current.size ||

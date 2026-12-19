@@ -199,6 +199,7 @@ describe('MindRoom backend Chat UI wire contract', () => {
       index: indexCanvasPlacements([reply, notice], room.roomId),
       room,
       viewerId: contract.viewer_id,
+      activeRuns: [{ agentId: notice.getSender() ?? '', threadId: notice.threadRootId ?? null }],
       ignored: new Set(),
       revealed: new Set(),
       blocked: () => false,
@@ -218,7 +219,7 @@ describe('MindRoom backend Chat UI wire contract', () => {
       canvases: { roomId: room.roomId, ids: canvases },
     });
     expect(plan.nodes.flatMap((node) => getReplySlot(node) ?? [])).toEqual([
-      { kind: 'canvas', eventId: anchored.event.event_id },
+      { kind: 'canvas', eventId: anchored.event.event_id, label: 'Canvas: Choose a plan' },
     ]);
   });
 

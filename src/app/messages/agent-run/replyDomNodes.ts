@@ -12,7 +12,7 @@ export const REPLY_SLOT = Symbol('mindroomReplySlot');
 export type ReplySlot =
   | { kind: 'restartSeam'; count: number }
   | { kind: 'questionCard' }
-  | { kind: 'canvas'; eventId: string };
+  | { kind: 'canvas'; eventId: string; label: string };
 type SlotElement = Element & { [REPLY_SLOT]?: ReplySlot };
 
 export const createReplySlotNode = (slot: ReplySlot, paragraph?: Element): Element =>

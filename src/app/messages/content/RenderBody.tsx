@@ -1,4 +1,4 @@
-import { ReactNode, memo, useContext, useMemo } from 'react';
+import { Fragment, ReactNode, memo, useContext, useMemo } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
@@ -9,7 +9,7 @@ import { MessageEmptyContent } from './FallbackContent';
 import { useClientConfig } from '../../config/useClientConfig';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
-import { cloneDomNodes } from '../agent-run/replyDomNodes';
+import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { InlineMediaContext, type InlineMediaContextValue } from '../html/InlineImage';
@@ -72,6 +72,30 @@ const withHighlight = (
   };
 };
 
+/** Keep prose keys local to each run so inserting prose cannot move a running iframe. */
+const renderReplyDom = (dom: readonly ChildNode[], options: HTMLReactParserOptions): ReactNode => {
+  const nodes = cloneDomNodes(dom);
+  const firstCanvas = nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
+  if (firstCanvas < 0) return domToReact(nodes, options);
+
+  const parts: ReactNode[] = [];
+  let start = 0;
+  let proseKey = 'before-canvases';
+  for (let i = firstCanvas; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const slot = getReplySlot(node);
+    if (!node || slot?.kind !== 'canvas') continue;
+    parts.push(
+      <Fragment key={proseKey}>{domToReact(nodes.slice(start, i), options)}</Fragment>,
+      <Fragment key={`canvas:${slot.eventId}`}>{domToReact([node], options)}</Fragment>
+    );
+    start = i + 1;
+    proseKey = `after:${slot.eventId}`;
+  }
+  parts.push(<Fragment key={proseKey}>{domToReact(nodes.slice(start), options)}</Fragment>);
+  return parts;
+};
+
 interface RenderBodyProps {
   body: string;
   /** Sanitized and rendered instead of `body` when it is a non-empty string. */
@@ -116,7 +140,7 @@ export const RenderBody = memo(function RenderBody({
       highlightRegex
     );
     if (parsedDom !== undefined) {
-      return domToReact(cloneDomNodes(parsedDom), options);
+      return renderReplyDom(parsedDom, options);
     }
     return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
   }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions]);

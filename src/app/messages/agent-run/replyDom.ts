@@ -80,7 +80,8 @@ export const prepareAgentReplyDom = (args: {
         return node;
       }
       used.add(target.eventId);
-      return createReplySlotNode({ kind: 'canvas', eventId: target.eventId }, node);
+      const label = link.children.map((child) => child.data).join('');
+      return createReplySlotNode({ kind: 'canvas', eventId: target.eventId, label }, node);
     });
   }
   return {
