@@ -40,7 +40,14 @@ const openThread = async (
     read = false,
     staged = false,
     roomReceiptAfter,
-  }: { count: number; read?: boolean; staged?: boolean; roomReceiptAfter?: number }
+    pageSize = stagedPageSize,
+  }: {
+    count: number;
+    read?: boolean;
+    staged?: boolean;
+    roomReceiptAfter?: number;
+    pageSize?: number;
+  }
 ) => {
   const stamp = Date.now();
   const reader = await registerDisposableUser(`jtu_reader_${stamp}`, 'unread-fixture-password');
@@ -99,7 +106,7 @@ const openThread = async (
   let olderCursor = false;
   let olderRequests = 0;
   if (staged) {
-    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -stagedPageSize))));
+    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -pageSize))));
     await page.route(threadRelations(root), async (route) => {
       const url = new URL(route.request().url());
       const older = url.searchParams.has('from');
@@ -111,7 +118,7 @@ const openThread = async (
         });
         return;
       }
-      url.searchParams.set('limit', String(stagedPageSize));
+      url.searchParams.set('limit', String(pageSize));
       const response = await route.fetch({ url: url.href });
       const { chunk, next_batch: next } = (await response.json()) as {
         chunk: { event_id: string }[];
@@ -139,7 +146,7 @@ const openThread = async (
   if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
   return {
     first: ids[receiptAfter + 1]!,
-    firstLoaded: ids.at(-stagedPageSize)!,
+    firstLoaded: ids.at(-pageSize)!,
     lastRead: ids[receiptAfter]!,
     olderCursor,
     olderRequests: () => olderRequests,
@@ -246,9 +253,11 @@ for (const action of ['scroll', 'click'] as const) {
     page,
   }) => {
     const { first, lastRead, olderCursor, olderRequests, served } = await openThread(page, {
-      count: 32,
       staged: true,
-      roomReceiptAfter: 17,
+      // Keep the click landing out of the viewport's independent near-head pagination band.
+      ...(action === 'click'
+        ? { count: 55, roomReceiptAfter: 40, pageSize: 44 }
+        : { count: 32, roomReceiptAfter: 17 }),
     });
     expect(olderCursor, 'the staged reply page still has an older cursor').toBe(true);
     expect(served.has(lastRead), 'the loaded page spans the receipt').toBe(true);
@@ -262,11 +271,12 @@ for (const action of ['scroll', 'click'] as const) {
       });
       await expect(row(page, first)).toBeInViewport({ ratio: 1 });
     } else {
+      const requestsBeforeClick = olderRequests();
       await pill(page).click();
       await expect
         .poll(() => distanceFromReadableTop(row(page, first)))
         .toBeLessThanOrEqual(landedPx);
-      expect(olderRequests(), 'jump does not request older pages').toBe(0);
+      expect(olderRequests(), 'jump does not request older pages').toBe(requestsBeforeClick);
     }
     await expect(pill(page)).toHaveCount(0);
   });
