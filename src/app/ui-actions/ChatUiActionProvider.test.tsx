@@ -13,7 +13,8 @@ import { atom, getDefaultStore } from 'jotai';
 import { makeUiEvent, makeUiRoom } from './testUtils';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-vi.mock('folds', () => ({
+vi.mock('folds', async (original) => ({
+  ...(await original<typeof import('folds')>()),
   Button: ({
     children,
     disabled,

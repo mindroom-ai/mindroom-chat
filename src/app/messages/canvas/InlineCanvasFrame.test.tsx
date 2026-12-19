@@ -180,7 +180,7 @@ describe('InlineCanvasFrame', () => {
     expect(frame().getAttribute('sandbox')).toBe(CANVAS_WRAPPER_SANDBOX);
     expect(frame().style.height).toBe('160px');
     expect(pageSource()).toContain('{\\"step\\":2}');
-    expect(frame().srcdoc).toContain('padding:8px;background:transparent');
+    expect(frame().srcdoc).toContain('padding:0;background:transparent');
   });
   it('fits only its own opaque page and clamps the height', () => {
     render();
@@ -241,6 +241,8 @@ describe('InlineCanvasFrame', () => {
         user: true,
       });
     expect(send).not.toHaveBeenCalled();
+    expect(frame().closest(`[role="group"][aria-label="${canvas.title}"]`)).not.toBeNull();
+    expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
     expect(container.querySelector('button')).toBeNull();
     expect(saved.value).toEqual({ json: '{"step":2}' });
     expect(shares.enabled).toEqual([]);
@@ -593,54 +595,30 @@ describe('InlineCanvasFrame', () => {
     }
   });
 
-  it('frames an active inline canvas with its title, header action, and unavailable note', () => {
+  it('keeps the inline canvas named with Open canvas and its disabled reason below the page', () => {
     const request = event();
     const activate = vi.fn();
     const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
     render(request, true, false, { read, activate });
     expectCard('iframe');
-
-    const titleWrap = container.querySelector('[data-canvas-notice-title]')!;
-    expect(titleWrap.textContent).toBe(canvas.title);
-    const titleSpan = titleWrap.querySelector('[data-own-direction]')!;
-    expect(titleSpan.getAttribute('dir')).toBe('auto');
-
+    expect(frame().closest(`[role="group"][aria-label="${canvas.title}"]`)).not.toBeNull();
+    expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
     const open = buttonNamed('Open canvas')!;
-    expect(open).toBeDefined();
-    // Both title and Open canvas sit in the header above the iframe.
-    expect(
-      titleWrap.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(open.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frame().compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     act(() => open.click());
-    expect(activate).toHaveBeenCalledWith(request);
+    expect(activate).toHaveBeenCalledExactlyOnceWith(request);
 
-    // When unavailable, the header button disables and the reason sits in a sub-row above the body.
     render(request, true, false, {
       read,
       activate,
       unavailable: () => 'End the call to open interactive panels.',
     });
-    const disabledOpen = buttonNamed('Open canvas')!;
-    expect(disabledOpen.disabled).toBe(true);
+    expect(open.disabled).toBe(true);
     const note = container.querySelector('[role="note"]')!;
     expect(note.textContent).toBe('End the call to open interactive panels.');
-    expect(
-      disabledOpen.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(note.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    // Read-only rows keep the framed title and hide the Open canvas button and note.
-    render(request, true, false, {
-      readOnly: true,
-      read,
-      activate,
-      unavailable: () => 'End the call to open interactive panels.',
-    });
-    expectCard('iframe');
-    expect(container.querySelector('[data-canvas-notice-title]')?.textContent).toBe(canvas.title);
-    expect(container.querySelector('button')).toBeNull();
-    expect(container.querySelector('[role="note"]')).toBeNull();
+    expect(open.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => open.click());
+    expect(activate).toHaveBeenCalledTimes(1);
   });
 
   it.each(['replacement', 'redaction'])('unregisters the card on %s', async (change) => {
@@ -684,7 +662,7 @@ describe('InlineCanvasFrame', () => {
     expect(container.querySelector('[data-fallback]')?.textContent).toBe('Plain notice fallback');
     expect(container.querySelector('iframe')).toBeNull();
 
-    // Active inline canvas replaces the fallback with its framed card.
+    // Active inline canvas replaces the fallback with its page.
     render(event(), true, false, { fallback });
     expect(container.querySelector('[data-fallback]')).toBeNull();
     expect(container.querySelector('iframe')).not.toBeNull();
@@ -732,7 +710,7 @@ describe('InlineCanvasFrame as a host', () => {
   const sendButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-send]');
   const discardButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-discard]');
   const status = () => container.querySelector('[data-canvas-status]')?.textContent ?? '';
-  const edit = (request: MatrixEvent, html: string) =>
+  const edit = (request: MatrixEvent, html: string, width?: number) =>
     new MatrixEvent({
       event_id: '$edit',
       sender: request.getSender(),
@@ -743,19 +721,20 @@ describe('InlineCanvasFrame as a host', () => {
           ...request.getOriginalContent(),
           'io.mindroom.ui_action': {
             ...request.getOriginalContent()['io.mindroom.ui_action'],
-            canvas: { title: 'Step 2', html },
+            canvas: { title: 'Step 2', html, width },
           },
         },
       },
     });
 
-  it('shows provenance disclosure behind the header info tip with aria-describedby instead of the answer bar', () => {
+  it('shows provenance and safety in a disclosure after the inline page', () => {
     render();
     expect(container.textContent).not.toContain('what you enter here may leave this page');
     const info = container.querySelector<HTMLButtonElement>(
       'button[aria-label^="Interactive panel from"]'
     )!;
-    expect(info).not.toBeNull();
+    expect(frame().compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(info.textContent).toContain('Interactive panel from');
     expect(info.getAttribute('aria-describedby')).toBeNull();
     act(() => info.click());
     const tooltip = document.querySelector('[role="tooltip"]')!;
@@ -1007,14 +986,29 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage.mock.calls[0]![1].body).toContain('Canvas error ($request');
   });
 
-  it('holds an update behind Load update while the user works in the page', () => {
+  it('holds the displayed layout and title until the user loads a fixed-width revision', ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     const request = event();
     render(request);
     const shown = frame();
     post(submit());
     expect(sendButton()).not.toBeNull();
-    act(() => request.makeReplaced(edit(request, '<p>Latest</p>')));
+    const shell = shown.closest(inlineCard);
+    act(() => request.makeReplaced(edit(request, '<p>Latest</p>', 960)));
     expect(frame()).toBe(shown);
+    expect(shell?.getAttribute('aria-label')).toBe(canvas.title);
+    expect(shell?.querySelector('[data-canvas-notice-title]')).toBeNull();
     expect(container.textContent).toContain('updated this page.');
     // The staged answer was for the page before the update.
     expect(sendButton()).toBeNull();
@@ -1023,11 +1017,20 @@ describe('InlineCanvasFrame as a host', () => {
     act(() => loadUpdate.click());
     expect(frame()).not.toBe(shown);
     expect(frame().srcdoc).toContain('Latest');
+    expect(frame().closest(inlineCard)).toBe(shell);
+    expect(cardCount).toBe(1);
+    expect(shell?.getAttribute('aria-label')).toBe('Step 2');
+    const title = shell?.querySelector('[data-canvas-notice-title] [data-own-direction]');
+    expect(title?.textContent).toBe('Step 2');
+    expect(title?.getAttribute('dir')).toBe('auto');
+    expect(title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('names the panel instead of running a second copy while the panel shows the canvas', () => {
     render(event(), true, false, { openCanvasId: '$request' });
     expectCard('[data-canvas-in-panel]');
+    expect(container.querySelector(inlineCard)?.getAttribute('aria-label')).toBe(canvas.title);
+    expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelector('[data-canvas-in-panel]')?.textContent).toBe(
       'Shown in the panel'

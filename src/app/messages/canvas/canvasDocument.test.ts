@@ -1063,13 +1063,16 @@ describe('inline canvas sizing', () => {
     expect(buildCanvasPage('<p>hi</p>', 'light')).not.toContain(CANVAS_SIZE_MESSAGE);
   });
 
-  it('uses transparent padded inline pages without changing panel defaults', () => {
+  it('fits transparent inline pages flush, preserving the fixed-width and panel insets', () => {
     const page = buildCanvasPage('', 'light', undefined, false, {}, { inline: true });
-    expect(page).toContain('padding:8px;background:transparent;position:relative');
+    expect(page).toContain('padding:0;background:transparent;position:relative');
+    expect(page).toContain('display:flow-root');
+    const fixed = buildCanvasPage('', 'light', undefined, false, {}, { inline: true, width: 960 });
+    expect(fixed).toContain('padding:8px;background:transparent;position:relative');
     expect(buildCanvasPage('', 'light')).toContain('padding:16px;background:var(--mr-bg)');
     expect(buildCanvasPage('', 'light')).not.toContain('position:relative');
     expect(buildCanvasDocument('', 'light', undefined, '', false, {}, { inline: true })).toContain(
-      'padding:8px;background:transparent;position:relative'
+      'padding:0;background:transparent;position:relative'
     );
   });
 

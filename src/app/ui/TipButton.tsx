@@ -53,7 +53,7 @@ export function TipButton({ tip, align = 'Start', children, ...props }: TipButto
           <Tooltip
             id={tipId}
             role="tooltip"
-            style={{ maxInlineSize: 'min(20rem, calc(100vw - 2rem))' }}
+            style={{ maxInlineSize: 'min(20rem, calc(100vw - 2rem))', overflowWrap: 'anywhere' }}
           >
             <Text size="T200">{tip}</Text>
           </Tooltip>

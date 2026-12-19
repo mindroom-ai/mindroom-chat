@@ -92,7 +92,8 @@ vi.mock('../app/messages/canvas/canvasHost.css', () => ({
   InlineCardTitle: 'InlineCardTitle',
   InlineCardControls: 'InlineCardControls',
   InlineCardInfo: 'InlineCardInfo',
-  InlineCardAction: 'InlineCardAction',
+  InlineFooter: 'InlineFooter',
+  InlineFooterInfo: 'InlineFooterInfo',
   InlineCardNote: 'InlineCardNote',
   InlineCardBody: 'InlineCardBody',
 }));

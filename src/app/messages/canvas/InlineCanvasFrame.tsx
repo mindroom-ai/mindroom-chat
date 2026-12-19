@@ -188,7 +188,7 @@ function InteractiveInlineCanvas({
     },
   });
   const { displayed } = host;
-  return (
+  const body = (
     <Box direction="Column" gap="100">
       <CanvasPageErrors host={host} room={room} agentName={agentName} />
       <CanvasUpdateNotice host={host} agentName={agentName} inline />
@@ -226,18 +226,85 @@ function InteractiveInlineCanvas({
       {host.linkDialog && <ExternalLinkDialog {...host.linkDialog} />}
     </Box>
   );
+  return (
+    <InlineCanvasPresentation event={action.event} canvas={displayed} agentName={agentName}>
+      {body}
+    </InlineCanvasPresentation>
+  );
 }
 
-function InlineCanvasCard({ children }: { children: ReactNode }) {
+function InlineCanvasPresentation({
+  event,
+  canvas,
+  agentName,
+  readOnly = false,
+  children,
+}: {
+  event: MatrixEvent;
+  canvas: Pick<CanvasAction['canvas'], 'title' | 'raw' | 'width'>;
+  agentName: string;
+  readOnly?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
   const setInlineCanvasCount = use(MessageInlineCanvasContext);
   useLayoutEffect(() => {
     if (!setInlineCanvasCount) return undefined;
     setInlineCanvasCount((count) => count + 1);
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
+  const framed = canvas.raw === true || canvas.width !== undefined;
+  const actions = readOnly ? undefined : use(ChatUiActionContext);
+  const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
+  const unavailableReason = openAction ? actions?.unavailable(openAction) : undefined;
+  const attribution = t('mindroomUi.canvas.fromAgent', { agent: agentName });
+  const controls = !readOnly && (
+    <div className={framed ? css.InlineCardControls : css.InlineFooter}>
+      <TipButton
+        align={framed ? 'End' : 'Start'}
+        className={framed ? css.InlineCardInfo : css.InlineFooterInfo}
+        tip={t('mindroomUi.canvas.inlineDisclosure', { agent: agentName })}
+        aria-label={attribution}
+      >
+        <Icon size="50" src={Icons.Info} style={{ flexShrink: 0 }} />
+        {!framed && (
+          <Text as="span" size="T200" truncate>
+            {attribution}
+          </Text>
+        )}
+      </TipButton>
+      {openAction && <ChatUiActionButton event={event} placement={framed ? 'header' : 'footer'} />}
+    </div>
+  );
+  const note = unavailableReason && (
+    <div className={framed ? css.InlineCardNote : undefined}>
+      <Text size="T200" priority="300" role="note">
+        {unavailableReason}
+      </Text>
+    </div>
+  );
   return (
-    <div className={css.InlineCard} {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }}>
-      {children}
+    <div
+      role="group"
+      aria-label={canvas.title}
+      className={framed ? css.InlineCard : undefined}
+      {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }}
+    >
+      {framed && (
+        <div className={css.InlineCardHeader}>
+          <div className={css.InlineCardTitle} data-canvas-notice-title>
+            <Icon size="100" src={Icons.Category} style={{ flexShrink: 0 }} />
+            <Text as="span" size="T300" truncate {...ownDirectionLine}>
+              {canvas.title}
+            </Text>
+          </div>
+          {controls}
+        </div>
+      )}
+      {framed && note}
+      <div className={framed ? css.InlineCardBody : undefined}>{children}</div>
+      {!framed && controls}
+      {!framed && note}
     </div>
   );
 }
@@ -289,54 +356,24 @@ export function InlineCanvasFrame({
     getMemberDisplayName(room, action.agentUserId) ??
     getMxIdLocalPart(action.agentUserId) ??
     action.agentUserId;
-  const body = readOnly ? (
-    <PassiveInlineCanvas key={action.eventId} {...props} />
-  ) : actions?.openCanvasId === action.eventId ? (
-    <Text size="T300" priority="300" role="status" data-canvas-in-panel>
-      {t('mindroomUi.canvas.shownInPanel')}
-    </Text>
-  ) : (
+  if (!readOnly && actions?.openCanvasId !== action.eventId) {
     // One host per canvas: its saved and shared state hooks rely on the canvas never changing under them.
-    <InteractiveInlineCanvas key={action.eventId} {...props} agentName={agentName} />
-  );
-  const headerAction = actions && !actions.textRequest ? actions.read(event) : undefined;
-  const unavailableReason = headerAction ? actions?.unavailable(headerAction) : undefined;
-
+    return <InteractiveInlineCanvas key={action.eventId} {...props} agentName={agentName} />;
+  }
   return (
-    <InlineCanvasCard>
-      <div className={css.InlineCardHeader}>
-        <div className={css.InlineCardTitle} data-canvas-notice-title>
-          <Icon size="100" src={Icons.Category} style={{ flexShrink: 0 }} />
-          <Text as="span" size="T300" truncate {...ownDirectionLine}>
-            {action.canvas.title}
-          </Text>
-        </div>
-        {!readOnly && (
-          <div className={css.InlineCardControls}>
-            <TipButton
-              align="End"
-              className={css.InlineCardInfo}
-              tip={t('mindroomUi.canvas.inlineDisclosure', { agent: agentName })}
-              aria-label={t('mindroomUi.canvas.fromAgent', { agent: agentName })}
-            >
-              <Icon size="50" src={Icons.Info} />
-            </TipButton>
-            {headerAction && (
-              <div className={css.InlineCardAction}>
-                <ChatUiActionButton event={event} compact />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      {unavailableReason && (
-        <div className={css.InlineCardNote}>
-          <Text size="T200" priority="300" role="note">
-            {unavailableReason}
-          </Text>
-        </div>
+    <InlineCanvasPresentation
+      event={event}
+      canvas={action.canvas}
+      agentName={agentName}
+      readOnly={readOnly}
+    >
+      {readOnly ? (
+        <PassiveInlineCanvas key={action.eventId} {...props} />
+      ) : (
+        <Text size="T300" priority="300" role="status" data-canvas-in-panel>
+          {t('mindroomUi.canvas.shownInPanel')}
+        </Text>
       )}
-      <div className={css.InlineCardBody}>{body}</div>
-    </InlineCanvasCard>
+    </InlineCanvasPresentation>
   );
 }
