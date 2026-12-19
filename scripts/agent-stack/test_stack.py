@@ -331,45 +331,61 @@ class CallsTests(unittest.TestCase):
             },
             "requests": [{}, {}],
         }
+        live = {"kind": "live_voice", "model": "gpt-live-1", "voice_seconds": 15.94, "voice_finalized": True}
+
+        def write_usage(database: Path, *rows: dict) -> None:
+            database.parent.mkdir(parents=True, exist_ok=True)
+            with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("CREATE TABLE helper_sessions_usage (id INTEGER PRIMARY KEY, usage_data TEXT)")
+                connection.executemany(
+                    "INSERT INTO helper_sessions_usage (usage_data) VALUES (?)", ((json.dumps(row),) for row in rows)
+                )
+
+        expected = [
+            {
+                "kind": "realtime_voice",
+                "model": "gpt-realtime-2.1-mini",
+                "responses": 2,
+                "seconds": 0.0,
+                "input_tokens": 14392,
+                "output_tokens": 542,
+                "cache_read_tokens": 0,
+                "audio_input_tokens": 52,
+                "audio_output_tokens": 355,
+            },
+            {
+                "kind": "live_voice",
+                "model": "gpt-live-1",
+                "responses": 0,
+                "seconds": 15.9,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "audio_input_tokens": 0,
+                "audio_output_tokens": 0,
+            },
+        ]
+        state = {"model": "stub", "calls": self.calls()}
         with tempfile.TemporaryDirectory() as directory:
             slot_dir = Path(directory)
-            folder = slot_dir / "storage" / "agents" / "helper" / "sessions"
-            folder.mkdir(parents=True)
-            with contextlib.closing(sqlite3.connect(folder / "helper.db")) as connection:
-                connection.execute("CREATE TABLE helper_sessions_usage (id INTEGER PRIMARY KEY, usage_data TEXT)")
-                connection.execute("INSERT INTO helper_sessions_usage (usage_data) VALUES (?)", (json.dumps(usage),))
-                connection.execute("INSERT INTO helper_sessions_usage (usage_data) VALUES (?)", ('{"kind": "run"}',))
-                live = {"kind": "live_voice", "model": "gpt-live-1", "voice_seconds": 15.94, "voice_finalized": True}
-                connection.execute("INSERT INTO helper_sessions_usage (usage_data) VALUES (?)", (json.dumps(live),))
-                connection.commit()
-            summary = stack.usage_summary({"model": "stub", "calls": self.calls()}, slot_dir)
-        self.assertEqual(
-            summary["voice"],
-            [
-                {
-                    "kind": "realtime_voice",
-                    "model": "gpt-realtime-2.1-mini",
-                    "responses": 2,
-                    "seconds": 0.0,
-                    "input_tokens": 14392,
-                    "output_tokens": 542,
-                    "cache_read_tokens": 0,
-                    "audio_input_tokens": 52,
-                    "audio_output_tokens": 355,
-                },
-                {
-                    "kind": "live_voice",
-                    "model": "gpt-live-1",
-                    "responses": 0,
-                    "seconds": 15.9,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cache_read_tokens": 0,
-                    "audio_input_tokens": 0,
-                    "audio_output_tokens": 0,
-                },
-            ],
-        )
+            legacy = slot_dir / "storage" / "agents"
+            current = slot_dir / "storage" / "agent_state" / "agents"
+            relative = Path("helper/sessions/helper.db")
+            write_usage(legacy / relative, usage, {"kind": "run"}, live)
+            with self.subTest(layout="legacy-only"):
+                self.assertEqual(stack.usage_summary(state, slot_dir)["voice"], expected)
+
+            (current / relative).parent.mkdir(parents=True)
+            (legacy / relative).rename(current / relative)
+            with self.subTest(layout="current-only"):
+                self.assertEqual(stack.usage_summary(state, slot_dir)["voice"], expected)
+
+            # Ignore the stale mirror and nested archive, but keep the same-named DB for another agent.
+            write_usage(legacy / relative, live)
+            write_usage(legacy / "alpha/sessions/helper.db", live)
+            write_usage(current / "helper/sessions/archive/helper.db", usage)
+            with self.subTest(layout="mixed"):
+                self.assertEqual(stack.usage_summary(state, slot_dir)["voice"], [expected[-1], *expected])
 
 
 def checked_dir(directory: str, **fields: object) -> dict:
