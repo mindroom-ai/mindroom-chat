@@ -1,3 +1,4 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import {
   Component,
   createRef,
@@ -11,7 +12,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import {
   matchesTriState,
   type ThreadFilterState,
@@ -123,6 +124,7 @@ function CompactBlockSpacer(props: {
   const { row, scrollRef } = props;
   const { t } = useTranslation();
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The spacer bridges virtual rows according to keyboard travel direction.
     <button
       type="button"
       aria-label={t('threadNav.moreThreads', { count: row.ids.length })}

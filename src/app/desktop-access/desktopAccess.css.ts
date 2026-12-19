@@ -1,5 +1,6 @@
 import { createVar, globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ButtonFace } from '../ui/kit/Button.css';
 import { Actions as SheetActions } from '../ui/kit/PropertyList.css';
 
 export const ModalDialog = style({
@@ -130,6 +131,10 @@ export const Choice = style({
   selectors: { '&&': { justifyContent: 'start', textAlign: 'start' } },
 });
 
+globalStyle(`${Choice} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: '100%', justifyContent: 'start' } },
+});
+
 export const Block = style({ display: 'block' });
 
 export const PickerDetail = style([Block, WrapText, { fontFamily: 'var(--font-mono)' }]);
@@ -138,7 +143,12 @@ export const PickerRow = style({
   width: '100%',
   selectors: { '&&': { justifyContent: 'space-between', textAlign: 'start' } },
 });
-globalStyle(`${Choice} > svg, ${PickerRow} > svg`, { flexShrink: 0 });
+globalStyle(`${PickerRow} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: '100%', justifyContent: 'space-between' } },
+});
+globalStyle(`${Choice} > ${ButtonFace} > svg, ${PickerRow} > ${ButtonFace} > svg`, {
+  flexShrink: 0,
+});
 
 export const PairedAgentActions = style([
   SheetActions,

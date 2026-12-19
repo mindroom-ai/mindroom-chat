@@ -1,21 +1,12 @@
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, MouseEvent, useState } from 'react';
 import dayjs from 'dayjs';
 import { FocusTrap } from 'focus-trap-react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  Text,
-  config,
-  toRem,
-  type RectCords,
-} from 'folds';
+import { Box, Icon, Icons, Text, config, toRem, type RectCords } from 'folds';
 import { PopOut } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
-import { Header, Menu } from '../../ui/glass/GlassPrimitives';
+import { Header, Menu, IconButton } from '../../ui/glass/GlassPrimitives';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
@@ -147,15 +138,13 @@ function CustomFormatForm({ initial, onSave }: { initial: string; onSave: (f: st
     <Box as="form" direction="Column" gap="100" onSubmit={submit}>
       <Box gap="200" alignItems="Center">
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             name="customDateFormatInput"
             aria-label={t('settings.general.dateTime.dateFormat')}
             value={draft}
             maxLength={DATE_FORMAT_MAX_LENGTH}
             onChange={(event) => setDraft(event.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             autoComplete="off"
             spellCheck={false}
             after={
@@ -173,16 +162,16 @@ function CustomFormatForm({ initial, onSave }: { initial: string; onSave: (f: st
             }
           />
         </Box>
-        <Button
+        <KitButton
           type="submit"
-          size="300"
-          radii="300"
-          variant="Primary"
+          tone="primary"
           fill="Soft"
           disabled={!trimmed || trimmed === initial}
         >
-          <Text size="B300">{t('settings.general.dateTime.save')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('settings.general.dateTime.save')}
+          </Text>
+        </KitButton>
       </Box>
       {trimmed && (
         <Text size="T200" priority="300">

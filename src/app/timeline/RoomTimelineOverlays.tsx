@@ -1,3 +1,4 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
 import {
   useLayoutEffect,
   useRef,
@@ -8,7 +9,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Chip, Icon, Icons, Spinner, Text, config, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, config, type IconSrc } from 'folds';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import * as css from './RoomTimeline.css';
 import { overviewInsetStyle } from '../ui/FilterBarSlot';

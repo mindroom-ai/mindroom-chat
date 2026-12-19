@@ -1,8 +1,15 @@
 import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
 import { fingersOn } from '../helpers/fingers';
+import {
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureBoxedTouchPoint,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -18,6 +25,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { settlePaint } from '../helpers/threadHistory';
 
 type RoomEvent = { event_id: string; type: string; content: Record<string, unknown> };
 
@@ -560,6 +568,33 @@ test('a spoiler photo clips its blur until revealed', async ({ page }) => {
 test.describe('on a narrow touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
 
+  test('contains an unloaded short photo View target at minimum Page Zoom @webkit', async ({
+    page,
+  }) => {
+    await seedSettings(page, { mediaAutoLoad: false });
+    const world = await setup(page, 'short_photo_view', 'classic');
+    const filename = 'short-chart.png';
+    await sendFiles(page, footerOf(page, 'room'), [imageFile(filename, shortPng)]);
+    const event = await eventByBody(world, filename);
+    await setInlinePageZoom(page, PAGE_ZOOM_MIN);
+    await expectPageZoom(page, PAGE_ZOOM_MIN);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const view = rowOf(page, event.event_id).getByRole('button', { name: `View ${filename}` });
+    await expect(view).toBeVisible();
+    const bounds = await view.evaluate((element) => {
+      const target = element.getBoundingClientRect();
+      const frame = element.parentElement!.parentElement!.getBoundingClientRect();
+      return {
+        height: target.height,
+        before: target.top - frame.top,
+        after: frame.bottom - target.bottom,
+      };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.before).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.after).toBeGreaterThanOrEqual(-0.5);
+  });
+
   test('photos stay side by side and a hold reveals only that photo’s actions', async ({
     page,
   }) => {
@@ -660,11 +695,12 @@ test.describe('on a narrow touchscreen', () => {
     await expect(page.getByRole('dialog', { name: filename, exact: true })).toBeVisible();
   });
 
-  test('the overflow opens an unloaded album without taking the View or Retry hitbox', async ({
+  test('the overflow opens an unloaded album without taking the View or Retry hitbox @webkit', async ({
     page,
+    browserName,
   }) => {
     await seedSettings(page, { mediaAutoLoad: false });
-    const world = await setup(page, 'unloaded_album', 'classic');
+    const world = await setup(page, `unloaded_album_${browserName}`, 'classic');
     const files = Array.from({ length: 5 }, (_, i) =>
       imageFile(`Vacation_2026_DSC_${1042 + i}.png`)
     );
@@ -723,14 +759,54 @@ test.describe('on a narrow touchscreen', () => {
       expect(downloadTop).toBeGreaterThanOrEqual(labelBottom);
     }
     await expect(row.getByText(overflowName, { exact: true })).toHaveCount(0);
-    await row.getByRole('button', { name: `View ${retryName}`, exact: true }).tap();
+    // Keep the filename-wrap check at default zoom, then shrink the real album around its targets.
+    await setInlinePageZoom(page, PAGE_ZOOM_MIN);
+    await expectPageZoom(page, PAGE_ZOOM_MIN);
+    const view = row.getByRole('button', { name: `View ${retryName}`, exact: true });
+    const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
+    const tapAlbumEdge = async (
+      target: Locator,
+      neighbours: Locator,
+      kind: 'button' | 'inset-face' = 'button'
+    ) => {
+      await target.scrollIntoViewIfNeeded();
+      await settlePaint(page);
+      // Check frame stability and actionability without sending any input.
+      await target.tap({ trial: true });
+      const click = await target.evaluateHandle((button) => {
+        let trusted = false;
+        button.addEventListener(
+          'click',
+          (event) => {
+            trusted = event.isTrusted && event.target === button;
+          },
+          { capture: true, once: true }
+        );
+        return () => trusted;
+      });
+      try {
+        await expectNoCompetingHits(neighbours);
+        const edge = await measureBoxedTouchPoint(target, kind);
+        await page.touchscreen.tap(edge.x, edge.y);
+        await expect
+          .poll(() => click.evaluate((wasTrusted) => wasTrusted()), {
+            message: 'the edge tap clicks the intended native album button',
+          })
+          .toBe(true);
+      } finally {
+        await click.dispose();
+      }
+    };
+    await tapAlbumEdge(view, view.or(more));
     const retry = row.getByRole('button', { name: `Retry ${retryName}`, exact: true });
     const fourthName = row.getByText(retryName, { exact: true });
     await expect(retry).toBeVisible();
     await expect(fourthName).toBeVisible();
-    const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
     await expect(more).toHaveText('+1');
-    await more.tap();
+    await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const moreFace = more.locator(':scope > span');
+    await expect(moreFace).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await tapAlbumEdge(more, retry.or(more), 'inset-face');
     const viewer = page.getByRole('dialog', { name: retryName, exact: true });
     await expect(viewer).toBeVisible();
     await viewerMore(viewer).tap();

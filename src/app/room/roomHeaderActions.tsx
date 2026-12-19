@@ -1,5 +1,6 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import type { MouseEvent, ReactNode } from 'react';
-import { Icon, IconButton, Icons, Tooltip, type IconSrc } from 'folds';
+import { Icon, Icons, Tooltip, type IconSrc } from 'folds';
 import { TooltipProvider } from '../ui/directional';
 import { MenuEntry } from '../ui/MenuEntry';
 import { ShortcutLabel, shortcutAttributes } from '../shortcuts/ShortcutKeys';

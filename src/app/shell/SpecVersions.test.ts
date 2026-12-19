@@ -14,35 +14,10 @@ import { useSpecVersions } from '../matrix/hooks/useSpecVersions';
 
 const storageState = new Map<string, string>();
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Box: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Dialog: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Text: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    Button: ({
-      children,
-      onClick,
-      disabled,
-      before,
-    }: {
-      children: React.ReactNode;
-      onClick?: () => void;
-      disabled?: boolean;
-      before?: React.ReactNode;
-    }) => reactModule.createElement('button', { onClick, disabled }, before, children),
-    Spinner: () => reactModule.createElement('div', null, 'spinner'),
-    config: {
-      space: {
-        S400: '16px',
-      },
-    },
-  };
-});
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
+  Spinner: () => React.createElement('div', null, 'spinner'),
+}));
 
 vi.mock('../ui/splash/SplashScreen', () => ({
   SplashScreen: ({

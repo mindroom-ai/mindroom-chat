@@ -2,7 +2,8 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getSenderName } from '../../matrix/room';
 import {
@@ -20,6 +21,7 @@ import { useCallViewFloats, useExpandCallWindow } from '../window/callWindowStat
 import { openTranscriptPanel, useCallTranscript } from './transcriptPanel';
 import { useExternalCallTitle } from './useExternalCallTitle';
 import { useLiveTranscript } from './useLiveTranscript';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './CallRow.css';
 
 type RowProps = { room: Room; rowEvent: MatrixEvent; row: CallRowContent };
@@ -50,15 +52,14 @@ function EndedCallRow({ room, rowEvent, row }: RowProps) {
         )}
       </div>
       {transcriptEventId && (
-        <button
-          type="button"
+        <InlineAction
           className={css.Link}
           onClick={() => navigateRoomThread(room.roomId, rowEvent.getId() ?? '', transcriptEventId)}
         >
           <Text as="span" size="T300">
             {t('featureUi.calls.row.notes')}
           </Text>
-        </button>
+        </InlineAction>
       )}
     </div>
   );
@@ -128,10 +129,9 @@ function LiveCallRow({ room, row }: RowProps) {
       )}
       <div className={css.Actions}>
         {!external && !shownCall && (
-          <Button
-            size="300"
-            radii="Pill"
-            variant="Success"
+          <KitButton
+            pill
+            tone="success"
             fill="Solid"
             before={<Icon size="100" src={Icons.Phone} />}
             onClick={() => {
@@ -141,15 +141,14 @@ function LiveCallRow({ room, row }: RowProps) {
               if (floats) expand();
             }}
           >
-            <Text size="B300">{t('featureUi.call.prescreenControls.join')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('featureUi.call.prescreenControls.join')}
+            </Text>
+          </KitButton>
         )}
         {serverKnown && (
-          <Button
-            size="300"
-            radii="Pill"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
+            pill
             onClick={() => {
               if (external) {
                 showRoom();
@@ -161,8 +160,10 @@ function LiveCallRow({ room, row }: RowProps) {
               transcript.open(false);
             }}
           >
-            <Text size="B300">{t('featureUi.calls.transcript.transcript')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('featureUi.calls.transcript.transcript')}
+            </Text>
+          </KitButton>
         )}
       </div>
     </div>

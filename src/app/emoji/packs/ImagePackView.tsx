@@ -1,6 +1,6 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import {
   ClientEvent,
   EventTimeline,
@@ -8,6 +8,7 @@ import {
   type MatrixEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
@@ -312,24 +313,15 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     </Text>
                   </Box>
                   <Box gap="200">
-                    <Button
-                      type="button"
-                      size="300"
-                      variant="Warning"
-                      fill="Soft"
-                      radii="300"
-                      disabled={saving}
-                      onClick={reset}
-                    >
+                    <KitButton type="button" tone="warning" disabled={saving} onClick={reset}>
                       <Text as="span" size="B300">
                         {t('sharedUi.imagePackContent.reset')}
                       </Text>
-                    </Button>
-                    <Button
+                    </KitButton>
+                    <KitButton
+                      fill="Solid"
                       type="button"
-                      size="300"
-                      variant="Success"
-                      radii="300"
+                      tone="success"
                       disabled={saving}
                       onClick={() => void handleApply()}
                       before={
@@ -339,7 +331,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       <Text as="span" size="B300">
                         {t('sharedUi.imagePackContent.applyChanges')}
                       </Text>
-                    </Button>
+                    </KitButton>
                   </Box>
                 </Box>
               </div>
@@ -377,18 +369,11 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       )}
                     </Box>
                     {canEdit && (
-                      <Button
-                        type="button"
-                        size="300"
-                        radii="300"
-                        variant="Secondary"
-                        fill="Soft"
-                        onClick={() => setEditingMeta(true)}
-                      >
+                      <KitButton type="button" onClick={() => setEditingMeta(true)}>
                         <Text as="span" size="B300">
                           {t('sharedUi.packMeta.edit')}
                         </Text>
-                      </Button>
+                      </KitButton>
                     )}
                   </Box>
                 )}
@@ -413,12 +398,8 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       'sharedUi.imagePackContent.selectImagesFromYourStorageToUploadThemInPack'
                     )}
                     after={
-                      <Button
+                      <KitButton
                         type="button"
-                        size="300"
-                        variant="Secondary"
-                        fill="Soft"
-                        radii="300"
                         disabled={uploading}
                         onClick={() => void handleUpload()}
                         before={uploading ? <Spinner size="100" variant="Secondary" /> : undefined}
@@ -426,7 +407,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                         <Text as="span" size="B300">
                           {t('sharedUi.imagePackContent.select')}
                         </Text>
-                      </Button>
+                      </KitButton>
                     }
                   />
                 )}

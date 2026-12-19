@@ -1,7 +1,9 @@
+import { Checkbox } from '../../ui/kit/Checkbox';
+import { Switch } from '../../ui/kit/Switch';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Box, Checkbox, Icon, Icons, Switch, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
@@ -366,10 +368,9 @@ export function ForwardMessageDialog({
             <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
               <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
               <Switch
-                variant="Primary"
                 aria-label={t('featureUi.forwardMessage.includeSourceLink')}
                 aria-describedby={sameRoom ? undefined : sourceDisclosureId}
-                value={includeSourceLink}
+                checked={includeSourceLink}
                 onChange={setSourceLinkChoice}
                 disabled={sending}
               />
@@ -384,13 +385,11 @@ export function ForwardMessageDialog({
             </Text>
             <Box as="label" alignItems="Center" gap="200">
               <Checkbox
-                variant="Primary"
-                size="200"
+                size="sm"
                 checked={allowAgentTrigger}
                 disabled={sending}
                 aria-describedby={agentDisclosureId}
-                readOnly
-                onClick={() =>
+                onChange={() =>
                   setAgentConsent(allowAgentTrigger ? undefined : { room: agentRoom, threadId })
                 }
               />

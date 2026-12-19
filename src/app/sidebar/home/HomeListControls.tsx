@@ -53,6 +53,7 @@ export function HomeListTabs({
         const unread = unreads[index];
         const label = labels[index];
         return (
+          // eslint-disable-next-line mindroom/no-raw-button -- Home list tabs retain roving focus and truncated selected labels.
           <button
             key={tab}
             id={`${prefix}-${tab}`}

@@ -163,6 +163,7 @@ function ModelPickerFooter({
   const navigate = useNavigate();
   const openConnections = useOpenConnections();
   const action = (label: string, open: () => void) => (
+    // eslint-disable-next-line mindroom/no-raw-button -- Picker footer actions keep inset hover and focus paint and handle Escape to close the picker.
     <button
       type="button"
       className={css.UsageLink}

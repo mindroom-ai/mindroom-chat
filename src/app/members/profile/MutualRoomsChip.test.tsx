@@ -41,13 +41,6 @@ vi.mock('./ProfilePopMenu', () => ({
     </>
   ),
 }));
-vi.mock('../../ui/glass/GlassPrimitives', () => ({
-  MenuItem: ({ children }: { children: React.ReactNode }) => (
-    <button type="button" data-menu-item="">
-      {children}
-    </button>
-  ),
-}));
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -71,7 +64,9 @@ describe('MutualRoomsChip', () => {
     act(() => {
       renderer = create(<Chip userId="@quinn:x" />);
     });
-    const rows = renderer!.root.findAll((node) => node.props['data-menu-item'] === '');
+    const rows = renderer!.root
+      .findAllByType('button')
+      .filter((node) => node.props.role === 'menuitem');
     expect(rows.map(text)).toEqual(['Desk <U+202E>ksed<U+202C>']);
   });
 

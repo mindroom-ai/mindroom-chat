@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../../../ui/kit/Button';
+import { CriticalButtonSpinner } from '../../../ui/kit/CriticalButtonSpinner';
 import { SettingTile } from '../../../ui/SettingTile';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
@@ -101,15 +103,11 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
     <SettingTile
       title={t(`${KEY}.old${noun}` as never)}
       after={
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          onClick={() => open(predecessor)}
-        >
-          <Text size="B300">{t(`${KEY}.old${noun}` as never)}</Text>
-        </Button>
+        <KitButton onClick={() => open(predecessor)}>
+          <Text as="span" size="B300">
+            {t(`${KEY}.old${noun}` as never)}
+          </Text>
+        </KitButton>
       }
     />
   );
@@ -121,15 +119,11 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
           title={t(`${KEY}.${space ? 'space' : 'room'}Replaced` as never)}
           description={t(`${KEY}.currentVersion`, { version: current })}
           after={
-            <Button
-              size="300"
-              radii="300"
-              variant="Primary"
-              disabled={busy}
-              onClick={() => open(replacement)}
-            >
-              <Text size="B300">{t(`${KEY}.openNew${noun}` as never)}</Text>
-            </Button>
+            <KitButton tone="primary" disabled={busy} onClick={() => open(replacement)}>
+              <Text as="span" size="B300">
+                {t(`${KEY}.openNew${noun}` as never)}
+              </Text>
+            </KitButton>
           }
         />
         {unmoved && (
@@ -162,16 +156,11 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
               onChoose={setTarget}
             />
             {!confirming && (
-              <Button
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={!allowed}
-                onClick={() => setConfirming(true)}
-              >
-                <Text size="B300">{t(`${KEY}.upgrade`)}</Text>
-              </Button>
+              <KitButton disabled={!allowed} onClick={() => setConfirming(true)}>
+                <Text as="span" size="B300">
+                  {t(`${KEY}.upgrade`)}
+                </Text>
+              </KitButton>
             )}
           </Box>
         }
@@ -183,26 +172,22 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
             {t(`${KEY}.thisActionIsIrreversible`)}
           </Text>
           <Box gap="200">
-            <Button
-              size="300"
-              radii="300"
-              variant="Critical"
+            <KitButton
+              fill="Solid"
+              tone="critical"
               disabled={busy}
-              before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
+              before={busy ? <CriticalButtonSpinner size="50" /> : undefined}
               onClick={upgrade}
             >
-              <Text size="B300">{t(`${KEY}.upgrade${noun}` as never)}</Text>
-            </Button>
-            <Button
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              disabled={busy}
-              onClick={() => setConfirming(false)}
-            >
-              <Text size="B300">{t('featureUi.commonSettings.general.roomProfile.cancel')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t(`${KEY}.upgrade${noun}` as never)}
+              </Text>
+            </KitButton>
+            <KitButton disabled={busy} onClick={() => setConfirming(false)}>
+              <Text as="span" size="B300">
+                {t('featureUi.commonSettings.general.roomProfile.cancel')}
+              </Text>
+            </KitButton>
           </Box>
         </Box>
       )}

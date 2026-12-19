@@ -1,6 +1,7 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { SheetFooter, SheetRow, SheetRowAction } from '../../ui/DialogChrome.css';
+import { ButtonFace } from '../../ui/kit/Button.css';
 
 // Wide enough for a room name, its topic and the Join button on one row; as tall as the list
 // needs, up to 640 px or the visible viewport less a margin, with only the list scrolling.
@@ -74,7 +75,11 @@ export const RowText = style({
 });
 
 // Join, Joining and Open keep one width, so the row does not shift while a join runs.
-export const RowAction = style([SheetRowAction, { minInlineSize: toRem(84) }]);
+const rowActionWidth = toRem(84);
+export const RowAction = style([SheetRowAction, { minInlineSize: rowActionWidth }]);
+globalStyle(`${RowAction} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { minInlineSize: rowActionWidth } },
+});
 
 export const RowError = style({
   gridColumn: '1 / -1',

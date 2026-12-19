@@ -139,6 +139,7 @@ export const RoomCard = as<'div', RoomCardProps>(
             {roomName}
           </Text>
           {topic && (
+            // eslint-disable-next-line mindroom/no-raw-folds-element -- The truncated topic is itself the viewer opener, not a standalone action.
             <Text
               as="button"
               type="button"

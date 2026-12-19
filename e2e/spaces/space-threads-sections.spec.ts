@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { expectPageZoom, setInlinePageZoom, tapBoxedTarget } from '../helpers/hitAreas';
 
 test.use({ viewport: { width: 1100, height: 680 } });
 
@@ -189,4 +190,20 @@ test('ungrouped flat mode uses 4px card gap and scrolls with zero overlapping ca
   const bottomMetrics = await measureList(page);
   expect(bottomMetrics.overlapCount).toBe(0);
   expect(bottomMetrics.scrollTop).toBeGreaterThan(0);
+});
+
+test.describe('Compact section touch ownership', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('folds from the in-flow hit box at 50% @webkit', async ({ page }) => {
+    await page.goto('/e2e/fixtures/space-threads-sections.html');
+    await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
+    await setInlinePageZoom(page, 50);
+    await expectPageZoom(page, 50);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const header = page.locator('[data-compact-section="needsYou"]');
+    const toggle = header.getByRole('button', { expanded: true });
+    await tapBoxedTarget(toggle, 'inset-face');
+    await expect(header.getByRole('button', { expanded: false })).toBeVisible();
+  });
 });

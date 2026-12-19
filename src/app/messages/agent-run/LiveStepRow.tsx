@@ -238,6 +238,7 @@ export function StepCopyButton({ text, copyLabel }: { text: string; copyLabel?: 
         : (copyLabel ?? t('mindroomUi.messages.mindroomHtmlBlocks.stepCopy'));
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The compact copy action shows live feedback in the drawer header and the silent-run metadata.
     <button type="button" className={css.CopyButton} data-live-step-copy="" onClick={handleCopy}>
       <span aria-live="polite">{label}</span>
     </button>
@@ -338,6 +339,7 @@ export function LiveStepRow({
     <div className={css.Step} data-live-step={state}>
       {expandable ? (
         <>
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The full step row is measured as the trigger for scrolling its opened drawer into view. */}
           <button
             ref={toggleRef}
             type="button"

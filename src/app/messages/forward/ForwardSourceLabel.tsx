@@ -60,6 +60,7 @@ export function ForwardSourceLabel({ source }: { source: ForwardSourceRef }) {
   return (
     <Text as="div" size="T200" priority="300" className={css.Label} data-find-ignore="true">
       {room && !sourceEvent?.isRedacted() ? (
+        // eslint-disable-next-line mindroom/no-raw-button -- The inline source icon and bidi text share a target that isolates message activation.
         <button
           type="button"
           className={css.Link}

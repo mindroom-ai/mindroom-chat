@@ -1,8 +1,9 @@
 import { MouseEvent, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Button, Icon, Icons, Text, config, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, config, type RectCords } from 'folds';
 import { PopOut } from '../directional';
 import { Menu, MenuItem } from '../glass/GlassPrimitives';
+import { KitButton } from '../kit/Button';
 import { stopPropagation } from '../../lib/keyboard';
 
 export type Choice<V> = {
@@ -90,24 +91,20 @@ export function ChoiceButton<V extends string | number>({
 
   return (
     <>
-      <Button
+      <KitButton
         className={className}
         aria-description={label}
         aria-haspopup="menu"
         aria-expanded={anchor !== undefined}
         disabled={disabled}
         onClick={toggle}
-        variant="Secondary"
-        fill="Soft"
-        outlined
-        size="300"
-        radii="300"
-        after={<Icon size="100" src={Icons.ChevronBottom} />}
+        size="sm"
+        after={<Icon size="100" src={Icons.ChevronBottom} aria-hidden />}
       >
-        <Text size="T300" lang={current?.lang} truncate>
+        <Text as="span" size="T300" lang={current?.lang} truncate>
           {current?.label ?? String(value)}
         </Text>
-      </Button>
+      </KitButton>
       <PopOut anchor={anchor} position="Bottom" align="End" offset={5} content={menu} />
     </>
   );

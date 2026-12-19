@@ -1,6 +1,6 @@
 import { Activity, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box, Icon, IconButton, Icons } from 'folds';
+import { Box, Icon, Icons } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -9,6 +9,7 @@ import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
 import { CompactCardActions } from '../../src/app/threads/overview/CompactThreadCardChrome';
+import { IconButton } from '../../src/app/ui/glass/GlassPrimitives';
 import { BrokenContent } from '../../src/app/messages/content/BrokenContent';
 import { CompactRoomColumnsBody } from '../../src/app/threads/overview/CompactRoomColumnsBody';
 import type { ColumnViewport, ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';

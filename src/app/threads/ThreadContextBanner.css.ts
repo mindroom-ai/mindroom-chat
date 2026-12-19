@@ -365,17 +365,11 @@ export const ScheduledDot = style({
 // Inline actions in the subtitle's size, underlined as links.
 export const SubtitleAction = style({
   flexShrink: 0,
-  padding: 0,
-  border: 'none',
-  background: 'none',
-  color: 'inherit',
-  font: 'inherit',
-  fontSize: '0.75rem',
   textDecoration: 'underline',
   textUnderlineOffset: '0.15em',
-  cursor: 'pointer',
   selectors: {
-    '&:disabled': { cursor: 'default', opacity: 0.6 },
+    '&&': { fontSize: toRem(12) },
+    '&:disabled': { opacity: 0.6 },
   },
 });
 

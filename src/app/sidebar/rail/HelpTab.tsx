@@ -1,5 +1,5 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Suspense, useCallback, useState, type MouseEvent, type RefCallback } from 'react';
-import { IconButton } from 'folds';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { lazyPart } from '../../lib/lazyPart';

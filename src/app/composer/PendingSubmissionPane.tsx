@@ -1,9 +1,9 @@
 import { useLayoutEffect, useReducer, useRef } from 'react';
 import { useAtomValue, useStore } from 'jotai';
-import { Box, Chip, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Header } from '../ui/glass/GlassPrimitives';
+import { Header, Chip, IconButton } from '../ui/glass/GlassPrimitives';
 import { revealDirectionControls } from '../ui/directional';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { bytesToSize } from '../lib/common';

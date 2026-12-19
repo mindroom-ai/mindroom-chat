@@ -1,6 +1,7 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
 import { ComponentPropsWithoutRef, ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Chip, Text } from 'folds';
+import { Text } from 'folds';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { FootnoteScopeProvider, FootnoteSuppressIds } from './Footnote';

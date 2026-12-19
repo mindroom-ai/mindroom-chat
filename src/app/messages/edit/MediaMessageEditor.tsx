@@ -1,4 +1,4 @@
-import { Box, Button, Text, color, config } from 'folds';
+import { Box, Text, color, config } from 'folds';
 import { MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   useContext,
@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
+import { KitButton } from '../../ui/kit/Button';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { CustomEditor, useEditor } from '../../editor/Editor';
 import { bytesToSize } from '../../lib/common';
@@ -357,27 +358,17 @@ export function MediaMessageEditor({
             event.currentTarget.value = '';
           }}
         />
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={busy}
-          onClick={() => fileInput.current?.click()}
-        >
-          <Text size="B300">{isImage ? strings.replaceImage : strings.replaceFile}</Text>
-        </Button>
+        <KitButton type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          <Text as="span" size="B300">
+            {isImage ? strings.replaceImage : strings.replaceFile}
+          </Text>
+        </KitButton>
         {stagedFile && (
-          <Button
-            type="button"
-            size="300"
-            variant="Secondary"
-            fill="Soft"
-            disabled={busy}
-            onClick={() => setStagedFile(undefined)}
-          >
-            <Text size="B300">{strings.revert}</Text>
-          </Button>
+          <KitButton type="button" disabled={busy} onClick={() => setStagedFile(undefined)}>
+            <Text as="span" size="B300">
+              {strings.revert}
+            </Text>
+          </KitButton>
         )}
       </Box>
       {!busy && emoticons.menu}

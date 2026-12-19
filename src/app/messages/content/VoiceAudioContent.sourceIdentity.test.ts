@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Icon: (props: Record<string, unknown>) => React.createElement('span', props),
   IconButton: ({
     children,

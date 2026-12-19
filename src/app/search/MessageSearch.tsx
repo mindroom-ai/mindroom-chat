@@ -1,3 +1,5 @@
+import { Chip, IconButton } from '../ui/glass/GlassPrimitives';
+import { TextField } from '../ui/kit/TextField';
 import React, {
   FormEvent,
   MouseEvent,
@@ -13,20 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useAtomValue } from 'jotai';
 import { type Room, SearchOrderBy } from 'matrix-js-sdk';
-import {
-  Avatar,
-  Box,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  type RectCords,
-  Spinner,
-  Text,
-  color,
-  config,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, type RectCords, Spinner, Text, color, config } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { ChoiceMenu } from '../ui/ChoiceMenu';
 import { RoomAvatar } from '../avatars/RoomAvatar';
@@ -318,13 +307,9 @@ export function MessageSearch({
   return (
     <Box direction="Column" gap="400">
       <Box as="form" direction="Column" gap="200" onSubmit={submit}>
-        <Input
+        <TextField
           ref={inputRef}
-          className={css.SearchField}
-          size="500"
-          variant="SurfaceVariant"
-          radii="500"
-          outlined
+          size="lg"
           type="search"
           autoFocus
           before={<Icon size="200" src={Icons.Search} />}

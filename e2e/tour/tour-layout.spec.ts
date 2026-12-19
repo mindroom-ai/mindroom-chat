@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 
 // Every step of the interface tour on its fixture page (e2e/fixtures/tour.tsx), on a wide screen,
 // on a small phone (in English and in two languages of longer texts) and in a right-to-left
@@ -244,6 +245,93 @@ SCREENS.forEach(({ name, viewport, query }) => {
       ).toBeLessThanOrEqual(1);
     });
   });
+});
+
+test.describe('coarse Quick tour footer', () => {
+  const viewport = { width: 390, height: 844 };
+  test.use({ viewport, hasTouch: true, reducedMotion: 'reduce' });
+
+  test('keeps the final Quick tour labels on single lines @webkit', async ({ page }) => {
+    const dialog = await openTour(page, 'level=quick');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const next = dialog.locator('[data-tour-action="next"]');
+    for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
+
+    const labels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
+    const roots: Box[] = [];
+    for (const [action, name] of Object.entries(labels)) {
+      const button = dialog.locator(`[data-tour-action="${action}"]`);
+      await button.click({ trial: true });
+      const label = button.getByText(name, { exact: true });
+      const text = await label.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return { lines: range.getClientRects().length, fits: node.scrollWidth <= node.clientWidth };
+      });
+      expect.soft(text, name).toEqual({ lines: 1, fits: true });
+      const box = (await button.boundingBox())!;
+      expect(inside(box, { x: 0, y: 0, ...viewport }, 0), `${name} is on screen`).toBe(true);
+      expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44);
+      const overlaps = roots.some(
+        (other) =>
+          box.x < other.x + other.width &&
+          other.x < box.x + box.width &&
+          box.y < other.y + other.height &&
+          other.y < box.y + box.height
+      );
+      expect(overlaps, `${name} does not overlap another action`).toBe(false);
+      roots.push(box);
+    }
+  });
+});
+
+test.describe('zoomed coarse Quick tour', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, reducedMotion: 'reduce' });
+
+  for (const [lang, direction] of [
+    ['en', 'ltr'],
+    ['ar', 'rtl'],
+  ] as const) {
+    test(`keeps the zoomed Quick tour explanation readable in ${lang} @webkit`, async ({
+      page,
+    }) => {
+      const dialog = await openTour(page, `level=quick&zoom=150&lang=${lang}`);
+      await expect(page.locator('html')).toHaveAttribute('dir', direction);
+      const next = dialog.locator('[data-tour-action="next"]');
+      for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
+      const done = dialog.locator('[data-tour-action="done"]');
+      await expect(done).toBeFocused();
+
+      const explanation = dialog.locator('[aria-live="polite"] h3 + span');
+      const { clips, lines } = await explanation.evaluate((node) => {
+        node.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+        const clips = [{ x: 0, y: 0, width: innerWidth, height: innerHeight }];
+        for (let el = node.parentElement; el; el = el.parentElement) {
+          const dialog = el.hasAttribute('data-tour-dialog');
+          if (dialog || getComputedStyle(el).overflowY === 'auto') {
+            const { x, y, width, height } = el.getBoundingClientRect();
+            clips.push({ x, y, width, height });
+          }
+          if (dialog) break;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = Array.from(range.getClientRects(), ({ x, y, width, height }) => ({
+          x,
+          y,
+          width,
+          height,
+        }));
+        return { clips, lines };
+      });
+      const hasLine = lines.some(
+        (line) => line.width > 0 && line.height > 0 && clips.every((box) => inside(line, box, 0))
+      );
+      expect.soft(hasLine, JSON.stringify({ clips, lines })).toBe(true);
+      await done.click();
+      await expect(page.locator('body')).toHaveAttribute('data-tour-closed', 'done');
+    });
+  }
 });
 
 test('the spotlight is on the check of a card while the scene of Resolve plays', async ({

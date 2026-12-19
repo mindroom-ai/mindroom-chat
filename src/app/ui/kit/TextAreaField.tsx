@@ -20,6 +20,7 @@ export function TextAreaField({
   return (
     <FieldChrome {...{ id, label, ariaLabel, describedBy, hint, error, count }}>
       {(a11y) => (
+        // eslint-disable-next-line no-restricted-syntax -- Native textarea implements the shared labelled multiline field.
         <textarea {...a11y} {...props} className={classNames(css.Inset, css.Area, className)} />
       )}
     </FieldChrome>

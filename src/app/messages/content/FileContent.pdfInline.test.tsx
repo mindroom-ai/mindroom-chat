@@ -4,19 +4,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { FileContent } from './FileContent';
 
-vi.mock('../../ui/glass/GlassPrimitives', () => ({ Modal: () => null }));
+vi.mock('../../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ui/glass/GlassPrimitives')>()),
+  Modal: () => null,
+}));
 vi.mock('focus-trap-react', () => ({ FocusTrap: () => null }));
 vi.mock('../../ui/Modal500.css', () => ({
   PhoneModal: 'phone-modal',
   PhoneOverlayCenter: 'phone-center',
 }));
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const { createElement } = await import('react');
   const tag =
     (name: string) =>
     ({ children }: { children?: React.ReactNode }) =>
       createElement(name, null, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: tag('div'),
     Button: tag('button'),
     Icon: () => null,

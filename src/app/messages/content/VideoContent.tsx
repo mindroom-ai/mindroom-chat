@@ -1,8 +1,10 @@
 import { CSSProperties, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { revealDirectionControls } from '../../ui/directional';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { IVideoInfo } from '../../matrix/types/common';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { getBlobSafeMimeType } from '../../lib/mimeTypes';
@@ -112,11 +114,9 @@ export function VideoContent({
         )}
         {revealed && status === 'loading' && <Spinner variant="Secondary" size="400" />}
         {revealed && status !== 'loading' && (
-          <Button
-            variant={status === 'error' ? 'Critical' : 'Secondary'}
+          <KitButton
+            tone={status === 'error' ? 'critical' : 'neutral'}
             fill="Solid"
-            radii="300"
-            size="300"
             data-message-disclosure-toggle=""
             title={status === 'error' ? t('sharedUi.videoContent.failedToLoadVideo') : undefined}
             before={
@@ -127,12 +127,12 @@ export function VideoContent({
               start();
             }}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {status === 'error'
                 ? t('sharedUi.videoContent.retry')
                 : t('sharedUi.videoContent.watch')}
             </Text>
-          </Button>
+          </KitButton>
         )}
       </Box>
     </Box>

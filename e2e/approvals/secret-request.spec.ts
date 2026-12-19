@@ -519,6 +519,17 @@ test('an error after Save from the keyboard leaves the focus on Save to retry', 
   });
   const save = await tabTo(page, seeded.card, seeded.field, 'Save');
   const key = await seeded.field.inputValue();
+  const fieldAndSave = async () => {
+    const fieldBox = await seeded.field.boundingBox();
+    const saveBox = await save.boundingBox();
+    if (!fieldBox || !saveBox) throw new Error('The key field and Save must be visible');
+    expect(saveBox.x).toBeGreaterThanOrEqual(fieldBox.x + fieldBox.width);
+    return { fieldBox, saveBox };
+  };
+  const before = await fieldAndSave();
+  expect(before.saveBox.y, 'Save starts on the same row as the key field').toBeLessThan(
+    before.fieldBox.y + before.fieldBox.height
+  );
 
   await page.keyboard.press('Enter');
 
@@ -529,9 +540,7 @@ test('an error after Save from the keyboard leaves the focus on Save to retry', 
   await expect(save).not.toHaveAttribute('aria-disabled', 'true');
   await expect(seeded.field).toHaveValue(key);
 
-  const fieldBox = await seeded.field.boundingBox();
-  const saveBox = await save.boundingBox();
-  if (!fieldBox || !saveBox) throw new Error('The key field and Save must be visible');
+  const { fieldBox, saveBox } = await fieldAndSave();
   expect(Math.abs(saveBox.y - fieldBox.y), 'Save stays aligned with the key field').toBeLessThan(1);
 });
 
@@ -878,7 +887,14 @@ test('a request waiting under its reply fits a phone', async ({ context, page })
 
   await openThread(context, page, requester, room, false);
   const card = page.locator(`[data-message-id="${cardId}"]`);
-  await expect(card.locator('input:not([type="radio"])')).toBeVisible({ timeout: 30_000 });
+  const field = card.locator('input:not([type="radio"])');
+  await expect(field).toBeVisible({ timeout: 30_000 });
+  const send = card.getByRole('button', { name: 'Send', exact: true });
+  await expect(send).toBeVisible();
+  const fieldBox = await field.boundingBox();
+  const sendBox = await send.boundingBox();
+  if (!fieldBox || !sendBox) throw new Error('The key field and Send must be visible');
+  expect(sendBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height);
   // Nothing of the form sticks out of the card.
   const fits = await card.evaluate((element) => {
     const box = element.getBoundingClientRect();

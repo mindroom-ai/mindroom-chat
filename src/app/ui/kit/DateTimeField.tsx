@@ -170,6 +170,7 @@ export function DateTimeField({
           panelClassName={css.TimePopover}
           popoutClassName={css.TimeViewport}
           trigger={
+            // eslint-disable-next-line mindroom/no-raw-button -- The date-time inset hosts the formatted field value and opens its picker.
             <button
               {...triggerProps}
               {...a11y}

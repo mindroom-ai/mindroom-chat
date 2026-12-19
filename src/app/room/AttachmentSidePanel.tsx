@@ -1,6 +1,7 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons } from 'folds';
+import { Icon, Icons } from 'folds';
 import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
 import type { AttachmentMode } from '../messages/viewers/attachmentDock';
 import {
@@ -123,6 +124,7 @@ export function AttachmentSidePanel({
                   close(tab, index);
                 }}
               >
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Attachment tabs own clipped names and roving focus in the side rail. */}
                 <button
                   type="button"
                   className={css.Tab}
@@ -143,6 +145,7 @@ export function AttachmentSidePanel({
                   {name}
                 </button>
                 {!single && (
+                  // eslint-disable-next-line mindroom/no-raw-button -- The selected tab's independent close sibling has its own keyboard entry.
                   <button
                     type="button"
                     className={css.CloseTab}

@@ -145,6 +145,11 @@ describe('eslint.config.plugin.mjs', () => {
     ),
   };
 
+  const sdkRule = (ruleId: string) => ({
+    ruleId,
+    message: expect.stringContaining('@mindroom/client-sdk/ui'),
+  });
+
   it.each([
     '../.mindroom-chat/src/client-sdk/core',
     '../.mindroom-chat/src/app/plugins/registry',
@@ -175,36 +180,78 @@ describe('eslint.config.plugin.mjs', () => {
     'Overlay',
     'OverlayBackdrop',
     'OverlayCenter',
+    'Button',
+    'Switch',
   ])('directs raw folds %s imports to the SDK', async (name) => {
-    expect(await lint(`export { ${name} } from 'folds';`)).toEqual([
-      {
-        ruleId: 'no-restricted-imports',
-        message: expect.stringContaining('@mindroom/client-sdk/ui'),
-      },
+    expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
+      sdkRule('no-restricted-imports'),
     ]);
   });
 
-  it.each([
-    '<input />',
-    '<select />',
-    '<textarea />',
-    '<dialog />',
-    '<input data-child={<input type="file" />} />',
-  ])('directs raw JSX %s to the SDK in TSX and JSX', async (control) => {
-    for (const file of ['src/panel.tsx', 'src/panel.jsx']) {
-      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
-        {
-          ruleId: 'no-restricted-syntax',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+  it('requires the SDK Button in plugin code and tests', async () => {
+    const source = (module: string) => `import { Button as SaveButton } from '${module}';
+      export const Panel = () => <form><SaveButton type="submit">Save</SaveButton></form>;`;
+    for (const file of ['src/panel.tsx', 'src/panel.test.tsx']) {
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
+      expect(await lint(source('@mindroom/client-sdk/ui'), file)).toEqual([]);
     }
   });
 
-  it('allows file inputs and SDK kit controls', async () => {
+  it('requires the shared divider in plugin tests as well as runtime code', async () => {
+    const testFile = 'src/panel.test.tsx';
+    const source = (module: string) => `import { Line as Divider } from '${module}';
+      export const Panel = () => <Divider variant="Surface" size="300" />;`;
+    for (const file of ['src/panel.tsx', testFile]) {
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
+    }
+    const internal = '../.mindroom-chat/src/app/ui/glass/GlassPrimitives';
+    expect(await lint(source(internal), testFile)).toEqual([BOUNDARY]);
+    expect(await lint(source('@mindroom/client-sdk/ui'), testFile)).toEqual([]);
+  });
+
+  it.each([
+    ['<input />', 'no-restricted-syntax'],
+    ['<select />', 'no-restricted-syntax'],
+    ['<textarea />', 'no-restricted-syntax'],
+    ['<dialog />', 'no-restricted-syntax'],
+    ['<input data-child={<input type="file" />} />', 'no-restricted-syntax'],
+    ['<button>Save</button>', 'mindroom/no-raw-button'],
+  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control, rule) => {
+    for (const file of ['src/panel.tsx', 'src/panel.jsx', 'src/panel.js']) {
+      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([sdkRule(rule)]);
+    }
+  });
+
+  it.each([
+    "import * as Folds from 'folds'; export { Folds };",
+    "export { IconButton } from 'folds/dist/components/button/IconButton';",
+  ])('rejects a namespace or deep import bypass: %s', async (source) => {
+    expect(await lint(source)).toEqual(expect.arrayContaining([sdkRule('no-restricted-imports')]));
+  });
+
+  it.each(["{'button'}", "{choice ? 'span' : 'button'}", '{`button`}'])(
+    'rejects a raw control made from a Folds layout alias with as=%s',
+    async (as) => {
+      const source = `import { Box as Layout } from 'folds';
+        export const Panel = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
+      expect(await lint(source)).toEqual([sdkRule('mindroom/no-raw-folds-element')]);
+    }
+  );
+
+  it.each(['src/panel.test.tsx', 'src/__tests__/panel.jsx', 'e2e/fixtures/panel.tsx'])(
+    'preserves the raw field and button test boundary in %s',
+    async (file) => {
+      const source = 'export const Panel = () => <><button>Fixture action</button><input /></>;';
+      expect(await lint(source, file)).toEqual([]);
+    }
+  );
+
+  it('allows file inputs, native links and SDK kit controls', async () => {
     expect(
-      await lint(`import { TextField, ModalLayer } from '@mindroom/client-sdk/ui';
-      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
+      await lint(`import { TextField, ModalLayer, Checkbox, Switch, Button, MenuItem, Line } from '@mindroom/client-sdk/ui';
+      import { Box, Icons, color } from 'folds';
+      export { Icons, color };
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><a href="/notes">Notes</a><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
     ).toEqual([]);
   });
 

@@ -99,6 +99,16 @@ function Headers({ count }: { count: number }) {
   );
 }
 
+it('keeps a section with no toggle passive while exposing its localized count', () => {
+  const { container } = render(<CompactSectionHeader id="done" count={3} closed={false} />);
+  const label = container.querySelector('[data-compact-section="done"]')?.firstElementChild;
+  expect(label?.tagName).toBe('DIV');
+  expect(label?.textContent).toBe('thread.workflow.done · ৩');
+  expect(label?.hasAttribute('aria-expanded')).toBe(false);
+  expect(label?.hasAttribute('tabindex')).toBe(false);
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 it('sizes workflow glyphs in rem for Page Zoom', () => {
   render(<Headers count={1} />);
   const button = screen.getByRole('button', { name: 'thread.workflow.needsYou · ১' });

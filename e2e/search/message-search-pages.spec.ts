@@ -342,6 +342,49 @@ test.beforeAll(async () => {
   );
 });
 
+const checkRoomPickerActions = async (page: Page) => {
+  await login(page);
+  await page.goto(searchPath(seeded!.word));
+  const input = page.getByRole('searchbox', { name: 'Search Messages', exact: true });
+  await expect(input).toHaveValue(seeded!.word);
+  await input.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement) || !element.form) {
+      throw new Error('Search input must have a native form owner');
+    }
+    const root = document.documentElement;
+    root.dataset.searchSubmits = '0';
+    element.form.addEventListener('submit', () => {
+      root.dataset.searchSubmits = String(Number(root.dataset.searchSubmits) + 1);
+    });
+  });
+
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Field Notes', exact: true }).click();
+  const clear = page.getByRole('button', { name: 'Deselect All', exact: true });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  for (const action of [clear, save]) {
+    await expect(action).toHaveJSProperty('form', null);
+    await expect(action).toHaveJSProperty('type', 'button');
+    await action.click();
+  }
+  await expect(save).toBeHidden();
+
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-search-submits', '0');
+  await input.press('Enter');
+  await expect(root).toHaveAttribute('data-search-submits', '1');
+};
+
+test('room picker actions do not submit the search form', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await checkRoomPickerActions(page);
+});
+
+test('WebKit room picker actions do not submit the search form', async () => {
+  test.skip(!WEBKIT_EXECUTABLE, 'PLAYWRIGHT_WEBKIT_EXECUTABLE not set');
+  await onWebKitPage({ viewport: DESKTOP }, checkRoomPickerActions);
+});
+
 test.describe('L1-F019 every page of hits', () => {
   test('desktop: scrolling to the end loads every page and the total shows', async ({ page }) => {
     await page.setViewportSize(DESKTOP);

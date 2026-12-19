@@ -1,5 +1,6 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';

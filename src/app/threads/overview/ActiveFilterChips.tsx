@@ -307,6 +307,7 @@ export function ActiveFilterChips({
           <span key={key} className={css.Chip} data-active-filter-chip="">
             {facet &&
               (canOpen ? (
+                // eslint-disable-next-line mindroom/no-raw-button -- The facet opener shares a split chip and preserves pointer focus beside removal.
                 <button
                   type="button"
                   className={css.Open}
@@ -319,6 +320,7 @@ export function ActiveFilterChips({
               ) : (
                 <span className={css.Part}>{content}</span>
               ))}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Remove owns part or all of the chip and can hand focus to another chip or the selected tab. */}
             <button
               type="button"
               className={facet ? css.Remove : css.RemoveOnly}

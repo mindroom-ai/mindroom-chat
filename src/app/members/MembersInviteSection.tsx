@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Avatar, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Avatar, Icon, Icons, Spinner, Text, color } from 'folds';
 import classNames from 'classnames';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../ui/kit/Button';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
 import { describeError } from '../lib/describeError';
@@ -141,11 +142,9 @@ function InviteRowItem({ row, onInvite }: { row: InviteRow; onInvite: () => void
         )}
       </span>
       {/* One button through every state, so it keeps the keyboard focus once pressed. */}
-      <Button
-        size="300"
-        variant={invited ? 'Success' : 'Primary'}
+      <KitButton
+        tone={invited ? 'success' : 'primary'}
         fill={invited ? 'None' : 'Soft'}
-        radii="300"
         className={classNames(css.InviteButton, invited && css.InviteSent)}
         aria-disabled={inviting || invited}
         aria-label={
@@ -165,7 +164,7 @@ function InviteRowItem({ row, onInvite }: { row: InviteRow; onInvite: () => void
             ? t('featureUi.room.membersDrawer.inviteSent')
             : t('featureUi.room.membersDrawer.invite')}
         </Text>
-      </Button>
+      </KitButton>
     </li>
   );
 }

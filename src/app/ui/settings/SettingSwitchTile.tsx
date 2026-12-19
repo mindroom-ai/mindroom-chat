@@ -1,4 +1,4 @@
-import { Switch } from 'folds';
+import { Switch } from '../kit/Switch';
 import { SettingTile } from '../SettingTile';
 import { useSetting } from '../../preferences/useSetting';
 import { type Settings, settingsAtom } from '../../preferences/settings';
@@ -34,9 +34,8 @@ export function SettingSwitchTile({
       description={description}
       after={
         <Switch
-          variant="Primary"
           aria-label={title}
-          value={stored !== inverted}
+          checked={stored !== inverted}
           onChange={(on: boolean) => setStored(on !== inverted)}
         />
       }

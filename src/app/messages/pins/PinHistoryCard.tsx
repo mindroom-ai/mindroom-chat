@@ -89,6 +89,7 @@ export function PinHistoryCard({
       text = t('mindroomUi.messages.pinHistory.unavailable');
   }
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- Pin history uses the whole card and makes only actionable rows tabbable.
     <button
       type="button"
       data-pin-history-card

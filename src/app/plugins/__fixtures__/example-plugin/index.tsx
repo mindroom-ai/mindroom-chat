@@ -97,18 +97,7 @@ import {
   type RefObject,
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import {
-  Avatar,
-  Box,
-  Button,
-  Icon,
-  IconButton as FoldsIconButton,
-  Icons,
-  Text,
-  color,
-  config,
-  type RectCords,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, Text, color, config, type RectCords } from 'folds';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import {
   commandUsage,
@@ -167,6 +156,7 @@ import {
   type RoomComputer,
 } from '@mindroom/client-sdk/server';
 import {
+  Button as SDKButton,
   animatePanel,
   Dialog,
   Header,
@@ -291,14 +281,14 @@ function Greeting({ event }: { event: PluginEvent }) {
       </div>
       {seenIn !== null && seenIn !== pageLoad && <div data-example-plugin-seen>Seen before</div>}
       {panel && (
-        <button type="button" onClick={() => panel.open(event.eventId)}>
+        <SDKButton size="sm" onClick={() => panel.open(event.eventId)}>
           Show in panel
-        </button>
+        </SDKButton>
       )}
       {panel?.isOpen && (
-        <button type="button" onClick={panel.close}>
+        <SDKButton size="sm" onClick={panel.close}>
           Close panel
-        </button>
+        </SDKButton>
       )}
     </>
   );
@@ -357,25 +347,29 @@ function WindowPage() {
 function RoomPage({ params: { roomId = '', threadId = '' } }: PluginPageProps) {
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   return (
-    <div data-example-room-page>
-      <a href={useRoomHref(roomId)}>Link to the room</a>
-      <a href={useRoomHref(roomId, threadId)}>Link to the thread</a>
-      <button type="button" onClick={() => navigateRoom(roomId)}>
-        Open the room
-      </button>
-      <button type="button" onClick={() => navigateRoomThread(roomId, threadId)}>
-        Open the thread
-      </button>
-      <button type="button" onClick={() => navigateRoom(roomId, { eventId: threadId })}>
-        Open the room at the thread root
-      </button>
-      <button type="button" onClick={() => navigateRoom(roomId, { replace: true })}>
-        Open the room in place of this page
-      </button>
-      <button type="button" onClick={() => void reloadForNewVersion()}>
-        Reload into the new version
-      </button>
-    </div>
+    <Box data-example-room-page direction="Column" gap="300">
+      <Box alignItems="Center" gap="200" wrap="Wrap">
+        <a href={useRoomHref(roomId)}>Link to the room</a>
+        <a href={useRoomHref(roomId, threadId)}>Link to the thread</a>
+      </Box>
+      <Box alignItems="Center" gap="200" wrap="Wrap">
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId)}>
+          Open the room
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoomThread(roomId, threadId)}>
+          Open the thread
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId, { eventId: threadId })}>
+          Open the room at the thread root
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId, { replace: true })}>
+          Open the room in place of this page
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => void reloadForNewVersion()}>
+          Reload into the new version
+        </SDKButton>
+      </Box>
+    </Box>
   );
 }
 
@@ -488,9 +482,9 @@ function ServerGreeting({ roomId }: { roomId: string }) {
   return (
     <>
       <p>MindRoom server: {server.origin}</p>
-      <button type="button" onClick={sayHello}>
+      <SDKButton size="sm" onClick={sayHello}>
         Say hello
-      </button>
+      </SDKButton>
       {hello !== undefined && <p>Hello: {hello}</p>}
       <p>Socket: {socketOpen ? 'open' : 'closed'}</p>
       {lastClose !== undefined && <p>Last close: {lastClose}</p>}
@@ -499,13 +493,13 @@ function ServerGreeting({ roomId }: { roomId: string }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      <button type="button" disabled={!socketOpen} onClick={() => socket.current?.send(text)}>
+      <SDKButton size="sm" disabled={!socketOpen} onClick={() => socket.current?.send(text)}>
         Echo
-      </button>
+      </SDKButton>
       {echo !== undefined && <p>Echo: {echo}</p>}
-      <button type="button" onClick={() => void showSquare()}>
+      <SDKButton size="sm" onClick={() => void showSquare()}>
         Show square
-      </button>
+      </SDKButton>
       {square !== undefined && <img src={square} alt="Square from MindRoom" width={32} />}
       {squareFailed !== undefined && <p>Square failed: {squareFailed}</p>}
       <input
@@ -525,6 +519,14 @@ function ServerGreeting({ roomId }: { roomId: string }) {
     </>
   );
 }
+
+const panelButtonLayout = {
+  maxInlineSize: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  lineHeight: 1.2,
+} as const;
+const computerButtonLayout = { ...panelButtonLayout, flexShrink: 0 };
 
 /**
  * The room's agents with a computer, and a session on the one chosen: its state and mode, control
@@ -591,29 +593,40 @@ function RoomComputers({ roomId }: { roomId: string }) {
   };
   return (
     <>
-      <p>Agents with a computer: {computers.map(({ name }) => name).join(', ')}</p>
+      <p style={{ overflowWrap: 'anywhere' }}>
+        Agents with a computer: {computers.map(({ name }) => name).join(', ')}
+      </p>
       {computers.map((computer) => (
-        <button
+        <SDKButton
           key={computer.userId}
-          type="button"
+          size="sm"
+          style={computerButtonLayout}
           disabled={session !== undefined || line === 'starting'}
           onClick={() => void open(computer)}
         >
           Open computer of {computer.name}
-        </button>
+        </SDKButton>
       ))}
       {line !== undefined && <p>Computer session: {line}</p>}
       {session && (
         <>
-          <button type="button" onClick={() => void takeControl(session)}>
+          <SDKButton
+            size="sm"
+            style={computerButtonLayout}
+            onClick={() => void takeControl(session)}
+          >
             Take computer control
-          </button>
-          <button type="button" onClick={() => void session.control('release').then(show, fail)}>
+          </SDKButton>
+          <SDKButton
+            size="sm"
+            style={computerButtonLayout}
+            onClick={() => void session.control('release').then(show, fail)}
+          >
             Release computer control
-          </button>
-          <button type="button" onClick={() => void end(session)}>
+          </SDKButton>
+          <SDKButton size="sm" style={computerButtonLayout} onClick={() => void end(session)}>
             End computer session
-          </button>
+          </SDKButton>
         </>
       )}
     </>
@@ -662,6 +675,7 @@ function FetchedGreeting({ roomId, eventId }: { roomId: string; eventId: string 
       {sender && (
         <p>
           From{' '}
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The inline sender name supplies the profile's exact anchor rectangle. */}
           <button
             type="button"
             onClick={(event) =>
@@ -711,9 +725,13 @@ function ExamplePdf() {
   const frameUrl = objectUrl && pdfFrameUrl(objectUrl);
   if (!frameUrl) {
     return (
-      <button type="button" onClick={() => setObjectUrl(URL.createObjectURL(examplePdf()))}>
+      <SDKButton
+        size="sm"
+        style={panelButtonLayout}
+        onClick={() => setObjectUrl(URL.createObjectURL(examplePdf()))}
+      >
         Show example PDF
-      </button>
+      </SDKButton>
     );
   }
   return (
@@ -980,9 +998,9 @@ function ExampleThread({ roomId }: { roomId: string }) {
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px' }}>
       <h2 style={{ flex: '1 1 auto', fontSize: '1rem' }}>Example thread</h2>
-      <button type="button" onClick={close}>
+      <SDKButton size="sm" style={panelButtonLayout} onClick={close}>
         Close Example thread
-      </button>
+      </SDKButton>
     </div>
   );
   if (!room || !threadId)
@@ -1118,6 +1136,7 @@ function ExampleCard() {
   };
   if (layout === 'folded') {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The vertical writing strip is the panel's folded edge and expansion target.
       <button
         type="button"
         onClick={() => setLayout('beside')}
@@ -1133,12 +1152,16 @@ function ExampleCard() {
       <style>{CARD_CSS}</style>
       <section aria-label="Example card" data-example-card style={look}>
         <h2>Example card</h2>
-        <button type="button" onClick={() => setLayout(filled ? 'beside' : 'filled')}>
+        <SDKButton
+          size="sm"
+          style={panelButtonLayout}
+          onClick={() => setLayout(filled ? 'beside' : 'filled')}
+        >
           {filled ? 'Shrink example card' : 'Fill example card'}
-        </button>
-        <button type="button" onClick={() => setLayout('folded')}>
+        </SDKButton>
+        <SDKButton size="sm" style={panelButtonLayout} onClick={() => setLayout('folded')}>
           Hide example card
-        </button>
+        </SDKButton>
         <p>Theme: {themeKind}</p>
         <p>Screen: {screenSize}</p>
         <ExamplePdf />
@@ -1159,9 +1182,9 @@ const setCovered = (roomId: string, covered: boolean) => {
 
 function CoverButton({ room }: { room: Room }) {
   return (
-    <button type="button" onClick={() => setCovered(room.roomId, true)}>
+    <SDKButton size="sm" onClick={() => setCovered(room.roomId, true)}>
       Show example cover
-    </button>
+    </SDKButton>
   );
 }
 
@@ -1170,9 +1193,9 @@ function ExampleCover({ room }: { room: Room }) {
     <div data-example-plugin-cover style={{ padding: 16 }}>
       <h2>Example cover of {room.name}</h2>
       <TextField ariaLabel="Example cover note" />
-      <button type="button" onClick={() => setCovered(room.roomId, false)}>
+      <SDKButton size="sm" onClick={() => setCovered(room.roomId, false)}>
         Close example cover
-      </button>
+      </SDKButton>
     </div>
   );
 }
@@ -1207,9 +1230,9 @@ function PanelItemHoverCard(props: MessageLinkHoverCardProps) {
   return (
     <>
       <ItemHoverCard {...props} />
-      <button type="button" onClick={props.close}>
+      <SDKButton size="sm" onClick={props.close}>
         Close preview
-      </button>
+      </SDKButton>
     </>
   );
 }
@@ -1222,15 +1245,15 @@ function ItemCard({ href, close }: MessageLinkCardProps) {
     <div data-example-item-card>
       <div>Example item {id}</div>
       {panel && (
-        <button
-          type="button"
+        <SDKButton
+          size="sm"
           onClick={() => {
             panel.open(undefined);
             close();
           }}
         >
           Show item in panel
-        </button>
+        </SDKButton>
       )}
     </div>
   );
@@ -1262,8 +1285,8 @@ const GreetingButton: ThreadHeaderSlotComponent = ({ room, threadId }) => {
   return (
     <IconTooltip label={label}>
       {(triggerRef) => (
-        // As the banner draws its own buttons: folds' button without a fill, 2rem square.
-        <FoldsIconButton
+        // Match the other thread banner buttons: a 2rem square with no fill.
+        <IconButton
           ref={triggerRef}
           variant="SurfaceVariant"
           fill="None"
@@ -1274,7 +1297,7 @@ const GreetingButton: ThreadHeaderSlotComponent = ({ room, threadId }) => {
           onClick={() => window.alert(label)}
         >
           <Icon size="100" src={Icons.Smile} />
-        </FoldsIconButton>
+        </IconButton>
       )}
     </IconTooltip>
   );
@@ -1311,12 +1334,11 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
       gap="100"
       style={{ marginBlockStart: config.space.S200 }}
     >
-      <Button
+      <SDKButton
         type="button"
-        variant="Primary"
+        tone="primary"
         fill="Soft"
-        size="300"
-        radii="Pill"
+        pill
         style={{
           minBlockSize: 44,
           blockSize: 'auto',
@@ -1335,7 +1357,7 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
         <Text as="span" size="B300" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           Save example transcript
         </Text>
-      </Button>
+      </SDKButton>
       {failed && (
         <Text as="span" size="T200" role="alert" style={{ color: color.Critical.Main }}>
           Could not save the transcript. Try again.

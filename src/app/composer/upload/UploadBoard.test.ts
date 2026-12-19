@@ -15,7 +15,7 @@ import { roomIdToUploadItemsAtomFamily, roomUploadAtomFamily } from '../roomInpu
 import { useMediaCompression } from '../useMediaCompression';
 import { UploadBoard, UploadBoardHeader } from './UploadBoard';
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
 
   const forwardTag =
@@ -28,9 +28,9 @@ vi.mock('folds', async () => {
       reactModule.createElement(tag, { ...props, ref }, children);
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Badge: forwardTag('span'),
     Box: forwardTag('div'),
-    Chip: forwardTag('button'),
     Header: forwardTag('header'),
     Icon: forwardTag('span'),
     Icons: {

@@ -181,7 +181,9 @@ describe('Agents & servers settings page', () => {
     openAgents();
     const tile = renderer.root.findByProps({ 'data-focus-id': 'connectedAccounts' });
     const shortcut = tile.findByType('button');
-    expect(shortcut.children).toContain('Open Connections');
+    expect(
+      shortcut.findAll((node) => typeof node.type === 'string').flatMap((node) => node.children)
+    ).toContain('Open Connections');
     act(() => {
       shortcut.props.onClick();
     });

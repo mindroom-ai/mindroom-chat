@@ -225,6 +225,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
                 field: t(labelKey),
               })}: ${display}`;
               return (
+                // eslint-disable-next-line mindroom/no-raw-button -- The metadata token owns its copied feedback and width in the viewer header.
                 <button
                   key={key}
                   type="button"
@@ -269,6 +270,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
               {bundle.docs.map((doc, index) => {
                 const selected = doc.kind === activeDoc.kind;
                 return (
+                  // eslint-disable-next-line mindroom/no-raw-button -- The event-source document switches are one roving tab set.
                   <button
                     key={doc.kind}
                     id={tabId(doc.kind)}
@@ -297,6 +299,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             updateView={updateTreeView}
             isRaw={isRaw}
           />
+          {/* eslint-disable-next-line mindroom/no-raw-button -- Raw JSON is a pressed mode in the compact tree toolbar. */}
           <button
             type="button"
             className={css.ToolbarButton}

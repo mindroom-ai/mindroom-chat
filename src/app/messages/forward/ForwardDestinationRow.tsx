@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
@@ -7,7 +8,7 @@ import { nameInitials } from '../../lib/common';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import type { ForwardErrorCode } from './forwardContent';
 import type { ForwardTarget } from './forwardTargets';
 import * as css from './ForwardMessageDialog.css';
@@ -82,9 +83,10 @@ export function ForwardDestinationRow({
   const warningId = target.blockedReason && `${id}-warning`;
   const lockId = target.encrypted ? `${id}-lock` : undefined;
   return (
-    <KitButton
-      className={css.Row}
-      fill="None"
+    // eslint-disable-next-line mindroom/no-raw-button -- The sheet row lays out the avatar, text column and status icons directly on the button.
+    <button
+      type="button"
+      className={classNames(kitButton({ tone: 'neutral', size: 'md', fill: 'None' }), css.Row)}
       aria-label={name}
       aria-pressed={chosen}
       aria-describedby={[warningId, lockId].filter(Boolean).join(' ') || undefined}
@@ -113,6 +115,6 @@ export function ForwardDestinationRow({
         />
       )}
       {chosen && <Icon size="100" src={Icons.Check} className={css.SelectedCheck} aria-hidden />}
-    </KitButton>
+    </button>
   );
 }

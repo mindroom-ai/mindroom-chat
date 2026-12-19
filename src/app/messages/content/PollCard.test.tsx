@@ -5,7 +5,7 @@ import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { sendPollEnd } from '../../event-store/polls/pollActions';
+import { sendPollEnd, sendPollVote } from '../../event-store/polls/pollActions';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { PollCard } from './PollCard';
 import * as css from './PollCard.css';
@@ -87,8 +87,10 @@ describe('PollCard', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    fixtures.state.results.myAnswers = ['a'];
     fixtures.state.responsesLoaded = true;
     fixtures.state.loadFailed = false;
+    fixtures.state.votePending = false;
     fixtures.state.endPending = false;
   });
   afterEach(() => {
@@ -153,12 +155,21 @@ describe('PollCard', () => {
   it('separates expanded voter names with a comma and keeps their own direction', () => {
     renderCard('disclosed');
     const view = within(container);
-    fireEvent.click(view.getByRole('button', { name: 'View voters' }));
+    const toggle = view.getByRole('button', { name: 'View voters', expanded: false });
+    expect(view.queryByRole('region', { name: 'View voters' })).toBeNull();
+
+    fireEvent.click(toggle);
     const voters = view.getByRole('region', { name: 'View voters' });
+    expect(toggle.getAttribute('aria-controls')).toBe(voters.id);
+    expect(view.getByRole('button', { name: 'Hide voters', expanded: true })).toBe(toggle);
     expect(voters.textContent).toContain('Claire Rivera, David Chen');
     expect(
       [...voters.querySelectorAll('span[dir="auto"]')].map((name) => name.textContent)
     ).toEqual(['Claire Rivera', 'David Chen']);
+
+    fireEvent.click(toggle);
+    expect(view.getByRole('button', { name: 'View voters', expanded: false })).toBe(toggle);
+    expect(view.queryByRole('region', { name: 'View voters' })).toBeNull();
   });
 
   it('disables voting and closing until poll history loads successfully', () => {
@@ -190,6 +201,39 @@ describe('PollCard', () => {
     checkDisabled(false);
   });
 
+  it('hides Remove vote while sending and restores it after failure', async () => {
+    let failSend: (error: Error) => void = () => undefined;
+    const sendVote = vi.mocked(sendPollVote);
+    sendVote.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failSend = reject;
+      })
+    );
+    renderCard('disclosed');
+    const view = within(container);
+    fireEvent.click(view.getByRole('button', { name: 'Remove vote' }));
+    expect(sendVote).toHaveBeenCalledWith(mx, expect.anything(), '$poll', []);
+
+    const previousAnswers = fixtures.state.results.myAnswers;
+    fixtures.state.results.myAnswers = [];
+    fixtures.state.votePending = true;
+    renderCard('disclosed');
+    expect(view.queryByRole('button', { name: 'Remove vote' })).toBeNull();
+    expect(view.getByRole('radio', { name: 'Staging' }).getAttribute('aria-checked')).toBe('false');
+    expect(view.getByRole('status').textContent).toBe('Sending vote…');
+
+    fixtures.state.results.myAnswers = previousAnswers;
+    fixtures.state.votePending = false;
+    await act(async () => failSend(new Error('offline')));
+    expect(view.getByRole('radio', { name: 'Staging' }).getAttribute('aria-checked')).toBe('true');
+    expect(view.getByRole('alert').textContent).toBe('Your vote could not be sent. Try again.');
+    const remove = view.getByRole('button', { name: 'Remove vote' });
+    expect(remove.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(remove);
+    expect(sendVote).toHaveBeenCalledTimes(2);
+    expect(view.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the close confirmation open while sending and displays a failure', async () => {
     let failSend: (error: Error) => void = () => undefined;
     vi.mocked(sendPollEnd).mockReturnValueOnce(
@@ -215,6 +259,7 @@ describe('PollCard', () => {
     expect(confirmation().getByRole('alert').textContent).toContain('could not be closed');
     fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sendPollEnd).toHaveBeenCalledOnce();
   });
 
   it('keeps voting controls out of read-only poll cards', () => {

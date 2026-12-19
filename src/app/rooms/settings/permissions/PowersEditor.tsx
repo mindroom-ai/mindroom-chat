@@ -1,5 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
+import { Chip, IconButton } from '../../../ui/glass/GlassPrimitives';
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEventHandler, useMemo, useState } from 'react';
-import { Box, Button, Chip, Icon, IconButton, Icons, Input, Spinner, Text, config } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Page, PageContent, PageHeader } from '../../../ui/page/Page';
 import { PageScroll } from '../../../ui/page/PageScroll';
@@ -148,17 +151,11 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                   )}
                   after={
                     !creating && (
-                      <Button
-                        size="300"
-                        variant="Secondary"
-                        fill="Soft"
-                        radii="300"
-                        onClick={() => setCreating(true)}
-                      >
-                        <Text size="B300">
+                      <KitButton onClick={() => setCreating(true)}>
+                        <Text as="span" size="B300">
                           {t('featureUi.commonSettings.permissions.powersEditor.create')}
                         </Text>
-                      </Button>
+                      </KitButton>
                     )
                   }
                 />
@@ -168,11 +165,10 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                       <Text size="L400">
                         {t('featureUi.commonSettings.permissions.powersEditor.power')}
                       </Text>
-                      <Input
+                      <TextField
                         name="powerInput"
                         type="number"
-                        size="300"
-                        radii="300"
+                        size="sm"
                         required
                         style={{ width: '6rem' }}
                       />
@@ -181,13 +177,13 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                       <Text size="L400">
                         {t('featureUi.commonSettings.permissions.powersEditor.name')}
                       </Text>
-                      <Input name="nameInput" size="300" radii="300" required />
+                      <TextField name="nameInput" size="sm" required />
                     </Box>
-                    <Button type="submit" size="300" variant="Success" radii="300">
-                      <Text size="B300">
+                    <KitButton fill="Solid" type="submit" tone="success">
+                      <Text as="span" size="B300">
                         {t('featureUi.commonSettings.permissions.powersEditor.save')}
                       </Text>
-                    </Button>
+                    </KitButton>
                     <IconButton
                       size="300"
                       radii="300"
@@ -227,17 +223,18 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
               </SequenceCard>
             </Box>
             <Box gap="200" alignItems="Center">
-              <Button
-                variant="Success"
-                radii="300"
+              <KitButton
+                size="lg"
+                fill="Solid"
+                tone="success"
                 disabled={edits.size === 0 || saving}
                 onClick={() => void handleApply()}
-                before={saving ? <Spinner size="100" variant="Success" /> : undefined}
+                before={saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined}
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {t('featureUi.commonSettings.permissions.powersEditor.applyChanges')}
                 </Text>
-              </Button>
+              </KitButton>
               {saveFailed && (
                 <Text size="T200" style={{ paddingInline: config.space.S200 }}>
                   {t(

@@ -1,5 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
+import { TextField } from '../../../ui/kit/TextField';
+import { TextAreaField } from '../../../ui/kit/TextAreaField';
 import { type FormEvent, useState } from 'react';
-import { Box, Button, Input, Text, TextArea, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { SettingTile } from '../../../ui/SettingTile';
@@ -74,9 +77,11 @@ export function RoomProfileEditor({ room }: { room: Room }) {
         }
         after={
           (canName || canTopic) && (
-            <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={startEditing}>
-              <Text size="B300">{t(`${PROFILE}.edit`)}</Text>
-            </Button>
+            <KitButton onClick={startEditing}>
+              <Text as="span" size="B300">
+                {t(`${PROFILE}.edit`)}
+              </Text>
+            </KitButton>
           )
         }
       />
@@ -90,27 +95,22 @@ export function RoomProfileEditor({ room }: { room: Room }) {
         <Text as="label" htmlFor="room-profile-name" size="L400">
           {t(`${PROFILE}.name`)}
         </Text>
-        <Input
+        <TextField
           id="room-profile-name"
           value={draftName}
           onChange={(evt) => setDraftName(evt.currentTarget.value)}
           disabled={!canName || saving}
-          variant="Background"
-          size="400"
-          radii="300"
         />
       </Box>
       <Box direction="Column" gap="100">
         <Text as="label" htmlFor="room-profile-topic" size="L400">
           {t(`${PROFILE}.topic`)}
         </Text>
-        <TextArea
+        <TextAreaField
           id="room-profile-topic"
           value={draftTopic}
           onChange={(evt) => setDraftTopic(evt.currentTarget.value)}
           disabled={!canTopic || saving}
-          variant="Background"
-          radii="300"
           rows={3}
         />
       </Box>
@@ -122,20 +122,16 @@ export function RoomProfileEditor({ room }: { room: Room }) {
         </Text>
       )}
       <Box gap="200">
-        <Button type="submit" size="300" radii="300" variant="Success" disabled={saving}>
-          <Text size="B300">{t(`${PROFILE}.save`)}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={saving}
-          onClick={() => setEditing(false)}
-        >
-          <Text size="B300">{t(`${PROFILE}.cancel`)}</Text>
-        </Button>
+        <KitButton fill="Solid" type="submit" tone="success" disabled={saving}>
+          <Text as="span" size="B300">
+            {t(`${PROFILE}.save`)}
+          </Text>
+        </KitButton>
+        <KitButton type="button" disabled={saving} onClick={() => setEditing(false)}>
+          <Text as="span" size="B300">
+            {t(`${PROFILE}.cancel`)}
+          </Text>
+        </KitButton>
       </Box>
     </Box>
   );

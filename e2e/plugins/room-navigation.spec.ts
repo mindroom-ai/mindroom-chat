@@ -12,6 +12,7 @@ import {
 } from '../helpers/disposableAccounts';
 import { buildLoginPath } from '../env';
 import { createRoom } from '../helpers/createRoom';
+import { bounds } from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { roomHeader } from '../helpers/roomMenu';
 import { serveBuild } from '../helpers/staticBuildServer';
@@ -165,6 +166,28 @@ for (const [router, hashRouter] of [
       const threadLink = page.getByRole('link', { name: 'Link to the thread' });
       await expect(roomLink).toHaveAttribute('href', href(roomPath));
       await expect(threadLink).toHaveAttribute('href', href(threadPath));
+      if (!hashRouter) {
+        const actions = await examplePage.getByRole('button').all();
+        const [room, thread, firstAction] = await Promise.all([
+          bounds(roomLink),
+          bounds(threadLink),
+          bounds(actions[0]!),
+        ]);
+        expect(thread.left - room.right, 'spacing between adjacent links').toBeGreaterThan(0);
+        expect(firstAction.top - thread.bottom, 'actions below the links').toBeGreaterThan(0);
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect
+          .poll(
+            async () => {
+              const boxes = await Promise.all(actions.map(bounds));
+              return boxes.some(({ top }, index) => index > 0 && top > boxes[index - 1]!.bottom);
+            },
+            { message: 'actions wrap with space between rows' }
+          )
+          .toBe(true);
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
 
       await page.getByRole('button', { name: 'Open the room', exact: true }).click();
       await roomOpen();

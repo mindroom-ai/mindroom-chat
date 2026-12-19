@@ -58,14 +58,11 @@ const panelBoxBase = {
   borderRadius: config.radii.R300,
   minWidth: 0,
 } as const;
-const compactTouchBase = minBox(38, 33);
-// 36-38 px padding box + 2 * 4 px = 44-46 px wide; 30-33 px + 2 * 7 px = 44-47 px tall (zero overlap).
-const compactTouch = touchTarget('4px', '', { blockReach: '7px' });
 
 export const FilterBar = style(actionRowBase);
 
 export const FilterPill = style([
-  compactTouchBase,
+  minBox(38, 33),
   {
     ...inlineCenter,
     gap: toRem(6),
@@ -84,7 +81,8 @@ export const FilterPill = style([
       '&:focus-visible': focusRing(color.Surface.OnContainer, '1px'),
     },
   },
-  compactTouch,
+  // Counted pills use up to half of the fixed 8px inline and 14px block gaps.
+  touchTarget('4px', '', { blockReach: '7px' }),
 ]);
 
 export const FilterPillActive = style({
@@ -286,18 +284,18 @@ export const NoticeBar = style({ ...panelBoxBase, ...toneSurface(color.Warning) 
 
 export const ActionsRow = style([actionRowBase, { justifyContent: 'space-between' }]);
 export const ActionsPrimary = style(actionRowBase);
+// The native icon still reaches into the fixed gaps, even when rems shrink at low zoom.
 export const ActionsSecondary = style([actionRowBase, wideColGap, { marginInlineStart: 'auto' }]);
 
-const compactBtn = (ringColor: string, extra?: Record<string, Record<string, string>>) =>
-  style([
-    compactTouchBase,
-    { selectors: { '&:focus-visible': focusRing(ringColor), ...extra } },
-    compactTouch,
-  ]);
-export const CompactAction = compactBtn(color.Surface.OnContainer);
-export const CancelBarButton = compactBtn(color.Critical.OnContainer, {
-  '&[aria-disabled="true"]': disabledProgress,
+export const CompactAction = style({
+  maxInlineSize: '100%',
+  // Keep long localized labels inside the drawer on fine pointers as well as coarse ones.
+  selectors: { '&&': { whiteSpace: 'normal', overflowWrap: 'anywhere' } },
 });
+export const CancelBarButton = style([
+  CompactAction,
+  { selectors: { '&[aria-disabled="true"]': disabledProgress } },
+]);
 export const IconAction = style([
   minBox(32, 32),
   {

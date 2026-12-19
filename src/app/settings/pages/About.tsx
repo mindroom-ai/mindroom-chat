@@ -1,17 +1,9 @@
+import { KitButton } from '../../ui/kit/Button';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { Switch } from '../../ui/kit/Switch';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, ReactNode } from 'react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Spinner,
-  Switch,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { ViewerOverlay } from '../../messages/content/FileContent';
@@ -95,18 +87,15 @@ function DiagnosticsExport() {
       title={t('featureUi.settings.about.onDeviceDiagnostics')}
       description={description}
       after={
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          outlined
+        <KitButton
           disabled={exporting}
           onClick={() => void handleExport()}
           before={exporting ? <Spinner size="100" /> : undefined}
         >
-          <Text size="B300">{t('featureUi.settings.about.exportDiagnostics')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('featureUi.settings.about.exportDiagnostics')}
+          </Text>
+        </KitButton>
       }
     />
   );
@@ -190,20 +179,13 @@ function DeepTraceSetting() {
       description={description}
       after={
         <Box alignItems="Center" gap="200">
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="Soft"
-            radii="300"
-            outlined
-            disabled={pending}
-            onClick={() => void handleClear()}
-          >
-            <Text size="B300">{t('featureUi.settings.about.clearTrace')}</Text>
-          </Button>
+          <KitButton disabled={pending} onClick={() => void handleClear()}>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.clearTrace')}
+            </Text>
+          </KitButton>
           <Switch
-            variant="Primary"
-            value={enabled}
+            checked={enabled}
             onChange={(next) => void handleToggle(next)}
             disabled={pending}
           />
@@ -248,12 +230,7 @@ function DebugModeSetting({
       title={t('featureUi.settings.about.debugMode')}
       description={t('featureUi.settings.about.debugModeDescription')}
       after={
-        <Switch
-          variant="Primary"
-          value={enabled}
-          onChange={(next) => void handleToggle(next)}
-          disabled={pending}
-        />
+        <Switch checked={enabled} onChange={(next) => void handleToggle(next)} disabled={pending} />
       }
     />
   );
@@ -290,12 +267,16 @@ function TourSetting({ onStart }: { onStart: () => void }) {
 
   const buttons = (
     <Box wrap="Wrap" gap="200">
-      <Button size="300" radii="300" variant="Primary" fill="Soft" onClick={() => start('quick')}>
-        <Text size="B300">{t('tour.offer.quick')}</Text>
-      </Button>
-      <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={() => start('full')}>
-        <Text size="B300">{t('tour.offer.full')}</Text>
-      </Button>
+      <KitButton tone="primary" fill="Soft" onClick={() => start('quick')}>
+        <Text as="span" size="B300">
+          {t('tour.offer.quick')}
+        </Text>
+      </KitButton>
+      <KitButton onClick={() => start('full')}>
+        <Text as="span" size="B300">
+          {t('tour.offer.full')}
+        </Text>
+      </KitButton>
     </Box>
   );
 
@@ -391,11 +372,9 @@ function AppUpdateSetting() {
       description={<span role="status">{description}</span>}
       after={
         readyVersion !== undefined ? (
-          <Button
-            variant="Primary"
+          <KitButton
+            tone="primary"
             fill="Solid"
-            size="300"
-            radii="300"
             before={
               restarting ? (
                 <Spinner variant="Primary" fill="Solid" size="100" />
@@ -406,25 +385,22 @@ function AppUpdateSetting() {
             disabled={restarting}
             onClick={handleRestart}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {restarting
                 ? t('sharedUi.appUpdate.updating')
                 : t('featureUi.settings.about.restartToUpdate')}
             </Text>
-          </Button>
+          </KitButton>
         ) : (
-          <Button
-            variant="Secondary"
-            fill="Soft"
-            size="300"
-            radii="300"
-            outlined
+          <KitButton
             before={checking ? <Spinner size="100" /> : undefined}
             disabled={checking}
             onClick={() => void handleCheck()}
           >
-            <Text size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.checkForUpdates')}
+            </Text>
+          </KitButton>
         )
       }
     />
@@ -455,20 +431,18 @@ function MacAppSetting() {
   };
 
   const download = (
-    <Button
-      as="a"
+    <a
       href={downloadUrl}
       target="_blank"
       rel="noreferrer noopener"
-      size="300"
-      radii="300"
-      variant="Primary"
-      fill="Solid"
-      before={<Icon size="100" src={Icons.Download} />}
+      className={actionLinkClass({ size: 'sm', tone: 'primary', fill: 'Solid' })}
       data-mac-app-download="about"
     >
-      <Text size="B300">{t('featureUi.macApp.downloadDmg')}</Text>
-    </Button>
+      <Icon size="100" src={Icons.Download} aria-hidden />
+      <Text as="span" size="B300">
+        {t('featureUi.macApp.downloadDmg')}
+      </Text>
+    </a>
   );
 
   return (
@@ -477,6 +451,7 @@ function MacAppSetting() {
       before={<Icon size="200" src={MacAppIcon} />}
       title={t('featureUi.macApp.title')}
       description={t('featureUi.macApp.text')}
+      wrapAfter={!phone}
       after={phone ? undefined : download}
     >
       <Box direction="Column" alignItems="Start" gap="200">
@@ -630,17 +605,15 @@ function ThirdPartyNotices() {
           <TextViewer name={title} langName="text" text={text} requestClose={close} />
         </ViewerOverlay>
       )}
-      <Button
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
+      <KitButton
         disabled={loading}
         onClick={() => void open()}
         before={loading ? <Spinner size="100" /> : <Icon size="100" src={Icons.File} />}
       >
-        <Text size="B300">{title}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {title}
+        </Text>
+      </KitButton>
       {failed && (
         <Text size="T200" style={{ color: color.Critical.Main }}>
           {t('errors.noConnection')}
@@ -687,19 +660,17 @@ function AppIdentity() {
         </Box>
         <Text size="T300">{subtitle}</Text>
         <Box wrap="Wrap" gap="200" style={{ paddingTop: config.space.S400 }}>
-          <Button
-            as="a"
+          <a
             href={sourceUrl}
             target="_blank"
             rel="noreferrer noopener"
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
-            before={<Icon size="100" src={Icons.Code} filled />}
+            className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
           >
-            <Text size="B300">{t('featureUi.settings.about.sourceCode')}</Text>
-          </Button>
+            <Icon size="100" src={Icons.Code} filled aria-hidden />
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.sourceCode')}
+            </Text>
+          </a>
         </Box>
       </Box>
     </Box>

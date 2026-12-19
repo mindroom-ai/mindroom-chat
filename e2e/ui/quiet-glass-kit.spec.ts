@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
+import { bounds, expectNoCompetingHits } from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -49,6 +50,37 @@ for (const phone of [false, true]) {
     test.use({
       viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
       hasTouch: phone,
+    });
+
+    test('preserves large TextField and two-row TextAreaField sizing @webkit', async ({ page }) => {
+      await page.goto(`${path}?fieldSizes`);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+
+      const description = page.getByRole('textbox', { name: 'Description', exact: true });
+      await expect(description).toHaveAttribute('rows', '2');
+      const heightInRem = await description.evaluate(
+        (node) =>
+          node.getBoundingClientRect().height /
+          parseFloat(getComputedStyle(document.documentElement).fontSize)
+      );
+      expect
+        .soft(heightInRem, 'Two-row description height at 100% Page Zoom in rem')
+        .toBeGreaterThanOrEqual(5);
+
+      const input = page.getByRole('textbox', { name: 'Board name', exact: true });
+      for (const [zoom, expectedHeight] of [
+        [100, 48],
+        [50, phone ? 44 : 24],
+        [150, 72],
+      ] as const) {
+        await page.locator('html').evaluate((root, percent) => {
+          root.style.fontSize = `${percent}%`;
+        }, zoom);
+        const height = await input.evaluate((node) => node.getBoundingClientRect().height);
+        const measured = expect.soft(height, `Large TextField height at ${zoom}% Page Zoom`);
+        if (phone && zoom === 50) measured.toBeGreaterThanOrEqual(expectedHeight);
+        else measured.toBe(expectedHeight);
+      }
     });
 
     for (const dir of ['ltr', 'rtl']) {
@@ -500,11 +532,21 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await expect(sheet).toBeHidden();
 });
 
-const bounds = (target: Locator) =>
-  target.evaluate((element) => {
-    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
-    return { top, bottom, left, right, height, width };
-  });
+const stackedFace = (button: Locator) => button.locator(':scope > span');
+const expectStackedTouchFaces = async (actions: Locator) => {
+  for (const action of await actions.all()) {
+    const [root, face, row] = await Promise.all([
+      bounds(action),
+      bounds(stackedFace(action)),
+      bounds(action.locator('..')),
+    ]);
+    expect(root.height).toBeGreaterThanOrEqual(44);
+    expect(face.left).toBeCloseTo(row.left, 0);
+    expect(face.right).toBeCloseTo(row.right, 0);
+    expect((face.top + face.bottom) / 2).toBeCloseTo((root.top + root.bottom) / 2, 0);
+  }
+  await expectNoCompetingHits(actions);
+};
 
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone confirmation' : 'desktop confirmation', () => {
@@ -516,6 +558,7 @@ for (const phone of [false, true]) {
 
     test('stacks full-width actions in focus order with room for the focus ring @webkit', async ({
       page,
+      browserName,
     }) => {
       await page.goto(`${path}?theme=midnight&showSpinner`);
       const trigger = page.getByRole('button', { name: 'Archive trail' });
@@ -526,7 +569,11 @@ for (const phone of [false, true]) {
       await expect(dialog).toBeFocused();
       await expect(dialog).toHaveCSS('outline-style', 'none');
       await expect(cancel).not.toBeFocused();
-      await expect(archive).toHaveCSS('background-color', 'rgb(160, 39, 63)');
+      await expect(phone ? stackedFace(archive) : archive).toHaveCSS(
+        'background-color',
+        'rgb(160, 39, 63)'
+      );
+      if (phone) await expect(archive).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(archive).toHaveCSS('color', 'rgb(255, 255, 255)');
       await expect(archive.locator('svg path').last()).toHaveCSS('fill', 'rgb(255, 255, 255)');
       await expect(dialog.getByRole('button')).toHaveText(['Archive', 'Cancel']);
@@ -535,7 +582,9 @@ for (const phone of [false, true]) {
       expect(bottom.top - top.bottom).toBeCloseTo(8);
       expect(top.left).toBeCloseTo(bottom.left, 0);
       expect(top.width).toBeCloseTo(bottom.width, 0);
-      if (!phone) {
+      if (phone) {
+        await expectStackedTouchFaces(archive.or(cancel));
+      } else {
         expect(top.height).toBeGreaterThanOrEqual(36);
         expect(bottom.height).toBeGreaterThanOrEqual(36);
       }
@@ -546,13 +595,19 @@ for (const phone of [false, true]) {
       await pressTab(page);
       await expect(cancel).toBeFocused();
 
+      const paintedCancel = phone ? stackedFace(cancel) : cancel;
+      if (phone) {
+        await expect(cancel).toHaveCSS('box-shadow', 'none');
+        await expect(cancel).toHaveCSS('border-top-left-radius', '0px');
+        await expect(paintedCancel).not.toHaveCSS('border-top-left-radius', '0px');
+      }
       const body = cancel.locator('xpath=../..');
       await expect(body).toHaveCSS('overflow-y', 'auto');
       for (const fontSize of ['16px', '8px']) {
         await page.evaluate((size) => {
           document.documentElement.style.fontSize = size;
         }, fontSize);
-        await expect(cancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+        await expect(paintedCancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
         const [button, clip] = await Promise.all([bounds(cancel), bounds(body)]);
         const clearance = {
           top: button.top - clip.top,
@@ -564,6 +619,22 @@ for (const phone of [false, true]) {
           expect(distance, `${fontSize} ${side} clearance`).toBeGreaterThanOrEqual(4);
         }
       }
+
+      if (phone && browserName === 'chromium') {
+        await page.emulateMedia({ forcedColors: 'active' });
+        await expect(cancel).toHaveCSS('outline-style', 'none');
+        await expect(paintedCancel).toHaveCSS('outline-style', 'solid');
+        await expect(paintedCancel).toHaveCSS('outline-width', '2px');
+        await expect(paintedCancel).toHaveCSS('outline-offset', '1px');
+        await expect(paintedCancel).toHaveCSS('box-shadow', 'none');
+        await page.emulateMedia({ forcedColors: 'none' });
+        await expect(paintedCancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      }
+      await pressTab(page, true);
+      await expect(archive).toBeFocused();
+      await expect(paintedCancel).not.toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      await pressTab(page);
+      await expect(cancel).toBeFocused();
 
       await page.keyboard.press('Enter');
       await expect(dialog).toBeHidden();
@@ -578,8 +649,10 @@ for (const phone of [false, true]) {
       const ok = dialog.getByRole('button', { name: 'OK' });
       const [action, row] = await Promise.all([bounds(ok), bounds(ok.locator('..'))]);
       expect(action.right).toBeCloseTo(row.right);
-      if (phone) expect(action.width).toBeCloseTo(row.width);
-      else {
+      if (phone) {
+        expect(action.width).toBeCloseTo(row.width);
+        await expectStackedTouchFaces(ok);
+      } else {
         expect(action.width).toBeGreaterThanOrEqual(96);
         expect(action.width).toBeLessThan(row.width);
       }

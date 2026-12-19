@@ -1,7 +1,9 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Checkbox } from '../../ui/kit/Checkbox';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import classNames from 'classnames';
-import { Box, Button, Checkbox, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
@@ -131,6 +133,7 @@ export default function ResolveOldThreadsDialog({
         <div className={css.Content}>
           <div role="group" aria-label={t('staleThreads.cutoffLabel')} className={css.Cutoff}>
             {STALE_THREAD_CUTOFF_OPTIONS.map((count) => (
+              // eslint-disable-next-line mindroom/no-raw-button -- The equal-width cutoff segments keep pressed paint and are disabled during submission.
               <button
                 key={count}
                 type="button"
@@ -167,12 +170,9 @@ export default function ResolveOldThreadsDialog({
               })}
             </Text>
             <div className={css.SelectionActions}>
-              <Button
-                size="300"
-                radii="300"
-                variant="Primary"
+              <KitButton
+                tone="primary"
                 fill="None"
-                type="button"
                 className={css.SelectionButton}
                 disabled={submitting || !eligible.length}
                 onClick={() => setEligibleChoices(true)}
@@ -180,13 +180,10 @@ export default function ResolveOldThreadsDialog({
                 <Text as="span" size="T200">
                   {t('staleThreads.selectAll')}
                 </Text>
-              </Button>
-              <Button
-                size="300"
-                radii="300"
-                variant="Primary"
+              </KitButton>
+              <KitButton
+                tone="primary"
                 fill="None"
-                type="button"
                 className={css.SelectionButton}
                 disabled={submitting || !eligible.length}
                 onClick={() => setEligibleChoices(false)}
@@ -194,7 +191,7 @@ export default function ResolveOldThreadsDialog({
                 <Text as="span" size="T200">
                   {t('staleThreads.none')}
                 </Text>
-              </Button>
+              </KitButton>
             </div>
           </div>
           <div className={css.Card}>
@@ -217,15 +214,12 @@ export default function ResolveOldThreadsDialog({
                 >
                   <Checkbox
                     id={checkboxId}
-                    variant="Primary"
-                    size="200"
+                    size="sm"
                     aria-labelledby={titleId}
                     aria-describedby={metaId}
                     checked={checked}
                     disabled={submitting}
-                    // folds leaves onChange out of its Checkbox type; the click toggles the choice.
-                    readOnly
-                    onClick={() =>
+                    onChange={() =>
                       setChoices((current) =>
                         new Map(current).set(id, !(current.get(id) ?? initialIds.has(id)))
                       )
@@ -288,22 +282,14 @@ export default function ResolveOldThreadsDialog({
         </div>
       </SheetScrollArea>
       <Box className={SheetFooter} gap="200" justifyContent="End" wrap="Wrap">
-        <Button
-          size="400"
-          type="button"
-          variant="Secondary"
-          fill="Soft"
-          disabled={submitting}
-          onClick={requestClose}
-        >
+        <KitButton size="lg" disabled={submitting} onClick={requestClose}>
           <Text as="span" size="B400">
             {t('threadActions.cancel')}
           </Text>
-        </Button>
-        <Button
-          size="400"
-          type="button"
-          variant="Primary"
+        </KitButton>
+        <KitButton
+          size="lg"
+          tone="primary"
           disabled={!canSubmit || selectedIds.length === 0 || submitting}
           onClick={() => {
             void submit();
@@ -314,7 +300,7 @@ export default function ResolveOldThreadsDialog({
               ? t('staleThreads.resolving')
               : t('staleThreads.resolve', { count: selectedIds.length })}
           </Text>
-        </Button>
+        </KitButton>
       </Box>
     </Modal500>
   );

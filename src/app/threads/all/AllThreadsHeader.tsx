@@ -73,6 +73,7 @@ function SpaceHeading({
       {mobile ? (
         <PageHeaderIconLink label={overviewLabel} icon={Icons.Category} to={overviewPath} />
       ) : (
+        // eslint-disable-next-line mindroom/no-raw-button -- The desktop header action reuses the sort surface and its default gap-based touch reach.
         <button
           type="button"
           className={overviewCss.SortButton}

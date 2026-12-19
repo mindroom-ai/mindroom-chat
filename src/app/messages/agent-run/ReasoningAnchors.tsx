@@ -82,10 +82,12 @@ export function ReasoningSegmentsAt({ anchor }: { anchor: number }) {
         }
         return (
           <div key={index} ref={registerSegment} className={css.Segment}>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The reasoning rail is a full-length branch collapse target. */}
             <button type="button" className={css.Rail} aria-label={hideLabel} onClick={hide} />
             <div className={css.Body}>
               <span className={css.Label}>{label}</span>
               <ReasoningText text={segment.text} htmlReactParserOptions={htmlReactParserOptions} />
+              {/* eslint-disable-next-line mindroom/no-raw-button -- The end label collapses the branch without overlapping the rail target. */}
               <button type="button" className={css.CollapseEnd} onClick={hide}>
                 <Icon size="50" src={Icons.ChevronTop} aria-hidden />
                 <span className={css.Label}>{hideLabel}</span>

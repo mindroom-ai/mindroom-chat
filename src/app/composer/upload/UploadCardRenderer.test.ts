@@ -119,6 +119,11 @@ const renderCard = (
   return { renderer, text: JSON.stringify(renderer.toJSON()) };
 };
 
+const buttonByText = (renderer: ReturnType<typeof create>, label: string) =>
+  renderer.root
+    .findAllByType('button')
+    .find((button) => button.findAll((node) => node.children.includes(label)).length > 0);
+
 const renderText = (node: React.ReactElement): string => {
   let renderer: ReturnType<typeof create> | undefined;
   act(() => {
@@ -359,11 +364,7 @@ describe('upload card renderers', () => {
     });
     expect(JSON.stringify(renderer.toJSON())).toContain('82%');
 
-    const useOriginalBtn = renderer.root
-      .findAllByType('button')
-      .find((btn) =>
-        btn.findAllByType('span').some((span) => span.children.includes('Use original'))
-      );
+    const useOriginalBtn = buttonByText(renderer, 'Use original');
     expect(useOriginalBtn).toBeDefined();
     act(() => {
       useOriginalBtn?.props.onClick();
@@ -409,11 +410,7 @@ describe('upload card renderers', () => {
     expect(output).toContain('2.1 MB → 262.1 KB');
     expect(output).toContain('Use original');
 
-    const useOriginalBtn = renderer.root
-      .findAllByType('button')
-      .find((btn) =>
-        btn.findAllByType('span').some((span) => span.children.includes('Use original'))
-      );
+    const useOriginalBtn = buttonByText(renderer, 'Use original');
     act(() => {
       useOriginalBtn?.props.onClick();
     });
@@ -445,9 +442,7 @@ describe('upload card renderers', () => {
     expect(text).toContain('Compress (.zip)');
     expect(text).not.toContain('Retry');
 
-    const zipBtn = renderer.root
-      .findAllByType('button')
-      .find((btn) => btn.children.includes('Compress (.zip)'));
+    const zipBtn = buttonByText(renderer, 'Compress (.zip)');
     expect(zipBtn).toBeDefined();
     act(() => {
       zipBtn?.props.onClick();

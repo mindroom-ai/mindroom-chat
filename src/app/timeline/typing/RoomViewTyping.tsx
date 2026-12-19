@@ -1,4 +1,5 @@
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { Icon, Icons, Text } from 'folds';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';

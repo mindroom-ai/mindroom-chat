@@ -31,6 +31,7 @@ import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsCardReturn } from './useAllThreadsCardReturn';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
+import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './SpaceThreads.css';
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
@@ -273,13 +274,12 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
             {allIgnored && (
               <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
                 <Text size="T200">{t('allThreads.allIgnored')}</Text>
-                <button
-                  type="button"
+                <InlineAction
                   className={overviewCss.ResetLink}
                   onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
                 >
                   <Text size="T200">{t('threadFilters.showIgnored')}</Text>
-                </button>
+                </InlineAction>
               </div>
             )}
           </FilterBarSlot>

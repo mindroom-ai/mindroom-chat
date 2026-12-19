@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { groupApprovalRecords, ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
@@ -137,21 +138,17 @@ export function ThreadApprovalQueue() {
             {waitingTools && <span className={css.BarDetail}>{` · ${waitingTools}`}</span>}
           </small>
           {pendingCount > 0 && (
-            <Button
+            <KitButton
               ref={trigger}
-              size="300"
-              variant={needsAttention ? 'Warning' : 'Primary'}
+              tone={needsAttention ? 'warning' : 'primary'}
               fill="Soft"
               className={classNames(css.ReviewButton, needsAttention && css.ReviewButtonPending)}
               onClick={() => {
                 setPulse(0);
                 setSelection(groups.flatMap((group) => group.map((record) => record.eventId)));
               }}
-              // ReviewButtonPending draws its own warning ring.
-              outlined={!needsAttention}
-              radii="300"
             >
-              <Text size="B300">
+              <Text as="span" size="B300">
                 {t('mindroomUi.messages.threadApprovalControls.reviewCount', {
                   count: pendingCount,
                 })}
@@ -164,9 +161,10 @@ export function ThreadApprovalQueue() {
                   onAnimationEnd={() => setPulse(0)}
                 />
               )}
-            </Button>
+            </KitButton>
           )}
           {context.error && (
+            // eslint-disable-next-line mindroom/no-raw-button -- Retry fits the no-wrap queue status lane beside Review.
             <button type="button" className={css.Chip} onClick={context.refresh}>
               {t('mindroomUi.messages.threadApprovalControls.retryHistory')}
             </button>
@@ -198,6 +196,7 @@ export function ThreadApprovalPermissions() {
   if (!open && grants.length === 0) return null;
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The tag-sized header chip truncates the permission count label and receives focus back from the dialog. */}
       <button
         ref={trigger}
         className={css.HeaderChip}

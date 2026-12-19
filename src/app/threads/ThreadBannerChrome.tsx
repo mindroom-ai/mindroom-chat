@@ -1,8 +1,9 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Box, Icon, IconButton, Icons } from 'folds';
+import { Box, Icon, Icons } from 'folds';
 import { useStore } from 'jotai';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';

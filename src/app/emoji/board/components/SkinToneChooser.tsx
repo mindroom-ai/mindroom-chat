@@ -31,6 +31,7 @@ export function SkinToneButton({ tone, onPress }: SkinToneButtonProps) {
   const { t } = useTranslation();
   const label = t('sharedUi.emojiBoard.skinTone');
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The skin tone opener keeps an emoji-sized target in the preview footer.
     <button
       type="button"
       className={css.EmojiItem}
@@ -54,6 +55,7 @@ export function SkinToneOptions({ tone, onChoose }: SkinToneOptionsProps) {
   return (
     <Box role="group" aria-label={t('sharedUi.emojiBoard.skinTone')} grow="Yes">
       {SKIN_TONES.map((option) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Skin tones are fixed-size visual swatches with their own pressed state.
         <button
           key={option}
           type="button"

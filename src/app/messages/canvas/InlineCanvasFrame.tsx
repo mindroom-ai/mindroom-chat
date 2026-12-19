@@ -11,14 +11,15 @@ import {
   useState,
 } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { canvasesEnabled } from '../../config/canvases';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
-import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
+import type { ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
 import { IsolatedText, isolateInSentence, ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
@@ -37,6 +38,8 @@ import * as css from './canvasHost.css';
 import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
 import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
+import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
+import { HeldInlineCanvasFramingContext } from './useHeldInlineCanvasFraming';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 
@@ -48,9 +51,11 @@ function PageStatus({ failed, onRetry }: { failed: boolean; onRetry: () => void 
         {t(failed ? 'mindroomUi.canvas.loadFailed' : 'mindroomUi.canvas.loading')}
       </Text>
       {failed && (
-        <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onRetry}>
-          <Text size="B300">{t('mindroomUi.canvas.retry')}</Text>
-        </Button>
+        <KitButton onClick={onRetry}>
+          <Text as="span" size="B300">
+            {t('mindroomUi.canvas.retry')}
+          </Text>
+        </KitButton>
       )}
     </Box>
   );
@@ -193,6 +198,15 @@ function InteractiveInlineCanvas({
     },
   });
   const { displayed } = host;
+  const reportHeldFraming = use(HeldInlineCanvasFramingContext);
+  const { event } = action;
+  const framed = isFramedInlineCanvas(displayed);
+  const heldFraming = framed === isFramedInlineCanvas(action.canvas) ? undefined : framed;
+  useLayoutEffect(() => {
+    if (!reportHeldFraming || heldFraming === undefined) return undefined;
+    reportHeldFraming(event, heldFraming);
+    return () => reportHeldFraming(event, undefined);
+  }, [event, heldFraming, reportHeldFraming]);
   const body = (
     <Box direction="Column" gap="100">
       <CanvasPageErrors host={host} room={room} agentName={agentName} />
@@ -305,7 +319,7 @@ function InlineCanvasPresentation({
     setInlineCanvasCount((count) => count + 1);
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
-  const framed = readOnly || canvas.raw === true || canvas.width !== undefined;
+  const framed = readOnly || isFramedInlineCanvas(canvas);
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
@@ -404,9 +418,8 @@ export function InlineCanvasFrame({
   if (!canvasesEnabled(config)) return fallback;
   const room = mx.getRoom(event.getRoomId());
   if (!room) return fallback;
-  const action = readChatUiAction(event, mx.getSafeUserId(), room);
-  if (action?.action !== 'show_canvas' || !action.inline) return fallback;
-  if (action.requesterId !== mx.getSafeUserId()) return fallback;
+  const action = readInlineCanvasAction(event, mx.getSafeUserId(), room);
+  if (!action) return fallback;
   const props = {
     mx,
     room,
