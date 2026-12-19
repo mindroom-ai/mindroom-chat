@@ -545,6 +545,8 @@ const BASE_STYLE =
  */
 export type CanvasDisplay = {
   inline?: boolean;
+  /** Keep the inset for a read-only inline page without turning it into a preview. */
+  readOnly?: boolean;
   raw?: boolean;
   width?: number;
   remote?: boolean;
@@ -556,14 +558,19 @@ export type CanvasDisplay = {
 /** A frame with both schemes uses the browser's preferred one, whatever Chat's theme is. */
 export const RAW_COLOR_SCHEME = 'light dark';
 
-const pageStyle = (theme: CanvasTheme, inline: boolean, width: number | undefined): string =>
+const pageStyle = (
+  theme: CanvasTheme,
+  inline: boolean,
+  width: number | undefined,
+  readOnly: boolean
+): string =>
   `<style>${canvasThemeCss(theme)}${
     inline
       ? BASE_STYLE.replace(
           'padding:16px;background:var(--mr-bg)',
           // Count child margins in the fitted body and report a positive height even when empty.
           width === undefined
-            ? 'padding:0;background:transparent;position:relative;display:flow-root;min-height:1px'
+            ? `padding:${readOnly ? '8px' : '0'};background:transparent;position:relative;display:flow-root;min-height:1px`
             : 'padding:8px;background:transparent;position:relative'
         )
       : BASE_STYLE
@@ -583,6 +590,7 @@ export const buildCanvasPage = (
   saved: CanvasSaved = {},
   {
     inline = false,
+    readOnly = false,
     raw = false,
     width,
     remote = false,
@@ -596,7 +604,7 @@ export const buildCanvasPage = (
       canvasDocumentHead(canvasPolicy(libraries, remote, served)),
       raw ? '' : `<meta name="color-scheme" content="${colorScheme}">`,
       VIEWPORT_META,
-      raw ? '' : pageStyle(theme, inline, width),
+      raw ? '' : pageStyle(theme, inline, width, readOnly),
       `<script>${bridgeScript(colorScheme, lineOffset, saved, inline, served.unknown, externalLinks)}</script>`,
       // After the bridge, so a library that fails to load is reported.
       served.tags,

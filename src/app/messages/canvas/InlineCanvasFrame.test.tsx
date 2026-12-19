@@ -267,7 +267,10 @@ describe('InlineCanvasFrame', () => {
       });
     expect(send).not.toHaveBeenCalled();
     expect(frame().closest(`[role="group"][aria-label="${canvas.title}"]`)).not.toBeNull();
-    expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
+    const title = container.querySelector('[data-canvas-notice-title]');
+    expect(title?.textContent).toBe(canvas.title);
+    expect(title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frame().srcdoc).toContain('padding:8px;background:transparent');
     expect(container.querySelector('button')).toBeNull();
     expect(container.querySelector('[role="note"]')).toBeNull();
     expect(saved.value).toEqual({ json: '{"step":2}' });

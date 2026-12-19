@@ -84,6 +84,7 @@ function PassiveInlineCanvas({ mx, action, libraries, remote }: InlineCanvasProp
             {},
             {
               inline: true,
+              readOnly: true,
               raw: action.canvas.raw === true,
               width: action.canvas.width,
               remote,
@@ -304,7 +305,7 @@ function InlineCanvasPresentation({
     setInlineCanvasCount((count) => count + 1);
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
-  const framed = canvas.raw === true || canvas.width !== undefined;
+  const framed = readOnly || canvas.raw === true || canvas.width !== undefined;
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
