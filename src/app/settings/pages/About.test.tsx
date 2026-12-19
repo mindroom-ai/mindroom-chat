@@ -192,6 +192,9 @@ vi.mock('../../config/appVersion', () => ({
   APP_RELEASE_VERSION: 'v4.12.6-mindroom.180',
 }));
 
+const labelOf = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(labelOf).join('');
+
 const diagnosticsTile = (renderer: ReactTestRenderer): ReactTestInstance =>
   renderer.root.findByProps({ 'data-setting-title': 'On-device diagnostics' });
 
@@ -480,9 +483,7 @@ describe('About diagnostics export', () => {
     expect(diagnosticsTile(renderer).props['data-description']).toBe(
       'No unexpected session retained.'
     );
-    expect(diagnosticsButton(renderer).findByType('span').children.join('')).toBe(
-      'Export diagnostics'
-    );
+    expect(labelOf(diagnosticsButton(renderer))).toBe('Export diagnostics');
     renderer.unmount();
   });
 
@@ -831,9 +832,6 @@ describe('About tour', () => {
   const tourTile = (renderer: ReactTestRenderer): ReactTestInstance =>
     renderer.root.findByProps({ 'data-setting-id': 'tour' });
 
-  const labelOf = (button: ReactTestInstance): string =>
-    button.findByType('span').children.join('');
-
   const tourButton = (renderer: ReactTestRenderer, label: string): ReactTestInstance => {
     const button = tourTile(renderer)
       .findAllByType('button')
@@ -1020,9 +1018,6 @@ describe('About app updates', () => {
 
   const updateButton = (renderer: ReactTestRenderer): ReactTestInstance =>
     updateTile(renderer).findByType('button');
-
-  const labelOf = (button: ReactTestInstance): string =>
-    button.findByType('span').children.join('');
 
   beforeEach(() => {
     vi.clearAllMocks();
