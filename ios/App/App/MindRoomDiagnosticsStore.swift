@@ -87,18 +87,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var preExitResources: MindRoomPreExitResources?
     var preExitActivity: MindRoomPreExitActivity?
 
-    var isEmpty: Bool {
-        applicationState == nil && sceneState == nil && loading == nil && progress == nil &&
-            attached == nil && hidden == nil && opaque == nil && transparent == nil &&
-            emptyBounds == nil && errorDomain == nil && errorCode == nil &&
-            terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil &&
-            osLogStatus == nil && webkitTerminationReason == nil && gpuProcessExited == nil &&
-            gpuProcessExitReason == nil && gpuProcessExitDeltaMs == nil &&
-            networkProcessExited == nil && invalidMessage == nil && rbsInvalidationReason == nil &&
-            webContentExitDomain == nil && webContentExitCode == nil &&
-            webContentFootprintMb == nil && webContentJsHeapMb == nil && webContentFootprintAgeMs == nil &&
-            webContentMemory == nil && preExitResources == nil && preExitActivity == nil
-    }
+    var isEmpty: Bool { self == Self() }
 
     static func isValidTerminationReason(_ value: String) -> Bool {
         switch value {

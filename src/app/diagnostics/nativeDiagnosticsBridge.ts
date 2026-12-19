@@ -69,6 +69,7 @@ type MindRoomDiagnosticsPlugin = {
 };
 
 let mindRoomDiagnosticsPlugin: MindRoomDiagnosticsPlugin | undefined;
+const MAX_RESOURCE_GAUGE = 1_000_000_000;
 
 export const isFiniteNonNegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -77,7 +78,7 @@ export const isNonNegativeInteger = (value: unknown): value is number =>
   isFiniteNonNegative(value) && Number.isSafeInteger(value);
 
 export const isResourceGaugeValue = (value: unknown): value is number =>
-  isNonNegativeInteger(value) && value <= 1_000_000_000;
+  isNonNegativeInteger(value) && value <= MAX_RESOURCE_GAUGE;
 
 export const isNativeIOSDiagnosticsAvailable = (): boolean =>
   Capacitor.isNativePlatform() &&
@@ -148,10 +149,10 @@ export const recordNativeResourceSample = (
     const count = isFiniteNonNegative(value) ? Math.round(value) : undefined;
     if (isResourceGaugeValue(count)) gauges[key] = count;
   }
-  gauges.thread_opens = Math.min(threadOpens, 1_000_000_000);
+  gauges.thread_opens = Math.min(threadOpens, MAX_RESOURCE_GAUGE);
   gauges.distinct_threads_capped = openedThreads.size;
-  gauges.plugin_panel_opens = Math.min(panelOpens, 1_000_000_000);
-  gauges.plugin_panel_closes = Math.min(panelCloses, 1_000_000_000);
+  gauges.plugin_panel_opens = Math.min(panelOpens, MAX_RESOURCE_GAUGE);
+  gauges.plugin_panel_closes = Math.min(panelCloses, MAX_RESOURCE_GAUGE);
   // An older iOS shell can have the read plugin but not the sample methods.
   void getMindRoomDiagnosticsPlugin()
     .recordResourceSample({ reason, gauges })

@@ -78,11 +78,9 @@ const makeStreamedEdits = (count: number, targetEventId = '$reply', sender = AGE
 
 const seedIds = () => getThreadOpenSeedSnapshot(room, '$root').map((event) => event.getId());
 
-describe('saveThreadOpenSeedSnapshot', () => {
-  afterEach(() => {
-    clearThreadOpenSeedSnapshotsForTests();
-  });
+afterEach(clearThreadOpenSeedSnapshotsForTests);
 
+describe('saveThreadOpenSeedSnapshot', () => {
   it('does not read message bodies when saving or merging ordinary seeds with tracing off', () => {
     const ios = vi.spyOn(nativeBridge, 'isNativeIOSDiagnosticsAvailable').mockReturnValue(true);
     const root = makeRoot();
@@ -271,10 +269,6 @@ const expectSeedShows = async (build: () => MatrixEvent[] | Promise<MatrixEvent[
 };
 
 describe('saveThreadOpenSeedSnapshot with edits the app cannot show', () => {
-  afterEach(() => {
-    clearThreadOpenSeedSnapshotsForTests();
-  });
-
   it('keeps the readable edit before a newer redacted one', async () => {
     const shown = await expectSeedShows(() => {
       // A copy that still has its content, as the event cache can hold, marked redacted.
@@ -381,10 +375,6 @@ describe('saveThreadOpenSeedSnapshot with edits the app cannot show', () => {
 });
 
 describe('saveThreadOpenSeedSnapshot with metadata a newer edit borrows', () => {
-  afterEach(() => {
-    clearThreadOpenSeedSnapshotsForTests();
-  });
-
   const streamWithTrace = () => [
     makeRoot(),
     makeReply(),

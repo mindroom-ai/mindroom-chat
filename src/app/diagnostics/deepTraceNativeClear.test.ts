@@ -3,11 +3,12 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ResourceSample } from './nativeDiagnosticsBridge';
 
 const native = vi.hoisted(() => ({
   platform: 'ios',
   clearResourceSamples: vi.fn(),
-  recordResourceSample: vi.fn(),
+  recordResourceSample: vi.fn<(sample: ResourceSample) => Promise<void>>(),
   recordThreadMilestone: vi.fn(),
 }));
 vi.mock('@capacitor/core', () => ({
@@ -70,11 +71,9 @@ describe('explicit Deep trace clear on iOS', () => {
     const save = () => seeds.saveThreadOpenSeedSnapshot(room, '$seed', [event]);
     const expectSize = (size: number | undefined) => {
       sampleMemory('interval');
-      const sample = native.recordResourceSample.mock.lastCall?.[0] as {
-        gauges: Record<string, number>;
-      };
-      expect(sample.gauges.thread_seed_events).toBe(1);
-      expect(sample.gauges.thread_seed_body_utf16).toBe(size);
+      const sample = native.recordResourceSample.mock.lastCall?.[0];
+      expect(sample?.gauges.thread_seed_events).toBe(1);
+      expect(sample?.gauges.thread_seed_body_utf16).toBe(size);
     };
     try {
       await trace.setDeepTraceEnabled(true);

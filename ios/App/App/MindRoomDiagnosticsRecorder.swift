@@ -221,17 +221,22 @@ final class MindRoomDiagnosticsRecorder {
         let priorCallback = prior?.date ?? .distantPast
         var stalePIDs: Set<Int> = []
         if let pid = prior?.pid { stalePIDs.insert(pid) }
-        let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
+
         // In time order, pre-boundary markers can veto late evidence even when the previous scan failed.
+        func acceptExit(pid: Int?, at date: Date) -> Bool {
+            guard date > priorCallback else {
+                if let pid { stalePIDs.insert(pid) }
+                return false
+            }
+            return pid.map { !stalePIDs.contains($0) } ?? true
+        }
+
+        let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         for (date, subsystem, category, message) in window {
-            let afterPriorCallback = date > priorCallback
             if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
-                if !afterPriorCallback {
-                    stalePIDs.insert(pid)
-                } else if !stalePIDs.contains(pid) {
-                    extensionExits.append((pid, date))
-                }
+               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0,
+               acceptExit(pid: pid, at: date) {
+                extensionExits.append((pid, date))
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
@@ -240,11 +245,7 @@ final class MindRoomDiagnosticsRecorder {
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                guard afterPriorCallback else {
-                    if let pid { stalePIDs.insert(pid) }
-                    continue
-                }
-                if let pid, stalePIDs.contains(pid) { continue }
+                guard acceptExit(pid: pid, at: date) else { continue }
                 let reason = logTerminationReason(line)
                 let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let current: TerminationMarker = (date, marker, pageID, pid, reason)

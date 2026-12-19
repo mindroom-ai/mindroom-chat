@@ -28,8 +28,8 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         "CG image": "dirty_cg_image_mb", "CG raster data": "dirty_cg_raster_mb",
         "CoreAnimation": "dirty_coreanimation_mb", "malloc (large)": "dirty_malloc_large_mb"
     ]
-    private static let otherMetrics: Set<String> = ["res_swap_before_bytes", "res_swap_after_bytes", "post_load_bytes"]
-    static let metricNames = stats.union(vmTags.values).union(otherMetrics)
+    private static let reliefMetrics: Set<String> = ["res_swap_before_bytes", "res_swap_after_bytes"]
+    static let metricNames = stats.union(vmTags.values).union(reliefMetrics).union(["post_load_bytes"])
     static let windowSeconds: TimeInterval = 600
     private static let recentLimit = 8
     private static let bucketCount = 5
@@ -46,7 +46,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                 (0...Int(Self.windowSeconds * 1_000)).contains(row.ageMs) && !row.metrics.isEmpty &&
                     Self.metricNames.isSuperset(of: row.metrics.keys) &&
                     row.metrics.values.allSatisfy((0...MindRoomDiagnosticsStore.maximumSafeInteger).contains) &&
-                    (row.source != .relief || Set(row.metrics.keys) == Self.otherMetrics.subtracting(["post_load_bytes"]))
+                    (row.source != .relief || Set(row.metrics.keys) == Self.reliefMetrics)
             }
     }
 
