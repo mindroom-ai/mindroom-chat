@@ -1546,6 +1546,7 @@
         "cwdLabel": "Arbeitsverzeichnis",
         "deny": "Ablehnen",
         "empty": "Derzeit wartet kein Shell-Befehl auf Freigabe.",
+        "statusCheckFailed": "Es konnte nicht geprüft werden, ob Shell-Befehle auf Freigabe warten.",
         "lines_one": "{{count}} Zeile",
         "lines_other": "{{count}} Zeilen",
         "requesterLabel": "Anfragende Person",

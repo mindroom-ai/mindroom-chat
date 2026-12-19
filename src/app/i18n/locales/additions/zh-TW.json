@@ -1523,6 +1523,7 @@
         "cwdLabel": "工作目錄",
         "deny": "拒絕",
         "empty": "目前沒有等待核准的 Shell 指令。",
+        "statusCheckFailed": "無法確認是否有等待核准的 Shell 指令。",
         "lines_other": "{{count}} 行",
         "requesterLabel": "請求者",
         "controllerLabel": "控制器的 Matrix ID",
