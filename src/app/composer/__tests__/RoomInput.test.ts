@@ -8690,10 +8690,12 @@ describe('RoomInput media compression send and voice invariants', () => {
       await Promise.resolve();
     });
     expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
+    expect(renderer.root.findAllByProps({ 'data-question-composer': 'busy' })).toHaveLength(1);
     act(() => {
       renderer.root.findByType(UploadCardRenderer).props.onRemove(rawVideo3);
     });
     expect(cancelSignal?.aborted).toBe(true);
+    expect(renderer.root.findAllByProps({ 'data-question-composer': 'idle' })).toHaveLength(1);
     const after = renderer.root.findByProps({ 'data-room-input-slot': 'after' });
     const record = after.find(
       (node) => node.type === 'button' && node.props['aria-label'] === 'Record voice message'
