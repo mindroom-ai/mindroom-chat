@@ -60,13 +60,18 @@ it('groups icon-only file actions beside the filename, separate from view modes'
   expect(header.contains(screen.getByRole('tablist', { name: 'View mode' }))).toBe(false);
 });
 
-it('keeps file actions and view modes without duplicating the docked title or close button', () => {
+it('puts file actions before view modes in the docked header without duplicating its title or close', () => {
   open('name\tamount\nSample\t12', { embedded: true });
   expect(screen.queryByTitle('report.tsv')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Copy All' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
-  expect(screen.getByRole('tablist', { name: 'View mode' })).toBeTruthy();
+  const copy = screen.getByRole('button', { name: 'Copy All' });
+  const download = screen.getByRole('button', { name: 'Download' });
+  const tabs = screen.getByRole('tablist', { name: 'View mode' });
+  const header = copy.closest('header');
+  expect(header).not.toBeNull();
+  expect(download.closest('header')).toBe(header);
+  expect(tabs.closest('header')).toBe(header);
+  expect(download.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it('falls back to Raw with a reason instead of rendering malformed data', () => {

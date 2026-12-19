@@ -27,6 +27,7 @@ type TextViewerProps = TextSource & {
   requestClose: () => void;
   embedded?: boolean;
   headerActions?: ReactNode;
+  embeddedControls?: ReactNode;
   subheader?: ReactNode;
   body?: ReactNode;
   /** Disable the outer scrollbar for a body that supplies its own, such as an iframe. */
@@ -51,6 +52,7 @@ export const TextViewer = as<'div', TextViewerProps>(
       text,
       embedded,
       headerActions,
+      embeddedControls,
       subheader,
       body,
       scrollable = true,
@@ -102,7 +104,11 @@ export const TextViewer = as<'div', TextViewerProps>(
 
     return (
       <Box direction="Column" className={rootClassName} {...props} ref={ref}>
-        <Header size="400" appearance="inherit" className={css.TextHeader}>
+        <Header
+          size="400"
+          appearance="inherit"
+          className={classNames(css.TextHeader, embeddedControls && css.EmbeddedControlsHeader)}
+        >
           {!embedded && (
             <Text className={css.Title} title={shownName} truncate size="H4" {...ownDirectionLine}>
               {shownName}
@@ -120,14 +126,20 @@ export const TextViewer = as<'div', TextViewerProps>(
               {copied ? (
                 <Icon src={Icons.Check} size="200" />
               ) : (
-                <CopyMiniIcon width="1.25rem" height="1.25rem" />
+                <CopyMiniIcon width="1rem" height="1rem" />
               )}
             </IconButton>
             {headerActions}
             {!embedded && (
-              <DialogCloseButton label={closeLabel} title={closeLabel} onClick={requestClose} />
+              <DialogCloseButton
+                className={css.CloseButton}
+                label={closeLabel}
+                title={closeLabel}
+                onClick={requestClose}
+              />
             )}
           </div>
+          {embeddedControls}
         </Header>
         {subheader}
         {scrollable ? (

@@ -16,6 +16,7 @@ import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
 import { SplitIcon } from '../../ui/panels/panelIcons';
 import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
+import { DockButton } from '../viewers/TextViewer.css';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -89,16 +90,21 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
     context.dock(descriptor, mode);
     closeForDock();
   };
-  if (descriptor.kind !== 'pdf' && descriptor.kind !== 'xlsx') {
-    return (
-      <IconButton type="button" size="300" aria-label={label} title={label} onClick={dock}>
-        <Icon src={SplitIcon} size="200" data-directional />
-      </IconButton>
-    );
-  }
+  const compactInHeader = descriptor.kind !== 'pdf' && descriptor.kind !== 'xlsx';
   return (
-    <Chip radii="300" variant="Primary" onClick={dock}>
-      <Text size="B300">{label}</Text>
+    <Chip
+      type="button"
+      className={compactInHeader ? DockButton : undefined}
+      aria-label={compactInHeader ? label : undefined}
+      title={compactInHeader ? label : undefined}
+      radii="300"
+      variant="Primary"
+      onClick={dock}
+    >
+      {compactInHeader && <Icon src={SplitIcon} size="200" aria-hidden="true" data-directional />}
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </Chip>
   );
 }

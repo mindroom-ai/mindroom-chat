@@ -13,8 +13,10 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
-import { AttachmentDockContext } from '../viewers/attachmentDock';
+import { AttachmentDockContext, describeAttachment } from '../viewers/attachmentDock';
+import { AttachmentViewer } from '../viewers/AttachmentViewer';
 import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
+import { DockAttachmentButton, ViewerOverlay } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { MessageRowBoundary } from './MessageRowBoundary';
 
@@ -521,10 +523,39 @@ it('docks the CSV in its selected mode from the full viewer header', async () =>
   const copy = within(dialog).getByRole('button', { name: 'Copy All' });
   const openInPanel = within(dialog).getByRole('button', { name: 'Open in side panel' });
   expect(openInPanel.closest('header')).toBe(copy.closest('header'));
-  expect(openInPanel.textContent).toBe('');
   fireEvent.click(openInPanel);
   expect(dock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'csv' }), 'raw');
   expect(screen.queryByRole('dialog', { name: 'report.csv' })).toBeNull();
+});
+
+it('keeps a labelled Dock button when a popped-out text preview cannot load', async () => {
+  download.mockRejectedValueOnce(new Error('Preview unavailable'));
+  const descriptor = describeAttachment(
+    { owner: peekOwner, url, mimeType: 'text/csv' },
+    'csv',
+    'report.csv'
+  );
+  const dock = vi.fn();
+  const close = vi.fn();
+  render(
+    <MatrixClientProvider value={client}>
+      <AttachmentDockContext value={{ roomId: peekOwner.roomId, dock }}>
+        <ViewerOverlay label={descriptor.name} onClose={close}>
+          <AttachmentViewer
+            descriptor={descriptor}
+            requestClose={close}
+            headerActions={<DockAttachmentButton descriptor={descriptor} />}
+          />
+        </ViewerOverlay>
+      </AttachmentDockContext>
+    </MatrixClientProvider>
+  );
+  await screen.findByRole('alert');
+  const openInPanel = screen.getByRole('button', { name: 'Open in side panel' });
+  expect(within(openInPanel).getByText('Open in side panel')).toBeTruthy();
+  fireEvent.click(openInPanel);
+  expect(dock).toHaveBeenCalledExactlyOnceWith(descriptor, undefined);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it.each([

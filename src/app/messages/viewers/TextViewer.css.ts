@@ -26,7 +26,18 @@ export const TextViewerHeader = style({
 export const TextHeader = style({
   paddingInline: `${config.space.S400} ${config.space.S200}`,
   gap: config.space.S200,
-  '@media': { '(pointer: coarse)': { minBlockSize: '48px' } },
+  flexShrink: 0,
+  '@media': {
+    '(pointer: coarse)': { minBlockSize: '48px', paddingInlineEnd: toRem(2), gap: toRem(4) },
+  },
+});
+
+export const EmbeddedControlsHeader = style({
+  blockSize: 'auto',
+  minBlockSize: toRem(40),
+  flexWrap: 'wrap',
+  paddingBlock: toRem(2),
+  paddingInlineStart: config.space.S200,
 });
 
 export const Title = style({ flex: '1 1 0', minInlineSize: 0 });
@@ -37,6 +48,8 @@ export const HeaderActions = style({
   gap: toRem(2),
   flexShrink: 0,
   marginInlineStart: 'auto',
+  selectors: { [`${EmbeddedControlsHeader} &`]: { marginInlineStart: 0 } },
+  '@media': { '(pointer: coarse)': { gap: 0 } },
 });
 
 // Override even the opaque glass variant, while leaving focus and disabled styles intact.
@@ -62,6 +75,19 @@ globalStyle(`${action}:hover:not(:disabled)`, {
 globalStyle(`${action}:active:not(:disabled)`, {
   backgroundColor: color.SurfaceVariant.ContainerActive,
 });
+
+export const CloseButton = style({});
+globalStyle(`${CloseButton} > svg`, { inlineSize: toRem(26), blockSize: toRem(26) });
+
+// Keep the labelled Dock chip in load statuses, but show only its icon in a text header.
+export const DockButton = style({});
+globalStyle(`${DockButton} > svg`, { display: 'none' });
+globalStyle(`${action}.${DockButton}`, {
+  paddingInline: 0,
+  color: color.SurfaceVariant.OnContainer,
+});
+globalStyle(`${HeaderActions} > ${DockButton} > svg`, { display: 'block' });
+globalStyle(`${HeaderActions} > ${DockButton} > span`, { display: 'none' });
 
 // The code canvas fills the scroll area, gutter and empty space below short text included.
 export const TextViewerContent = style({
