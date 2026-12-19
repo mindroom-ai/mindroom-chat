@@ -188,12 +188,15 @@ function rig(
     await waitFor(() => expect(host.requestManualPrompt).toHaveBeenCalledOnce());
   };
   const startedAtMs = Date.now();
-  const consent = () =>
+  const consent = (
+    offerId = host.setWatcherConfig.mock.lastCall?.[0].offerId ?? 'unoffered',
+    sessionId = 'native-1'
+  ) =>
     emit({
       type: 'session-started',
       session: {
-        offerId: host.setWatcherConfig.mock.lastCall?.[0].offerId ?? 'unoffered',
-        sessionId: 'native-1',
+        offerId,
+        sessionId,
         destinationId: roomId,
         appName: 'Test',
         bundleId: 'test.app',
@@ -408,26 +411,36 @@ const hostnameConfig: ClientConfig = {
 
 const guardedConfig = { ...hostnameConfig, homeserverList: ['https://example.org'] };
 
-it('lets you choose a shared Matrix destination before its agent is loaded', async () => {
+function detectionRig(children?: ReactNode) {
   const t = rig(
-    {},
+    undefined,
     false,
-    <MeetingDetectionSettings permissions={status().permissions} permission={vi.fn()} />
+    <>
+      <MeetingDetectionSettings permissions={status().permissions} permission={vi.fn()} />
+      {children}
+    </>
   );
+  const chooseProject = () => {
+    Object.assign(t.matrixRoom, { getLastActiveTimestamp: () => 1 });
+    act(() => t.store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Project' }));
+  };
+  return { ...t, chooseProject };
+}
+
+it('lets you choose a shared Matrix destination before its agent is loaded', async () => {
+  const t = detectionRig();
   const member = t.members.get(agent)!;
   t.members.delete(agent);
   const loadMembers = vi.fn(async () => {
     t.members.set(agent, member);
   });
   Object.assign(t.matrixRoom, {
-    getLastActiveTimestamp: () => 1,
     membersLoaded: () => t.members.has(agent),
     loadMembersIfNeeded: loadMembers,
   });
-  act(() => t.store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] }));
-
-  fireEvent.click(screen.getByRole('button', { name: 'Transcript destination' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Project' }));
+  t.chooseProject();
   expect(loadMembers).not.toHaveBeenCalled();
   expect(t.hellos).toHaveLength(0);
 
@@ -448,6 +461,72 @@ it('lets you choose a shared Matrix destination before its agent is loaded', asy
       defaultDestinationId: null,
     })
   );
+});
+
+it('takes an automatic Mac meeting offer through save and opt-out', async () => {
+  const t = detectionRig(<CaptureStrip roomId={roomId} />);
+  await screen.findByRole('button', { name: 'Start' });
+  expect(t.host.subscribe).toHaveBeenCalledOnce();
+  const toggle = screen.getByRole('switch', { checked: false });
+  const writes = () =>
+    t.requests.filter(({ method }) => method !== 'GET').map(({ method, path }) => [method, path]);
+  t.chooseProject();
+  await act(async () => {});
+  expect(t.host.setWatcherConfig).not.toHaveBeenCalledWith(
+    expect.objectContaining({ enabled: true })
+  );
+
+  fireEvent.click(toggle);
+  await screen.findByText('Destination ready');
+  const [offer] = t.host.setWatcherConfig.mock.lastCall!;
+  expect(offer).toMatchObject({
+    enabled: true,
+    destinations: [{ id: roomId, label: 'Project', personal: false }],
+    defaultDestinationId: null,
+  });
+  if (!offer.offerId) throw new Error('Expected an automatic offer ID');
+  const { offerId } = offer;
+  expect(writes()).toEqual([]);
+  await act(async () => t.emit({ type: 'prompt-dismissed', offerId }));
+  expect(writes()).toEqual([]);
+
+  // A fresh native prompt can use the same watcher offer ID.
+  act(() => t.consent(offerId));
+  await screen.findByText('Recording');
+  expect(writes()).toEqual([['POST', startPath]]);
+  act(t.speech);
+  const confirm = vi.mocked(awaitTranscript).mockClear().mockResolvedValueOnce('$saved-meeting');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Stop transcription' }));
+  });
+  await screen.findByText('Transcript saved');
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(
+    t.mx,
+    roomId,
+    { callId: 'meeting-1', rowEventId: null },
+    expect.any(AbortSignal)
+  );
+  expect(t.host.notifySaved).toHaveBeenCalledExactlyOnceWith('native-1', {
+    roomId,
+    destinationLabel: 'Project',
+    eventId: '$saved-meeting',
+  });
+
+  const lateOfferId = t.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+  if (!lateOfferId) throw new Error('Expected the last automatic offer ID');
+  fireEvent.click(toggle);
+  await screen.findByText('Off');
+  expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false })
+  );
+  await act(async () => t.consent(lateOfferId, 'native-late'));
+  expect(t.host.stop).toHaveBeenCalledWith('native-late');
+  expect(writes()).toEqual([
+    ['POST', startPath],
+    ['POST', `${API}/calls/meeting-1/speech`],
+    ['POST', `${API}/calls/meeting-1/leave`],
+  ]);
+  expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
 });
 
 const publish = (mx: MatrixClient, apiOrigin: string) => {
