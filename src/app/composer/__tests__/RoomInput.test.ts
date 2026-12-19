@@ -1572,7 +1572,16 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['retry', 'remove', 'clear', 'close SDK', 'async submit'] as const)(
+  it.each([
+    'retry',
+    'retry rejected',
+    'retry partially rejected',
+    'use original',
+    'remove',
+    'clear',
+    'close SDK',
+    'async submit',
+  ] as const)(
     'only sends the recovered Compact caption from its attachment board (%s)',
     async (action) => {
       const store = createStore();
@@ -1595,6 +1604,26 @@ describe('RoomInput', () => {
       const threadId = '$confirmed-batch';
       const source = await mount({ pendingPane: { context: ROOM_ID } });
       const { second, caption } = await stageCompactBatch(store);
+      const third =
+        action === 'retry partially rejected' ? new File(['third'], 'third.txt') : undefined;
+      if (third) act(() => stageUploadItems(store, [createUploadItem(third)], [third]));
+      const original = new File(['original bytes'], 'original.png', { type: 'image/png' });
+      if (action === 'use original') {
+        act(() =>
+          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
+            type: 'REPLACE',
+            item: second,
+            replacement: {
+              ...second,
+              compression: {
+                status: 'compressed',
+                sourceFile: original,
+                originalSize: original.size,
+              },
+            },
+          })
+        );
+      }
       const delivery = createDeferred<{ event_id: string }>();
       let sending: Promise<void> | undefined;
       onTestFinished(async () => {
@@ -1658,6 +1687,41 @@ describe('RoomInput', () => {
       const board = composerUploadItemsAtom(ROOM_ID, sdkOwns ? sdk.view : app.appDraftView);
       expect(store.get(board)[0]?.file).toBe(second.file);
 
+      if (action === 'retry rejected' || third) {
+        if (third) mxState.sendMessage.mockResolvedValueOnce({ event_id: '$second-file' });
+        mxState.sendMessage.mockRejectedValueOnce(new Error('Retry rejected'));
+        // The mounted editor saves Slate's restored fragment through its normal change handler.
+        editorMocks.restoreEditorContent.mockImplementationOnce((editor, fragment) => {
+          editor.children = fragment;
+          editorOutputState.emptyEditor = false;
+          owner.root.findByType(CustomEditor).props.onChange();
+        });
+        await act(async () => getPrimarySendButton(owner).props.onClick());
+        expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+        expect(store.get(board)).toMatchObject([
+          { file: third ?? second.file, deliveryError: 'Retry rejected' },
+        ]);
+        expect.soft(getPrimarySendButton(other).props.disabled).toBe(true);
+        await act(async () => enter());
+        const attempts = ['first.txt', 'second.txt', 'second.txt', ...(third ? [third.name] : [])];
+        expect(sentBodies()).toEqual(attempts);
+        await act(async () => getPrimarySendButton(owner).props.onClick());
+        expect(sentBodies()).toEqual([...attempts, third?.name ?? second.file.name, caption]);
+        return;
+      }
+      if (action === 'use original') {
+        const card = () => owner.root.findByType(UploadCardRenderer);
+        await act(async () => card().props.onUseOriginal(card().props.fileItem));
+        await vi.waitFor(() =>
+          expect(store.get(board)).toMatchObject([
+            { originalFile: original, compression: { status: 'original' } },
+          ])
+        );
+        expect.soft(getPrimarySendButton(other).props.disabled).toBe(true);
+        await act(async () => enter());
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+        return;
+      }
       if (action === 'retry') {
         owner = await mount(app);
         await act(async () => getPrimarySendButton(owner).props.onClick());

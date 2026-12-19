@@ -3,8 +3,9 @@ import { useLayoutEffect } from 'react';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import type { TUploadItem } from '../matrix/state/upload';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
+import { pendingUploadRecoveryWritesAtom } from './pendingUploadSend';
 import {
-  adoptedCaptionBoardAtomFamily,
+  bindAdoptedCaption,
   captureDraftGeneration,
   composerOfferAtom,
   getBlockedCaptionDraftKey,
@@ -53,7 +54,7 @@ export const useAdoptUploadRecovery = ({
       view
     );
     const ready = atom((get) => {
-      if (get(parked.pendingStaging)) return false;
+      if (get(pendingUploadRecoveryWritesAtom).has(draftKey)) return false;
       const blocked = get(blockedCaption).length > 0;
       if (!get(parked).length && !blocked) return false;
       // Non-app views still recover their own legacy offscreen sends as before.
@@ -87,11 +88,7 @@ export const useAdoptUploadRecovery = ({
       store.set(parked, { type: 'RESET' });
       append(roomId, items);
       if (caption.length) {
-        if (items.length)
-          store.set(adoptedCaptionBoardAtomFamily(draftKey), {
-            board: itemsAtom,
-            originals: new WeakSet(items.map((item) => item.originalFile)),
-          });
+        if (items.length) bindAdoptedCaption(store, draftKey, itemsAtom, items);
         store.set(draft, caption);
         store.set(blockedCaption, []);
         if (missing.length) onMissingPastes();

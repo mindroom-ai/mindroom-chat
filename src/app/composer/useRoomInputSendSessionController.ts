@@ -480,7 +480,8 @@ const restoreComposerFallback = (session: SendSession) => {
   // the board's Send-again affordance that resumes a blocked session no longer exists.
   session.textPending = false;
   const fragment = takeSendDraftSnapshot(session.composerFallback);
-  if (fragment) session.composer.restoreText(session.composerContext, fragment);
+  if (fragment && !session.pending?.restoreAdoptedCaption?.(fragment))
+    session.composer.restoreText(session.composerContext, fragment);
   consumeSessionText(session, fragment);
 };
 
@@ -1004,6 +1005,7 @@ export const useRoomInputSendSessionController = ({
                 session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
               if (
                 session.sentFiles.size === 0 ||
+                pending.restoreAdoptedCaption ||
                 session.rootEventId ||
                 (session.threadId && !session.composer.showsContext(session.composerContext))
               ) {

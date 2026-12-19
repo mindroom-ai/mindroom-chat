@@ -4,9 +4,14 @@
  * attachments (only their names are kept), and a voice message whose send failed.
  */
 import { atom, type createStore, type WritableAtom } from 'jotai';
-import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
+import {
+  hasPendingUploadWork,
+  pendingUploadSendsAtom,
+  type PendingUploadSend,
+} from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
+import { isEmptyEditor } from '../editor/utils';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
@@ -556,6 +561,9 @@ type TUploadListAction =
 const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
+// Only adopted items need an identity that survives changing their content or metadata.
+const adoptedItemIds = new WeakMap<TUploadItem, symbol>();
+
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
   const list = atom<TUploadItem[], [TUploadListAction], void>(
@@ -569,7 +577,12 @@ const createUploadListAtom = () => {
       if (action.type === 'REPLACE') {
         set(
           itemsAtom,
-          current.map((item) => (item === action.item ? action.replacement : item))
+          current.map((item) => {
+            if (item !== action.item) return item;
+            const id = adoptedItemIds.get(item);
+            if (id !== undefined) adoptedItemIds.set(action.replacement, id);
+            return action.replacement;
+          })
         );
         return;
       }
@@ -601,8 +614,48 @@ export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** An adopted caption belongs with its files, not with whichever view happens to show its text. */
 export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
-  atom<{ board: StagedList; originals: WeakSet<TUploadContent> } | undefined>(undefined)
+  atom<{ board: StagedList; hasItem: (item: TUploadItem) => boolean } | undefined>(undefined)
 );
+
+export const bindAdoptedCaption = (
+  store: JotaiStore,
+  draftKey: string,
+  board: StagedList,
+  items: readonly TUploadItem[]
+): void => {
+  const ids = new Set(
+    items.map((item) => {
+      const id = adoptedItemIds.get(item) ?? Symbol();
+      adoptedItemIds.set(item, id);
+      return id;
+    })
+  );
+  store.set(adoptedCaptionBoardAtomFamily(draftKey), {
+    board,
+    hasItem: (item) => {
+      const id = adoptedItemIds.get(item);
+      return id !== undefined && ids.has(id);
+    },
+  });
+};
+
+/** Take the board binding with the text before a retry clears the shared draft. */
+export const captureAdoptedCaptionRestorer = (
+  store: JotaiStore,
+  draftKey: string,
+  mayRestore: () => boolean
+) => {
+  const binding = adoptedCaptionBoardAtomFamily(draftKey);
+  const owner = store.get(binding);
+  if (!owner || !store.get(owner.board).some(owner.hasItem)) return undefined;
+  return (caption: Descendant[]): boolean => {
+    if (!mayRestore() || !store.get(owner.board).some(owner.hasItem)) return false;
+    if (isEmptyEditor({ children: caption })) return true;
+    store.set(binding, owner);
+    restoreTextToDraft(store, draftKey, caption);
+    return true;
+  };
+};
 
 /** The upload state of a staged file. */
 const uploadAtoms = new WeakMap<TUploadContent, TUploadAtom>();
@@ -824,7 +877,7 @@ export const composerOfferAtom = (
  * restores it.
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
-  store.get(pendingUploadSendsAtom).size > 0 ||
+  hasPendingUploadWork(store) ||
   store.get(liveCaptureAtom) !== undefined ||
   store.get(pendingVoiceSendDraftAtom) !== undefined ||
   store.get(captureDiscardsInFlightAtom) > 0 ||

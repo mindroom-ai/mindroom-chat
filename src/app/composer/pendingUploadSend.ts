@@ -20,6 +20,8 @@ export type PendingUploadSend = {
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
+  /** Restore a retry into the shared draft only if its adopted files still have their board. */
+  restoreAdoptedCaption?: (caption: Descendant[]) => boolean;
   items: TUploadItem[];
   cancellable: boolean;
   active: () => boolean;
@@ -33,6 +35,10 @@ export type PendingUploadSend = {
 };
 
 export const pendingUploadSendsAtom = atom<ReadonlyMap<string, PendingUploadSend>>(new Map());
+/** Paste recovery still owns unsaved work after the pending row is gone. Counts per draft. */
+export const pendingUploadRecoveryWritesAtom = atom<ReadonlyMap<string, number>>(new Map());
+export const hasPendingUploadWork = (store: ReturnType<typeof createStore>): boolean =>
+  store.get(pendingUploadSendsAtom).size > 0 || store.get(pendingUploadRecoveryWritesAtom).size > 0;
 export const claimedUploadFilesAtom = atom((get) => {
   const sends = get(pendingUploadSendsAtom).values();
   return new Set([...sends].flatMap(({ items }) => items.map(({ file }) => file)));
@@ -45,7 +51,10 @@ export const claimPendingUpload = (
   {
     captionDraft,
     ...details
-  }: Pick<PendingUploadSend, 'room' | 'caption' | 'items' | 'fromCompact'> & {
+  }: Pick<
+    PendingUploadSend,
+    'room' | 'caption' | 'items' | 'fromCompact' | 'restoreAdoptedCaption'
+  > & {
     captionDraft?: Descendant[];
   },
   onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
@@ -78,7 +87,8 @@ export const claimPendingUpload = (
       unhook();
       const restore = stop && !pending.abortSession?.(stop);
       const fragment = restore ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
-      if (fragment) onFinish(stop, fragment);
+      const rebound = fragment && stop === 'restore' && pending.restoreAdoptedCaption?.(fragment);
+      if (fragment && !rebound) onFinish(stop, fragment);
       else onFinish(stop);
     },
     replace: (old, next) => {

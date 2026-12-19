@@ -4,11 +4,8 @@ import { isEmptyEditor } from '../editor/utils';
 import type { TUploadItem } from '../matrix/state/upload';
 import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
-import {
-  getBlockedCaptionDraftKey,
-  restoreTextToDraft,
-  roomIdToUploadItemsAtomFamily,
-} from './roomInputDrafts';
+import { pendingUploadRecoveryWritesAtom } from './pendingUploadSend';
+import { getBlockedCaptionDraftKey, restoreTextToDraft } from './roomInputDrafts';
 
 /** Offer one failed caption, together with its live board and any recoverable pastes. */
 export const offerUploadRecovery = (
@@ -38,8 +35,15 @@ export const offerUploadRecovery = (
     restage();
     return;
   }
-  const { pendingStaging } = roomIdToUploadItemsAtomFamily(draftKey);
-  store.set(pendingStaging, (count) => count + 1);
+  const trackWrite = (delta: number) =>
+    store.set(pendingUploadRecoveryWritesAtom, (current) => {
+      const next = new Map(current);
+      const count = (next.get(draftKey) ?? 0) + delta;
+      if (count) next.set(draftKey, count);
+      else next.delete(draftKey);
+      return next;
+    });
+  trackWrite(1);
   restage();
   const movePastes = async () => {
     const texts = await readKeptPasteTexts(
@@ -58,5 +62,5 @@ export const offerUploadRecovery = (
     if (mayRecover()) await keepPasteTexts(userId, draftKey, texts, mayRecover);
     publish();
   };
-  void movePastes().finally(() => store.set(pendingStaging, (count) => count - 1));
+  void movePastes().finally(() => trackWrite(-1));
 };

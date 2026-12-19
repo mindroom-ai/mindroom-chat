@@ -16,7 +16,7 @@ import { Dialog, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
 import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';
-import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
+import { hasPendingUploadWork } from '../composer/pendingUploadSend';
 import { detachedDictationSendsAtom } from '../composer/roomInputDrafts';
 import { useTranslation } from 'react-i18next';
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
@@ -665,7 +665,7 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (
-        store.get(pendingUploadSendsAtom).size === 0 &&
+        !hasPendingUploadWork(store) &&
         ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
       )
         return;

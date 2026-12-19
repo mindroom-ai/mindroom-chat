@@ -59,6 +59,7 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
+  captureAdoptedCaptionRestorer,
   captureDraftGeneration,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
@@ -1160,6 +1161,13 @@ export function RoomInput({
             fromCompact: compact,
             caption: textContent?.body,
             captionDraft: textContent ? composer.snapshotText() : undefined,
+            restoreAdoptedCaption: textContent
+              ? captureAdoptedCaptionRestorer(
+                  store,
+                  textKey,
+                  () => sameAccount() && sameGeneration()
+                )
+              : undefined,
             items,
           },
           (stop, fragment) => {

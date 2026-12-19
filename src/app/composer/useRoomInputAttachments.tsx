@@ -272,11 +272,7 @@ export const useRoomInputAttachments = ({
     () =>
       atom((get) => {
         const owner = draftKey && get(adoptedCaptionBoardAtomFamily(draftKey));
-        return !!(
-          owner &&
-          owner.board !== itemsAtom &&
-          get(owner.board).some((item) => owner.originals.has(item.originalFile))
-        );
+        return !!(owner && owner.board !== itemsAtom && get(owner.board).some(owner.hasItem));
       }),
     [draftKey, itemsAtom]
   );
