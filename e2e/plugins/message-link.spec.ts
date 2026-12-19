@@ -101,10 +101,18 @@ test("a click on an example item link shows the plugin's card, which a modified 
     await expect(card).toBeVisible();
 
     const showInPanel = page.getByRole('button', { name: 'Show item in panel' });
-    await showInPanel.click({ trial: true });
+    const panel = page.getByRole('region', { name: 'Example panel', exact: true });
+    await showInPanel.click();
+    await expect(card).toHaveCount(0);
+    await expect(panel).toBeVisible();
+
+    await page.getByRole('button', { name: 'Close Example panel', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await link.press('Enter');
+    await expect(card).toBeVisible();
     await showInPanel.press('Enter');
     await expect(card).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Example panel', exact: true })).toBeVisible();
+    await expect(panel).toBeVisible();
 
     const opened = context.waitForEvent('page');
     await link.click({ modifiers: ['Control'] });
