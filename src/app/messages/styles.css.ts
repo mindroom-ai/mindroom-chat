@@ -6,7 +6,10 @@ import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { motion } from '../ui/styles/Motion.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { inlineBadgeGap } from './agent-run/ModelBadge.css';
-import { MESSAGE_SENDER_TARGET_PX as senderTargetPx } from './layout/config';
+import {
+  MESSAGE_SENDER_TARGET_PX as senderTargetPx,
+  MESSAGE_TOOLBAR_ROW_END_GAP_PX,
+} from './layout/config';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -190,6 +193,7 @@ export const MessageOptionsBase = style([
     zIndex: 1,
     position: 'absolute',
     inlineSize: 'max-content',
+    pointerEvents: 'none',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -223,6 +227,12 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
+// The absolute rail ends inside the row and never gets shorter than the pill on tiny rows.
+export const StickyMessageOptions = style({
+  insetBlockEnd: MESSAGE_TOOLBAR_ROW_END_GAP_PX,
+  minBlockSize: 'max-content',
+});
+
 // With no clear slot, allow Tab in without putting an unfocused pill over a link.
 export const ObstructedMessageOptions = style({
   selectors: { '&:not(:focus-within)': { clipPath: 'inset(50%)' } },
@@ -248,7 +258,10 @@ export const MessageOptionsBar = style([
   glassDenseOverBackdrop,
   {
     padding: compactToolbarPadding,
+    position: 'relative',
+    pointerEvents: 'auto',
     selectors: {
+      [`${StickyMessageOptions} > &`]: { position: 'sticky' },
       '&&&': {
         borderRadius: `calc(${corner.control} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
       },

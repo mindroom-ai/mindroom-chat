@@ -121,26 +121,24 @@ const renderRow = (
     const rowRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const clearance = useToolbarClearance(rowRef, toolbarRef, true, false, isThreadRoot);
-    seen.push(clearance?.offset);
+    seen.push(clearance?.shift === undefined ? undefined : offset + clearance.shift);
     onClearance?.(clearance);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
     const message = (
       <div ref={rowRef} data-testid="row" data-message-id="message">
-        <div
-          ref={toolbarRef}
-          data-testid="toolbar"
-          style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
-        >
-          {reactionHeight !== undefined && (
-            <button
-              type="button"
-              onClick={() => {
-                rowRect.bottom += reactionHeight;
-              }}
-            >
-              👍
-            </button>
-          )}
+        <div ref={toolbarRef} data-testid="rail">
+          <div data-testid="toolbar" style={{ insetBlockStart: clearance?.shift }}>
+            {reactionHeight !== undefined && (
+              <button
+                type="button"
+                onClick={() => {
+                  rowRect.bottom += reactionHeight;
+                }}
+              >
+                👍
+              </button>
+            )}
+          </div>
         </div>
         {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
         {stopAt !== undefined && (
@@ -219,8 +217,8 @@ const renderRow = (
     if (workingToggle && this.hasAttribute('data-message-disclosure-toggle')) {
       return rectOf(workingToggle);
     }
-    if (this.dataset.testid === 'toolbar') {
-      const top = rowTop + Number.parseFloat(this.style.insetBlockStart);
+    if (this.dataset.testid === 'rail' || this.dataset.testid === 'toolbar') {
+      const top = rowTop + offset + (Number.parseFloat(this.style.insetBlockStart) || 0);
       return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
     }
     return rectOf(rects[this.dataset.testid ?? ''] ?? { top: 0, bottom: 0, left: 0, right: 0 });
@@ -287,7 +285,7 @@ describe('useToolbarClearance', () => {
     // The sender line ends at 134, plus an 8 px gap; the row starts at 108.
     expect(renderRow(108, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
-    expect(renderRow(108, 800)).toBe(-2);
+    expect(renderRow(108, 800)).toBeUndefined();
   });
 
   it('does not request body padding when moving a reading toolbar', () => {
@@ -295,16 +293,16 @@ describe('useToolbarClearance', () => {
     // Below the sender, a pill at 34 would overlap the body starting at 30.
     renderRow(108, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
     // The pill moves to the row end without requesting any inset for the body.
-    expect(onClearance).toHaveBeenLastCalledWith({ offset: 80, placement: undefined });
+    expect(onClearance).toHaveBeenLastCalledWith({ shift: 110, placement: undefined });
   });
 
   it('stays over the sender line where the buttons of a code block are further down', () => {
     // Below the sender line (34) it would cover the code block's buttons at 46 to 70, so it stays
     // clear of the header, over the sender line.
-    expect(renderRow(108, 1000, 46)).toBe(-2);
+    expect(renderRow(108, 1000, 46)).toBeUndefined();
     // Buttons right under the sender line, with no room below them in the 80 px row, do not push
     // it up under the header either.
-    expect(renderRow(108, 1000, 30)).toBe(-2);
+    expect(renderRow(108, 1000, 30)).toBeUndefined();
     // Buttons further down leave it below the sender line.
     expect(renderRow(108, 1000, 80)).toBe(34);
   });
@@ -313,7 +311,7 @@ describe('useToolbarClearance', () => {
     // Just below the header (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
     expect(renderRow(108, undefined, 4)).toBe(36);
     // Buttons it is clear of leave it below the header.
-    expect(renderRow(108, undefined, 48)).toBe(-2);
+    expect(renderRow(108, undefined, 48)).toBeUndefined();
     // When the resting toolbar edge overlaps code block buttons at the top of the row, it moves
     // below them instead of covering them, and stays in place when clear.
     expect(renderRow(400, undefined, 4)).toBe(36);
@@ -322,7 +320,7 @@ describe('useToolbarClearance', () => {
 
   it('stays over the sender line where the buttons of a file card are under it', () => {
     // A file card right under the sender line has its View and Download buttons at its end.
-    expect(renderRow(108, 1000, 46, 'data-file-actions')).toBe(-2);
+    expect(renderRow(108, 1000, 46, 'data-file-actions')).toBeUndefined();
   });
 
   it('leaves a short file’s actions clear when the header leaves no room to move the toolbar', () => {
@@ -332,7 +330,7 @@ describe('useToolbarClearance', () => {
       toolbar: [-14, 32],
       onClearance,
     });
-    expect(onClearance).toHaveBeenLastCalledWith({ offset: 12, placement: 'obstructed' });
+    expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 106, placement: 'obstructed' });
   });
 
   it('rechecks clearance on changes to row, toolbar or sender line size', () => {
@@ -351,28 +349,32 @@ describe('useToolbarClearance', () => {
     expect(observed.map((element) => (element as HTMLElement).dataset.testid)).toEqual([
       'row',
       'toolbar',
+      'scroller',
       'sender',
     ]);
   });
 
-  it('moves the toolbar of a row under the sticky header into the visible part of the row', () => {
-    // The visible rows start at 100, plus a 6 px breathing gap.
-    expect(renderRow(90)).toBe(16);
+  it('lets the pill stick below the header, including with controls elsewhere in the row', () => {
+    const onClearance = vi.fn();
+    expect(renderRow(90, undefined, 80, undefined, { onClearance })).toBeUndefined();
+    expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 106, placement: undefined });
   });
 
   it('travels from the painted banner edge for a thread root, but not a reply', () => {
+    const onClearance = vi.fn();
     const place = (rowTop: number, isThreadRoot: boolean, toolTop?: number) =>
       renderRow(rowTop, 800, toolTop, STICKY_ACTIVITY_HEADER_ATTRIBUTE, {
         rowHeight: 120,
         toolbar: [-10, 32],
         isThreadRoot,
         threadHeaderBottomGap: 32,
+        onClearance,
       });
     // The root starts traveling at y=74 (painted edge at 68 plus 6 px), not 106.
-    expect(place(84, true)).toBeUndefined();
-    expect(place(83, true)).toBe(-9);
-    expect(place(60, true)).toBe(14);
-    expect(place(60, false)).toBe(46);
+    expect(place(60, true)).toBeUndefined();
+    expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 74, placement: undefined });
+    expect(place(60, false)).toBeUndefined();
+    expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 106, placement: undefined });
     // It still moves 8 px past a sticky tool header in its path.
     expect(place(60, true, 48)).toBe(80);
     // A pinned header at y=72..96 stays clear as the row's remaining space shrinks.
@@ -437,7 +439,7 @@ describe('useToolbarClearance', () => {
       workingToggle: { top: 356, bottom: 392, left: 760, right: 995 },
       onClearance,
     });
-    expect(onClearance).toHaveBeenLastCalledWith({ offset, placement });
+    expect(onClearance).toHaveBeenLastCalledWith({ shift: offset + 26, placement });
   });
 
   it.each([false, true])('guards sibling displacement from Working (canvas=%s)', (withCanvas) => {
@@ -456,7 +458,7 @@ describe('useToolbarClearance', () => {
 
     place({ top: 356, bottom: 392, left: 760, right: 995 });
     expect(onClearance).toHaveBeenLastCalledWith({
-      offset: 0,
+      shift: 26,
       placement: withCanvas ? undefined : 'obstructed',
     });
   });
@@ -483,14 +485,14 @@ describe('useToolbarClearance', () => {
     expect(nearCanvas(-10, { rowHeight: 60, reactionHeight: 32, card: cardAbove }, 1000)).toBe(-32);
     const row = document.querySelector<HTMLElement>('[data-testid="row"]')!;
     const toolbar = row.querySelector<HTMLElement>('[data-testid="toolbar"]')!;
-    expect(toolbar.style.insetBlockStart).toBe('-32px');
+    expect(toolbar.style.insetBlockStart).toBe('-22px');
     act(() => {
       toolbar.querySelector('button')!.click();
       resize?.();
       frames.shift()?.(0);
     });
     expect(row.getBoundingClientRect().height).toBe(92);
-    expect(toolbar.style.insetBlockStart).toBe('-32px');
+    expect(toolbar.style.insetBlockStart).toBe('-22px');
 
     // An expanded canvas in the preceding row now blocks the above-sender position.
     cardAbove.bottom = 388;
@@ -499,7 +501,7 @@ describe('useToolbarClearance', () => {
       row.dispatchEvent(new Event('scroll'));
       frames.shift()?.(0);
     });
-    expect(toolbar.style.insetBlockStart).toBe('34px');
+    expect(toolbar.style.insetBlockStart).toBe('44px');
   });
 
   it('ignores cards that do not reach the toolbar or belong to a later row', () => {
