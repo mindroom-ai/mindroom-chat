@@ -347,25 +347,29 @@ function WindowPage() {
 function RoomPage({ params: { roomId = '', threadId = '' } }: PluginPageProps) {
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   return (
-    <div data-example-room-page>
-      <a href={useRoomHref(roomId)}>Link to the room</a>
-      <a href={useRoomHref(roomId, threadId)}>Link to the thread</a>
-      <SDKButton size="sm" onClick={() => navigateRoom(roomId)}>
-        Open the room
-      </SDKButton>
-      <SDKButton size="sm" onClick={() => navigateRoomThread(roomId, threadId)}>
-        Open the thread
-      </SDKButton>
-      <SDKButton size="sm" onClick={() => navigateRoom(roomId, { eventId: threadId })}>
-        Open the room at the thread root
-      </SDKButton>
-      <SDKButton size="sm" onClick={() => navigateRoom(roomId, { replace: true })}>
-        Open the room in place of this page
-      </SDKButton>
-      <SDKButton size="sm" onClick={() => void reloadForNewVersion()}>
-        Reload into the new version
-      </SDKButton>
-    </div>
+    <Box data-example-room-page direction="Column" gap="300">
+      <Box alignItems="Center" gap="200" wrap="Wrap">
+        <a href={useRoomHref(roomId)}>Link to the room</a>
+        <a href={useRoomHref(roomId, threadId)}>Link to the thread</a>
+      </Box>
+      <Box alignItems="Center" gap="200" wrap="Wrap">
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId)}>
+          Open the room
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoomThread(roomId, threadId)}>
+          Open the thread
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId, { eventId: threadId })}>
+          Open the room at the thread root
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => navigateRoom(roomId, { replace: true })}>
+          Open the room in place of this page
+        </SDKButton>
+        <SDKButton size="sm" onClick={() => void reloadForNewVersion()}>
+          Reload into the new version
+        </SDKButton>
+      </Box>
+    </Box>
   );
 }
 

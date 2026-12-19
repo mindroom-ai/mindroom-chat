@@ -4,7 +4,7 @@ import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { BUILTIN_DARK_THEMES, inDarkTheme } from '../../preferences/themeNames';
 import { MIN_TARGET, touchTarget } from '../styles/touchTarget';
-import { ControlFocus } from './Fields.css';
+import { ControlFocus, controlFocusForcedOutline, controlFocusRing } from './Fields.css';
 
 // Size-specific reach for direct recipe consumers without a separate native hit box.
 const defaultTouchBlockReach = createVar();
@@ -38,6 +38,8 @@ const unpaintedRoot = {
   border: 0,
   borderRadius: 0,
   background: 'transparent',
+  boxShadow: 'none',
+  outline: 'none',
   forcedColorAdjust: 'none',
   justifyContent: 'center',
   whiteSpace: 'normal',
@@ -74,9 +76,17 @@ export const ButtonFace = style({
   // Keep fine-pointer layout and paint on the native root.
   display: 'contents',
   '@media': {
-    [coarse]: insetFace,
+    [coarse]: {
+      ...insetFace,
+      selectors: { 'button:focus-visible > &&&': controlFocusRing },
+    },
     [reducedMotion]: { selectors: { '&&': { transition: 'none' } } },
-    [`${coarse} and ${forcedColors}`]: { selectors: { '&&': systemFace } },
+    [`${coarse} and ${forcedColors}`]: {
+      selectors: {
+        '&&': systemFace,
+        'button:focus-visible > &&&': { ...controlFocusForcedOutline, boxShadow: 'none' },
+      },
+    },
   },
 });
 
@@ -158,7 +168,6 @@ export const Button = recipe({
               minInlineSize: MIN_TARGET,
             },
             [rootWithFace]: unpaintedRoot,
-            [`${rootWithFace}:not(:focus-visible)`]: { boxShadow: 'none' },
           },
         },
         [reducedMotion]: { transition: 'none' },

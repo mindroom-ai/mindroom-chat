@@ -558,6 +558,7 @@ for (const phone of [false, true]) {
 
     test('stacks full-width actions in focus order with room for the focus ring @webkit', async ({
       page,
+      browserName,
     }) => {
       await page.goto(`${path}?theme=midnight&showSpinner`);
       const trigger = page.getByRole('button', { name: 'Archive trail' });
@@ -594,13 +595,19 @@ for (const phone of [false, true]) {
       await pressTab(page);
       await expect(cancel).toBeFocused();
 
+      const paintedCancel = phone ? stackedFace(cancel) : cancel;
+      if (phone) {
+        await expect(cancel).toHaveCSS('box-shadow', 'none');
+        await expect(cancel).toHaveCSS('border-top-left-radius', '0px');
+        await expect(paintedCancel).not.toHaveCSS('border-top-left-radius', '0px');
+      }
       const body = cancel.locator('xpath=../..');
       await expect(body).toHaveCSS('overflow-y', 'auto');
       for (const fontSize of ['16px', '8px']) {
         await page.evaluate((size) => {
           document.documentElement.style.fontSize = size;
         }, fontSize);
-        await expect(cancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+        await expect(paintedCancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
         const [button, clip] = await Promise.all([bounds(cancel), bounds(body)]);
         const clearance = {
           top: button.top - clip.top,
@@ -612,6 +619,22 @@ for (const phone of [false, true]) {
           expect(distance, `${fontSize} ${side} clearance`).toBeGreaterThanOrEqual(4);
         }
       }
+
+      if (phone && browserName === 'chromium') {
+        await page.emulateMedia({ forcedColors: 'active' });
+        await expect(cancel).toHaveCSS('outline-style', 'none');
+        await expect(paintedCancel).toHaveCSS('outline-style', 'solid');
+        await expect(paintedCancel).toHaveCSS('outline-width', '2px');
+        await expect(paintedCancel).toHaveCSS('outline-offset', '1px');
+        await expect(paintedCancel).toHaveCSS('box-shadow', 'none');
+        await page.emulateMedia({ forcedColors: 'none' });
+        await expect(paintedCancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      }
+      await pressTab(page, true);
+      await expect(archive).toBeFocused();
+      await expect(paintedCancel).not.toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+      await pressTab(page);
+      await expect(cancel).toBeFocused();
 
       await page.keyboard.press('Enter');
       await expect(dialog).toBeHidden();

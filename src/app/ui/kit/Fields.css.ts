@@ -45,16 +45,17 @@ export const TouchControl = style({
     },
   },
 });
+export const controlFocusRing = {
+  outline: 'none',
+  boxShadow: `0 0 0 2px ${color.Background.Container}, 0 0 0 4px ${color.Other.FocusRing}`,
+};
+export const controlFocusForcedOutline = { outline: '2px solid Highlight', outlineOffset: 1 };
+
 export const ControlFocus = style({
-  selectors: {
-    '&&&:focus-visible': {
-      outline: 'none',
-      boxShadow: `0 0 0 2px ${color.Background.Container}, 0 0 0 4px ${color.Other.FocusRing}`,
-    },
-  },
+  selectors: { '&&&:focus-visible': controlFocusRing },
   '@media': {
     '(forced-colors: active)': {
-      selectors: { '&&&:focus-visible': { outline: '2px solid Highlight', outlineOffset: 1 } },
+      selectors: { '&&&:focus-visible': controlFocusForcedOutline },
     },
   },
 });
