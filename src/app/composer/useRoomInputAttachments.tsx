@@ -740,6 +740,8 @@ export const useRoomInputAttachments = ({
     const adopt = async () => {
       if (disposed || !active() || !store.get(ready)) return;
       const caption = store.get(blockedCaption);
+      // Another tab can fill the normal draft without changing this store's eligibility.
+      if (caption.length && readStoredMsgDraft(draftKey).length) return;
       const parkedPastes = new Set(
         store.get(parked).map((item) => item.metadata.mindroomPasteAttachment?.fileName)
       );
@@ -752,7 +754,8 @@ export const useRoomInputAttachments = ({
         !sameGeneration() ||
         !active() ||
         !store.get(ready) ||
-        (missing.length > 0 && store.get(blockedCaption) !== caption)
+        (missing.length > 0 &&
+          (store.get(blockedCaption) !== caption || readStoredMsgDraft(draftKey).length > 0))
       )
         return;
       const staged = new Set(store.get(itemsAtom).map((item) => item.file));

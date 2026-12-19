@@ -17,6 +17,7 @@ import {
   readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
+import * as keptPastes from './keptPastes';
 import {
   clearKeptPastes,
   forgetPastesOutsideDraft,
@@ -215,49 +216,82 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(kept).toBe(LOG);
   });
 
-  it('recovers exact paste bytes after the origin draft is pruned', async () => {
-    shareLocalStorage();
-    const store = createStore();
-    const originKey = getRoomInputDraftKey(USER, ROOM_ID);
-    const threadId = '$file1';
-    const threadKey = getRoomInputDraftKey(USER, ROOM_ID, threadId);
-    await keepPasteText(USER, originKey, marker.fileName, LOG);
-    const { feature } = await openRestoredDraft();
-    const items = feature.access.snapshot().staged;
-    await forgetPastesOutsideDraft(USER, originKey, new Set());
-    expect((await readKeptPasteTexts(USER, [marker.fileName])).size).toBe(0);
+  it.each(['in memory', 'before remount', 'during preparation'])(
+    'recovers exact paste bytes without overwriting a newer draft (%s)',
+    async (scenario) => {
+      shareLocalStorage();
+      const store = createStore();
+      const originKey = getRoomInputDraftKey(USER, ROOM_ID);
+      const threadId = '$file1';
+      const threadKey = getRoomInputDraftKey(USER, ROOM_ID, threadId);
+      const draft = roomIdToMsgDraftAtomFamily(threadKey);
+      await openRestoredDraft([], store, threadId);
+      act(() => renderers.pop()!.unmount());
+      await keepPasteText(USER, originKey, marker.fileName, LOG);
+      const { feature } = await openRestoredDraft();
+      const items = feature.access.snapshot().staged;
+      await forgetPastesOutsideDraft(USER, originKey, new Set());
+      expect((await readKeptPasteTexts(USER, [marker.fileName])).size).toBe(0);
 
-    // The former account's board is gone. The only surviving bytes are in the captured batch.
-    const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
-    const pastesClient = { getUserId: () => USER } as MatrixClient;
-    settleUploadDraft(
-      {
-        fragment: draftWithPaste(),
-        recovery: captureUploadRecovery(store, pastesClient, originKey, ROOM_ID),
-      },
-      'dispose',
-      { origin: feature.access, files: items.map(({ file }) => file) },
-      { key: threadKey, confirmed: true }
-    );
-    await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
-    const reloaded = createStore();
-    await openRestoredDraft([], reloaded);
-    const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
-    const reopened = await openRestoredDraft(newer, reloaded, threadId);
-    const draft = roomIdToMsgDraftAtomFamily(threadKey);
-    expect(reloaded.get(draft)).toEqual(newer);
-    expect(reopened.feature.access.snapshot().staged).toEqual([]);
-    await act(async () => {
-      reloaded.set(draft, []);
-      await vi.waitFor(() => expect(reopened.feature.access.snapshot().staged).toHaveLength(1));
-    });
-    expect(await reopened.feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);
-    expect(getRoomInputPasteMarkerFileNames(reopened.editor.children)).toEqual(
-      new Set([marker.fileName])
-    );
-    expect(JSON.stringify(reopened.editor.children)).not.toContain(LOG.slice(0, 200));
-    expect(createStore().get(blocked)).toEqual([]);
-  });
+      // The former account's board is gone. The only surviving bytes are in the captured batch.
+      const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
+      const pastesClient = { getUserId: () => USER } as MatrixClient;
+      settleUploadDraft(
+        {
+          fragment: draftWithPaste(),
+          recovery: captureUploadRecovery(store, pastesClient, originKey, ROOM_ID),
+        },
+        'dispose',
+        { origin: feature.access, files: items.map(({ file }) => file) },
+        { key: threadKey, confirmed: true }
+      );
+      await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
+      const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
+      const saveNewer = () => createStore().set(draft, newer);
+      if (scenario !== 'in memory') {
+        const readOriginal = keptPastes.readKeptPasteTexts;
+        const read = vi.spyOn(keptPastes, 'readKeptPasteTexts');
+        onTestFinished(() => read.mockRestore());
+        if (scenario === 'before remount') saveNewer();
+        else {
+          read.mockImplementationOnce(async (...args) => {
+            const kept = await readOriginal(...args);
+            saveNewer();
+            return kept;
+          });
+        }
+        const stale = await openRestoredDraft(null, store, threadId);
+        await act(async () => {
+          await readOriginal(USER, [marker.fileName], threadKey);
+        });
+        expect(readStoredMsgDraft(threadKey)).toEqual(newer);
+        expect(store.get(draft)).toEqual([]);
+        expect(stale.feature.access.snapshot().staged).toEqual([]);
+        expect(store.get(blocked)).toEqual(draftWithPaste());
+        expect(read).toHaveBeenCalledTimes(scenario === 'before remount' ? 0 : 1);
+        read.mockRestore();
+        act(() => renderers.pop()!.unmount());
+      }
+      const reloaded = createStore();
+      const reopened = await openRestoredDraft(
+        scenario === 'in memory' ? newer : null,
+        reloaded,
+        threadId
+      );
+      expect(reloaded.get(draft)).toEqual(newer);
+      expect(reopened.feature.access.snapshot().staged).toEqual([]);
+      await act(async () => {
+        reloaded.set(draft, []);
+        await vi.waitFor(() => expect(reopened.feature.access.snapshot().staged).toHaveLength(1));
+      });
+      expect(await reopened.feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);
+      expect(getRoomInputPasteMarkerFileNames(reopened.editor.children)).toEqual(
+        new Set([marker.fileName])
+      );
+      expect(JSON.stringify(reopened.editor.children)).not.toContain(LOG.slice(0, 200));
+      expect(createStore().get(blocked)).toEqual([]);
+    }
+  );
 
   it.each(['normal', 'blocked'])(
     'keeps another tab’s recovered thread paste (%s)',

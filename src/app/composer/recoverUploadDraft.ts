@@ -24,6 +24,7 @@ import {
   isDraftSessionRetained,
   getBlockedCaptionDraftKey,
   parkedUploadReplies,
+  readStoredMsgDraft,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
@@ -151,7 +152,8 @@ export const settleUploadDraft = (
             voice: draft?.externalVoice,
             reply,
           })
-        ) === 'empty'
+        ) === 'empty' &&
+        (!fragment || !readStoredMsgDraft(key).length)
       ) {
         if (fragment) {
           if (donation) parkedUploadReplies.set(fragment, donation);
