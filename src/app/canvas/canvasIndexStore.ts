@@ -15,6 +15,8 @@ export type CanvasListEntry = {
   updatedTs: number;
   /** The request shares the requester's state with the agent. */
   shared: boolean;
+  /** The original request was inline; older rows did not store this. */
+  inline?: boolean;
 };
 
 /** A conversation that received a `show_computer` notice for this user. */
@@ -88,18 +90,35 @@ export const recordCanvas = (sessionId: string, entry: CanvasListEntry): Promise
     );
   });
 
-/** Applies an update of a listed canvas when it is the newest seen and `versionFor` accepts it. */
-export const recordCanvasUpdate = (
+/** Applies an accepted edit, recovering older rows' inline flag outside the write transaction. */
+export const recordCanvasUpdate = async (
   sessionId: string,
   canvasId: string,
   ts: number,
-  versionFor: (known: CanvasListEntry) => { title: string; revisionId: string } | undefined
-): Promise<void> =>
-  write(sessionId, 'canvases', async (store) => {
-    const known = await store.get(canvasId);
-    const version = known && ts >= known.updatedTs ? versionFor(known) : undefined;
-    if (known && version) await store.put({ ...known, ...version, updatedTs: ts });
-  });
+  versionFor: (known: CanvasListEntry) => { title: string; revisionId: string } | undefined,
+  recoverInline?: (known: CanvasListEntry) => Promise<boolean | undefined>
+): Promise<void> => {
+  let legacy: CanvasListEntry | undefined;
+  const update = (inline?: boolean) =>
+    write(sessionId, 'canvases', async (store) => {
+      const known = await store.get(canvasId);
+      if (!known || !(ts >= known.updatedTs)) return;
+      // Keep a revision that landed during the lookup, even if the timestamps tie.
+      if (legacy && ts === known.updatedTs && known.revisionId !== legacy.revisionId) return;
+      if (known.inline === undefined && inline === undefined && recoverInline) {
+        legacy = known;
+        return;
+      }
+      const entry =
+        known.inline === undefined && inline !== undefined ? { ...known, inline } : known;
+      const version = versionFor(entry);
+      if (version) await store.put({ ...entry, ...version, updatedTs: ts });
+      else if (entry !== known) await store.put(entry);
+    });
+  await update();
+  const inline = legacy && recoverInline && (await recoverInline(legacy));
+  if (inline !== undefined) await update(inline);
+};
 
 /** Replaces a row with its surviving version, if it still shows the deleted one. */
 export const replaceDeletedVersion = (

@@ -3,11 +3,11 @@ import {
   ClientEvent,
   Direction,
   EventType,
+  MatrixEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import { createSessionId } from '../matrix/session/sessions';
@@ -80,7 +80,7 @@ export const recordCanvasEvent = (
       return undefined;
     }
     // The panel's rule for an update, held against the authority the listed request carries.
-    return recordCanvasUpdate(canvasSessionId(mx), relation.event_id, event.getTs(), (known) => {
+    const versionFor = (known: CanvasListEntry) => {
       if (!isTrustedCanvasEntry(mx, known)) return undefined;
       const version = readCanvasEdit(event, known.agentUserId, {
         version: 1,
@@ -91,9 +91,17 @@ export const recordCanvasEvent = (
         room_id: known.roomId,
         thread_id: known.threadId ?? null,
         ...(known.shared ? { share_state: true } : {}),
+        ...(known.inline ? { inline: true } : {}),
       });
       return version && { title: version.canvas.title, revisionId: version.revisionEventId };
-    });
+    };
+    return recordCanvasUpdate(
+      canvasSessionId(mx),
+      relation.event_id,
+      event.getTs(),
+      versionFor,
+      (known) => recoverInline(mx, known, event)
+    );
   }
   const data = content[CHAT_UI_ACTION_KEY];
   if (!isRecord(data)) return undefined;
@@ -125,7 +133,36 @@ const readCanvasEntry = (mx: MatrixClient, event: MatrixEvent): CanvasListEntry 
     createdTs: event.getTs(),
     updatedTs: shown?.getTs() ?? event.getTs(),
     shared: !!action.shareState,
+    inline: !!action.inline,
   };
+};
+
+const recoverInline = async (mx: MatrixClient, known: CanvasListEntry, edit: MatrixEvent) => {
+  const room = mx.getRoom(edit.getRoomId());
+  if (
+    room?.roomId !== known.roomId ||
+    edit.getSender() !== known.agentUserId ||
+    !isTrustedCanvasEntry(mx, known)
+  ) {
+    return undefined;
+  }
+  try {
+    let original = room.findEventById(known.canvasId);
+    if (!original) {
+      // A detached copy can be decrypted without re-emitting the original as a live arrival.
+      const raw = await mx.fetchRoomEvent(room.roomId, known.canvasId);
+      original = new MatrixEvent({ room_id: room.roomId, ...raw });
+    }
+    await mx.decryptEventIfNeeded(original);
+    const action = readChatUiAction(original, mx.getSafeUserId(), room);
+    return action?.action === 'show_canvas' &&
+      action.eventId === known.canvasId &&
+      action.agentUserId === known.agentUserId
+      ? !!action.inline
+      : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /**
