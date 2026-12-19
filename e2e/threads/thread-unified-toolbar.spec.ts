@@ -16,7 +16,12 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
-import { boxedTouchPoint, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  measureHitAreas,
+  tapBoxedTarget,
+} from '../helpers/hitAreas';
 import {
   joinRoom,
   matrixFetch,
@@ -1038,8 +1043,7 @@ test.describe('375 px', () => {
     await expect(toolbarCleanup).toBeHidden();
     await expectPhoneGeometry();
     const review = compact.locator('[data-stale-cleanup-trigger="divider"]');
-    const dividerEdge = await boxedTouchPoint(review, 'inset-face');
-    await page.touchscreen.tap(dividerEdge.x, dividerEdge.y);
+    await tapBoxedTarget(review, 'inset-face');
     const cleanupDialog = page.getByRole('dialog', { name: 'Resolve inactive threads' });
     await expect(
       cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })

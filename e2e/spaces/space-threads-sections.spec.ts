@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { boxedTouchPoint, expectPageZoom } from '../helpers/hitAreas';
+import { expectPageZoom, setInlinePageZoom, tapBoxedTarget } from '../helpers/hitAreas';
 
 test.use({ viewport: { width: 1100, height: 680 } });
 
@@ -198,15 +198,12 @@ test.describe('Compact section touch ownership', () => {
   test('folds from the in-flow hit box at 50% @webkit', async ({ page }) => {
     await page.goto('/e2e/fixtures/space-threads-sections.html');
     await expect(page.locator('body')).toHaveAttribute('data-fixture-ready', 'true');
-    await page.locator('html').evaluate((html) => {
-      html.style.fontSize = '50%';
-    });
+    await setInlinePageZoom(page, 50);
     await expectPageZoom(page, 50);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const header = page.locator('[data-compact-section="needsYou"]');
     const toggle = header.getByRole('button', { expanded: true });
-    const { x, y } = await boxedTouchPoint(toggle, 'inset-face');
-    await page.touchscreen.tap(x, y);
+    await tapBoxedTarget(toggle, 'inset-face');
     await expect(header.getByRole('button', { expanded: false })).toBeVisible();
   });
 });

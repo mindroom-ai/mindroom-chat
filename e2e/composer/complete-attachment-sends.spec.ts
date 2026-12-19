@@ -4,7 +4,12 @@ import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
 import { fingersOn } from '../helpers/fingers';
-import { expectNoCompetingHits, expectPageZoom, measureBoxedTouchPoint } from '../helpers/hitAreas';
+import {
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureBoxedTouchPoint,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -728,9 +733,7 @@ test.describe('on a narrow touchscreen', () => {
     }
     await expect(row.getByText(overflowName, { exact: true })).toHaveCount(0);
     // Keep the filename-wrap check at default zoom, then shrink the real album around its targets.
-    await page.locator('html').evaluate((root, zoom) => {
-      root.style.fontSize = `${zoom}%`;
-    }, PAGE_ZOOM_MIN);
+    await setInlinePageZoom(page, PAGE_ZOOM_MIN);
     await expectPageZoom(page, PAGE_ZOOM_MIN);
     const view = row.getByRole('button', { name: `View ${retryName}`, exact: true });
     const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });

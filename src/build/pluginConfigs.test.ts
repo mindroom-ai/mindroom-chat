@@ -146,6 +146,11 @@ describe('eslint.config.plugin.mjs', () => {
     ),
   };
 
+  const sdkRule = (ruleId: string) => ({
+    ruleId,
+    message: expect.stringContaining('@mindroom/client-sdk/ui'),
+  });
+
   it.each([
     '../.mindroom-chat/src/client-sdk/core',
     '../.mindroom-chat/src/app/plugins/registry',
@@ -180,10 +185,7 @@ describe('eslint.config.plugin.mjs', () => {
     'Switch',
   ])('directs raw folds %s imports to the SDK', async (name) => {
     expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
-      {
-        ruleId: 'no-restricted-imports',
-        message: expect.stringContaining('@mindroom/client-sdk/ui'),
-      },
+      sdkRule('no-restricted-imports'),
     ]);
   });
 
@@ -191,12 +193,7 @@ describe('eslint.config.plugin.mjs', () => {
     const source = (module: string) => `import { Button as SaveButton } from '${module}';
       export const Panel = () => <form><SaveButton type="submit">Save</SaveButton></form>;`;
     for (const file of ['src/panel.tsx', 'src/panel.test.tsx']) {
-      expect(await lint(source('folds'), file)).toEqual([
-        {
-          ruleId: 'no-restricted-imports',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
       expect(await lint(source('@mindroom/client-sdk/ui'), file)).toEqual([]);
     }
   });
@@ -206,12 +203,7 @@ describe('eslint.config.plugin.mjs', () => {
     const source = (module: string) => `import { Line as Divider } from '${module}';
       export const Panel = () => <Divider variant="Surface" size="300" />;`;
     for (const file of ['src/panel.tsx', testFile]) {
-      expect(await lint(source('folds'), file)).toEqual([
-        {
-          ruleId: 'no-restricted-imports',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(source('folds'), file)).toEqual([sdkRule('no-restricted-imports')]);
     }
     const internal = '../.mindroom-chat/src/app/ui/glass/GlassPrimitives';
     expect(await lint(source(internal), testFile)).toEqual([BOUNDARY]);
@@ -227,10 +219,7 @@ describe('eslint.config.plugin.mjs', () => {
   ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control) => {
     for (const file of ['src/panel.tsx', 'src/panel.jsx', 'src/panel.js']) {
       expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
-        {
-          ruleId: 'no-restricted-syntax',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
+        sdkRule('no-restricted-syntax'),
       ]);
     }
   });
@@ -239,14 +228,7 @@ describe('eslint.config.plugin.mjs', () => {
     "import * as Folds from 'folds'; export { Folds };",
     "export { IconButton } from 'folds/dist/components/button/IconButton';",
   ])('rejects a namespace or deep import bypass: %s', async (source) => {
-    expect(await lint(source)).toEqual(
-      expect.arrayContaining([
-        {
-          ruleId: 'no-restricted-imports',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ])
-    );
+    expect(await lint(source)).toEqual(expect.arrayContaining([sdkRule('no-restricted-imports')]));
   });
 
   it.each(["{'button'}", "{choice ? 'span' : 'button'}", '{`button`}'])(
@@ -254,12 +236,7 @@ describe('eslint.config.plugin.mjs', () => {
     async (as) => {
       const source = `import { Box as Layout } from 'folds';
         export const Panel = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
-      expect(await lint(source)).toEqual([
-        {
-          ruleId: 'mindroom/no-raw-folds-element',
-          message: expect.stringContaining('@mindroom/client-sdk/ui'),
-        },
-      ]);
+      expect(await lint(source)).toEqual([sdkRule('mindroom/no-raw-folds-element')]);
     }
   );
 

@@ -7,6 +7,7 @@ import { Capacitor } from '@capacitor/core';
 import { createMatrixClient, createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
 import { useAutoDiscoveryInfo } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { SSOLogin } from './SSOLogin';
+import { actionByText } from './SSOLogin.test.shared';
 import { claimSsoLogin, SSO_NONCE_PARAM } from './ssoReturn';
 
 // How the sign-in buttons prepare the return that `ssoReturn.ts` checks.
@@ -14,18 +15,8 @@ import { claimSsoLogin, SSO_NONCE_PARAM } from './ssoReturn';
 const signInWithApple = vi.fn();
 
 vi.mock('folds', async (importOriginal) => {
-  const reactModule = await import('react');
-  const passThrough =
-    (tag: string) =>
-    ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement(tag, props, children);
-  return {
-    ...(await importOriginal<typeof import('folds')>()),
-    Avatar: passThrough('div'),
-    AvatarImage: () => reactModule.createElement('img'),
-    Box: passThrough('div'),
-    Text: passThrough('span'),
-  };
+  const { ssoFoldsStubs } = await import('./SSOLogin.test.shared');
+  return { ...(await importOriginal<typeof import('folds')>()), ...ssoFoldsStubs() };
 });
 
 vi.mock('@capacitor/core', () => ({
@@ -44,11 +35,6 @@ const HOMESERVER = 'https://matrix.example.org';
 const getSsoLoginUrl = vi.fn(
   (_ret: string) => `${HOMESERVER}/_matrix/client/v3/login/sso/redirect`
 );
-
-const actionByText = (renderer: ReturnType<typeof create>, text: string) =>
-  renderer.root
-    .findAll((node) => node.type === 'a' || node.type === 'button')
-    .find((node) => node.findAllByType('span').some((span) => span.children.join('') === text));
 
 const nonceOfReturn = (): string | null => {
   const [returnUrl] = getSsoLoginUrl.mock.calls.at(-1) as unknown as [string];

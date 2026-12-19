@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { boxedTouchPoint, expectNoCompetingHits, expectPageZoom } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  expectPageZoom,
+  tapBoxedTarget,
+} from '../helpers/hitAreas';
 
 test.use({
   viewport: { width: 320, height: 844 },
@@ -62,8 +67,7 @@ for (const triggers of [false, true]) {
     await expect(confirm).toHaveCount(0);
     await expect(icon).toBeFocused();
     if (triggers) {
-      const toggle = await boxedTouchPoint(row.getByRole('button', { name: 'Disable' }));
-      await page.touchscreen.tap(toggle.x, toggle.y);
+      await tapBoxedTarget(row.getByRole('button', { name: 'Disable' }));
       await expect(row.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
       await expect(confirm).toHaveCount(0);
     }

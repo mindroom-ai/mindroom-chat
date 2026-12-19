@@ -4,12 +4,16 @@ import {
   PAGE_ZOOM_MAX,
   PAGE_ZOOM_MIN,
 } from '../../src/app/preferences/settings';
+import { seedSettings } from '../helpers/designChoices';
 import { contrastRatio, type Rgba } from '../helpers/glassVisual';
 import {
+  bounds,
   boxedTouchPoint,
   expectNoCompetingHits,
   expectPageZoom,
   measureHitAreas,
+  setInlinePageZoom,
+  tapBoxedTarget,
 } from '../helpers/hitAreas';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
@@ -21,21 +25,15 @@ const openInspector = async (page: Page) => {
   return sheet;
 };
 
-const setPageZoom = (page: Page, zoom: number = PAGE_ZOOM_MIN) =>
-  page.locator('html').evaluate((root, zoom) => {
-    root.style.fontSize = `${zoom}%`;
-  }, zoom);
-
-const bounds = (target: Locator) =>
-  target.evaluate((element) => {
-    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
-    return { top, bottom, left, right, height, width };
-  });
+const openArchiveConfirmation = async (page: Page) => {
+  await page.getByRole('button', { name: 'Archive trail' }).click();
+  return page.getByRole('dialog', { name: 'Archive this trail?' });
+};
 
 const buttonFace = (target: Locator) =>
   target.evaluate((button) => {
     const paintsFill = (el: Element) => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
-    // On PR1 the native root still paints the compact face itself.
+    // Fine pointers paint the native root; coarse pointers paint its child face.
     const face = Array.from(button.children).find(paintsFill) ?? button;
     const { height, width, x, y } = face.getBoundingClientRect();
     const root = button.getBoundingClientRect();
@@ -96,16 +94,15 @@ const expectBoxedHits = async (button: Locator, snapOutsideTop = false) => {
         const y = snapTop && edge === 'top' && offset > 0 ? Math.floor(sampleY) : sampleY;
         return { x, y, stack: document.elementsFromPoint(x, y) };
       };
-      return { edge, inside: at(-1), outside: at(1) };
+      const inside = at(-1);
+      const outside = at(1);
+      const ownership = { inside: inside.stack[0] === node, outside: outside.stack.includes(node) };
+      return { edge, inside, outside, ownership };
     });
-    const edges = probes.map(({ inside, outside }) => ({
-      inside: inside.stack[0] === node,
-      outside: outside.stack.includes(node),
-    }));
-    const bad = probes.filter(
-      ({ inside, outside }) => inside.stack[0] !== node || outside.stack.includes(node)
-    );
-    const center = document.elementFromPoint(cx, cy) === node;
+    const edges = probes.map(({ ownership }) => ownership);
+    const bad = probes.filter(({ ownership }) => !ownership.inside || ownership.outside);
+    const centerHit = document.elementFromPoint(cx, cy);
+    const center = centerHit === node;
     if (!bad.length && center) return { width, height, center, edges, diagnostic: '' };
     const describe = (el: Element | null | undefined) =>
       el && {
@@ -138,7 +135,7 @@ const expectBoxedHits = async (button: Locator, snapOutsideTop = false) => {
         const { content, insetBlockStart, pointerEvents } = getComputedStyle(node, part);
         return { part, content, insetBlockStart, pointerEvents };
       }),
-      center: describe(document.elementFromPoint(cx, cy)),
+      center: describe(centerHit),
       failedEdges: bad.map(({ edge, inside, outside }) => ({
         edge,
         inside: hit(inside),
@@ -183,18 +180,14 @@ const waitForForkRows = async (list: Locator) => {
 const expectFullBlockHits = async (buttons: Locator) => {
   for (const button of await buttons.all()) {
     const { label, height, hits } = await button.evaluate((node) => {
-      const box = node.getBoundingClientRect();
+      const { x, y, width, height } = node.getBoundingClientRect();
       const layerHeight = parseFloat(getComputedStyle(node, '::after').height) || 0;
-      const hits = [-21, 21].map((offset) => {
-        const hit = document.elementFromPoint(
-          box.x + box.width / 2,
-          box.y + box.height / 2 + offset
-        );
-        return node.contains(hit);
-      });
+      const hits = [-21, 21].map((offset) =>
+        node.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset))
+      );
       return {
         label: node.getAttribute('aria-label') ?? node.textContent,
-        height: Math.max(box.height, layerHeight),
+        height: Math.max(height, layerHeight),
         hits,
       };
     });
@@ -223,7 +216,7 @@ for (const phone of [false, true]) {
       const title = `keeps KitButton proportions and touch roots at ${zoom}% Page Zoom @webkit`;
       test(title, async ({ page }) => {
         await page.goto(path);
-        if (zoom !== PAGE_ZOOM_DEFAULT) await setPageZoom(page, zoom);
+        if (zoom !== PAGE_ZOOM_DEFAULT) await setInlinePageZoom(page, zoom);
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
@@ -276,11 +269,13 @@ for (const phone of [false, true]) {
         );
         const group = page.getByRole('main', { name: 'Button rollout' });
         const painted = (root: Locator) => (phone ? root.locator(':scope > span') : root);
-        const warning = group.getByRole('button', { name: 'Review warning' });
-        const success = group.getByRole('button', { name: 'Confirm changes' });
+        const warningLabel = 'Review warning';
+        const successLabel = 'Confirm changes';
+        const warning = group.getByRole('button', { name: warningLabel });
+        const success = group.getByRole('button', { name: successLabel });
         for (const [root, labelText, height, padding, gap, before] of [
-          [warning, 'Review warning', 40, 16, 8, true],
-          [success, 'Confirm changes', 48, 20, 12, false],
+          [warning, warningLabel, 40, 16, 8, true],
+          [success, successLabel, 48, 20, 12, false],
         ] as const) {
           const face = painted(root);
           await expect(face).toHaveCSS('height', `${height}px`);
@@ -360,7 +355,7 @@ for (const phone of [false, true]) {
       };
       await expectSpacing(phone ? 6 : 3, phone ? 12 : 6, phone ? 6 : 2);
       if (phone) {
-        await setPageZoom(page);
+        await setInlinePageZoom(page, PAGE_ZOOM_MIN);
         await expect(peek).toHaveCSS('padding-block-end', '3px');
         await expectSpacing(3, 6, 3);
         await expectNoCompetingHits(row.or(actions));
@@ -401,7 +396,7 @@ for (const phone of [false, true]) {
         const face = retry.locator(':scope > span');
         await expect(face).toHaveCSS('background-color', 'rgb(160, 39, 63)');
         for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
-          await setPageZoom(page, zoom);
+          await setInlinePageZoom(page, zoom);
           await expectPageZoom(page, zoom);
           // Use an integral point outside this fractional WebKit edge.
           await expectBoxedHits(retry, browserName === 'webkit');
@@ -424,7 +419,7 @@ for (const phone of [false, true]) {
         test(title, async ({ page }) => {
           await page.setViewportSize({ width: 320, height: 844 });
           await page.goto(`${path}?dueTime`);
-          await setPageZoom(page, zoom);
+          await setInlinePageZoom(page, zoom);
           expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
           await page.evaluate(() => document.fonts.ready.then(() => undefined));
           await openInspector(page);
@@ -492,8 +487,7 @@ for (const phone of [false, true]) {
         page,
       }) => {
         await page.goto(`${path}?wrappedActions`);
-        await page.getByRole('button', { name: 'Archive trail' }).click();
-        const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
+        const dialog = await openArchiveConfirmation(page);
         const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
         const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
         await cancel.scrollIntoViewIfNeeded();
@@ -520,7 +514,7 @@ for (const phone of [false, true]) {
         await expect(buttons).toHaveCount(9);
         await expectFullBlockHits(buttons);
         await expectNoCompetingHits(buttons);
-        await setPageZoom(page);
+        await setInlinePageZoom(page, PAGE_ZOOM_MIN);
         await expectNoCompetingHits(buttons);
       });
 
@@ -536,15 +530,13 @@ for (const phone of [false, true]) {
 
       test('stacked confirmation actions do not compete for taps @webkit', async ({ page }) => {
         await page.goto(path);
-        await page.getByRole('button', { name: 'Archive trail' }).click();
-        const actions = page
-          .getByRole('dialog', { name: 'Archive this trail?' })
-          .getByRole('button');
+        const dialog = await openArchiveConfirmation(page);
+        const actions = dialog.getByRole('button');
         await expect(actions).toHaveCount(2);
         expect((await buttonFace(actions.first())).height).toBe(36);
         expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
         await expectNoCompetingHits(actions);
-        await setPageZoom(page);
+        await setInlinePageZoom(page, PAGE_ZOOM_MIN);
         await expectNoCompetingHits(actions);
       });
 
@@ -560,7 +552,7 @@ for (const phone of [false, true]) {
         const title = orchard.getByText('Orchard', { exact: true });
         const warning = orchard.locator('[data-fork-room-agent-warning]');
         for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
-          if (zoom !== PAGE_ZOOM_DEFAULT) await setPageZoom(page, zoom);
+          if (zoom !== PAGE_ZOOM_DEFAULT) await setInlinePageZoom(page, zoom);
           await expect(rows).toHaveCount(3);
           await expect(list).toHaveCSS('overflow-y', 'auto');
           await waitForForkRows(list);
@@ -604,7 +596,7 @@ for (const phone of [false, true]) {
         page,
       }) => {
         await page.goto(path);
-        await setPageZoom(page);
+        await setInlinePageZoom(page, PAGE_ZOOM_MIN);
         const sheet = await openInspector(page);
         const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
         expect((await buttonFace(inline.first())).height).toBe(18);
@@ -632,9 +624,7 @@ test.describe('lone Settings actions', () => {
       const limit = zoom === PAGE_ZOOM_MIN ? 'minimum' : 'maximum';
       const title = `adjacent Settings actions retain independent hits at ${limit} Page Zoom @webkit`;
       test(title, async ({ page }) => {
-        await page.addInitScript((pageZoom) => {
-          localStorage.setItem('settings', JSON.stringify({ pageZoom }));
-        }, zoom);
+        await seedSettings(page, { pageZoom: zoom });
         await page.goto(settingsPath);
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
         const root = page.locator('html');
@@ -706,10 +696,9 @@ test.describe('real Settings action targets', () => {
     locale: 'en-US',
   });
 
-  const openSettings = async (page: Page, section: string, zoom: number, rtl = false) => {
-    await page.addInitScript((pageZoom) => {
-      localStorage.setItem('settings', JSON.stringify({ pageZoom }));
-    }, zoom);
+  type Section = 'account' | 'advanced' | 'archive';
+  const openSettings = async (page: Page, section: Section, zoom: number, rtl = false) => {
+    await seedSettings(page, { pageZoom: zoom });
     await page.goto(`${path}?settingsActions=${section}${rtl ? '&dir=rtl' : ''}`);
     await expectPageZoom(page, zoom);
     if (rtl) await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
@@ -717,17 +706,12 @@ test.describe('real Settings action targets', () => {
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
   };
 
-  const tapBox = async (action: Locator) => {
-    const { x, y } = await boxedTouchPoint(action);
-    await action.page().touchscreen.tap(x, y);
-  };
-
   test('Advanced and its first child own separate hits in narrow RTL @webkit', async ({ page }) => {
     await openSettings(page, 'advanced', PAGE_ZOOM_MAX, true);
     const fold = page.getByRole('button', { name: 'Advanced', exact: true });
     const connections = page.getByRole('button', { name: 'Open Connections', exact: true });
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
-    await tapBox(fold);
+    await tapBoxedTarget(fold);
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await fold.press('Space');
     await expect(fold).toBeFocused();
@@ -735,7 +719,7 @@ test.describe('real Settings action targets', () => {
     await fold.press('Enter');
     await expect(connections).toBeVisible();
     await expectNoCompetingHits(fold.or(connections));
-    await tapBox(connections);
+    await tapBoxedTarget(connections);
     await expect(page.locator('html')).toHaveAttribute('data-settings-action', 'connections;');
     await expect(page).toHaveURL('/manage-connections/?view=overview');
   });
@@ -748,10 +732,10 @@ test.describe('real Settings action targets', () => {
     const restore = page.getByRole('button', { name: /^Restore AlderNotebook/ });
     await expect(restore).toBeEnabled();
     await expectNoCompetingHits(restore.or(title));
-    await tapBox(restore);
+    await tapBoxedTarget(restore);
     await expect(restore).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Restore Birch' })).toBeEnabled();
-    await tapBox(restore);
+    await tapBoxedTarget(restore);
     await expect(page.locator('html')).toHaveAttribute('data-settings-action', 'restore;');
     await title.tap();
     await expect(page.locator('html')).toHaveAttribute(
@@ -789,7 +773,7 @@ test.describe('real Settings action targets', () => {
     await expect(popup).toHaveURL(deactivateUrl);
     await expect(dialog).toHaveCount(0);
     await popup.close();
-    await tapBox(remove);
+    await tapBoxedTarget(remove);
     await expect(dialog).toBeVisible();
     expect(context.pages()).toEqual([page]);
     await page.keyboard.press('Escape');

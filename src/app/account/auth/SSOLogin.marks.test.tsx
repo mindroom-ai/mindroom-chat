@@ -10,24 +10,14 @@ import githubMark from '../../../../public/res/svg/sso-github.svg';
 import googleMark from '../../../../public/res/svg/sso-google.svg';
 import { SSOLogin } from './SSOLogin';
 import * as css from './SSOLogin.css';
+import { hasSpanLabel } from './SSOLogin.test.shared';
 
 // Which mark each sign-in button shows in front of its label: the client's own for Apple, Google
 // and GitHub, whatever icon the homeserver lists for them; the homeserver's icon for any other.
 
 vi.mock('folds', async (importOriginal) => {
-  const reactModule = await import('react');
-  type Props = { children?: React.ReactNode; [key: string]: unknown };
-  const passThrough =
-    (tag: string) =>
-    ({ children, ...props }: Props) =>
-      reactModule.createElement(tag, props, children);
-  return {
-    ...(await importOriginal<typeof import('folds')>()),
-    Avatar: passThrough('div'),
-    AvatarImage: (props: Props) => reactModule.createElement('img', props),
-    Box: passThrough('div'),
-    Text: passThrough('span'),
-  };
+  const { ssoFoldsStubs } = await import('./SSOLogin.test.shared');
+  return { ...(await importOriginal<typeof import('folds')>()), ...ssoFoldsStubs(true) };
 });
 
 vi.mock('@capacitor/core', () => ({
@@ -61,9 +51,7 @@ const render = (providers: IIdentityProvider[]) => {
 };
 
 const buttonFor = (renderer: ReturnType<typeof create>, label: string): ReactTestInstance => {
-  const button = renderer.root
-    .findAllByType('a')
-    .find((node) => node.findAllByType('span').some((span) => span.children.join('') === label));
+  const button = renderer.root.findAllByType('a').find((node) => hasSpanLabel(node, label));
   if (!button) throw new Error(`No provider link labelled ${label}`);
   return button;
 };

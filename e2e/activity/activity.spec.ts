@@ -10,10 +10,10 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
-  boxedTouchPoint,
   expectNoCompetingHits,
   expectPageZoom,
   measureHitAreas,
+  tapBoxedTarget,
 } from '../helpers/hitAreas';
 import { createPrivateRoom, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { deferred } from '../helpers/threadHistory';
@@ -192,12 +192,8 @@ test.describe('phone approval', () => {
           .tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
         await checkHits();
-        if (zoom === PAGE_ZOOM_MIN) {
-          const { x, y } = await boxedTouchPoint(toggle, 'inset-face');
-          await page.touchscreen.tap(x, y);
-        } else {
-          await toggle.tap();
-        }
+        if (zoom === PAGE_ZOOM_MIN) await tapBoxedTarget(toggle, 'inset-face');
+        else await toggle.tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await checkHits();
       });

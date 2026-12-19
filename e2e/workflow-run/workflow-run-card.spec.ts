@@ -8,6 +8,7 @@ import {
   expectNoCompetingHits,
   expectPageZoom,
   PAGE_ZOOM_WITNESS_ID,
+  setInlinePageZoom,
 } from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { openPanelRoom } from '../helpers/sidePanels';
@@ -174,6 +175,14 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
+const workflowTouchOptions = {
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+  deviceScaleFactor: 1,
+  reducedMotion: 'reduce',
+} as const;
+
 const trailingPoints = ['graph-inline-end', 'gutter-mid', 'gutter-inline-end'] as const;
 type ReceiptPoint = 'toggle-inline-end' | 'graph-inline-start' | (typeof trailingPoints)[number];
 
@@ -291,13 +300,7 @@ async function tapReceipt(page: Page, dir: 'ltr' | 'rtl', point: ReceiptPoint) {
 }
 
 test.describe('finished workflow receipt touch ownership', () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    deviceScaleFactor: 1,
-    reducedMotion: 'reduce',
-  });
+  test.use(workflowTouchOptions);
 
   for (const [owner, point] of [
     ['receipt', 'toggle-inline-end'],
@@ -315,11 +318,7 @@ test.describe('finished workflow receipt touch ownership', () => {
   }
 });
 
-test('free-text workflow answers keep Send beside the field until the pane is narrow @webkit', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 900, height: 844 });
-  await page.goto('/e2e/fixtures/workflow-run.html?lang=en&layout=stress');
+const fillWorkflowAnswer = async (page: Page) => {
   const question = page.getByRole('region', {
     name: 'Which release note line should be included?',
   });
@@ -328,6 +327,15 @@ test('free-text workflow answers keep Send beside the field until the pane is na
   await expect(send).toBeDisabled();
   await field.fill('Improved the sample export.');
   await expect(send).toBeEnabled();
+  return { question, field, send };
+};
+
+test('free-text workflow answers keep Send beside the field until the pane is narrow @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 844 });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=en&layout=stress');
+  const { question, field, send } = await fillWorkflowAnswer(page);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const fieldWide = (await field.boundingBox())!;
@@ -353,21 +361,13 @@ test('free-text workflow answers keep Send beside the field until the pane is na
 });
 
 test.describe('live workflow action touch ownership', () => {
-  test.use({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    deviceScaleFactor: 1,
-    reducedMotion: 'reduce',
-  });
+  test.use(workflowTouchOptions);
 
   const openAtZoom = async (page: Page, zoom: number, layout?: 'stress') => {
     const fixture = '/e2e/fixtures/workflow-run.html?lang=en&dir=ltr';
     await page.goto(layout ? `${fixture}&layout=${layout}` : fixture);
     await expect(page.getByRole('region', { name: 'Run cards' })).toBeVisible();
-    await page.locator('html').evaluate((root, value) => {
-      root.style.fontSize = `${value}%`;
-    }, zoom);
+    await setInlinePageZoom(page, zoom);
     await expectPageZoom(page, zoom);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -375,14 +375,7 @@ test.describe('live workflow action touch ownership', () => {
 
   test('submits from the Send root outside the face @webkit', async ({ page }) => {
     await openAtZoom(page, PAGE_ZOOM_MIN, 'stress');
-    const question = page.getByRole('region', {
-      name: 'Which release note line should be included?',
-    });
-    const field = question.getByRole('textbox');
-    const send = question.getByRole('button', { name: 'Send', exact: true });
-    await expect(send).toBeDisabled();
-    await field.fill('Improved the sample export.');
-    await expect(send).toBeEnabled();
+    const { field, send } = await fillWorkflowAnswer(page);
     const { x, y } = await boxedTouchPoint(send, 'inset-face');
     const submissions = await send.evaluateHandle((node) => {
       if (!(node instanceof HTMLButtonElement) || !node.form) throw new Error('Send needs a form');

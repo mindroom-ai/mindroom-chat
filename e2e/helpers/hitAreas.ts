@@ -28,6 +28,17 @@ const CONTROLS = [
 /** The smallest hit area a finger gets, as the platform guidelines put it. */
 const TARGET = 44;
 
+export const bounds = (target: Locator) =>
+  target.evaluate((element) => {
+    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height, width };
+  });
+
+export const setInlinePageZoom = (page: Page, zoom: number) =>
+  page.locator('html').evaluate((root, value) => {
+    root.style.fontSize = `${value}%`;
+  }, zoom);
+
 export const PAGE_ZOOM_WITNESS_ID = 'page-zoom-witness';
 
 export const expectPageZoom = async (page: Page, zoom: number) => {
@@ -245,6 +256,11 @@ export const measureBoxedTouchPoint = async (target: Locator, kind: BoxedTouchKi
 export const boxedTouchPoint = async (target: Locator, kind: BoxedTouchKind = 'button') => {
   await target.scrollIntoViewIfNeeded();
   return measureBoxedTouchPoint(target, kind);
+};
+
+export const tapBoxedTarget = async (target: Locator, kind?: BoxedTouchKind) => {
+  const { x, y } = await boxedTouchPoint(target, kind);
+  await target.page().touchscreen.tap(x, y);
 };
 
 // Hit stacks catch layers hidden by a neighbour on the same surface.

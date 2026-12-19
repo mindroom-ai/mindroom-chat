@@ -361,13 +361,12 @@ const checkRoomPickerActions = async (page: Page) => {
   await page.getByRole('button', { name: 'Rooms', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Field Notes', exact: true }).click();
   const clear = page.getByRole('button', { name: 'Deselect All', exact: true });
-  await expect(clear).toHaveJSProperty('form', null);
-  await expect(clear).toHaveJSProperty('type', 'button');
-  await clear.click();
   const save = page.getByRole('button', { name: 'Save', exact: true });
-  await expect(save).toHaveJSProperty('form', null);
-  await expect(save).toHaveJSProperty('type', 'button');
-  await save.click();
+  for (const action of [clear, save]) {
+    await expect(action).toHaveJSProperty('form', null);
+    await expect(action).toHaveJSProperty('type', 'button');
+    await action.click();
+  }
   await expect(save).toBeHidden();
 
   const root = page.locator('html');

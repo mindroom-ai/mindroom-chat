@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
-import { expectNoCompetingHits } from '../helpers/hitAreas';
+import { bounds, expectNoCompetingHits } from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -531,12 +531,6 @@ test('the end-docked inspector closes child pickers first, while the page stays 
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
 });
-
-const bounds = (target: Locator) =>
-  target.evaluate((element) => {
-    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
-    return { top, bottom, left, right, height, width };
-  });
 
 const stackedFace = (button: Locator) => button.locator(':scope > span');
 const expectStackedTouchFaces = async (actions: Locator) => {
