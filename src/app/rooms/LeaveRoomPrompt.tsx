@@ -1,7 +1,8 @@
+import { Switch } from '../ui/kit/Switch';
 import { useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Box, Spinner, Switch, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { ModalLayer } from '../ui/ModalLayer';
@@ -136,9 +137,9 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               description={t('sharedUi.leaveRoomPrompt.forgetDescription')}
               after={
                 <Switch
-                  variant="Critical"
+                  tone="critical"
                   aria-label={t('sharedUi.leaveRoomPrompt.forget')}
-                  value={forget}
+                  checked={forget}
                   disabled={leaving}
                   onChange={setForget}
                 />

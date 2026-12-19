@@ -1,6 +1,7 @@
+import { TextField } from '../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Input, Text, color } from 'folds';
+import { Box, Button, Text, color } from 'folds';
 import { normalizePairCode } from './devicePairing';
 
 type PairCodeFormProps = {
@@ -32,12 +33,8 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
     <Box as="form" direction="Column" gap="200" onSubmit={handleSubmit}>
       <Box gap="200" alignItems="Center">
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             id={inputId}
-            size="400"
-            variant="Background"
-            radii="300"
-            outlined
             autoComplete="one-time-code"
             autoCapitalize="characters"
             spellCheck={false}

@@ -1,3 +1,5 @@
+import { Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { TextField } from '../../ui/kit/TextField';
 import {
   ChangeEventHandler,
   MouseEvent as ReactMouseEvent,
@@ -13,18 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useAtom } from 'jotai';
 import { FocusTrap } from 'focus-trap-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  Box,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  Scroll,
-  Text,
-  config,
-  type IconSrc,
-} from 'folds';
+import { Box, Icon, Icons, Scroll, Text, config, type IconSrc } from 'folds';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { AddCustomEmoji } from './components/AddCustomEmoji';
 import { SkinToneButton, SkinToneOptions } from './components/SkinToneChooser';
@@ -427,10 +418,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
               ))}
             </Box>
           )}
-          <Input
-            variant="SurfaceVariant"
-            size="400"
-            radii="400"
+          <TextField
             placeholder={searchLabel}
             aria-label={searchLabel}
             value={query}

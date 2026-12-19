@@ -1,5 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
-import { Box, Button, Icon, IconButton, Icons, Input, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type IPushRule, type IPushRules, PushRuleKind } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -304,13 +306,11 @@ export function KeywordNotifications() {
       >
         <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
           <Box grow="Yes" direction="Column">
-            <Input
+            <TextField
               aria-label={t(`${key}.selectKeyword`)}
               value={draft}
               onChange={(event) => setDraft(event.currentTarget.value)}
-              variant="Background"
-              size="300"
-              radii="300"
+              size="sm"
               autoComplete="off"
             />
           </Box>

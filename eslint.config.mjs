@@ -7,6 +7,7 @@ import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
   RAW_FOLDS_SURFACES,
+  RAW_FOLDS_CONTROLS,
   RAW_FOLDS_OVERLAYS,
   RUNTIME_GLOBALS,
   TYPE_AWARE_RULES,
@@ -14,10 +15,6 @@ import {
   logicalSidesOverrides,
   rawFoldsRestrictions,
 } from './scripts/eslint-shared.mjs';
-import {
-  LEGACY_FOLDS_OVERLAY_FILES,
-  LEGACY_RAW_CONTROL_FILES,
-} from './scripts/eslint-legacy-ui.mjs';
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -60,29 +57,38 @@ const ATOM_FACTORIES = [
   'atomWithReset',
   'atomWithStorage',
 ];
-// Every file takes its surfaces from the glass primitives above, makes its atoms where the account
-// state test follows them, and places pop-outs and tooltips in reading order through the directional
-// wrappers, which mirror folds' physical sides in a right-to-left interface; only the wrapper module
-// itself uses folds' own components.
-const IMPORT_RESTRICTIONS = {
-  paths: [
-    ...GLASS_RESTRICTIONS.paths,
-    { name: 'jotai/vanilla', message: FOLLOWED_ATOM_MESSAGE },
-    { name: 'jotai/vanilla/utils', message: FOLLOWED_ATOM_MESSAGE },
-    { name: 'jotai/utils', importNames: ATOM_FACTORIES, message: FOLLOWED_ATOM_MESSAGE },
-  ],
-  patterns: [
-    ...GLASS_RESTRICTIONS.patterns,
+const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**'];
+
+const FOLDS_CONTROL_MESSAGE =
+  'Use Quiet Glass controls from src/app/ui/kit or ui/glass/GlassPrimitives.';
+const DIRECTIONAL_RESTRICTION = {
+  group: ['folds'],
+  importNames: DIRECTIONAL_COMPONENTS,
+  message:
+    'Use PopOut and TooltipProvider from src/app/ui/directional, which place them in reading order.',
+};
+const STANDARD_UI_RESTRICTIONS = [
+  { group: ['folds'], importNames: RAW_FOLDS_CONTROLS, message: FOLDS_CONTROL_MESSAGE },
+  {
+    group: ['folds'],
+    importNames: RAW_FOLDS_OVERLAYS,
+    message: 'Use ModalLayer, ActionDialog, BottomSheet or FormSheet from src/app/ui for overlays.',
+  },
+];
+const restrictImports = (...patterns) => ({
+  'no-restricted-imports': [
+    'error',
     {
-      group: ['folds'],
-      importNames: DIRECTIONAL_COMPONENTS,
-      message:
-        'Use PopOut and TooltipProvider from src/app/ui/directional, which place them in reading order.',
+      paths: [
+        ...GLASS_RESTRICTIONS.paths,
+        { name: 'jotai/vanilla', message: FOLLOWED_ATOM_MESSAGE },
+        { name: 'jotai/vanilla/utils', message: FOLLOWED_ATOM_MESSAGE },
+        { name: 'jotai/utils', importNames: ATOM_FACTORIES, message: FOLLOWED_ATOM_MESSAGE },
+      ],
+      patterns: [...GLASS_RESTRICTIONS.patterns, ...patterns],
     },
   ],
-};
-
-const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**'];
+});
 
 const DESKTOP_BRIDGE_MESSAGE =
   'Use desktopBridge or isDesktopApp from src/app/lib/nativeShell instead.';
@@ -219,30 +225,14 @@ export default [
   },
   {
     files: LINTED_FILES,
-    rules: {
-      'no-restricted-imports': ['error', IMPORT_RESTRICTIONS],
-    },
+    rules: restrictImports(DIRECTIONAL_RESTRICTION),
   },
   {
-    name: 'mindroom/native-glass-overlays',
     files: ['src/**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    ignores: ['src/app/ui/**', ...TESTS, ...LEGACY_FOLDS_OVERLAY_FILES],
+    ignores: TESTS,
     rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          ...IMPORT_RESTRICTIONS,
-          patterns: [
-            ...IMPORT_RESTRICTIONS.patterns,
-            {
-              group: ['folds'],
-              importNames: RAW_FOLDS_OVERLAYS,
-              message:
-                'Use ModalLayer, ActionDialog, BottomSheet or FormSheet from src/app/ui for overlays.',
-            },
-          ],
-        },
-      ],
+      ...restrictImports(DIRECTIONAL_RESTRICTION, ...STANDARD_UI_RESTRICTIONS),
+      'mindroom/no-raw-folds-element': ['error', FOLDS_CONTROL_MESSAGE],
     },
   },
   {
@@ -298,8 +288,7 @@ export default [
   ...logicalSidesOverrides('src/', TESTS, {
     base: DESKTOP_BRIDGE_SYNTAX,
     controls: {
-      ignores: ['src/app/ui/**', ...LEGACY_RAW_CONTROL_FILES],
-      message: 'Use Quiet Glass form controls from src/app/ui/kit or a shared dialog layer.',
+      message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
   }),
   {
@@ -311,22 +300,9 @@ export default [
       'import/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: LAYER_ZONES }],
     },
   },
-  // The two wrappers relax the import rule that every other file has.
   {
-    // The directional wrappers place folds' own pop-outs and tooltips.
+    // The existing directional wrapper alone implements Folds placement in reading order.
     files: ['src/app/ui/directional.tsx'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        { paths: IMPORT_RESTRICTIONS.paths, patterns: GLASS_RESTRICTIONS.patterns },
-      ],
-    },
-  },
-  {
-    // The adapter wraps the raw folds surfaces.
-    files: ['src/app/ui/glass/GlassPrimitives.tsx'],
-    rules: {
-      'no-restricted-imports': 'off',
-    },
+    rules: restrictImports(...STANDARD_UI_RESTRICTIONS),
   },
 ];

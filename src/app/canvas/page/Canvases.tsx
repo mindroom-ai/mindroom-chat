@@ -1,6 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';

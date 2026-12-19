@@ -36,29 +36,6 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-  return {
-    Box: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Icon: () => reactModule.createElement('i'),
-    Icons: {
-      Home: 'Home',
-      CheckTwice: 'CheckTwice',
-    },
-    Menu: ({ children, ref }: { children: React.ReactNode; ref?: React.Ref<HTMLDivElement> }) =>
-      reactModule.createElement('div', { ref }, children),
-    MenuItem: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) =>
-      reactModule.createElement('button', { type: 'button', onClick }, children),
-    PopOut: ({ content }: { content: React.ReactNode }) =>
-      reactModule.createElement('div', null, content),
-    Text: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    config: { space: { S100: '8px' } },
-    toRem: () => '10rem',
-  };
-});
-
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return {

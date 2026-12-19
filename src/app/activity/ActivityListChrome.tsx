@@ -1,7 +1,9 @@
+import { Chip, IconButton } from '../ui/glass/GlassPrimitives';
+import { Switch } from '../ui/kit/Switch';
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Avatar, Button, Chip, Icon, IconButton, Icons, Switch, Text, type IconSrc } from 'folds';
+import { Avatar, Button, Icon, Icons, Text, type IconSrc } from 'folds';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { ownDirectionLine } from '../ui/directional';
@@ -65,7 +67,7 @@ export function ActivityListHeader({
             <Text as="span" size="T200">
               {t('activity.unreadOnly')}
             </Text>
-            <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
+            <Switch checked={unreadOnly} onChange={onUnreadOnlyChange} />
           </label>
           <IconTooltip label={t('activity.markAllRead')} size="T200">
             {(triggerRef) => (

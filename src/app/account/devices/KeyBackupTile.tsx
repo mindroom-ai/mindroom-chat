@@ -1,6 +1,7 @@
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
   CryptoEvent,

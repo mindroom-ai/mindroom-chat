@@ -1,12 +1,12 @@
 import { type MouseEvent, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import type { Options as FocusTrapOptions } from 'focus-trap';
-import { Box, Button, Chip, Icon, Icons, Text, color, config } from 'folds';
+import { Box, Button, Icon, Icons, Text, color, config } from 'folds';
 import { PopOut } from '../../../ui/directional';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { EventTimeline, type Room } from 'matrix-js-sdk';
-import { Menu, MenuItem } from '../../../ui/glass/GlassPrimitives';
+import { Menu, MenuItem, Chip } from '../../../ui/glass/GlassPrimitives';
 import { SettingTile } from '../../../ui/SettingTile';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../../../matrix/hooks/useRoom';

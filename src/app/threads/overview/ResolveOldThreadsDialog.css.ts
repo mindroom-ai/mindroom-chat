@@ -157,14 +157,6 @@ export const Row = style({
   },
 });
 export const RowDisabled = style({ cursor: 'default' });
-globalStyle(`${Row} input[type=checkbox]`, {
-  '@media': {
-    '(forced-colors: active)': { appearance: 'auto', border: 'revert', forcedColorAdjust: 'auto' },
-  },
-});
-globalStyle(`${Row} input[type=checkbox] + svg`, {
-  '@media': { '(forced-colors: active)': { display: 'none' } },
-});
 
 export const Thread = style({
   flex: 1,

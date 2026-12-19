@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useClientConfig } from '../config/useClientConfig';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -13,7 +13,7 @@ import {
   MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
   sanitizeAccountSettings,
 } from '../preferences/accountSettings';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import { listNoticeSlotAtom, pageNoticeSlotAtom, useNoticePresence } from '../ui/noticeSlots';
 import type { ContextualTip } from './contextualTips';
 import * as css from './TourOffer.css';

@@ -1,8 +1,9 @@
 import { CSSProperties, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { IVideoInfo } from '../../matrix/types/common';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { getBlobSafeMimeType } from '../../lib/mimeTypes';

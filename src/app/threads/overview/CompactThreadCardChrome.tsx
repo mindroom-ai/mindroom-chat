@@ -1,3 +1,4 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import {
   Component,
   createRef,
@@ -11,7 +12,7 @@ import {
 } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import {
   matchesTriState,
   type ThreadFilterState,

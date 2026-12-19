@@ -1,3 +1,4 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { IconPlug } from '@tabler/icons-react';
@@ -6,7 +7,7 @@ import { useRoomAgentServers } from '../../computer/useAgentServers';
 import { KitButton } from '../../ui/kit/Button';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Avatar, Badge, Box, Button, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
+import { Avatar, Badge, Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';

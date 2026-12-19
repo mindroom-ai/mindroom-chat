@@ -1,7 +1,7 @@
 import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchBlockReach } from '../ui/kit/Button.css';
-import { DenyRow, SectionHeader, SectionTitle } from './ThreadApprovals.css';
+import { DenyField, DenyRow, SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
 export const Header = style([
   SectionHeader,
@@ -81,7 +81,7 @@ export const Answer = style({ display: 'contents' });
 
 // Give the field and its eye toggle a full row on phones; wider bubbles can fit inline actions.
 export const AnswerForm = style([DenyRow]);
-globalStyle(`${AnswerForm} > :first-child`, {
+globalStyle(`${AnswerForm} > ${DenyField}`, {
   '@media': { '(max-width: 599px)': { flexBasis: '100%' } },
 });
 

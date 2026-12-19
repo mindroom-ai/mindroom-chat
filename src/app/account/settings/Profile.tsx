@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler, useEffect, useState } from 'react';
-import { Avatar, Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Avatar, Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type MatrixClient, User, UserEvent } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -217,11 +218,8 @@ function DisplayNameTile() {
     <SettingTile focusId="displayName" title={label}>
       <Box as="form" alignItems="Center" gap="200" onSubmit={handleSubmit}>
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             aria-label={label}
-            variant="Background"
-            size="400"
-            radii="300"
             value={draft}
             readOnly={locked}
             onChange={(event) => setDraft(event.currentTarget.value)}

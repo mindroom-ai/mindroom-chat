@@ -10,7 +10,7 @@ import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
-import { ClearButton, Field, textFieldInset } from '../kit/Fields.css';
+import { ClearButton, textFieldInset } from '../kit/Fields.css';
 import { surfaceContainer } from '../styles/Glass.css';
 import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
 
@@ -204,8 +204,6 @@ export const SettingsSearchHeader = style([
     },
   },
 ]);
-
-globalStyle(`${SettingsSearchHeader} > ${Field}`, { flexGrow: 1 });
 
 /** Align the magnifier with menu icons. */
 export const SettingsSearchField = style({

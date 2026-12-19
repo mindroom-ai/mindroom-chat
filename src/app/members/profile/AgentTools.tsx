@@ -1,3 +1,5 @@
+import { Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { TextField } from '../../ui/kit/TextField';
 import {
   type ChangeEvent,
   type ReactNode,
@@ -7,19 +9,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  Box,
-  Button,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  Spinner,
-  Text,
-  type IconSrc,
-} from 'folds';
+import { Avatar, Box, Button, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { formatNumber } from '../../lib/localDigits';
@@ -212,14 +202,12 @@ export function AgentToolList({ name, tools, onBack }: ListProps) {
           {title}
         </Text>
       </Box>
-      <Input
+      <TextField
         value={query}
         onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
         placeholder={t(`${KEY}.filter`)}
         aria-label={t(`${KEY}.filter`)}
-        variant="SurfaceVariant"
-        size="300"
-        radii="300"
+        size="sm"
         before={<Icon size="50" src={Icons.Search} />}
       />
       <Box

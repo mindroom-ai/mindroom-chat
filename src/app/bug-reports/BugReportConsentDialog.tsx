@@ -1,6 +1,7 @@
+import { Checkbox } from '../ui/kit/Checkbox';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Checkbox, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
@@ -52,12 +53,10 @@ export function BugReportConsentDialog({
           <Text size="T300">{t('mindroomUi.messages.bugReport.encryptedTextLeftOut')}</Text>
           <Box as="label" alignItems="Center" gap="200">
             <Checkbox
-              variant="Critical"
-              size="200"
+              tone="critical"
+              size="sm"
               checked={includeText}
-              // folds leaves onChange out of its Checkbox type; the click toggles the choice.
-              readOnly
-              onClick={() => setIncludeText((included) => !included)}
+              onChange={() => setIncludeText((included) => !included)}
             />
             <Text size="T300">{t('mindroomUi.messages.bugReport.includeText')}</Text>
           </Box>

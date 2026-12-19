@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
+import { IconButton } from '../glass/GlassPrimitives';
 import { IconTooltip } from '../IconTooltip';
 import { ExpandIcon, ShrinkIcon } from './panelIcons';
 import { usePanelFrame, type PanelFrame } from './panelFrameContext';

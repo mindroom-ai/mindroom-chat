@@ -1,7 +1,9 @@
+import { TextField } from '../ui/kit/TextField';
+import { Switch } from '../ui/kit/Switch';
 import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { type FormEvent, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Input, Spinner, Switch, Text, color } from 'folds';
+import { Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   DesktopAccessSetBrowserConfigRequest,
@@ -369,9 +371,8 @@ export function BrowserControlSection({
           <Box alignItems="Center" gap="200">
             {busyKey === 'toggle' && <Spinner size="100" />}
             <Switch
-              variant="Primary"
               aria-label={enableTitle}
-              value={enabled}
+              checked={enabled}
               disabled={controlsDisabled}
               onChange={handleToggleEnabled}
             />
@@ -417,7 +418,7 @@ export function BrowserControlSection({
           <Box as="form" direction="Column" gap="100" onSubmit={handleCdpSubmit}>
             <Box gap="200" alignItems="Center">
               <Box grow="Yes" direction="Column">
-                <Input
+                <TextField
                   name="desktopBrowserCdpUrl"
                   aria-label={cdpUrlTitle}
                   type="text"
@@ -431,9 +432,7 @@ export function BrowserControlSection({
                     setCdpDraft(event.currentTarget.value);
                     setCdpError(null);
                   }}
-                  variant="Background"
-                  size="300"
-                  radii="300"
+                  size="sm"
                 />
               </Box>
               <Button
@@ -465,9 +464,8 @@ export function BrowserControlSection({
             <Box alignItems="Center" gap="200">
               {busyKey === 'loopback' && <Spinner size="100" />}
               <Switch
-                variant="Primary"
                 aria-label={allowLoopbackTitle}
-                value={allowLoopback}
+                checked={allowLoopback}
                 disabled={controlsDisabled}
                 onChange={handleToggleLoopback}
               />

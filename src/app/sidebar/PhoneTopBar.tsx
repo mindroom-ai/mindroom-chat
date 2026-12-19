@@ -1,9 +1,10 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { useId, useState, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { PHONE_NAV_MENU_BUTTON_ID, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';

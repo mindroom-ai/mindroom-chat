@@ -51,6 +51,37 @@ for (const phone of [false, true]) {
       hasTouch: phone,
     });
 
+    test('preserves large TextField and two-row TextAreaField sizing @webkit', async ({ page }) => {
+      await page.goto(`${path}?fieldSizes`);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+
+      const description = page.getByRole('textbox', { name: 'Description', exact: true });
+      await expect(description).toHaveAttribute('rows', '2');
+      const heightInRem = await description.evaluate(
+        (node) =>
+          node.getBoundingClientRect().height /
+          parseFloat(getComputedStyle(document.documentElement).fontSize)
+      );
+      expect
+        .soft(heightInRem, 'Two-row description height at 100% Page Zoom in rem')
+        .toBeGreaterThanOrEqual(5);
+
+      const input = page.getByRole('textbox', { name: 'Board name', exact: true });
+      for (const [zoom, expectedHeight] of [
+        [100, 48],
+        [50, phone ? 44 : 24],
+        [150, 72],
+      ] as const) {
+        await page.locator('html').evaluate((root, percent) => {
+          root.style.fontSize = `${percent}%`;
+        }, zoom);
+        const height = await input.evaluate((node) => node.getBoundingClientRect().height);
+        const measured = expect.soft(height, `Large TextField height at ${zoom}% Page Zoom`);
+        if (phone && zoom === 50) measured.toBeGreaterThanOrEqual(expectedHeight);
+        else measured.toBe(expectedHeight);
+      }
+    });
+
     for (const dir of ['ltr', 'rtl']) {
       for (const [coverage, fields, quiet] of fieldCases) {
         test(`TextField ${coverage} (${dir}) @webkit`, async ({ page }) => {

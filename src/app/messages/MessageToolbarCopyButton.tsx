@@ -1,6 +1,7 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons, type IconSrc } from 'folds';
+import { Icon, Icons, type IconSrc } from 'folds';
 import { IconTooltip } from '../ui/IconTooltip';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { copyTextPromiseToClipboard, copyToClipboard } from '../lib/dom';

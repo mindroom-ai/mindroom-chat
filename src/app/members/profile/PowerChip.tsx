@@ -1,9 +1,9 @@
 import React, { type MouseEvent, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { MenuItem } from '../../ui/glass/GlassPrimitives';
+import { MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import type { MemberPowerTag } from '../useMemberPowerTag';

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box, Checkbox, Icon, Icons, Spinner, Text, color, toRem, type RectCords } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, toRem, type RectCords } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -24,6 +24,7 @@ import { PopOut } from '../../src/app/ui/directional';
 import { Chip, Surface } from '../../src/app/ui/glass/GlassPrimitives';
 import { KitButton } from '../../src/app/ui/kit/Button';
 import { CriticalSpinner } from '../../src/app/ui/kit/Button.css';
+import { Checkbox } from '../../src/app/ui/kit/Checkbox';
 import { DateField } from '../../src/app/ui/kit/DateField';
 import { DateTimeField } from '../../src/app/ui/kit/DateTimeField';
 import { FormSheet } from '../../src/app/ui/kit/FormSheet';
@@ -45,6 +46,7 @@ const params = new URLSearchParams(location.search);
 const oppositeDir = params.get('dir') === 'rtl' ? 'ltr' : 'rtl';
 const defaultTitle = params.get('title');
 const longForm = params.has('longForm');
+const fieldSizes = params.has('fieldSizes');
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
 if (params.get('dir') === 'rtl') {
@@ -293,13 +295,14 @@ function Gallery() {
               <SectionLabel>Field samples</SectionLabel>
               <TextField
                 label="Board name"
+                size={fieldSizes ? 'lg' : undefined}
                 value={name}
                 onChange={(event) => setName(event.currentTarget.value)}
                 clear={name ? { label: 'Clear board name', onClear: () => setName('') } : undefined}
               />
               <TextAreaField
                 label="Description"
-                rows={3}
+                rows={fieldSizes ? 2 : 3}
                 hint="Shown on the trail card."
                 value={description}
                 onChange={(event) => setDescription(event.currentTarget.value)}
@@ -393,7 +396,7 @@ function Gallery() {
             <Box direction="Column" gap="300">
               <SectionLabel>Choice samples</SectionLabel>
               <Text as="label" size="T300">
-                <Checkbox variant="Primary" defaultChecked /> Share the trail map
+                <Checkbox defaultChecked /> Share the trail map
               </Text>
               <CreateRoomAccessSelector value={access} onSelect={setAccess} canRestrict />
               <SectionLabel>Chip samples</SectionLabel>
@@ -474,7 +477,19 @@ function Gallery() {
 }
 
 const root = createRoot(document.getElementById('root')!);
-if (params.has('touchFamilies')) {
+if (params.get('actionEdges') === 'settings') {
+  void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
+    root.render(<SettingsActionEdges />)
+  );
+} else if (params.has('shortcutZoom')) {
+  void import('./quiet-glass-shortcut-sample').then(({ ShortcutSample }) =>
+    root.render(<ShortcutSample />)
+  );
+} else if (params.has('choiceSample')) {
+  void import('./quiet-glass-choice-sample').then(({ ChoiceSample }) =>
+    root.render(<ChoiceSample legacySwitch={params.has('legacySwitch')} />)
+  );
+} else if (params.has('touchFamilies')) {
   void import('./quiet-glass-touch').then(({ TouchFamilies }) => root.render(<TouchFamilies />));
 } else if (params.has('peekAndProfile')) {
   void import('./quiet-glass-touch').then(({ PeekAndProfileTouch }) =>

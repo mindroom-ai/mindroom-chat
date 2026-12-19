@@ -1,11 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { dirname, basename, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  LEGACY_FOLDS_OVERLAY_FILES,
-  LEGACY_RAW_CONTROL_FILES,
-} from '../../../../scripts/eslint-legacy-ui.mjs';
 import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -77,12 +73,11 @@ describe('shared surface import boundary', () => {
     expect(result.messages).toEqual([]);
   });
 
-  it('allows raw primitives only in the adapter implementation', async () => {
-    const result = await lint(
-      "import { Menu, MenuItem, Modal, Dialog, Header, Line } from 'folds';\n\nexport { Menu, MenuItem, Modal, Dialog, Header, Line };",
-      adapterPath
-    );
-    expect(result.messages).toEqual([]);
+  it('allows the adapter declaration, not arbitrary raw imports in the same file', async () => {
+    const source = readFileSync(join(root, adapterPath), 'utf8');
+    expect((await lint(source, adapterPath)).messages.filter(isImportRestriction)).toEqual([]);
+    const probe = `${source}\nexport { Header as RawHeader } from 'folds';`;
+    expect((await lint(probe, adapterPath)).messages.filter(isImportRestriction)).toHaveLength(1);
   });
 
   // Pop-outs and tooltips come from the directional wrappers, which place them in reading order:
@@ -129,6 +124,7 @@ describe('shared surface import boundary', () => {
 
 const appConsumer = 'src/app/example/FormConsumer.tsx';
 type LintMessage = { ruleId: string | null; message: string };
+const isImportRestriction = ({ ruleId }: LintMessage) => ruleId === 'no-restricted-imports';
 const isControl = ({ ruleId, message }: LintMessage) =>
   ruleId === 'no-restricted-syntax' && message.includes('src/app/ui/kit');
 const isOverlay = ({ ruleId, message }: LintMessage) =>
@@ -144,7 +140,7 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     '<dialog />',
     '<input data-child={<input type="file" />} />',
     '<input type={"file"} />',
-  ])('rejects raw controls outside the kit: %s', async (control) => {
+  ])('rejects unguarded intrinsic fields and dialogs: %s', async (control) => {
     expect(
       (await lint(`export const Control = () => ${control};`, appConsumer)).messages.filter(
         isControl
@@ -152,19 +148,88 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     ).toHaveLength(1);
   });
 
+  it.each(['IconButton', 'Chip', 'Input', 'TextArea', 'Switch', 'Checkbox', 'RadioButton'])(
+    'rejects aliased imports and re-exports of %s even in shared UI',
+    async (name) => {
+      const sources = [
+        `import { ${name} as Control } from 'folds'; export { Control };`,
+        `export { ${name} as Control } from 'folds';`,
+      ];
+      for (const source of sources) {
+        for (const file of [appConsumer, 'src/app/ui/UnrelatedControl.tsx']) {
+          expect((await lint(source, file)).messages).toEqual([
+            expect.objectContaining({
+              ruleId: 'no-restricted-imports',
+              message: expect.stringContaining('Quiet Glass'),
+            }),
+          ]);
+        }
+      }
+    }
+  );
+
+  it('also rejects raw JSX controls in JS sources', async () => {
+    const result = await lint(
+      'export const Control = () => <textarea />;',
+      'src/app/example/control.js'
+    );
+    expect(result.messages.filter(isControl)).toHaveLength(1);
+  });
+
+  it.each(['"button"', "{choice ? 'span' : 'button'}", '{`button`}'])(
+    'rejects a Folds layout alias rendered as a standard control with as=%s',
+    async (as) => {
+      const source = `import { Box as Layout } from 'folds';
+        export const Probe = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
+      expect((await lint(source, appConsumer)).messages).toEqual([
+        expect.objectContaining({ ruleId: 'mindroom/no-raw-folds-element' }),
+      ]);
+    }
+  );
+
+  it('keeps direct Folds Button and native buttons legal alongside canonical controls', async () => {
+    const source = `import { Box, Button as FoldsButton, Icons, color } from 'folds';
+      import { KitButton } from '../ui/kit/Button';
+      import { Switch } from '../ui/kit/Switch';
+      export { Icons, color, KitButton, Switch };
+      export const Probe = () => <Box as="section">
+        <button type="button">Existing</button>
+        <FoldsButton as="a" href="/notes">Notes</FoldsButton>
+        <FoldsButton as="button" type="button">Open</FoldsButton>
+      </Box>;`;
+    expect((await lint(source, appConsumer)).messages).toEqual([]);
+    const probe = source.replace('<FoldsButton as="button"', '<FoldsButton as="input"');
+    expect((await lint(probe, appConsumer)).messages).toEqual([
+      expect.objectContaining({ ruleId: 'mindroom/no-raw-folds-element' }),
+    ]);
+  });
+
   it.each(['Overlay', 'OverlayBackdrop', 'OverlayCenter'])(
-    'restricts %s to the UI layer',
+    'restricts %s to overlay owners',
     async (name) => {
       const source = `export { ${name} } from 'folds';`;
       expect((await lint(source, appConsumer)).messages.filter(isOverlay)).toHaveLength(1);
-      expect((await lint(source, 'src/app/ui/Layer.tsx')).messages).toEqual([]);
+      expect((await lint(source, 'src/app/ui/Layer.tsx')).messages.filter(isOverlay)).toHaveLength(
+        1
+      );
+      expect(
+        (await lint(source, 'src/app/ui/OverlayLayer.tsx')).messages.filter(isOverlay)
+      ).toHaveLength(1);
       expect((await lint(source, 'src/app/example/Layer.test.tsx')).messages).toEqual([]);
     }
   );
 
+  it('allows the documented import in the overlay implementation', async () => {
+    const file = 'src/app/ui/OverlayLayer.tsx';
+    const source = readFileSync(join(root, file), 'utf8');
+    const { messages, suppressedMessages } = await lint(source, file);
+    expect(messages.filter(isOverlay)).toEqual([]);
+    expect(suppressedMessages.some(isOverlay)).toBe(true);
+  });
+
   it.each([
     ['<input type="file" />', appConsumer],
-    ['<textarea />', 'src/app/ui/kit/Control.tsx'],
+    ['<textarea />', 'src/app/ui/kit/Control.test.tsx'],
     ['<input />', 'src/app/example/FormConsumer.test.tsx'],
   ])('allows %s in %s', async (control, filePath) => {
     expect((await lint(`export const Control = () => ${control};`, filePath)).messages).toEqual([]);
@@ -181,18 +246,25 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     expect(jsx.some(isDesktopBridge)).toBe(true);
   });
 
-  const assertException = async (file: string, isViolation: typeof isOverlay) => {
-    const source = readFileSync(join(root, file), 'utf8');
-    expect((await lint(source, file)).messages.filter(isViolation)).toEqual([]);
-    const withoutExemption = join(dirname(file), `unlisted-${basename(file)}`);
-    expect((await lint(source, withoutExemption)).messages.some(isViolation)).toBe(true);
-  };
-  it.each(LEGACY_RAW_CONTROL_FILES)(
-    'keeps a raw control exception only while it is needed: %s',
-    (file) => assertException(file, isControl)
-  );
-  it.each(LEGACY_FOLDS_OVERLAY_FILES)(
-    'keeps an overlay exception only while it is needed: %s',
-    (file) => assertException(file, isOverlay)
+  it.each([
+    ['src/app/computer/ComputerScreen.tsx', '<textarea'],
+    ['src/app/messages/content/voice/VoiceWaveform.tsx', '<input'],
+    ['src/app/rich-text/TaskList.tsx', '<input'],
+    ['src/app/ui/kit/NativeSelect.tsx', '<select'],
+  ])(
+    'allows the documented specialized target but not a second raw control in %s',
+    async (file, tag) => {
+      const source = readFileSync(join(root, file), 'utf8');
+      const { messages, suppressedMessages } = await lint(source, file);
+      expect(messages.filter(isControl)).toEqual([]);
+      const lines = source.split('\n');
+      expect(
+        suppressedMessages
+          .filter(isControl)
+          .map(({ line }) => lines[line - 1]?.trim().match(/^<\w+/)?.[0])
+      ).toEqual([tag]);
+      const probe = `${source}\nexport const Probe = () => <textarea />;`;
+      expect((await lint(probe, file)).messages.filter(isControl)).toHaveLength(1);
+    }
   );
 });

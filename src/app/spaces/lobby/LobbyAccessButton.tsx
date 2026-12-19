@@ -1,4 +1,5 @@
-import { Button, Chip, Text } from 'folds';
+import { Chip } from '../../ui/glass/GlassPrimitives';
+import { Button, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { RoomAccessControl } from '../../rooms/RoomAccessControl';
 import { ReportJoinFailure } from '../../rooms/JoinFailure';

@@ -60,9 +60,7 @@ export function TurnOnBackupForm({ secretStorageKey, onDone, onFailed }: TurnOnB
       <PasswordInput
         id={inputId}
         name="recoveryInput"
-        size="300"
-        variant="Background"
-        outlined
+        size="sm"
         required
         autoFocus
         autoComplete="off"

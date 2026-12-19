@@ -1,4 +1,4 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
@@ -36,8 +36,14 @@ export const Count = style({
   whiteSpace: 'nowrap',
   selectors: { [`&${ErrorText}`]: { color: color.Critical.Main } },
 });
+const coarseControlMinimum = createVar();
 export const TouchControl = style({
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.5rem)' } } } },
+  '@media': {
+    '(pointer: coarse)': {
+      vars: { [coarseControlMinimum]: 'max(44px, 2.5rem)' },
+      selectors: { '&&': { minBlockSize: coarseControlMinimum } },
+    },
+  },
 });
 export const ControlFocus = style({
   selectors: {
@@ -52,7 +58,8 @@ export const ControlFocus = style({
     },
   },
 });
-const invalid = '&&:is([data-invalid], :has(input[data-invalid]))';
+const invalid =
+  '&&:is([data-invalid], [aria-invalid=true], :has(input:is([data-invalid], [aria-invalid=true])))';
 // The appearance supplies the inset; TextInput puts it on the input or occupied slot edge.
 export const textFieldInset = createVar();
 export const Inset = style([
@@ -156,6 +163,12 @@ globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > in
     },
   },
 });
+export const LargeInput = style({
+  selectors: {
+    '&&&': { minBlockSize: `max(${toRem(48)}, ${fallbackVar(coarseControlMinimum, '0px')})` },
+  },
+});
+export const SmallInput = style({ minBlockSize: toRem(30) });
 const inputStartPadding = createVar();
 const inputEndPadding = createVar();
 export const TextInput = style({

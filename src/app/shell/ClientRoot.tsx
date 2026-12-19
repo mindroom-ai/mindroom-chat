@@ -1,18 +1,7 @@
 import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Spinner,
-  Text,
-  config,
-  toRem,
-  type RectCords,
-} from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
 import { PopOut } from '../ui/directional';
-import { Dialog, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Dialog, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
 import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';

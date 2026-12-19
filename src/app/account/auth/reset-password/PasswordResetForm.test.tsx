@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../../../i18n/englishResources';
 import { PasswordResetForm } from './PasswordResetForm';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ as = 'div', children, ...props }: { as?: string; children?: React.ReactNode }) =>
     React.createElement(as, props, children),
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
@@ -16,15 +17,12 @@ vi.mock('folds', () => ({
     </button>
   ),
   Dialog: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   Overlay: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   OverlayBackdrop: () => null,
   OverlayCenter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Spinner: () => null,
   Text: ({ as = 'span', children, ...props }: { as?: string; children?: React.ReactNode }) =>
     React.createElement(as, props, children),
-  color: { Critical: { Main: 'red' } },
-  config: { space: { S400: '16px' } },
 }));
 
 vi.mock('focus-trap-react', () => ({

@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Badge, Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Badge, Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { IMyDevice } from 'matrix-js-sdk';
 import { CryptoEvent, type VerificationRequest } from 'matrix-js-sdk/lib/crypto-api';
@@ -110,13 +111,11 @@ function RenameForm({ device, onDone }: RenameFormProps) {
     <Box as="form" direction="Column" gap="100" onSubmit={submit}>
       <Box gap="200" alignItems="Center">
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             aria-label={t(`${TILE}.deviceName`)}
             value={draft}
             onChange={(event) => setDraft(event.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             autoFocus
           />
         </Box>

@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { Button, Icon, Icons, Spinner, Text } from 'folds';
 import {
   getNewVersion,
   getReadyVersion,
@@ -12,7 +12,7 @@ import {
 import { PHONE_SLIDE_OUT_MS, phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useNoticePresence } from '../ui/noticeSlots';
 import { PageSlot } from '../ui/noticeSlots.css';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import * as css from './NewVersionNotice.css';
 
 /** The new version the server publishes, if the page found one (src/app/config/appUpdate.ts). */

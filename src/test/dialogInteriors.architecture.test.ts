@@ -235,9 +235,8 @@ it('reaches the incoming Mac pairing body from its dialog shell', () => {
   expect(dialogFindings([source])).toEqual({ [file]: { Button: 1 } });
 });
 
-// Existing dialog interiors, counted per control so removing one also removes its allowance.
+// Main's remaining dialog button and action-group baseline; the non-boxed field migration retires its field entries.
 const legacy = {
-  'account/encryption/NewRecoveryPasswordFields.tsx': { Input: 1 },
   'account/encryption/RecoveryDialogRenderer.tsx': { Button: 1 },
   'account/encryption/RecoverySavedStep.tsx': { Button: 2 },
   'account/encryption/RecoveryUnlock.tsx': { Button: 3 },
@@ -253,22 +252,20 @@ const legacy = {
   'desktop-profiles/ProfilesDialog.tsx': { NativeButton: 1 },
   'members/invite/InviteUserPrompt.tsx': { NativeButton: 3 },
   'messages/MessageModerationItem.tsx': { ActionBar: 1 },
-  'messages/reminders/RemindMeDialog.tsx': { Button: 1, TextArea: 1 },
-  'rooms/create/CreateRoom.tsx': { Button: 1, Input: 1, TextArea: 1 },
-  'rooms/create/CreateRoomAliasInput.tsx': { Input: 1 },
-  'rooms/create/CreateSubRoomDialog.tsx': { Button: 1, Input: 1 },
+  'messages/reminders/RemindMeDialog.tsx': { Button: 1 },
+  'rooms/create/CreateRoom.tsx': { Button: 1 },
+  'rooms/create/CreateSubRoomDialog.tsx': { Button: 1 },
   'rooms/create/RoomVersionSelector.tsx': { Button: 1 },
   'schedules/ConfirmBar.tsx': { Button: 2 },
   'schedules/CountedFilterStrip.tsx': { NativeButton: 1 },
   'schedules/PromptPreview.tsx': { NativeButton: 1 },
   'schedules/RoomSchedulesDialog.tsx': { Button: 3, NativeButton: 1 },
   'server-admin/CopyInvitation.tsx': { Button: 1 },
-  'server-admin/InviteDialog.tsx': { Button: 3, TextArea: 1, ActionBar: 1 },
+  'server-admin/InviteDialog.tsx': { Button: 3, ActionBar: 1 },
   'shell/AppErrorBoundary.tsx': { Button: 1 },
   'shell/ClientRoot.tsx': { Button: 5 },
   'shell/ConfigConfig.tsx': { Button: 1 },
   'shell/SpecVersions.tsx': { Button: 3 },
-  'spaces/AddExistingModal.tsx': { Input: 1 },
   'threads/ThreadActionsMenu.tsx': { Button: 1 },
   'threads/overview/ResolveOldThreadsDialog.tsx': { Button: 4, ActionBar: 1, NativeButton: 1 },
   'timeline/jump-to-time/JumpToTime.tsx': { Button: 1 },

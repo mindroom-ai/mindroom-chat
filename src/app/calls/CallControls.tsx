@@ -1,19 +1,9 @@
 import { type Ref, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import {
-  Box,
-  Icon,
-  IconButton,
-  Icons,
-  Text,
-  Tooltip,
-  toRem,
-  type IconSrc,
-  type RectCords,
-} from 'folds';
+import { Box, Icon, Icons, Text, Tooltip, toRem, type IconSrc, type RectCords } from 'folds';
 import { PopOut, TooltipProvider } from '../ui/directional';
-import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import type { CallDeviceKind, CallDevices } from './RoomCall';
 import * as css from './CallPanel.css';
 
@@ -52,7 +42,6 @@ export function CallControl({
   held,
   small,
 }: ControlProps) {
-  const tinted = Boolean(critical || off || warning);
   let variant: 'Critical' | 'Warning' | 'Surface' | 'SurfaceVariant' = small
     ? 'Surface'
     : 'SurfaceVariant';
@@ -74,7 +63,7 @@ export function CallControl({
           size={small ? '300' : '500'}
           radii={small ? '300' : 'Pill'}
           variant={variant}
-          fill={small && !tinted ? 'None' : 'Soft'}
+          fill={critical || (small && !off && !warning) ? 'None' : 'Soft'}
           className={critical ? css.EndControl : held ? css.HeldControl : undefined}
           aria-label={label}
           aria-description={description}

@@ -1,3 +1,4 @@
+import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,7 +9,6 @@ import {
   Button,
   Icon,
   Icons,
-  Input,
   Spinner,
   Text,
   color,
@@ -157,13 +157,10 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <Text as="label" size="L400" htmlFor="image-pack-name">
           {t('sharedUi.packMeta.name')}
         </Text>
-        <Input
+        <TextField
           id="image-pack-name"
           value={name}
           onChange={(evt) => setName(evt.currentTarget.value)}
-          variant="Background"
-          size="400"
-          radii="300"
           autoFocus
         />
       </Box>
@@ -171,13 +168,10 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <Text as="label" size="L400" htmlFor="image-pack-attribution">
           {t('sharedUi.packMeta.attribution')}
         </Text>
-        <Input
+        <TextField
           id="image-pack-attribution"
           value={attribution}
           onChange={(evt) => setAttribution(evt.currentTarget.value)}
-          variant="Background"
-          size="400"
-          radii="300"
         />
       </Box>
       <Box gap="200" justifyContent="End">

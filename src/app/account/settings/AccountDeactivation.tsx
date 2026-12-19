@@ -1,5 +1,6 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useState } from 'react';
-import { Box, Button, Spinner, Switch, Text, color, config } from 'folds';
+import { Box, Button, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
@@ -59,9 +60,9 @@ function ConfirmDeactivation({ busy, error, onCancel, onConfirm }: ConfirmProps)
             description={t(`${KEY}.ifEnabledTheHomeserverMayPermanentlyErase`)}
             after={
               <Switch
-                variant="Critical"
+                tone="critical"
                 aria-label={eraseLabel}
-                value={erase}
+                checked={erase}
                 onChange={setErase}
                 disabled={busy}
               />

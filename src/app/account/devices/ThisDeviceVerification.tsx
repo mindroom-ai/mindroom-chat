@@ -1,3 +1,4 @@
+import { InlineAction } from '../../ui/kit/InlineAction';
 import { CSSProperties, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
@@ -15,16 +16,10 @@ const KEY = 'featureUi.settings.devices.verification';
 
 const EMPHASIS = { strong: <strong /> };
 
-/** A button that reads as a link inside a sentence: no box, the sentence's own type and color. */
+/** Keep the link appearance at rest, not only on hover or focus. */
 const INLINE_BUTTON: CSSProperties = {
   appearance: 'none',
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  color: 'inherit',
-  font: 'inherit',
   textDecoration: 'underline',
-  cursor: 'pointer',
 };
 
 type StepsProps = {
@@ -65,13 +60,7 @@ function StepsFromOtherDevice({ onManual }: StepsProps) {
             i18nKey={'sharedUi.recoveryPassword.manualHint'}
             components={{
               action: (
-                <Text
-                  as="button"
-                  type="button"
-                  size="T200"
-                  onClick={onManual}
-                  style={{ ...INLINE_BUTTON, fontWeight: 'bold' }}
-                />
+                <InlineAction onClick={onManual} style={{ ...INLINE_BUTTON, fontWeight: 'bold' }} />
               ),
             }}
           />
@@ -152,10 +141,7 @@ export function ThisDeviceVerification({
                 components={{
                   ...EMPHASIS,
                   toggle: (
-                    <Text
-                      as="button"
-                      type="button"
-                      size="T200"
+                    <InlineAction
                       aria-expanded={learnMore}
                       onClick={() => setLearnMore((open) => !open)}
                       style={INLINE_BUTTON}

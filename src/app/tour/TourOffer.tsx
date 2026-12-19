@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useClientConfig } from '../config/useClientConfig';
 import { useAccountData } from '../matrix/hooks/useAccountData';
 import { useSetAccountSettings } from '../matrix/hooks/useAccountSettings';
@@ -15,7 +15,7 @@ import {
   MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
   sanitizeAccountSettings,
 } from '../preferences/accountSettings';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import { listNoticeSlotAtom, pageNoticeSlotAtom, useNoticePresence } from '../ui/noticeSlots';
 import * as css from './TourOffer.css';
 

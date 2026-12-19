@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { ClientEvent, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
-import { Button, Icon, Icons, Input, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { TextField } from '../../ui/kit/TextField';
 import * as questionCss from '../question/QuestionCard.css';
 import * as css from './WorkflowRunCard.css';
 
@@ -104,6 +105,7 @@ export function WorkflowQuestionCard({
       : question.requester;
   const disabled = !isRequester || pending;
   const shownFeedback = isOpen ? feedback : null;
+  const answerLabel = t('mindroomUi.workflowRun.question.placeholder');
 
   return (
     <section
@@ -175,13 +177,13 @@ export function WorkflowQuestionCard({
                 if (draft.trim()) void submitAnswer({ text: draft.trim() });
               }}
             >
-              <Input
-                size="300"
-                variant="Surface"
+              <TextField
+                size="sm"
                 className={css.FreeTextInput}
                 value={draft}
                 disabled={disabled}
-                placeholder={t('mindroomUi.workflowRun.question.placeholder')}
+                ariaLabel={answerLabel}
+                placeholder={answerLabel}
                 onChange={(e) => setDraft(e.currentTarget.value)}
               />
               <Button

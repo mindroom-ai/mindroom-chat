@@ -59,7 +59,7 @@ vi.mock('../../../matrix/hooks/useStateEvent', () => ({
     return live.event;
   },
 }));
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
   // Plain elements with only the DOM props the tile's roles and names depend on.
   const DOM_PROPS = [
     'id',
@@ -87,6 +87,7 @@ vi.mock('folds', () => {
       React.createElement(as ?? tag, domProps(props), children);
   const button = element('button');
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: element('div'),
     Button: ({
       before,
@@ -100,8 +101,6 @@ vi.mock('folds', () => {
     Icon: () => null,
     Icons: { Check: 'check' },
     Text: element('span'),
-    TextArea: (props: Record<string, unknown>) => React.createElement('textarea', domProps(props)),
-    color: { Critical: { Main: 'red' } },
   };
 });
 

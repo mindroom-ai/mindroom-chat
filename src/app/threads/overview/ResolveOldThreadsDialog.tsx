@@ -1,7 +1,8 @@
+import { Checkbox } from '../../ui/kit/Checkbox';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import classNames from 'classnames';
-import { Box, Button, Checkbox, Icon, Icons, Text, type IconSrc } from 'folds';
+import { Box, Button, Icon, Icons, Text, type IconSrc } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
@@ -217,15 +218,12 @@ export default function ResolveOldThreadsDialog({
                 >
                   <Checkbox
                     id={checkboxId}
-                    variant="Primary"
-                    size="200"
+                    size="sm"
                     aria-labelledby={titleId}
                     aria-describedby={metaId}
                     checked={checked}
                     disabled={submitting}
-                    // folds leaves onChange out of its Checkbox type; the click toggles the choice.
-                    readOnly
-                    onClick={() =>
+                    onChange={() =>
                       setChoices((current) =>
                         new Map(current).set(id, !(current.get(id) ?? initialIds.has(id)))
                       )

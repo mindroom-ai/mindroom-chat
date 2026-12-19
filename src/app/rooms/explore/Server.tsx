@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler } from 'react';
-import { Box, Button, Icon, Icons, Input, Spinner, Text } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -78,14 +79,12 @@ export function PublicRooms() {
             <Box direction="Column" gap="400">
               <Box as="form" onSubmit={handleSearch} gap="200">
                 <Box grow="Yes">
-                  <Input
+                  <TextField
                     name="searchInput"
                     defaultValue={term}
                     placeholder={t('sharedUi.server.searchForKeyword')}
                     aria-label={t('sharedUi.server.searchForKeyword')}
-                    variant="SurfaceVariant"
-                    size="500"
-                    radii="400"
+                    size="lg"
                     before={<Icon size="200" src={Icons.Search} />}
                     style={{ flexGrow: 1 }}
                   />

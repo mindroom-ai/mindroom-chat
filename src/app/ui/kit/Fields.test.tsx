@@ -37,6 +37,20 @@ it('defaults to an inset field and keeps the quiet appearance prop off the DOM',
   expect(container.querySelector('[appearance]')).toBeNull();
 });
 
+it('retains an unlabelled field node, its draft and focus when validation feedback appears', () => {
+  const { rerender } = render(<TextField ariaLabel="Title" />);
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  input.focus();
+  fireEvent.change(input, { target: { value: 'Trail map' } });
+
+  rerender(<TextField ariaLabel="Title" error="This title is taken" />);
+
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBe(input);
+  expect(input.value).toBe('Trail map');
+  expect(document.activeElement).toBe(input);
+  expect(input.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id);
+});
+
 it('connects text labels, descriptions and clear action to the actual input', () => {
   const onClear = vi.fn();
   render(

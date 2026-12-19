@@ -25,7 +25,10 @@ vi.mock('./VoiceAudioContent', () => ({
     React.createElement('div', null, filename),
 }));
 
-vi.mock('../../ui/glass/GlassPrimitives', () => ({ Modal: () => null }));
+vi.mock('../../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ui/glass/GlassPrimitives')>()),
+  Modal: () => null,
+}));
 vi.mock('../layout/layout', () => ({ MessageTextBody: () => null }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({

@@ -7,6 +7,7 @@ import {
   type ReactNode,
   useRef,
 } from 'react';
+// eslint-disable-next-line no-restricted-imports -- TextField owns the Folds input and its adornment slots.
 import { Icon, Icons, Input } from 'folds';
 import classNames from 'classnames';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
@@ -15,6 +16,7 @@ import * as css from './Fields.css';
 export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
   FieldFeedback & {
     appearance?: 'inset' | 'quiet';
+    size?: 'sm' | 'md' | 'lg';
     before?: ReactNode;
     after?: ReactNode;
     clear?: { label: string; onClear: () => void };
@@ -42,6 +44,7 @@ export function TextField({
   hint,
   error,
   appearance = 'inset',
+  size = 'md',
   before,
   after,
   clear,
@@ -74,11 +77,13 @@ export function TextField({
           }
           disabled={disabled}
           readOnly={readOnly}
-          size="400"
+          size={size === 'lg' ? '500' : size === 'sm' ? '300' : '400'}
           radii="300"
           className={classNames(
             appearance === 'quiet' ? css.Quiet : css.Inset,
             css.TextInput,
+            size === 'lg' && css.LargeInput,
+            size === 'sm' && css.SmallInput,
             className
           )}
           before={renderSlot(before)}

@@ -1,4 +1,5 @@
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { IconButton } from '../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 

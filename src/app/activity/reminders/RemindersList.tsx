@@ -1,7 +1,8 @@
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import { reminderErrorKind, type ReminderErrorKind } from '../../messages/reminders/api';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
-import { Button, Chip, Spinner, Text } from 'folds';
+import { Button, Spinner, Text } from 'folds';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import {
   REMINDER_STATUSES,

@@ -1,5 +1,6 @@
+import { TextField } from '../../ui/kit/TextField';
 import { type FormEvent, useState } from 'react';
-import { Box, Button, Icon, Icons, Input, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type { Room, RoomMember } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -170,15 +171,13 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
       {asking && (
         <Box as="form" direction="Column" gap="200" onSubmit={submit}>
           <Text size="L400">{t(`${KEY}.${asking}`)}</Text>
-          <Input
+          <TextField
             autoFocus
             aria-label={t('sharedUi.inviteUserPrompt.reasonOptional')}
             placeholder={t('sharedUi.inviteUserPrompt.reasonOptional')}
             value={reason}
             onChange={(event) => setReason(event.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             disabled={busy !== undefined}
           />
           <Box gap="200">

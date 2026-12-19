@@ -1,10 +1,10 @@
 import { type Ref, useContext, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Icon, IconButton, Icons, Spinner, Text, toRem } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, toRem } from 'folds';
 import { PopOut } from '../../ui/directional';
 import { IconTooltip } from '../../ui/IconTooltip';
-import { Menu } from '../../ui/glass/GlassPrimitives';
+import { Menu, IconButton } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { RestoreHeaderFocus, useHeaderPopup } from '../../ui/useHeaderPopup';
 import { useRoom } from '../../matrix/hooks/useRoom';

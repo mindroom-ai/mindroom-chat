@@ -18,6 +18,7 @@ const rules = new Map<string, StyleRule>();
 let themeClasses: typeof import('./colors.css').themeClasses;
 let readingPalettes: typeof import('./colors.css').readingPalettes;
 let buttonClass: typeof import('../ui/kit/Button.css').Button;
+let choices: typeof import('../ui/kit/Choices.css');
 let usernameClass: typeof import('../messages/layout/layout.css').Username;
 let pillClass: string;
 let tagHueVar: string;
@@ -32,6 +33,7 @@ beforeAll(async () => {
   try {
     ({ themeClasses, readingPalettes } = await import('./colors.css'));
     ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
+    choices = await import('../ui/kit/Choices.css');
     ({ Username: usernameClass } = await import('../messages/layout/layout.css'));
     ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
       await import('../threads/tags/ThreadTagPill.css'));
@@ -105,6 +107,23 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
       }
     }
   );
+
+  it.each(['Primary', 'Critical'] as const)('keeps the %s checkbox mark legible', (tone) => {
+    const variants = rules.get(choices[tone])?.vars;
+    const paint = choices.Checkbox.split(' ')
+      .map((cls) => rules.get(cls)?.['@media']?.['(forced-colors: none)']?.selectors)
+      .find(Boolean);
+    const fill = paint?.['&:is(:checked, :indeterminate)']?.backgroundColor;
+    const mark = paint?.['&:is(:checked, :indeterminate)::before']?.backgroundColor;
+    if (typeof fill !== 'string' || typeof mark !== 'string')
+      throw new Error('Missing checkbox paint');
+    expect(fill).toBe(choices.accent);
+    expect(mark).toBe(choices.onAccent);
+    const foreground = variants?.[mark] ?? variants?.[mark.slice(4, -1)];
+    const background = variants?.[fill] ?? variants?.[fill.slice(4, -1)];
+    if (!foreground || !background) throw new Error(`Missing ${tone} checkbox colors`);
+    expect(chroma.contrast(resolve(foreground), resolve(background))).toBeGreaterThanOrEqual(3);
+  });
 
   if (isDark(name)) {
     it('keeps all 360 translucent tag hues readable over neutral surfaces', () => {

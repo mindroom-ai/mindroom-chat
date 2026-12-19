@@ -1,17 +1,9 @@
+import { Chip } from '../../ui/glass/GlassPrimitives';
+import { TextField } from '../../ui/kit/TextField';
+import { Switch } from '../../ui/kit/Switch';
+import { TextAreaField } from '../../ui/kit/TextAreaField';
 import { FormEvent, ReactNode, useId, useState } from 'react';
-import {
-  Box,
-  Button,
-  Chip,
-  Icon,
-  Icons,
-  Input,
-  Spinner,
-  Switch,
-  Text,
-  TextArea,
-  color,
-} from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -91,13 +83,7 @@ type OptionToggleSpec = Omit<OptionToggleProps, 'disabled'> & { id: string; visi
 
 function OptionToggle({ title, description, value, onChange, disabled }: OptionToggleProps) {
   const toggle = (
-    <Switch
-      variant="Primary"
-      value={value}
-      onChange={onChange}
-      disabled={disabled}
-      aria-label={title}
-    />
+    <Switch checked={value} onChange={onChange} disabled={disabled} aria-label={title} />
   );
   return (
     <SequenceCard variant="SurfaceVariant" direction="Column" gap="300" style={OPTION_CARD_STYLE}>
@@ -226,12 +212,10 @@ export function CreateRoomForm({
         />
       </LabeledField>
       <LabeledField label={t(`${strings}.name`)} fieldId={nameId}>
-        <Input
+        <TextField
           id={nameId}
           name="nameInput"
-          variant="SurfaceVariant"
-          size="500"
-          radii="400"
+          size="lg"
           autoComplete="off"
           autoFocus
           required
@@ -239,14 +223,7 @@ export function CreateRoomForm({
         />
       </LabeledField>
       <LabeledField label={t(`${strings}.topicOptional`)} fieldId={topicId}>
-        <TextArea
-          id={topicId}
-          name="topicTextAria"
-          variant="SurfaceVariant"
-          size="500"
-          radii="400"
-          disabled={creating}
-        />
+        <TextAreaField id={topicId} name="topicTextAria" disabled={creating} />
       </LabeledField>
       {isPublic ? (
         <LabeledField label={t('sharedUi.createRoomAliasInput.addressOptional')}>

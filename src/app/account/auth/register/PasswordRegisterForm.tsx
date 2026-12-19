@@ -1,5 +1,7 @@
+import { Checkbox } from '../../../ui/kit/Checkbox';
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Button, Checkbox, Input, Spinner, Text } from 'folds';
+import { Box, Button, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type { AuthDict, IAuthData, MatrixClient } from 'matrix-js-sdk';
 import { PasswordInput } from '../../../ui/PasswordInput';
@@ -311,15 +313,13 @@ export function PasswordRegisterForm(props: {
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordRegisterForm.username')}>
-        <Input
+        <TextField
           ref={usernameRef}
           {...fieldErrorProps('username')}
           autoComplete="username"
           name="usernameInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'username' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('username')}
       </AuthField>
@@ -329,10 +329,8 @@ export function PasswordRegisterForm(props: {
           {...fieldErrorProps('password')}
           autoComplete="new-password"
           name="passwordInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'password' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('password')}
       </AuthField>
@@ -342,10 +340,8 @@ export function PasswordRegisterForm(props: {
           {...fieldErrorProps('confirm')}
           autoComplete="new-password"
           name="confirmPasswordInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'confirm' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('confirm')}
       </AuthField>
@@ -357,14 +353,12 @@ export function PasswordRegisterForm(props: {
               : t('sharedUi.passwordRegisterForm.registrationTokenOptional')
           }
         >
-          <Input
+          <TextField
             name="tokenInput"
             defaultValue={inviteToken}
             autoComplete="off"
-            outlined
             required={plan.token === 'required'}
-            size="500"
-            variant="Background"
+            size="lg"
           />
         </AuthField>
       )}
@@ -376,21 +370,19 @@ export function PasswordRegisterForm(props: {
               : t('sharedUi.passwordRegisterForm.emailOptional')
           }
         >
-          <Input
+          <TextField
             name="emailInput"
             type="email"
             autoComplete="email"
-            outlined
             required={plan.email === 'required'}
-            size="500"
-            variant="Background"
+            size="lg"
           />
         </AuthField>
       )}
       {firstPolicy && (
         <Box direction="Column" gap="100">
           <Box as="label" alignItems="Center" gap="200">
-            <Checkbox name="termsInput" required={plan?.termsRequired} variant="Primary" />
+            <Checkbox name="termsInput" required={plan?.termsRequired} />
             <Text size="T300">
               <Trans
                 i18nKey="sharedUi.passwordRegisterForm.acceptTerms"

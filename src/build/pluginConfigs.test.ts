@@ -126,6 +126,7 @@ describe('eslint.config.plugin.mjs', () => {
     // The resolver resolves nothing from a folder that does not exist, which would leave the
     // boundary rule silent.
     'src/panel.tsx': '',
+    'src/panel.test.tsx': '',
     'e2e/panel.spec.ts': '',
   });
   const eslint = syntaxOnlyEslint(dir);
@@ -175,13 +176,31 @@ describe('eslint.config.plugin.mjs', () => {
     'Overlay',
     'OverlayBackdrop',
     'OverlayCenter',
+    'Switch',
   ])('directs raw folds %s imports to the SDK', async (name) => {
-    expect(await lint(`export { ${name} } from 'folds';`)).toEqual([
+    expect(await lint(`export { ${name} as Control } from 'folds';`)).toEqual([
       {
         ruleId: 'no-restricted-imports',
         message: expect.stringContaining('@mindroom/client-sdk/ui'),
       },
     ]);
+  });
+
+  it('requires the shared divider in plugin tests as well as runtime code', async () => {
+    const testFile = 'src/panel.test.tsx';
+    const source = (module: string) => `import { Line as Divider } from '${module}';
+      export const Panel = () => <Divider variant="Surface" size="300" />;`;
+    for (const file of ['src/panel.tsx', testFile]) {
+      expect(await lint(source('folds'), file)).toEqual([
+        {
+          ruleId: 'no-restricted-imports',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+    }
+    const internal = '../.mindroom-chat/src/app/ui/glass/GlassPrimitives';
+    expect(await lint(source(internal), testFile)).toEqual([BOUNDARY]);
+    expect(await lint(source('@mindroom/client-sdk/ui'), testFile)).toEqual([]);
   });
 
   it.each([
@@ -190,8 +209,8 @@ describe('eslint.config.plugin.mjs', () => {
     '<textarea />',
     '<dialog />',
     '<input data-child={<input type="file" />} />',
-  ])('directs raw JSX %s to the SDK in TSX and JSX', async (control) => {
-    for (const file of ['src/panel.tsx', 'src/panel.jsx']) {
+  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control) => {
+    for (const file of ['src/panel.tsx', 'src/panel.jsx', 'src/panel.js']) {
       expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
         {
           ruleId: 'no-restricted-syntax',
@@ -201,10 +220,40 @@ describe('eslint.config.plugin.mjs', () => {
     }
   });
 
-  it('allows file inputs and SDK kit controls', async () => {
+  it.each([
+    "import * as Folds from 'folds'; export { Folds };",
+    "export { IconButton } from 'folds/dist/components/button/IconButton';",
+  ])('rejects a namespace or deep import bypass: %s', async (source) => {
+    expect(await lint(source)).toEqual(
+      expect.arrayContaining([
+        {
+          ruleId: 'no-restricted-imports',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ])
+    );
+  });
+
+  it.each(["{'button'}", "{choice ? 'span' : 'button'}", '{`button`}'])(
+    'rejects a raw control made from a Folds layout alias with as=%s',
+    async (as) => {
+      const source = `import { Box as Layout } from 'folds';
+        export const Panel = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
+      expect(await lint(source)).toEqual([
+        {
+          ruleId: 'mindroom/no-raw-folds-element',
+          message: expect.stringContaining('@mindroom/client-sdk/ui'),
+        },
+      ]);
+    }
+  );
+
+  it('allows file inputs, direct Folds Button, native buttons and SDK kit controls', async () => {
     expect(
-      await lint(`import { TextField, ModalLayer } from '@mindroom/client-sdk/ui';
-      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><TextField ariaLabel="Note" /><input type="file" /></ModalLayer>;`)
+      await lint(`import { TextField, ModalLayer, Checkbox, Switch, Button, MenuItem, Line } from '@mindroom/client-sdk/ui';
+      import { Box, Button as FoldsButton, Icons, color } from 'folds';
+      export { Icons, color };
+      export const Panel = () => <ModalLayer aria-label="Notes" onClose={() => {}}><Box as="section"><button type="button">Existing</button><TextField ariaLabel="Note" /><Checkbox aria-label="Share" /><Switch aria-label="Publish" checked={false} /><Button>Save</Button><FoldsButton as="a" href="/notes">Notes</FoldsButton><MenuItem>Open</MenuItem><Line variant="Surface" size="300" /><input type="file" /></Box></ModalLayer>;`)
     ).toEqual([]);
   });
 

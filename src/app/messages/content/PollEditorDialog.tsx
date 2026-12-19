@@ -1,6 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import { useId, useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
-import { Icon, IconButton, Icons } from 'folds';
+import { Icon, Icons } from 'folds';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import {
   MAX_POLL_ANSWERS,

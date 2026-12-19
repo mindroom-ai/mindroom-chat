@@ -1,5 +1,6 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Box, Button, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
+import { Badge, Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { describeError } from '../lib/describeError';

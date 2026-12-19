@@ -1,7 +1,8 @@
 import { type CSSProperties, useState } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   buildCanvasDocument,
   CANVAS_PERMISSIONS,

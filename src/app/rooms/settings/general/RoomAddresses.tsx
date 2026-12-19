@@ -1,5 +1,6 @@
+import { TextField } from '../../../ui/kit/TextField';
 import React, { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { Badge, Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Badge, Box, Button, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { MatrixError, type Room } from 'matrix-js-sdk';
 import { SettingTile } from '../../../ui/SettingTile';
@@ -245,13 +246,11 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
           ))}
           <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
             <Box grow="Yes" direction="Column">
-              <Input
+              <TextField
                 aria-label={t(`${KEY}.localAddresses`)}
                 value={draft}
                 onChange={(event) => setDraft(event.currentTarget.value)}
-                variant="Background"
-                size="300"
-                radii="300"
+                size="sm"
                 autoComplete="off"
                 spellCheck={false}
                 disabled={busy}

@@ -1,6 +1,7 @@
+import { Switch } from '../ui/kit/Switch';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import classNames from 'classnames';
-import { Box, Switch, Text } from 'folds';
+import { Box, Text } from 'folds';
 import {
   hasSharedFullAccessCapabilities,
   PRIMARY_SCREEN,
@@ -459,9 +460,8 @@ export function ChooseLimitsForm({
               )}
             </Text>
             <Switch
-              variant="Primary"
               aria-labelledby={shellEnabledLabelId}
-              value={shellEnabled}
+              checked={shellEnabled}
               disabled={busy || sharedCapabilitiesLocked}
               onChange={handleShellEnabledChange}
             />
@@ -471,9 +471,8 @@ export function ChooseLimitsForm({
               {dt('featureUi.desktopAccess.limits.fullScreen', 'Full screen (primary-screen)')}
             </Text>
             <Switch
-              variant="Primary"
               aria-labelledby={fullScreenLabelId}
-              value={fullScreen}
+              checked={fullScreen}
               disabled={busy || sharedCapabilitiesLocked}
               onChange={handleFullScreenChange}
             />

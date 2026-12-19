@@ -6,6 +6,8 @@ import {
   type BrowserContextOptions,
   type Page,
 } from '@playwright/test';
+import { contrastRatio } from '../helpers/glassVisual';
+import { pressTab } from '../helpers/keyboard';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // A call this device is in, in a room named `Payroll <U+202E>sevihcra<U+202C>`: the rail's call
@@ -106,3 +108,44 @@ test('the call tab and the call panel show direction controls as code points (We
     await browser.close();
   }
 });
+
+for (const theme of ['light', 'dark']) {
+  test(`keeps the expanded End call icon legible at rest and on focus (${theme}) @webkit`, async ({
+    page,
+  }) => {
+    await page.goto(`/e2e/fixtures/call-panel-names.html?theme=${theme}`);
+    const end = page
+      .getByTestId('call-panel')
+      .getByRole('toolbar')
+      .getByRole('button', { name: 'End', exact: true });
+    const icon = end.locator('svg');
+    await expect(icon).toBeVisible();
+    const contrast = async () => {
+      const { foreground, background } = await icon.evaluate((svg) => {
+        const context = document.createElement('canvas').getContext('2d')!;
+        const rgba = (color: string): [number, number, number, number] => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+          return [r!, g!, b!, a! / 255];
+        };
+        return {
+          foreground: rgba(getComputedStyle(svg).color),
+          background: rgba(getComputedStyle(svg.closest('button')!).backgroundColor),
+        };
+      });
+      return background[3] === 1 ? contrastRatio(foreground, background) : 0;
+    };
+    await expect
+      .poll(contrast, { message: 'Opaque idle fill and legible icon' })
+      .toBeGreaterThanOrEqual(3);
+
+    await pressTab(page);
+    await end.focus();
+    await expect(end.and(page.locator(':focus-visible'))).toBeFocused();
+    await expect
+      .poll(contrast, { message: 'Opaque focused fill and legible icon' })
+      .toBeGreaterThanOrEqual(3);
+  });
+}

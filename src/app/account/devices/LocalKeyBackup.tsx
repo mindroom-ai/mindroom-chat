@@ -144,9 +144,7 @@ function ExportKeys() {
             <PasswordInput
               name="exportPassword"
               autoComplete="new-password"
-              size="300"
-              variant={tooShort ? 'Critical' : 'Background'}
-              outlined
+              size="sm"
               required
               aria-invalid={tooShort}
               aria-describedby={tooShort ? 'exportPasswordTooShort' : undefined}
@@ -165,9 +163,7 @@ function ExportKeys() {
             <PasswordInput
               name="exportPasswordConfirmation"
               autoComplete="new-password"
-              size="300"
-              variant={mismatch ? 'Critical' : 'Background'}
-              outlined
+              size="sm"
               required
               aria-invalid={mismatch}
               value={confirmation}
@@ -305,9 +301,7 @@ function ImportKeys() {
           <PasswordInput
             name="importPassword"
             autoComplete="off"
-            size="300"
-            variant="Background"
-            outlined
+            size="sm"
             required
             value={password}
             disabled={busy}

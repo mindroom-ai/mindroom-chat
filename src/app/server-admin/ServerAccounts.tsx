@@ -1,5 +1,7 @@
+import { Chip } from '../ui/glass/GlassPrimitives';
+import { TextField } from '../ui/kit/TextField';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Input, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -125,7 +127,7 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
             {t('serverAccounts.accounts')}
           </Text>
         )}
-        <Input
+        <TextField
           aria-label={t('serverAccounts.search')}
           placeholder={t('serverAccounts.search')}
           value={query}
@@ -133,9 +135,7 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
             setQuery(event.currentTarget.value);
             setLimit(STEP);
           }}
-          variant="Background"
-          size="300"
-          radii="300"
+          size="sm"
           autoComplete="off"
           spellCheck={false}
         />

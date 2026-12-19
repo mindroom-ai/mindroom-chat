@@ -1,6 +1,7 @@
+import { TextField } from '../ui/kit/TextField';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Text } from 'folds';
+import { Button, Text } from 'folds';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import {
   ApprovalControlProps,
@@ -164,19 +165,21 @@ export function ApprovalDecisionControls({
             if (canSend) void submit(record, { status: 'denied', reason });
           }}
         >
-          <Input
-            ref={reasonInput}
-            aria-label={
-              index === undefined
-                ? t('mindroomUi.messages.approvalDecisionControls.denyReasonOptional')
-                : t('mindroomUi.messages.approvalDecisionControls.denyCallReasonOptional', {
-                    number: index + 1,
-                  })
-            }
-            placeholder={t('mindroomUi.messages.approvalDecisionControls.denialReasonOptional')}
-            value={reason}
-            onChange={(event) => setReason(event.currentTarget.value)}
-          />
+          <div className={css.DenyField}>
+            <TextField
+              ref={reasonInput}
+              aria-label={
+                index === undefined
+                  ? t('mindroomUi.messages.approvalDecisionControls.denyReasonOptional')
+                  : t('mindroomUi.messages.approvalDecisionControls.denyCallReasonOptional', {
+                      number: index + 1,
+                    })
+              }
+              placeholder={t('mindroomUi.messages.approvalDecisionControls.denialReasonOptional')}
+              value={reason}
+              onChange={(event) => setReason(event.currentTarget.value)}
+            />
+          </div>
           <div className={css.Actions}>
             <Button
               type="button"

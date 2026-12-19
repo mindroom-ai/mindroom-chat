@@ -1,5 +1,5 @@
 import { style, globalStyle, keyframes } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { color, config } from 'folds';
 import { Button as kitButton } from '../ui/kit/Button.css';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -325,10 +325,10 @@ globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stac
   flex: '1 1 100%',
   minWidth: 0,
 });
-// The reason field fills the row; the actions stay at the end even when they wrap below it.
-globalStyle(`${DenyRow} > :first-child`, { flex: '1 1 12rem', minWidth: 0 });
-// The folds reason input fills its wrapper's height. Make the field itself a full touch target.
-globalStyle(`[data-approval-arguments] > ${DenyRow} > :first-child`, {
-  '@media': { '(pointer: coarse)': { blockSize: `max(44px, ${toRem(40)})` } },
+// Keep a flex item even when the shared field chrome has no label or feedback box.
+export const DenyField = style({
+  display: 'grid',
+  flex: '1 1 12rem',
+  minInlineSize: 0,
 });
 globalStyle(`${DenyRow} > ${Actions}`, { marginInlineStart: 'auto', minInlineSize: 0 });

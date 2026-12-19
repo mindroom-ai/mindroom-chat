@@ -1,5 +1,6 @@
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import { useState } from 'react';
-import { Box, Chip, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { SequenceCard } from '../../ui/SequenceCard';
