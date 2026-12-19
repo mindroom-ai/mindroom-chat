@@ -229,7 +229,7 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                 tone="success"
                 disabled={edits.size === 0 || saving}
                 onClick={() => void handleApply()}
-                before={saving ? <Spinner size="100" variant="Success" /> : undefined}
+                before={saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined}
               >
                 <Text as="span" size="B300">
                   {t('featureUi.commonSettings.permissions.powersEditor.applyChanges')}

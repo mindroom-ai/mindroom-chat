@@ -78,8 +78,8 @@ const expectButtonContrast = async (face: Locator) => {
   return backgroundColor;
 };
 
-const expectBoxedHits = async (button: Locator) => {
-  const { width, height, center, edges, diagnostic } = await button.evaluate((node) => {
+const expectBoxedHits = async (button: Locator, snapOutsideTop = false) => {
+  const { width, height, center, edges, diagnostic } = await button.evaluate((node, snapTop) => {
     const { x, y, width, height } = node.getBoundingClientRect();
     const cx = x + width / 2;
     const cy = y + height / 2;
@@ -92,7 +92,8 @@ const expectBoxedHits = async (button: Locator) => {
     const probes = axes.map(([edge, dx, dy]) => {
       const at = (offset: number) => {
         const x = cx + dx * (width / 2 + offset);
-        const y = cy + dy * (height / 2 + offset);
+        const sampleY = cy + dy * (height / 2 + offset);
+        const y = snapTop && edge === 'top' && offset > 0 ? Math.floor(sampleY) : sampleY;
         return { x, y, stack: document.elementsFromPoint(x, y) };
       };
       return { edge, inside: at(-1), outside: at(1) };
@@ -145,7 +146,7 @@ const expectBoxedHits = async (button: Locator) => {
       })),
     });
     return { width, height, center, edges, diagnostic };
-  });
+  }, snapOutsideTop);
   expect.soft(width, 'native root width').toBeGreaterThanOrEqual(44);
   expect.soft(height, 'native root height').toBeGreaterThanOrEqual(44);
   expect.soft(center, `the face does not intercept hits on the root ${diagnostic}`).toBe(true);
@@ -389,7 +390,10 @@ for (const phone of [false, true]) {
     });
 
     if (phone) {
-      test('fills the config recovery action on a narrow phone @webkit', async ({ page }) => {
+      test('fills the config recovery action on a narrow phone @webkit', async ({
+        page,
+        browserName,
+      }) => {
         await page.setViewportSize({ width: 320, height: 844 });
         await page.goto(`${path}?theme=midnight&configRecovery`);
         const retry = page.getByRole('button', { name: 'Retry', exact: true });
@@ -399,7 +403,8 @@ for (const phone of [false, true]) {
         for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
           await setPageZoom(page, zoom);
           await expectPageZoom(page, zoom);
-          await expectBoxedHits(retry);
+          // Use an integral point outside this fractional WebKit edge.
+          await expectBoxedHits(retry, browserName === 'webkit');
           const [root, painted, column] = await Promise.all([
             bounds(retry),
             bounds(face),

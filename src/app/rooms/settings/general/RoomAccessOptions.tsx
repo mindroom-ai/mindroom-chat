@@ -1,4 +1,5 @@
 import { KitButton } from '../../../ui/kit/Button';
+import { CriticalSpinner } from '../../../ui/kit/Button.css';
 import { Switch } from '../../../ui/kit/Switch';
 import { useEffect, useState } from 'react';
 import { Box, Spinner, Text, color } from 'folds';
@@ -218,7 +219,11 @@ function EncryptionTile({ room }: OptionProps) {
               fill="Solid"
               tone="critical"
               disabled={busy}
-              before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
+              before={
+                busy ? (
+                  <Spinner size="50" variant="Critical" fill="Solid" className={CriticalSpinner} />
+                ) : undefined
+              }
               onClick={() => write(StateEvent.RoomEncryption, { algorithm: MEGOLM })}
             >
               <Text as="span" size="B300">

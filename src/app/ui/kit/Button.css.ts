@@ -12,6 +12,7 @@ export const touchBlockReach = createVar();
 const defaultTouchBlockReach = createVar();
 
 const coarse = '(pointer: coarse)';
+const nativeTouchMinimum = '44px';
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const forcedColors = '(forced-colors: active)';
 const faceMinBlock = createVar();
@@ -50,7 +51,8 @@ const insetFace: StyleRule = {
   alignItems: 'center',
   justifyContent: 'center',
   boxSizing: 'border-box',
-  minInlineSize: 0,
+  // Keep compact paint at the touch floor and fill a wider native allocation.
+  minInlineSize: [0, `round(up, 100% - ${nativeTouchMinimum}, 100%)`],
   maxInlineSize: '100%',
   minBlockSize: faceMinBlock,
   gap: 'inherit',
@@ -137,7 +139,10 @@ export const Button = recipe({
         [coarse]: {
           selectors: {
             // Keep the stronger minimum on KitButton without overriding composite sizing.
-            [`button&, ${rootWithFace}`]: { minBlockSize: '44px', minInlineSize: '44px' },
+            [`button&, ${rootWithFace}`]: {
+              minBlockSize: nativeTouchMinimum,
+              minInlineSize: nativeTouchMinimum,
+            },
             [rootWithFace]: unpaintedRoot,
             [`${rootWithFace}:not(:focus-visible)`]: { boxShadow: 'none' },
           },

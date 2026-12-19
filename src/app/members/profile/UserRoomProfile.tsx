@@ -5,6 +5,7 @@ import { IconPlug } from '@tabler/icons-react';
 import { useOpenConnections } from '../../routes/useOpenConnections';
 import { useRoomAgentServers } from '../../computer/useAgentServers';
 import { KitButton } from '../../ui/kit/Button';
+import { CriticalSpinner } from '../../ui/kit/Button.css';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color } from 'folds';
@@ -109,7 +110,16 @@ function BlockControl({ userId }: { userId: string }) {
         fill={blocked ? 'Solid' : 'Soft'}
         disabled={busy}
         before={
-          busy ? <Spinner size="50" variant="Critical" /> : <Icon size="100" src={Icons.NoEntry} />
+          busy ? (
+            <Spinner
+              size="50"
+              variant="Critical"
+              fill={blocked ? 'Solid' : 'Soft'}
+              className={blocked ? CriticalSpinner : undefined}
+            />
+          ) : (
+            <Icon size="100" src={Icons.NoEntry} />
+          )
         }
         onClick={toggle}
       >

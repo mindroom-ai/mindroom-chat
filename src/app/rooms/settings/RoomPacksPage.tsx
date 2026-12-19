@@ -1,4 +1,5 @@
 import { KitButton } from '../../ui/kit/Button';
+import { CriticalSpinner } from '../../ui/kit/Button.css';
 import { TextField } from '../../ui/kit/TextField';
 import React, { type FormEvent, useMemo, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
@@ -202,7 +203,11 @@ function DeletePacksBar({
             fill="Solid"
             tone="critical"
             disabled={deleting}
-            before={deleting ? <Spinner size="100" variant="Critical" fill="Solid" /> : undefined}
+            before={
+              deleting ? (
+                <Spinner size="100" variant="Critical" fill="Solid" className={CriticalSpinner} />
+              ) : undefined
+            }
             onClick={onDelete}
           >
             <Text as="span" size="B300">
