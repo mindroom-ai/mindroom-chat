@@ -20,8 +20,8 @@ export type PendingUploadSend = {
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
-  /** Restore a retry into the shared draft only if its adopted files still have their board. */
-  restoreAdoptedCaption?: (caption: Descendant[]) => boolean;
+  adoptedCaption?: symbol;
+  mayRecover?: () => boolean;
   items: TUploadItem[];
   cancellable: boolean;
   active: () => boolean;
@@ -53,7 +53,7 @@ export const claimPendingUpload = (
     ...details
   }: Pick<
     PendingUploadSend,
-    'room' | 'caption' | 'items' | 'fromCompact' | 'restoreAdoptedCaption'
+    'room' | 'caption' | 'items' | 'fromCompact' | 'adoptedCaption' | 'mayRecover'
   > & {
     captionDraft?: Descendant[];
   },
@@ -87,8 +87,7 @@ export const claimPendingUpload = (
       unhook();
       const restore = stop && !pending.abortSession?.(stop);
       const fragment = restore ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
-      const rebound = fragment && stop === 'restore' && pending.restoreAdoptedCaption?.(fragment);
-      if (fragment && !rebound) onFinish(stop, fragment);
+      if (fragment) onFinish(stop, fragment);
       else onFinish(stop);
     },
     replace: (old, next) => {

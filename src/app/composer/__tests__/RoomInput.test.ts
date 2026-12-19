@@ -1576,10 +1576,13 @@ describe('RoomInput', () => {
     'retry',
     'retry rejected',
     'retry partially rejected',
+    'cancel retry',
     'use original',
     'remove',
     'clear',
     'close SDK',
+    'handoff from SDK',
+    'sign out after handoff',
     'async submit',
   ] as const)(
     'only sends the recovered Compact caption from its attachment board (%s)',
@@ -1644,11 +1647,75 @@ describe('RoomInput', () => {
 
       const app = { ...appThreadProps, threadId };
       const sdk = { view: 'recovery-sdk', threadId };
-      const sdkOwns = action === 'close SDK';
+      const handoff = action === 'handoff from SDK' || action === 'sign out after handoff';
+      const sdkOwns = action === 'close SDK' || handoff;
       if (action !== 'async submit') await rejectFile();
       let owner = await mount(sdkOwns ? sdk : app);
       const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
       const draft = roomIdToMsgDraftAtomFamily(key);
+      if (handoff) {
+        const retry = createDeferred<{ event_id: string }>();
+        mxState.sendMessage.mockReturnValueOnce(retry.promise);
+        let retrying!: Promise<void>;
+        onTestFinished(async () => {
+          retry.resolve({ event_id: '$unused-retry' });
+          await retrying;
+        });
+        await act(async () => {
+          retrying = getPrimarySendButton(owner).props.onClick();
+        });
+        const attempts = ['first.txt', 'second.txt', 'second.txt'];
+        expect(sentBodies()).toEqual(attempts);
+        expect(store.get(draft)).toEqual([]);
+        act(() => {
+          owner.unmount();
+          forgetConversationComposerDraft(store, ROOM_ID, sdk.view);
+        });
+        renderers.delete(owner);
+        const native = await mount(app);
+        const nativeBoard = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
+        expect(store.get(nativeBoard).map(({ file }) => file)).toEqual([second.file]);
+
+        if (action === 'sign out after handoff') {
+          await act(async () => {
+            clearRoomInputDrafts(USER_ID);
+            forgetComposerStateOfSession(store);
+            retry.reject(new Error('Retry rejected after sign-out'));
+            await retrying;
+          });
+          expect(sentBodies()).toEqual(attempts);
+          expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+          for (const draftKey of [key, getBlockedCaptionDraftKey(key)])
+            expect(store.get(roomIdToMsgDraftAtomFamily(draftKey))).toEqual([]);
+          expect(store.get(composerUploadItemsAtom(ROOM_ID, app.appDraftView))).toEqual([]);
+          return;
+        }
+
+        editorMocks.restoreEditorContent.mockImplementationOnce((editor, fragment) => {
+          editor.children = fragment;
+          native.root.findByType(CustomEditor).props.onChange();
+        });
+        await act(async () => {
+          retry.reject(new Error('Retry rejected after takeover'));
+          await retrying;
+        });
+        expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+        expect(store.get(nativeBoard)).toMatchObject([
+          { file: second.file, deliveryError: 'Retry rejected after takeover' },
+        ]);
+        const sibling = await mount({ ...sdk, view: 'reopened-sdk' });
+        expect.soft(getPrimarySendButton(sibling).props.disabled).toBe(true);
+        await submitComposer();
+        expect(sentBodies()).toEqual(attempts);
+
+        await act(async () => getPrimarySendButton(native).props.onClick());
+        expect(sentBodies()).toEqual([...attempts, second.file.name, caption]);
+        expect(store.get(nativeBoard)).toEqual([]);
+        expect(store.get(draft)).toEqual([]);
+        for (const [, content] of mxState.sendMessage.mock.calls.slice(2))
+          expect(content).toHaveProperty(['m.relates_to', 'event_id'], threadId);
+        return;
+      }
       const other = await mount(sdkOwns ? app : sdk);
       const enter = () =>
         other.root.findByType(CustomEditor).props.onKeyDown({
@@ -1687,6 +1754,23 @@ describe('RoomInput', () => {
       const board = composerUploadItemsAtom(ROOM_ID, sdkOwns ? sdk.view : app.appDraftView);
       expect(store.get(board)[0]?.file).toBe(second.file);
 
+      if (action === 'cancel retry') {
+        act(() =>
+          store.set(roomUploadAtomFamily(second.file), {
+            promise: createDeferred<{ content_uri: string }>().promise,
+          })
+        );
+        await act(async () => getPrimarySendButton(owner).props.onClick());
+        const pending = store.get(pendingUploadSendsAtom).get(key);
+        expect(pending?.cancellable).toBe(true);
+        expect(store.get(draft)).toEqual([]);
+        await act(async () => pending!.cancel());
+        expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+        expect(getPrimarySendButton(other).props.disabled).toBe(true);
+        await act(async () => enter());
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+        return;
+      }
       if (action === 'retry rejected' || third) {
         if (third) mxState.sendMessage.mockResolvedValueOnce({ event_id: '$second-file' });
         mxState.sendMessage.mockRejectedValueOnce(new Error('Retry rejected'));

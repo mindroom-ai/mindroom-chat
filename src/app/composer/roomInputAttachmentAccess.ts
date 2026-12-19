@@ -8,6 +8,7 @@ import {
 } from '../matrix/state/upload';
 import { canZipOversizedFile } from '../lib/media/mediaCompressionEligibility';
 import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
+import type { StagedList } from './roomInputDrafts';
 
 export const MEDIA_UPLOAD_SIZE_KEY = 'm.upload.size' as const;
 
@@ -52,6 +53,8 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
+  /** The view's actual staged board, distinct from the send's detached enrollment. */
+  board?: StagedList;
   /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
   snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   append: (roomId: string, items: TUploadItem[]) => void;

@@ -59,7 +59,8 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
-  captureAdoptedCaptionRestorer,
+  adoptedCaptionBoardAtomFamily,
+  adoptedCaptionOf,
   captureDraftGeneration,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
@@ -72,6 +73,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
+import { restoreAdoptedUploadCaption } from './recoverUploadDraft';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
@@ -962,6 +964,7 @@ export function RoomInput({
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
       const sameAccount = captureAccountGuard(store);
+      const sameGeneration = captureDraftGeneration(userId);
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (voiceActive && voice.blocksSubmit()) return;
@@ -1138,10 +1141,10 @@ export function RoomInput({
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
       const owner = getActiveSession()?.sessionId;
-      const sameGeneration = captureDraftGeneration(userId);
+      const mayRecover = () =>
+        sameGeneration() && (owner ? isDraftSessionRetained(owner) : sameAccount());
       const restoreForRetainedSession = (fragment: Descendant[]) => {
-        if (owner && sameGeneration() && isDraftSessionRetained(owner))
-          restoreTextToDraft(store, textKey, fragment);
+        if (owner && mayRecover()) restoreTextToDraft(store, textKey, fragment);
       };
       const message = {
         textContent,
@@ -1151,6 +1154,13 @@ export function RoomInput({
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
         let pendingRootModel: ThreadModelContent | undefined;
+        const binding = store.get(adoptedCaptionBoardAtomFamily(textKey));
+        const adoptedCaption =
+          textContent &&
+          binding?.board === attachments.itemsAtom &&
+          items.some((item) => adoptedCaptionOf.get(item) === binding.token)
+            ? binding.token
+            : undefined;
         const release = attachments.access.protectPasteItems(items);
         const pending = claimPendingUpload(
           store,
@@ -1158,23 +1168,27 @@ export function RoomInput({
           mx,
           {
             room,
-            fromCompact: compact,
+            fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
             captionDraft: textContent ? composer.snapshotText() : undefined,
-            restoreAdoptedCaption: textContent
-              ? captureAdoptedCaptionRestorer(
-                  store,
-                  textKey,
-                  () => sameAccount() && sameGeneration()
-                )
-              : undefined,
+            adoptedCaption,
+            mayRecover,
             items,
           },
           (stop, fragment) => {
-            if (fragment) {
-              if (stop === 'restore' && sameAccount())
-                sessions.restoreText(composerContext, fragment);
-              else restoreForRetainedSession(fragment);
+            if (fragment && mayRecover()) {
+              if (stop === 'restore' && sameAccount()) {
+                if (adoptedCaption)
+                  restoreAdoptedUploadCaption(
+                    store,
+                    textKey,
+                    roomId,
+                    attachments.access,
+                    adoptedCaption,
+                    fragment
+                  );
+                else sessions.restoreText(composerContext, fragment);
+              } else restoreForRetainedSession(fragment);
             }
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')
@@ -1345,6 +1359,7 @@ export function RoomInput({
       liveSendTarget,
       midTurnSend,
       mindroomCommands,
+      paneView,
       passive,
       pendingThread,
       replyDraft,
@@ -1358,6 +1373,7 @@ export function RoomInput({
       sendTypingStatus,
       sessions,
       settlePastes,
+      stagedDraftKey,
       userId,
       showCommandProblem,
       showModelSendProblem,

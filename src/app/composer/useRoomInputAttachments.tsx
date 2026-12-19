@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,10 @@ import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
   adoptedCaptionBoardAtomFamily,
+  adoptedCaptionOf,
+  bindAdoptedCaption,
   captureDraftGeneration,
+  composerOfferAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   discardStagedUpload,
@@ -59,7 +63,7 @@ import {
   getPasteFileName,
   getPasteIdFromFileName,
 } from '../matrix/protocol/pasteAttachmentMarker';
-import { useAdoptUploadRecovery } from './useAdoptUploadRecovery';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { shouldConvertPasteToAttachment } from './pasteAttachment';
 import {
   getTooLargeError,
@@ -72,6 +76,7 @@ import {
 } from './roomInputAttachmentAccess';
 import {
   claimedUploadFilesAtom,
+  pendingUploadRecoveryWritesAtom,
   pendingUploadSendsAtom,
   type PendingUploadSend,
 } from './pendingUploadSend';
@@ -272,7 +277,11 @@ export const useRoomInputAttachments = ({
     () =>
       atom((get) => {
         const owner = draftKey && get(adoptedCaptionBoardAtomFamily(draftKey));
-        return !!(owner && owner.board !== itemsAtom && get(owner.board).some(owner.hasItem));
+        return !!(
+          owner &&
+          owner.board !== itemsAtom &&
+          get(owner.board).some((item) => adoptedCaptionOf.get(item) === owner.token)
+        );
       }),
     [draftKey, itemsAtom]
   );
@@ -458,6 +467,7 @@ export const useRoomInputAttachments = ({
     };
 
     return {
+      board: itemsAtom,
       snapshot,
       append,
       remove,
@@ -513,6 +523,7 @@ export const useRoomInputAttachments = ({
     enrollment,
     getTargetAtom,
     isClaimed,
+    itemsAtom,
     keepNames,
     listKey,
     mx,
@@ -632,6 +643,13 @@ export const useRoomInputAttachments = ({
       const usable = items.filter(
         (item) => !item.prepError && stillMissing.has(pasteFileNameOf(item) ?? '')
       );
+      const binding = restoreDraftKey && store.get(adoptedCaptionBoardAtomFamily(restoreDraftKey));
+      if (
+        binding &&
+        binding.board === itemsAtom &&
+        store.get(itemsAtom).some((item) => adoptedCaptionOf.get(item) === binding.token)
+      )
+        usable.forEach((item) => adoptedCaptionOf.set(item, binding.token));
       access.append(activeRoomId, usable);
       usable.forEach((item) => stillMissing.delete(pasteFileNameOf(item) ?? ''));
       if (stillMissing.size === 0) return missingPastes().length === 0;
@@ -650,9 +668,11 @@ export const useRoomInputAttachments = ({
     active,
     captionOnAnotherBoardNow,
     isLiveView,
+    itemsAtom,
     missingPastes,
     prepareKeptPastes,
     stagedListKey,
+    store,
     userId,
     view,
   ]);
@@ -696,22 +716,87 @@ export const useRoomInputAttachments = ({
     notify,
   });
 
-  const restorePastesAfterAdoption = useCallback(() => {
-    void restorePastesRef.current().catch(() => undefined);
-  }, []);
-  useAdoptUploadRecovery({
+  // The first eligible view adopts the parked batch before publishing its shared caption.
+  useLayoutEffect(() => {
+    if (passive || stagedListKey || !draftKey || !view) return undefined;
+    const parked = roomIdToUploadItemsAtomFamily(draftKey);
+    const draft = roomIdToMsgDraftAtomFamily(draftKey);
+    const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
+    const eligibility = composerOfferAtom(
+      draftKey,
+      [],
+      resolveCanonicalThreadRootId,
+      undefined,
+      view
+    );
+    const ready = atom((get) => {
+      if (get(pendingUploadRecoveryWritesAtom).has(draftKey)) return false;
+      if (get(blockedCaption).length) return get(eligibility) === 'empty';
+      return get(parked).length > 0 && (!durable || get(eligibility) === 'empty');
+    });
+    let disposed = false;
+    const sameGeneration = captureDraftGeneration(userId);
+    const adopt = async () => {
+      if (disposed || !active() || !store.get(ready)) return;
+      const caption = store.get(blockedCaption);
+      const parkedPastes = new Set(
+        store.get(parked).map((item) => item.metadata.mindroomPasteAttachment?.fileName)
+      );
+      const missing = [...getRoomInputPasteMarkerFileNames(caption)].filter(
+        (name) => !parkedPastes.has(name)
+      );
+      const restored = missing.length ? await prepareKeptPastes(missing, draftKey) : [];
+      if (
+        disposed ||
+        !sameGeneration() ||
+        !active() ||
+        !store.get(ready) ||
+        (missing.length > 0 && store.get(blockedCaption) !== caption)
+      )
+        return;
+      const staged = new Set(store.get(itemsAtom).map((item) => item.file));
+      const items = [...store.get(parked), ...restored.filter((item) => !item.prepError)].filter(
+        (item) => !staged.has(item.file)
+      );
+      store.set(parked, { type: 'RESET' });
+      access.append(roomId, items);
+      if (caption.length) {
+        if (items.length) bindAdoptedCaption(store, draftKey, itemsAtom, items);
+        store.set(draft, caption);
+        store.set(blockedCaption, []);
+        if (
+          missing.some(
+            (name) => !restored.some((item) => !item.prepError && pasteFileNameOf(item) === name)
+          )
+        )
+          void restorePastesRef.current().catch(() => undefined);
+      }
+    };
+    // Recheck after Slate saves and the voice view registers in layout. Cleanup revokes a queued
+    // adoption when its view leaves on Back or a step.
+    const scheduleAdoption = () => {
+      if (store.get(ready)) queueMicrotask(() => void adopt().catch(() => undefined));
+    };
+    const unsubscribe = store.sub(ready, scheduleAdoption);
+    scheduleAdoption();
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, [
+    access,
+    active,
     draftKey,
-    view,
-    roomId,
-    userId,
-    enabled: !passive && !stagedListKey,
     durable,
     itemsAtom,
-    active,
-    append: access.append,
+    passive,
     prepareKeptPastes,
-    onMissingPastes: restorePastesAfterAdoption,
-  });
+    roomId,
+    stagedListKey,
+    store,
+    userId,
+    view,
+  ]);
 
   // Prepare for the current encryption requirement, including files that uploaded before it changed.
   const prepareForSend = useCallback(

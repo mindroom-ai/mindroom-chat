@@ -11,7 +11,6 @@ import {
 } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
-import { isEmptyEditor } from '../editor/utils';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
 import { isRecord } from '../lib/isRecord';
@@ -561,8 +560,8 @@ type TUploadListAction =
 const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
-// Only adopted items need an identity that survives changing their content or metadata.
-const adoptedItemIds = new WeakMap<TUploadItem, symbol>();
+// One token follows an adopted batch through board moves and item replacement.
+export const adoptedCaptionOf = new WeakMap<TUploadItem, symbol>();
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
@@ -579,8 +578,8 @@ const createUploadListAtom = () => {
           itemsAtom,
           current.map((item) => {
             if (item !== action.item) return item;
-            const id = adoptedItemIds.get(item);
-            if (id !== undefined) adoptedItemIds.set(action.replacement, id);
+            const token = adoptedCaptionOf.get(item);
+            if (token) adoptedCaptionOf.set(action.replacement, token);
             return action.replacement;
           })
         );
@@ -614,7 +613,7 @@ export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** An adopted caption belongs with its files, not with whichever view happens to show its text. */
 export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
-  atom<{ board: StagedList; hasItem: (item: TUploadItem) => boolean } | undefined>(undefined)
+  atom<{ board: StagedList; token: symbol } | undefined>(undefined)
 );
 
 export const bindAdoptedCaption = (
@@ -623,38 +622,9 @@ export const bindAdoptedCaption = (
   board: StagedList,
   items: readonly TUploadItem[]
 ): void => {
-  const ids = new Set(
-    items.map((item) => {
-      const id = adoptedItemIds.get(item) ?? Symbol();
-      adoptedItemIds.set(item, id);
-      return id;
-    })
-  );
-  store.set(adoptedCaptionBoardAtomFamily(draftKey), {
-    board,
-    hasItem: (item) => {
-      const id = adoptedItemIds.get(item);
-      return id !== undefined && ids.has(id);
-    },
-  });
-};
-
-/** Take the board binding with the text before a retry clears the shared draft. */
-export const captureAdoptedCaptionRestorer = (
-  store: JotaiStore,
-  draftKey: string,
-  mayRestore: () => boolean
-) => {
-  const binding = adoptedCaptionBoardAtomFamily(draftKey);
-  const owner = store.get(binding);
-  if (!owner || !store.get(owner.board).some(owner.hasItem)) return undefined;
-  return (caption: Descendant[]): boolean => {
-    if (!mayRestore() || !store.get(owner.board).some(owner.hasItem)) return false;
-    if (isEmptyEditor({ children: caption })) return true;
-    store.set(binding, owner);
-    restoreTextToDraft(store, draftKey, caption);
-    return true;
-  };
+  const token = Symbol();
+  items.forEach((item) => adoptedCaptionOf.set(item, token));
+  store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
 };
 
 /** The upload state of a staged file. */

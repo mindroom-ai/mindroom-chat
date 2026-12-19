@@ -5,7 +5,48 @@ import type { TUploadItem } from '../matrix/state/upload';
 import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
 import { pendingUploadRecoveryWritesAtom } from './pendingUploadSend';
-import { getBlockedCaptionDraftKey, restoreTextToDraft } from './roomInputDrafts';
+import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  adoptedCaptionBoardAtomFamily,
+  adoptedCaptionOf,
+  getBlockedCaptionDraftKey,
+  restoreTextToDraft,
+  roomIdToMsgDraftAtomFamily,
+} from './roomInputDrafts';
+
+/** Restore a retry against the board that actually holds its adopted files now. */
+export const restoreAdoptedUploadCaption = (
+  store: ReturnType<typeof createStore>,
+  draftKey: string,
+  roomId: string,
+  attachments: RoomInputAttachmentAccess,
+  token: symbol,
+  caption: Descendant[] | undefined,
+  offscreen = false
+): boolean => {
+  const { board } = attachments;
+  const members = board
+    ? store.get(board).filter((item) => adoptedCaptionOf.get(item) === token)
+    : [];
+  // The SDK view may have closed before a successor took the enrolled items.
+  if (offscreen && members.length === 0) return false;
+  if (!caption || isEmptyEditor({ children: caption })) return true;
+  const draft = roomIdToMsgDraftAtomFamily(draftKey);
+  if (store.get(draft).length) {
+    if (members.length)
+      attachments.restage?.(
+        roomId,
+        members.map((item) => item.file),
+        draftKey
+      );
+    restoreTextToDraft(store, getBlockedCaptionDraftKey(draftKey), caption);
+  } else {
+    if (board && members.length)
+      store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
+    store.set(draft, caption);
+  }
+  return true;
+};
 
 /** Offer one failed caption, together with its live board and any recoverable pastes. */
 export const offerUploadRecovery = (
@@ -14,8 +55,7 @@ export const offerUploadRecovery = (
   draftKey: string,
   caption: Descendant[] | undefined,
   unsent: readonly TUploadItem[],
-  mayRecover: () => boolean,
-  restage: () => void
+  mayRecover: () => boolean
 ): void => {
   if (!mayRecover()) return;
   const publish = () => {
@@ -32,7 +72,6 @@ export const offerUploadRecovery = (
   });
   if (pastes.length === 0) {
     publish();
-    restage();
     return;
   }
   const trackWrite = (delta: number) =>
@@ -44,7 +83,6 @@ export const offerUploadRecovery = (
       return next;
     });
   trackWrite(1);
-  restage();
   const movePastes = async () => {
     const texts = await readKeptPasteTexts(
       userId,

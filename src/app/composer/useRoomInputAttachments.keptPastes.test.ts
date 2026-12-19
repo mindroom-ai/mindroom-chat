@@ -224,15 +224,7 @@ describe('large pastes in a draft restored after a reload', () => {
 
     // The former account's board is gone. The only surviving bytes are in the captured batch.
     const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
-    offerUploadRecovery(
-      store,
-      USER,
-      threadKey,
-      draftWithPaste(),
-      items,
-      () => true,
-      () => {}
-    );
+    offerUploadRecovery(store, USER, threadKey, draftWithPaste(), items, () => true);
     await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
     const reloaded = createStore();
     await openRestoredDraft([], reloaded);

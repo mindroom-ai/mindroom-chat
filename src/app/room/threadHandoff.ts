@@ -117,7 +117,7 @@ const createDraft = (
       const pending = store.get(pendingUploadSendsAtom).get(draftKey());
       if (pending?.room === room) pending.finish('dispose');
       const items = store.get(uploads);
-      disposeDraftUploadSends(mx, items);
+      disposeDraftUploadSends(mx, store, items);
       discardAppThreadComposerDraft(mx, store, roomId, view, items);
     },
   };

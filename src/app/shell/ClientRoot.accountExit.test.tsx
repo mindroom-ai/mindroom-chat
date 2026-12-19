@@ -267,14 +267,8 @@ describe('ClientRoot when an account session ends', () => {
         createClient() as never,
         { room: { roomId: ROOM_ID } as never, items: [paste] },
         () =>
-          offerUploadRecovery(
-            store,
-            userId,
-            key,
-            caption,
-            [paste],
-            () => isDraftSessionRetained(sessionId),
-            () => {}
+          offerUploadRecovery(store, userId, key, caption, [paste], () =>
+            isDraftSessionRetained(sessionId)
           )
       )!;
       pending.finish('restore');
