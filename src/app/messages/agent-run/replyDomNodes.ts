@@ -23,6 +23,9 @@ export const createReplySlotNode = (slot: ReplySlot, paragraph?: Element): Eleme
 export const getReplySlot = (node: DOMNode | ChildNode | undefined): ReplySlot | undefined =>
   node && isDomElementNode(node) ? (node as SlotElement)[REPLY_SLOT] : undefined;
 
+export const firstCanvasSlotIndex = (nodes: readonly ChildNode[]): number =>
+  nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
+
 const INLINE_TAGS = new Set('a b br code del em font i s span strike strong sub sup u'.split(' '));
 const BLOCK_TAGS = new Set(
   'blockquote details div h1 h2 h3 h4 h5 h6 hr ol p pre table ul'.split(' ')

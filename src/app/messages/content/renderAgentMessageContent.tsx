@@ -51,11 +51,12 @@ import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
-import { ReplyReasoning, type ReplyReasoningProps } from '../agent-run/Reasoning';
+import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
-import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
+import { prepareAgentReplyDom } from '../agent-run/replyDom';
+import { firstCanvasSlotIndex, getReplySlot, parseRenderedHtml } from '../agent-run/replyDomNodes';
 import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
 import { TranscribingPlaceholder } from '../agent-run/TranscribingPlaceholder';
@@ -235,7 +236,6 @@ function AgentRenderBody({
             if (canvases?.has(slot.eventId))
               return (
                 <InlineCanvasAnswerSlot
-                  key={slot.eventId}
                   eventId={slot.eventId}
                   label={slot.label}
                   fallback={domToReact([domNode], resolved)}
@@ -385,10 +385,9 @@ function AgentReplyBody({
   const roomId = mEvent?.getRoomId();
   const canvases =
     canvasBody &&
-    fromMindroomAgent &&
+    foldsWork &&
     !options.readOnly &&
     !options.passive &&
-    !options.highlightRegex &&
     mEvent?.getId() === foldEventId &&
     foldEventId &&
     !mEvent?.isRedacted()
@@ -415,10 +414,9 @@ function AgentReplyBody({
   );
   // A same-owner sidecar preview is not a new answer (or a source of binding authority).
   const lastPlaced = useRef<{ id: string; plan: NonNullable<typeof prepared> }>(undefined);
+  const last = lastPlaced.current;
   const plan =
-    canvasBody === 'loading' && canvases && lastPlaced.current?.id === foldEventId
-      ? (lastPlaced.current?.plan ?? prepared)
-      : prepared;
+    canvasBody === 'loading' && canvases && last && last.id === foldEventId ? last.plan : prepared;
   useLayoutEffect(() => {
     if (canvasBody !== 'loading') {
       lastPlaced.current =
@@ -447,9 +445,7 @@ function AgentReplyBody({
       compactions.every(({ status }) => status === 'success') ? compactions : []
     );
   }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
-  const canvasStart = plan?.canvasPlaced
-    ? (displayDom?.findIndex((node) => getReplySlot(node)?.kind === 'canvas') ?? -1)
-    : -1;
+  const canvasStart = displayDom ? firstCanvasSlotIndex(displayDom) : -1;
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -480,57 +476,41 @@ function AgentReplyBody({
     );
   };
 
-  const wrapReasoning = (body: ReplyReasoningProps['children']) => (
-    <ReplyReasoning
-      content={reasoningContent}
-      html={bodyEmpty ? undefined : html}
-      parsedDom={bodyEmpty ? undefined : plan?.nodes}
-      toolCallIndexes={fold?.toolCallIndexes}
-      htmlReactParserOptions={htmlReactParserOptions}
-    >
-      {body}
-    </ReplyReasoning>
-  );
-
   const split = fold?.split;
-  const renderFold = (renderWork: typeof renderDom) => (
-    <FinishedWorkFold
-      foldKey={`finished-work:${foldEventId}`}
-      durationMs={workDurationMs}
-      whole={renderWork(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))}
-      stableAnswer={
-        canvasStart < 0 ? undefined : renderDom(split?.answer ?? displayDom?.slice(canvasStart))
-      }
-      folded={
-        split && {
-          work: renderWork(split.work),
-          answer: canvasStart < 0 ? renderDom(split.answer) : null,
-        }
-      }
-    />
-  );
-
-  let main: ReactNode;
-  if (!foldsWork || foldEventId === undefined) {
-    main = wrapReasoning(renderDom(displayDom));
-  } else if (canvasStart < 0) {
-    main = renderFold((nodes) => wrapReasoning(renderDom(nodes)));
-  } else {
-    // Both slots need the same reasoning anchors, including tools that follow a Canvas.
-    main = wrapReasoning((top, activity) =>
-      renderFold((nodes) => (
-        <>
-          {top}
-          {renderDom(nodes)}
-          {activity}
-        </>
-      ))
-    );
-  }
-
   return (
     <FootnoteScopeProvider>
-      {main}
+      <ReplyReasoning
+        content={reasoningContent}
+        html={bodyEmpty ? undefined : html}
+        parsedDom={bodyEmpty ? undefined : plan?.nodes}
+        toolCallIndexes={fold?.toolCallIndexes}
+        htmlReactParserOptions={htmlReactParserOptions}
+      >
+        {(wrapBody) => {
+          if (!foldsWork || foldEventId === undefined) return wrapBody(renderDom(displayDom));
+          // Work and answer share reasoning anchors. The placed answer stays in the second
+          // sibling slot when the work becomes foldable, so its running iframe is not moved.
+          return (
+            <FinishedWorkFold
+              foldKey={`finished-work:${foldEventId}`}
+              durationMs={workDurationMs}
+              whole={
+                !split && (
+                  <>
+                    {wrapBody(
+                      renderDom(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))
+                    )}
+                    {canvasStart >= 0 && renderDom(displayDom?.slice(canvasStart))}
+                  </>
+                )
+              }
+              folded={
+                split && { work: wrapBody(renderDom(split.work)), answer: renderDom(split.answer) }
+              }
+            />
+          );
+        }}
+      </ReplyReasoning>
       {!plan?.questionPlaced && renderQuestionCard ? renderQuestionCard(false) : null}
     </FootnoteScopeProvider>
   );

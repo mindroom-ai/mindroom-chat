@@ -75,16 +75,12 @@ const withHighlight = (
 /** Keep prose keys local to each run so inserting prose cannot move a running iframe. */
 const renderReplyDom = (dom: readonly ChildNode[], options: HTMLReactParserOptions): ReactNode => {
   const nodes = cloneDomNodes(dom);
-  const firstCanvas = nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
-  if (firstCanvas < 0) return domToReact(nodes, options);
-
   const parts: ReactNode[] = [];
   let start = 0;
   let proseKey = 'before-canvases';
-  for (let i = firstCanvas; i < nodes.length; i += 1) {
-    const node = nodes[i];
+  for (const [i, node] of nodes.entries()) {
     const slot = getReplySlot(node);
-    if (!node || slot?.kind !== 'canvas') continue;
+    if (slot?.kind !== 'canvas') continue;
     parts.push(
       <Fragment key={proseKey}>{domToReact(nodes.slice(start, i), options)}</Fragment>,
       <Fragment key={`canvas:${slot.eventId}`}>{domToReact([node], options)}</Fragment>
@@ -92,6 +88,7 @@ const renderReplyDom = (dom: readonly ChildNode[], options: HTMLReactParserOptio
     start = i + 1;
     proseKey = `after:${slot.eventId}`;
   }
+  if (start === 0) return domToReact(nodes, options);
   parts.push(<Fragment key={proseKey}>{domToReact(nodes.slice(start), options)}</Fragment>);
   return parts;
 };

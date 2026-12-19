@@ -3,7 +3,13 @@ import { isText, type ChildNode } from 'domhandler';
 import { MINDROOM_TOOL_REF_ICON, parseToolRefHtml } from '../html/blocks';
 import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { isDomElementNode, splitLeadingToolRefs } from './toolRefDom';
-import { cloneDomNodes, domContainsText, getReplySlot, isBlankOrBreak } from './replyDomNodes';
+import {
+  cloneDomNodes,
+  domContainsText,
+  firstCanvasSlotIndex,
+  getReplySlot,
+  isBlankOrBreak,
+} from './replyDomNodes';
 import { inspectRenderedToolCalls } from '../html/HtmlBlocks';
 import { placeReasoningSegments } from './reasoningSegments';
 
@@ -117,7 +123,7 @@ export const splitFinishedWorkDom = (
 ): FinishedWorkDomResult => {
   const nodes = cloneDomNodes(dom);
   // Later work in a streaming answer cannot swallow a Canvas that already runs in it.
-  const firstCanvas = nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
+  const firstCanvas = firstCanvasSlotIndex(nodes);
   const workNodes = firstCanvas < 0 ? nodes : nodes.slice(0, firstCanvas);
   const inspect = (part: readonly ChildNode[]) =>
     domContainsText(part, MINDROOM_TOOL_REF_ICON)
@@ -132,11 +138,14 @@ export const splitFinishedWorkDom = (
       [...placeReasoningSegments(foldableCompactions, toolCallIndexes).keys()].some(
         (anchor) => anchor === 0 || indexes.includes(anchor)
       ));
-  // Reply slots (like restart notices) aren't an answer on their own.
+  // Restarts and questions do not make an answer on their own, but a Canvas does.
   const canFoldCompactionsAbove = (answer: ChildNode[]) =>
     hasFoldableCompactions &&
     hasVisibleWork(
-      answer.filter((node) => !getReplySlot(node) || getReplySlot(node)?.kind === 'canvas')
+      answer.filter((node) => {
+        const slot = getReplySlot(node);
+        return !slot || slot.kind === 'canvas';
+      })
     );
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
@@ -146,20 +155,17 @@ export const splitFinishedWorkDom = (
   const drawn = new Set(indexes);
   let end = lastNode + 1;
   for (;;) {
-    const tail = nodes.slice(end);
-    const workTail = firstCanvas < 0 ? tail : workNodes.slice(end);
-    const drawnInTail = inspect(workTail).lastNode;
-    if (drawnInTail < 0) {
-      const last = nodes[end - 1];
-      const cut = last && cutAfterCallsDom(last);
-      if (!cut) return { toolCallIndexes };
-      const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
-      const answer = cloneDomNodes([...cut[1], ...tail]);
-      if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes };
-      const canSplit =
-        (hasVisibleWork(work, drawn) && hasVisibleWork(answer)) || canFoldCompactionsAbove(answer);
-      return canSplit ? { toolCallIndexes, split: { work, answer } } : { toolCallIndexes };
-    }
+    const drawnInTail = inspect(workNodes.slice(end)).lastNode;
+    if (drawnInTail < 0) break;
     end += drawnInTail + 1;
   }
+  const last = nodes[end - 1];
+  const cut = last && cutAfterCallsDom(last);
+  if (!cut) return { toolCallIndexes };
+  const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
+  const answer = cloneDomNodes([...cut[1], ...nodes.slice(end)]);
+  if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes };
+  const canSplit =
+    (hasVisibleWork(work, drawn) && hasVisibleWork(answer)) || canFoldCompactionsAbove(answer);
+  return canSplit ? { toolCallIndexes, split: { work, answer } } : { toolCallIndexes };
 };
