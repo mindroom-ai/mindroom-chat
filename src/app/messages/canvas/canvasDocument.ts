@@ -563,18 +563,24 @@ const pageStyle = (
   inline: boolean,
   width: number | undefined,
   readOnly: boolean
-): string =>
-  `<style>${canvasThemeCss(theme)}${
+): string => {
+  const fitted = inline && !readOnly && width === undefined;
+  // Contain margins without overriding native hiding or author display rules. A hidden body
+  // has no box, so leave a positive height on the root for the existing size reporter.
+  const flow = fitted
+    ? '@layer{body:where(:not([hidden])){display:flow-root}html:where(:has(body[hidden])){min-height:1px}}'
+    : '';
+  return `<style>${canvasThemeCss(theme)}${
     inline
       ? BASE_STYLE.replace(
           'padding:16px;background:var(--mr-bg)',
-          // Count child margins in the fitted body and report a positive height even when empty.
-          width === undefined
-            ? `padding:${readOnly ? '8px' : '0'};background:transparent;position:relative;display:flow-root;min-height:1px`
+          fitted
+            ? 'padding:0;background:transparent;position:relative;min-height:1px'
             : 'padding:8px;background:transparent;position:relative'
         )
       : BASE_STYLE
-  }</style>`;
+  }${flow}</style>`;
+};
 
 const canvasDocumentHead = (policy: string): string =>
   '<!doctype html><html><head><meta charset="utf-8">' +

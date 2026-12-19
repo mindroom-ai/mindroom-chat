@@ -1066,11 +1066,24 @@ describe('inline canvas sizing', () => {
   it('fits transparent inline pages flush, preserving the fixed-width and panel insets', () => {
     const page = buildCanvasPage('', 'light', undefined, false, {}, { inline: true });
     expect(page).toContain('padding:0;background:transparent;position:relative');
-    expect(page).toContain('display:flow-root');
+    expect(page).toContain('@layer{body:where(:not([hidden])){display:flow-root}');
+    expect(page).toContain('html:where(:has(body[hidden])){min-height:1px}');
     expect(page).toContain('min-height:1px');
     const fixed = buildCanvasPage('', 'light', undefined, false, {}, { inline: true, width: 960 });
     expect(fixed).toContain('padding:8px;background:transparent;position:relative');
     expect(fixed).not.toContain('min-height:1px');
+    expect(fixed).not.toContain('display:flow-root');
+    const readOnly = buildCanvasPage(
+      '',
+      'light',
+      undefined,
+      false,
+      {},
+      { inline: true, readOnly: true }
+    );
+    expect(readOnly).toContain('padding:8px;background:transparent;position:relative');
+    expect(readOnly).not.toContain('display:flow-root');
+    expect(readOnly).not.toContain('min-height:1px');
     const panel = buildCanvasPage('', 'light');
     expect(panel).toContain('padding:16px;background:var(--mr-bg)');
     expect(panel).not.toContain('position:relative');

@@ -290,9 +290,11 @@ test('an inline canvas follows absolutely positioned content as it grows, shrink
   await sendInlineCanvas(
     room,
     'Positioned mockup',
-    `<div id="box" style="position:absolute;top:0;left:0;right:0;height:400px;transition:height 0.3s linear">
+    `<style>@layer { :where(body.revealed) { display: block } }</style>
+    <div id="box" style="position:absolute;top:0;left:0;right:0;height:400px;transition:height 0.3s linear">
       <button id="toggle" onclick="box.style.height = box.style.height === '700px' ? '250px' : '700px'">Resize</button>
       <button onclick="box.hidden = true">Hide content</button>
+      <button onclick="document.body.hidden = true">Hide page</button>
     </div>`
   );
   await expect(page.locator('iframe[title="Positioned mockup"]')).toBeVisible({ timeout: 60_000 });
@@ -308,6 +310,21 @@ test('an inline canvas follows absolutely positioned content as it grows, shrink
   await toggle.click();
   await expect.poll(height, { timeout: 10_000 }).toBe(700);
   await toggle.click();
+  await expect.poll(height, { timeout: 10_000 }).toBe(250);
+  const hidePage = inner.getByText('Hide page', { exact: true });
+  await hidePage.focus();
+  await expect(hidePage).toBeFocused();
+  await hidePage.press('Enter');
+  await expect(inner.locator('#box')).toBeHidden();
+  await expect(hidePage).not.toBeFocused();
+  await expect.poll(height, { timeout: 10_000 }).toBe(80);
+  const body = inner.locator('body');
+  await body.evaluate((body) => {
+    body.classList.add('revealed');
+    body.hidden = false;
+  });
+  await expect(body).toHaveCSS('display', 'block');
+  await expect(toggle).toBeVisible();
   await expect.poll(height, { timeout: 10_000 }).toBe(250);
   await inner.getByRole('button', { name: 'Hide content' }).click();
   await expect(inner.locator('#box')).toBeHidden();
