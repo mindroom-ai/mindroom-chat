@@ -153,6 +153,19 @@ export const matrixFetch = async <T>(
   return body as T;
 };
 
+export const postReadReceipt = (
+  homeserver: string,
+  accessToken: string,
+  roomId: string,
+  eventId: string,
+  threadId: string
+) =>
+  matrixFetch(
+    homeserver,
+    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+    { method: 'POST', accessToken, body: JSON.stringify({ thread_id: threadId }) }
+  );
+
 export const loginToMatrix = async (
   homeserver: string,
   username: string,
@@ -230,12 +243,12 @@ export const createPrivateSpace = async (
     },
   });
 
-export const threadRelation = (rootId: string) => ({
+export const threadRelation = (rootId: string, replyTo = rootId) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
     is_falling_back: true,
-    'm.in_reply_to': { event_id: rootId },
+    'm.in_reply_to': { event_id: replyTo },
   },
 });
 

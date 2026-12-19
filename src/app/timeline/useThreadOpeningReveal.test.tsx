@@ -40,6 +40,7 @@ type Props = {
   rows?: MatrixEvent[];
   geometry: Geometry;
   tookOver?: boolean;
+  beforeReveal?: () => void;
 };
 
 const shown: { hidden?: boolean } = {};
@@ -51,6 +52,7 @@ function Harness({
   rows = messages(21),
   geometry,
   tookOver = false,
+  beforeReveal,
 }: Props) {
   shown.hidden = useThreadOpeningReveal({
     viewKey,
@@ -59,6 +61,7 @@ function Harness({
     rows,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
+    beforeReveal,
   });
   return null;
 }
@@ -99,6 +102,17 @@ describe('useThreadOpeningReveal', () => {
     // Shown once, the rows stay shown, wherever the reader goes.
     render({ geometry: AT_TOP });
     expect(shown.hidden).toBe(false);
+  });
+
+  it.each([false, true])('reveals at the end (reader took over: %s)', (tookOver) => {
+    const beforeReveal = vi.fn(() => expect(shown.hidden).toBe(true));
+    render({ geometry: AT_TOP, beforeReveal });
+    expect(beforeReveal).not.toHaveBeenCalled();
+
+    render({ geometry: AT_END, tookOver, beforeReveal });
+    expect(shown.hidden).toBe(false);
+    render({ geometry: AT_END, tookOver, beforeReveal });
+    expect(beforeReveal).toHaveBeenCalledTimes(tookOver ? 0 : 1);
   });
 
   it('reads geometry only when the view, rows or virtual range can change the reveal', () => {

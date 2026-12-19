@@ -89,7 +89,9 @@ import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isTimelineAtLiveEnd,
+  TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import {
@@ -104,6 +106,8 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
@@ -1216,6 +1220,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => !bottomFollow.isOpeningThread(visit),
     [bottomFollow, visit]
   );
+  const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1223,6 +1228,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     scrollRef,
     readerTookOver,
+    beforeReveal: () => {
+      const scroller = scrollRef.current;
+      if (!scroller || !visitOpensAtLatest || forkAt || session.targets.getPending()) return;
+      const row = getUnreadThreadOpeningRow(
+        threadState.thread,
+        viewerId,
+        scroller,
+        (event, id) =>
+          threadHiddenIds.has(id) ||
+          closedBreakKeys.has(id) ||
+          ignoredUsersSet.has(event.getSender() ?? '') ||
+          isHiddenBeforeTurnFolds(event) ||
+          isTurnQuietMarker(event)
+      );
+      if (!row) return;
+      const { top } = readableScrollBounds(scroller);
+      if (row.getBoundingClientRect().top >= top - TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX) return;
+      bottomFollow.disarm();
+      holdFinishUntilLatest.current.value = scrollToElement(row, {
+        align: 'start',
+        behavior: 'instant',
+      });
+    },
     readerScrolled: threadUserScrolled,
     scrollOffset: virtualizer.scrollOffset,
     contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
@@ -1257,6 +1285,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
     displayOnlyEvent,
+    // After landing on an unread reply, defer partial-visibility finish receipts until Latest
+    // without hiding the reply-above affordance.
+    canReadFinish: holdFinishUntilLatest.current.value
+      ? () => {
+          const scroller = scrollRef.current;
+          if (scroller && atLiveEndRef.current && isAtLatestEdge(scroller))
+            holdFinishUntilLatest.current.value = false;
+          return !holdFinishUntilLatest.current.value;
+        }
+      : undefined,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
       if (thread) {
@@ -1289,7 +1327,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadId,
       threadInitialRenderMode,
       threadEvents: readThreadEvents,
-      threadTailLoaded: threadTailLoaded && !restoring,
+      threadTailLoaded: threadTailLoaded && !restoring && !hideOpeningThreadRows,
       timelineAtLiveEnd: timelineAtLiveEnd && !restoring,
     }
   );

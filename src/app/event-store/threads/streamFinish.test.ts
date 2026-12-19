@@ -2,7 +2,7 @@ import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matr
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getEditedEvent } from '../../matrix/room';
-import { getThreadUnread } from './roomThreadList';
+import { getThreadUnread, getUnreadThreadReply } from './roomThreadList';
 import { getFinishingEdit } from './streamFinish';
 
 // A streamed reply read half-way is unread again when it finishes: the server counts the
@@ -12,11 +12,11 @@ const ROOM_ID = '!stream-unread:example.org';
 const USER_ID = '@reader:example.org';
 const HELPER = '@helper:example.org';
 
-const event = (id: string, ts: number, content: Record<string, unknown>) =>
+const event = (id: string, ts: number, content: Record<string, unknown>, sender = HELPER) =>
   new MatrixEvent({
     event_id: id,
     room_id: ROOM_ID,
-    sender: HELPER,
+    sender,
     type: 'm.room.message',
     origin_server_ts: ts,
     content,
@@ -83,6 +83,29 @@ describe('getThreadUnread, a streamed reply', () => {
     reply.makeReplaced(edit('$finish', 3000, 'completed'));
 
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
+
+  it('selects the earlier reply when it finishes after the reader reads a later reply', async () => {
+    const { room, thread, reply } = await setup();
+    const later = event(
+      '$later',
+      3000,
+      {
+        msgtype: 'm.text',
+        body: 'The second checklist is ready.',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      },
+      '@second-helper:example.org'
+    );
+    thread.addEvent(later, false);
+    await vi.waitFor(() => expect(thread.events.at(-1)).toBe(later));
+    expect(getUnreadThreadReply(thread, USER_ID)).toBe(later);
+    room.addReceipt(receipt('$later', 3500));
+    expect(getUnreadThreadReply(thread, USER_ID)).toBeUndefined();
+
+    reply.makeReplaced(edit('$finish', 4000, 'completed'));
+
+    expect(getUnreadThreadReply(thread, USER_ID)).toBe(reply);
   });
 
   it.each(['stream status', 'AI run status'])(
