@@ -1,7 +1,7 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import type { RecipeVariants } from '@vanilla-extract/recipes';
 import classNames from 'classnames';
-import { Button as kitButton } from './Button.css';
+import { Button as kitButton, ButtonFace } from './Button.css';
 
 export type KitButtonProps = Omit<ComponentPropsWithRef<'button'>, 'color'> &
   RecipeVariants<typeof kitButton> & { before?: ReactNode; after?: ReactNode };
@@ -23,9 +23,11 @@ export function KitButton({
       type={type}
       className={classNames(kitButton({ tone, size, fill }), className)}
     >
-      {before}
-      {children}
-      {after}
+      <span className={ButtonFace}>
+        {before}
+        {children}
+        {after}
+      </span>
     </button>
   );
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { localDigits } from '../../lib/localDigits';
@@ -12,6 +12,7 @@ import type { WorkflowRunCard as WorkflowRunCardData } from '../../matrix/protoc
 import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
+import { KitButton } from '../../ui/kit/Button';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualExpansionState';
 import { VisuallyHidden } from '../question/QuestionCard.css';
 import { getWorkflowRunStore, selectWorkflowRun, useWorkflowRun } from '../live/workflowRunStore';
@@ -106,6 +107,7 @@ export function WorkflowRunCard({
     `${DISCLOSURE_KEY_PREFIX}workflow-receipt:${eventId ?? card.run}`
   );
   const panelId = useId();
+  const toggleId = `${panelId}-toggle`;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
@@ -127,10 +129,10 @@ export function WorkflowRunCard({
   const phases = view.graph?.phases.length ? view.graph.phases : card.phases;
   const graphButton =
     view.graph && (!displayedRoom || displayedRoom.roomId === roomId) ? (
-      <Button
+      <KitButton
         type="button"
-        size="300"
-        variant="Primary"
+        size="sm"
+        tone="primary"
         fill="Soft"
         className={css.GraphAction}
         onClick={() => {
@@ -138,8 +140,8 @@ export function WorkflowRunCard({
           openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
         }}
       >
-        <Text size="B300">{t('mindroomUi.workflowRun.graph')}</Text>
-      </Button>
+        <Text as="span" size="B300">{t('mindroomUi.workflowRun.graph')}</Text>
+      </KitButton>
     ) : null;
 
   const footerGraph = !finished && graphButton;
@@ -177,6 +179,7 @@ export function WorkflowRunCard({
         <>
           <div className={css.ReceiptHeader}>
             <button
+              id={toggleId}
               ref={toggleRef}
               className={css.Toggle}
               type="button"
@@ -210,6 +213,11 @@ export function WorkflowRunCard({
               <Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
             </button>
             {graphButton}
+            {graphButton && (
+              // The end gutter activates the same toggle without overlaying Graph or adding a stop.
+              // eslint-disable-next-line jsx-a11y/label-has-associated-control -- The button names itself.
+              <label className={css.ReceiptGutter} htmlFor={toggleId} aria-hidden="true" />
+            )}
           </div>
           <div ref={panelRef} id={panelId} hidden={!open}>
             <div className={css.Body}>

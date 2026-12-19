@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { ButtonFace, InsetButtonFace } from '../../ui/kit/Button.css';
 import { textFieldInset } from '../../ui/kit/Fields.css';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
@@ -232,28 +233,32 @@ export const ShelfItem = style({
 export const Nested = style({ minInlineSize: 0, maxInlineSize: '100%' });
 export const ReceiptHeader = style({
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'stretch',
   minInlineSize: 0,
   position: 'relative',
   isolation: 'isolate',
 });
+export const ReceiptGutter = style({ flex: `0 0 ${space.S200}`, cursor: 'pointer' });
 export const Toggle = style([
   disclosure.Header,
   {
     flex: 1,
     minInlineSize: 0,
     selectors: {
-      // Extend the toggle's hit area behind the sibling Graph button.
+      // Only paint spans the header; the two controls and end gutter own separate flow cells.
       '&::before': {
         content: '""',
         position: 'absolute',
         inset: 0,
         zIndex: -1,
         borderRadius: 'inherit',
+        pointerEvents: 'none',
       },
       // Outrank the shared header in any CSS order so only ::before paints hover and focus.
       [`${ReceiptHeader} > &:hover`]: { background: 'transparent' },
-      '&:hover::before': { background: disclosure.HeaderHoverBackground },
+      [`&:hover::before, ${ReceiptHeader}:has(> ${ReceiptGutter}:hover) > &::before`]: {
+        background: disclosure.HeaderHoverBackground,
+      },
       [`${ReceiptHeader} > &:focus-visible`]: { outline: 'none' },
       '&:focus-visible::before': {
         outline: `2px solid ${color.Primary.Main}`,
@@ -284,12 +289,13 @@ export const ShelfToggle = style([
     },
   },
 ]);
-export const GraphAction = style({
+const graphAction = style({
   flexShrink: 0,
-  selectors: {
-    [`${ReceiptHeader} &`]: { position: 'relative', zIndex: 1, marginInlineEnd: space.S200 },
-  },
+  maxInlineSize: '100%',
+  selectors: { [`${ReceiptHeader} > &`]: { maxInlineSize: '50%' } },
+  '@media': { 'not (pointer: coarse)': { minBlockSize: 0 } },
 });
+export const GraphAction = style([InsetButtonFace, graphAction]);
 export const HeaderText = style({ flex: 1, minInlineSize: 0 });
 export const ReceiptTitle = style({
   ...ellipsis,
@@ -362,13 +368,17 @@ export const Metric = style({
 export const Muted = style(muted);
 export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
 export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });
-globalStyle(`${GraphAction}:enabled, ${Actions} button`, {
+const compactAction = {
   blockSize: 'auto',
   minBlockSize: toRem(26),
   paddingBlock: toRem(2),
   paddingInline: toRem(9),
   borderRadius: radii.R300,
   borderWidth: borderWidth.B300,
-  borderStyle: 'solid',
+  borderStyle: 'solid' as const,
   borderColor: 'color-mix(in srgb, currentColor 24%, transparent)',
+};
+globalStyle(`${Actions} button:not(.${graphAction})`, compactAction);
+globalStyle(`${graphAction}.${graphAction} > ${ButtonFace}`, {
+  '@media': { 'not (pointer: coarse)': compactAction },
 });
