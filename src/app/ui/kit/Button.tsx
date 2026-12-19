@@ -9,6 +9,8 @@ export type KitButtonProps = Omit<ComponentPropsWithRef<'button'>, 'color'> &
 export function KitButton({
   tone = 'neutral',
   size = 'md',
+  pill = false,
+  fullWidth = false,
   fill = tone === 'primary' ? 'Solid' : 'Soft',
   type = 'button',
   className,
@@ -21,7 +23,7 @@ export function KitButton({
     <button
       {...props}
       type={type}
-      className={classNames(kitButton({ tone, size, fill }), className)}
+      className={classNames(kitButton({ tone, size, fill, pill, fullWidth }), className)}
     >
       <span className={ButtonFace}>
         {before}

@@ -1,4 +1,4 @@
-import { createVar, fallbackVar, style, type StyleRule } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style, type StyleRule } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
@@ -97,6 +97,11 @@ const neutralSoft = paint(
   neutralShadow
 );
 
+const statusTones = [
+  ['warning', color.Warning],
+  ['success', color.Success],
+] as const;
+
 // Folds paints the two spinner paths from the selected variant's Main/OnMain tokens.
 export const CriticalSpinner = style({
   vars: {
@@ -161,11 +166,32 @@ export const Button = recipe({
         borderRadius: toRem(9),
         fontSize: toRem(13),
       },
+      lg: {
+        ...proportions(40, 16, { [faceRadius]: toRem(10) }),
+        borderRadius: toRem(10),
+        fontSize: toRem(14),
+        gap: toRem(8),
+      },
+      xl: {
+        ...proportions(48, 20, { [faceRadius]: toRem(12) }),
+        borderRadius: toRem(12),
+        fontSize: toRem(16),
+        gap: toRem(12),
+      },
     },
+    pill: {
+      true: {
+        vars: { [faceRadius]: config.radii.Pill },
+        selectors: { '&&': { borderRadius: config.radii.Pill } },
+      },
+    },
+    fullWidth: { true: { inlineSize: '100%' } },
     tone: {
       neutral: { color: color.Surface.OnContainer },
       primary: { color: color.Primary.Main },
       critical: { color: color.Critical.Main },
+      warning: { color: color.Warning.OnContainer },
+      success: { color: color.Success.OnContainer },
     },
     fill: {
       Soft: {},
@@ -177,6 +203,33 @@ export const Button = recipe({
     },
   },
   compoundVariants: [
+    ...statusTones.flatMap(([tone, palette]) => {
+      // Light Success.Main is below 4.5:1 against its OnMain text.
+      const success = tone === 'success';
+      return [
+        {
+          variants: { tone, fill: 'Soft' as const },
+          style: {
+            ...paint(palette.Container, palette.ContainerLine),
+            selectors: {
+              [hover]: paint(palette.ContainerHover),
+              [active]: paint(palette.ContainerActive),
+            },
+          },
+        },
+        {
+          variants: { tone, fill: 'Solid' as const },
+          style: {
+            ...paint(success ? palette.MainHover : palette.Main, palette.MainLine),
+            color: palette.OnMain,
+            selectors: {
+              [hover]: paint(success ? palette.MainActive : palette.MainHover),
+              [active]: paint(success ? palette.MainLine : palette.MainActive),
+            },
+          },
+        },
+      ];
+    }),
     {
       variants: { tone: 'neutral', fill: 'Soft' },
       style: {
@@ -254,4 +307,8 @@ export const Button = recipe({
       },
     },
   ],
+});
+
+globalStyle(`.${Button.classNames.variants.fullWidth.true} > ${ButtonFace}`, {
+  '@media': { [coarse]: { inlineSize: '100%' } },
 });

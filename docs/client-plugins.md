@@ -202,7 +202,9 @@ See [anchored dialog popovers and floating surfaces](design/components.md#anchor
 
 #### Standard controls (version 90)
 
-The existing SDK `Button` and `ButtonProps` are unchanged.
+The existing SDK `Button` and `ButtonProps` keep their defaults.
+Starting in SDK version 91, `Button` also accepts `size="lg"` or `size="xl"`, `tone="warning"` or `tone="success"`, and boolean `pill` and `fullWidth` props.
+Warning and success default to `fill="Soft"` and also support `Solid` and `None`.
 `IconButton`, `Chip` and `MenuItem` now default to `type="button"` when rendering a button, without adding a default type to links.
 This behavior applies on updated hosts regardless of the plugin's declared `apiVersion`.
 Set `type="submit"` explicitly on shared controls that are meant to submit a form.
@@ -289,7 +291,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 90), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 91), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -385,6 +387,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
+- Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
 
 ## Page zoom
 
