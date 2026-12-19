@@ -16,7 +16,7 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import { roomHeader } from '../helpers/roomMenu';
+import { openRoomPins, roomHeader } from '../helpers/roomMenu';
 import { panelLocator } from '../helpers/sidePanels';
 
 const QUESTION = 'Which format should I export?';
@@ -84,6 +84,36 @@ const setup = async (page: Page) => {
   };
   return { agent, ask, open, reader, roomId };
 };
+
+test('side-by-side recommended pill faces have the same height', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { ask, open, reader, roomId } = await setup(page);
+  const questionId = await ask(ANSWER, 'Workbook with totals');
+  await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'm.room.pinned_events', '', {
+    pinned: [questionId],
+  });
+  await open();
+  // The pin preview shows the recommendation on a second line, without a shortcut keycap.
+  await openRoomPins(page);
+  const card = page.getByRole('dialog', { name: 'Pinned Messages' }).locator('[data-question-card]');
+  const recommended = card.getByRole('button', { name: /Workbook/ });
+  await expect(recommended).toBeEnabled({ timeout: 30_000 });
+  await expect(recommended.locator('kbd')).toHaveCount(0);
+  await expect(card.locator('[data-question-stacked]')).toHaveCount(0);
+
+  const faces = card.locator('button[aria-pressed] > span > span');
+  await expect(faces).toHaveCount(2);
+  const [plain, suggested] = await faces.evaluateAll((pills) =>
+    pills.map((pill) => {
+      const { top, height } = pill.getBoundingClientRect();
+      return { top, height };
+    })
+  );
+  expect(plain?.height).toBeGreaterThan(0);
+  expect(suggested).toEqual(plain);
+});
 
 test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
   page,
