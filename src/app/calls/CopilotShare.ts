@@ -78,18 +78,13 @@ export function agentShareBinding({
   const members = activeMemberships(session);
   const own = members.find((m) => m.userId === me && m.deviceId === device);
   const peer = members.find((m) => m.userId === agent);
-  const remote = peer && media.remoteParticipants.get(membershipIdentity(peer));
   const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
   const call = event?.getContent();
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
   const agentMembership = room.getMember(agent)?.membership;
   const joined = room.getJoinedMemberCount();
   const awaitingInvite =
-    agentMembership === 'invite' &&
-    joined === 1 &&
-    room.getInvitedMemberCount() === 1 &&
-    !peer &&
-    media.remoteParticipants.size === 0;
+    agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
     document.hidden ||
     !mx.clientRunning ||
@@ -111,10 +106,20 @@ export function agentShareBinding({
     me === agent ||
     media.state !== ConnectionState.Connected ||
     media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device }) ||
-    media.remoteParticipants.size > 1 ||
-    (peer && media.remoteParticipants.size === 1 && remote?.identity !== membershipIdentity(peer))
+    media.remoteParticipants.size > 1
   )
     return undefined;
+
+  const [identity, remote] = media.remoteParticipants.entries().next().value ?? [];
+  if (identity !== undefined) {
+    const expected = membershipIdentity({ userId: agent, deviceId: pinnedDevice ?? '' });
+    // Before the Matrix echo, a plausible SFU identity can only keep the picker waiting.
+    const plausible =
+      pinnedDevice === undefined
+        ? identity.startsWith(expected) && identity.length > expected.length
+        : identity === expected;
+    if (!plausible || remote?.identity !== identity) return undefined;
+  }
   const readiness = mediaReadiness(remote);
   if (!readiness) return undefined;
   if (awaitingInvite || readiness === 'waiting' || !own || !peer || !remote) return 'waiting';

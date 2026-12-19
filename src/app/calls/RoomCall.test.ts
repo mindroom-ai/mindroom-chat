@@ -3285,7 +3285,7 @@ describe('agent-only screen publishing', () => {
     Reflect.deleteProperty(HTMLCanvasElement.prototype, 'captureStream');
   });
 
-  async function fixture(encrypted = true, liveDesktop?: LiveDesktopBridge) {
+  async function fixture(encrypted = true, liveDesktop?: LiveDesktopBridge, peerAtJoin = true) {
     const { call, mx, session, room } = setup({ encrypted, agentUserId: OTHER });
     const events = new EventEmitter();
     const signed = vi.fn(async () => ({ signedByOwner: true }));
@@ -3356,7 +3356,7 @@ describe('agent-only screen publishing', () => {
       isEncrypted: encrypted,
     });
     const pair = [membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE)];
-    session.setMemberships(pair);
+    if (peerAtJoin) session.setMemberships(pair);
     const track = Object.assign(inputTrack('safe-video'), { stop: vi.fn(), requestFrame: vi.fn() });
     const ctx = { drawImage: vi.fn(), fillRect: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -3480,8 +3480,12 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it('holds a first invitation but not a declined invitation or another member’s presence', async () => {
-    const { call, session, media, pair, participant, capture, roomEvents } = await fixture(false);
+  it('holds an early LiveKit agent through invitation and RTC echoes, but not rejection', async () => {
+    const { call, session, media, pair, participant, capture, roomEvents } = await fixture(
+      false,
+      undefined,
+      false
+    );
     let membership = 'invite';
     let joined = 1;
     let invited = 1;
@@ -3493,6 +3497,9 @@ describe('agent-only screen publishing', () => {
     media.remoteParticipants.clear();
     session.setMemberships(pair.slice(0, 1));
     expect(call.getState().copilotWaiting).toBe(true);
+    media.remoteParticipants.set(OTHER_IDENTITY, participant);
+    media.emit('ParticipantConnected', participant);
+    expect(call.getState().copilotWaiting).toBe(true);
     await call.setScreenShare(true);
     expect(capture.start).not.toHaveBeenCalled();
     expect(call.getState().copilotStatus).toBeUndefined();
@@ -3503,16 +3510,43 @@ describe('agent-only screen publishing', () => {
     membership = 'leave';
     roomEvents.emit('RoomState.members');
     expect(call.getState().copilotWaiting).toBe(false);
+    membership = 'invite';
+    invited = 1;
+    session.setMemberships(pair);
+    expect(call.getState().copilotWaiting).toBe(true);
+    await call.setScreenShare(true);
+    expect(capture.start).not.toHaveBeenCalled();
     membership = 'join';
     joined = 2;
     roomEvents.emit('RoomState.members');
-    expect(call.getState().copilotWaiting).toBe(true);
-    media.remoteParticipants.set(OTHER_IDENTITY, participant);
-    session.setMemberships(pair);
     expect(call.getState().copilotWaiting).toBe(false);
     expect(capture.start).not.toHaveBeenCalled();
+    await call.setScreenShare(true);
+    expect(capture.start).toHaveBeenCalledExactlyOnceWith({ agentId: OTHER, mediaE2EE: false });
     await call.leave();
   });
+
+  it.each([
+    [false, CAROL_IDENTITY, false],
+    [false, `${OTHER}:`, false],
+    [true, `${OTHER}:TABLET`, false],
+    [true, OTHER_IDENTITY, true],
+  ] as const)(
+    'rejects conflicting LiveKit evidence before RTC echoes (pinned: %s, identity: %s, E2EE: %s)',
+    async (pinned, identity, encrypted) => {
+      const { call, session, media, pair, capture } = await fixture(false, undefined, pinned);
+      media.remoteParticipants.clear();
+      session.setMemberships(pair.slice(0, 1));
+      expect(call.getState().copilotWaiting).toBe(true);
+      const { participant } = remoteDevice(media, identity, encrypted);
+      media.emit('ParticipantConnected', participant);
+      expect(call.getState().copilotWaiting).toBe(false);
+      await call.setScreenShare(true);
+      expect(call.getState().copilotStatus).toBe('unavailable');
+      expect(capture.start).not.toHaveBeenCalled();
+      await call.leave();
+    }
+  );
 
   it('does not call mixed encryption or a device that already left a startup delay', async () => {
     const { call, session, media, pair, participant, capture, roomEvents, rules } = await fixture();
