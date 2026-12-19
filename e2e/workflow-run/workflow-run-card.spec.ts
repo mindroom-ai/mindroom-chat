@@ -219,10 +219,9 @@ test.describe('finished workflow receipt touch ownership', () => {
         return seen;
       });
       await page.touchscreen.tap(x, y);
-      await expect.poll(() => inputs.evaluate((seen) => seen)).toEqual([
-        'touchstart:true',
-        'click:true',
-      ]);
+      await expect
+        .poll(() => inputs.evaluate((seen) => seen))
+        .toEqual(['touchstart:true', 'click:true']);
       await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
       await expect(details).toBeVisible({ visible: !opensGraph });
       await expect(panel).toHaveCount(opensGraph ? 1 : 0);
@@ -302,7 +301,8 @@ test.describe('finished workflow receipt touch ownership', () => {
         const inputs = await action.evaluateHandle((button) => {
           const seen: string[] = [];
           const record = (event: Event) => {
-            const hit = event.target instanceof Element && event.target.closest('button') === button;
+            const hit =
+              event.target instanceof Element && event.target.closest('button') === button;
             seen.push(`${event.type}:${String(event.isTrusted && hit)}`);
           };
           document.addEventListener('touchstart', record, true);
@@ -310,10 +310,9 @@ test.describe('finished workflow receipt touch ownership', () => {
           return seen;
         });
         await page.touchscreen.tap(x, y);
-        await expect.poll(() => inputs.evaluate((seen) => seen)).toEqual([
-          'touchstart:true',
-          'click:true',
-        ]);
+        await expect
+          .poll(() => inputs.evaluate((seen) => seen))
+          .toEqual(['touchstart:true', 'click:true']);
         await expect(toggle).toHaveAttribute('aria-expanded', opensGraph ? 'false' : 'true');
         await expect(details).toBeVisible({ visible: !opensGraph });
         await expect(panel).toHaveCount(opensGraph ? 1 : 0);

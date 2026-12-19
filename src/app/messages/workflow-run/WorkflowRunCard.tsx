@@ -139,7 +139,9 @@ export function WorkflowRunCard({
           openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
         }}
       >
-        <Text as="span" size="B300">{t('mindroomUi.workflowRun.graph')}</Text>
+        <Text as="span" size="B300">
+          {t('mindroomUi.workflowRun.graph')}
+        </Text>
       </KitButton>
     ) : null;
 

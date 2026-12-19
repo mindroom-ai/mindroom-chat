@@ -28,8 +28,7 @@ const bounds = (target: Locator) =>
 
 const buttonFace = (target: Locator) =>
   target.evaluate((button) => {
-    const paintsFill = (el: Element) =>
-      getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    const paintsFill = (el: Element) => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
     // On PR1 the native root still paints the compact face itself.
     const face = Array.from(button.children).find(paintsFill) ?? button;
     const { height, width, x, y } = face.getBoundingClientRect();
@@ -58,7 +57,12 @@ const expectBoxedHits = async (button: Locator) => {
     const { x, y, width, height } = node.getBoundingClientRect();
     const cx = x + width / 2;
     const cy = y + height / 2;
-    const axes = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    const axes = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const;
     const edges = axes.map(([dx, dy]) => {
       const at = (offset: number) =>
         document.elementsFromPoint(cx + dx * (width / 2 + offset), cy + dy * (height / 2 + offset));
@@ -69,9 +73,9 @@ const expectBoxedHits = async (button: Locator) => {
   expect.soft(width, 'native root width').toBeGreaterThanOrEqual(44);
   expect.soft(height, 'native root height').toBeGreaterThanOrEqual(44);
   expect.soft(center, 'the face does not intercept hits on the root').toBe(true);
-  expect.soft(edges, 'edge ownership ends at the native root').toEqual(
-    Array.from({ length: 4 }, () => ({ inside: true, outside: false }))
-  );
+  expect
+    .soft(edges, 'edge ownership ends at the native root')
+    .toEqual(Array.from({ length: 4 }, () => ({ inside: true, outside: false })));
 };
 
 // Unlike measureHitAreas, do not excuse a clipped target at a scroll boundary.

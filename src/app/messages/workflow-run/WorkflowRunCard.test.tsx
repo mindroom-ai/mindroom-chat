@@ -741,7 +741,13 @@ describe('WorkflowRunCard', () => {
     const outerKeyDown = vi.fn();
     const wrap = (card: ReturnType<typeof makeCard>) => (
       <div onKeyDown={outerKeyDown}>
-        <KitButton data-testid="ref-kit-primary" type="button" size="sm" tone="primary" fill="Soft" />
+        <KitButton
+          data-testid="ref-kit-primary"
+          type="button"
+          size="sm"
+          tone="primary"
+          fill="Soft"
+        />
         <Button data-testid="ref-primary" type="button" size="300" variant="Primary" fill="Soft" />
         <Button
           data-testid="ref-secondary"
