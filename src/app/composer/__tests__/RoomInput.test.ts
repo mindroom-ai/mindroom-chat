@@ -21,6 +21,7 @@ import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
+import type { ComposerActionsMenu } from '../ComposerActionsMenu';
 import { RoomInput } from '../RoomInput';
 import {
   createRoomInputPasteMarkerElement,
@@ -524,12 +525,15 @@ vi.mock('../useTypingStatusUpdater', () => ({
 }));
 
 vi.mock('../ComposerActionsMenu', () => ({
-  ComposerActionsMenu: ({
-    voiceAction,
-  }: {
-    voiceAction?: import('../ComposerActionsMenu').ComposerExtraVoiceAction;
-  }) =>
-    React.createElement(
+  ComposerActionsMenu: (props: React.ComponentProps<typeof ComposerActionsMenu>) => {
+    if (props.attachOnly) {
+      return React.createElement('button', {
+        'aria-label': 'Attach files',
+        onClick: props.onAttach,
+      });
+    }
+    const { voiceAction } = props;
+    return React.createElement(
       React.Fragment,
       null,
       React.createElement('button', { 'aria-label': 'More actions' }),
@@ -540,7 +544,8 @@ vi.mock('../ComposerActionsMenu', () => ({
           disabled: voiceAction.disabled,
           onClick: voiceAction.onSelect,
         })
-    ),
+    );
+  },
 }));
 vi.mock('../dictation/useDictationServer', () => ({
   useDictationServer: () => ({ available: false, confirmed: false, temporarilyUnavailable: false }),

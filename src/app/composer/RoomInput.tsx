@@ -89,7 +89,6 @@ import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSend
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerFormattingToolbar, ComposerInlineFormatting } from './ComposerFormattingToolbar';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
-import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
@@ -1926,7 +1925,8 @@ export function RoomInput({
               }
             />
             {ask && (
-              <ComposerAttachButton
+              <ComposerActionsMenu
+                attachOnly
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
               />

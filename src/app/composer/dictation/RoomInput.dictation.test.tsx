@@ -7,7 +7,7 @@ import { createEditor, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { ComposerExtraVoiceAction } from '../ComposerActionsMenu';
+import type { ComposerActionsMenu, ComposerExtraVoiceAction } from '../ComposerActionsMenu';
 import { RoomInput } from '../RoomInput';
 import { VoiceMessageIcon } from '../voice/VoiceMessageIcon';
 import { useRoomInputDictation } from './useRoomInputDictation';
@@ -123,14 +123,11 @@ vi.mock('../useRoomInputVoice', () => ({
 }));
 
 vi.mock('../ComposerActionsMenu', () => ({
-  ComposerActionsMenu: ({ voiceAction }: { voiceAction?: ComposerExtraVoiceAction }) => {
-    layoutState.actionsMenuVoiceAction = voiceAction;
+  ComposerActionsMenu: (props: React.ComponentProps<typeof ComposerActionsMenu>) => {
+    if (props.attachOnly) return <button type="button" aria-label="Attach" />;
+    layoutState.actionsMenuVoiceAction = props.voiceAction;
     return <button type="button" aria-label="More actions" data-testid="more-actions" />;
   },
-}));
-
-vi.mock('../ComposerAttachButton', () => ({
-  ComposerAttachButton: () => <button type="button" aria-label="Attach" />,
 }));
 
 vi.mock('../ComposerSendButton', () => ({
@@ -503,6 +500,8 @@ describe('RoomInput dictation layout and submit guard', () => {
     });
 
     expect(inSlot('before', 'ask-pickers')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Attach' })).toBeTruthy();
+    expect(screen.queryByTestId('more-actions')).toBeNull();
     expect(inSlot('after', 'dictate-btn')).not.toBeNull();
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     expect(screen.queryByTestId('voice-btn')).toBeNull();
@@ -644,6 +643,7 @@ describe('RoomInput dictation layout and submit guard', () => {
     for (const opts of deferredCases) {
       layoutState.createVoiceUploadItems.mockClear();
       const view = renderInput(opts);
+      expect(Boolean(inSlot('before', 'more-actions'))).toBe(!opts?.ask);
       expect(await prepareLastVoice()).toEqual([
         {
           file,
