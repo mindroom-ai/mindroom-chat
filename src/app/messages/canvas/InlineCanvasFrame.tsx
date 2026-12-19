@@ -342,10 +342,10 @@ function InlineCanvasPresentation({
     <div
       role="group"
       aria-label={canvas.title}
-      className={framed ? css.InlineCard : undefined}
+      className={framed ? css.InlineCard : css.InlineFlow}
       {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }}
     >
-      {framed && (
+      {framed ? (
         <div className={css.InlineCardHeader}>
           <div className={css.InlineCardTitle} data-canvas-notice-title>
             <Icon size="100" src={Icons.Category} style={{ flexShrink: 0 }} />
@@ -355,10 +355,11 @@ function InlineCanvasPresentation({
           </div>
           {controls}
         </div>
+      ) : (
+        controls
       )}
       {framed && note}
-      <div className={framed ? css.InlineCardBody : undefined}>{children}</div>
-      {!framed && controls}
+      <div className={framed ? css.InlineCardBody : css.InlineFlowBody}>{children}</div>
       {!framed && note}
     </div>
   );

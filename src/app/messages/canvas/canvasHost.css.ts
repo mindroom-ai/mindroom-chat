@@ -223,6 +223,11 @@ export const InlineCardInfo = style({
   },
 });
 
+export const InlineFlow = style({ display: 'flex', flexDirection: 'column' });
+
+// Keep the trusted controls first in reading and Tab order, before the sandbox can take focus.
+export const InlineFlowBody = style({ order: -1 });
+
 export const InlineFooter = style({
   alignItems: 'center',
   display: 'flex',

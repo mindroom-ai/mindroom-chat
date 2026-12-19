@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage } from '../helpers/matrix';
-import { openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
+import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 
 // An inline canvas (`inline: true` on the request) shows its page in the thread, in a frame that
 // fits the page's height as the page changes, and leaves the side panel closed until the user opens
@@ -38,6 +38,9 @@ const sendInlineCanvas = (
 const frameHeight = (page: Page, title: string) => async () =>
   (await page.locator(`iframe[title="${title}"]`).boundingBox())?.height ?? 0;
 
+const noteInput = (host: Locator) =>
+  host.frameLocator('iframe').frameLocator('iframe').getByRole('textbox', { name: 'Note' });
+
 test('a themed canvas flows flush with the reply and opens by keyboard', async ({
   context,
   page,
@@ -53,7 +56,13 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await sendInlineCanvas(
     room,
     title,
-    '<div style="height:400px;border:1px solid var(--mr-border)">Flow mockup body</div>'
+    `<div style="height:400px;border:1px solid var(--mr-border)">Flow mockup body
+      <input id="editor" aria-label="Editor">
+    </div><script>
+      document.getElementById('editor').addEventListener('keydown', (event) => {
+        if (event.key === 'Tab') event.preventDefault();
+      });
+    </script>`
   );
   const canvas = page.getByRole('group', { name: title, exact: true });
   const frame = canvas.locator('iframe');
@@ -84,7 +93,13 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await expect(tip).toContainText('It cannot access your account');
   await page.keyboard.press('Escape');
   await expect(tip).toBeHidden();
-  await info.focus();
+  const row = page.locator('[data-message-reading-row]').filter({ has: canvas });
+  const sender = row.locator('button[data-user-id]');
+  const start = (await sender.isVisible()) ? sender : row;
+  await start.focus();
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(info).toBeFocused();
   await expect(tip).toContainText('what you enter here may leave this page');
   await page.keyboard.press('Tab');
   await expect(open).toBeFocused();
@@ -136,18 +151,15 @@ test('closing the desktop panel returns its latest input to the only running can
   );
   const canvas = page.getByRole('group', { name: title, exact: true });
   const panel = panelLocator(page, 'canvas');
-  const input = (host: typeof panel) =>
-    host.frameLocator('iframe').frameLocator('iframe').getByRole('textbox', { name: 'Note' });
   await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(1);
-  await input(canvas).fill('Earlier inline value');
+  await noteInput(canvas).fill('Earlier inline value');
   await canvas.getByRole('button', { name: 'Open canvas', exact: true }).click();
   await expect.poll(() => report.evaluate((counts) => counts.panel)).toBe(1);
   await expect(panel.and(page.locator('[data-panel-motion]'))).toHaveCount(0);
-  await expect(input(panel)).toHaveValue('Earlier inline value');
-  await input(panel).fill('Latest panel value');
-  await panel.getByRole('button', { name: 'Close canvas', exact: true }).click();
-  await expect(panel).toHaveCount(0);
-  await expect(input(canvas)).toHaveValue('Latest panel value');
+  await expect(noteInput(panel)).toHaveValue('Earlier inline value');
+  await noteInput(panel).fill('Latest panel value');
+  await closePanel(page, 'canvas');
+  await expect(noteInput(canvas)).toHaveValue('Latest panel value');
   await expect.poll(() => report.evaluate((counts) => counts.inline)).toBe(2);
   expect(await report.evaluate((counts) => counts.overlap)).toBe(false);
 });
@@ -168,10 +180,7 @@ test.describe('on touch', () => {
     );
     const canvas = page.getByRole('group', { name: title, exact: true });
     const frame = canvas.locator('iframe');
-    const input = frame
-      .contentFrame()
-      .frameLocator('iframe')
-      .getByRole('textbox', { name: 'Note' });
+    const input = noteInput(canvas);
     // The first and last child margins still fit inside the body without padding to contain them.
     await expect.poll(frameHeight(page, title), { timeout: 30_000 }).toBe(92);
     await input.fill('Remember this');
@@ -187,13 +196,7 @@ test.describe('on touch', () => {
     const panel = panelLocator(page, 'canvas');
     await expect(panel).toBeVisible({ timeout: 30_000 });
     await expect(frame).toHaveCount(0);
-    await expect(
-      panel
-        .locator('iframe')
-        .contentFrame()
-        .frameLocator('iframe')
-        .getByRole('textbox', { name: 'Note' })
-    ).toHaveValue('Remember this');
+    await expect(noteInput(panel)).toHaveValue('Remember this');
     await panel.getByRole('button', { name: 'Close canvas', exact: true }).tap();
     await expect(input).toHaveValue('Remember this');
   });

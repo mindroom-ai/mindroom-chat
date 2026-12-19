@@ -3,7 +3,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, type ReactNode, type SetStateAction } from 'react';
 import { getDefaultStore } from 'jotai';
 import { color } from 'folds';
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { RoomCanvasPanel } from '../../canvas/RoomCanvasPanel';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -91,6 +100,18 @@ const setZoom = (pageZoom: number) =>
   act(() => {
     store.set(settingsAtom, { ...store.get(settingsAtom), pageZoom });
   });
+const stubResizeObserver = () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+};
 
 const render = (
   request = event(),
@@ -600,7 +621,7 @@ describe('InlineCanvasFrame', () => {
     }
   });
 
-  it('keeps the inline canvas named with Open canvas and its disabled reason below the page', () => {
+  it('keeps the inline canvas named and puts Open before the page in DOM order', () => {
     const request = event();
     const activate = vi.fn();
     const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
@@ -609,7 +630,7 @@ describe('InlineCanvasFrame', () => {
     expect(frame().closest(`[role="group"][aria-label="${canvas.title}"]`)).not.toBeNull();
     expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
     const open = buttonNamed('Open canvas')!;
-    expect(frame().compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(open.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     act(() => open.click());
     expect(activate).toHaveBeenCalledExactlyOnceWith(request);
 
@@ -621,7 +642,7 @@ describe('InlineCanvasFrame', () => {
     expect(open.disabled).toBe(true);
     const note = container.querySelector('[role="note"]')!;
     expect(note.textContent).toBe('End the call to open interactive panels.');
-    expect(open.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frame().compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     act(() => open.click());
     expect(activate).toHaveBeenCalledTimes(1);
   });
@@ -732,13 +753,13 @@ describe('InlineCanvasFrame as a host', () => {
       },
     });
 
-  it('shows provenance and safety in a disclosure after the inline page', () => {
+  it('provides provenance and safety before the inline page in DOM order', () => {
     render();
     expect(container.textContent).not.toContain('what you enter here may leave this page');
     const info = container.querySelector<HTMLButtonElement>(
       'button[aria-label^="Interactive panel from"]'
     )!;
-    expect(frame().compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(info.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(info.textContent).toContain('Interactive panel from');
     expect(info.getAttribute('aria-describedby')).toBeNull();
     act(() => info.click());
@@ -854,19 +875,8 @@ describe('InlineCanvasFrame as a host', () => {
     });
   });
 
-  it('blocks Full thread steps while either a timeline or folded panel answer is staged', async ({
-    onTestFinished,
-  }) => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      }
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
+  it('blocks Full thread steps while either a timeline or folded panel answer is staged', async () => {
+    stubResizeObserver();
     const work = createUnsavedAnswers();
     const inlineRequest = event();
     const panelRequest = makeUiEvent({ action: 'show_canvas', canvas }, { event_id: '$panel' });
@@ -1018,19 +1028,8 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage.mock.calls[0]![1].body).toContain('Canvas error ($request');
   });
 
-  it('holds the displayed layout and title until the user loads a fixed-width revision', ({
-    onTestFinished,
-  }) => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      }
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
+  it('holds the displayed layout and title until the user loads a fixed-width revision', () => {
+    stubResizeObserver();
     const request = event();
     render(request);
     const shown = frame();
@@ -1058,33 +1057,22 @@ describe('InlineCanvasFrame as a host', () => {
     expect(title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it.for(['Open canvas', 'disclosure'])(
-    'keeps %s focused across an idle width edit',
-    (control, { onTestFinished }) => {
-      vi.stubGlobal(
-        'ResizeObserver',
-        class {
-          observe() {}
-          disconnect() {}
-        }
-      );
-      onTestFinished(() => vi.unstubAllGlobals());
-      const request = event();
-      const read = (e: MatrixEvent) =>
-        readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
-      const button = () =>
-        control === 'Open canvas'
-          ? buttonNamed(control)
-          : container.querySelector<HTMLButtonElement>(
-              'button[aria-label^="Interactive panel from"]'
-            );
-      render(request, true, false, { read });
-      act(() => button()!.focus());
-      act(() => request.makeReplaced(edit(request, '<p>Wide</p>', 960)));
-      expect(frame().style.width).toBe('960px');
-      expect(document.activeElement?.isSameNode(button() ?? null)).toBe(true);
-    }
-  );
+  it.for(['Open canvas', 'disclosure'])('keeps %s focused across an idle width edit', (control) => {
+    stubResizeObserver();
+    const request = event();
+    const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
+    const button = () =>
+      control === 'Open canvas'
+        ? buttonNamed(control)
+        : container.querySelector<HTMLButtonElement>(
+            'button[aria-label^="Interactive panel from"]'
+          );
+    render(request, true, false, { read });
+    act(() => button()!.focus());
+    act(() => request.makeReplaced(edit(request, '<p>Wide</p>', 960)));
+    expect(frame().style.width).toBe('960px');
+    expect(document.activeElement?.isSameNode(button() ?? null)).toBe(true);
+  });
 
   it('names the panel instead of running a second copy while the panel shows the canvas', () => {
     const request = event();
