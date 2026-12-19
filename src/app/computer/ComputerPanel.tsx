@@ -784,32 +784,21 @@ export function ComputerPanel({
                 </KitButton>
               )}
               {(phase === 'disconnected' || phase === 'error') && (
-                <KitButton
-                  disabled={!!operation}
-                  onClick={() => void handleReconnect()}
-                >
+                <KitButton disabled={!!operation} onClick={() => void handleReconnect()}>
                   <Text as="span" size="B300">
                     Reconnect
                   </Text>
                 </KitButton>
               )}
               {phase === 'stopped' && (
-                <KitButton
-                  onClick={() => void handleReconnect()}
-                  tone="primary"
-                  fill="Soft"
-                >
+                <KitButton onClick={() => void handleReconnect()} tone="primary" fill="Soft">
                   <Text as="span" size="B300">
                     Start computer
                   </Text>
                 </KitButton>
               )}
               {sessionRef.current && phase !== 'stopped' && (
-                <KitButton
-                  disabled={!!operation}
-                  onClick={() => void handleStop()}
-                  tone="critical"
-                >
+                <KitButton disabled={!!operation} onClick={() => void handleStop()} tone="critical">
                   <Text as="span" size="B300">
                     {operation === 'stop' ? 'Stopping…' : 'Stop'}
                   </Text>
