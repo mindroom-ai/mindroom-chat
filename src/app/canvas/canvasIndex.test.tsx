@@ -133,6 +133,7 @@ type Fixture = {
   room: Room;
   timeline: MatrixEvent[];
   relations: Mock;
+  fetchRoomEvent: Mock;
 };
 
 const fixture = (): Fixture => {
@@ -145,14 +146,17 @@ const fixture = (): Fixture => {
     findEventById: (id: string) => timeline.find((event) => event.getId() === id),
   } as unknown as Room;
   const relations = vi.fn();
+  const fetchRoomEvent = vi.fn();
   const mx = Object.assign(new EventEmitter(), {
     getSafeUserId: () => VIEWER,
     getHomeserverUrl: () => HOMESERVER,
     getRoom: (roomId: string) => (roomId === ROOM_ID ? room : null),
     getRooms: () => [room],
     relations,
+    fetchRoomEvent,
+    decryptEventIfNeeded: vi.fn().mockResolvedValue(undefined),
   }) as unknown as Fixture['mx'];
-  return { mx, room, timeline, relations };
+  return { mx, room, timeline, relations, fetchRoomEvent };
 };
 
 const settle = async () => {
@@ -185,6 +189,7 @@ describe('recordCanvasEvent', () => {
         createdTs: 1,
         updatedTs: 1,
         shared: true,
+        inline: false,
       },
     ]);
   });
@@ -227,22 +232,39 @@ describe('recordCanvasEvent', () => {
     });
   });
 
-  it('applies updates to a row listed before rows named their requester', async () => {
-    const { mx } = fixture();
-    await recordCanvas(SESSION, {
-      canvasId: '$canvas',
-      roomId: ROOM_ID,
-      threadId: '$thread',
-      agentUserId: AGENT,
-      title: 'Plans',
-      revisionId: '$canvas',
-      createdTs: 1,
-      updatedTs: 1,
-      shared: false,
-    });
-    await recordCanvasEvent(mx, edit('Plans v2', { ts: 5 }));
-    expect((await listCanvases(SESSION))[0]).toMatchObject({ title: 'Plans v2', updatedTs: 5 });
-  });
+  it.each([true, false])(
+    'recovers a row without inline or requester from its original (inline: %s)',
+    async (isInline) => {
+      const { mx, fetchRoomEvent } = fixture();
+      const legacy = {
+        canvasId: '$canvas',
+        roomId: ROOM_ID,
+        agentUserId: AGENT,
+        title: 'Plans',
+        revisionId: '$canvas',
+        createdTs: 1,
+        updatedTs: 1,
+        shared: false,
+      };
+      await recordCanvas(SESSION, legacy);
+      const extra = { thread_id: null, ...(isInline ? { inline: true } : {}) };
+      const revision = edit('Plans v2', { ts: 5, extra });
+      fetchRoomEvent.mockRejectedValueOnce(new Error('Unavailable'));
+      await recordCanvasEvent(mx, revision);
+      expect(await listCanvases(SESSION)).toEqual([legacy]);
+
+      fetchRoomEvent.mockResolvedValueOnce(request({ thread: null, extra }).event);
+      const flipped = { thread_id: null, ...(isInline ? {} : { inline: true }) };
+      await recordCanvasEvent(mx, edit('Flipped', { id: '$flipped', ts: 6, extra: flipped }));
+      expect(await listCanvases(SESSION)).toEqual([{ ...legacy, inline: isInline }]);
+
+      await recordCanvasEvent(mx, revision);
+      expect(await listCanvases(SESSION)).toEqual([
+        { ...legacy, inline: isInline, title: 'Plans v2', revisionId: '$edit', updatedTs: 5 },
+      ]);
+      expect(fetchRoomEvent).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('lists the update a loaded request shows', async () => {
     const { mx } = fixture();
@@ -392,9 +414,24 @@ describe('recordCanvasEvent', () => {
       mx,
       edit('Moved', { id: '$moved', ts: 4, extra: { thread_id: '$elsewhere' } })
     );
+    await recordCanvasEvent(mx, edit('Inline', { id: '$inline', ts: 4, extra: { inline: true } }));
     expect((await listCanvases(SESSION))[0]).toMatchObject({ title: 'Plans', updatedTs: 1 });
     await recordCanvasEvent(mx, edit('Plans v2', { ts: 5 }));
     expect((await listCanvases(SESSION))[0]).toMatchObject({ title: 'Plans v2', updatedTs: 5 });
+  });
+
+  it('updates a detached unbound inline canvas without letting an edit drop inline', async () => {
+    const { mx, fetchRoomEvent } = fixture();
+    const unbound = { thread_id: null, requester_id: '@bob:example.org' };
+    const inline = { ...unbound, inline: true };
+    await recordCanvasEvent(mx, request({ thread: null, extra: inline }));
+    const latest = { title: 'Plans v2', revisionId: '$edit', updatedTs: 5, inline: true };
+    await recordCanvasEvent(mx, edit(latest.title, { ts: 5, extra: inline }));
+    expect(await listCanvases(SESSION)).toMatchObject([latest]);
+
+    await recordCanvasEvent(mx, edit('Moved', { id: '$moved', ts: 6, extra: unbound }));
+    expect(await listCanvases(SESSION)).toMatchObject([latest]);
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
   });
 });
 

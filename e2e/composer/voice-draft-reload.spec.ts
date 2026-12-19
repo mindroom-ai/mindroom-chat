@@ -196,6 +196,30 @@ const failedRecordingSurvivesReload = async (browser: Browser, layout: Layout, l
     await expect(recording.or(recordingError).first()).toBeVisible({ timeout: 15_000 });
     test.skip(await recordingError.isVisible(), 'This browser offers no microphone to record from');
     await page.waitForTimeout(1_500);
+    if (layout.name === 'phone') {
+      const pause = page.getByRole('button', { name: 'Pause voice recording', exact: true });
+      await Promise.all(
+        [recording, pause].map(async (control) => {
+          await expect.soft(control).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect.soft(control.locator('svg')).toHaveCSS('width', '20px');
+          expect
+            .soft(
+              await control.evaluate((button) => {
+                const { left, top, width, height } = button.getBoundingClientRect();
+                return [-21, 21].every((offset) =>
+                  button.contains(
+                    document.elementFromPoint(left + width / 2, top + height / 2 + offset)
+                  )
+                );
+              })
+            )
+            .toBe(true);
+        })
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`phone-${browser.browserType().name()}-recording.png`),
+      });
+    }
     await press(page, layout, 'Send message');
 
     const failed = page.getByText('Voice send failed', { exact: true });

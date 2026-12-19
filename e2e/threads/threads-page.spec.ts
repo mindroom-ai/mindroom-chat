@@ -402,11 +402,14 @@ test.describe('on phones', () => {
 
   test('a multiline draft scrolls without hiding Send or room shortcuts above the keyboard', async ({
     page,
-  }) => {
+  }, testInfo) => {
     await standInVisualViewport(page.context());
     await page.goto('/threads/');
     const composer = page.locator('[data-space-composer]');
     const editor = composer.locator('[contenteditable="true"]');
+    const picker = composer.locator('[data-space-composer-picker] button');
+    await expect.soft(picker).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.screenshot({ path: testInfo.outputPath('phone-post-to.png') });
     await editor.fill('Fold the paper.');
     for (let line = 0; line < 9; line += 1) {
       await editor.press('Shift+Enter');
@@ -450,9 +453,10 @@ test.describe('on phones', () => {
       .getByRole('button')
       .first()
       .tap({ trial: true });
-    const picker = composer.locator('[data-space-composer-picker] button');
     await picker.tap();
     const sheet = page.getByRole('dialog', { name: 'Choose room to post to' });
+    await expect(picker).toHaveAttribute('aria-expanded', 'true');
+    await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const search = sheet.getByRole('searchbox', { name: 'Search destinations' });
     await search.fill(CUTTING_ROOM);
     await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));

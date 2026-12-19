@@ -114,6 +114,7 @@ it('toggles a mark in the phone row without taking focus from the draft', async 
     pressed: false,
   });
   expect(bold.classList.contains(css.Button)).toBe(false);
+  expect(bold.classList.contains(roomCss.ConversationTool)).toBe(true);
   expect(bold.classList.contains(roomCss.ComposerIconButton)).toBe(false);
   expect(bold.classList.contains(roomCss.ComposerLoneButton)).toBe(false);
   expectSmallIcon(bold);

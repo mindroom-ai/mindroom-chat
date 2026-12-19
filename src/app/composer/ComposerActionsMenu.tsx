@@ -20,7 +20,6 @@ export type ComposerExtraVoiceAction = {
 
 type ConversationActions = {
   attachOnly?: false;
-  icon?: IconSrc;
   editorOnTriggerDismiss?: Editor;
   triggerButtonRef?: RefObject<HTMLButtonElement | null>;
   formattingOpen?: boolean;
@@ -55,7 +54,6 @@ export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
   }
 
   const {
-    icon = Icons.PlusCircle,
     editorOnTriggerDismiss,
     triggerButtonRef,
     formattingOpen,
@@ -69,7 +67,7 @@ export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
   return (
     <ComposerMenuButton
       label={t(attachOnly ? 'composer.attachMenu' : 'composer.moreActions')}
-      icon={icon}
+      icon={attachOnly ? Icons.PlusCircle : Icons.Plus}
       editorOnTriggerDismiss={editorOnTriggerDismiss}
       triggerButtonRef={triggerButtonRef}
     >

@@ -156,6 +156,7 @@ export type RenderAgentMessageContentOptions = {
   renderUrlsPreview?: (urls: string[]) => ReactNode;
   wrapTextBody?: (body: ReactNode) => ReactNode;
   hydrateLongText?: boolean;
+  canvasAsNotice?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
   recommendationShortcut?: boolean;
@@ -924,7 +925,7 @@ export const renderAgentMessageContent = (
           }
         />
       );
-      return canvasTitle ? (
+      return canvasTitle && !options.canvasAsNotice ? (
         <InlineCanvasFrame event={mEvent} readOnly={options.readOnly} fallback={noticeElement} />
       ) : (
         noticeElement

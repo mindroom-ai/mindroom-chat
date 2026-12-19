@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { openRoomPins } from '../helpers/roomMenu';
 import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 
 // An inline canvas (`inline: true` on the request) shows its page in the thread, in a frame that
@@ -108,6 +109,36 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await expect(canvas.getByRole('status')).toHaveText('Shown in the panel');
   await expect(frame).toHaveCount(0);
   await expect(open).toBeFocused();
+});
+
+test('a pinned inline canvas shows its notice without running a second page', async ({
+  context,
+  page,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const title = 'Pinned planning canvas';
+  const eventId = await sendInlineCanvas(room, title, '<input id="note" aria-label="Note">', {
+    raw: true,
+  });
+  const row = page.locator(`[data-message-id="${eventId}"]`);
+  const inline = row.locator('[data-inline-canvas]');
+  await expect(noteInput(inline)).toBeVisible({ timeout: 60_000 });
+  await noteInput(inline).fill('Draft in the timeline');
+
+  // Right-click the message gutter, outside the canvas's iframe.
+  await row.click({ button: 'right', position: { x: 8, y: 8 } });
+  await page.getByRole('menuitem', { name: 'Pin Message', exact: true }).click();
+  await openRoomPins(page);
+  const pin = page
+    .getByRole('dialog', { name: 'Pinned Messages', exact: true })
+    .locator(`[data-pinned-event-id="${eventId}"]`);
+  await expect(pin.getByText(title, { exact: true })).toBeVisible();
+  await expect(pin.locator('[data-inline-canvas], iframe')).toHaveCount(0);
+  await expect(noteInput(inline)).toHaveValue('Draft in the timeline');
+
+  await pin.getByRole('button', { name: 'Open canvas', exact: true }).click();
+  await expect(noteInput(panelLocator(page, 'canvas'))).toHaveValue('Draft in the timeline');
+  await expect(inline.locator('iframe')).toHaveCount(0);
 });
 
 test('closing the desktop panel returns its latest input to the only running canvas', async ({
