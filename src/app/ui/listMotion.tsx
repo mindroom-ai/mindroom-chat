@@ -356,7 +356,9 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
  *
  * A row cued by `cueListFold` can fold instead of fading if it actually leaves during the cue.
  * `foldOnly` opts a clipped list into just this case, leaving its ordinary updates alone.
- * It skips a fold that would clip a moving row in the list's parent viewport.
+ * It skips additional departures, visible arrivals, and folds that would clip a mover in
+ * the list's parent viewport. `offWindow` can report rows that still belong to the list even
+ * when unmounted. Mounted overscan rows can still be measured for motion.
  *
  * A press in the list holds the plays of its rows where they show until its click or cancel, so
  * the pressed row stays under the pointer and gets the click. A row that glided on took the

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Activity } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EventType, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -145,6 +146,23 @@ const swipeCard = (shell: HTMLElement, toX = 70) => {
   pointer('pointermove', 265);
   pointer('pointermove', toX);
   pointer('pointerup', toX);
+};
+
+// Use the virtualizer's offsets, but measure a heading and its card separately.
+const standInForColumnMotion = (height: number) => {
+  const layout = standInForListMotion();
+  layout.rects.mockImplementation(function rect(this: HTMLElement) {
+    if (this.classList.contains(ColumnExtent))
+      return new DOMRect(0, 0, 320, Number.parseFloat(this.style.height));
+    const tile = this.closest<HTMLElement>(`.${CardTile}`);
+    if (!tile) return new DOMRect(0, 0, 320, height);
+    const top = Number.parseFloat(tile.style.top);
+    const bandHeight = tile.querySelector('[data-time-band]') ? 30 : 0;
+    if (this === tile) return new DOMRect(8, top, 304, 86 + bandHeight);
+    if (this.hasAttribute('data-time-band')) return new DOMRect(8, top, 304, bandHeight);
+    return new DOMRect(8, top + bandHeight, 304, 86);
+  });
+  return layout;
 };
 
 let restoreColumns: () => void;
@@ -470,21 +488,100 @@ describe('AllThreadsList in a Space', () => {
     expect(layout.glided()).toContain(b.key);
   });
 
+  it.each([
+    { departing: 2, outcome: 'glides the heading' },
+    { departing: 7, outcome: 'skips the fold when the heading changes owner' },
+  ])('keeps held Columns headings, then $outcome', async ({ departing }) => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] });
+    vi.setSystemTime(new Date(2026, 10, 29, 12));
+    const layout = standInForColumnMotion(700);
+    const entries = Array.from({ length: 14 }, (_, i) => entry(ROOM_A, `$id${i}`, `Thread ${i}`));
+    const needsYouActivityTs = new Map(
+      entries.map(({ key }, i) => [key, Date.now() - (i < 7 ? 0 : 86_400_000) - i * 60_000])
+    );
+    const room = makeRoom(ROOM_A, 'Engineering', {
+      knownRootIds: entries.map(({ threadRootId }) => threadRootId),
+    });
+    const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
+    const { container, shellOf, rerenderProps } = renderAllThreadsList({
+      mx: makeFakeListClient([room], sendStateEvent),
+      rooms: [room],
+      entries,
+      props: {
+        columns: true,
+        foldedSections: ['done'],
+        sections: [{ id: 'needsYou', rootIds: [...needsYouActivityTs.keys()] }],
+        needsYouActivityTs,
+      },
+    });
+    const { key, threadRootId } = entries[departing]!;
+    const resolve = shellOf(ROOM_A, threadRootId).querySelector('[data-compact-thread-resolve]')!;
+    const row = resolve.closest('[data-motion-row]')!;
+    const headings = () => [...container.querySelectorAll<HTMLElement>('[data-time-band]')];
+    const before = headings();
+    expect(before.map(({ dataset }) => dataset.timeBand)).toEqual(['today', 'thisWeek']);
+    const liveTs = new Map(needsYouActivityTs);
+    liveTs.delete(key);
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: [...liveTs.keys()] },
+      { id: 'done', rootIds: [key] },
+    ];
+
+    // Publish the live result after Resolve but before the window releases the hard hold.
+    const during = vi.fn();
+    container.addEventListener(
+      'click',
+      () => {
+        for (const needsYouActivityTs of [liveTs, new Map(liveTs)]) {
+          flushSync(() => rerenderProps({ sections, needsYouActivityTs }));
+          during({
+            cued: row.isConnected && row.hasAttribute('data-motion-fold'),
+            headings: before.filter((band) => band.isConnected).length,
+            writes: sendStateEvent.mock.calls.length,
+          });
+        }
+      },
+      { once: true }
+    );
+    const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    fireEvent.pointerMove(resolve, mouse);
+    fireEvent.pointerDown(resolve, mouse);
+    fireEvent.pointerUp(resolve, mouse);
+    await act(async () => {
+      fireEvent.click(resolve);
+    });
+
+    const held = { cued: true, headings: 2, writes: 1 };
+    expect(during.mock.calls).toEqual([[held], [held]]);
+    expect(row.isConnected).toBe(false);
+    const week = headings()[1]!;
+    const survivor = entries[departing + 1]!;
+    if (departing === 7) {
+      expect(before[1]!.isConnected).toBe(false);
+      expect(week.parentElement).toBe(
+        shellOf(ROOM_A, survivor.threadRootId).closest(`.${CardTile}`)
+      );
+      expect(layout.left()).toEqual([]);
+      expect(layout.glided()).toEqual([]);
+    } else {
+      expect(week).toBe(before[1]);
+      const copies = layout.left();
+      expect(copies).toHaveLength(1);
+      expect(copies[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
+      expect(copies[0]?.textContent).toContain(entries[departing]!.summaryText);
+      expect(copies[0]?.querySelector('[data-time-band]')).toBeNull();
+      expect(layout.glided()).toContain(week.dataset.motionRow);
+      expect(layout.glided()).toContain(survivor.key);
+    }
+  });
+
   it.each([{ fits: true }, { fits: false }])(
     'swipes to Resolve the matching room’s card, folding only if the survivor fits ($fits)',
     async ({ fits }) => {
       const height = 180;
       restoreColumns();
       restoreColumns = stubColumnLayout(height);
-      const layout = standInForListMotion();
-      // Give jsdom the virtual tiles' actual offsets and the extent that clips them.
-      layout.rects.mockImplementation(function rect(this: HTMLElement) {
-        if (this.classList.contains(ColumnExtent))
-          return new DOMRect(0, 0, 320, Number.parseFloat(this.style.height));
-        const tile = this.closest<HTMLElement>(`.${CardTile}`);
-        if (tile) return new DOMRect(8, Number.parseFloat(tile.style.top), 304, 86);
-        return new DOMRect(0, 0, 320, height);
-      });
+      const layout = standInForColumnMotion(height);
       const a = entry(ROOM_A, '$shared', 'Alpha');
       const b = entry(ROOM_B, '$shared', 'Beta');
       // A third (overscanned) card leaves enough extent for Beta's old position.

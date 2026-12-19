@@ -135,6 +135,7 @@ type ShownOrder = {
   scopeKey: string;
   filterScopeKey: string;
   sections?: readonly CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
   rows: readonly string[];
   provisional: boolean;
   tiers?: ReturnType<typeof compactListTiers>;
@@ -327,20 +328,47 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     }
     return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
   }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
+  const columnsShown = Boolean(
+    props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
+  );
+  const liveNeedsYouActivityTs = props.needsYouActivityTs;
+  const columnNeedsYouActivityTs = useMemo(() => {
+    if (!columnsShown || !liveNeedsYouActivityTs) return undefined;
+    const shown = getHeldOrder();
+    if (!shown?.needsYouActivityTs) return liveNeedsYouActivityTs;
+    // A held card may still show in Needs you after its live timestamp has left that section.
+    let timestamps: Map<string, number> | undefined;
+    let displayed: Set<string> | undefined;
+    for (const id of shown.sections?.find(({ id }) => id === 'needsYou')?.rootIds ?? []) {
+      if (liveNeedsYouActivityTs.has(id)) continue;
+      const ts = shown.needsYouActivityTs.get(id);
+      if (ts === undefined) continue;
+      displayed ??= new Set(heldSections?.find(({ id }) => id === 'needsYou')?.rootIds);
+      if (displayed.has(id)) (timestamps ??= new Map(liveNeedsYouActivityTs)).set(id, ts);
+    }
+    return timestamps ?? liveNeedsYouActivityTs;
+  }, [columnsShown, getHeldOrder, heldSections, liveNeedsYouActivityTs]);
   useLayoutEffect(() => {
     shownRef.current = {
       scopeKey,
       filterScopeKey,
       sections: heldSections,
+      needsYouActivityTs: columnNeedsYouActivityTs,
       rows: shownRows,
       provisional: deferArrivals || (restorePending && shownRows.length > 0),
       tiers,
     };
-  }, [deferArrivals, filterScopeKey, heldSections, restorePending, scopeKey, shownRows, tiers]);
+  }, [
+    columnNeedsYouActivityTs,
+    deferArrivals,
+    filterScopeKey,
+    heldSections,
+    restorePending,
+    scopeKey,
+    shownRows,
+    tiers,
+  ]);
 
-  const columnsShown = Boolean(
-    props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
-  );
   // Only show the folded notice when no cards are displayed, including while the order is held.
   const notice =
     props.notice ??
@@ -376,7 +404,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       countsSettled: props.countsSettled ?? false,
       timeBands: props.timeBands,
       staleCleanup,
-      needsYouActivityTs: props.needsYouActivityTs,
+      needsYouActivityTs: columnNeedsYouActivityTs ?? liveNeedsYouActivityTs,
       countSections: sections,
       layoutSections: heldSections,
       columnsShown,
