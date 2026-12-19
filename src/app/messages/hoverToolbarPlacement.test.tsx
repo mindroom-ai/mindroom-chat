@@ -347,6 +347,17 @@ describe('useToolbarClearance', () => {
     expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 106, placement: 'obstructed' });
   });
 
+  it('keeps a travelling toolbar off an inline Canvas in its own reply', () => {
+    expect(renderRow(108, undefined, 4, INLINE_CANVAS_ATTRIBUTE)).toBe(36);
+    const onClearance = vi.fn();
+    renderRow(94, undefined, 12, INLINE_CANVAS_ATTRIBUTE, {
+      rowHeight: 62,
+      toolbar: [-14, 32],
+      onClearance,
+    });
+    expect(onClearance).toHaveBeenLastCalledWith({ stickyInset: 106, placement: 'obstructed' });
+  });
+
   it('rechecks clearance on changes to row, toolbar or sender line size', () => {
     const observed: Element[] = [];
     vi.stubGlobal(
