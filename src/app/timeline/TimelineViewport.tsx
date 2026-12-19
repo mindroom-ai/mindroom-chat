@@ -110,6 +110,7 @@ import { useRoomTimelineNavigationController } from './roomTimelineNavigationCon
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { renderTimelineTiles } from './roomTimelineRows';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
+import { InlineCanvasOwners } from '../messages/canvas/InlineCanvasFrame';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -817,6 +818,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                           <ChronologicalRoom value={!!p.chronologicalRoom}>
                             <InlineCanvasPlacementContext value={p.canvasPlacement}>
                               {tiles}
+                              <InlineCanvasOwners placement={p.canvasPlacement} />
                             </InlineCanvasPlacementContext>
                           </ChronologicalRoom>
                         </MediaEditScope>

@@ -578,8 +578,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { trustedAccountIds, trustedAccountIdsForRoom, viewerId, membershipRevision } =
-    useTrustedRoomAccounts(room, ignoredUsersSet);
+  const {
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    viewerId,
+    membershipRevision,
+    trustVersion,
+  } = useTrustedRoomAccounts(room, ignoredUsersSet);
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const args = {
@@ -1071,7 +1076,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignored: ignoredUsersSet,
     revealId: eventId,
     focusId: focusEventId,
-    findId: findResultId,
+    membershipRevision,
+    trustVersion,
     blocked: canvasRowBlocked,
     timelineSetFor: timelineSetForRow,
     revision: rowDataRevision,

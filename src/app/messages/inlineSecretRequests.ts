@@ -274,15 +274,7 @@ export const useSecretRequestLine = (
   wanted: boolean,
   hidden = false
 ): { line: boolean; taken: boolean; lineRef: RefObject<HTMLDivElement | null> } => {
-  return useInlineRowClaim(useContext(InlineSecretRequestsContext).drawn, cardId, wanted, hidden);
-};
-
-export const useInlineRowClaim = (
-  drawn: DrawnSecretRequests,
-  cardId: string,
-  wanted: boolean,
-  hidden = false
-): ReturnType<typeof useSecretRequestLine> => {
+  const { drawn } = useContext(InlineSecretRequestsContext);
   const rowScope = useContext(SecretRequestRowScopeContext);
   const [self] = useState(() => ({}));
   const lineRef = useRef<HTMLDivElement>(null);

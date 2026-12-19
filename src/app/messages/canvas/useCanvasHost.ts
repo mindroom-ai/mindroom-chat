@@ -120,6 +120,8 @@ export type CanvasHostOptions = {
   /** Builds the document of the page shown, again only when it or `buildKey` changes. */
   build: (shown: CanvasShown) => string;
   buildKey: string;
+  /** A movable inline host can send only at its current authorized destination. */
+  canSend?: () => boolean;
   /** `byUser` is false for what the page saves before the user has worked in it. */
   onSaveState?: (change: CanvasSaved, byUser: boolean) => void;
 };
@@ -139,6 +141,7 @@ export function useCanvasHost({
   theme,
   build,
   buildKey,
+  canSend,
   onSaveState,
 }: CanvasHostOptions) {
   const { t } = useTranslation();
@@ -173,6 +176,13 @@ export function useCanvasHost({
   // The answer being uploaded; Discard clears it, which cancels sending it.
   const uploadingSubmission = useRef<CanvasSubmission>(undefined);
   const stagedNow = useRef<Staged>(undefined);
+  const movable = canSend !== undefined;
+  useLayoutEffect(() => {
+    if (!movable) return undefined;
+    return () => {
+      uploadingSubmission.current = undefined;
+    };
+  }, [movable]);
   const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
   const updateStaged = useCallback(
     (next: Staged | undefined | ((current: Staged | undefined) => Staged | undefined)) => {
@@ -200,6 +210,7 @@ export function useCanvasHost({
   const answerOpen = isOpen(answer);
   const busy = answerOpen || uploading;
   const busyNow = useLatestRef(busy);
+  const canSendNow = useLatestRef(canSend);
   const countingDown = staged?.phase === 'countdown' && !busy;
   // A refused send or an upload happen only while no answer is open, so they take priority.
   let footer: CanvasFooter = answer ?? 'idle';
@@ -419,6 +430,7 @@ export function useCanvasHost({
       label: string,
       submission: CanvasSubmission
     ): boolean => {
+      if (canSendNow.current?.() === false) return false;
       const txnId = mx.makeTxnId();
       let sending: Promise<unknown>;
       try {
@@ -442,13 +454,17 @@ export function useCanvasHost({
       setLastAnswer(echo ? { echo, label } : undefined);
       return true;
     },
-    [mx, room, updateStaged]
+    [canSendNow, mx, room, updateStaged]
   );
 
   const handleSend = useCallback((): boolean => {
     const currentStaged = stagedNow.current;
     if (!currentStaged || currentStaged.phase === 'arming' || busyNow.current) return false;
     const { submission } = currentStaged;
+    if (canSendNow.current?.() === false) {
+      pauseCountdown(submission);
+      return false;
+    }
     if (uploadingSubmission.current === submission) return false;
     const label = submission.label ?? t('mindroomUi.canvas.unlabeled');
     const content = buildCanvasResponseContent(target, submission);
@@ -489,7 +505,7 @@ export function useCanvasHost({
         setUploading(false);
       });
     return true;
-  }, [busyNow, deliver, mx, pauseCountdown, room, t, target]);
+  }, [busyNow, canSendNow, deliver, mx, pauseCountdown, room, t, target]);
 
   const sendNow = useLatestRef(handleSend);
   const stagedSubmission = staged?.submission;
@@ -593,6 +609,12 @@ export function useCanvasHost({
         }
       : undefined;
 
+  const canYield = useCallback(
+    () =>
+      !touched.current && !stagedNow.current && !uploadingSubmission.current && !busyNow.current,
+    [busyNow]
+  );
+
   return {
     frameRef,
     displayed,
@@ -605,7 +627,8 @@ export function useCanvasHost({
     busy,
     footer,
     send: handleSend,
-    pause: () => pauseCountdown(),
+    pause: pauseCountdown,
+    canYield,
     discard: handleDiscard,
     pageErrors,
     reportState,

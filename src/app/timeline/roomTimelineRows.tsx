@@ -653,7 +653,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const canvasPlacement = useContext(InlineCanvasPlacementContext);
   const plannedCanvases = canvasPlacement?.byReply.get(p.eventId);
   useLayoutEffect(() => {
-    if (plannedCanvases) canvasPlacement?.drawn.reconcile(plannedCanvases.keys());
+    if (plannedCanvases) canvasPlacement?.slots.reconcile(plannedCanvases.keys());
   }, [canvasPlacement, plannedCanvases, row, p.rowDataRevision, p.renderEvent]);
   useLayoutEffect(() => {
     if (plannedSecrets) {

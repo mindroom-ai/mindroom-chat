@@ -5,7 +5,6 @@ import {
   useMemo,
   useReducer,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import {
@@ -36,7 +35,7 @@ import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { canvasesEnabled } from '../../config/canvases';
-import { createDrawnSecretRequests, type DrawnSecretRequests } from '../inlineSecretRequests';
+import { createCanvasPlacementSlots } from './canvasPlacementSlots';
 
 const binding = (sender: string, threadId: string | undefined, replyId: string) =>
   JSON.stringify([sender, threadId, replyId]);
@@ -91,7 +90,11 @@ export const indexCanvasPlacements = (events: readonly MatrixEvent[], roomId: st
 };
 
 type ByReply = ReadonlyMap<string, ReadonlyMap<string, MatrixEvent>>;
-type CanvasPlacement = { byReply: ByReply; drawn: DrawnSecretRequests };
+type CanvasPlacement = {
+  byReply: ByReply;
+  notices: ReadonlyMap<string, MatrixEvent>;
+  slots: ReturnType<typeof createCanvasPlacementSlots>;
+};
 export const InlineCanvasPlacementContext = createContext<CanvasPlacement | undefined>(undefined);
 
 export const projectCanvasPlacements = ({
@@ -114,11 +117,12 @@ export const projectCanvasPlacements = ({
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
 }) => {
   const byReply = new Map<string, Map<string, MatrixEvent>>();
+  const notices = new Map<string, MatrixEvent>();
   const parked = new Set<string>();
   const revisions = new Map<string, string>();
   const owners = new Map<MatrixEvent, { live: boolean; revision: string } | undefined>();
   for (const [id, notice] of index.notices) {
-    if (revealed.has(id) || blocked(notice)) continue;
+    if (blocked(notice)) continue;
     const action = readChatUiAction(notice, viewerId, room);
     if (
       action?.action !== 'show_canvas' ||
@@ -128,6 +132,10 @@ export const projectCanvasPlacements = ({
       ignored.has(action.agentUserId)
     )
       continue;
+    const noticeEdit = getEditedEvent(id, notice, timelineSetFor(notice));
+    if (getLatestMessageContent(notice, noticeEdit).msgtype !== 'm.notice') continue;
+    notices.set(id, notice);
+    if (revealed.has(id)) continue;
     const matching = index.primaries.get(
       binding(action.agentUserId, action.threadId, action.replyId)
     );
@@ -135,8 +143,6 @@ export const projectCanvasPlacements = ({
     if (unique?.length !== 1 || !unique[0]) continue;
     const [replyId, reply] = unique[0];
     if (blocked(reply)) continue;
-    const noticeEdit = getEditedEvent(id, notice, timelineSetFor(notice));
-    if (getLatestMessageContent(notice, noticeEdit).msgtype !== 'm.notice') continue;
     if (!owners.has(reply)) {
       const edit = getEditedEvent(replyId, reply, timelineSetFor(reply));
       const latest = getLatestMessageContent(reply, edit);
@@ -175,7 +181,7 @@ export const projectCanvasPlacements = ({
     revisions.set(id, owner.revision);
     if (owner.live) parked.add(id);
   }
-  return { byReply, parked, revisions };
+  return { byReply, notices, parked, revisions };
 };
 
 const sameBindings = (a: ByReply, b: ByReply) =>
@@ -194,7 +200,8 @@ export const useInlineCanvasPlacement = ({
   ignored,
   revealId,
   focusId,
-  findId,
+  membershipRevision,
+  trustVersion,
   blocked,
   timelineSetFor,
   revision,
@@ -205,7 +212,8 @@ export const useInlineCanvasPlacement = ({
   ignored: ReadonlySet<string>;
   revealId?: string;
   focusId?: string;
-  findId?: string;
+  membershipRevision: number;
+  trustVersion: number;
   blocked: (event: MatrixEvent) => boolean;
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
   revision: unknown;
@@ -247,14 +255,17 @@ export const useInlineCanvasPlacement = ({
       room.removeListener(RoomEvent.Redaction, refresh);
     };
   }, [enabled, index, mx, room]);
-  const [drawn] = useState(createDrawnSecretRequests);
-  const revealed = useMemo(() => {
+  const slots = useMemo(() => {
     void [room, threadId];
-    return new Set<string>();
+    return createCanvasPlacementSlots();
   }, [room, threadId]);
-  for (const id of [revealId, focusId, findId]) if (id) revealed.add(id);
+  // An explicit event jump can ask for the original row. Find only highlights the drawn text.
+  const revealed = useMemo(
+    () => new Set([revealId, focusId].filter((id) => id !== undefined)),
+    [revealId, focusId]
+  );
   const projection = useMemo(() => {
-    void [changed, revision, revealId, focusId, findId];
+    void [changed, revision, membershipRevision, trustVersion];
     return projectCanvasPlacements({
       index,
       room,
@@ -268,9 +279,8 @@ export const useInlineCanvasPlacement = ({
   }, [
     changed,
     revision,
-    revealId,
-    focusId,
-    findId,
+    membershipRevision,
+    trustVersion,
     index,
     room,
     viewerId,
@@ -280,32 +290,35 @@ export const useInlineCanvasPlacement = ({
     blocked,
     timelineSetFor,
   ]);
-  const latest = useRef<CanvasPlacement>({ byReply: new Map(), drawn });
-  if (!sameBindings(projection.byReply, latest.current.byReply))
-    latest.current = { byReply: projection.byReply, drawn };
-  const { revisions, parked } = projection;
+  const { notices, revisions, parked } = projection;
+  const latest = useRef<CanvasPlacement>({ byReply: new Map(), notices, slots });
+  if (
+    slots !== latest.current.slots ||
+    !sameBindings(projection.byReply, latest.current.byReply) ||
+    latest.current.notices.size !== notices.size ||
+    [...notices].some(([id, notice]) => latest.current.notices.get(id) !== notice)
+  ) {
+    latest.current = { byReply: projection.byReply, notices, slots };
+  }
   const previous = useRef(revisions);
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = revisions;
-    const allowed = new Set(revisions.keys());
-    drawn.prune(allowed);
-    drawn.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
-  }, [drawn, revisions]);
-  const claimed = useSyncExternalStore(drawn.subscribe, drawn.getIds);
-  // A scope-level heartbeat can resume a run, but can't take back a usable standalone row.
-  // After the first fallback or placement, only a claim can hide the row again.
+    slots.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
+  }, [slots, revisions]);
+  const placed = useSyncExternalStore(slots.subscribe, slots.getPlacedIds);
+  // A resumed writer does not repark a notice that was already available or placed.
   const parkingEnded = useRef(new Set<string>());
   useLayoutEffect(() => {
     const ended = parkingEnded.current;
     for (const id of index.notices.keys()) {
-      if (!parked.has(id) || claimed.has(id)) ended.add(id);
+      if (!parked.has(id) || placed.has(id)) ended.add(id);
     }
     for (const id of ended) if (!index.notices.has(id)) ended.delete(id);
-  }, [claimed, index, parked]);
+  }, [placed, index, parked]);
   const hidden = useRef<ReadonlySet<string>>(new Set());
   const nextHidden = new Set([...parked].filter((id) => !parkingEnded.current.has(id)));
-  for (const id of claimed) if (revisions.has(id)) nextHidden.add(id);
+  for (const id of placed) if (revisions.has(id)) nextHidden.add(id);
   if (
     nextHidden.size !== hidden.current.size ||
     [...nextHidden].some((id) => !hidden.current.has(id))

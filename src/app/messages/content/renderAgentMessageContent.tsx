@@ -89,9 +89,8 @@ import { readTodoPoke } from '../../matrix/protocol/todoPoke';
 import { TriggerWakeMarker } from '../TriggerWakeMarker';
 import { TodoPokeMarker } from '../TodoPokeMarker';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
-import { InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
+import { InlineCanvasAnswerSlot, InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
 import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
-import type { DrawnSecretRequests } from '../inlineSecretRequests';
 import { ChatUiActionButton } from '../../ui-actions/ChatUiActionButton';
 import { CHAT_UI_ACTION_KEY, readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import {
@@ -198,7 +197,6 @@ type AgentRenderBodyProps = {
   hasSlots: boolean;
   renderQuestionCard?: (showText: boolean) => JSX.Element;
   canvases?: ReadonlyMap<string, MatrixEvent>;
-  drawnCanvases?: DrawnSecretRequests;
 };
 
 /** A body with MindRoom's markers and reply slots, parsed again only when that message changes. */
@@ -211,7 +209,6 @@ function AgentRenderBody({
   hasSlots,
   renderQuestionCard,
   canvases,
-  drawnCanvases,
 }: AgentRenderBodyProps) {
   const { mEvent, fromMindroomAgent = false, htmlReactParserOptions } = options;
   const rawInlineMedia = markerContent[INLINE_MEDIA_CONTENT_KEY];
@@ -234,13 +231,12 @@ function AgentRenderBody({
         replace: (domNode, index) => {
           const slot = getReplySlot(domNode);
           if (slot?.kind === 'canvas') {
-            const event = canvases?.get(slot.eventId);
-            if (event && drawnCanvases)
+            if (canvases?.has(slot.eventId))
               return (
-                <InlineCanvasFrame
+                <InlineCanvasAnswerSlot
                   key={slot.eventId}
-                  event={event}
-                  placement={{ drawn: drawnCanvases, label: slot.label }}
+                  eventId={slot.eventId}
+                  label={slot.label}
                   fallback={domToReact([domNode], resolved)}
                 />
               );
@@ -255,7 +251,7 @@ function AgentRenderBody({
         },
       };
     };
-  }, [hasSlots, toolOptions, renderQuestionCard, canvases, drawnCanvases]);
+  }, [hasSlots, toolOptions, renderQuestionCard, canvases]);
 
   return (
     <RenderBody
@@ -479,7 +475,6 @@ function AgentReplyBody({
         hasSlots={plan?.hasSlots ?? false}
         renderQuestionCard={plan?.questionPlaced ? renderQuestionCard : undefined}
         canvases={canvases}
-        drawnCanvases={placement?.drawn}
       />
     );
   };

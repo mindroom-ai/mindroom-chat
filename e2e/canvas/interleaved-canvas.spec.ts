@@ -288,7 +288,9 @@ for (const surface of ['thread', 'room'] as const) {
     await expect(input).toHaveValue('North region');
     await expect(second.locator('iframe')).toHaveCount(1);
 
+    const beforeFind = await outer.elementHandle();
     await expectFindLabel(page, replyId, FIRST, false);
+    expect(await outer.evaluate((node, before) => node === before, beforeFind)).toBe(true);
     await replace('without the first link', true, true);
     await expect(first).toHaveCount(0);
     await expect(row(firstId).locator('iframe')).toBeVisible();
@@ -321,14 +323,16 @@ const responses = async ({ roomId, viewer }: PanelRoom) =>
   );
 
 const expectOneAnswer = async (room: PanelRoom, canvasId: string) => {
-  await expect.poll(() => responses(room)).toEqual([
-    expect.objectContaining({
-      canvas_event_id: canvasId,
-      canvas_revision_event_id: canvasId,
-      label: 'Region chosen',
-      data: { choice: 'North region' },
-    }),
-  ]);
+  await expect
+    .poll(() => responses(room))
+    .toEqual([
+      expect.objectContaining({
+        canvas_event_id: canvasId,
+        canvas_revision_event_id: canvasId,
+        label: 'Region chosen',
+        data: { choice: 'North region' },
+      }),
+    ]);
 };
 
 test('keeps a staged standalone Canvas on resume while an untouched Canvas yields', async ({
@@ -391,6 +395,16 @@ test('keeps a staged standalone Canvas on resume while an untouched Canvas yield
   expect(await responses(room)).toEqual([]);
   await send.click();
   await expectOneAnswer(room, canvasId);
+
+  // The original sender is no longer joined, but both notices and the reply remain in history.
+  await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/leave`, {
+    method: 'POST',
+    accessToken: agent.accessToken,
+    body: '{}',
+  });
+  await expect(row(replyId).getByRole('link', { name: `Canvas: ${SECOND}` })).toBeVisible();
+  await expect(page.locator('[data-canvas-frame]')).toHaveCount(0);
+  await expect(row(canvasId).locator('[data-canvas-send]')).toHaveCount(0);
 });
 
 test('removing a placement returns the same pending answer to the original notice', async ({
