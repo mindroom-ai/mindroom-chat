@@ -13,3 +13,6 @@ The backend worker supplies a separate generated `inline-canvas-placement-v1.jso
 8. Run focused Vitest, formatting, typecheck, strict, lint and related Playwright specs on an eligible AC runner, then report exact commands and outcomes.
 
 Check in review that ordinary work folding and older notices stay unchanged, reachability survives jump and edit, no stale claim suppresses a standalone host, and existing confirmation and permission rules remain the only authority.
+
+For the follow-up, exercise pause and resume with an active standalone iframe, then broaden the Find test to a bare Canvas title and verify that a direct event route still works.
+Replace the previous-draw parking guard in `inlineCanvasPlacement.ts` and pass suppression into `RoomRowsTimeline.tsx` Find without changing fold planning.

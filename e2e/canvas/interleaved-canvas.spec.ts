@@ -37,6 +37,7 @@ const expectFindLabel = async (page: Page, eventId: string, label: string, linke
       )
     )
     .toBe(true);
+  await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
   await input.press('Escape');
 };
 
@@ -286,14 +287,63 @@ for (const surface of ['thread', 'room'] as const) {
     await expect(input).toHaveValue('North region');
     await expect(second.locator('iframe')).toHaveCount(1);
 
-    await expectFindLabel(page, replyId, `Canvas: ${FIRST}`, false);
+    await expectFindLabel(page, replyId, FIRST, false);
     await replace('without the first link', true, true);
     await expect(first).toHaveCount(0);
     await expect(row(firstId).locator('iframe')).toBeVisible();
     await expect(second.locator('iframe')).toHaveCount(1);
     await expect(row(secondId)).toHaveCount(0);
+    if (surface === 'room') {
+      await page.goto(`/home/${encodeURIComponent(roomId)}/${encodeURIComponent(secondId)}/`);
+      await expect(row(secondId).locator('iframe')).toBeVisible();
+      await expect(second).toHaveCount(0);
+    }
   });
 }
+
+test('keeps a released Canvas running when its owner resumes before placing it', async ({
+  page,
+  context,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const { agent, roomId, rootId, viewer } = room;
+  const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, rootId);
+  const runs = (active: boolean) =>
+    publishActiveRuns(HOMESERVER, agent, roomId, active ? [rootId] : []);
+  await allowActiveRunsState(HOMESERVER, viewer.accessToken, roomId);
+  await runs(true);
+  const replyId = await beginReply('m.notice');
+  const canvasId = await canvas(FIRST);
+  const progress = (body: string, formatted_body?: string) =>
+    replaceReply(replyId, {
+      msgtype: 'm.notice',
+      body,
+      ...(formatted_body && { format: LINK_FORMAT, formatted_body }),
+      'io.mindroom.stream_status': 'streaming',
+    });
+  await progress('Preparing the controls before the pause');
+  await expect(row(replyId).getByText('Preparing the controls before the pause')).toBeVisible();
+  await expect(row(canvasId)).toHaveCount(0);
+
+  await runs(false);
+  const standalone = row(canvasId).locator('iframe');
+  const input = standalone.contentFrame().frameLocator('iframe').getByRole('textbox');
+  await input.fill('North region');
+  const original = await standalone.elementHandle();
+  await runs(true);
+  await progress('Resumed without a link');
+  await expect(row(replyId).getByText('Resumed without a link')).toBeVisible();
+  await expect(input).toHaveValue('North region');
+  await expect(input).toBeFocused();
+  expect(await standalone.evaluate((node, before) => node === before, original)).toBe(true);
+
+  await progress(
+    `Where?\n\n[Canvas: ${FIRST}](${href(canvasId)})`,
+    `<p>Where?</p><p><a href="${href(canvasId)}">Canvas: ${FIRST}</a></p>`
+  );
+  await expect(row(replyId).locator('iframe')).toBeVisible();
+  await expect(row(canvasId)).toHaveCount(0);
+});
 
 for (const enabled of [true, false]) {
   test(`keeps ordinary fallbacks with Canvas ${enabled ? 'enabled' : 'disabled'}`, async ({
@@ -342,7 +392,7 @@ for (const enabled of [true, false]) {
       return;
     }
     await expect(row(legacy).locator('iframe')).toBeVisible();
-    await expect(row(missing)).toHaveCount(0);
+    await expect(row(missing).locator('iframe')).toBeVisible();
     const removable = await canvas('Live placement');
     await replace('streaming', 'Draft with a placement', [
       ...shownLinks,

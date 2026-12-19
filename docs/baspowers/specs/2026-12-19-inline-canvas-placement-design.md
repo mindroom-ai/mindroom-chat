@@ -7,7 +7,8 @@ The permalink only selects an existing event; it never provides code, requests a
 `chatUiProtocol.ts` owns notice authority, and `prepareAgentReplyDom` projects placements from the same sanitized DOM used to render the rest of the reply.
 A single index and projection per `ThreadTimeline` or `RoomRowsTimeline` nominates eligible events, while the renderer claims what it draws using the existing virtual row lifecycle.
 Only a positively live latest owner parks unplaced notices, and a missing placement, removed link or inaccessible owner leaves a usable standalone notice.
-A direct jump can reveal the original row rather than depending on the virtualized owner.
+A notice made available as a fallback stays available on later run activity until the renderer claims its placement.
+Find in both timelines skips suppressed rows, while a direct jump can still reveal the original row.
 Plain `m.notice` placeholders and progress edits count as reply bodies, but UI actions never do.
 
 `RenderBody` preserves Canvas keys by original event ID and `FinishedWorkFold` keeps the placed answer separate from the preceding work.
