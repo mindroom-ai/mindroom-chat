@@ -300,23 +300,26 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
 
         <div className={classNames(css.Buttons, phone && css.PhoneButtons)}>
           {index > 0 && (
-            <KitButton size="lg" data-tour-action="back" onClick={goBack}>
+            <KitButton
+              className={css.BackButton}
+              size="lg"
+              data-tour-action="back"
+              onClick={goBack}
+            >
               <Text as="span" size="B400">
                 {t('tour.dialog.back')}
               </Text>
             </KitButton>
           )}
-          <span className={css.ButtonSpacer} />
           {level === 'quick' && last && (
             <KitButton
-              className={css.Shrinkable}
               size="lg"
               tone="primary"
               fill="Soft"
               data-tour-action="keepGoing"
               onClick={keepGoing}
             >
-              <Text as="span" size="B400" truncate>
+              <Text as="span" size="B400">
                 {t('tour.dialog.keepGoing')}
               </Text>
             </KitButton>

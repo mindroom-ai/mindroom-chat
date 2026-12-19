@@ -182,10 +182,15 @@ export function PackImageRow(props: PackImageRowProps) {
     <Box
       alignItems="Center"
       gap="300"
+      wrap={removed ? 'Wrap' : undefined}
       style={{ minHeight: toRem(48), paddingBlock: config.space.S100, opacity: removed ? 0.6 : 1 }}
     >
       <PackImagePreview url={image.url} shortcode={shortcode} size={32} />
-      <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
+      <Box
+        grow="Yes"
+        direction="Column"
+        style={{ minWidth: 0, flexBasis: removed ? '6ch' : undefined }}
+      >
         <Text
           size="T300"
           truncate
@@ -207,6 +212,12 @@ export function PackImageRow(props: PackImageRowProps) {
           type="button"
           aria-label={t('sharedUi.imageTile.keepImage', { shortcode })}
           onClick={props.onUndo}
+          style={{
+            flexShrink: 0,
+            maxInlineSize: '100%',
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+          }}
         >
           <Text as="span" size="B300">
             {t('sharedUi.imageTile.undo')}

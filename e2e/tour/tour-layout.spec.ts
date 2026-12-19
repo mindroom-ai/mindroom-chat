@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 
 // Every step of the interface tour on its fixture page (e2e/fixtures/tour.tsx), on a wide screen,
 // on a small phone (in English and in two languages of longer texts) and in a right-to-left
@@ -243,6 +244,44 @@ SCREENS.forEach(({ name, viewport, query }) => {
         `step ${index + 1}: same edge`
       ).toBeLessThanOrEqual(1);
     });
+  });
+});
+
+test.describe('coarse Quick tour footer', () => {
+  const viewport = { width: 390, height: 844 };
+  test.use({ viewport, hasTouch: true, reducedMotion: 'reduce' });
+
+  test('keeps the final Quick tour labels on single lines @webkit', async ({ page }) => {
+    const dialog = await openTour(page, 'level=quick');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const next = dialog.locator('[data-tour-action="next"]');
+    for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
+
+    const labels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
+    const roots: Box[] = [];
+    for (const [action, name] of Object.entries(labels)) {
+      const button = dialog.locator(`[data-tour-action="${action}"]`);
+      await button.click({ trial: true });
+      const label = button.getByText(name, { exact: true });
+      const text = await label.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return { lines: range.getClientRects().length, fits: node.scrollWidth <= node.clientWidth };
+      });
+      expect.soft(text, name).toEqual({ lines: 1, fits: true });
+      const box = (await button.boundingBox())!;
+      expect(inside(box, { x: 0, y: 0, ...viewport }, 0), `${name} is on screen`).toBe(true);
+      expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44);
+      const overlaps = roots.some(
+        (other) =>
+          box.x < other.x + other.width &&
+          other.x < box.x + box.width &&
+          box.y < other.y + other.height &&
+          other.y < box.y + box.height
+      );
+      expect(overlaps, `${name} does not overlap another action`).toBe(false);
+      roots.push(box);
+    }
   });
 });
 

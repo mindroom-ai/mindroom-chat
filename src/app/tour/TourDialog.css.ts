@@ -1,4 +1,4 @@
-import { keyframes, style, styleVariants } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../ui/styles/Motion.css';
 import { transition } from '../ui/styles/transition';
@@ -222,8 +222,10 @@ export const SegmentOfNewChapter = style({ marginInlineStart: space.S200 });
 export const Buttons = style({
   display: 'flex',
   alignItems: 'center',
+  justifyContent: 'flex-end',
   flexShrink: 0,
-  columnGap: space.S200,
+  flexWrap: 'wrap',
+  gap: space.S200,
   paddingInline: space.S400,
   paddingBlockEnd: space.S400,
 });
@@ -233,7 +235,12 @@ export const PhoneButtons = style({
   paddingBlockEnd: space.S300,
 });
 
-export const ButtonSpacer = style({ flexGrow: 1 });
+export const BackButton = style({ marginInlineEnd: 'auto' });
 
-/** Keep going gives way before the row would wrap, so the other buttons keep their places. */
-export const Shrinkable = style({ flexShrink: 1, minWidth: 0 });
+// Move whole controls to a new row before wrapping a label inside its own control.
+globalStyle(`${Buttons} > button`, {
+  flexShrink: 0,
+  maxInlineSize: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+});

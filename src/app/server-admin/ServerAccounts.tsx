@@ -182,11 +182,23 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
           )}
         </Box>
         {error !== undefined && (
-          <Box alignItems="Center" gap="300">
-            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          <Box alignItems="Center" gap="300" wrap="Wrap">
+            <Text
+              size="T200"
+              role="alert"
+              style={{ color: color.Critical.Main, flex: '1 1 12ch', overflowWrap: 'anywhere' }}
+            >
               {t('serverAccounts.loadFailed')} {describeError(t, error)}
             </Text>
-            <KitButton onClick={load}>
+            <KitButton
+              onClick={load}
+              style={{
+                flexShrink: 0,
+                maxInlineSize: '100%',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+              }}
+            >
               <Text as="span" size="B300">
                 {t('sharedUi.roomCard.retry')}
               </Text>
