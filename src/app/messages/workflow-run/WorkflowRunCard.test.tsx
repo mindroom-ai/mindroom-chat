@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Button } from 'folds';
 import { MatrixEvent, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +16,7 @@ import {
   type WorkflowRunCard as WorkflowRunCardData,
 } from '../../matrix/protocol/workflowRunContent';
 import { parseWorkflowFrame, parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
-import { KitButton } from '../../ui/kit/Button';
+import { Button as kitButton } from '../../ui/kit/Button.css';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { RenderMessageContent } from '../content/RenderMessageContent';
@@ -266,7 +265,7 @@ describe('WorkflowRunCard', () => {
     }
   });
 
-  it('stops through the job cancel event and reads Stopping', async () => {
+  it('disables the same Stop button after sending one job cancel event', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$cancel-1' }));
     const mx = makeClient({ sendEvent });
 
@@ -276,14 +275,20 @@ describe('WorkflowRunCard', () => {
       </MatrixClientProvider>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    const stop = screen.getByRole<HTMLButtonElement>('button', { name: 'Stop' });
+    fireEvent.click(stop);
     expect(sendEvent).toHaveBeenCalledWith(
       ROOM_ID,
       MINDROOM_BACKGROUND_JOB_CANCEL_EVENT,
       { job_id: 'job-wf-1', 'm.relates_to': { rel_type: 'm.thread', event_id: THREAD_ID } },
       'txn-1'
     );
-    expect(await screen.findByText('Stopping…')).toBeTruthy();
+    const stopping = await screen.findByRole<HTMLButtonElement>('button', { name: 'Stopping…' });
+    expect(stopping).toBe(stop);
+    expect(stopping.disabled).toBe(true);
+    stopping.click();
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    expect(stopping.className).toContain(kitButton({ size: 'sm', tone: 'critical', fill: 'Soft' }));
   });
 
   it('offers Resume to the requester of an interrupted run only, and Run again on a finished one', async () => {
@@ -734,28 +739,13 @@ describe('WorkflowRunCard', () => {
     expect(screen.getByRole('button', { name: 'Graph' })).toBeTruthy();
   });
 
-  it('makes Graph Primary, demotes Resume/Run again to Secondary, and requires 2-step confirm for Run again', async () => {
+  it('keeps action tones and restores focus around Run again confirmation', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$resume-2' }));
     const mx = makeClient({ userId: VIEWER, sendEvent });
     const graph = parseWorkflowRunGraph({ phases: ['Audit'] })!;
     const outerKeyDown = vi.fn();
     const wrap = (card: ReturnType<typeof makeCard>) => (
       <div onKeyDown={outerKeyDown}>
-        <KitButton
-          data-testid="ref-kit-primary"
-          type="button"
-          size="sm"
-          tone="primary"
-          fill="Soft"
-        />
-        <Button data-testid="ref-primary" type="button" size="300" variant="Primary" fill="Soft" />
-        <Button
-          data-testid="ref-secondary"
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-        />
         <JotaiProvider>
           <MatrixClientProvider value={mx}>
             <WorkflowRunCard card={card} roomId={ROOM_ID} threadId={THREAD_ID} sender={AGENT} />
@@ -767,24 +757,24 @@ describe('WorkflowRunCard', () => {
     const { rerender } = render(
       wrap(makeCard({ status: 'completed', endedAt: 1795389800, graph }))
     );
-    const primaryClass = screen.getByTestId('ref-primary').className;
-    const secondaryClass = screen.getByTestId('ref-secondary').className;
-    expect(primaryClass).not.toBe(secondaryClass);
+    const primaryClass = kitButton({ size: 'sm', tone: 'primary', fill: 'Soft' });
+    const neutralClass = kitButton({ size: 'sm', tone: 'neutral', fill: 'Soft' });
     const graphButton = screen.getByRole('button', { name: 'Graph' });
     const toggle = receiptToggle();
-    expect(graphButton.className).toContain(screen.getByTestId('ref-kit-primary').className);
+    expect(graphButton.className).toContain(primaryClass);
     expect(graphButton.parentElement).toBe(toggle.parentElement);
     expect(toggle.querySelector('button')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
-    expect(screen.getByRole('button', { name: 'Run again' }).className).toBe(secondaryClass);
+    expect(screen.getByRole('button', { name: 'Run again' }).className).toContain(neutralClass);
 
     // 1st click enters confirmation and moves focus to Cancel; Cancel restores focus to Run again.
     fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
     expect(sendEvent).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Confirm run again' }).className).toBe(primaryClass);
+    const confirm = screen.getByRole('button', { name: 'Confirm run again' });
+    expect(confirm.className).toContain(primaryClass);
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
-    expect(cancelBtn.className).toBe(secondaryClass);
+    expect(cancelBtn.className).toContain(neutralClass);
     expect(document.activeElement).toBe(cancelBtn);
 
     // Collapsing the receipt hides the actions without losing the pending confirmation.
@@ -822,11 +812,11 @@ describe('WorkflowRunCard', () => {
       'txn-1'
     );
 
-    // Failed run keeps 1-click Secondary Resume.
+    // A failed run keeps one-click neutral Resume.
     sendEvent.mockClear();
     rerender(wrap(makeCard({ status: 'failed', attempt: 2, endedAt: 1795389850, graph })));
     const resumeBtn = screen.getByRole('button', { name: 'Resume' });
-    expect(resumeBtn.className).toBe(secondaryClass);
+    expect(resumeBtn.className).toContain(neutralClass);
     await act(async () => {
       fireEvent.click(resumeBtn);
     });

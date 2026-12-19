@@ -481,6 +481,10 @@ if (params.get('actionEdges') === 'settings') {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)
   );
+} else if (params.has('settingsActions')) {
+  void import('./quiet-glass-settings-actions').then(({ SettingsActions }) =>
+    root.render(<SettingsActions page={params.get('settingsActions')} />)
+  );
 } else if (params.has('shortcutZoom')) {
   void import('./quiet-glass-shortcut-sample').then(({ ShortcutSample }) =>
     root.render(<ShortcutSample />)

@@ -15,17 +15,17 @@ import { SsoStartCheckProvider, type SsoStartCheck } from './unlistedServer';
 
 const signInWithApple = vi.fn();
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   const passThrough =
     (tag: string) =>
     ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
       reactModule.createElement(tag, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Avatar: passThrough('div'),
     AvatarImage: () => reactModule.createElement('img'),
     Box: passThrough('div'),
-    Button: passThrough('button'),
     Text: passThrough('span'),
   };
 });
@@ -68,9 +68,9 @@ const memoryStorage = (): Storage => {
 const assign = vi.fn();
 const originalWindow = globalThis.window;
 
-const buttonByText = (renderer: ReturnType<typeof create>, text: string) =>
+const actionByText = (renderer: ReturnType<typeof create>, text: string) =>
   renderer.root
-    .findAllByType('button')
+    .findAll((node) => node.type === 'a' || node.type === 'button')
     .find((node) => node.findAllByType('span').some((span) => span.children.join('') === text));
 
 const nonceOfReturn = (): string | null => {
@@ -102,7 +102,7 @@ const renderChecked = (props: Partial<React.ComponentProps<typeof SSOLogin>> = {
 const press = async (renderer: ReturnType<typeof create>, text: string) => {
   const preventDefault = vi.fn();
   await act(async () => {
-    await buttonByText(renderer, text)?.props.onClick({ preventDefault });
+    await actionByText(renderer, text)?.props.onClick({ preventDefault });
   });
   return preventDefault;
 };

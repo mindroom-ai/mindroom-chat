@@ -180,6 +180,43 @@ export const measureHitAreas = (
     { controls: CONTROLS, target: TARGET }
   );
 
+// Return an actual native edge for a trusted tap, not the center of the painted label.
+export const boxedTouchPoint = async (
+  target: Locator,
+  kind: 'button' | 'inset-face' | 'link' = 'button'
+) => {
+  await target.scrollIntoViewIfNeeded();
+  const hit = await target.evaluate((node) => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    const x = Math.round(left + width / 2);
+    const y = Math.ceil(top + 1);
+    const face = node.firstElementChild;
+    const paint = face?.getBoundingClientRect();
+    return {
+      x,
+      y,
+      width,
+      height,
+      tag: node.localName,
+      ownsEdge: document.elementFromPoint(x, y)?.closest('button, a') === node,
+      extendsPastRoot: document.elementsFromPoint(x, Math.floor(top) - 2).includes(node),
+      inertFace: !!face && !!paint?.height && getComputedStyle(face).pointerEvents === 'none',
+      aboveFace: !!paint && y < paint.top,
+    };
+  });
+  const label = await target.textContent();
+  expect(hit.width, `${label}: native root width`).toBeGreaterThanOrEqual(TARGET);
+  expect(hit.height, `${label}: native root height`).toBeGreaterThanOrEqual(TARGET);
+  expect(hit).toMatchObject({
+    tag: kind === 'link' ? 'a' : 'button',
+    ownsEdge: true,
+    extendsPastRoot: false,
+  });
+  if (kind !== 'link') expect(hit.inertFace, `${label}: inert face`).toBe(true);
+  if (kind === 'inset-face') expect(hit.aboveFace, `${label}: hit outside the face`).toBe(true);
+  return { x: hit.x, y: hit.y };
+};
+
 // Hit stacks catch layers hidden by a neighbour on the same surface.
 export const expectNoCompetingHits = async (buttons: Locator) => {
   const overlaps = await buttons.evaluateAll(

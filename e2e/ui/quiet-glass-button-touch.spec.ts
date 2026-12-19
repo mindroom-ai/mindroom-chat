@@ -4,7 +4,7 @@ import {
   PAGE_ZOOM_MAX,
   PAGE_ZOOM_MIN,
 } from '../../src/app/preferences/settings';
-import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import { boxedTouchPoint, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
 const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
@@ -489,5 +489,103 @@ test.describe('lone Settings actions', () => {
     const slot = await bounds(action.locator('..'));
     expect(slot.height).toBe(button.height);
     expect(slot.height).toBeLessThan(44);
+  });
+});
+
+test.describe('real Settings action targets', () => {
+  test.use({
+    viewport: { width: 320, height: 844 },
+    hasTouch: true,
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+    locale: 'en-US',
+  });
+
+  const openSettings = async (page: Page, section: string, zoom: number, rtl = false) => {
+    await page.addInitScript((pageZoom) => {
+      localStorage.setItem('settings', JSON.stringify({ pageZoom }));
+    }, zoom);
+    await page.goto(`${path}?settingsActions=${section}${rtl ? '&dir=rtl' : ''}`);
+    await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+    if (rtl) await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  };
+
+  const tapBox = async (action: Locator) => {
+    const { x, y } = await boxedTouchPoint(action);
+    await action.page().touchscreen.tap(x, y);
+  };
+
+  test('Advanced and its first child own separate hits in narrow RTL @webkit', async ({ page }) => {
+    await openSettings(page, 'advanced', PAGE_ZOOM_MAX, true);
+    const fold = page.getByRole('button', { name: 'Advanced', exact: true });
+    const connections = page.getByRole('button', { name: 'Open Connections', exact: true });
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await tapBox(fold);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await fold.press('Space');
+    await expect(fold).toBeFocused();
+    await expect(connections).toHaveCount(0);
+    await fold.press('Enter');
+    await expect(connections).toBeVisible();
+    await expectNoCompetingHits(fold.or(connections));
+    await tapBox(connections);
+    await expect(page.locator('html')).toHaveAttribute('data-settings-action', 'connections;');
+    await expect(page).toHaveURL(/\/manage-connections\/$/);
+  });
+
+  test('Restore owns its native slot without activating the room title @webkit', async ({ page }) => {
+    await openSettings(page, 'archive', PAGE_ZOOM_MAX, true);
+    const title = page.getByRole('button', { name: /^AlderNotebook/ });
+    const restore = page.getByRole('button', { name: /^Restore AlderNotebook/ });
+    await expect(restore).toBeEnabled();
+    await expectNoCompetingHits(restore.or(title));
+    await tapBox(restore);
+    await expect(restore).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Restore Birch' })).toBeEnabled();
+    await tapBox(restore);
+    await expect(page.locator('html')).toHaveAttribute('data-settings-action', 'restore;');
+    await title.tap();
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-settings-action',
+      'restore;open-room;'
+    );
+  });
+
+  test('the provider link and Delete have disjoint native targets @webkit', async ({
+    page,
+    context,
+  }) => {
+    const issuer = 'https://provider.example.test';
+    const manage = `${issuer}/manage`;
+    const deactivateUrl = `${manage}?action=org.matrix.account_deactivate`;
+    await context.route(`${issuer}/**`, (route) => route.fulfill({ body: 'Provider portal' }));
+    await page.route('**/_matrix/**', (route) => {
+      if (route.request().method() !== 'GET') return route.abort();
+      const json = route.request().url().endsWith('/auth_metadata')
+        ? { issuer, account_management_uri: manage }
+        : { capabilities: {} };
+      return route.fulfill({ json });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openSettings(page, 'account', PAGE_ZOOM_MIN);
+    const link = page.getByRole('link', { name: 'Open Provider Portal', exact: true });
+    const remove = page.getByRole('button', { name: 'Delete / Deactivate', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Delete / Deactivate Account' });
+    await expect(link).toHaveAttribute('href', deactivateUrl);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    const { x, y } = await boxedTouchPoint(link, 'link');
+    await expectNoCompetingHits(link.or(remove));
+    const [popup] = await Promise.all([context.waitForEvent('page'), page.touchscreen.tap(x, y)]);
+    await expect(popup).toHaveURL(deactivateUrl);
+    await expect(dialog).toHaveCount(0);
+    await popup.close();
+    await tapBox(remove);
+    await expect(dialog).toBeVisible();
+    expect(context.pages()).toEqual([page]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   });
 });

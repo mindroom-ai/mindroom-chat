@@ -13,17 +13,17 @@ import { claimSsoLogin, SSO_NONCE_PARAM } from './ssoReturn';
 
 const signInWithApple = vi.fn();
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   const passThrough =
     (tag: string) =>
     ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
       reactModule.createElement(tag, props, children);
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Avatar: passThrough('div'),
     AvatarImage: () => reactModule.createElement('img'),
     Box: passThrough('div'),
-    Button: passThrough('button'),
     Text: passThrough('span'),
   };
 });
@@ -45,9 +45,9 @@ const getSsoLoginUrl = vi.fn(
   (_ret: string) => `${HOMESERVER}/_matrix/client/v3/login/sso/redirect`
 );
 
-const buttonByText = (renderer: ReturnType<typeof create>, text: string) =>
+const actionByText = (renderer: ReturnType<typeof create>, text: string) =>
   renderer.root
-    .findAllByType('button')
+    .findAll((node) => node.type === 'a' || node.type === 'button')
     .find((node) => node.findAllByType('span').some((span) => span.children.join('') === text));
 
 const nonceOfReturn = (): string | null => {
@@ -84,9 +84,14 @@ describe('SSOLogin return', () => {
     // Rendering alone notes nothing: a return before the press is refused.
     expect(claimSsoLogin('token', nonce)).toBeUndefined();
 
+    const link = actionByText(renderer, 'Continue with SSO');
+    expect(link?.type).toBe('a');
+    expect(link?.props.href).toBe(`${HOMESERVER}/_matrix/client/v3/login/sso/redirect`);
+    const preventDefault = vi.fn();
     await act(async () => {
-      buttonByText(renderer, 'Continue with SSO')?.props.onClick({ preventDefault: vi.fn() });
+      link?.props.onClick({ preventDefault, ctrlKey: true });
     });
+    expect(preventDefault).not.toHaveBeenCalled();
     expect(claimSsoLogin('token', nonce)).toBe(HOMESERVER);
   });
 
@@ -111,7 +116,7 @@ describe('SSOLogin return', () => {
       );
     });
     await act(async () => {
-      await buttonByText(renderer, 'Sign in with Apple')?.props.onClick({
+      await actionByText(renderer, 'Sign in with Apple')?.props.onClick({
         preventDefault: vi.fn(),
       });
     });
@@ -162,7 +167,7 @@ describe('SSOLogin return', () => {
       });
       const nonce = nonceOfReturn();
       await act(async () => {
-        buttonByText(renderer, 'Sign in with Apple')?.props.onClick({
+        actionByText(renderer, 'Sign in with Apple')?.props.onClick({
           preventDefault: vi.fn(),
         });
         await Promise.resolve();

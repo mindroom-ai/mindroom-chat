@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { workflowContent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
 import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
-import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import { PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import { boxedTouchPoint, expectNoCompetingHits } from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { openPanelRoom } from '../helpers/sidePanels';
 
@@ -357,6 +358,140 @@ test('free-text workflow answers keep Send beside the field until the pane is na
   await expect(send).toHaveAttribute('type', 'submit');
   await send.click();
   await expect(send).toBeDisabled();
+});
+
+test.describe('live workflow action touch ownership', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 1,
+    reducedMotion: 'reduce',
+  });
+
+  const openAtZoom = async (page: Page, zoom: number) => {
+    await page.goto('/e2e/fixtures/workflow-run.html?lang=en&dir=ltr');
+    await expect(page.getByRole('region', { name: 'Run cards' })).toBeVisible();
+    await page.locator('html').evaluate((root, value) => {
+      root.style.fontSize = `${value}%`;
+    }, zoom);
+    await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  };
+
+  test('submits from the Send root outside the face @webkit', async ({ page }) => {
+    await openAtZoom(page, PAGE_ZOOM_MIN);
+    const question = page.getByRole('region', {
+      name: 'Which release note line should be included?',
+    });
+    const field = question.getByRole('textbox');
+    const send = question.getByRole('button', { name: 'Send', exact: true });
+    await expect(send).toBeDisabled();
+    await field.fill('Improved the sample export.');
+    await expect(send).toBeEnabled();
+    const { x, y } = await boxedTouchPoint(send, 'inset-face');
+    const submissions = await send.evaluateHandle((node) => {
+      if (!(node instanceof HTMLButtonElement) || !node.form) throw new Error('Send needs a form');
+      const seen: boolean[] = [];
+      node.form.addEventListener('submit', (event) => {
+        seen.push(event.isTrusted && event.submitter === node);
+      });
+      return seen;
+    });
+    await page.touchscreen.tap(x, y);
+    await expect(send).toBeDisabled();
+    await expect(field).toBeDisabled();
+    expect(await submissions.jsonValue()).toEqual([true]);
+    await submissions.dispose();
+  });
+
+  const tapEdge = async (target: Locator, edge: 'top' | 'left' | 'right') => {
+    await target.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await target.evaluate((node, edge) => {
+      const { left, right, top, width, height } = node.getBoundingClientRect();
+      const x = { top: left + width / 2, left: Math.ceil(left + 1), right: Math.floor(right - 1) };
+      return {
+        x: Math.round(x[edge]),
+        y: edge === 'top' ? Math.ceil(top + 1) : Math.round(top + height / 2),
+        width,
+        height,
+      };
+    }, edge);
+    await target.page().touchscreen.tap(x, y);
+    return { width, height };
+  };
+
+  for (const width of [320, 390]) {
+    test(`keeps disabled Stop and Graph taps separate at ${width}px and 150% LTR @webkit`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await openAtZoom(page, PAGE_ZOOM_MAX);
+      const title = 'Audit the sample module';
+      const run = page
+        .getByRole('region', { name: 'Run cards' })
+        .getByRole('region', { name: title, exact: true });
+      const graph = run.getByRole('button', { name: 'Graph', exact: true });
+      const stop = run.getByRole('button', { name: 'Stop', exact: true });
+      const panel = page.getByTestId('workflow-panel');
+      const close = panel.getByRole('button', { name: 'Close', exact: true });
+      await tapEdge(graph, 'top');
+      await expect(panel).toHaveAttribute('aria-label', title);
+      await expect(stop).toBeEnabled();
+      await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      const stopBox = await tapEdge(stop, 'left');
+
+      const stopping = run.getByRole('button', { name: 'Stopping…', exact: true });
+      await expect(stopping).toHaveJSProperty('disabled', true);
+      await expect(panel).toHaveCount(0);
+      const inputs = await stopping.evaluateHandle((node) => {
+        const contacts: boolean[] = [];
+        const strayClicks: string[] = [];
+        const abort = new AbortController();
+        const options = { capture: true, signal: abort.signal };
+        const owner = (event: Event) =>
+          event.target instanceof Element
+            ? event.target.closest('button, a[href], input, textarea, select, summary, [role="button"]')
+            : null;
+        const record = (event: Event) => {
+          const control = owner(event);
+          if (event.type === 'touchstart') contacts.push(event.isTrusted && control === node);
+          else if (control && control !== node) strayClicks.push(control.textContent?.trim() ?? '');
+        };
+        document.addEventListener('touchstart', record, options);
+        document.addEventListener('click', record, options);
+        return { contacts, strayClicks, finish: () => abort.abort() };
+      });
+      await tapEdge(stopping, 'left');
+      const observed = await inputs.evaluate(async ({ contacts, strayClicks, finish }) => {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        });
+        finish();
+        return { contacts, strayClicks };
+      });
+      await inputs.dispose();
+      expect.soft(observed.contacts, 'trusted first contact on disabled Stop').toEqual([true]);
+      expect.soft(observed.strayClicks, 'no compatibility click on another control').toEqual([]);
+      // Still check the deliberate Graph hit if the disabled tap opened it by mistake.
+      const opened = await panel.count();
+      expect.soft(opened, 'disabled tap must not open Graph').toBe(0);
+      if (opened) await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      await expect(stopping).toBeDisabled();
+      await tapEdge(graph, 'right');
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveAttribute('aria-label', title);
+      await expect(stopping).toBeDisabled();
+      await close.press('Enter');
+      expect.soft(stopBox.width, 'enabled Stop root width').toBeGreaterThanOrEqual(44);
+      expect.soft(stopBox.height, 'enabled Stop root height').toBeGreaterThanOrEqual(44);
+      await boxedTouchPoint(stopping);
+      await expectNoCompetingHits(graph.or(stopping));
+    });
+  }
 });
 
 test('keeps crowded live headers and a 12-run German shelf readable at phone width', async ({
