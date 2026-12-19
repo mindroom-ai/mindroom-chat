@@ -1,0 +1,148 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  joinRoom,
+  postReadReceipt,
+  registerAgentAccount,
+  seedRoomOverviewState,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
+import {
+  distanceFromReadableTop,
+  gapToLatest,
+  scrollBox,
+  settlePaint,
+  threadRelations,
+  trackReads,
+  withheldEventPaths,
+  withholdEvents,
+} from '../helpers/threadHistory';
+
+const theme = process.env.THREAD_READ_RELOAD_THEME ?? 'light-theme';
+const pill = (page: Page) => page.getByRole('button', { name: 'Jump to Unread', exact: true });
+const row = (page: Page, id: string) => scrollBox(page).locator(`[data-message-id="${id}"]`);
+const landedPx = 4;
+
+test.use({ viewport: { width: 1200, height: 760 } });
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
+const openThread = async (
+  page: Page,
+  { count, read = false, staged = false }: { count: number; read?: boolean; staged?: boolean }
+) => {
+  const reader = await registerDisposableUser(`jtu_${Date.now()}`, 'unread-fixture-password');
+  const writer = await registerAgentAccount(homeserver, 'unread_fixture');
+  const roomId = await createRoom(homeserver, reader.accessToken, {
+    name: 'Garden notes',
+    invite: [writer.userId],
+  });
+  await joinRoom(homeserver, writer.accessToken, roomId);
+  const root = await sendRoomMessage(homeserver, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'How are the seedlings?',
+  });
+  const ids: string[] = [];
+  /* eslint-disable no-await-in-loop */
+  for (let i = 0; i <= count; i += 1) {
+    // Timestamp ties are ordered by event ID, not by send order.
+    await wait(5);
+    ids.push(
+      await sendRoomMessage(homeserver, writer.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Seedling ${i + 1} is ready.`,
+        ...threadRelation(root, ids.at(-1)),
+      })
+    );
+    if (i === 0 && !read) {
+      // An unthreaded receipt retains its timestamp even before the target has hydrated.
+      await postReadReceipt(homeserver, reader.accessToken, roomId, ids[0]!, staged ? undefined : root);
+    }
+  }
+  /* eslint-enable no-await-in-loop */
+  const newest = ids.at(-1)!;
+  if (read) await postReadReceipt(homeserver, reader.accessToken, roomId, newest, root);
+  const served = new Set<string>();
+  if (staged) {
+    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -20))));
+    await page.route(threadRelations(root), async (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set('limit', '20');
+      const response = await route.fetch({ url: url.href });
+      const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
+      chunk?.forEach(({ event_id }) => served.add(event_id));
+      await route.fulfill({ response });
+    });
+  }
+  await page.addInitScript((themeId) => {
+    localStorage.setItem('settings', JSON.stringify({ useSystemTheme: false, themeId }));
+  }, theme);
+  await loginWithPassword(page, { homeserver, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
+  await page.bringToFront();
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  const card = page.locator(`[data-thread-root-id="${root}"]`);
+  if (read) await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
+  else await expect(card).toHaveAttribute('data-thread-unread', 'true');
+  const receipts = trackReads(page)(root);
+  await card.click();
+  await expect(row(page, newest)).toBeInViewport({ ratio: 1, timeout: 30_000 });
+  await expect.poll(() => gapToLatest(scrollBox(page))).toBeLessThanOrEqual(landedPx);
+  if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
+  return { first: ids[1]!, served };
+};
+
+const jumpFromLatest = async (page: Page) => {
+  const { first, served } = await openThread(page, { count: 62, staged: true });
+  expect(served.has(first), 'first unread not fetched on open').toBe(false);
+  await expect(row(page, first)).toHaveCount(0);
+  await expect(pill(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark as Read', exact: true })).toHaveCount(0);
+  const url = page.url();
+  await pill(page).click();
+  await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
+  expect(served.has(first), 'click back-paginates').toBe(true);
+  await expect(pill(page)).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+};
+
+test('jumps from Latest to the first unread across history pages', async ({ page }) => {
+  await jumpFromLatest(page);
+});
+
+test.describe('at phone width', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('jumps from Latest to the first unread across history pages', async ({ page }) => {
+    await jumpFromLatest(page);
+  });
+});
+
+for (const [name, options] of [
+  ['only one unread reply', { count: 1 }],
+  ['all unread replies fit', { count: 3 }],
+  ['the thread was read', { count: 24, read: true }],
+] as const) {
+  test(`does not offer a jump when ${name}`, async ({ page }) => {
+    await openThread(page, options);
+    await settlePaint(page);
+    await expect(pill(page)).toHaveCount(0);
+  });
+}
+
+test('keeps the pill after the opening receipt until scrolling reaches the first unread', async ({ page }) => {
+  const { first } = await openThread(page, { count: 18 });
+  await expect(pill(page)).toBeVisible();
+  const box = scrollBox(page);
+  await box.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    element.scrollTop = 0;
+  });
+  await expect(row(page, first)).toBeInViewport({ ratio: 1 });
+  await expect(pill(page)).toHaveCount(0);
+});

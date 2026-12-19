@@ -158,7 +158,7 @@ export const postReadReceipt = (
   accessToken: string,
   roomId: string,
   eventId: string,
-  threadId: string
+  threadId?: string
 ) =>
   matrixFetch(
     homeserver,
