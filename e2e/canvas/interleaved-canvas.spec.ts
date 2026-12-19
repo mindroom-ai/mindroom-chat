@@ -1,0 +1,263 @@
+import { expect, test, type Page } from '@playwright/test';
+import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
+import { seedRoomOverviewState, sendRoomMessage } from '../helpers/matrix';
+import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
+import { deferred } from '../helpers/threadHistory';
+
+const FIRST = 'Choose a region';
+const SECOND = 'Choose a date';
+const WORK = 'Read the available options before answering.';
+const REPLY_ID = 'e2e-interleaved-primary';
+const LINK_FORMAT = 'org.matrix.custom.html';
+
+test.use({ viewport: { width: 1280, height: 1000 }, video: 'off' });
+test.describe.configure({ timeout: 180_000 });
+test.afterEach(async ({ context }) => {
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: string | null) => {
+  const inScope = threadId ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } } : {};
+  const send = (content: Record<string, unknown>) =>
+    sendRoomMessage(HOMESERVER, agent.accessToken, roomId, content);
+  return {
+    row: (eventId: string) => page.locator(`[data-message-id="${eventId}"]`),
+    beginReply: () =>
+      send({
+        msgtype: 'm.text',
+        body: 'Starting a draft',
+        'io.mindroom.reply_id': REPLY_ID,
+        'io.mindroom.stream_status': 'streaming',
+        ...inScope,
+      }),
+    canvas: (title: string, metadata = {}) =>
+      send({
+        msgtype: 'm.notice',
+        body: `Interactive panel: ${title}. Open it in MindRoom Chat to respond.`,
+        ...inScope,
+        'io.mindroom.ui_action': {
+          version: 1,
+          action: 'show_canvas',
+          requester_id: viewer.userId,
+          agent_user_id: agent.userId,
+          room_id: roomId,
+          thread_id: threadId,
+          inline: true,
+          reply_id: REPLY_ID,
+          canvas: { title, html: '<label>Choice <input name="choice"></label>' },
+          ...metadata,
+        },
+      }),
+    href: (id: string) =>
+      `https://matrix.to/#/${encodeURIComponent(roomId)}/${encodeURIComponent(id)}`,
+    replaceReply: (id: string, next: Record<string, unknown> & { body: string }) =>
+      send({
+        ...next,
+        body: `* ${next.body}`,
+        'm.new_content': next,
+        'm.relates_to': { rel_type: 'm.replace', event_id: id },
+      }),
+  };
+};
+
+for (const surface of ['thread', 'room'] as const) {
+  test(`keeps the same running Canvas between reply paragraphs in the ${surface}`, async ({
+    page,
+    context,
+  }) => {
+    const room = await openPanelRoom(context, page);
+    const { viewer, roomId, rootId } = room;
+    const threadId = surface === 'thread' ? rootId : null;
+    if (!threadId) {
+      await seedRoomOverviewState({ page, roomId, userId: viewer.userId, viewMode: 'classic' });
+      await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+    }
+    const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, threadId);
+    const replyId = await beginReply();
+    const reply = row(replyId);
+    await expect(reply.getByText('Starting a draft')).toBeVisible();
+
+    const firstId = await canvas(FIRST);
+    const secondId = await canvas(SECOND);
+    const replace = async (tail: string, complete = false, removed = false) => {
+      const body = `${WORK}\n\n🔧 \`read_file\` [1]\n\nParagraph A\n\n${
+        removed ? '' : `[Canvas: ${FIRST}](${href(firstId)})\n\n`
+      }Paragraph B\n\n[Canvas: ${SECOND}](${href(secondId)})\n\nParagraph C ${tail}`;
+      const next = {
+        msgtype: 'm.text',
+        body,
+        format: LINK_FORMAT,
+        formatted_body:
+          `<p>${WORK}</p>\n<p>🔧 <code>read_file</code> [1]</p>\n<p><strong>Paragraph A</strong></p>\n` +
+          (removed ? '' : `<p><a href="${href(firstId)}">Canvas: ${FIRST}</a></p>\n`) +
+          `<p>Paragraph B</p>\n<p><a href="${href(secondId)}">Canvas: ${SECOND}</a></p>\n<p>Paragraph C ${tail}</p>`,
+        'io.mindroom.stream_status': complete ? 'completed' : 'streaming',
+        'io.mindroom.ai_run': { version: 1, status: complete ? 'completed' : 'running' },
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [
+            { type: 'tool_call_completed', tool_name: 'read_file', result_preview: 'Options' },
+          ],
+        },
+      };
+      if (surface !== 'thread' || !complete || removed) return replaceReply(replyId, next);
+      // The final Matrix edit may advertise a sidecar before its complete body is available.
+      const sidecar = JSON.stringify(next);
+      const media = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=content.json`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${room.agent.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: sidecar,
+      });
+      expect(media.ok).toBe(true);
+      const { content_uri: url } = (await media.json()) as { content_uri: string };
+      const mediaPath = (candidate: URL) =>
+        candidate.pathname.endsWith(`/download/${url.slice('mxc://'.length)}`);
+      const response = deferred<void>();
+      await context.route(mediaPath, async (route) => {
+        if (route.request().method() === 'GET') await response.promise;
+        await route.continue();
+      });
+      const download = page.waitForRequest(
+        (request) => request.method() === 'GET' && mediaPath(new URL(request.url())),
+        { timeout: 15_000 }
+      );
+      await replaceReply(replyId, {
+        msgtype: 'm.file',
+        body: 'Response preview without links',
+        filename: 'content.json',
+        info: { mimetype: 'application/json', size: Buffer.byteLength(sidecar) },
+        url,
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      return { download, finish: response.resolve };
+    };
+    await replace('begins');
+    const first = reply.getByRole('group', { name: FIRST, exact: true });
+    const second = reply.getByRole('group', { name: SECOND, exact: true });
+    await expect(first).toBeVisible({ timeout: 20_000 });
+    await expect(second).toBeVisible();
+    await expect(row(firstId)).toHaveCount(0);
+    await expect(row(secondId)).toHaveCount(0);
+    const order = await reply.evaluate((element) =>
+      [...element.querySelectorAll('p, [data-inline-canvas]')]
+        .map((node) => node.getAttribute('aria-label') ?? node.textContent)
+        .filter((text) => /^Paragraph [ABC]|^Choose a /.test(text ?? ''))
+    );
+    expect(order).toEqual(['Paragraph A', FIRST, 'Paragraph B', SECOND, 'Paragraph C begins']);
+
+    const outer = first.locator('iframe');
+    const original = await outer.elementHandle();
+    const input = outer
+      .contentFrame()
+      .frameLocator('iframe')
+      .getByRole('textbox', { name: 'Choice' });
+    await input.fill('North region');
+    await input.evaluate((element: HTMLInputElement) => {
+      element.setSelectionRange(2, 7);
+      // This state is intentionally not stored by the Canvas runtime.
+      (element.ownerDocument.defaultView as Window & { liveCounter?: number }).liveCounter = 47;
+    });
+    const unchanged = async () => {
+      expect(await outer.evaluate((node, before) => node === before, original)).toBe(true);
+      expect(
+        await input.evaluate((element: HTMLInputElement) => ({
+          value: element.value,
+          start: element.selectionStart,
+          end: element.selectionEnd,
+          focused: element === element.ownerDocument.activeElement,
+          counter: (element.ownerDocument.defaultView as Window & { liveCounter?: number })
+            .liveCounter,
+        }))
+      ).toEqual({ value: 'North region', start: 2, end: 7, focused: true, counter: 47 });
+      expect(await outer.evaluate((node) => node === document.activeElement)).toBe(true);
+    };
+    await replace('continues');
+    await expect(reply.getByText('Paragraph C continues')).toBeVisible();
+    await unchanged();
+    const sidecar = await replace('finishes', true);
+    if (typeof sidecar !== 'string') {
+      try {
+        await sidecar.download;
+        await expect(reply.getByText('Paragraph C continues')).toBeVisible();
+        await unchanged();
+      } finally {
+        sidecar.finish();
+      }
+    }
+    await expect(reply.getByText('Paragraph C finishes')).toBeVisible();
+    const fold = reply.locator('[data-work-fold]');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(reply.getByText(WORK)).toHaveCount(0);
+    await unchanged();
+    await fold.click();
+    await expect(reply.getByText(WORK)).toBeVisible();
+    expect(await outer.evaluate((node, before) => node === before, original)).toBe(true);
+    await fold.click();
+
+    const panel = panelLocator(page, 'canvas');
+    await first.getByRole('button', { name: 'Open canvas', exact: true }).click();
+    await expect(first.getByText('Shown in the panel')).toBeVisible();
+    await expect(outer).toHaveCount(0);
+    await expect(
+      panel.frameLocator('iframe').frameLocator('iframe').getByRole('textbox')
+    ).toHaveValue('North region');
+    await closePanel(page, 'canvas');
+    await expect(input).toHaveValue('North region');
+    await expect(second.locator('iframe')).toHaveCount(1);
+
+    await replace('without the first link', true, true);
+    await expect(first).toHaveCount(0);
+    await expect(row(firstId).locator('iframe')).toBeVisible();
+    await expect(second.locator('iframe')).toHaveCount(1);
+    await expect(row(secondId)).toHaveCount(0);
+  });
+}
+
+for (const enabled of [true, false]) {
+  test(`keeps ordinary fallbacks with Canvas ${enabled ? 'enabled' : 'disabled'}`, async ({
+    page,
+    context,
+  }) => {
+    const room = await openPanelRoom(context, page, { canvas: { enabled } });
+    const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, room.rootId);
+    const replyId = await beginReply();
+    const missing = await canvas('Missing placement');
+    const other = await canvas('For another member', { requester_id: room.agent.userId });
+    const legacy = await canvas('Legacy notice', { reply_id: undefined });
+    const links = enabled ? [other, legacy] : [other, legacy, missing];
+    const replace = (status: string, lead: string) =>
+      replaceReply(replyId, {
+        msgtype: 'm.text',
+        format: LINK_FORMAT,
+        body: `${lead}\n\n${links.map((id) => `[Canvas link](${href(id)})`).join('\n\n')}`,
+        formatted_body: `<p>${lead}</p>${links.map((id) => `<p><a href="${href(id)}">Canvas link</a></p>`).join('')}`,
+        'io.mindroom.stream_status': status,
+      });
+    await replace('streaming', 'Draft with links');
+    await expect(row(replyId).getByText('Draft with links')).toBeVisible();
+    await expect(row(replyId).getByRole('link', { name: 'Canvas link' })).toHaveCount(links.length);
+    await expect(row(replyId).locator('iframe')).toHaveCount(0);
+    await expect(row(other).locator('iframe')).toHaveCount(0);
+    if (!enabled) {
+      await expect(
+        row(missing).getByRole('button', { name: 'Ask for a text version' })
+      ).toBeVisible();
+      await expect(row(legacy).locator('iframe')).toHaveCount(0);
+      return;
+    }
+    await expect(row(legacy).locator('iframe')).toBeVisible();
+    await expect(row(missing)).toHaveCount(0);
+    await replace('stopped', 'Stopped without a placement');
+    await expect(row(replyId).getByText('Stopped without a placement')).toBeVisible();
+    await expect(row(missing).locator('iframe')).toBeVisible();
+    const panel = panelLocator(page, 'canvas');
+    await expect(panel).toHaveCount(0);
+    await row(other).getByRole('button', { name: 'Open canvas', exact: true }).click();
+    await expect(panel.locator('iframe[title="For another member"]')).toBeVisible();
+    await expect(row(other).locator('iframe')).toHaveCount(0);
+  });
+}

@@ -9,11 +9,16 @@ import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { isDomElementNode } from './toolRefDom';
 
 export const REPLY_SLOT = Symbol('mindroomReplySlot');
-export type ReplySlot = { kind: 'restartSeam'; count: number } | { kind: 'questionCard' };
+export type ReplySlot =
+  | { kind: 'restartSeam'; count: number }
+  | { kind: 'questionCard' }
+  | { kind: 'canvas'; eventId: string };
 type SlotElement = Element & { [REPLY_SLOT]?: ReplySlot };
 
-export const createReplySlotNode = (slot: ReplySlot): Element =>
-  Object.assign(new Element('p', {}, []), { [REPLY_SLOT]: slot });
+export const createReplySlotNode = (slot: ReplySlot, paragraph?: Element): Element =>
+  Object.assign(new Element('p', paragraph?.attribs ?? {}, paragraph?.children ?? []), {
+    [REPLY_SLOT]: slot,
+  });
 
 export const getReplySlot = (node: DOMNode | ChildNode | undefined): ReplySlot | undefined =>
   node && isDomElementNode(node) ? (node as SlotElement)[REPLY_SLOT] : undefined;

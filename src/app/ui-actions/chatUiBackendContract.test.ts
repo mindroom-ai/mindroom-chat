@@ -2,6 +2,16 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import { sanitizeCustomHtml } from '../rich-text/sanitize';
+import {
+  getReplySlot,
+  parseRenderedHtml,
+  prepareAgentReplyDom,
+} from '../messages/agent-run/replyDom';
+import {
+  indexCanvasPlacements,
+  projectCanvasPlacements,
+} from '../messages/canvas/inlineCanvasPlacement';
 import {
   readChatUiAction,
   type ChatUiCanvas,
@@ -21,14 +31,26 @@ type ContractFixture = {
   version: number;
   viewer_id: string;
   room_id: string;
-  cases: Array<{ id: string; event: ContractEvent; replacement?: ContractEvent }>;
+  cases: Array<{
+    id: string;
+    event: ContractEvent;
+    replacement?: ContractEvent;
+    reply?: ContractEvent;
+    place?: string;
+  }>;
 };
 
 type ExpectedAction =
   | { action: 'show_computer' }
   | { action: 'open_settings'; section: ChatUiSettingsSection }
   | { action: 'open_panel'; panel: 'members' }
-  | { action: 'show_canvas'; canvas: ChatUiCanvas; shareState?: true; inline?: true };
+  | {
+      action: 'show_canvas';
+      canvas: ChatUiCanvas;
+      shareState?: true;
+      inline?: true;
+      replyId?: string;
+    };
 
 const fixturePath =
   process.env.CHAT_UI_CONTRACT_FIXTURE ??
@@ -106,6 +128,14 @@ const expectedCases = new Map<string, ExpectedAction>();
   });
 });
 
+expectedCases.set('thread/show_canvas/anchored', {
+  ...(expectedCases.get('thread/show_canvas/inline') as Extract<
+    ExpectedAction,
+    { action: 'show_canvas' }
+  >),
+  replyId: '0123456789abcdef0123456789abcdef',
+});
+
 const mx = new MatrixClient({ baseUrl: 'https://localhost', userId: contract.viewer_id });
 const room = new Room(contract.room_id, mx, contract.viewer_id);
 // A member the backend's agent did not answer.
@@ -157,6 +187,40 @@ describe('MindRoom backend Chat UI wire contract', () => {
       });
     }
   );
+
+  it('projects the backend Markdown link in the bound collected reply and never parks it', () => {
+    const anchored = contract.cases.find(({ id }) => id === 'thread/show_canvas/anchored');
+    if (!anchored?.reply || !anchored.place || !anchored.replacement)
+      throw new Error('Missing bound reply fixture');
+    const notice = new MatrixEvent(anchored.event);
+    notice.makeReplaced(new MatrixEvent(anchored.replacement));
+    const reply = new MatrixEvent(anchored.reply);
+    const projection = projectCanvasPlacements({
+      index: indexCanvasPlacements([reply, notice], room.roomId),
+      room,
+      viewerId: contract.viewer_id,
+      ignored: new Set(),
+      revealed: new Set(),
+      blocked: () => false,
+      timelineSetFor: () => room.getUnfilteredTimelineSet(),
+    });
+    expect(projection.parked.size).toBe(0);
+    expect(reply.getContent().body).toContain(`\n\n${anchored.place}\n\n`);
+    const canvases = projection.byReply.get(anchored.reply.event_id);
+    if (!canvases) throw new Error('Missing Canvas projection');
+    expect(canvases.get(anchored.event.event_id)).toBe(notice);
+    const plan = prepareAgentReplyDom({
+      canonicalDom: parseRenderedHtml(
+        sanitizeCustomHtml(String(reply.getContent().formatted_body)),
+        {}
+      ),
+      runErrorEnabled: false,
+      canvases: { roomId: room.roomId, ids: canvases },
+    });
+    expect(plan.nodes.flatMap((node) => getReplySlot(node) ?? [])).toEqual([
+      { kind: 'canvas', eventId: anchored.event.event_id },
+    ]);
+  });
 
   it.each(contract.cases)(
     'opens $id for another joined member only when it is a canvas',

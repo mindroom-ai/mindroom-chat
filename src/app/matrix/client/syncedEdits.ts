@@ -149,6 +149,10 @@ const isFinishingEdit = (edit: MatrixEvent): boolean => {
 export const getSyncedReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
   readSynced(event, readReplyPhase);
 
+/** Lifecycle evidence on the revision itself, not inherited from a prior checkpoint. */
+export const getSyncedOwnReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
+  readSynced(event, readOwnReplyPhase);
+
 /**
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
  * its redaction while it knew the edit only from the message's bundle.

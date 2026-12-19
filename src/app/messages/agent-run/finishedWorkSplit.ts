@@ -115,12 +115,18 @@ export const splitFinishedWorkDom = (
   hasFoldableCompactions = false
 ): FinishedWorkDomResult => {
   const nodes = cloneDomNodes(dom);
-  const { indexes, lastNode } = domContainsText(nodes, MINDROOM_TOOL_REF_ICON)
-    ? inspectRenderedToolCalls(nodes, baseOpts)
+  // Later work in a streaming answer cannot swallow a Canvas that already runs in it.
+  const firstCanvas = nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
+  const workNodes = firstCanvas < 0 ? nodes : nodes.slice(0, firstCanvas);
+  const { indexes, lastNode } = domContainsText(workNodes, MINDROOM_TOOL_REF_ICON)
+    ? inspectRenderedToolCalls(workNodes, baseOpts)
     : { indexes: [], lastNode: -1 };
   // Reply slots (like restart notices) aren't an answer on their own.
   const canFoldCompactionsAbove = (answer: ChildNode[]) =>
-    hasFoldableCompactions && hasVisibleWork(answer.filter((node) => !getReplySlot(node)));
+    hasFoldableCompactions &&
+    hasVisibleWork(
+      answer.filter((node) => !getReplySlot(node) || getReplySlot(node)?.kind === 'canvas')
+    );
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
       ? { toolCallIndexes: indexes, split: { work: [], answer: nodes } }
@@ -130,8 +136,9 @@ export const splitFinishedWorkDom = (
   let end = lastNode + 1;
   for (;;) {
     const tail = nodes.slice(end);
-    const drawnInTail = domContainsText(tail, MINDROOM_TOOL_REF_ICON)
-      ? inspectRenderedToolCalls(tail, baseOpts).lastNode
+    const workTail = firstCanvas < 0 ? tail : workNodes.slice(end);
+    const drawnInTail = domContainsText(workTail, MINDROOM_TOOL_REF_ICON)
+      ? inspectRenderedToolCalls(workTail, baseOpts).lastNode
       : -1;
     if (drawnInTail < 0) {
       const last = nodes[end - 1];

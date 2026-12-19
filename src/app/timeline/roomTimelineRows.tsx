@@ -11,6 +11,7 @@ import {
   type Ref,
   type SetStateAction,
 } from 'react';
+import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
@@ -649,6 +650,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [rowScope]);
   const secretRequestPlan = useContext(InlineSecretRequestsContext);
   const plannedSecrets = secretRequestPlan.byReply.get(p.eventId);
+  const canvasPlacement = useContext(InlineCanvasPlacementContext);
+  const plannedCanvases = canvasPlacement?.byReply.get(p.eventId);
+  useLayoutEffect(() => {
+    if (plannedCanvases) canvasPlacement?.drawn.reconcile(plannedCanvases.keys());
+  }, [canvasPlacement, plannedCanvases, row, p.rowDataRevision, p.renderEvent]);
   useLayoutEffect(() => {
     if (plannedSecrets) {
       secretRequestPlan.drawn.reconcile(
@@ -749,6 +755,7 @@ export const renderTimelineTiles = (p: {
   /** When set in a room, index 0 holds the intro or leading pins. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
+  hiddenCanvasIds?: ReadonlySet<string>;
   /** Real state notices and view-only annotations that stay inside their owning tile. */
   renderAfterRoomRow?: (eventId: string) => ReactNode;
   hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
@@ -835,6 +842,7 @@ export const renderTimelineTiles = (p: {
       turnFolds?.view.breaks.get(id)?.open === false ||
       messageData.threadSummaryTimeline.hiddenEventIds.has(id) ||
       messageData.secretRequestTimeline.hiddenEventIds.has(id) ||
+      !!p.hiddenCanvasIds?.has(id) ||
       isTimelineRowHidden(event, {
         messageData,
         ignoredUsersSet: p.ignoredUsersSet,

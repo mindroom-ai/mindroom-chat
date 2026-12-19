@@ -286,6 +286,27 @@ describe('readChatUiAction', () => {
       });
     });
 
+    it('keeps the original inline reply binding and rejects edits that move it', () => {
+      const { room } = makeUiRoom();
+      const original = makeUiEvent({
+        action: 'show_canvas',
+        canvas,
+        inline: true,
+        reply_id: 'reply-a',
+      });
+      const next = { title: 'Next', html: '<p>Next</p>' };
+      original.makeReplaced(canvasEdit({ canvas: next, inline: true, reply_id: 'reply-b' }));
+      expect(readChatUiAction(original, viewerId, room)).toMatchObject({
+        replyId: 'reply-a',
+        canvas,
+      });
+      original.makeReplaced(canvasEdit({ canvas: next, inline: true, reply_id: 'reply-a' }));
+      expect(readChatUiAction(original, viewerId, room)).toMatchObject({
+        replyId: 'reply-a',
+        canvas: next,
+      });
+    });
+
     it('keeps the original canvas when an edit changes its authority', () => {
       const { room } = makeUiRoom();
       [

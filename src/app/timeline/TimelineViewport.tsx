@@ -109,6 +109,7 @@ import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { renderTimelineTiles } from './roomTimelineRows';
+import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -577,6 +578,7 @@ export type TimelineViewportProps = {
     | 'forkToRoomDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
+  canvasPlacement?: ComponentProps<typeof InlineCanvasPlacementContext>['value'];
   runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
@@ -813,7 +815,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                       <RunErrorReceiptsContext value={runErrorReceipts}>
                         <MediaEditScope value={mediaEditScope}>
                           <ChronologicalRoom value={!!p.chronologicalRoom}>
-                            {tiles}
+                            <InlineCanvasPlacementContext value={p.canvasPlacement}>
+                              {tiles}
+                            </InlineCanvasPlacementContext>
                           </ChronologicalRoom>
                         </MediaEditScope>
                       </RunErrorReceiptsContext>

@@ -71,7 +71,7 @@ const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], ${WORKING_TOGGLE}`;
  * moves down into a row.
  */
 const FILE_ACTIONS = '[data-file-actions]';
-const CONTENT_ACTIONS = `[data-code-block-actions], ${FILE_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
+const CONTENT_ACTIONS = `[data-code-block-actions], ${FILE_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}], [${INLINE_CANVAS_ATTRIBUTE}]`;
 /**
  * The tight wrapper around a message's sender name and timestamp at the start of its header row.
  * When wide enough to reach under the toolbar (narrow viewports or long names), the toolbar keeps
@@ -387,7 +387,7 @@ export const useToolbarClearance = (
             (globalThis.matchMedia?.('(hover: hover)').matches ?? true) &&
             top > placeWithFallback([...folds, ...precedingControls.filter((p) => !p.working)]);
           obstructed =
-            Array.from(row.querySelectorAll(FILE_ACTIONS))
+            Array.from(row.querySelectorAll(`${FILE_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`))
               .flatMap(controlSpan)
               .some((span) => overlaps(top, span)) ||
             (displacedByWorking &&

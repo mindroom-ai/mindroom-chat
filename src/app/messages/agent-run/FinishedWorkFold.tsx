@@ -39,6 +39,8 @@ type FinishedWorkFoldProps = {
   durationMs?: number;
   /** The reply as it renders unfolded. */
   whole: ReactNode;
+  /** A placed answer has the same sibling slot before and after the work folds. */
+  stableAnswer?: ReactNode;
   /**
    * The finished reply split between its work and answer;
    * undefined while it streams or when it may not fold, and it then renders whole.
@@ -58,7 +60,13 @@ type FinishedWorkFoldProps = {
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
  * the timeline's manual expansion state.
  */
-export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: FinishedWorkFoldProps) {
+export function FinishedWorkFold({
+  foldKey,
+  durationMs,
+  whole,
+  folded,
+  stableAnswer,
+}: FinishedWorkFoldProps) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const message = useContext(ToolCallMessageContext);
@@ -144,7 +152,14 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
   if (!folded) {
     // A split that comes back later starts at rest, not in the middle of a slide it lost.
     if (moving !== undefined) setMoving(undefined);
-    return whole;
+    return stableAnswer === undefined ? (
+      whole
+    ) : (
+      <>
+        {whole}
+        {stableAnswer}
+      </>
+    );
   }
 
   const toggle = () => {
@@ -207,7 +222,7 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
           </div>
         )}
       </div>
-      {folded.answer}
+      {stableAnswer ?? folded.answer}
     </>
   );
 }

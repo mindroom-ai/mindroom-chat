@@ -82,6 +82,7 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
+import { useInlineCanvasPlacement } from '../messages/canvas/inlineCanvasPlacement';
 import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptions';
 import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
@@ -273,7 +274,12 @@ export function RoomRowsTimeline({
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
   // A Compact room with no cards can still mount these ordinary room rows.
-  const readHistoricalActivity = useHistoricalActivity(room, rowTimelineSet, viewerId, pluginConfig);
+  const readHistoricalActivity = useHistoricalActivity(
+    room,
+    rowTimelineSet,
+    viewerId,
+    pluginConfig
+  );
   const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
@@ -565,6 +571,36 @@ export function RoomRowsTimeline({
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
+  const canvasRowBlocked = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        !!groupedTailIds?.has(id) ||
+        isHiddenBeforeFolding(event) ||
+        !!workflowRunShelves?.hiddenEventIds.has(id) ||
+        feature.editingEventId === id
+      );
+    },
+    [feature.editingEventId, groupedTailIds, isHiddenBeforeFolding, workflowRunShelves]
+  );
+  const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
+    events: loadedRoomRows,
+    room,
+    ignored: ignoredUsersSet,
+    revealId: eventId,
+    focusId: focusEventId,
+    findId: findResultId,
+    blocked: canvasRowBlocked,
+    timelineSetFor: timelineSetForRow,
+    revision: rowDataRevision,
+  });
+  const rowHiddenIds = useMemo(
+    () =>
+      hiddenCanvasIds.size
+        ? new Set([...(groupedTailIds ?? []), ...hiddenCanvasIds])
+        : groupedTailIds,
+    [groupedTailIds, hiddenCanvasIds]
+  );
   const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } =
     usePinHistoryRows({
@@ -694,7 +730,7 @@ export function RoomRowsTimeline({
       activeRangeRef,
       threadRecordMapRef,
       membershipFoldsRef,
-      hiddenIds: groupedTailIds,
+      hiddenIds: rowHiddenIds,
       isHiddenForDate: (event) =>
         isHiddenBeforeFolding(event) ||
         !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
@@ -717,7 +753,7 @@ export function RoomRowsTimeline({
         const event = index === undefined ? undefined : roomWindowRows[index - roomLeadingOffset];
         return (
           sizing.estimateSize(index) +
-          (event && !groupedTailIds?.has(event.getId() ?? '') ? extraHeight(event) : 0)
+          (event && !rowHiddenIds?.has(event.getId() ?? '') ? extraHeight(event) : 0)
         );
       },
     };
@@ -739,7 +775,7 @@ export function RoomRowsTimeline({
     mx,
     attachmentSends.byAnchor,
     pasteAttachments,
-    groupedTailIds,
+    rowHiddenIds,
     readingLayout,
     readHistoricalActivity,
     rowDataRevision,
@@ -785,7 +821,7 @@ export function RoomRowsTimeline({
     events: roomWindowRows,
     estimate: estimateSize,
     indexOffset: roomLeadingOffset,
-    hiddenIds: groupedTailIds ?? EMPTY_IDS,
+    hiddenIds: rowHiddenIds ?? EMPTY_IDS,
     pluginAnchors: pluginGroups?.byAnchor,
   });
   useMembershipFoldRowSizes(
@@ -1145,9 +1181,11 @@ export function RoomRowsTimeline({
       imageSlideSource={imageSlideSource}
       feature={feature}
       runErrorReceiptEvents={runErrorReceiptEvents}
+      canvasPlacement={canvasPlacement}
       atBottom={state.atBottom}
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{
+        hiddenCanvasIds,
         roomIntroNode: hasRoomLeadingTile ? (
           <>
             {roomIntro}

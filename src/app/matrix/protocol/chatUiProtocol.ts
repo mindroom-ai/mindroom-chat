@@ -8,6 +8,12 @@ import {
 } from '../../preferences/settingsRegistry';
 
 export const CHAT_UI_ACTION_KEY = 'io.mindroom.ui_action';
+export const REPLY_ID_KEY = 'io.mindroom.reply_id';
+
+export const readReplyId = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 && value.length <= 128 && !/\s/.test(value)
+    ? value
+    : undefined;
 
 // Any settings page id, or an earlier one such as `general` or `devices`, that the registry knows.
 export type ChatUiSettingsSection = SettingsPageRequest;
@@ -64,6 +70,7 @@ export type ChatUiAction = ChatUiTarget &
         /** The agent may read what the requester does in the page; fixed by the request, so edits keep it. */
         shareState?: true;
         inline?: true;
+        replyId?: string;
       }
   );
 
@@ -159,6 +166,7 @@ const AUTHORITY_FIELDS = [
   'thread_id',
   'share_state',
   'inline',
+  'reply_id',
 ];
 
 export type LatestCanvas = {
@@ -321,6 +329,7 @@ export const readChatUiAction = (
     const shared = data.share_state === true ? { shareState: true as const } : {};
     const inline = data.inline === true ? { inline: true as const } : {};
     const requesterId = data.requester_id;
+    const replyId = inline.inline && readReplyId(data.reply_id);
     return {
       ...target,
       action: 'show_canvas',
@@ -329,6 +338,7 @@ export const readChatUiAction = (
       requesterId,
       ...shared,
       ...inline,
+      ...(replyId ? { replyId } : {}),
     };
   }
   return undefined;

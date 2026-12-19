@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
-import type { HTMLReactParserOptions } from 'html-react-parser';
+import { domToReact, type HTMLReactParserOptions } from 'html-react-parser';
 import { isEventId } from '../../lib/matrixIds';
 import {
   resolveHtmlReactParserOptions,
@@ -90,6 +90,8 @@ import { TriggerWakeMarker } from '../TriggerWakeMarker';
 import { TodoPokeMarker } from '../TodoPokeMarker';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
+import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
+import type { DrawnSecretRequests } from '../inlineSecretRequests';
 import { ChatUiActionButton } from '../../ui-actions/ChatUiActionButton';
 import { CHAT_UI_ACTION_KEY, readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import {
@@ -195,6 +197,8 @@ type AgentRenderBodyProps = {
   metadataStatus?: ToolMetadataStatus;
   hasSlots: boolean;
   renderQuestionCard?: (showText: boolean) => JSX.Element;
+  canvases?: ReadonlyMap<string, MatrixEvent>;
+  drawnCanvases?: DrawnSecretRequests;
 };
 
 /** A body with MindRoom's markers and reply slots, parsed again only when that message changes. */
@@ -206,6 +210,8 @@ function AgentRenderBody({
   metadataStatus,
   hasSlots,
   renderQuestionCard,
+  canvases,
+  drawnCanvases,
 }: AgentRenderBodyProps) {
   const { mEvent, fromMindroomAgent = false, htmlReactParserOptions } = options;
   const rawInlineMedia = markerContent[INLINE_MEDIA_CONTENT_KEY];
@@ -227,7 +233,18 @@ function AgentRenderBody({
         ...resolved,
         replace: (domNode, index) => {
           const slot = getReplySlot(domNode);
-          if (slot) {
+          if (slot?.kind === 'canvas') {
+            const event = canvases?.get(slot.eventId);
+            if (event && drawnCanvases)
+              return (
+                <InlineCanvasFrame
+                  key={slot.eventId}
+                  event={event}
+                  drawn={drawnCanvases}
+                  fallback={domToReact([domNode], resolved)}
+                />
+              );
+          } else if (slot) {
             return slot.kind === 'restartSeam' ? (
               <RestartSeam count={slot.count} />
             ) : (
@@ -238,7 +255,7 @@ function AgentRenderBody({
         },
       };
     };
-  }, [hasSlots, toolOptions, renderQuestionCard]);
+  }, [hasSlots, toolOptions, renderQuestionCard, canvases, drawnCanvases]);
 
   return (
     <RenderBody
@@ -264,6 +281,7 @@ type AgentReplyBodyProps = {
   foldCompactions?: boolean;
   allowFallback?: boolean;
   allowRunError?: boolean;
+  canvasBody?: 'ready' | 'loading';
 };
 
 /**
@@ -281,6 +299,7 @@ function AgentReplyBody({
   foldCompactions = false,
   allowFallback = true,
   allowRunError = true,
+  canvasBody,
 }: AgentReplyBodyProps) {
   const {
     mEvent,
@@ -365,8 +384,26 @@ function AgentReplyBody({
     ]
   );
 
+  const placement = useContext(InlineCanvasPlacementContext);
+  const roomId = mEvent?.getRoomId();
+  const canvases =
+    canvasBody &&
+    fromMindroomAgent &&
+    !options.readOnly &&
+    !options.passive &&
+    !options.highlightRegex &&
+    mEvent?.getId() === foldEventId &&
+    foldEventId &&
+    !mEvent?.isRedacted()
+      ? placement?.byReply.get(foldEventId)
+      : undefined;
+  const canvasTargets = useMemo(
+    () => (roomId && canvases && canvasBody === 'ready' ? { roomId, ids: canvases } : undefined),
+    [roomId, canvases, canvasBody]
+  );
+
   // Layer 2: DOM-native structural transforms on the cached canonical DOM.
-  const plan = useMemo(
+  const prepared = useMemo(
     () =>
       canonicalDom
         ? prepareAgentReplyDom({
@@ -374,10 +411,23 @@ function AgentReplyBody({
             runErrorEnabled,
             runError,
             question,
+            canvases: canvasTargets,
           })
         : undefined,
-    [canonicalDom, runErrorEnabled, runError, question]
+    [canonicalDom, runErrorEnabled, runError, question, canvasTargets]
   );
+  // A same-owner sidecar preview is not a new answer (or a source of binding authority).
+  const lastPlaced = useRef<{ id: string; plan: NonNullable<typeof prepared> }>(undefined);
+  const plan =
+    canvasBody === 'loading' && canvases && lastPlaced.current?.id === foldEventId
+      ? (lastPlaced.current?.plan ?? prepared)
+      : prepared;
+  useLayoutEffect(() => {
+    if (canvasBody !== 'loading') {
+      lastPlaced.current =
+        prepared?.canvasPlaced && foldEventId ? { id: foldEventId, plan: prepared } : undefined;
+    }
+  }, [canvasBody, foldEventId, prepared]);
   // Project the whole body before dividing it into work and answer, so both branches agree.
   const chronological = useContext(ChronologicalRoom);
   const mentionBody = hasRoomMention(renderableContent) ? plainBody : undefined;
@@ -400,6 +450,9 @@ function AgentReplyBody({
       compactions.length > 0 && compactions.every(({ status }) => status === 'success')
     );
   }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
+  const canvasStart = plan?.canvasPlaced
+    ? (displayDom?.findIndex((node) => getReplySlot(node)?.kind === 'canvas') ?? -1)
+    : -1;
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -425,6 +478,8 @@ function AgentReplyBody({
         metadataStatus={metadataStatus}
         hasSlots={plan?.hasSlots ?? false}
         renderQuestionCard={plan?.questionPlaced ? renderQuestionCard : undefined}
+        canvases={canvases}
+        drawnCanvases={placement?.drawn}
       />
     );
   };
@@ -446,11 +501,18 @@ function AgentReplyBody({
       <FinishedWorkFold
         foldKey={`finished-work:${foldEventId}`}
         durationMs={workDurationMs}
-        whole={wrapReasoning(renderDom(displayDom))}
+        whole={wrapReasoning(
+          renderDom(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))
+        )}
+        stableAnswer={
+          canvasStart < 0
+            ? undefined
+            : renderDom(fold?.split?.answer ?? displayDom?.slice(canvasStart))
+        }
         folded={
           fold?.split && {
             work: wrapReasoning(renderDom(fold.split.work)),
-            answer: renderDom(fold.split.answer),
+            answer: canvasStart < 0 ? renderDom(fold.split.answer) : null,
           }
         }
       />
@@ -611,6 +673,16 @@ function AgentTextMessage({
             foldCompactions={foldCompactions}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
+            canvasBody={
+              longTextSource &&
+              resolved.toolMetadataStatus === 'loading' &&
+              !resolved.isCompleteContent
+                ? 'loading'
+                : (!longTextSource || resolved.isCompleteContent) &&
+                    getFormattedMessageBody(longTextSource ? resolved.content : outerContent)
+                  ? 'ready'
+                  : undefined
+            }
           />
         ),
     renderAfterBody: renderRunErrorCard(options, resolved.content),

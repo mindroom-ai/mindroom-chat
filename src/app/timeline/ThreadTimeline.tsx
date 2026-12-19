@@ -69,6 +69,7 @@ import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTim
 import type { ReadConversationCost } from '../event-store/threads/useThreadConversationCost';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
+import { useInlineCanvasPlacement } from '../messages/canvas/inlineCanvasPlacement';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
@@ -1051,6 +1052,36 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestPlan.drawn.reconcile(staleCardIds);
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
+  const canvasRowBlocked = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        threadHiddenIds.has(id) ||
+        turnFolds.view.breaks.get(id)?.open === false ||
+        isHiddenBeforeTurnFolds(event) ||
+        feature.editingEventId === id
+      );
+    },
+    [feature.editingEventId, isHiddenBeforeTurnFolds, threadHiddenIds, turnFolds.view.breaks]
+  );
+  const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
+    events: ownThreadRows,
+    room,
+    threadId,
+    ignored: ignoredUsersSet,
+    revealId: eventId,
+    focusId: focusEventId,
+    findId: findResultId,
+    blocked: canvasRowBlocked,
+    timelineSetFor: timelineSetForRow,
+    revision: rowDataRevision,
+  });
+  const rowHiddenIds = useMemo(
+    () =>
+      hiddenCanvasIds.size ? new Set([...threadHiddenIds, ...hiddenCanvasIds]) : threadHiddenIds,
+    [threadHiddenIds, hiddenCanvasIds]
+  );
+
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
   const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
@@ -1068,7 +1099,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadLoadOlderAt,
       turnFolds: turnFolds.view,
       silentRuns,
-      hiddenIds: threadHiddenIds,
+      hiddenIds: rowHiddenIds,
       wrapChars,
       foldedBodyPx: env.foldedBodyPx,
       readingLayout,
@@ -1097,7 +1128,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     showToolCalls,
     silentRuns,
     threadEvents,
-    threadHiddenIds,
+    rowHiddenIds,
     turnFolds.view,
     wrapChars,
   ]);
@@ -1150,7 +1181,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     events: threadEvents,
     estimate: estimateSize,
     indexOffset: threadLeadingOffset,
-    hiddenIds: threadHiddenIds,
+    hiddenIds: rowHiddenIds,
     turnBreaks: turnFolds.view.breaks,
     pluginAnchors: pluginGroups?.byAnchor,
   });
@@ -1669,6 +1700,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       feature={feature}
       runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}
+      canvasPlacement={canvasPlacement}
       minimap={minimap}
       atBottom={atBottom}
       replyAbove={
@@ -1703,6 +1735,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         handleJumpToLatestTap();
       }}
       tiles={{
+        hiddenCanvasIds,
         threadId,
         threadEvents,
         threadLoadOlderAt,

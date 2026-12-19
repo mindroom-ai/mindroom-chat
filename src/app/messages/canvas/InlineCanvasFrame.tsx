@@ -36,6 +36,7 @@ import { useCanvasTheme } from './useCanvasTheme';
 import * as css from './canvasHost.css';
 import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
 import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
+import { useInlineRowClaim, type DrawnSecretRequests } from '../inlineSecretRequests';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
@@ -372,6 +373,27 @@ function InlineCanvasPresentation({
   );
 }
 
+function EmbeddedCanvas({
+  drawn,
+  eventId,
+  fallback,
+  children,
+}: {
+  drawn: DrawnSecretRequests;
+  eventId: string;
+  fallback: ReactNode;
+  children: ReactNode;
+}) {
+  const { line, lineRef } = useInlineRowClaim(drawn, eventId, true);
+  return line ? (
+    <MessageInlineCanvasContext value={undefined}>
+      <div ref={lineRef}>{children}</div>
+    </MessageInlineCanvasContext>
+  ) : (
+    fallback
+  );
+}
+
 /**
  * The latest accepted inline canvas. It runs only for the member who asked for it; another member
  * opens it with the notice's button, so a page made for someone else never runs (or loads remote
@@ -382,11 +404,13 @@ export function InlineCanvasFrame({
   event,
   readOnly = false,
   fallback = null,
+  drawn,
 }: {
   event: MatrixEvent;
   readOnly?: boolean;
   /** Shown when no inline canvas renders here (disabled, non-inline, or another member's). */
   fallback?: ReactNode;
+  drawn?: DrawnSecretRequests;
 }) {
   const { t } = useTranslation();
   const config = useClientConfig();
@@ -432,7 +456,7 @@ export function InlineCanvasFrame({
       </InlineCanvasPresentation>
     );
   // One host per canvas: its saved and shared state hooks rely on the canvas never changing under them.
-  return (
+  const canvas = (
     <InlineCanvasControlsFocus key={action.eventId}>
       {(controlsRef) =>
         actions?.openCanvasId === action.eventId ? (
@@ -451,5 +475,12 @@ export function InlineCanvasFrame({
         )
       }
     </InlineCanvasControlsFocus>
+  );
+  return drawn ? (
+    <EmbeddedCanvas drawn={drawn} eventId={action.eventId} fallback={fallback}>
+      {canvas}
+    </EmbeddedCanvas>
+  ) : (
+    canvas
   );
 }
