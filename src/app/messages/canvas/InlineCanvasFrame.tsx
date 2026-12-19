@@ -22,7 +22,7 @@ import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
-import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
+import type { ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
 import { IsolatedText, isolateInSentence, ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
@@ -44,6 +44,8 @@ import { SecretRequestRowScopeContext } from '../inlineSecretRequests';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 import { InlineCanvasPlacementContext } from './inlineCanvasPlacement';
 import type { CanvasSlot, createCanvasPlacementSlots } from './canvasPlacementSlots';
+import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
+import { HeldInlineCanvasFramingContext } from './useHeldInlineCanvasFraming';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 type CanvasSlots = ReturnType<typeof createCanvasPlacementSlots>;
@@ -52,14 +54,6 @@ type CanvasPortal = {
   slot?: CanvasSlot;
   uploading: boolean;
   onUploadPendingChange: (pending: boolean) => void;
-};
-
-const readInlineAction = (mx: MatrixClient, event: MatrixEvent, room: Room) => {
-  const viewerId = mx.getSafeUserId();
-  const action = readChatUiAction(event, viewerId, room);
-  return action?.action === 'show_canvas' && action.inline && action.requesterId === viewerId
-    ? action
-    : undefined;
 };
 
 const inSlot = (portal: CanvasPortal | undefined, body: ReactNode) => {
@@ -199,7 +193,7 @@ function InteractiveInlineCanvas({
       room.getMyMembership() === 'join' &&
       !mx.isUserIgnored(action.agentUserId) &&
       !isKnownRedactedEventId(room, action.eventId) &&
-      !!readInlineAction(mx, action.event, room)
+      !!readInlineCanvasAction(action.event, mx.getSafeUserId(), room)
     );
   };
   const host = useCanvasHost({
@@ -271,6 +265,17 @@ function InteractiveInlineCanvas({
   // Keep the host and its snapshot across a portal change, but never carry automatic sending
   // across it. Cleanup also covers removal before the standalone slot has mounted.
   useLayoutEffect(() => (slot ? () => pause() : undefined), [slot, pause]);
+  const reportHeldFraming = use(HeldInlineCanvasFramingContext);
+  const { event } = action;
+  const framed = isFramedInlineCanvas(displayed);
+  const standalone = !portal || slot?.kind === 'notice';
+  const heldFraming =
+    standalone && framed !== isFramedInlineCanvas(action.canvas) ? framed : undefined;
+  useLayoutEffect(() => {
+    if (!reportHeldFraming || heldFraming === undefined) return undefined;
+    reportHeldFraming(event, heldFraming);
+    return () => reportHeldFraming(event, undefined);
+  }, [event, heldFraming, reportHeldFraming]);
   const body = (
     <Box direction="Column" gap="100">
       <CanvasPageErrors host={host} room={room} agentName={agentName} />
@@ -384,7 +389,7 @@ function InlineCanvasPresentation({
     setInlineCanvasCount((count) => count + 1);
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
-  const framed = readOnly || canvas.raw === true || canvas.width !== undefined;
+  const framed = readOnly || isFramedInlineCanvas(canvas);
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
@@ -579,7 +584,7 @@ function useInlineCanvasProps(event: MatrixEvent): InlineCanvasProps | undefined
   if (!canvasesEnabled(config)) return undefined;
   const room = mx.getRoom(event.getRoomId());
   if (!room) return undefined;
-  const action = readInlineAction(mx, event, room);
+  const action = readInlineCanvasAction(event, mx.getSafeUserId(), room);
   return (
     action && {
       mx,

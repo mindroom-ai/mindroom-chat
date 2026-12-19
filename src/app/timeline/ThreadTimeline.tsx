@@ -122,6 +122,14 @@ import {
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
+import { canvasesEnabled } from '../config/canvases';
+import { useOptionalClientConfig } from '../config/useClientConfig';
+import {
+  HeldInlineCanvasFramingContext,
+  useHeldInlineCanvasFraming,
+} from '../messages/canvas/useHeldInlineCanvasFraming';
+import { ChatUiActionContext } from '../ui-actions/ChatUiActionProvider';
+import { threadInlineCanvasGroup } from './threadInlineCanvasGroup';
 import { useRelatedAttachmentKeys } from '../plugins/relatedAttachments';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
@@ -1057,25 +1065,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestPlan.drawn.reconcile(staleCardIds);
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
+  const isCanvasRowHidden = useCallback(
+    (event: MatrixEvent) =>
+      threadHiddenIds.has(event.getId() ?? '') || isHiddenBeforeTurnFolds(event),
+    [isHiddenBeforeTurnFolds, threadHiddenIds]
+  );
   const canvasRowBlocked = useCallback(
     (event: MatrixEvent) => {
       // Draft rows are read-only and cannot draw a Canvas inside the answer.
       if (forkAt) return true;
       const id = event.getId() ?? '';
       return (
-        threadHiddenIds.has(id) ||
+        isCanvasRowHidden(event) ||
         turnFolds.view.breaks.get(id)?.open === false ||
-        isHiddenBeforeTurnFolds(event) ||
         feature.editingEventId === id
       );
     },
-    [
-      feature.editingEventId,
-      forkAt,
-      isHiddenBeforeTurnFolds,
-      threadHiddenIds,
-      turnFolds.view.breaks,
-    ]
+    [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.breaks]
   );
   const { placement: canvasPlacement, hiddenCanvasIds } = useInlineCanvasPlacement({
     events: ownThreadRows,
@@ -1096,6 +1102,56 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [threadHiddenIds, hiddenCanvasIds]
   );
 
+  const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
+  const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
+  const { heldFraming, reportHeldFraming } = useHeldInlineCanvasFraming();
+  const continuesAfterMetadata = useMemo(
+    () =>
+      canvasEnabled && viewerId && !forkAt
+        ? threadInlineCanvasGroup({
+            events: threadEvents,
+            room,
+            threadId,
+            viewerId,
+            openCanvasId,
+            heldFraming,
+            loadOlderAt: threadLoadOlderAt,
+            getContent: getRowContent,
+            isSeparate: (event) => {
+              const id = event.getId() ?? '';
+              return (
+                event === displayOnlyEvent ||
+                forkPrefixEventIds.has(id) ||
+                turnFolds.view.breaks.has(id) ||
+                isCanvasRowHidden(event) ||
+                isTurnQuietMarker(event) ||
+                !!pluginGroups?.byAnchor.has(id) ||
+                workflowRunShelves.byAnchor.has(id)
+              );
+            },
+          })
+        : undefined,
+    [
+      canvasEnabled,
+      viewerId,
+      forkAt,
+      threadEvents,
+      room,
+      threadId,
+      openCanvasId,
+      heldFraming,
+      threadLoadOlderAt,
+      getRowContent,
+      displayOnlyEvent,
+      forkPrefixEventIds,
+      turnFolds.view.breaks,
+      isCanvasRowHidden,
+      isTurnQuietMarker,
+      pluginGroups,
+      workflowRunShelves,
+    ]
+  );
+
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
   const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
@@ -1111,6 +1167,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
+      continuesAfterMetadata,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: rowHiddenIds,
@@ -1127,6 +1184,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     });
   }, [
     coarsePointer,
+    continuesAfterMetadata,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
@@ -1448,6 +1506,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return timelineFindEntries({
       events: threadEvents,
       isSkipped: isReplyAboveRowHidden,
+      continuesAfterMetadata,
       isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
       isQuietMarker: isTurnQuietMarker,
       roomFor: (event) =>
@@ -1463,6 +1522,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
+    continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
     forkPrefix.parent,
@@ -1687,7 +1747,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
 
-  return (
+  const viewport = (
     <TimelineViewport
       find={find}
       env={env}
@@ -1758,6 +1818,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadId,
         threadEvents,
         threadLoadOlderAt,
+        continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
             paginatingBack={loadingOlderHistory}
@@ -1778,5 +1839,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         silentRuns,
       }}
     />
+  );
+  return (
+    <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+      {viewport}
+    </HeldInlineCanvasFramingContext>
   );
 }

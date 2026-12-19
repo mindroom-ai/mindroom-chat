@@ -52,6 +52,13 @@ const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: str
   const inScope = threadId ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } } : {};
   const send = (content: Record<string, unknown>) =>
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, content);
+  const replaceReply = (id: string, next: Record<string, unknown> & { body: string }) =>
+    send({
+      ...next,
+      body: `* ${next.body}`,
+      'm.new_content': next,
+      'm.relates_to': { rel_type: 'm.replace', event_id: id },
+    });
   return {
     row: (eventId: string) => page.locator(`[data-message-id="${eventId}"]`),
     beginReply: (msgtype = 'm.text') =>
@@ -62,8 +69,8 @@ const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: str
         'io.mindroom.stream_status': 'streaming',
         ...inScope,
       }),
-    canvas: (title: string, metadata = {}) =>
-      send({
+    canvas: (title: string, metadata = {}, replaces?: string) => {
+      const notice = {
         msgtype: 'm.notice',
         body: `Interactive panel: ${title}. Open it in MindRoom Chat to respond.`,
         ...inScope,
@@ -79,16 +86,12 @@ const fixture = (page: Page, { agent, viewer, roomId }: PanelRoom, threadId: str
           canvas: { title, html: '<label>Choice <input name="choice"></label>' },
           ...metadata,
         },
-      }),
+      };
+      return replaces ? replaceReply(replaces, notice) : send(notice);
+    },
     href: (id: string) =>
       `https://matrix.to/#/${encodeURIComponent(roomId)}/${encodeURIComponent(id)}`,
-    replaceReply: (id: string, next: Record<string, unknown> & { body: string }) =>
-      send({
-        ...next,
-        body: `* ${next.body}`,
-        'm.new_content': next,
-        'm.relates_to': { rel_type: 'm.replace', event_id: id },
-      }),
+    replaceReply,
   };
 };
 
@@ -291,12 +294,29 @@ for (const surface of ['thread', 'room'] as const) {
     const beforeFind = await outer.elementHandle();
     await expectFindLabel(page, replyId, FIRST, false);
     expect(await outer.evaluate((node, before) => node === before, beforeFind)).toBe(true);
+    if (threadId) {
+      await input.focus();
+      await canvas(
+        FIRST,
+        { canvas: { title: FIRST, html: '<p>Raw update</p>', raw: true } },
+        firstId
+      );
+      await expect(first.getByRole('button', { name: 'Load update' })).toBeVisible();
+      expect(await outer.evaluate((node, before) => node === before, beforeFind)).toBe(true);
+    }
     await replace('without the first link', true, true);
     await expect(first).toHaveCount(0);
     await expect(row(firstId).locator('iframe')).toBeVisible();
     const restored = row(firstId).locator('iframe').contentFrame().frameLocator('iframe');
     await expect(restored.getByRole('textbox', { name: 'Choice' })).toHaveValue('North region');
     await expect(row(firstId).locator('[data-canvas-send]')).toHaveCount(0);
+    if (threadId) {
+      // Returning to the notice keeps its old framing until the requester loads the raw update.
+      const returned = row(firstId);
+      await expect(returned.locator('[data-canvas-notice-title]')).toHaveCount(0);
+      await returned.getByRole('button', { name: 'Load update' }).click();
+      await expect(returned.locator('[data-canvas-notice-title]')).toHaveText(FIRST);
+    }
     await expect(second.locator('iframe')).toHaveCount(1);
     await expect(row(secondId)).toHaveCount(0);
     if (surface === 'room') {

@@ -26,7 +26,6 @@ import {
 import {
   CHAT_UI_ACTION_KEY,
   REPLY_ID_KEY,
-  readChatUiAction,
   readReplyId,
 } from '../../matrix/protocol/chatUiProtocol';
 import { getLongTextSource } from '../../matrix/protocol/longText';
@@ -36,6 +35,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { canvasesEnabled } from '../../config/canvases';
 import { createCanvasPlacementSlots } from './canvasPlacementSlots';
+import { readInlineCanvasAction } from './inlineCanvasPresentation';
 
 const binding = (sender: string, threadId: string | undefined, replyId: string) =>
   JSON.stringify([sender, threadId, replyId]);
@@ -123,15 +123,8 @@ export const projectCanvasPlacements = ({
   const owners = new Map<MatrixEvent, { renderable: boolean; live: boolean; revision: string }>();
   for (const [id, notice] of index.notices) {
     if (blocked(notice)) continue;
-    const action = readChatUiAction(notice, viewerId, room);
-    if (
-      action?.action !== 'show_canvas' ||
-      !action.inline ||
-      !action.replyId ||
-      action.requesterId !== viewerId ||
-      ignored.has(action.agentUserId)
-    )
-      continue;
+    const action = readInlineCanvasAction(notice, viewerId, room);
+    if (!action?.replyId || ignored.has(action.agentUserId)) continue;
     const noticeEdit = getEditedEvent(id, notice, timelineSetFor(notice));
     if (getLatestMessageContent(notice, noticeEdit).msgtype !== 'm.notice') continue;
     notices.set(id, notice);
