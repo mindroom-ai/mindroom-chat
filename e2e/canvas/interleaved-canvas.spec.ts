@@ -132,6 +132,7 @@ for (const surface of ['thread', 'room'] as const) {
         info: { mimetype: 'application/json', size: Buffer.byteLength(sidecar) },
         url,
         'io.mindroom.stream_status': 'completed',
+        'io.mindroom.ai_run': next['io.mindroom.ai_run'],
         'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
       });
       return { requested: () => requested, finish: response.resolve };
