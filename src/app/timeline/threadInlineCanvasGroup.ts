@@ -20,6 +20,7 @@ export const threadInlineCanvasGroup =
     threadId: string;
     viewerId: string;
     openCanvasId?: string;
+    heldFraming?: ReadonlyMap<MatrixEvent, boolean>;
     loadOlderAt?: number;
     getContent: (event: MatrixEvent) => Record<string, unknown>;
     isSeparate: (event: MatrixEvent) => boolean;
@@ -39,7 +40,7 @@ export const threadInlineCanvasGroup =
       !action ||
       action.threadId !== o.threadId ||
       action.eventId === o.openCanvasId ||
-      isFramedInlineCanvas(action.canvas) ||
+      (o.heldFraming?.get(notice) ?? isFramedInlineCanvas(action.canvas)) ||
       !readCanvasNoticeTitle(o.getContent(notice)) ||
       o.isSeparate(notice)
     )

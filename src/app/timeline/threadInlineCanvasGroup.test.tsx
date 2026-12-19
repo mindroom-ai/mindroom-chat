@@ -9,6 +9,8 @@ import { CHAT_UI_ACTION_KEY, readChatUiAction } from '../matrix/protocol/chatUiP
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { agentId, makeUiRoom, roomId, viewerId } from '../ui-actions/testUtils';
+import { timelineFindEntries } from './find/timelineFindEntries';
+import { buildTimelineFindIndex } from './find/timelineFindIndex';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { renderTimelineTiles, threadTimelineRowSizing } from './roomTimelineRows';
 import { genuineReplyEventId } from './timelineRowFold';
@@ -205,6 +207,33 @@ const prose = (relation = answers, second = 0, sender = agentId) =>
   event('$prose', second, { ...text('Forecast'), 'm.relates_to': relation }, sender);
 const metadata = () => edit('$update', 5, '$prose', 'Updated forecast');
 const framedPage = { title: 'Forecast', html: '<p>Mostly sunny</p>' };
+
+it('finds the continued canvas by body, but only indexes its sender in Compact', () => {
+  const { room } = makeUiRoom();
+  const events = [prose(), metadata(), canvas()];
+  const options = {
+    events,
+    isSkipped: () => false,
+    roomFor: () => room,
+    timelineSetFor: () => undefined,
+    voiceEchoes: NO_VOICE_TRANSCRIPTS.byVoiceId,
+    continuesAfterMetadata: threadInlineCanvasGroup({
+      events,
+      room,
+      threadId: ROOT,
+      viewerId,
+      getContent: (row) => row.getContent(),
+      isSeparate: () => false,
+    }),
+  };
+  const matchingIds = (query: string, alwaysShowSender = false) =>
+    buildTimelineFindIndex(timelineFindEntries({ ...options, alwaysShowSender }), query).map(
+      ({ eventId }) => eventId
+    );
+  expect(matchingIds('mindroom_helper')).toEqual(['$prose']);
+  expect(matchingIds('mindroom_helper', true)).toEqual(['$prose', '$canvas']);
+  expect(matchingIds('Open the forecast')).toEqual(['$canvas']);
+});
 
 const expectSeparate = (rows: MatrixEvent[]) => {
   const last = rows.length - 1;

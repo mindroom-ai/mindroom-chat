@@ -123,6 +123,10 @@ import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRender
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { canvasesEnabled } from '../config/canvases';
 import { useOptionalClientConfig } from '../config/useClientConfig';
+import {
+  HeldInlineCanvasFramingContext,
+  useHeldInlineCanvasFraming,
+} from '../messages/canvas/useHeldInlineCanvasFraming';
 import { ChatUiActionContext } from '../ui-actions/ChatUiActionProvider';
 import { threadInlineCanvasGroup } from './threadInlineCanvasGroup';
 import { useRelatedAttachmentKeys } from '../plugins/relatedAttachments';
@@ -1057,6 +1061,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
+  const { heldFraming, reportHeldFraming } = useHeldInlineCanvasFraming();
   const continuesAfterMetadata = useMemo(
     () =>
       canvasEnabled && viewerId && !forkAt
@@ -1066,6 +1071,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             threadId,
             viewerId,
             openCanvasId,
+            heldFraming,
             loadOlderAt: threadLoadOlderAt,
             getContent: getRowContent,
             isSeparate: (event) => {
@@ -1091,6 +1097,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room,
       threadId,
       openCanvasId,
+      heldFraming,
       threadLoadOlderAt,
       getRowContent,
       displayOnlyEvent,
@@ -1453,6 +1460,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return timelineFindEntries({
       events: threadEvents,
       isSkipped: isReplyAboveRowHidden,
+      continuesAfterMetadata,
       isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
       isQuietMarker: isTurnQuietMarker,
       roomFor: (event) =>
@@ -1468,6 +1476,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
+    continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
     forkPrefix.parent,
@@ -1692,7 +1701,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
 
-  return (
+  const viewport = (
     <TimelineViewport
       find={find}
       env={env}
@@ -1782,5 +1791,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         silentRuns,
       }}
     />
+  );
+  return (
+    <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+      {viewport}
+    </HeldInlineCanvasFramingContext>
   );
 }

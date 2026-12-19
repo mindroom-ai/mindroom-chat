@@ -38,6 +38,7 @@ import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
 import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
+import { HeldInlineCanvasFramingContext } from './useHeldInlineCanvasFraming';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
 
@@ -194,6 +195,15 @@ function InteractiveInlineCanvas({
     },
   });
   const { displayed } = host;
+  const reportHeldFraming = use(HeldInlineCanvasFramingContext);
+  const { event } = action;
+  const framed = isFramedInlineCanvas(displayed);
+  const heldFraming = framed === isFramedInlineCanvas(action.canvas) ? undefined : framed;
+  useLayoutEffect(() => {
+    if (!reportHeldFraming || heldFraming === undefined) return undefined;
+    reportHeldFraming(event, heldFraming);
+    return () => reportHeldFraming(event, undefined);
+  }, [event, heldFraming, reportHeldFraming]);
   const body = (
     <Box direction="Column" gap="100">
       <CanvasPageErrors host={host} room={room} agentName={agentName} />

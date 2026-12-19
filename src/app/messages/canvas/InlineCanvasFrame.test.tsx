@@ -22,6 +22,8 @@ import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
 import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
+import { threadInlineCanvasGroup } from '../../timeline/threadInlineCanvasGroup';
+import { foldTimelineRowContexts } from '../../timeline/timelineRowFold';
 import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { agentId, makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
@@ -29,6 +31,10 @@ import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToo
 import { InlineCanvasFrame } from './InlineCanvasFrame';
 import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
 import { inlineCanvasScale } from './SizedInlineCanvasFrame';
+import {
+  HeldInlineCanvasFramingContext,
+  useHeldInlineCanvasFraming,
+} from './useHeldInlineCanvasFraming';
 import {
   canvasFrameWindow,
   CANVAS_LINK_MESSAGE,
@@ -158,6 +164,31 @@ const render = (
     )
   );
 const frame = () => container.querySelector('iframe')!;
+
+function ThreadCanvasRow({ events, children }: { events: MatrixEvent[]; children: ReactNode }) {
+  const { heldFraming, reportHeldFraming } = useHeldInlineCanvasFraming();
+  const row = foldTimelineRowContexts({
+    indexes: [2],
+    getEvent: (index) => events[index],
+    isSkipped: () => false,
+    continuesAfterMetadata: threadInlineCanvasGroup({
+      events,
+      room: fixture.room,
+      threadId: '$thread',
+      viewerId: fixture.mx.getSafeUserId(),
+      getContent: (event) => event.getContent(),
+      isSeparate: () => false,
+      heldFraming,
+    }),
+  }).get(2);
+  return (
+    <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+      {!row?.collapse && <header>{agentId}</header>}
+      {children}
+    </HeldInlineCanvasFramingContext>
+  );
+}
+
 const expectCard = (body: string) => {
   expect(cardCount).toBe(1);
   expect(container.querySelector(`${inlineCard} ${body}`)).not.toBeNull();
@@ -1031,34 +1062,97 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage.mock.calls[0]![1].body).toContain('Canvas error ($request');
   });
 
-  it('holds the displayed layout and title until the user loads a fixed-width revision', () => {
-    stubResizeObserver();
-    const request = event();
-    render(request);
-    const shown = frame();
-    post(submit());
-    expect(sendButton()).not.toBeNull();
-    const shell = shown.closest(inlineCard);
-    act(() => request.makeReplaced(edit(request, '<p>Latest</p>', 960)));
-    expect(frame()).toBe(shown);
-    expect(shell?.getAttribute('aria-label')).toBe(canvas.title);
-    expect(shell?.querySelector('[data-canvas-notice-title]')).toBeNull();
-    expect(container.textContent).toContain('updated this page.');
-    // The staged answer was for the page before the update.
-    expect(sendButton()).toBeNull();
-    const loadUpdate = buttonNamed('Load update')!;
-    expect(loadUpdate.hasAttribute('data-message-disclosure-toggle')).toBe(true);
-    act(() => loadUpdate.click());
-    expect(frame()).not.toBe(shown);
-    expect(frame().srcdoc).toContain('Latest');
-    expect(frame().closest(inlineCard)).toBe(shell);
-    expect(cardCount).toBe(1);
-    expect(shell?.getAttribute('aria-label')).toBe('Step 2');
-    const title = shell?.querySelector('[data-canvas-notice-title] [data-own-direction]');
-    expect(title?.textContent).toBe('Step 2');
-    expect(title?.getAttribute('dir')).toBe('auto');
-    expect(title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
+  it.for([
+    { framed: false, handoff: 'Load update' },
+    { framed: true, handoff: 'Load update' },
+    { framed: true, handoff: 'remount' },
+  ])(
+    'keeps the displayed title, layout and thread author line until $handoff (framed: $framed)',
+    ({ framed, handoff }) => {
+      stubResizeObserver();
+      const base = makeUiEvent({
+        action: 'show_canvas',
+        inline: true,
+        canvas: { ...canvas, ...(framed && { width: 960 }) },
+      });
+      const relation = {
+        rel_type: 'm.thread',
+        event_id: '$thread',
+        'm.in_reply_to': { event_id: '$prompt' },
+      };
+      const request = new MatrixEvent({
+        ...base.event,
+        content: { ...base.getOriginalContent(), 'm.relates_to': relation },
+      });
+      const prose = new MatrixEvent({
+        ...base.event,
+        event_id: '$prose',
+        origin_server_ts: request.getTs() - 23_000,
+        content: { msgtype: 'm.text', body: 'Here is the design.', 'm.relates_to': relation },
+      });
+      const metadata = new MatrixEvent({
+        ...prose.event,
+        event_id: '$prose-edit',
+        origin_server_ts: prose.getTs() + 1_000,
+        content: {
+          msgtype: 'm.text',
+          body: '* Here is the revised design.',
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$prose' },
+          'm.new_content': { msgtype: 'm.text', body: 'Here is the revised design.' },
+        },
+      });
+      const events = [prose, metadata, request];
+      const renderRow = (mounted = true) =>
+        render(request, true, false, {
+          wrap: (inline) => (
+            <ThreadCanvasRow events={events}>{mounted ? inline : null}</ThreadCanvasRow>
+          ),
+        });
+      const hasAuthor = () => container.querySelector('header')?.textContent === agentId;
+      renderRow();
+      const shown = frame();
+      const shell = shown.closest(inlineCard);
+      expect(hasAuthor()).toBe(framed);
+      post(submit());
+      expect(sendButton()).not.toBeNull();
+      act(() => request.makeReplaced(edit(request, '<p>Latest</p>', framed ? undefined : 960)));
+      renderRow();
+      expect(frame()).toBe(shown);
+      expect(shell?.getAttribute('aria-label')).toBe(canvas.title);
+      expect(!!shell?.querySelector('[data-canvas-notice-title]')).toBe(framed);
+      expect(hasAuthor()).toBe(framed);
+      expect(container.textContent).toContain('updated this page.');
+      // The staged answer was for the page before the update.
+      expect(sendButton()).toBeNull();
+      if (handoff === 'remount') {
+        renderRow(false);
+        expect(hasAuthor()).toBe(!framed);
+        renderRow();
+        expect(frame().srcdoc).toContain('Latest');
+        expect(hasAuthor()).toBe(!framed);
+        return;
+      }
+      const loadUpdate = buttonNamed('Load update')!;
+      expect(loadUpdate.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+      act(() => loadUpdate.click());
+      expect(frame()).not.toBe(shown);
+      expect(frame().srcdoc).toContain('Latest');
+      expect(frame().closest(inlineCard)).toBe(shell);
+      expect(cardCount).toBe(1);
+      expect(shell?.getAttribute('aria-label')).toBe('Step 2');
+      expect(hasAuthor()).toBe(!framed);
+      const title = shell?.querySelector('[data-canvas-notice-title] [data-own-direction]');
+      if (framed) {
+        expect(title).toBeNull();
+      } else {
+        expect(title?.textContent).toBe('Step 2');
+        expect(title?.getAttribute('dir')).toBe('auto');
+        expect(
+          title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    }
+  );
 
   it.for(['Open canvas', 'disclosure'])('keeps %s focused across an idle width edit', (control) => {
     stubResizeObserver();
