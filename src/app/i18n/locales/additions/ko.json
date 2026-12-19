@@ -1523,6 +1523,7 @@
         "cwdLabel": "작업 디렉터리",
         "deny": "거부",
         "empty": "승인을 기다리는 셸 명령이 없습니다.",
+        "statusCheckFailed": "승인을 기다리는 셸 명령이 있는지 확인할 수 없습니다.",
         "lines_other": "{{count}}줄",
         "requesterLabel": "요청자",
         "controllerLabel": "컨트롤러의 Matrix ID",

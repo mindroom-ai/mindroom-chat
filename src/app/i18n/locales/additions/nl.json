@@ -1546,6 +1546,7 @@
         "cwdLabel": "Werkmap",
         "deny": "Weigeren",
         "empty": "Er wacht geen shell-opdracht op goedkeuring.",
+        "statusCheckFailed": "Kon niet controleren of er shell-opdrachten op goedkeuring wachten.",
         "lines_one": "{{count}} regel",
         "lines_other": "{{count}} regels",
         "requesterLabel": "Aanvrager",

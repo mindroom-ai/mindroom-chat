@@ -1569,6 +1569,7 @@
         "cwdLabel": "Répertoire de travail",
         "deny": "Refuser",
         "empty": "Aucune commande shell n'attend d'approbation.",
+        "statusCheckFailed": "Impossible de vérifier si des commandes shell sont en attente d'approbation.",
         "lines_many": "{{count}} lignes",
         "lines_one": "{{count}} ligne",
         "lines_other": "{{count}} lignes",

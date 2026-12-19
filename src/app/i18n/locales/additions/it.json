@@ -1569,6 +1569,7 @@
         "cwdLabel": "Directory di lavoro",
         "deny": "Nega",
         "empty": "Nessun comando shell in attesa di approvazione.",
+        "statusCheckFailed": "Impossibile verificare se ci sono comandi shell in attesa di approvazione.",
         "lines_many": "{{count}} righe",
         "lines_one": "{{count}} riga",
         "lines_other": "{{count}} righe",

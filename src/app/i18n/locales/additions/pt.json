@@ -1569,6 +1569,7 @@
         "cwdLabel": "Diretório de trabalho",
         "deny": "Recusar",
         "empty": "Nenhum comando shell à espera de aprovação.",
+        "statusCheckFailed": "Não foi possível verificar se há comandos shell à espera de aprovação.",
         "lines_many": "{{count}} linhas",
         "lines_one": "{{count}} linha",
         "lines_other": "{{count}} linhas",

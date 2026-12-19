@@ -1546,6 +1546,7 @@
         "cwdLabel": "Çalışma dizini",
         "deny": "Reddet",
         "empty": "Onay bekleyen kabuk komutu yok.",
+        "statusCheckFailed": "Onay bekleyen kabuk komutu olup olmadığı kontrol edilemedi.",
         "lines_one": "{{count}} satır",
         "lines_other": "{{count}} satır",
         "requesterLabel": "İstekte bulunan",

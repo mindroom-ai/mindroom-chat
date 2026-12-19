@@ -1546,6 +1546,7 @@
         "cwdLabel": "Working directory",
         "deny": "Deny",
         "empty": "No shell command is waiting for approval.",
+        "statusCheckFailed": "Could not check for pending shell commands.",
         "lines_one": "{{count}} line",
         "lines_other": "{{count}} lines",
         "requesterLabel": "Requester",
