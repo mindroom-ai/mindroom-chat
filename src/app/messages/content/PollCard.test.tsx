@@ -87,6 +87,7 @@ describe('PollCard', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    fixtures.state.results.myAnswers = ['a'];
     fixtures.state.responsesLoaded = true;
     fixtures.state.loadFailed = false;
     fixtures.state.votePending = false;
@@ -200,7 +201,7 @@ describe('PollCard', () => {
     checkDisabled(false);
   });
 
-  it('blocks a duplicate vote removal while sending and allows retry after failure', async () => {
+  it('hides Remove vote while sending and restores it after failure', async () => {
     let failSend: (error: Error) => void = () => undefined;
     const sendVote = vi.mocked(sendPollVote);
     sendVote.mockReturnValueOnce(
@@ -210,20 +211,23 @@ describe('PollCard', () => {
     );
     renderCard('disclosed');
     const view = within(container);
-    const remove = view.getByRole('button', { name: 'Remove vote' });
-    fireEvent.click(remove);
+    fireEvent.click(view.getByRole('button', { name: 'Remove vote' }));
     expect(sendVote).toHaveBeenCalledWith(mx, expect.anything(), '$poll', []);
 
+    const previousAnswers = fixtures.state.results.myAnswers;
+    fixtures.state.results.myAnswers = [];
     fixtures.state.votePending = true;
     renderCard('disclosed');
-    expect(remove.hasAttribute('disabled')).toBe(true);
+    expect(view.queryByRole('button', { name: 'Remove vote' })).toBeNull();
+    expect(view.getByRole('radio', { name: 'Staging' }).getAttribute('aria-checked')).toBe('false');
     expect(view.getByRole('status').textContent).toBe('Sending vote…');
-    remove.click();
-    expect(sendVote).toHaveBeenCalledOnce();
 
+    fixtures.state.results.myAnswers = previousAnswers;
     fixtures.state.votePending = false;
     await act(async () => failSend(new Error('offline')));
+    expect(view.getByRole('radio', { name: 'Staging' }).getAttribute('aria-checked')).toBe('true');
     expect(view.getByRole('alert').textContent).toBe('Your vote could not be sent. Try again.');
+    const remove = view.getByRole('button', { name: 'Remove vote' });
     expect(remove.hasAttribute('disabled')).toBe(false);
     fireEvent.click(remove);
     expect(sendVote).toHaveBeenCalledTimes(2);

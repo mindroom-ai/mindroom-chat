@@ -109,7 +109,10 @@ export function ApprovalArguments({
               {error && (
                 <>
                   {' '}
-                  <InlineAction onClick={() => setRetry((value) => value + 1)}>
+                  <InlineAction
+                    className={css.Retry}
+                    onClick={() => setRetry((value) => value + 1)}
+                  >
                     {t('mindroomUi.messages.approvalArguments.retry')}
                   </InlineAction>
                 </>

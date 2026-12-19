@@ -522,6 +522,7 @@ const panelButtonLayout = {
   overflowWrap: 'anywhere',
   lineHeight: 1.2,
 } as const;
+const computerButtonLayout = { ...panelButtonLayout, flexShrink: 0 };
 
 /**
  * The room's agents with a computer, and a session on the one chosen: its state and mode, control
@@ -595,7 +596,7 @@ function RoomComputers({ roomId }: { roomId: string }) {
         <SDKButton
           key={computer.userId}
           size="sm"
-          style={panelButtonLayout}
+          style={computerButtonLayout}
           disabled={session !== undefined || line === 'starting'}
           onClick={() => void open(computer)}
         >
@@ -605,17 +606,21 @@ function RoomComputers({ roomId }: { roomId: string }) {
       {line !== undefined && <p>Computer session: {line}</p>}
       {session && (
         <>
-          <SDKButton size="sm" style={panelButtonLayout} onClick={() => void takeControl(session)}>
+          <SDKButton
+            size="sm"
+            style={computerButtonLayout}
+            onClick={() => void takeControl(session)}
+          >
             Take computer control
           </SDKButton>
           <SDKButton
             size="sm"
-            style={panelButtonLayout}
+            style={computerButtonLayout}
             onClick={() => void session.control('release').then(show, fail)}
           >
             Release computer control
           </SDKButton>
-          <SDKButton size="sm" style={panelButtonLayout} onClick={() => void end(session)}>
+          <SDKButton size="sm" style={computerButtonLayout} onClick={() => void end(session)}>
             End computer session
           </SDKButton>
         </>

@@ -43,6 +43,7 @@ test('desktop composer creates a poll, records a vote, shows voters, and retract
 
   await cafe.click();
   await expect(cafe).toHaveAccessibleDescription('1 vote · 100%');
+  await expect(card.getByRole('button', { name: 'Remove vote' })).toBeEnabled();
   await page.evaluate(() => localStorage.setItem('i18nextLng', 'ru'));
   await page.reload();
   const viewVoters = card.getByRole('button', { name: 'Показать участников голосования' });
