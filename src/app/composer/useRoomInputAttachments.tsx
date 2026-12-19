@@ -26,10 +26,10 @@ import {
   adoptedCaptionBoardAtomFamily,
   adoptedCaptionOf,
   bindAdoptedCaption,
+  belongsToAdoptedDraft,
   captureDraftGeneration,
   composerOfferAtom,
   getBlockedCaptionDraftKey,
-  isDetachedComposerBoard,
   getRoomInputDraftKey,
   discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
@@ -361,10 +361,11 @@ export const useRoomInputAttachments = ({
   // whichever conversation it shows.
   const ownedByDraft = useCallback(
     (item: TUploadItem, targetDraftKey: string | undefined) =>
-      durable ||
-      !isPasteItem(item) ||
-      !owners.current.has(item.file) ||
-      owners.current.get(item.file) === targetDraftKey,
+      belongsToAdoptedDraft(item, targetDraftKey) &&
+      (durable ||
+        !isPasteItem(item) ||
+        !owners.current.has(item.file) ||
+        owners.current.get(item.file) === targetDraftKey),
     [durable]
   );
   const ownedByCurrent = useCallback(
@@ -412,7 +413,8 @@ export const useRoomInputAttachments = ({
       unclaimedOnly = targetRoomId === undefined
     ): AttachmentSnapshot => {
       const all = store.get(getTargetAtom(targetRoomId));
-      const visible = targetRoomId === undefined ? all.filter(ownedByCurrent) : all;
+      const visible =
+        targetRoomId === undefined || unclaimedOnly ? all.filter(ownedByCurrent) : all;
       const staged = unclaimedOnly ? visible.filter((item) => !isClaimed(item)) : visible;
       const files = new Set(staged.map((item) => item.file));
       const held = enrollment.get();
@@ -430,7 +432,6 @@ export const useRoomInputAttachments = ({
         if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
       });
       const board = getTargetAtom(key);
-      if (isDetachedComposerBoard(board)) return;
       store.set(board, {
         type: 'PUT',
         item: items,

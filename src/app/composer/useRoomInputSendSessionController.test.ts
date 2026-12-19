@@ -1576,7 +1576,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
             signalBridgedRoom: false,
           },
           completeWithinCall: true,
-          composerFallback,
+          capturedDraft: { fragment: composerFallback },
           composerAlreadyReset: true,
         })
       ).rejects.toBe(failure);
@@ -1604,7 +1604,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
         textContent: { msgtype: 'm.text', body: 'Original caption' },
         batch: { fileItems: [createUploadItem(attachment)], uploads: [successUpload(attachment)] },
         completeWithinCall: true,
-        composerFallback,
+        capturedDraft: { fragment: composerFallback },
         composerAlreadyReset: true,
       });
     });
@@ -1701,7 +1701,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
             uploads: [successUpload(root), successUpload(failed), successUpload(voice)],
           },
           completeWithinCall: true,
-          composerFallback,
+          capturedDraft: { fragment: composerFallback },
           composerAlreadyReset: true,
           onUploadSent,
         });
@@ -1740,7 +1740,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
             uploads: [successUpload(attachment)],
           },
           completeWithinCall: true,
-          composerFallback,
+          capturedDraft: { fragment: composerFallback },
           composerAlreadyReset: true,
         })
       ).rejects.toBe(sendFailure);
@@ -2383,7 +2383,7 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       await act(async () => {
         sending = api.startSendSession({
           textContent: { msgtype: 'm.text', body: 'Look' },
-          composerFallback: draft,
+          capturedDraft: { fragment: draft },
           onTextConsumed,
         });
       });
@@ -2837,7 +2837,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'Follow-up' },
-        composerFallback: draft,
+        capturedDraft: { fragment: draft },
         onTextConsumed,
       });
     });
@@ -3386,9 +3386,9 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'caption after upload' },
         batch: { fileItems: [item] },
-        composerFallback: [
-          { type: 'paragraph', children: [{ text: 'caption after upload' }] },
-        ] as never,
+        capturedDraft: {
+          fragment: [{ type: 'paragraph', children: [{ text: 'caption after upload' }] }] as never,
+        },
         composerAlreadyReset: true,
         onTextConsumed: onConsumedDelivered,
       });
@@ -3402,9 +3402,9 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'queued behind upload' },
         batch: { fileItems: [] },
-        composerFallback: [
-          { type: 'paragraph', children: [{ text: 'queued behind upload' }] },
-        ] as never,
+        capturedDraft: {
+          fragment: [{ type: 'paragraph', children: [{ text: 'queued behind upload' }] }] as never,
+        },
         composerAlreadyReset: true,
         onTextConsumed: onConsumedQueued,
       });
@@ -3427,7 +3427,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     expect(onConsumedDelivered).toHaveBeenCalledTimes(1);
     expect(onConsumedQueued).toHaveBeenCalledTimes(1);
 
-    // 3. Refused beforeSend restores composerFallback and invokes onTextConsumed once.
+    // 3. Refused beforeSend restores the captured draft and invokes onTextConsumed once.
     const blockedFile = createFile('refused.png');
     const blockedItem = createUploadItem(blockedFile);
     api.selectedFilesRef.current = [blockedItem];
@@ -3438,7 +3438,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'restored caption' },
         batch: { fileItems: [blockedItem] },
-        composerFallback: fallbackDoc,
+        capturedDraft: { fragment: fallbackDoc },
         composerAlreadyReset: true,
         beforeSend: () => false,
         onTextConsumed: onConsumedFallback,

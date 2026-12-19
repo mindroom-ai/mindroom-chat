@@ -3,6 +3,7 @@ import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { TUploadItem } from '../matrix/state/upload';
+import type { TUploadContent } from '../matrix/matrix';
 import type { UploadDraftRecovery } from './recoverUploadDraft';
 
 export type PendingUploadStop = 'restore' | 'dispose';
@@ -10,6 +11,8 @@ export type PendingUploadStop = 'restore' | 'dispose';
 export type SendDraftSnapshot = {
   fragment?: Descendant[];
   recovery?: UploadDraftRecovery;
+  /** Kept by the recorder or deferred dictation journal, not by the attachment board. */
+  externalVoice?: TUploadContent;
 };
 
 export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] | undefined => {
@@ -24,7 +27,7 @@ export type PendingUploadSend = {
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
-  mayRecover?: () => boolean;
+  rollback?: (pending: PendingUploadSend, stop: PendingUploadStop) => void;
   items: TUploadItem[];
   cancellable: boolean;
   active: () => boolean;
@@ -32,8 +35,8 @@ export type PendingUploadSend = {
   cancel: () => void;
   finish: (stop?: PendingUploadStop) => void;
   replace: (old: TUploadItem, next: TUploadItem) => void;
-  /** True when an issued request still owns settlement after the pending row leaves. */
-  abortSession?: (stop: PendingUploadStop) => true | void;
+  /** After handoff the session owns settlement, including after the pending row leaves. */
+  abortSession?: (stop: PendingUploadStop) => void;
   promote?: (id: string) => boolean;
 };
 
@@ -53,7 +56,7 @@ export const claimPendingUpload = (
   mx: MatrixClient,
   details: Pick<
     PendingUploadSend,
-    'room' | 'caption' | 'items' | 'fromCompact' | 'mayRecover' | 'captionDraft'
+    'room' | 'caption' | 'items' | 'fromCompact' | 'rollback' | 'captionDraft'
   >,
   onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
 ): PendingUploadSend | undefined => {
@@ -82,8 +85,11 @@ export const claimPendingUpload = (
       if (!pending.active()) return;
       publish();
       unhook();
-      const restore = stop && !pending.abortSession?.(stop);
-      const fragment = restore ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
+      const restore = stop && !pending.abortSession;
+      if (stop) pending.abortSession?.(stop);
+      if (restore && pending.rollback) pending.rollback(pending, stop);
+      const fragment =
+        restore && !pending.rollback ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
       if (fragment) onFinish(stop, fragment);
       else onFinish(stop);
     },

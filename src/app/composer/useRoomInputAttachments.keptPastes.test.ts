@@ -34,7 +34,7 @@ import {
   createComposerWorkSignal,
 } from '../navigation/conversationView';
 import { claimPendingUpload } from './pendingUploadSend';
-import { createUploadDraftRecovery } from './recoverUploadDraft';
+import { captureUploadRecovery, settleUploadDraft } from './recoverUploadDraft';
 import { withHistory } from 'slate-history';
 import { createMentionElement } from '../editor/utils';
 import { composeTextMessage } from './composeTextMessage';
@@ -225,13 +225,15 @@ describe('large pastes in a draft restored after a reload', () => {
     // The former account's board is gone. The only surviving bytes are in the captured batch.
     const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
     const pastesClient = { getUserId: () => USER } as MatrixClient;
-    createUploadDraftRecovery(
-      store,
-      pastesClient,
-      threadKey,
-      ROOM_ID,
-      () => true
-    )(draftWithPaste(), items);
+    settleUploadDraft(
+      {
+        fragment: draftWithPaste(),
+        recovery: captureUploadRecovery(store, pastesClient, originKey, ROOM_ID),
+      },
+      'dispose',
+      { origin: feature.access, files: items.map(({ file }) => file) },
+      { key: threadKey, confirmed: true }
+    );
     await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
     const reloaded = createStore();
     await openRestoredDraft([], reloaded);

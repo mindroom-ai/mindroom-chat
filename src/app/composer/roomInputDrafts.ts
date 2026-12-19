@@ -561,7 +561,13 @@ const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
 // One token follows an adopted batch through board moves and item replacement.
-export const adoptedCaptionOf = new WeakMap<TUploadItem, symbol>();
+export type AdoptedCaption = { draftKey: string };
+export const adoptedCaptionOf = new WeakMap<TUploadItem, AdoptedCaption>();
+
+export const belongsToAdoptedDraft = (item: TUploadItem, key: string | undefined): boolean => {
+  const owner = adoptedCaptionOf.get(item);
+  return !owner || owner.draftKey === key;
+};
 
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
@@ -613,7 +619,7 @@ export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** An adopted caption belongs with its files, not with whichever view happens to show its text. */
 export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
-  atom<{ board: StagedList; token: symbol } | undefined>(undefined)
+  atom<{ board: StagedList; token: AdoptedCaption } | undefined>(undefined)
 );
 
 export const bindAdoptedCaption = (
@@ -622,7 +628,7 @@ export const bindAdoptedCaption = (
   board: StagedList,
   items: readonly TUploadItem[]
 ): void => {
-  const token = Symbol();
+  const token = { draftKey };
   items.forEach((item) => adoptedCaptionOf.set(item, token));
   store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
 };
@@ -652,20 +658,18 @@ export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: T
   roomUploadAtomFamily.remove(item.file);
 };
 
-// An SDK view owns idle staging only while mounted. In-flight work can still hold the old list.
-const detachedBoards = new WeakSet<StagedList>();
-export const isDetachedComposerBoard = (board: StagedList): boolean => detachedBoards.has(board);
-
 export const forgetConversationComposerDraft = (
   store: JotaiStore,
   roomId: string,
   view: string
 ): void => {
   const stateKey = composerStateKey(roomId, view);
-  const board = roomIdToUploadItemsAtomFamily(stateKey);
-  detachedBoards.add(board);
+  const board = [...roomIdToUploadItemsAtomFamily.getParams()].includes(stateKey)
+    ? roomIdToUploadItemsAtomFamily(stateKey)
+    : undefined;
   roomIdToUploadItemsAtomFamily.remove(stateKey);
   roomIdToReplyDraftAtomFamily.remove(stateKey);
+  if (!board) return;
   for (const key of adoptedCaptionBoardAtomFamily.getParams()) {
     const binding = adoptedCaptionBoardAtomFamily(key);
     if (store.get(binding)?.board === board) store.set(binding, undefined);
@@ -774,7 +778,9 @@ export const voiceComposerKey = ({
   threadView ? JSON.stringify([roomId, threadId]) : roomId;
 
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
-export const threadViewVoiceComposersAtom = atom<readonly { key: string; view: string }[]>([]);
+export const threadViewVoiceComposersAtom = atom<
+  readonly { key: string; view: string; board?: StagedList }[]
+>([]);
 
 // Missing means not started or rearmed, and null means settled.
 export const voiceDraftRestoresAtom = atom<ReadonlyMap<string, Promise<void> | null>>(new Map());
@@ -782,6 +788,7 @@ export const voiceDraftRestoresAtom = atom<ReadonlyMap<string, Promise<void> | n
 export type AppThreadDraft = {
   client: MatrixClient;
   view: string;
+  board?: StagedList;
   getDraftKey: () => string | undefined;
   mount: () => () => void;
   prune: () => void;
@@ -819,11 +826,16 @@ export const composerOfferAtom = (
     const draftKey = typeof key === 'string' ? key : getRoomInputDraftKey(...key);
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
     const registered = threadId
-      ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
+      ? get(threadViewVoiceComposersAtom).filter((c) => c.key === owner)
       : [];
-    const draftViews: (string | undefined)[] = threadId ? [...registered] : [undefined];
-    const appView = threadId && get(appThreadDraftsAtom).get(owner)?.view;
-    if (appView && !draftViews.includes(appView)) draftViews.push(appView);
+    const app = threadId ? get(appThreadDraftsAtom).get(owner) : undefined;
+    const board = ignore?.board;
+    if (board && !registered.some((entry) => entry.board === board) && app?.board !== board)
+      return 'busy';
+    const draftViews: (string | undefined)[] = threadId
+      ? registered.map(({ view }) => view)
+      : [undefined];
+    if (app && !draftViews.includes(app.view)) draftViews.push(app.view);
     if (adoptingView !== undefined && !draftViews.includes(adoptingView))
       draftViews.push(adoptingView);
     const recording = get(pendingVoiceSendDraftAtom);
@@ -836,14 +848,18 @@ export const composerOfferAtom = (
         get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
       (adoptingView !== undefined &&
         (get(liveCaptureAtom) !== undefined ||
-          (registered.includes(adoptingView) &&
+          (registered.some(({ view }) => view === adoptingView) &&
             get(voiceDraftRestoresAtom).get(userId) !== null))) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
       (!!pendingUpload && pendingUpload !== ignore?.pending) ||
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
         return (
-          get(items).some(({ file }) => items !== ignore?.board || !ignore.files?.has(file)) ||
+          get(items).some(
+            (item) =>
+              belongsToAdoptedDraft(item, draftKey) &&
+              (items !== board || !ignore?.files?.has(item.file))
+          ) ||
           get(items.pendingStaging) ||
           get(composerReplyDraftAtom(roomId, v))
         );

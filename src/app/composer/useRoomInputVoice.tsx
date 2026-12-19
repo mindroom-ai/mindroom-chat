@@ -72,7 +72,8 @@ import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import type { VoiceComposer } from './voiceHoldShortcut';
 
-import type { UploadDraftRecovery } from './recoverUploadDraft';
+import { settleUploadDraft, type UploadDraftRecovery } from './recoverUploadDraft';
+import type { SendDraftSnapshot } from './pendingUploadSend';
 
 type VoiceComposerAdapter = {
   getContext: () => Pick<
@@ -146,8 +147,7 @@ type PendingVoiceComposerBundle = {
   composerThreadId?: string;
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
-  composerFallback?: Descendant[];
-  recovery?: UploadDraftRecovery;
+  draft?: SendDraftSnapshot;
   companionItems: TUploadItem[];
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
@@ -238,10 +238,10 @@ export const useRoomInputVoice = ({
   // Before the page paints: it would show the recording for a frame.
   useLayoutEffect(() => {
     if (!recover || draftView === undefined) return undefined;
-    const entry = { key: composerKey, view: draftView };
+    const entry = { key: composerKey, view: draftView, board: stagedList };
     setThreadViewComposers((entries) => [...entries, entry]);
     return () => setThreadViewComposers((entries) => entries.filter((other) => other !== entry));
-  }, [composerKey, draftView, recover, setThreadViewComposers]);
+  }, [composerKey, draftView, recover, setThreadViewComposers, stagedList]);
   const threadViewComposers = useAtomValue(threadViewVoiceComposersAtom);
   // Without one, the room's page offers it while it shows that thread: on a page with no room for
   // the thread's column, the thread shows only there.
@@ -343,25 +343,29 @@ export const useRoomInputVoice = ({
     const sameAccount = accountGuard();
 
     const bundle = pendingVoiceComposerBundleRef.current;
-    if (bundle?.composerReset && !bundle.handedOff && bundle.composerFallback) {
+    if (bundle?.composerReset && !bundle.handedOff && bundle.draft) {
+      const originals = new Set(bundle.companionItems.map(({ originalFile }) => originalFile));
+      const { caption, moved } = settleUploadDraft(
+        bundle.draft,
+        sameAccount ? 'restore' : 'dispose',
+        {
+          origin: attachmentAccess,
+          files: store
+            .get(bundle.stagedList)
+            .filter(({ originalFile }) => originals.has(originalFile))
+            .map(({ file }) => file),
+        }
+      );
       const userId = mx.getUserId();
-      if (bundle.recovery) {
-        const originals = new Set(bundle.companionItems.map(({ originalFile }) => originalFile));
-        bundle.recovery(
-          bundle.composerFallback,
-          store.get(bundle.stagedList).filter(({ originalFile }) => originals.has(originalFile)),
-          sameAccount ? attachmentAccess : undefined
-        );
-      } else if (sameAccount) {
-        restoreText(bundle.roomId, bundle.composerFallback, bundle.composerThreadId);
-      } else if (userId && draftRecoveryEligibility(userId)) {
-        // Left, not signed out: the caption waits in the stored draft of the account it was
-        // typed under, never in the next account's composer.
-        restoreTextToDraft(
-          store,
-          stagedDraftKey ?? getRoomInputDraftKey(userId, bundle.roomId, bundle.composerThreadId),
-          bundle.composerFallback
-        );
+      if (!moved && caption) {
+        if (sameAccount) restoreText(bundle.roomId, caption, bundle.composerThreadId);
+        else if (userId && draftRecoveryEligibility(userId)) {
+          restoreTextToDraft(
+            store,
+            stagedDraftKey ?? getRoomInputDraftKey(userId, bundle.roomId, bundle.composerThreadId),
+            caption
+          );
+        }
       }
     }
     voiceRootModelRef.current = undefined;
@@ -425,11 +429,7 @@ export const useRoomInputVoice = ({
         const pendingComposerBundle = pendingVoiceComposerBundleRef.current;
         const composerBundle =
           pendingComposerBundle?.roomId === context.roomId ? pendingComposerBundle : undefined;
-        if (composerBundle?.recovery) {
-          const recover = composerBundle.recovery;
-          composerBundle.recovery = (caption, items, origin) =>
-            recover(caption, items, origin, file);
-        }
+        if (composerBundle?.draft) composerBundle.draft.externalVoice = file;
         ensureSameAccount();
         if (composerBundle?.pastesMissing) throw new Error(t('composer.voiceBundleBlocked'));
         liveContext = refreshRoomInputVoiceSendContext(mx, context);
@@ -595,8 +595,7 @@ export const useRoomInputVoice = ({
               },
               context: liveContext,
               completeWithinCall: true,
-              composerFallback: composerBundle?.composerFallback,
-              recovery: composerBundle?.recovery,
+              capturedDraft: composerBundle?.draft,
               composerContext: composerBundle
                 ? { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId }
                 : undefined,
@@ -713,8 +712,7 @@ export const useRoomInputVoice = ({
         composerThreadId: context.threadId,
         textContent: content,
         midTurnMode,
-        composerFallback: content ? snapshotText() : undefined,
-        recovery: content ? captureAdopted?.() : undefined,
+        draft: content ? { fragment: snapshotText(), recovery: captureAdopted?.() } : undefined,
         companionItems,
         stagedList,
         hasVisibleFiles,

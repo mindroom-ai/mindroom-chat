@@ -69,7 +69,11 @@ import {
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
-import { captureAdoptedUploadRecovery, captureUploadRecovery } from './recoverUploadDraft';
+import {
+  captureAdoptedUploadRecovery,
+  captureUploadRecovery,
+  settleUploadDraft,
+} from './recoverUploadDraft';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
@@ -111,7 +115,7 @@ import {
   createRoomUploadItems,
   needsUploadEncryption,
 } from '../matrix/send/roomInputUploadPreparation';
-import { prepareAndUploadDeferredAttachments, uploadDraftItems } from './roomInputAttachmentAccess';
+import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
@@ -142,7 +146,6 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
-import { getActiveSession } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
 import {
   claimPendingUpload,
@@ -715,7 +718,10 @@ export function RoomInput({
       }),
       snapshotText: () => structuredClone(editor.children),
       captureAdopted: () =>
-        captureAdoptedUploadRecovery(store, mx, textKey, roomId, attachments.access),
+        captureAdoptedUploadRecovery(
+          captureUploadRecovery(store, mx, textKey, roomId),
+          attachments.access
+        ),
       resetText: () => {
         resetEditor(editor);
         resetEditorHistory(editor);
@@ -969,8 +975,8 @@ export function RoomInput({
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
-      const sameAccount = captureAccountGuard(store);
-      const mayRecover = captureUploadRecovery(store, userId);
+      const captured = captureUploadRecovery(store, mx, textKey, roomId);
+      const { owner, sameAccount, mayRecover } = captured;
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (voiceActive && voice.blocksSubmit()) return;
@@ -1070,7 +1076,9 @@ export function RoomInput({
           deferredDraft,
           prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
-          recovery: preExistingContent ? composer.captureAdopted() : undefined,
+          recovery: preExistingContent
+            ? captureAdoptedUploadRecovery(captured, attachments.access)
+            : undefined,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
           dismissLostNotices: () => {
@@ -1147,7 +1155,6 @@ export function RoomInput({
       const stillHere = () =>
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
-      const owner = getActiveSession()?.sessionId;
       const restoreForRetainedSession = (fragment: Descendant[]) => {
         if (owner && mayRecover()) restoreTextToDraft(store, textKey, fragment);
       };
@@ -1159,7 +1166,12 @@ export function RoomInput({
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
         let pendingRootModel: ThreadModelContent | undefined;
-        const recovery = textContent ? composer.captureAdopted() : undefined;
+        const recovery =
+          (textContent && captureAdoptedUploadRecovery(captured, attachments.access)) || captured;
+        const captionDraft = {
+          fragment: textContent ? composer.snapshotText() : undefined,
+          recovery,
+        };
         const release = attachments.access.protectPasteItems(items);
         const pending: PendingUploadSend | undefined = claimPendingUpload(
           store,
@@ -1169,26 +1181,20 @@ export function RoomInput({
             room,
             fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
-            captionDraft: textContent ? { fragment: composer.snapshotText(), recovery } : undefined,
-            mayRecover,
+            captionDraft,
             items,
+            rollback: ({ items: remaining }, stop) => {
+              const { caption, moved } = settleUploadDraft(captionDraft, stop, {
+                origin: attachments.access,
+                files: remaining.map(({ file }) => file),
+              });
+              if (!caption || moved) return;
+              if (stop === 'restore' && sameAccount())
+                sessions.restoreText(composerContext, caption);
+              else restoreForRetainedSession(caption);
+            },
           },
-          (stop, fragment) => {
-            if (fragment && mayRecover()) {
-              if (recovery)
-                recovery(
-                  fragment,
-                  uploadDraftItems(
-                    attachments.access,
-                    roomId,
-                    pending?.items.map(({ file }) => file) ?? []
-                  ),
-                  stop === 'dispose' ? undefined : attachments.access
-                );
-              else if (stop === 'restore' && sameAccount())
-                sessions.restoreText(composerContext, fragment);
-              else restoreForRetainedSession(fragment);
-            }
+          (stop) => {
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
@@ -1373,7 +1379,6 @@ export function RoomInput({
       sessions,
       settlePastes,
       stagedDraftKey,
-      userId,
       showCommandProblem,
       showModelSendProblem,
       store,

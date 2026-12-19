@@ -24,23 +24,6 @@ export const getTooLargeError = (
     ? toMatrixUploadError({ httpStatus: 413, message: 'File too large' }, 'upload')
     : undefined;
 
-/** Reads this submission's current entries, including those enrolled on a retired board. */
-export const uploadDraftItems = (
-  access: RoomInputAttachmentAccess,
-  roomId: string,
-  files: Iterable<TUploadContent>,
-  enrolledOnly = false
-): TUploadItem[] => {
-  const { enrolled, staged } = access.snapshot(roomId);
-  const current = new Map(
-    (enrolledOnly ? enrolled : [...enrolled, ...staged]).map((item) => [item.file, item])
-  );
-  return [...files].flatMap((file) => {
-    const item = current.get(file);
-    return item && !item.metadata.voiceMessage ? [item] : [];
-  });
-};
-
 /** Whether a staged upload item is eligible for client-side lossless `.zip` compression. */
 export const canZipUploadItem = (item: TUploadItem): boolean =>
   isUploadItemReady(item) &&

@@ -11,7 +11,6 @@ import {
   composersHoldUnsavedWork,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
-  isDraftSessionRetained,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
@@ -19,7 +18,7 @@ import {
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
-import { createUploadDraftRecovery } from '../composer/recoverUploadDraft';
+import { captureUploadRecovery, settleUploadDraft } from '../composer/recoverUploadDraft';
 import * as keptPastes from '../composer/keptPastes';
 import { createRoomInputPasteMarkerElement } from '../composer/RoomInputExtensions';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
@@ -252,8 +251,9 @@ describe('ClientRoot when an account session ends', () => {
         ],
       },
     ];
-    const { userId, sessionId } = active!;
+    const { userId } = active!;
     const key = getRoomInputDraftKey(userId, ROOM_ID, '$confirmed');
+    const originKey = getRoomInputDraftKey(userId, ROOM_ID);
     let finishWriting!: () => void;
     const write = vi.spyOn(keptPastes, 'keepPasteTexts').mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -261,15 +261,35 @@ describe('ClientRoot when an account session ends', () => {
       })
     );
     try {
+      const recovery = captureUploadRecovery(
+        store,
+        { getUserId: () => userId } as never,
+        originKey,
+        ROOM_ID
+      );
       const pending = claimPendingUpload(
         store,
-        getRoomInputDraftKey(userId, ROOM_ID),
+        originKey,
         createClient() as never,
-        { room: { roomId: ROOM_ID } as never, items: [paste] },
-        () =>
-          createUploadDraftRecovery(store, { getUserId: () => userId } as never, key, ROOM_ID, () =>
-            isDraftSessionRetained(sessionId)
-          )(caption, [paste])
+        {
+          room: { roomId: ROOM_ID } as never,
+          items: [paste],
+          rollback: (_pending, stop) => {
+            settleUploadDraft(
+              { fragment: caption, recovery },
+              stop,
+              {
+                origin: {
+                  snapshot: () => ({ staged: [], enrolled: [paste], uploads: [] }),
+                  release: vi.fn(),
+                },
+                files: [paste.file],
+              },
+              { key, confirmed: true }
+            );
+          },
+        },
+        vi.fn()
       )!;
       pending.finish('restore');
       await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());

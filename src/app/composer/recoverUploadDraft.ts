@@ -1,17 +1,20 @@
 import type { createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { Descendant } from 'slate';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getActiveSession } from '../matrix/session/sessions';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { isEmptyEditor } from '../editor/utils';
-import type { TUploadItem } from '../matrix/state/upload';
 import type { TUploadContent } from '../matrix/matrix';
 import { captureAccountGuard } from './capture/liveCapture';
 import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
-import { pendingUploadRecoveryWritesAtom } from './pendingUploadSend';
-import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  pendingUploadRecoveryWritesAtom,
+  takeSendDraftSnapshot,
+  type PendingUploadStop,
+  type SendDraftSnapshot,
+} from './pendingUploadSend';
+import { trackedAttachments, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import {
   adoptedCaptionBoardAtomFamily,
   adoptedCaptionOf,
@@ -19,110 +22,142 @@ import {
   captureDraftGeneration,
   composerOfferAtom,
   isDraftSessionRetained,
-  isDetachedComposerBoard,
   getBlockedCaptionDraftKey,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
+  type AdoptedCaption,
 } from './roomInputDrafts';
 
-export const captureUploadRecovery = (store: ReturnType<typeof createStore>, userId: string) => {
+export const captureUploadRecovery = (
+  store: ReturnType<typeof createStore>,
+  mx: MatrixClient,
+  key: string,
+  roomId: string
+) => {
   const sameAccount = captureAccountGuard(store);
-  const current = captureDraftGeneration(userId);
+  const current = captureDraftGeneration(mx.getUserId() ?? '');
   const owner = getActiveSession()?.sessionId;
-  return () => current() && (owner ? isDraftSessionRetained(owner) : sameAccount());
+  const mayRecover = () => current() && (owner ? isDraftSessionRetained(owner) : sameAccount());
+  return { store, mx, key, roomId, owner, sameAccount, mayRecover };
 };
 
-export type UploadDraftRecovery = (
-  caption: Descendant[] | undefined,
-  items: readonly TUploadItem[],
-  origin?: RoomInputAttachmentAccess,
-  voice?: TUploadContent
-) => void;
+export type UploadDraftRecovery = ReturnType<typeof captureUploadRecovery> & {
+  adopted?: AdoptedCaption;
+};
 
 export const captureAdoptedUploadRecovery = (
-  store: ReturnType<typeof createStore>,
-  mx: MatrixClient,
-  key: string,
-  roomId: string,
+  recovery: UploadDraftRecovery,
   origin: RoomInputAttachmentAccess
 ): UploadDraftRecovery | undefined => {
+  const { store, key } = recovery;
   const binding = store.get(adoptedCaptionBoardAtomFamily(key));
-  if (
-    !binding ||
-    binding.board !== origin.board ||
-    !store.get(binding.board).some((item) => adoptedCaptionOf.get(item) === binding.token)
-  )
-    return undefined;
-  return createUploadDraftRecovery(
-    store,
-    mx,
-    key,
-    roomId,
-    captureUploadRecovery(store, mx.getUserId() ?? ''),
-    true
-  );
+  return binding &&
+    binding.board === origin.board &&
+    store.get(binding.board).some((item) => adoptedCaptionOf.get(item) === binding.token)
+    ? { ...recovery, adopted: binding.token }
+    : undefined;
 };
 
-/** The submission supplies its surviving items, not a snapshot of the old editor's board. */
-export const createUploadDraftRecovery = (
-  store: ReturnType<typeof createStore>,
-  mx: MatrixClient,
-  key: string,
-  roomId: string,
-  mayRecover: () => boolean,
-  returnInPlace = false
-): UploadDraftRecovery => {
-  const sameAccount = captureAccountGuard(store);
-  return (caption, items, origin, voice) => {
-    if (!mayRecover()) return;
-    const fragment = caption && !isEmptyEditor({ children: caption }) ? caption : undefined;
-    const board = origin?.board;
-    const wasStaged = new Set(board && store.get(board).map(({ file }) => file));
-    const publish = () => {
-      if (!mayRecover()) return;
-      if (origin && sameAccount() && !isClientDeactivated(mx)) {
-        const staged = board && store.get(board);
-        const filesOnBoard = new Set(staged?.map(({ file }) => file));
-        const remaining = items.filter(
-          ({ file }) => !wasStaged.has(file) || filesOnBoard.has(file)
-        );
-        const files = new Set(remaining.map(({ file }) => file));
-        if (
-          returnInPlace &&
-          board &&
-          !isDetachedComposerBoard(board) &&
-          remaining.every(({ file }) => filesOnBoard.has(file)) &&
-          store.get(
-            composerOfferAtom(key, [], resolveCanonicalThreadRootId, { board, files, voice })
-          ) === 'empty'
-        ) {
-          if (fragment) {
-            if (remaining.length) bindAdoptedCaption(store, key, board, remaining);
-            store.set(roomIdToMsgDraftAtomFamily(key), fragment);
-          }
-          return;
-        }
-        origin.release(roomId, [...files]);
-        if (remaining.length)
-          store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
-      }
-      if (fragment) restoreTextToDraft(store, getBlockedCaptionDraftKey(key), fragment);
-    };
-    if (!fragment) return publish();
-    const userId = mx.getUserId() ?? '';
-    const names = getRoomInputPasteMarkerFileNames(fragment);
-    // Only prepared, undelivered pastes with a surviving marker may be kept.
-    const pastes = items.flatMap(({ metadata, originalFile, prepError }) => {
-      const name = metadata.mindroomPasteAttachment?.fileName;
-      return name && names.has(name) && !prepError && originalFile instanceof Blob
-        ? [{ name, originalFile }]
-        : [];
+export type UploadRemainder = {
+  origin: Pick<RoomInputAttachmentAccess, 'board' | 'snapshot' | 'release'>;
+  files: Iterable<TUploadContent>;
+  sent?: ReadonlySet<TUploadContent>;
+};
+
+export const unsentUploadDraftItems = (
+  { origin, files, sent }: UploadRemainder,
+  { roomId, adopted }: UploadDraftRecovery,
+  externalVoice?: TUploadContent
+) => {
+  const snapshot = origin.snapshot(roomId);
+  const tracked = trackedAttachments(snapshot);
+  const selected = new Set(files);
+  if (adopted) {
+    // Preparation can leave an adopted file on the board without admitting it to the session.
+    tracked.forEach((item) => {
+      if (adoptedCaptionOf.get(item) === adopted) selected.add(item.file);
     });
-    if (pastes.length === 0) {
-      publish();
-      return;
+  }
+  return [...selected].flatMap((file) => {
+    const item = tracked.get(file);
+    return item &&
+      item.file !== externalVoice &&
+      item.originalFile !== externalVoice &&
+      !sent?.has(file)
+      ? [item]
+      : [];
+  });
+};
+
+/** Rollback before or after delivery starts. Non-batch text keeps its usual restore path. */
+export const settleUploadDraft = (
+  draft: SendDraftSnapshot | undefined,
+  stop: PendingUploadStop,
+  source: UploadRemainder,
+  destination?: { key: string; confirmed?: boolean }
+) => {
+  const caption = takeSendDraftSnapshot(draft);
+  const recovery = draft?.recovery;
+  const moved = !!(recovery && (recovery.adopted || destination));
+  if (!recovery) return { caption, moved };
+  const { store, mx, roomId, mayRecover, sameAccount, adopted } = recovery;
+  if (!mayRecover()) return { caption: undefined, moved };
+  if (!moved) return { caption, moved };
+
+  const key = destination?.key ?? recovery.key;
+  const fragment = caption && !isEmptyEditor({ children: caption }) ? caption : undefined;
+  const items = unsentUploadDraftItems(source, recovery, draft?.externalVoice);
+  const board = source.origin.board;
+  const wasStaged = new Set(board && store.get(board).map(({ file }) => file));
+  const publish = () => {
+    if (!mayRecover()) return;
+    if (stop === 'restore' && sameAccount() && !isClientDeactivated(mx)) {
+      const onBoard = new Map(board && store.get(board).map((item) => [item.file, item]));
+      const remaining = items.flatMap((item) => {
+        const live = onBoard.get(item.file);
+        return live ? [live] : !wasStaged.has(item.file) ? [item] : [];
+      });
+      const files = new Set(remaining.map(({ file }) => file));
+      if (
+        adopted &&
+        board &&
+        remaining.every(({ file }) => onBoard.has(file)) &&
+        store.get(
+          composerOfferAtom(key, [], resolveCanonicalThreadRootId, {
+            board,
+            files,
+            voice: draft?.externalVoice,
+          })
+        ) === 'empty'
+      ) {
+        if (fragment) {
+          if (files.size) bindAdoptedCaption(store, key, board, remaining);
+          store.set(roomIdToMsgDraftAtomFamily(key), fragment);
+        }
+        return;
+      }
+      if (files.size) {
+        source.origin.release(roomId, [...files]);
+        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
+      }
     }
+    if (fragment) {
+      const blocked = adopted || destination?.confirmed || items.length > 0;
+      restoreTextToDraft(store, blocked ? getBlockedCaptionDraftKey(key) : key, fragment);
+    }
+  };
+  const names = fragment && getRoomInputPasteMarkerFileNames(fragment);
+  // Only prepared, undelivered pastes with a surviving marker may be kept.
+  const pastes = items.flatMap(({ metadata, originalFile, prepError }) => {
+    const name = metadata.mindroomPasteAttachment?.fileName;
+    return name && names?.has(name) && !prepError && originalFile instanceof Blob
+      ? [{ name, originalFile }]
+      : [];
+  });
+  if (!pastes.length) publish();
+  else {
+    const userId = mx.getUserId() ?? '';
     const trackWrite = (delta: number) =>
       store.set(pendingUploadRecoveryWritesAtom, (current) => {
         const next = new Map(current);
@@ -138,17 +173,18 @@ export const createUploadDraftRecovery = (
         pastes.map(({ name }) => name)
       );
       if (!mayRecover()) return;
-      // Reopening the room first can prune an origin row. Its captured original still has the bytes.
+      // The origin row may have been pruned. Keep the captured UTF-8 bytes, including a BOM.
       await Promise.all(
         pastes.map(async ({ name, originalFile }) => {
           if (texts.has(name)) return;
-          const text = await originalFile.text().catch(() => undefined);
-          if (text !== undefined) texts.set(name, text);
+          const bytes = await originalFile.arrayBuffer().catch(() => undefined);
+          if (bytes) texts.set(name, new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes));
         })
       );
       if (mayRecover()) await keepPasteTexts(userId, key, texts, mayRecover);
       publish();
     };
     void movePastes().finally(() => trackWrite(-1));
-  };
+  }
+  return { caption, moved };
 };

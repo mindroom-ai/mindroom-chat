@@ -81,6 +81,7 @@ const createDraft = (
   const draft: AppThreadDraft = {
     client: mx,
     view,
+    board: uploads,
     getDraftKey: () => (stop ? draftKey() : undefined),
     mount: () => {
       readers += 1;
@@ -117,7 +118,7 @@ const createDraft = (
       const pending = store.get(pendingUploadSendsAtom).get(draftKey());
       if (pending?.room === room) pending.finish('dispose');
       const items = store.get(uploads);
-      disposeDraftUploadSends(mx, store, items);
+      disposeDraftUploadSends(mx, items);
       discardAppThreadComposerDraft(mx, store, roomId, view, items);
     },
   };

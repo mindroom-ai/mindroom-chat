@@ -1099,9 +1099,14 @@ const resetEditorOnNextSend = () => {
   editorMocks.resetEditor.mockImplementationOnce(() => setEditorText(''));
 };
 
-const stageCompactBatch = async (store: ReturnType<typeof createStore>, pasteSecond = false) => {
+const stageCompactBatch = async (
+  store: ReturnType<typeof createStore>,
+  pasteSecond: boolean | string = false
+) => {
   const first = createUploadItem(new File(['first'], 'first.txt'));
-  const paste = pasteSecond ? createPasteFixture() : undefined;
+  const paste = pasteSecond
+    ? createPasteFixture(typeof pasteSecond === 'string' ? pasteSecond : undefined)
+    : undefined;
   const second = paste?.item ?? createUploadItem(new File(['second'], 'second.txt'));
   await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
   const caption = paste ? 'Paste: ' : 'Please review both files';
@@ -1113,9 +1118,9 @@ const stageCompactBatch = async (store: ReturnType<typeof createStore>, pasteSec
   return { second, caption };
 };
 
-const createPasteFixture = () => {
-  const file = new File(['paste'], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
-  const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+const createPasteFixture = (text = 'paste') => {
+  const file = new File([text], 'mindroom-paste-a3f19c.txt', { type: 'text/plain' });
+  const marker = { id: 'paste-a3f19c', chars: text.length, fileName: file.name };
   const raw = createPasteMarker(marker);
   const item = createUploadItem(file, {
     metadata: { markedAsSpoiler: false, mindroomPasteAttachment: marker },
@@ -1649,8 +1654,18 @@ describe('RoomInput', () => {
     });
     const threadId = '$confirmed-batch';
     const source = await mount({ pendingPane: { context: ROOM_ID } });
-    const { second, caption } = await stageCompactBatch(store, paste);
-    if (third) act(() => stageUploadItems(store, [createUploadItem(third)], [third]));
+    const { second, caption } = await stageCompactBatch(store, paste && '\uFEFFpaste');
+    if (third) {
+      const item = createUploadItem(
+        third,
+        third.type === 'audio/wav'
+          ? {
+              metadata: { markedAsSpoiler: false, voiceMessage: { duration: 900, waveform: [] } },
+            }
+          : undefined
+      );
+      act(() => stageUploadItems(store, [item], [third]));
+    }
     if (original)
       act(() =>
         store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
@@ -1688,8 +1703,10 @@ describe('RoomInput', () => {
     if (!hold) await reject();
     const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
     const sdk = { view: 'recovery-sdk', threadId, sdkLifetime: true };
+    const surface = { ...sdk, room: createRoom(ROOM_ID), editor: createEditor() };
     const app = { ...appThreadProps, threadId };
-    const owner = await mount(sdkOwns ? sdk : app);
+    const owner = await mount(sdkOwns ? surface : app);
+    const retarget = (threadId: string) => updateRoomInput(owner, store, { ...surface, threadId });
     const draft = roomIdToMsgDraftAtomFamily(key);
     const doc = [{ type: 'paragraph', children: [{ text: caption }] }];
     if (!hold && !paste) expect(store.get(draft)).toEqual(doc);
@@ -1735,6 +1752,7 @@ describe('RoomInput', () => {
       board,
       sibling,
       deferRetry,
+      retarget,
       reject,
     };
   };
@@ -1762,6 +1780,97 @@ describe('RoomInput', () => {
       expect(
         store.get(composerUploadItemsAtom(ROOM_ID, app.appDraftView)).map(({ file }) => file)
       ).toEqual(disabled ? [] : [second.file]);
+    }
+  );
+
+  it.each([false, true])(
+    'keeps an SDK batch in X when the view moves to Y (in flight: %s)',
+    async (inFlight) => {
+      const { store, owner, sdk, send, deferRetry, retarget, second, caption, board, draft, doc } =
+        await recoveredCompact({ sdkOwns: true });
+      const rejectRetry = inFlight ? await deferRetry() : undefined;
+      const otherThread = '$other-thread';
+      await retarget(otherThread);
+      const independent = createUploadItem(new File(['Y'], 'independent.txt'));
+      await act(async () => {
+        store.set(board, { type: 'PUT', item: independent });
+        store.set(roomUploadAtomFamily(independent.file), { mxc: 'mxc://mindroom/independent' });
+        stageComposerText('Y caption');
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
+      await rejectRetry?.('X retry rejected');
+      expect
+        .soft(owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file))
+        .toEqual([independent.file]);
+      const beforeY = mxState.sendMessage.mock.calls.length;
+      await act(async () => send(owner));
+      expect.soft(sentBodies().slice(beforeY)).toEqual(['independent.txt', 'Y caption']);
+      for (const [, content] of mxState.sendMessage.mock.calls.slice(beforeY))
+        expect(content).toHaveProperty(['m.relates_to', 'event_id'], otherThread);
+
+      await retarget(sdk.threadId);
+      expect(store.get(draft)).toEqual(doc);
+      expect(
+        owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file)
+      ).toEqual([second.file]);
+      stageComposerText(caption);
+      const beforeX = mxState.sendMessage.mock.calls.length;
+      await act(async () => send(owner));
+      expect(sentBodies().slice(beforeX)).toEqual(['second.txt', caption]);
+      for (const [, content] of mxState.sendMessage.mock.calls.slice(beforeX))
+        expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+    }
+  );
+
+  it.each([false, true])(
+    'settles a closed SDK dictation WAV after its companion fails (WAV rejected: %s)',
+    async (wavRejected) => {
+      const { store, owner, send, close, mount, app, sdk, second, draft, doc, caption } =
+        await recoveredCompact({ sdkOwns: true });
+      const file = new File(['synthetic'], 'dictation.wav', { type: 'audio/wav' });
+      const session = createDictationSession({});
+      vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file, duration: 900, waveform: [] });
+      const committed = vi.spyOn(session, 'completeVoiceFallback');
+      vi.spyOn(session, 'finish').mockResolvedValue({
+        status: 'failed',
+        failedSegments: 1,
+        completedSegments: 0,
+        errorMessage: 'Transcription failed',
+      });
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      await act(async () => {
+        await send(owner);
+        editorOutputState.emptyEditor = true;
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
+      const [failed] = store.get(detachedDictationSendsAtom).values();
+      expect(failed?.status).toBe('failed');
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      mxState.sendMessage.mockRejectedValueOnce(new Error('Companion refused'));
+      if (wavRejected) mxState.sendMessage.mockRejectedValueOnce(new Error('WAV refused'));
+      await act(async () => failed!.sendAsVoice());
+      expect(mxState.uploadContent).toHaveBeenCalledOnce();
+      close(owner);
+      const successor = wavRejected ? undefined : await mount(app);
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/dictation' }));
+      expect(committed).toHaveBeenCalledOnce();
+      const attempts = ['first.txt', 'second.txt', 'second.txt', 'dictation.wav'];
+      expect.soft(sentBodies()).toEqual(attempts);
+
+      const retry = successor ?? (await mount(app));
+      const board = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
+      const remaining = wavRejected ? [second.file, file] : [second.file];
+      expect(store.get(board).map((item) => item.file)).toEqual(remaining);
+      expect(store.get(draft)).toEqual(doc);
+      stageComposerText(caption);
+      await act(async () => send(retry));
+      expect(sentBodies()).toEqual([...attempts, ...remaining.map((item) => item.name), caption]);
+      expect(mxState.uploadContent).toHaveBeenCalledOnce();
+      for (const [, content] of mxState.sendMessage.mock.calls.slice(2))
+        expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
     }
   );
 
@@ -1887,7 +1996,7 @@ describe('RoomInput', () => {
     const name = second.originalFile.name;
     const kept = () => keptPastes.readKeptPasteTexts(USER_ID, [name], key);
     await vi.waitFor(() => expect(store.get(draft)).not.toEqual([]));
-    expect((await kept()).get(name)).toBe('paste');
+    expect((await kept()).get(name)).toBe('\uFEFFpaste');
     const rejectRetry = await deferRetry();
     expect(sentBodies()).toHaveLength(3);
     expect(store.get(draft)).toEqual([]);
@@ -1902,7 +2011,9 @@ describe('RoomInput', () => {
     });
     const board = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
     await vi.waitFor(() => expect(reloaded.get(board)).toHaveLength(1));
-    expect(await reloaded.get(board)[0]!.originalFile.text()).toBe('paste');
+    expect(await reloaded.get(board)[0]!.originalFile.arrayBuffer()).toEqual(
+      await second.originalFile.arrayBuffer()
+    );
     expect(getRoomInputPasteMarkerFileNames(reloaded.get(draft))).toEqual(new Set([name]));
   });
 
@@ -1994,10 +2105,15 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
   });
 
-  it.each([false, true])(
-    'returns only undelivered files from a failed retry (partial: %s)',
-    async (partial) => {
-      const third = partial ? new File(['third'], 'third.txt') : undefined;
+  it.each(['none', 'text', 'attached voice'])(
+    'returns only undelivered files from a failed retry (additional file: %s)',
+    async (additional) => {
+      const third =
+        additional === 'none'
+          ? undefined
+          : additional === 'text'
+            ? new File(['third'], 'third.txt')
+            : new File(['synthetic'], 'attached.wav', { type: 'audio/wav' });
       const { store, owner, send, draft, doc, board, second, caption, sibling } =
         await recoveredCompact(third ? { third } : {});
       const { other, enter } = await sibling();
