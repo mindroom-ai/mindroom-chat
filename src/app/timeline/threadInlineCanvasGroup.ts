@@ -3,6 +3,7 @@ import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtil
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../lib/time';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
+import { getLongTextMxcUri } from '../matrix/protocol/longText';
 import { reactionOrEditEvent } from '../matrix/room';
 import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import {
@@ -66,9 +67,13 @@ export const threadInlineCanvasGroup =
       )
         return false;
       const content = o.getContent(previous);
-      return (
-        content.msgtype === 'm.text' && !shouldShowSteeredSeam(content) && !o.isSeparate(previous)
-      );
+      // A long-text edit can store the same prose in a file.
+      const isProse =
+        content.msgtype === 'm.text' ||
+        (content.msgtype === 'm.file' &&
+          previous.getOriginalContent().msgtype === 'm.text' &&
+          !!getLongTextMxcUri(content));
+      return isProse && !shouldShowSteeredSeam(content) && !o.isSeparate(previous);
     }
     return false;
   };

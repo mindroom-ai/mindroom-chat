@@ -27,6 +27,11 @@ type ReplyRelation = typeof inThread & {
 };
 const answers: ReplyRelation = { ...inThread, 'm.in_reply_to': { event_id: '$prompt' } };
 const text = (body: string) => ({ msgtype: 'm.text', body });
+const file = { msgtype: 'm.file', body: 'Forecast excerpt', url: 'mxc://example.org/forecast' };
+const sidecar = {
+  ...file,
+  'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+};
 const event = (
   id: string,
   second: number,
@@ -42,12 +47,21 @@ const event = (
     origin_server_ts: START + second * 1000,
     content,
   });
-const edit = (id: string, second: number, target: string, body: string, status?: string) =>
-  event(id, second, {
-    ...text(`* ${body}`),
+type ReplyContent = ReturnType<typeof text>;
+const edit = (
+  id: string,
+  second: number,
+  target: string,
+  reply: string | ReplyContent,
+  status?: string
+) => {
+  const content = typeof reply === 'string' ? text(reply) : reply;
+  return event(id, second, {
+    ...text(`* ${content.body}`),
     'm.relates_to': { rel_type: 'm.replace', event_id: target },
-    'm.new_content': { ...text(body), ...(status && { [STREAM_STATUS_KEY]: status }) },
+    'm.new_content': { ...content, ...(status && { [STREAM_STATUS_KEY]: status }) },
   });
+};
 const canvas = (
   request: Record<string, unknown> = {},
   relation = answers,
@@ -76,7 +90,7 @@ const canvas = (
     sender
   );
 
-const streamedThread = () => [
+const streamedThread = (finished: ReplyContent) => [
   event(ROOT, -10, text('Weather'), viewerId),
   event('$older', -6, { ...text('Earlier answer'), 'm.relates_to': inThread }),
   event('$prompt', -1, { ...text('How is tomorrow?'), 'm.relates_to': inThread }, viewerId),
@@ -96,7 +110,7 @@ const streamedThread = () => [
   edit('$correction', 7, '$older', 'Earlier answer, corrected.'),
   edit('$partial', 13, '$prose', 'Mostly sunny tomorrow.', 'streaming'),
   canvas(),
-  edit('$finished', 27, '$prose', 'Mostly sunny with a light breeze.', 'done'),
+  edit('$finished', 27, '$prose', finished, 'done'),
 ];
 
 const messageData = {
@@ -106,6 +120,9 @@ const messageData = {
   voiceTranscripts: NO_VOICE_TRANSCRIPTS,
   modelChanges: NO_MODEL_CHANGES,
 } as unknown as TimelineMessageData;
+
+const effectiveContent = (row: MatrixEvent) =>
+  getLatestMessageContent(row, getEditedEvent(row.getId() ?? '', row, undefined));
 
 const project = (
   threadEvents: MatrixEvent[],
@@ -118,7 +135,7 @@ const project = (
     room,
     threadId: ROOT,
     viewerId,
-    getContent: (row) => row.getContent(),
+    getContent: effectiveContent,
     isSeparate: () => false,
     ...options,
   });
@@ -160,8 +177,11 @@ const project = (
   return { shown, ...sizing };
 };
 
-it('keeps one author line when an inline canvas arrives during an edited reply and on reopen', () => {
-  const wire = streamedThread();
+it.for([
+  { label: 'plain text', finished: text('Mostly sunny with a light breeze.') },
+  { label: 'long-text sidecar', finished: sidecar },
+])('keeps one author line on arrival, after a $label edit, and on reopen', ({ finished }) => {
+  const wire = streamedThread(finished);
   const live = mergeThreadRenderEvents([], wire.slice(0, -2), undefined, ROOT);
   const prose = live.find((row) => row.getId() === '$prose')!;
   applyCachedReplaceRelations(live);
@@ -170,17 +190,7 @@ it('keeps one author line when an inline canvas arrives during an edited reply a
   expect(before.shown.map(({ eventId }) => eventId)).toEqual([ROOT, '$older', '$prompt', '$prose']);
 
   const arrival = mergeThreadRenderEvents(live, wire.slice(-2, -1), undefined, ROOT);
-  // On reopen the final edit is present, but replaces the prose at its original position.
-  const reopened = mergeThreadRenderEvents(
-    [],
-    wire.map(({ event: raw }) => new MatrixEvent(raw)),
-    undefined,
-    ROOT
-  );
-  applyCachedReplaceRelations(reopened);
-  expect(reopened.find((row) => row.getId() === '$prose')?.replacingEventId()).toBe('$finished');
-
-  for (const threadEvents of [arrival, reopened]) {
+  const expectOneAuthorLine = (threadEvents: MatrixEvent[]) => {
     const noticeIndex = threadEvents.findIndex((row) => row.getId() === '$canvas');
     const notice = threadEvents[noticeIndex]!;
     expect(genuineReplyEventId(notice)).toBe(genuineReplyEventId(prose));
@@ -202,17 +212,42 @@ it('keeps one author line when an inline canvas arrives during an edited reply a
     expect(all.shown.slice(-2).map(({ collapse }) => collapse)).toEqual([false, true]);
     expect(project(threadEvents, [noticeIndex]).shown[0]?.collapse).toBe(true);
     expect(all.estimateSize(noticeIndex)).toBe(project([prose, notice]).estimateSize(1));
+  };
+  expectOneAuthorLine(arrival);
+
+  // The final edit changes the prose at its original position, on arrival and on reopen.
+  const updated = mergeThreadRenderEvents(arrival, wire.slice(-1), undefined, ROOT);
+  const reopened = mergeThreadRenderEvents(
+    [],
+    wire.map(({ event: raw }) => new MatrixEvent(raw)),
+    undefined,
+    ROOT
+  );
+  for (const events of [updated, reopened]) {
+    applyCachedReplaceRelations(events);
+    const finalProse = events.find((row) => row.getId() === '$prose')!;
+    expect(finalProse.replacingEventId()).toBe('$finished');
+    expect(effectiveContent(finalProse)).toMatchObject(finished);
+    expectOneAuthorLine(events);
   }
 });
 
+it.for([
+  { kind: 'an ordinary attachment', finished: file },
+  { kind: 'an unusable sidecar', finished: { ...sidecar, url: 'https://example.org/forecast' } },
+])('keeps a separate canvas author when prose is replaced by $kind', ({ finished }) => {
+  const events = mergeThreadRenderEvents([], streamedThread(finished), undefined, ROOT);
+  applyCachedReplaceRelations(events);
+  const index = events.findIndex((row) => row.getId() === '$canvas');
+  expect(project(events, [index]).shown[0]).toMatchObject({ eventId: '$canvas', collapse: false });
+});
+
 it('restores the canvas author line when a later steered replacement adds a divider', () => {
-  const wire = streamedThread();
+  const wire = streamedThread(text('Mostly sunny with a light breeze.'));
   const arrival = mergeThreadRenderEvents([], wire.slice(0, -1), undefined, ROOT);
   applyCachedReplaceRelations(arrival);
   const noticeIndex = arrival.findIndex((row) => row.getId() === '$canvas');
-  const getContent = (row: MatrixEvent) =>
-    getLatestMessageContent(row, getEditedEvent(row.getId() ?? '', row, undefined));
-  const projectCanvas = (rows: MatrixEvent[]) => project(rows, [noticeIndex], { getContent });
+  const projectCanvas = (rows: MatrixEvent[]) => project(rows, [noticeIndex]);
   expect(projectCanvas(arrival).shown[0]).toMatchObject({ eventId: '$canvas', collapse: true });
 
   // This edit arrives after the canvas but changes the prose at its original position.
@@ -228,7 +263,7 @@ it('restores the canvas author line when a later steered replacement adds a divi
   applyCachedReplaceRelations(updated);
   const updatedProse = updated.find((row) => row.getId() === '$prose')!;
   expect(updatedProse.replacingEventId()).toBe('$finished');
-  expect(shouldShowSteeredSeam(getContent(updatedProse))).toBe(true);
+  expect(shouldShowSteeredSeam(effectiveContent(updatedProse))).toBe(true);
   const after = projectCanvas(updated);
   expect(after.shown[0]).toMatchObject({ eventId: '$canvas', collapse: false });
   const baseline = threadTimelineRowSizing({ threadEvents: updated, compactLayout: false });
@@ -272,6 +307,14 @@ const expectSeparate = (rows: MatrixEvent[]) => {
   const { shown } = project(rows, [last]);
   expect(shown[0]?.collapse).toBe(false);
 };
+
+it('does not bridge from a sidecar that was originally a file message', () => {
+  expectSeparate([
+    event('$prose', 0, { ...sidecar, 'm.relates_to': answers }),
+    metadata(),
+    canvas(),
+  ]);
+});
 
 it.each([
   ['another member’s request', { requester_id: '@other:example.org' }],
