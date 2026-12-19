@@ -8,6 +8,7 @@ import {
 import type { FindRevealRequest } from '../../messages/findReveal';
 import {
   clearPaneFindHighlights,
+  clearPaneFindMarkers,
   collectPaneFindRanges,
   readActiveRangeRect,
   revealActiveRangeDetails,
@@ -55,9 +56,7 @@ export function useFindViewport({
     const root = scrollRef.current;
     return () => {
       clearPaneFindHighlights(paneId);
-      root
-        ?.querySelectorAll('[data-find-active-row]')
-        .forEach((row) => row.removeAttribute('data-find-active-row'));
+      if (root) clearPaneFindMarkers(root);
     };
   }, [highlighting, paneId, scrollRef]);
   useLayoutEffect(() => {

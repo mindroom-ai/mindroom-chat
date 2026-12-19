@@ -17,7 +17,6 @@ const REPLY_ID = 'e2e-interleaved-primary';
 const LINK_FORMAT = 'org.matrix.custom.html';
 
 const expectFindLabel = async (page: Page, eventId: string, label: string, linked: boolean) => {
-  await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('search', { name: 'Find in conversation' });
   const input = find.getByRole('searchbox');
   await input.fill(label);
@@ -27,9 +26,13 @@ const expectFindLabel = async (page: Page, eventId: string, label: string, linke
       page.evaluate(
         ({ eventId, label, linked }) =>
           [...(CSS.highlights.get('mindroom-find-active') ?? [])].some((range) => {
+            if (!(range instanceof Range)) return false;
             const text = range.startContainer.parentElement;
+            const { width, height } = range.getBoundingClientRect();
             return (
               range.toString() === label &&
+              width > 0 &&
+              height > 0 &&
               text?.closest('[data-message-id]')?.getAttribute('data-message-id') === eventId &&
               !!text?.closest('a') === linked
             );
@@ -38,8 +41,6 @@ const expectFindLabel = async (page: Page, eventId: string, label: string, linke
       )
     )
     .toBe(true);
-  await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
-  await input.press('Escape');
 };
 
 test.use({ viewport: { width: 1280, height: 1000 }, video: 'off' });
@@ -204,6 +205,10 @@ for (const surface of ['thread', 'room'] as const) {
     const second = reply.getByRole('group', { name: SECOND, exact: true });
     await expect(first).toBeVisible({ timeout: 20_000 });
     await expect(second).toBeVisible();
+    const firstLabel = reply.getByText(`Canvas: ${FIRST}`, { exact: true });
+    const secondLabel = reply.getByText(`Canvas: ${SECOND}`, { exact: true });
+    await expect(firstLabel).toBeHidden();
+    await expect(secondLabel).toBeHidden();
     await expect(row(firstId)).toHaveCount(0);
     await expect(row(secondId)).toHaveCount(0);
     const order = await reply.evaluate((element) =>
@@ -292,7 +297,16 @@ for (const surface of ['thread', 'room'] as const) {
     await expect(second.locator('iframe')).toHaveCount(1);
 
     const beforeFind = await outer.elementHandle();
+    await page.keyboard.press('ControlOrMeta+f');
     await expectFindLabel(page, replyId, FIRST, false);
+    await expect(firstLabel).toBeVisible();
+    await expect(secondLabel).toBeHidden();
+    await expectFindLabel(page, replyId, SECOND, false);
+    await expect(firstLabel).toBeHidden();
+    await expect(secondLabel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(secondLabel).toBeHidden();
+    await expect(firstLabel).toBeHidden();
     expect(await outer.evaluate((node, before) => node === before, beforeFind)).toBe(true);
     if (threadId) {
       await input.focus();
@@ -565,7 +579,9 @@ for (const enabled of [true, false]) {
     await replace('stopped', 'Stopped without a placement');
     await expect(row(replyId).getByText('Stopped without a placement')).toBeVisible();
     await expect(row(missing).locator('iframe')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+f');
     await expectFindLabel(page, replyId, 'Canvas for another member', true);
+    await page.keyboard.press('Escape');
     const panel = panelLocator(page, 'canvas');
     await expect(panel).toHaveCount(0);
     await row(other).getByRole('button', { name: 'Open canvas', exact: true }).click();

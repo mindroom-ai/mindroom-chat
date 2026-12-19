@@ -485,7 +485,13 @@ function CanvasDestination({
   if (!answer) return <div ref={ref} />;
   return (
     <div>
-      {placed ? <p>{answer.label}</p> : answer.fallback}
+      {placed ? (
+        <div data-find-active-only hidden>
+          {answer.label}
+        </div>
+      ) : (
+        answer.fallback
+      )}
       <div ref={ref} data-find-ignore />
     </div>
   );
