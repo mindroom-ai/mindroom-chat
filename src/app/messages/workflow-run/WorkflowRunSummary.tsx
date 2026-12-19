@@ -181,7 +181,9 @@ function WorkflowRunAttemptControls({
               void resume();
             }}
           >
-            <Text as="span" size="B300">{t('mindroomUi.workflowRun.confirmRunAgain')}</Text>
+            <Text as="span" size="B300">
+              {t('mindroomUi.workflowRun.confirmRunAgain')}
+            </Text>
           </KitButton>
           <KitButton
             ref={cancelRunAgainRef}
@@ -192,7 +194,9 @@ function WorkflowRunAttemptControls({
             className={css.ActionButton}
             onClick={dismissConfirm}
           >
-            <Text as="span" size="B300">{t('mindroomUi.workflowRun.cancel')}</Text>
+            <Text as="span" size="B300">
+              {t('mindroomUi.workflowRun.cancel')}
+            </Text>
           </KitButton>
         </div>
       ) : (

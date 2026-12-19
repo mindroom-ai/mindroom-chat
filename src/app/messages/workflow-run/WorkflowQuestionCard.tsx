@@ -194,7 +194,9 @@ export function WorkflowQuestionCard({
                 className={css.ActionButton}
                 disabled={disabled || !draft.trim()}
               >
-                <Text as="span" size="B300">{t('mindroomUi.workflowRun.question.send')}</Text>
+                <Text as="span" size="B300">
+                  {t('mindroomUi.workflowRun.question.send')}
+                </Text>
               </KitButton>
             </form>
           )}

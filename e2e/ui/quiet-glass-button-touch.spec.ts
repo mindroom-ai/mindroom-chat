@@ -58,29 +58,103 @@ const buttonFace = (target: Locator) =>
   });
 
 const expectBoxedHits = async (button: Locator) => {
-  const { width, height, center, edges } = await button.evaluate((node) => {
+  const { width, height, center, edges, diagnostic } = await button.evaluate((node) => {
     const { x, y, width, height } = node.getBoundingClientRect();
     const cx = x + width / 2;
     const cy = y + height / 2;
     const axes = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
+      ['right', 1, 0],
+      ['left', -1, 0],
+      ['bottom', 0, 1],
+      ['top', 0, -1],
     ] as const;
-    const edges = axes.map(([dx, dy]) => {
-      const at = (offset: number) =>
-        document.elementsFromPoint(cx + dx * (width / 2 + offset), cy + dy * (height / 2 + offset));
-      return { inside: at(-1)[0] === node, outside: at(1).includes(node) };
+    const probes = axes.map(([edge, dx, dy]) => {
+      const at = (offset: number) => {
+        const x = cx + dx * (width / 2 + offset);
+        const y = cy + dy * (height / 2 + offset);
+        return { x, y, stack: document.elementsFromPoint(x, y) };
+      };
+      return { edge, inside: at(-1), outside: at(1) };
     });
-    return { width, height, center: document.elementFromPoint(cx, cy) === node, edges };
+    const edges = probes.map(({ inside, outside }) => ({
+      inside: inside.stack[0] === node,
+      outside: outside.stack.includes(node),
+    }));
+    const bad = probes.filter(
+      ({ inside, outside }) => inside.stack[0] !== node || outside.stack.includes(node)
+    );
+    const center = document.elementFromPoint(cx, cy) === node;
+    if (!bad.length && center) return { width, height, center, edges, diagnostic: '' };
+    const describe = (el: Element | null | undefined) =>
+      el && {
+        tag: el.localName,
+        role: el.getAttribute('role'),
+        label: (el.getAttribute('aria-label') ?? el.textContent)?.trim().slice(0, 80),
+        target: el === node,
+      };
+    const hit = ({ x, y, stack }: (typeof probes)[number]['inside']) => ({
+      x,
+      y,
+      owner: describe(stack[0]?.closest('button, [role="option"], a[href]')),
+      stack: stack.slice(0, 5).map(describe),
+    });
+    const root = document.documentElement;
+    const list = node.closest('[role="listbox"]');
+    const diagnostic = JSON.stringify({
+      target: describe(node),
+      rect: { x, y, width, height },
+      scrollport: list?.getBoundingClientRect(),
+      scroll: [list?.scrollLeft, list?.scrollTop, scrollX, scrollY],
+      zoom: {
+        inline: root.style.fontSize,
+        computed: getComputedStyle(root).fontSize,
+        dpr: devicePixelRatio,
+        viewportScale: visualViewport?.scale,
+      },
+      transform: getComputedStyle(node).transform,
+      pseudo: ['::before', '::after'].map((part) => {
+        const { content, insetBlockStart, pointerEvents } = getComputedStyle(node, part);
+        return { part, content, insetBlockStart, pointerEvents };
+      }),
+      center: describe(document.elementFromPoint(cx, cy)),
+      failedEdges: bad.map(({ edge, inside, outside }) => ({
+        edge,
+        inside: hit(inside),
+        outside: hit(outside),
+      })),
+    });
+    return { width, height, center, edges, diagnostic };
   });
   expect.soft(width, 'native root width').toBeGreaterThanOrEqual(44);
   expect.soft(height, 'native root height').toBeGreaterThanOrEqual(44);
-  expect.soft(center, 'the face does not intercept hits on the root').toBe(true);
+  expect.soft(center, `the face does not intercept hits on the root ${diagnostic}`).toBe(true);
   expect
-    .soft(edges, 'edge ownership ends at the native root')
+    .soft(edges, `edge ownership ends at the native root ${diagnostic}`)
     .toEqual(Array.from({ length: 4 }, () => ({ inside: true, outside: false })));
+};
+
+// Font loading, Page Zoom and the active option's scrollIntoView can all move these edges.
+const waitForForkRows = async (list: Locator) => {
+  await list.page().evaluate(() => document.fonts.ready.then(() => undefined));
+  await expect
+    .poll(
+      () =>
+        list.evaluate(async (node) => {
+          const sample = () =>
+            JSON.stringify({
+              rects: [node, ...Array.from(node.querySelectorAll('[role="option"]'))].map((el) => {
+                const { x, y, width, height } = el.getBoundingClientRect();
+                return [x, y, width, height];
+              }),
+              scroll: [node.scrollLeft, node.scrollTop, scrollX, scrollY],
+            });
+          const before = sample();
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          return sample() === before;
+        }),
+      { message: 'Fork scrollport and option bounds agree across frames' }
+    )
+    .toBe(true);
 };
 
 // Unlike measureHitAreas, do not excuse a clipped target at a scroll boundary.
@@ -363,6 +437,7 @@ for (const phone of [false, true]) {
           if (zoom !== PAGE_ZOOM_DEFAULT) await setPageZoom(page, zoom);
           await expect(rows).toHaveCount(3);
           await expect(list).toHaveCSS('overflow-y', 'auto');
+          await waitForForkRows(list);
           for (const row of await rows.all()) {
             await expect(row).toHaveJSProperty('tagName', 'BUTTON');
             await expectBoxedHits(row);
@@ -393,6 +468,7 @@ for (const phone of [false, true]) {
 
           await search.fill('Orchard');
           await expect(rows).toHaveCount(1);
+          await waitForForkRows(list);
           await expectBoxedHits(orchard);
           await search.fill('');
         }
@@ -535,7 +611,7 @@ test.describe('real Settings action targets', () => {
     await expectNoCompetingHits(fold.or(connections));
     await tapBox(connections);
     await expect(page.locator('html')).toHaveAttribute('data-settings-action', 'connections;');
-    await expect(page).toHaveURL(/\/manage-connections\/$/);
+    await expect(page).toHaveURL('/manage-connections/?view=overview');
   });
 
   test('Restore owns its native slot without activating the room title @webkit', async ({
