@@ -181,6 +181,7 @@ export function MemberRow({
   };
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The avatar and clipped member name form the row's profile anchor.
     <button
       type="button"
       className={css.MemberRow}
@@ -386,6 +387,7 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
                     <Text as="span" size="T200" priority="300" aria-hidden>
                       ·
                     </Text>
+                    {/* eslint-disable-next-line mindroom/no-raw-button -- The invited count switches sections from the compact members heading. */}
                     <button
                       type="button"
                       className={css.MembersHeaderInvited}

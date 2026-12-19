@@ -90,6 +90,7 @@ export function JoinRoomRow({
 
   return (
     <li className={css.Row} data-join-room={target} onBlur={releaseFocus}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The avatar and name open the room outside the tab sequence beside explicit actions. */}
       <button type="button" tabIndex={-1} className={css.RowBody} onClick={() => onOpen(target)}>
         <Avatar size="300" radii="300">
           <RoomAvatar

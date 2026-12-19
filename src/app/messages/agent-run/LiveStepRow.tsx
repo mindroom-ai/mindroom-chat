@@ -238,6 +238,7 @@ export function StepCopyButton({ text, copyLabel }: { text: string; copyLabel?: 
         : (copyLabel ?? t('mindroomUi.messages.mindroomHtmlBlocks.stepCopy'));
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- Step copy feedback stays in the compact step heading beside its disclosure.
     <button type="button" className={css.CopyButton} data-live-step-copy="" onClick={handleCopy}>
       <span aria-live="polite">{label}</span>
     </button>
@@ -338,6 +339,7 @@ export function LiveStepRow({
     <div className={css.Step} data-live-step={state}>
       {expandable ? (
         <>
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The live step owns the measured reveal row next to its independent copy target. */}
           <button
             ref={toggleRef}
             type="button"

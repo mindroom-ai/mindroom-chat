@@ -387,6 +387,7 @@ export function QuestionCard({
               </div>
             );
           return (
+            // eslint-disable-next-line mindroom/no-raw-button -- Choice rows own the recommendation, selected paint and peek anchor.
             <button
               key={option.key}
               ref={chosen ? chosenRef : undefined}

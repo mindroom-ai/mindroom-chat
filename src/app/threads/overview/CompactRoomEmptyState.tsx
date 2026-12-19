@@ -194,6 +194,7 @@ function RecentlyResolvedRow({
 
   return (
     <li className={css.PeekRow} data-recent-resolved-row={record.threadRootId}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The resolved thread's check and title form one opener next to Reopen. */}
       <button
         type="button"
         className={css.PeekThreadButton}
@@ -220,6 +221,7 @@ function RecentlyResolvedRow({
         )}
       </button>
       {canToggle && (
+        // eslint-disable-next-line mindroom/no-raw-button -- Reopen fits beside the resolved title and transfers keyboard focus when the row disappears.
         <button
           type="button"
           className={css.ReopenButton}

@@ -165,6 +165,7 @@ function ItemButton({ item, client, authMedia }: ItemButtonProps) {
   };
   if (item.type === EmojiType.Emoji) {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- Emoji cells share the board's fixed grid and pointer navigation.
       <button className={css.EmojiItem} {...common}>
         {item.data}
       </button>
@@ -172,6 +173,7 @@ function ItemButton({ item, client, authMedia }: ItemButtonProps) {
   }
   const sticker = item.type === EmojiType.Sticker;
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- Image and sticker cells retain the board's media dimensions and keyboard grid.
     <button className={sticker ? css.StickerItem : css.EmojiItem} {...common}>
       <AuthenticatedImage
         client={client}

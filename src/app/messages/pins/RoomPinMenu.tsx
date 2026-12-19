@@ -167,6 +167,7 @@ function PinnedSender({ room, event, timeFormat, timeId, contentId, onOpen }: Pi
   const name = getMemberDisplayName(room, senderId) ?? getMxIdLocalPart(senderId) ?? senderId;
   const pictureUrl = usePinnedSenderPicture(room, senderId);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The pinned sender's avatar and name together anchor the profile.
     <button
       type="button"
       className={css.PinnedJump}

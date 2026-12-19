@@ -85,6 +85,7 @@ export function ThreadSummaryMarker({
 
   return (
     <div className={css.Marker}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The summary marker keeps its fixed glyph lane and routes Tab into its details card. */}
       <button
         ref={triggerRef}
         type="button"

@@ -214,6 +214,7 @@ export default function ProfilesDialog({
                         tooltip={<Tooltip>{label}</Tooltip>}
                       >
                         {(ref) => (
+                          // eslint-disable-next-line mindroom/no-raw-button -- Profile swatches keep a roving radio tab stop on fixed image frames.
                           <button
                             ref={ref}
                             className={css.Swatch}

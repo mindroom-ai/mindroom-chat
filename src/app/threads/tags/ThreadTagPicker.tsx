@@ -41,6 +41,7 @@ export function ThreadTagPicker({ availableTags, onAddTag, disabled }: ThreadTag
       panelClassName={css.Popover}
       focusOnOpen={focusOnOpen}
       trigger={
+        // eslint-disable-next-line mindroom/no-raw-button -- The compact tag picker anchors beside independently removable tags.
         <button {...triggerProps} className={css.AddTag} aria-label={label} onClick={toggle}>
           {t('mindroomUi.threads.threadTagPicker.tag')}
         </button>

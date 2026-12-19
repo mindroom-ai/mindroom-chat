@@ -164,6 +164,7 @@ export function ThreadApprovalQueue() {
             </KitButton>
           )}
           {context.error && (
+            // eslint-disable-next-line mindroom/no-raw-button -- Retry fits the status-chip lane without shifting the permission count.
             <button type="button" className={css.Chip} onClick={context.refresh}>
               {t('mindroomUi.messages.threadApprovalControls.retryHistory')}
             </button>
@@ -195,6 +196,7 @@ export function ThreadApprovalPermissions() {
   if (!open && grants.length === 0) return null;
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The permission count anchors the dialog and its focus return in the header. */}
       <button
         ref={trigger}
         className={css.HeaderChip}

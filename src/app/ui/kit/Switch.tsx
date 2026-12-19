@@ -32,6 +32,7 @@ export function SwitchMark({ checked }: { checked: boolean }) {
 
 export function Switch({ checked, tone = 'primary', onChange, className, ...props }: SwitchProps) {
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The switch root owns checkbox-like activation and the in-flow target around its track.
     <button
       {...props}
       type="button"

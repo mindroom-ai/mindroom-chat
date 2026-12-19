@@ -163,6 +163,7 @@ function ModelPickerFooter({
   const navigate = useNavigate();
   const openConnections = useOpenConnections();
   const action = (label: string, open: () => void) => (
+    // eslint-disable-next-line mindroom/no-raw-button -- Picker footer actions match inset hover and focus and close before opening a destination.
     <button
       type="button"
       className={css.UsageLink}

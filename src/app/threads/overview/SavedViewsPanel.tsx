@@ -100,6 +100,7 @@ export function SavedViewsPanel({
       : key === matchedSavedView?.id;
     const Glyph = active ? IconCheck : preset ? undefined : IconStar;
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- A saved preset uses selected row paint and the picker's initial focus ref.
       <button
         key={key}
         type="button"

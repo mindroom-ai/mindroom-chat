@@ -77,6 +77,7 @@ function TimeOptions({
       }}
     >
       {PRESETS.map((option, index) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Time presets preserve focus and selected paint as the popover updates.
         <button
           key={index}
           type="button"

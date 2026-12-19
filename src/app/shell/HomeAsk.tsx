@@ -482,6 +482,7 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
         </ConversationViewContext>
       ) : (
         <div className={css.StandIn}>
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The Ask opener imitates the search field and reflects pending availability. */}
           <button
             type="button"
             className={css.StandInField}

@@ -196,6 +196,7 @@ export function UsageDailyChart({
                       : 'mindroomUi.usage.metricTokens'
                   );
                   return (
+                    // eslint-disable-next-line mindroom/no-raw-button -- Chart metrics share pressed segment paint beside the chart controls.
                     <button
                       key={mode}
                       type="button"
@@ -211,6 +212,7 @@ export function UsageDailyChart({
               </div>
             )}
             {dominant && (
+              // eslint-disable-next-line mindroom/no-raw-button -- Hide dominant owns persistent selected paint and hover inside the chart controls.
               <button
                 type="button"
                 className={css.ActionButton}
@@ -273,6 +275,7 @@ export function UsageDailyChart({
                 ];
 
                 return (
+                  // eslint-disable-next-line mindroom/no-raw-button -- Each chart day is the entire plot column's hit target.
                   <button
                     key={slot.day}
                     type="button"

@@ -24,6 +24,7 @@ export function TipButton({ tip, align = 'Start', children, ...props }: TipButto
 
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The tooltip pinning host forwards the trigger ref and caller-sized geometry. */}
       <button
         {...props}
         ref={triggerRef}

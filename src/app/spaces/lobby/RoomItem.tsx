@@ -114,6 +114,7 @@ export function RoomItemCard({
         ) : (
           <Box className={css.RoomNameRow} alignItems="Center">
             {opensByCard ? (
+              // eslint-disable-next-line mindroom/no-raw-button -- The lobby title belongs to the whole-card target beside separate room actions.
               <button type="button" className={css.CardOpener} data-card-opener>
                 <Text as="span" className={css.RoomName} size="T400" {...ownDirectionLine}>
                   {roomName}

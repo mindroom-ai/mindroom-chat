@@ -196,6 +196,7 @@ export function ComposerDestinationBar({
               <Icon size="50" src={Icons.RecentClock} />
             </span>
             {recent.map((item) => (
+              // eslint-disable-next-line mindroom/no-raw-button -- Recent destinations keep direct avatar and clipped label geometry as focus transfers.
               <button
                 key={item.room.roomId}
                 type="button"

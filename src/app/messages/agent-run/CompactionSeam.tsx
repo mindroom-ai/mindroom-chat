@@ -300,6 +300,7 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
     // Keeps the interface's direction in a reply that reads the other way (index.css), as the tool
     // rows do: in an Arabic reply an English row still reads `367k → 6k tokens`.
     <div ref={seamRef} className={css.Seam} data-compaction-seam data-state={state}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The compaction seam owns the full disclosure row and keyboard focus transfer. */}
       <button
         ref={triggerRef}
         type="button"

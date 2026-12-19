@@ -179,6 +179,7 @@ function CaptureWidget({
   return (
     <>
       <div className={css.Header}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The room picker owns the widget field silhouette and truncating room name. */}
         <button
           type="button"
           className={css.RoomButton}
@@ -263,6 +264,7 @@ function CaptureNotice({ signedIn }: { signedIn: boolean }) {
           : t('featureUi.quickCapture.signedOut.title')}
       </p>
       {signedIn && native && (
+        // eslint-disable-next-line mindroom/no-raw-button -- The main-window command fits the capture notice's small widget bezel.
         <button
           type="button"
           className={css.SmallButton}

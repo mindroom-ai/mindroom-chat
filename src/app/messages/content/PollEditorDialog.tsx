@@ -114,6 +114,7 @@ export function PollEditorDialog({
   ) => (
     <div className={segmented.Segments} role="radiogroup" aria-label={label}>
       {options.map(([value, text]) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Segment radios anchor wrapping labels and keep their arrow-key tab stop.
         <button
           key={String(value)}
           type="button"

@@ -120,6 +120,7 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
 
   return (
     <Surface variant="Critical" role="alert" data-cover-notice="" className={css.Card}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The error card wraps its headline around an independent dismiss target. */}
       <button
         type="button"
         className={css.JumpButton}

@@ -187,6 +187,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
           </div>
           <Line variant="Surface" size="300" role="separator" className={css.Shrink} />
           <div className={css.SplitFooter}>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Full Tour shares the clipped split footer and its keyboard order. */}
             <button
               type="button"
               role="menuitem"
@@ -198,6 +199,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                 {t('tour.help.fullTour')}
               </Text>
             </button>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The shortcut half shares the split footer and fits its key hint beside the label. */}
             <button
               type="button"
               role="menuitem"

@@ -182,6 +182,7 @@ export function ApprovalDurations({
           className={css.Segmented}
         >
           {durations.map((duration) => (
+            // eslint-disable-next-line mindroom/no-raw-button -- Duration choices share a segmented border and selected paint.
             <button
               key={duration}
               type="button"

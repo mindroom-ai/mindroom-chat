@@ -208,6 +208,7 @@ export function CodeBlockView({
   const disclosureText = disclosureLabel?.(expanded, lineCount);
   const expandLabel = t(expanded ? 'messageCodeBlock.collapse' : 'messageCodeBlock.expand');
   const expandAction = long && (
+    // eslint-disable-next-line mindroom/no-raw-button -- The code reveal trigger owns its label, controls relation and measured opener ref.
     <button
       ref={expandButtonRef}
       type="button"
@@ -226,6 +227,7 @@ export function CodeBlockView({
   );
   const sourceActions = (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Wrap occupies a pressed slot in the scrollable code toolbar. */}
       <button
         type="button"
         className={css.CodeBlockAction}
@@ -242,6 +244,7 @@ export function CodeBlockView({
   );
 
   const copyAction = (
+    // eslint-disable-next-line mindroom/no-raw-button -- Copy keeps its feedback target beside Wrap in the narrow code toolbar.
     <button
       type="button"
       className={css.CodeBlockAction}

@@ -304,6 +304,7 @@ export function ForkToRoomDialog({
           filtered.map((item, index) => {
             const active = index === clampedIndex;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- Search keeps focus while each listbox row owns active paint and direct stacked labels.
               <button
                 key={item.room.roomId}
                 type="button"

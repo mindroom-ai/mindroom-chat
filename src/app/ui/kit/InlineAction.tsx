@@ -7,5 +7,6 @@ export function InlineAction({
   className,
   ...props
 }: Omit<ComponentPropsWithRef<'button'>, 'type'>) {
+  // eslint-disable-next-line mindroom/no-raw-button -- The prose control supplies native activation and forwards the ref without a boxed face.
   return <button {...props} className={classNames(InlineLink, className)} type="button" />;
 }

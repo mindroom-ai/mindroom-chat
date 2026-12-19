@@ -120,6 +120,7 @@ export function ThreadInfoPopover({
             {staleCleanup && (
               <>
                 <div className={css.InfoSectionDivider} />
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Cleanup preserves pointer focus on the Info anchor while handing off to the dialog. */}
                 <button
                   type="button"
                   className={css.InfoCleanupAction}

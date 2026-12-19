@@ -179,6 +179,7 @@ export function WorkflowRunCard({
       {finished ? (
         <>
           <div className={css.ReceiptHeader}>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The workflow fold binds the glyph, title and counts to one tracked reveal row. */}
             <button
               ref={toggleRef}
               className={css.Toggle}

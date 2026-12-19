@@ -151,6 +151,7 @@ export function AccountMenu({
               </Text>
             </div>
             <div className={classNames(css.Actions, onOpenProfiles && css.PairedActions)}>
+              {/* eslint-disable-next-line mindroom/no-raw-button -- Settings wraps its shortcut with the label in the paired account grid. */}
               <button
                 type="button"
                 role="menuitem"
@@ -163,6 +164,7 @@ export function AccountMenu({
                 <ShortcutHint id="settings" />
               </button>
               {onOpenProfiles && (
+                // eslint-disable-next-line mindroom/no-raw-button -- Profiles shares the wrapping account grid and its equal-width Settings slot.
                 <button
                   type="button"
                   role="menuitem"
@@ -260,6 +262,7 @@ export function AccountMenu({
           </div>
           <Line variant="Surface" size="300" role="separator" className={css.Divider} />
           <div className={css.SplitFooter}>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
             <button
               type="button"
               role="menuitem"
@@ -269,6 +272,7 @@ export function AccountMenu({
               <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
               <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
             </button>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
             <button
               type="button"
               role="menuitem"

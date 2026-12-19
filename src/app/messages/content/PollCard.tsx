@@ -165,6 +165,7 @@ export function PollCard({
             const atLimit = multi && selected.length >= parsed.maxSelections && !isSelected;
             const labelId = `${votersId}-answer-${index}`;
             return (
+              // eslint-disable-next-line mindroom/no-raw-button -- The poll option owns the tally bar and radio or checkbox focus model.
               <button
                 key={answer.id}
                 type="button"

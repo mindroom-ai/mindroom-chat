@@ -287,6 +287,7 @@ export function CaptureList({
                 <Icon size="Inherit" src={Icons.Pin} />
               </span>
             ) : (
+              // eslint-disable-next-line mindroom/no-raw-button -- The resolve mark owns checked paint without taking pointer focus from the capture row.
               <button
                 type="button"
                 className={classNames(css.Mark, item.resolved && css.MarkResolved)}

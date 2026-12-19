@@ -99,6 +99,7 @@ function DatePresetRail({
     <div className={css.PresetRail}>
       <div ref={list} className={css.Presets}>
         {presets.map(({ value, label }) => (
+          // eslint-disable-next-line mindroom/no-raw-button -- Date presets share the selected rail alongside the calendar.
           <button
             key={value}
             type="button"
@@ -181,6 +182,7 @@ function DatePopover({
       label={ariaLabel}
       panelClassName={hasPresets ? css.WidePopover : css.Popover}
       trigger={
+        // eslint-disable-next-line mindroom/no-raw-button -- The date field trigger initializes the draft and anchors the value picker.
         <button
           {...triggerProps}
           id={triggerId}

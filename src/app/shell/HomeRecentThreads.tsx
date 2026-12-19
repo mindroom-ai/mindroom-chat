@@ -57,6 +57,7 @@ function RecentThreadRow({
           <Badge id={face.userId} name={face.displayName} src={face.avatarUrl} />
         </span>
       )}
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The recent thread hit area spans its clipped title and unread indicator. */}
       <button
         type="button"
         className={css.ThreadRow}

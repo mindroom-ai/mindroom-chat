@@ -95,6 +95,7 @@ export function WorkflowNodeMessageItems({
           </>
         );
         return clickablePeer ? (
+          // eslint-disable-next-line mindroom/no-raw-button -- The multiline peer message is itself the navigation target.
           <button
             key={m.seq}
             type="button"
@@ -110,6 +111,7 @@ export function WorkflowNodeMessageItems({
         );
       })}
       {outEdges.map((e) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- The outbound destination occupies a full-width peer row with matched hover and focus.
         <button
           key={`out:${e.from}->${e.to}`}
           type="button"
@@ -123,6 +125,7 @@ export function WorkflowNodeMessageItems({
         </button>
       ))}
       {inEdges.map((e) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- The inbound destination occupies a full-width peer row with matched hover and focus.
         <button
           key={`in:${e.from}->${e.to}`}
           type="button"

@@ -73,6 +73,7 @@ function SpaceHeading({
       {mobile ? (
         <PageHeaderIconLink label={overviewLabel} icon={Icons.Category} to={overviewPath} />
       ) : (
+        // eslint-disable-next-line mindroom/no-raw-button -- The Space overview uses the filter toolbar's measured gap and shared sort surface.
         <button
           type="button"
           className={overviewCss.SortButton}

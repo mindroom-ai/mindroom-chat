@@ -50,6 +50,7 @@ export function FileDownloadButton({
 
   if (label !== undefined) {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The labelled file action aligns its icon with the volume control in the menu.
       <button
         type="button"
         className={className}

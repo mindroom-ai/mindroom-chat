@@ -652,6 +652,7 @@ function FetchedGreeting({ roomId, eventId }: { roomId: string; eventId: string 
       {sender && (
         <p>
           From{' '}
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The inline sender name supplies the profile's exact anchor rectangle. */}
           <button
             type="button"
             onClick={(event) =>
@@ -1108,6 +1109,7 @@ function ExampleCard() {
   };
   if (layout === 'folded') {
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- The vertical writing strip is the panel's folded edge and expansion target.
       <button
         type="button"
         onClick={() => setLayout('beside')}

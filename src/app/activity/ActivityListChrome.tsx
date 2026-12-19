@@ -275,6 +275,7 @@ export function ActivityRowView({
         </span>
       </div>
       <div className={css.Body}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The wrapping activity preview owns the row target and current-page state beside its actions. */}
         <button
           type="button"
           className={css.OpenButton}

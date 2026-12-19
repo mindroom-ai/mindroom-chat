@@ -106,6 +106,7 @@ function ActionRow({
   return (
     <li className={css.TimelineItem}>
       <div className={css.ActionRow}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The audit timeline row aligns its marker and anchors the event details. */}
         <button
           type="button"
           className={css.ActionButton}

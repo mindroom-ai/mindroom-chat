@@ -147,6 +147,7 @@ export function WorkflowQuestionCard({
           {question.options.length > 0 && (
             <div className={questionCss.Options}>
               {question.options.map((option) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- Workflow choices keep the shared option face and their wrapping selection labels.
                 <button
                   key={option}
                   type="button"

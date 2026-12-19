@@ -792,6 +792,7 @@ export function ThreadContextBanner({
                     {hasTriggers && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled) && metadataDot}
+                        {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger count occupies the metadata lane and anchors dialog focus return. */}
                         <button
                           type="button"
                           className={css.TriggerChip}

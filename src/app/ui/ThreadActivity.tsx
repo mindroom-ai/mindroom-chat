@@ -131,6 +131,7 @@ export function ThreadActivity({
         }
       }}
     >
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The activity line owns wrapping text, reach and expanded row paint. */}
       <button
         ref={toggleRef}
         type="button"
@@ -203,6 +204,7 @@ export function ActivityResult({ text, disclosureKey }: { text: string; disclosu
   const buttonRef = useRef<HTMLButtonElement>(null);
   const armReveal = useRevealOnOpen(full, buttonRef, buttonRef);
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The result surface owns directional text layout and its expansion focus.
     <button
       ref={buttonRef}
       type="button"

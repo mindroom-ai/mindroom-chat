@@ -125,6 +125,7 @@ function ToolbarTooltipButton({
       }
     >
       {(triggerRef) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Toolbar controls share the tooltip anchor, animation and half-gap reach.
         <button {...buttonProps} {...bind(onClick, triggerRef)} type="button" aria-label={label}>
           <span className={css.ButtonFace}>{children}</span>
         </button>

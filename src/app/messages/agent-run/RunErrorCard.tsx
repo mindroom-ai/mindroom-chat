@@ -308,6 +308,7 @@ export function RunErrorCard({
         data-run-error-card="resumed"
         data-tone={tone}
       >
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The recovery receipt owns the result fold and receives focus from its action. */}
         <button
           ref={receiptButtonRef}
           type="button"
@@ -384,6 +385,7 @@ export function RunErrorCard({
             </KitButton>
           )}
           {techRows.length > 0 && (
+            // eslint-disable-next-line mindroom/no-raw-button -- Technical details uses its own chevron and disclosure target beside recovery.
             <button
               type="button"
               className={css.DetailsToggle}

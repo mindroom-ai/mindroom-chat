@@ -108,6 +108,7 @@ function ThreadButton({ room, threadId }: { room: Room; threadId: string }) {
   const title = useThreadTitle(room, threadId, undefined, undefined);
   const label = t('thread.aria.openThread', { title });
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The thread shortcut owns the Jobs status slot and its half-gap hit area.
     <button
       type="button"
       className={css.IconButton}
@@ -153,6 +154,7 @@ export function OpenButton({ name, onOpen }: { name: string; onOpen: () => void 
   const { t } = useTranslation();
   const label = t('mindroomUi.backgroundJobs.openFor', { name });
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The details opener anchors the Jobs hover card within its own half-gap target.
     <button
       type="button"
       className={css.IconButton}
@@ -249,6 +251,7 @@ export function BackgroundJobRow({
   if (folded) {
     title = (
       // The title line's way to the list: its title, whose reach is the row's text.
+      // eslint-disable-next-line mindroom/no-raw-button -- The folded headline is the animated disclosure's measured trigger.
       <button
         ref={folded.ref}
         type="button"
@@ -263,6 +266,7 @@ export function BackgroundJobRow({
   } else if (onOpen) {
     title = (
       // The row's way to its run: its title, whose reach is the whole row.
+      // eslint-disable-next-line mindroom/no-raw-button -- The job title fills the row-open lane beside the independent status actions.
       <button
         type="button"
         className={classNames(css.Task, css.RowOpen)}
@@ -278,6 +282,7 @@ export function BackgroundJobRow({
   } else if (actionableRow) {
     title = (
       // The row's wait action reaches the whole row.
+      // eslint-disable-next-line mindroom/no-raw-button -- The waiting headline anchors the same request as its overlapping badge.
       <button
         type="button"
         className={classNames(css.Task, css.RowOpen)}
@@ -323,6 +328,7 @@ export function BackgroundJobRow({
           )}
           {waitingLabel &&
             (pillIsButton ? (
+              // eslint-disable-next-line mindroom/no-raw-button -- The waiting badge owns the warning affordance above the row-open target.
               <button
                 type="button"
                 className={classNames(css.Pill.waiting, css.PillButton)}

@@ -93,6 +93,7 @@ export function TextField({
               <>
                 {afterSlot}
                 {clearAction && (
+                  // eslint-disable-next-line mindroom/no-raw-button -- The clear slot restores input focus and stays inside the field chrome.
                   <button
                     type="button"
                     className={css.ClearButton}

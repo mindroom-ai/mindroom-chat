@@ -295,6 +295,7 @@ function BackgroundJobsBarActive({
       tool: item.headline,
     });
     return (
+      // eslint-disable-next-line mindroom/no-raw-button -- Job Stop shares the bar's scoped reach in its icon and label variants.
       <button
         key={item.jobId}
         type="button"
@@ -426,6 +427,7 @@ function BackgroundJobsBarActive({
           ) : (
             <small className={css.Status}>
               {inlineTyping}
+              {/* eslint-disable-next-line mindroom/no-raw-button -- The bar's composite title, model and count anchor the job list. */}
               <button ref={toggle} type="button" className={css.Toggle} {...toggleProps}>
                 <BackgroundJobsTitle
                   room={room}
@@ -477,6 +479,7 @@ function BackgroundJobsBarActive({
                 ? canCancel &&
                   stoppable.length > 0 && (
                     // Its own button, so a focused Stop never turns into Stop all when a job arrives.
+                    // eslint-disable-next-line mindroom/no-raw-button -- Stop all fits the fixed warning slot without expanding into neighboring jobs controls.
                     <button
                       key="all"
                       type="button"

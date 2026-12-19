@@ -83,6 +83,7 @@ export function ForwardDestinationRow({
   const warningId = target.blockedReason && `${id}-warning`;
   const lockId = target.encrypted ? `${id}-lock` : undefined;
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The sheet row lays out avatar, warning and lock as direct children.
     <button
       type="button"
       className={classNames(kitButton({ tone: 'neutral', size: 'md', fill: 'None' }), css.Row)}

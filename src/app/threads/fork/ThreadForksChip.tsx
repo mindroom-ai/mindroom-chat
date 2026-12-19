@@ -53,6 +53,7 @@ export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork
   };
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The fork-count pill anchors its menu without adopting the reaction tally layout. */}
       <button
         type="button"
         className={reactionCss.Reaction}

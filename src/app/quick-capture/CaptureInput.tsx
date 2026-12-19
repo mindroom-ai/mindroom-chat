@@ -237,6 +237,7 @@ export function CaptureInput({
               <span key={`${index}:${image.name}`} className={css.Attachment}>
                 <Icon size="50" src={Icons.Photo} className={css.Muted} />
                 <span className={css.AttachmentName}>{image.name}</span>
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Thumbnail removal overlays the preview and leaves composer input focus in place. */}
                 <button
                   type="button"
                   className={css.AttachmentRemove}

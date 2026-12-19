@@ -34,6 +34,7 @@ export function PromptPreview(props: Props) {
         {prompt === undefined ? unavailable : renderPromptText(prompt)}
       </Text>
       {long && (
+        // eslint-disable-next-line mindroom/no-raw-button -- The prompt preview owns expansion and its return ref within the schedule row.
         <button
           ref={props.toggleRef}
           type="button"

@@ -291,6 +291,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
 
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
       <button
         type="button"
         className={css.Trigger}
@@ -328,6 +329,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
                 ))}
               </Text>
             )}
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The metadata copy target retains its own reach beside the wrapping trigger label. */}
             <button
               type="button"
               className={css.CopyButton}
