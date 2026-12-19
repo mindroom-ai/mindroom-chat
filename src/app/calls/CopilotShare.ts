@@ -139,6 +139,7 @@ export class CopilotShare {
   private stamp?: string;
   private id?: string;
   private consent?: ScreenConsent;
+  private nativeVideoSelected = false;
   private publication?: LocalTrackPublication;
   private runtime?: ModelRuntime;
   private readiness: 'waiting' | 'checking' | 'verified' = 'waiting';
@@ -171,6 +172,8 @@ export class CopilotShare {
         pair &&
         pair !== 'waiting' &&
         pair.stamp === this.stamp &&
+        // Recheck the hint until authenticated readiness takes over.
+        (!this.nativeVideoSelected || this.readiness === 'verified' || pair.peer.nativeVideo) &&
         (!pub ||
           (pub.isEncrypted === this.options.encrypted &&
             !pub.isMuted &&
@@ -226,7 +229,12 @@ export class CopilotShare {
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
         if (event.type === 'window-hidden') this.stop();
       });
-      const picker = await capture.start({ agentId: agent, mediaE2EE: encrypted });
+      const offered = capture.nativeVideo === true && pair.peer.nativeVideo === true;
+      const picker = await capture.start({
+        agentId: agent,
+        mediaE2EE: encrypted,
+        ...(offered && { nativeVideo: true }),
+      });
       if (!picker.ok)
         return this.stop(picker.code === 'SCREEN_PERMISSION' ? 'permission' : 'unavailable');
       if (this.closed) {
@@ -244,6 +252,8 @@ export class CopilotShare {
       )
         return this.lost();
       const mode = selected.value === 'openai_live_video' ? selected.value : undefined;
+      if (mode && !offered) return this.lost();
+      this.nativeVideoSelected = !!mode;
       if (!this.check()) return;
       this.deadline = performance.now() + 15_000;
       if (mode) this.startupFailure = 'live-unconfirmed';

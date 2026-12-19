@@ -250,9 +250,11 @@ Remote clicks and automated clicks cannot approve either step.
 
 - **Share stills** works with a supported window or filtered display and sends a continuous, video-only track to the agent even during silence.
   The speech model does not watch the track, and MindRoom sends at most one recent still to a [compatible delegate](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#stills-for-delegated-questions) for a spoken request that it delegates.
-- **Start live view** is a separate choice for a window only, requiring an OpenAI `gpt-live-1.2` call profile with `native_video: true`.
+- **Start live view** is a separate choice for a window only, shown when the agent’s current call device advertises native video and the Mac app supports it.
+  This requires an OpenAI `gpt-live-1.2` call profile with `native_video: true` on a backend that advertises it.
+  Without that advertisement, **Share stills** remains available.
   The agent forwards the video to OpenAI so GPT-Live can follow changes even during silence, and native viewing does not attach stills to delegated requests.
-  Chat waits for the agent's readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
+  The advertisement is not approval: Chat waits for the agent's authenticated readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
 
 Neither mode shares system audio.
 Choose **Cancel sharing request** while selecting, or **Stop** once Chat starts publishing, even if the agent has not confirmed the share.

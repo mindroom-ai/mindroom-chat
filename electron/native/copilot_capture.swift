@@ -511,6 +511,7 @@ struct ClickGate {
 private final class Share: NSObject {
     private let agent: String
     private let mediaE2EE: Bool
+    private let nativeVideo: Bool
     private let parent: pid_t
     private let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     private let hint = NSTextField(wrappingLabelWithString: "")
@@ -526,8 +527,9 @@ private final class Share: NSObject {
     private var nextFrame: TimeInterval = 0
     private let output = DispatchQueue(label: "chat.mindroom.capture-output")
 
-    init(agent: String, parent: pid_t, mediaE2EE: Bool) {
+    init(agent: String, parent: pid_t, mediaE2EE: Bool, nativeVideo: Bool = false) {
         self.mediaE2EE = mediaE2EE
+        self.nativeVideo = nativeVideo
         self.agent = agent
         self.parent = parent
     }
@@ -744,7 +746,7 @@ private final class Share: NSObject {
         case .window:
             title = "Share this window?"
             detail = "This whole window, including future changes and content behind other windows."
-            liveOption = 118
+            liveOption = nativeVideo ? 118 : 0
         case .display:
             title = "Share this display?"
             detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
@@ -810,7 +812,7 @@ private final class Share: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let view = panel.contentView!
         // The call panel, not this local Stop control, knows whether the agent admitted a sample.
-        let status = mode == .openAILiveVideo ? "OpenAI live view" : "Sharing screen with"
+        let status = mode == .openAILiveVideo ? "OpenAI live view controls" : "Sharing screen with"
         label("\(status)\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
               font: .monospacedSystemFont(ofSize: 13, weight: .medium), wrap: .byCharWrapping)
         let stop = StopButton(title: "Stop", target: self, action: #selector(stop))
@@ -826,16 +828,27 @@ private final class Share: NSObject {
     }
 }
 
+func shareLaunchFlags(_ args: [String]) -> (mediaE2EE: Bool, nativeVideo: Bool)? {
+    switch args {
+    case []: return (true, false)
+    case ["--no-media-e2ee"]: return (false, false)
+    case ["--native-video"]: return (true, true)
+    case ["--no-media-e2ee", "--native-video"]: return (false, true)
+    default: return nil
+    }
+}
+
 #if !COPILOT_CAPTURE_TEST
 private let launch: Void = MainActor.assumeIsolated {
     let args = CommandLine.arguments
-    guard #available(macOS 15.2, *), args.count == 5 || (args.count == 6 && args[5] == "--no-media-e2ee"),
+    guard #available(macOS 15.2, *), args.count >= 5,
           args[1] == "--parent-pid",
-          let parent = pid_t(args[2]), parent > 1, parent == getppid(), args[3] == "--agent", validAgent(args[4])
+          let parent = pid_t(args[2]), parent > 1, parent == getppid(), args[3] == "--agent", validAgent(args[4]),
+          let flags = shareLaunchFlags(Array(args.dropFirst(5)))
         else { exit(2) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let share = Share(agent: args[4], parent: parent, mediaE2EE: args.count == 5)
+    let share = Share(agent: args[4], parent: parent, mediaE2EE: flags.mediaE2EE, nativeVideo: flags.nativeVideo)
     share.start()
     withExtendedLifetime(share) { app.run() }
 }

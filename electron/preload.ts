@@ -147,6 +147,7 @@ const bridge = {
   ...(process.argv.includes('--mindroom-copilot-capture=1')
     ? {
         copilotCapture: {
+          nativeVideo: true,
           start: (request) =>
             navigator.userActivation.isActive
               ? ipcRenderer.invoke('desktop:copilot-start', request)

@@ -44,8 +44,9 @@ const source = { kind: 'window', windowId: 5, appId: 'com.apple.TextEdit', pid: 
 const selected = JSON.stringify({ type: 'selected', source, windowIds: [9], mode: 'stills' });
 const agent = '@agent:example.org:8448';
 const picking = { agentId: agent, mediaE2EE: true };
-const start = async () => {
-  const result = await invoke('start', picking);
+const withOffer = { ...picking, nativeVideo: true };
+const start = async (request = picking) => {
+  const result = await invoke('start', request);
   if (!result.ok) throw new Error('no picker');
   return result.value;
 };
@@ -78,6 +79,35 @@ describe('native copilot session', () => {
         '--agent',
         agent,
         ...(mediaE2EE ? [] : ['--no-media-e2ee']),
+      ]);
+    }
+  );
+
+  it.each([true, false])(
+    'launches a native-video offer only for an exact positive: %s',
+    async (mediaE2EE) => {
+      for (const value of [false, 'true', 1, null, undefined])
+        expect(await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: value })).toEqual({
+          ok: false,
+          code: 'BAD_ARGUMENTS',
+        });
+      expect(
+        await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: true, extra: true })
+      ).toEqual({
+        ok: false,
+        code: 'BAD_ARGUMENTS',
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: true })).toMatchObject(
+        { ok: true }
+      );
+      expect(spawn.mock.calls[0]?.[1]).toEqual([
+        '--parent-pid',
+        String(process.pid),
+        '--agent',
+        agent,
+        ...(mediaE2EE ? [] : ['--no-media-e2ee']),
+        '--native-video',
       ]);
     }
   );
@@ -148,7 +178,7 @@ describe('native copilot session', () => {
         ok: false,
       });
       expect(spawn).not.toHaveBeenCalled();
-      const shareId = await start();
+      const shareId = await start(mode === 'openai_live_video' ? withOffer : picking);
       expect(shareId).toMatch(/^[0-9a-f-]{36}$/);
       expect(await invoke('start', picking)).toMatchObject({ ok: false });
       const ready = invoke('ready', shareId);
@@ -193,8 +223,19 @@ describe('native copilot session', () => {
     }
   );
 
-  it('never turns a display selection into OpenAI live view', async () => {
+  it('rejects native video from a picker launched without the offer', async () => {
     const id = await start();
+    const ready = invoke('ready', id);
+    const reply = { type: 'selected', source, windowIds: [9], mode: 'openai_live_video' };
+    child.stdout.write(`${JSON.stringify(reply)}\n`);
+    expect(await ready).toEqual({ ok: false, code: 'NOT_READY' });
+    expect(await invoke('frame', id)).toMatchObject({ ok: false });
+    expect(child.stdin.read()).toBeNull();
+    expect(child.kill).toHaveBeenCalledOnce();
+  });
+
+  it('never turns a display selection into OpenAI live view even when offered', async () => {
+    const id = await start(withOffer);
     const ready = invoke('ready', id);
     const display = { kind: 'display', displayId: '8' };
     const reply = { type: 'selected', source: display, windowIds: [9], mode: 'openai_live_video' };
@@ -209,7 +250,7 @@ describe('native copilot session', () => {
   ] as const)(
     'expires an idle %s selection without capturing or leaving the Stop HUD',
     async (mode, reason) => {
-      const id = await start();
+      const id = await start(mode === 'openai_live_video' ? withOffer : picking);
       child.stdout.write(`${JSON.stringify({ type: 'selected', source, windowIds: [9], mode })}\n`);
       expect(await invoke('ready', id)).toEqual({ ok: true, value: mode });
       vi.advanceTimersByTime(14_999);

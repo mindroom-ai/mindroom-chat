@@ -10,6 +10,7 @@ private enum CopilotCaptureTests {
     static let picked = ShareSource.window(editor)
 
     static func main() async throws {
+        testLaunchFlags()
         testChoices()
         testRequests()
         testConsent()
@@ -18,6 +19,26 @@ private enum CopilotCaptureTests {
         try testWire()
         await testFrames()
         print("Copilot capture tests passed: explicit clicks, identity, CG/SCK visibility, privacy, positive selection, bounded drift, Stop, bounds, wire")
+    }
+
+    static func testLaunchFlags() {
+        let accepted: [([String], Bool, Bool)] = [
+            ([], true, false),
+            (["--no-media-e2ee"], false, false),
+            (["--native-video"], true, true),
+            (["--no-media-e2ee", "--native-video"], false, true),
+        ]
+        for (args, encrypted, nativeVideo) in accepted {
+            let flags = shareLaunchFlags(args)
+            precondition(flags?.mediaE2EE == encrypted && flags?.nativeVideo == nativeVideo)
+        }
+        for args in [
+            ["--native-video", "--no-media-e2ee"], ["--native-video", "--native-video"],
+            ["--no-media-e2ee", "--no-media-e2ee"], ["--native-video=true"],
+            ["--no-media-e2ee", "--native-video", "extra"], ["--unknown"],
+        ] {
+            precondition(shareLaunchFlags(args) == nil)
+        }
     }
 
     static func testChoices() {

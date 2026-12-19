@@ -59,6 +59,7 @@ function openPicker(
   binary: string,
   agent: string,
   mediaE2EE: boolean,
+  nativeVideo: boolean,
   hud: HudWindows
 ) {
   const win = BrowserWindow.fromWebContents(sender);
@@ -66,6 +67,7 @@ function openPicker(
   const shareId = randomUUID();
   const args = ['--parent-pid', String(process.pid), '--agent', agent];
   if (!mediaE2EE) args.push('--no-media-e2ee');
+  if (nativeVideo) args.push('--native-video');
   const child = spawn(binary, args, {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -138,7 +140,8 @@ function openPicker(
       const source = sourceOf(message.source);
       if (
         !source ||
-        (mode !== 'stills' && (mode !== 'openai_live_video' || source.kind !== 'window')) ||
+        (mode !== 'stills' &&
+          (mode !== 'openai_live_video' || !nativeVideo || source.kind !== 'window')) ||
         !Array.isArray(ids) ||
         ids.length !== 1 ||
         !positiveId(ids[0])
@@ -225,18 +228,21 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
     args.length === 1 && typeof args[0] === 'string' ? args[0] : undefined;
   const session = (id: string, sender: Electron.WebContents) =>
     current?.shareId === id && current.sender === sender ? current : undefined;
-  // A single object, not an optional argument: older shells reject it rather than
-  // silently omitting the disclosure. Never accept the old mode-less request here.
+  // Both forms require an explicit media mode; only the third key can offer native video.
   const parseStart = (args: unknown[]) => {
     const [request] = args;
-    if (args.length !== 1 || !isRecord(request) || Object.keys(request).length !== 2)
+    if (args.length !== 1 || !isRecord(request)) return undefined;
+    const keys = Object.keys(request);
+    const { agentId, mediaE2EE, nativeVideo } = request;
+    const offered = keys.length === 3 && keys.includes('nativeVideo') && nativeVideo === true;
+    if ((keys.length !== 2 && !offered) || !keys.includes('agentId') || !keys.includes('mediaE2EE'))
       return undefined;
-    const { agentId, mediaE2EE } = request;
     return typeof agentId === 'string' && typeof mediaE2EE === 'boolean'
-      ? { agentId, mediaE2EE }
+      ? { agentId, mediaE2EE, offered }
       : undefined;
   };
-  handle('desktop:copilot-start', owners, parseStart, async ({ agentId, mediaE2EE }, sender) => {
+  handle('desktop:copilot-start', owners, parseStart, async (request, sender) => {
+    const { agentId, mediaE2EE, offered } = request;
     if (
       current ||
       agentId.length > 255 ||
@@ -245,7 +251,7 @@ export function registerCopilotCapture(owners: Owners, binary: string, hud: HudW
       return closed;
     if (systemPreferences.getMediaAccessStatus('screen') !== 'granted')
       return { ok: false, code: 'SCREEN_PERMISSION' };
-    current = openPicker(sender, owners, binary, agentId, mediaE2EE, hud);
+    current = openPicker(sender, owners, binary, agentId, mediaE2EE, offered, hud);
     return { ok: true, value: current.shareId };
   });
   handle('desktop:copilot-ready', owners, parseId, async (id, sender) => {

@@ -3277,6 +3277,7 @@ describe('opt-in live desktop relay', () => {
 describe('agent-only screen publishing', () => {
   const shareId = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
   const mode = 'openai_live_video' as const;
+  const hint = { 'io.mindroom.native_video': true };
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -3959,15 +3960,97 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
+  it.each(['old shell', 'different member', 'malformed', 'added late', 'withdrawn'])(
+    'rejects a native selection without a current offer: %s',
+    async (why) => {
+      const { call, session, capture, publishTrack } = await fixture(false);
+      const announce = (peer?: Record<string, unknown>, own?: Record<string, unknown>) =>
+        session.setMemberships([
+          membership(ME, DEVICE, 1, own),
+          membership(OTHER, OTHER_DEVICE, 1, peer),
+        ]);
+      const offered = why === 'withdrawn';
+      if (why !== 'old shell') Object.assign(capture, { nativeVideo: true });
+      if (offered || why === 'old shell') announce(hint);
+      if (why === 'different member') announce(undefined, hint);
+      if (why === 'malformed') announce({ 'io.mindroom.native_video': 'true' });
+      const picker = pending<DesktopResult<typeof mode>>();
+      capture.ready.mockReturnValueOnce(picker.promise);
+      const sharing = call.setScreenShare(true);
+      await settle();
+      if (why === 'added late') announce(hint);
+      if (offered) announce(); // Same member and created_ts, but the flag is gone.
+      picker.resolve({ ok: true, value: mode });
+      await sharing;
+      expect(sendScreenConsent).not.toHaveBeenCalled();
+      expect(publishTrack).not.toHaveBeenCalled();
+      expect(capture.frame).not.toHaveBeenCalled();
+      expect(capture.stop).toHaveBeenCalledExactlyOnceWith(shareId);
+      expect(capture.start).toHaveBeenCalledExactlyOnceWith({
+        agentId: OTHER,
+        mediaE2EE: false,
+        ...(offered && { nativeVideo: true }),
+      });
+      await call.leave();
+    }
+  );
+
+  it('shares stills with a strict legacy shell even if the peer advertises native video', async () => {
+    const { call, session, capture, ack } = await fixture(false);
+    session.setMemberships([membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE, 1, hint)]);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: true });
+    await call.setScreenShare(true);
+    expect(capture.start).toHaveBeenCalledExactlyOnceWith({ agentId: OTHER, mediaE2EE: false });
+    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).not.toHaveProperty('mode');
+    ack();
+    await settle();
+    expect(call.getState().screenShare).toBe(true);
+    await call.leave();
+  });
+
+  it('does not send native Start if the offer disappears while publishing the blank track', async () => {
+    const { call, session, capture, publication, publishTrack, unpublishTrack, pair } =
+      await fixture(false);
+    Object.assign(capture, { nativeVideo: true });
+    session.setMemberships([membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE, 1, hint)]);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+    const late = pending<typeof publication>();
+    publishTrack.mockReturnValueOnce(late.promise);
+    const sharing = call.setScreenShare(true);
+    await settle();
+    expect(publishTrack).toHaveBeenCalledOnce();
+    session.setMemberships(pair);
+    onlyMediaRoom().localParticipant.trackPublications.set('screen_share', publication);
+    late.resolve(publication);
+    await sharing;
+    expect(sendScreenConsent).not.toHaveBeenCalled();
+    expect(capture.frame).not.toHaveBeenCalled();
+    expect(capture.stop).toHaveBeenCalledExactlyOnceWith(shareId);
+    expect(unpublishTrack).toHaveBeenCalledExactlyOnceWith(publication.track);
+    await call.leave();
+  });
+
+  async function nativeFixture(encrypted = false) {
+    const f = await fixture(encrypted);
+    Object.assign(f.capture, { nativeVideo: true });
+    f.session.setMemberships([membership(ME, DEVICE), membership(OTHER, OTHER_DEVICE, 1, hint)]);
+    return f;
+  }
+
   it('keeps live video blank until pinned readiness and activates only after an ACK and a sent frame', async () => {
     const { call, session, ack, liveReply, envelope, track, ctx, capture, signed, media } =
-      await fixture();
+      await nativeFixture(true);
     await installShareKey(session);
     capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
     const sent = pending();
     vi.mocked(sendScreenConsent).mockReturnValueOnce(sent.promise);
     const share = call.setScreenShare(true);
     await settle();
+    expect(capture.start).toHaveBeenCalledExactlyOnceWith({
+      agentId: OTHER,
+      mediaE2EE: true,
+      nativeVideo: true,
+    });
     expect(sendScreenConsent).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ mode, active: true }),
@@ -4036,7 +4119,7 @@ describe('agent-only screen publishing', () => {
   });
 
   it.each([false, true])('reports a pinned native refusal (already active: %s)', async (active) => {
-    const { call, capture, liveReply, envelope, track } = await fixture(false);
+    const { call, capture, liveReply, envelope, track } = await nativeFixture();
     capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
     await call.setScreenShare(true);
     if (active) {
@@ -4059,7 +4142,7 @@ describe('agent-only screen publishing', () => {
   });
 
   it('does not activate a live sample with a legacy or malformed acknowledgement', async () => {
-    const { call, capture, ack, liveReply, envelope, track } = await fixture(false);
+    const { call, capture, ack, liveReply, envelope, track } = await nativeFixture();
     capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
     await call.setScreenShare(true);
     liveReply('ready');
@@ -4084,7 +4167,7 @@ describe('agent-only screen publishing', () => {
   ] as const)(
     'reports native startup timeout at the original deadline (ready: %s, first timer: %s)',
     async (ready, timer) => {
-      const { call, capture, liveReply, track, unpublishTrack } = await fixture(false);
+      const { call, capture, liveReply, track, unpublishTrack } = await nativeFixture();
       vi.useFakeTimers();
       capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
       await call.setScreenShare(true);
@@ -4119,7 +4202,7 @@ describe('agent-only screen publishing', () => {
   );
 
   it('does not revive stopped viewing from delayed readiness or a replay into a new still share', async () => {
-    const { call, capture, liveReply, publication, signed, track } = await fixture(false);
+    const { call, capture, liveReply, publication, signed, track } = await nativeFixture();
     capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
     await call.setScreenShare(true);
     const verifying = pending<{ signedByOwner: boolean }>();
@@ -4148,7 +4231,7 @@ describe('agent-only screen publishing', () => {
   it.each(['protected', 'rejected'])(
     'revokes live viewing on %s without emitting a slate or ending voice',
     async (why) => {
-      const { call, capture, liveReply, track, ctx, media, unpublishTrack } = await fixture(false);
+      const { call, capture, liveReply, track, ctx, media, unpublishTrack } = await nativeFixture();
       vi.useFakeTimers();
       capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
       const firstSample = why === 'protected' ? 1 : 0;
