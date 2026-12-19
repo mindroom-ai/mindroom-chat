@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } from 'react';
 import { Spinner } from 'folds';
+import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
 import { TextViewer } from '../viewers/TextViewer';
 import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
@@ -153,7 +154,15 @@ export function useInlineTextAttachment({
     langName: string,
     kind: DockedAttachmentKind = 'text',
     renderContent: (props: RenderTextViewerProps) => ReactNode = (props) => (
-      <TextViewer {...props} />
+      <TextViewer
+        {...props}
+        headerActions={
+          <>
+            <AttachmentDownloadChip source={source} name={name} iconOnly />
+            {props.headerActions}
+          </>
+        }
+      />
     )
   ) =>
     viewerText !== undefined && (

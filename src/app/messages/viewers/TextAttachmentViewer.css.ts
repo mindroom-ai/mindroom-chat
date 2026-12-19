@@ -9,15 +9,25 @@ const surfaceOf = (tone: typeof color.Surface) => ({
 
 export const Toolbar = style({ flexShrink: 0 });
 
-export const StripBar = style({
-  ...surfaceOf(color.SurfaceVariant),
+const stripLayout = {
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: config.space.S200,
+} as const;
+
+export const StripBar = style({
+  ...stripLayout,
+  ...surfaceOf(color.SurfaceVariant),
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+});
+
+export const ModeBar = style({
+  ...stripLayout,
+  paddingInline: config.space.S400,
+  paddingBlockEnd: config.space.S200,
 });
 
 export const Tabs = style([

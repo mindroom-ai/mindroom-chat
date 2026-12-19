@@ -23,7 +23,6 @@ vi.mock('../../ui/glass/GlassPrimitives', () => {
     </button>
   );
   return {
-    Chip: button,
     Header: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
     IconButton: button,
   };
@@ -32,12 +31,6 @@ vi.mock('../../ui/page/PageScroll', () => ({
   PageScroll: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('../../lib/dom', () => ({ copyToClipboard }));
-vi.mock('./TextViewer.css', () => ({
-  TextViewer: 'TextViewer',
-  TextViewerContent: 'TextViewerContent',
-  TextViewerHeader: 'TextViewerHeader',
-  TextViewerPre: 'TextViewerPre',
-}));
 
 const CONTROL = /[؜‎‏‪-‮⁦-⁩]/;
 
@@ -45,6 +38,9 @@ const collectText = (node: ReactTestInstance | string): string => {
   if (typeof node === 'string') return node;
   return node.children.map((child) => collectText(child)).join('');
 };
+
+const findCopyAll = (renderer: ReactTestRenderer) =>
+  renderer.root.findAllByType('button').find((button) => button.props['aria-label'] === 'Copy All');
 
 describe('TextViewer', () => {
   beforeEach(() => {
@@ -66,11 +62,8 @@ describe('TextViewer', () => {
     expect(code.props.children).toBe('first line\necho hi <U+202E>; rm -rf data #<U+202C> done\n');
     expect(JSON.stringify(renderer.toJSON())).not.toMatch(CONTROL);
 
-    const copyAll = renderer.root
-      .findAllByType('button')
-      .find((button) => button.props['aria-label'] === undefined);
     await act(async () => {
-      copyAll?.props.onClick();
+      findCopyAll(renderer)?.props.onClick();
     });
     expect(copyToClipboard).toHaveBeenCalledWith(text);
     renderer.unmount();
@@ -112,11 +105,8 @@ describe('TextViewer', () => {
     expect(collectText(code)).toContain('<U+202C>');
     expect(JSON.stringify(renderer.toJSON())).not.toMatch(CONTROL);
 
-    const copyAll = renderer.root
-      .findAllByType('button')
-      .find((button) => button.props['aria-label'] === undefined);
     await act(async () => {
-      copyAll?.props.onClick();
+      findCopyAll(renderer)?.props.onClick();
     });
     expect(copyToClipboard).toHaveBeenCalledWith(text);
     renderer.unmount();

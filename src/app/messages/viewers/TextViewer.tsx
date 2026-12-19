@@ -3,16 +3,17 @@ import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
 import { DialogCloseButton } from '../../ui/DialogChrome';
-import { Chip, Header } from '../../ui/glass/GlassPrimitives';
+import { Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { PageScroll, type PageScrollViewportProps } from '../../ui/page/PageScroll';
 import { copyToClipboard } from '../../lib/dom';
-import { revealDirectionControls } from '../../ui/directional';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { PrismCode } from '../../rich-text/code/ReactPrism';
 import { EmbeddedViewer } from './AttachmentViewer.css';
+import { CopyMiniIcon } from './CopyMiniIcon';
 import * as css from './TextViewer.css';
 
-/** How long the copy chip shows its check mark. */
+/** How long the copy button shows its check mark. */
 const COPIED_FEEDBACK_MS = 2000;
 
 export { MAX_TEXT_HIGHLIGHT_LENGTH };
@@ -36,7 +37,7 @@ type TextViewerProps = TextSource & {
 };
 
 /**
- * Full-height read-only view of a text file or event source, with copy and close actions. The name
+ * Full-height read-only view of a text source, with copy and close actions. The name
  * and the text show their bidirectional controls as code points (`<U+202E>`), so both read in the
  * order they hold; Copy All copies the text as it is.
  */
@@ -62,6 +63,8 @@ export const TextViewer = as<'div', TextViewerProps>(
   ) => {
     const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
+    const copyLabel = t('sharedUi.textViewer.copyAll');
+    const closeLabel = t('sharedUi.textViewer.close');
     const shownName = revealDirectionControls(name);
     const showSource = body === undefined;
     const revealedText = useMemo(
@@ -99,27 +102,32 @@ export const TextViewer = as<'div', TextViewerProps>(
 
     return (
       <Box direction="Column" className={rootClassName} {...props} ref={ref}>
-        <Header size="400" appearance="inherit" className={css.TextViewerHeader}>
+        <Header size="400" appearance="inherit" className={css.TextHeader}>
           {!embedded && (
-            <Box grow="Yes" style={{ minWidth: 0 }}>
-              <Text title={shownName} truncate size="H4">
-                {shownName}
-              </Text>
-            </Box>
+            <Text className={css.Title} title={shownName} truncate size="H4" {...ownDirectionLine}>
+              {shownName}
+            </Text>
           )}
-          {headerActions}
-          <Chip
-            before={copied ? <Icon src={Icons.Check} size="50" /> : undefined}
-            onClick={copyAll}
-            variant={copied ? 'Success' : 'Primary'}
-            radii="300"
-            style={{ flexShrink: 0 }}
-          >
-            <Text size="B300">{t('sharedUi.textViewer.copyAll')}</Text>
-          </Chip>
-          {!embedded && (
-            <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
-          )}
+          <div className={css.HeaderActions}>
+            <IconButton
+              type="button"
+              size="300"
+              aria-label={copyLabel}
+              title={copyLabel}
+              variant={copied ? 'Success' : 'SurfaceVariant'}
+              onClick={copyAll}
+            >
+              {copied ? (
+                <Icon src={Icons.Check} size="200" />
+              ) : (
+                <CopyMiniIcon width="1.25rem" height="1.25rem" />
+              )}
+            </IconButton>
+            {headerActions}
+            {!embedded && (
+              <DialogCloseButton label={closeLabel} title={closeLabel} onClick={requestClose} />
+            )}
+          </div>
         </Header>
         {subheader}
         {scrollable ? (

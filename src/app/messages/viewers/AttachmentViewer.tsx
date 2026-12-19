@@ -142,8 +142,8 @@ function TextAttachment({ descriptor, ...props }: Props) {
       requestClose={requestClose}
       headerActions={
         <>
+          <AttachmentDownloadChip source={source} name={name} iconOnly />
           {headerActions}
-          <AttachmentDownloadChip source={source} name={name} />
         </>
       }
     />

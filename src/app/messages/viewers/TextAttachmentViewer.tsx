@@ -92,7 +92,7 @@ export function TextAttachmentViewer({
 
   const toolbar = (
     <div className={css.Toolbar}>
-      <div className={css.StripBar}>
+      <div className={css.ModeBar}>
         <div
           role="tablist"
           className={css.Tabs}
@@ -124,7 +124,6 @@ export function TextAttachmentViewer({
             </button>
           ))}
         </div>
-        <AttachmentDownloadChip source={source} name={name} />
         {activeMode === 'rendered' && renderedAction}
       </div>
       {rawOnly && (
@@ -143,7 +142,12 @@ export function TextAttachmentViewer({
         langName={langName}
         requestClose={requestClose}
         embedded={embedded}
-        headerActions={headerActions}
+        headerActions={
+          <>
+            <AttachmentDownloadChip source={source} name={name} iconOnly />
+            {headerActions}
+          </>
+        }
         subheader={toolbar}
         viewportProps={{
           id: panelId,
