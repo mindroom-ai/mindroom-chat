@@ -241,12 +241,18 @@ export const EmptyColumnMessage = style({
   padding: config.space.S200,
 });
 
-export const ColumnExtent = style({ position: 'relative', overflow: 'clip' });
+// Apply virtual geometry immediately, even with the global reduced-motion duration.
+export const ColumnExtent = style({
+  position: 'relative',
+  overflow: 'clip',
+  transitionProperty: 'none',
+});
 
 export const CardTile = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S100,
+  transitionProperty: 'none',
   // Fit the card's outer focus ring inside the clipped extent, without widening the card.
   paddingInline: config.space.S200,
 });
