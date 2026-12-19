@@ -66,6 +66,7 @@ import {
   genuineReplyEventId,
   rowOwnsDate,
   startsTimelineDay,
+  type ThreadAuthorContinuation,
 } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
@@ -275,6 +276,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
   getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
+  continuesAfterMetadata?: ThreadAuthorContinuation;
 };
 
 export type TimelineRowSizing = {
@@ -414,7 +416,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
     const eventIndex = index === undefined ? undefined : index - leadingOffset;
     const event = eventIndex === undefined ? undefined : o.threadEvents[eventIndex];
-    if (!event) {
+    if (eventIndex === undefined || !event) {
       return o.compactLayout
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
@@ -428,7 +430,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
-      eventIndex ?? 0,
+      eventIndex,
       (candidate) => {
         const candidateId = candidate.getId() ?? '';
         return (
@@ -440,7 +442,11 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     );
     if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
-    const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
+    const row = estimateThreadRowHeight(event, above, {
+      ...estimateOpts,
+      ...contentOpts,
+      authorGroupContinues: o.continuesAfterMetadata?.(eventIndex, event),
+    });
     return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
@@ -744,6 +750,7 @@ export const renderTimelineTiles = (p: {
   virtualItems: VirtualItem[];
   threadId?: string;
   threadEvents?: MatrixEvent[];
+  continuesAfterMetadata?: ThreadAuthorContinuation;
   threadLoadOlderNode?: ReactNode;
   threadLoadOlderAt?: number;
   /** When set in a room, index 0 holds the intro or leading pins. */
@@ -850,6 +857,7 @@ export const renderTimelineTiles = (p: {
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    continuesAfterMetadata: threadId ? p.continuesAfterMetadata : undefined,
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     breaksAuthorGroup:
       !threadId && messageData.readHistoricalActivity

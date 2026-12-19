@@ -24,7 +24,11 @@ import {
   type TUploadItem,
 } from '../matrix/state/upload';
 import { isEncryptedRoomOf } from '../matrix/client/encryptedRoomTextOffDisk';
-import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
+import {
+  getActiveSession,
+  listSessions,
+  subscribeToSessionStore,
+} from '../matrix/session/sessions';
 import { clearKeptPastes } from './keptPastes';
 import { abortAllMediaCompressions } from './mediaCompressionJobs';
 import {
@@ -358,6 +362,26 @@ export type HomeAskPending = {
 export const homeAskPendingAtomFamily = atomFamily((_userId: string) =>
   atom<HomeAskPending | undefined>(undefined)
 );
+
+/** Keeps sends tied to the originating session ID, even if its device has changed. */
+export const isDraftSessionRetained = (sessionId: string): boolean =>
+  listSessions().some((session) => session.sessionId === sessionId);
+
+/**
+ * Typed text can return to a retained MXID's shared draft.
+ * New transcripts and voice rearming need the sole owner to match the captured session and device.
+ */
+export const draftRecoveryEligibility = (
+  userId: string,
+  sessionId?: string,
+  deviceId?: string
+): 'retained' | 'sole-owner' | undefined => {
+  const [owner, alias] = listSessions().filter((session) => session.userId === userId);
+  if (!owner) return undefined;
+  return !alias && owner.sessionId === sessionId && owner.deviceId === deviceId
+    ? 'sole-owner'
+    : 'retained';
+};
 
 /** Puts text back into the stored draft `draftKey`, after any text typed there since. */
 export const restoreTextToDraft = (

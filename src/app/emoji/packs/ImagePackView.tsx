@@ -36,6 +36,7 @@ import { PackImageRow } from './PackImageRow';
 import { PACK_USAGE_OPTIONS, UsageSelector } from './UsageSelector';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
+import { PackMetaReader } from '../custom/ImagePack';
 import type { PackAddress, PackContent } from '../custom/types';
 import { UploadStatus } from '../../matrix/state/upload';
 import { AccountDataEvent } from '../../matrix/types/accountData';
@@ -184,7 +185,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   const meta = current.pack ?? {};
   // An unnamed personal pack is the Personal Pack, as the emoji board calls it.
   const packName =
-    meta.display_name ||
+    new PackMetaReader(meta).name ??
     (address ? t('sharedUi.packMeta.unknown') : t('sharedUi.emojiBoard.personalPack'));
   // Like the board's rail: the pack's avatar, else its first image.
   const avatarMxc = meta.avatar_url ?? images.find(([, image]) => image.url)?.[1].url;

@@ -21,8 +21,10 @@ import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
-import type { ComposerActionsMenu } from '../ComposerActionsMenu';
+import { ComposerActionsMenu } from '../ComposerActionsMenu';
+import { ComposerSendButton } from '../ComposerSendButton';
 import { RoomInput } from '../RoomInput';
+import { ConversationTools } from '../RoomInput.css';
 import {
   createRoomInputPasteMarkerElement,
   getRoomInputPasteMarkerFileNames,
@@ -86,6 +88,7 @@ import {
 import { useAppThreadDraft } from '../../room/threadHandoff';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import * as matrixClientHooks from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
 import { VOICE_WAVEFORM_BAR_COUNT } from '../../lib/audioWaveform';
 import {
   getMatrixUploadErrorMessage,
@@ -114,6 +117,10 @@ vi.mock('idb', async (importOriginal) => {
 
 const ROOM_ID = '!room:example.org';
 const USER_ID = '@me:example.org';
+const ALIAS_SESSION = {
+  userId: USER_ID,
+  sessionId: createSessionId('https://alias.example.org', USER_ID),
+};
 const OTHER_ROOM_ID = '!other:example.org';
 const THIRD_ROOM_ID = '!third:example.org';
 
@@ -1394,7 +1401,7 @@ const renderFullThreadComposer = async (
   threadId: string,
   [ownerSessionId, nextSessionId]: [owner: string, next: string]
 ) => {
-  const alice = { userId: USER_ID, sessionId: ownerSessionId };
+  const alice = { userId: USER_ID, sessionId: ownerSessionId, deviceId: 'ALICE' };
   const bob = { userId: '@bob:example.org', sessionId: nextSessionId };
   storedSessions.active = alice;
   storedSessions.list = [alice, bob];
@@ -1438,7 +1445,7 @@ const renderFullThreadComposer = async (
     storedSessions.active = undefined;
     storedSessions.list = [];
   };
-  return { ...(await mount()), mount, mx, room, bob, restoreAccount };
+  return { ...(await mount()), mount, mx, room, alice, bob, restoreAccount };
 };
 
 describe('RoomInput', () => {
@@ -1856,7 +1863,7 @@ describe('RoomInput', () => {
     }
   });
 
-  it('mounts the thread model picker before More actions on a phone', async () => {
+  it('keeps phone layout and uses conversation tools, with the model before More actions', async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
@@ -1873,6 +1880,14 @@ describe('RoomInput', () => {
       .findAll((node) => node.type === 'button')
       .map((button) => button.props['aria-label']);
     expect(labels.slice(0, 2)).toEqual(['Model picker seam', 'More actions']);
+    expect(renderer.root.findByType(CustomEditor).props.inlineBottom).toBe(false);
+    expect(
+      renderer.root.findByProps({ 'data-composer-expanded': false }).props.className.split(' ')
+    ).toContain(ConversationTools);
+    expect(renderer.root.findByType(ComposerSendButton).props).toMatchObject({
+      alone: true,
+      upArrow: true,
+    });
 
     renderer.unmount();
   });
@@ -3950,6 +3965,7 @@ describe('RoomInput', () => {
     'companion accepts',
     'voice accepts',
     'logout',
+    'alias only',
     'paste companion accepts',
     'paste companion rejects',
   ] as const)(
@@ -4019,6 +4035,7 @@ describe('RoomInput', () => {
         await act(async () => {
           storedSessions.active = bob;
           if (outcome === 'logout') storedSessions.list = [bob];
+          if (outcome === 'alias only') storedSessions.list = [ALIAS_SESSION, bob];
           forgetComposerStateOfSession(store);
           markClientDeactivated(mx);
           renderer.unmount();
@@ -4026,8 +4043,9 @@ describe('RoomInput', () => {
         expect(release).not.toHaveBeenCalled();
         expect(remove).not.toHaveBeenCalled();
         await act(async () => {
-          if (outcome.endsWith('rejects')) gate.reject(new Error('companion rejected by Matrix'));
-          else gate.resolve({ event_id: '$accepted' });
+          if (outcome.endsWith('rejects') || outcome === 'alias only') {
+            gate.reject(new Error('companion rejected by Matrix'));
+          } else gate.resolve({ event_id: '$accepted' });
           await sending;
         });
         expect(sentBodies()).toEqual(issued);
@@ -4047,7 +4065,7 @@ describe('RoomInput', () => {
           return;
         }
         expect(draft(USER_ID)).toEqual(
-          outcome === 'logout'
+          outcome === 'logout' || outcome === 'alias only'
             ? []
             : [{ type: 'paragraph', children: [{ text: 'caption for Alice' }] }]
         );
@@ -4064,6 +4082,7 @@ describe('RoomInput', () => {
   it.each([
     'accepts',
     'rejects',
+    'replacement device',
     'partial batch accepts',
     'partial batch rejects',
     'switch during sidecar',
@@ -4071,11 +4090,8 @@ describe('RoomInput', () => {
   ] as const)('settles a pending caption after account exit (%s)', async (outcome) => {
     const store = createStore();
     const threadId = '$pending-caption';
-    const { renderer, view, mx, room, bob, restoreAccount } = await renderFullThreadComposer(
-      store,
-      threadId,
-      ['caption-owner', 'other-account']
-    );
+    const { renderer, view, mount, mx, room, alice, bob, restoreAccount } =
+      await renderFullThreadComposer(store, threadId, ['caption-owner', 'other-account']);
     // Without a local echo, the request must succeed before the timeline owns the caption.
     room.getEventForTxnId = () => undefined;
     try {
@@ -4138,9 +4154,14 @@ describe('RoomInput', () => {
         act(() => markClientDeactivated(mx));
         expect(store.get(draft)).toEqual(beforeExit);
       }
+      const replacement = { ...alice, deviceId: 'REPLACEMENT' };
       await act(async () => {
         storedSessions.active = bob;
         if (removed) storedSessions.list = [bob];
+        if (outcome === 'replacement device') {
+          storedSessions.list = [replacement, bob];
+          renderer.unmount();
+        }
         forgetComposerStateOfSession(store);
       });
       expect(store.get(pendingUploadSendsAtom).size).toBe(0);
@@ -4156,11 +4177,23 @@ describe('RoomInput', () => {
         ...(preparing ? [] : [caption]),
       ]);
       expect(store.get(nextDraft)).toEqual([]);
-      expect(store.get(draft)).toEqual(
+      const expected =
         accepts || removed
           ? beforeExit
-          : [...beforeExit, { type: 'paragraph', children: [{ text: caption }] }]
-      );
+          : [...beforeExit, { type: 'paragraph', children: [{ text: caption }] }];
+      expect(store.get(draft)).toEqual(expected);
+      if (outcome === 'replacement device') {
+        storedSessions.active = replacement;
+        vi.mocked(Transforms.insertFragment).mockClear();
+        const reopened = await mount();
+        onTestFinished(() => {
+          act(() => reopened.renderer.unmount());
+        });
+        expect(Transforms.insertFragment).toHaveBeenCalledExactlyOnceWith(
+          customEditorState.editor,
+          expected
+        );
+      }
     } finally {
       act(() => renderer.unmount());
       restoreAccount();
@@ -5622,10 +5655,18 @@ describe('RoomInput', () => {
   );
 
   it.each([
-    ['keeps a voice caption in its own stored draft after a switch away', true],
-    ['does not restore a voice caption after signing out', false],
-  ])('%s during upload', async (_name, accountKept) => {
-    storedSessions.list = accountKept ? [{ userId: '@me:example.org' }] : [];
+    ['keeps a voice caption in its own stored draft after a switch away', 'retained'],
+    ['keeps a voice caption with only the same MXID on another server URL', 'alias only'],
+    ['does not restore a voice caption after signing out', 'logout'],
+  ] as const)('%s during upload', async (_name, outcome) => {
+    const alice = { userId: USER_ID, sessionId: createSessionId('https://example.org', USER_ID) };
+    const bob = { userId: '@bob:example.org', sessionId: 'other-account' };
+    storedSessions.active = alice;
+    storedSessions.list = [alice, bob];
+    onTestFinished(() => {
+      storedSessions.active = undefined;
+      storedSessions.list = [];
+    });
     const store = createStore();
     const { renderer } = await renderRoomInput(store);
     stageComposerText('Example caption');
@@ -5643,19 +5684,36 @@ describe('RoomInput', () => {
     expect(getEditorText()).toBe('');
 
     await act(async () => {
+      storedSessions.active = bob;
+      if (outcome === 'logout') storedSessions.list = [bob];
+      if (outcome === 'alias only') storedSessions.list = [ALIAS_SESSION, bob];
       forgetComposerStateOfSession(store);
       renderer.unmount();
     });
     await act(async () => {
-      upload.resolve({ content_uri: 'mxc://mindroom/voice' });
+      if (outcome === 'alias only') upload.reject(new Error('voice upload failed'));
+      else upload.resolve({ content_uri: 'mxc://mindroom/voice' });
       await sending.catch(() => undefined);
     });
 
-    // Never in the next account's composer: the editor is gone, and the draft is the first
-    // account's, by its user id.
-    const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey('@me:example.org', ROOM_ID));
-    expect(JSON.stringify(store.get(draft)).includes('Example caption')).toBe(accountKept);
-    store.set(draft, []);
+    const draft = (userId: string) =>
+      store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(userId, ROOM_ID)));
+    const expected = [{ type: 'paragraph', children: [{ text: 'Example caption' }] }];
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(draft(bob.userId)).toEqual([]);
+    expect(draft(USER_ID)).toEqual(outcome === 'logout' ? [] : expected);
+    if (outcome === 'logout') return;
+
+    storedSessions.active = outcome === 'alias only' ? ALIAS_SESSION : alice;
+    vi.mocked(Transforms.insertFragment).mockClear();
+    const reopened = await renderRoomInput(store);
+    onTestFinished(() => {
+      act(() => reopened.renderer.unmount());
+    });
+    expect(Transforms.insertFragment).toHaveBeenCalledExactlyOnceWith(
+      customEditorState.editor,
+      expected
+    );
   });
 
   it('keeps a voice send going to where Send was pressed through a navigation before its upload completes', async () => {
@@ -7577,6 +7635,17 @@ describe("RoomInput as Home's ask field", () => {
   });
   const LONG_QUESTION = 'A long question. '.repeat(3000);
   const question = [{ type: 'paragraph', children: [{ text: LONG_QUESTION }] }];
+
+  it('keeps the attach-only and directional Send controls outside the conversation style', async () => {
+    const { renderer } = await renderRoomInput(createStore(), { ask: askProps() });
+    expect(renderer.root.findByType(CustomEditor).props.inlineBottom).toBe(false);
+    expect(
+      renderer.root.findByProps({ 'data-composer-expanded': true }).props.className.split(' ')
+    ).not.toContain(ConversationTools);
+    expect(renderer.root.findByType(ComposerActionsMenu).props.attachOnly).toBe(true);
+    expect(renderer.root.findByType(ComposerSendButton).props.upArrow).toBe(false);
+    act(() => renderer.unmount());
+  });
 
   const sendLongQuestion = async (
     ask: Partial<NonNullable<React.ComponentProps<typeof RoomInput>['ask']>> = {},

@@ -1523,6 +1523,7 @@
         "cwdLabel": "Direktori kerja",
         "deny": "Tolak",
         "empty": "Tidak ada perintah shell yang menunggu persetujuan.",
+        "statusCheckFailed": "Tidak dapat memeriksa apakah ada perintah shell yang menunggu persetujuan.",
         "lines_other": "{{count}} baris",
         "requesterLabel": "Pemohon",
         "controllerLabel": "ID Matrix pengontrol",

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Text } from 'folds';
 import { KitButton } from '../ui/kit/Button';
+import { TouchControl } from '../ui/kit/Fields.css';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { ChatUiActionContext, type TextRequest } from './ChatUiActionProvider';
 import { copyToClipboard } from '../lib/dom';
@@ -77,18 +78,20 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
  */
 export function ChatUiActionButton({
   event,
-  compact = false,
+  placement = 'notice',
 }: {
   event: MatrixEvent;
-  /** Header placement: renders just the button without outer margin or an inline reason note. */
-  compact?: boolean;
+  /** The inline canvas places the reason itself; its footer uses a quiet text action. */
+  placement?: 'notice' | 'header' | 'footer';
 }) {
   const { t } = useTranslation();
   const actions = useContext(ChatUiActionContext);
   const action = actions?.read(event);
   if (!actions || !action) return null;
   if (action.action === 'show_canvas' && actions.textRequest) {
-    return compact ? null : <AskForText action={action} request={actions.textRequest} />;
+    return placement === 'notice' ? (
+      <AskForText action={action} request={actions.textRequest} />
+    ) : null;
   }
 
   let label: string;
@@ -106,18 +109,33 @@ export function ChatUiActionButton({
       label = t('mindroomUi.uiActions.openMembers', { defaultValue: 'Open Members' });
   }
   const reason = actions.unavailable(action);
+  const activate = () => actions.activate(event);
+  if (placement === 'footer')
+    return (
+      <KitButton
+        data-inline-canvas-control="open"
+        size="sm"
+        fill="None"
+        className={TouchControl}
+        disabled={!!reason}
+        onClick={activate}
+      >
+        {label}
+      </KitButton>
+    );
   const button = (
     <KitButton
+      data-inline-canvas-control={placement === 'header' ? 'open' : undefined}
       disabled={!!reason}
       before={<Icon size="100" src={actionIcon(action)} />}
-      onClick={() => actions.activate(event)}
+      onClick={activate}
     >
       <Text as="span" size="B300">
         {label}
       </Text>
     </KitButton>
   );
-  if (compact) return button;
+  if (placement === 'header') return button;
 
   return (
     <Box direction="Column" alignItems="Start" gap="100" style={{ marginTop: '0.5rem' }}>

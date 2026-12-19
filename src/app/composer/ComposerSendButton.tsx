@@ -279,14 +279,14 @@ export function ComposerSendButton({
         label={label}
         icon={upArrow ? Icons.ArrowTop : Icons.Send}
         directional={!upArrow}
-        className={upArrow ? css.ComposerDesktopSend : undefined}
+        className={upArrow ? css.ComposerPrimarySend : undefined}
         variant="Primary"
         onPress={(event) => {
           if (acceptClick?.(event.detail) === false) return undefined;
           closeHover();
           return onSend();
         }}
-        alone={alone}
+        layout={alone ? 'alone' : 'row'}
         disabled={disabled}
         keepsTextFocus
         aria-haspopup={agentReplying ? 'menu' : undefined}

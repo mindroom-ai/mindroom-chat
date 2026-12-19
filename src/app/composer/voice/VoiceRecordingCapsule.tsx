@@ -7,7 +7,7 @@ import { formatClockDurationMs } from '../../lib/time';
 import { VoiceWaveform } from '../../messages/content/voice/VoiceWaveform';
 import { VoiceRecorderPhase } from './useVoiceRecorder';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
-import { DesktopTool } from '../RoomInput.css';
+import { ConversationTool } from '../RoomInput.css';
 import * as css from './VoiceRecordingCapsule.css';
 import { IconTooltip } from '../../ui/IconTooltip';
 
@@ -27,7 +27,7 @@ export function CapsuleControlButton(props: {
           variant="SurfaceVariant"
           size="300"
           radii="300"
-          className={classNames(css.Control, DesktopTool, props.busy && css.ControlBusy)}
+          className={classNames(css.Control, ConversationTool, props.busy && css.ControlBusy)}
           onClick={props.onClick}
           disabled={props.disabled}
           aria-label={props.label}

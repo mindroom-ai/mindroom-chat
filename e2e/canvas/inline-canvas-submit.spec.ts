@@ -92,7 +92,7 @@ for (const [name, viewport] of [
       const room = await openPanelRoom(context, page);
       await sendInlineForm(room);
       await expect(page.locator(`iframe[title="${TITLE}"]`)).toBeVisible({ timeout: 60_000 });
-      // Provenance disclosure sits behind the header info tip, not inside the answer bar.
+      // Provenance disclosure sits in the footer, separate from the answer bar.
       const info = page.locator('button[aria-label^="Interactive panel from"]');
       await expect(info).toBeVisible();
       await info.click();

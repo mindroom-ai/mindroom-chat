@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Icon, Icons } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
@@ -43,7 +44,12 @@ describe('the Send button', () => {
     vi.restoreAllMocks();
   });
 
-  const setup = (agentReplying: boolean, defaultMode: MidTurnMode = 'auto', hasContent = true) => {
+  const setup = (
+    agentReplying: boolean,
+    defaultMode: MidTurnMode = 'auto',
+    hasContent = true,
+    upArrow = false
+  ) => {
     const onSend = vi.fn();
     const store = createStore();
     render(
@@ -52,6 +58,7 @@ describe('the Send button', () => {
         <textarea aria-label="Message" />
         <ComposerSendButton
           label="Send message"
+          upArrow={upArrow}
           agentReplying={agentReplying}
           hasContent={() => hasContent}
           empty={false}
@@ -62,6 +69,15 @@ describe('the Send button', () => {
     );
     return { onSend, store, button: screen.getByRole('button', { name: 'Send message' }) };
   };
+
+  it.each([true, false])('pairs the glyph with the primary style (upArrow=%s)', (upArrow) => {
+    const { button } = setup(false, 'auto', true, upArrow);
+    const { container } = render(<Icon src={upArrow ? Icons.ArrowTop : Icons.Send} />);
+    const icon = button.querySelector('svg')!;
+    expect(icon.innerHTML).toBe(container.querySelector('svg')?.innerHTML);
+    expect(icon.hasAttribute('data-directional')).toBe(!upArrow);
+    expect(button.classList.contains(css.ComposerPrimarySend)).toBe(upArrow);
+  });
   /** Holds the button down for a long press and lets go, which clicks it. */
   const hold = (button: HTMLElement) => {
     fireEvent.pointerDown(button, press);

@@ -51,7 +51,7 @@ const isClickForSomethingElse = (evt: MouseEvent<HTMLElement>): boolean => {
   return !!selection && !selection.isCollapsed && evt.currentTarget.contains(selection.anchorNode);
 };
 
-/** A pin's content, rendered as the timeline renders it. */
+/** A pin's content, with a notice instead of a live canvas. */
 function PinnedContent({
   room,
   eventId,
@@ -135,6 +135,7 @@ function PinnedContent({
       edited={!!edit}
       getContent={(() => content) as <T>() => T}
       {...options}
+      canvasAsNotice
       mEvent={shown}
     />
   );

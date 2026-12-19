@@ -16,6 +16,37 @@ const awsLabels = (pool) => `fromJSON('["self-hosted", "linux", "x64", "${pool}"
 const routing = (guards, tier) =>
   `\${{ ${guards} && (github.run_attempt == '1' && ${awsLabels(`aws-${tier}vcpu-spot`)} || ${awsLabels(`aws-${tier}vcpu`)}) || 'ubuntu-24.04' }}`;
 
+test('automatic Android releases publish internally before promoting the same tag to production', () => {
+  const { android, 'android-production': production } = workflow('release').jobs;
+  assert.ok(production, 'expected an automatic production job');
+  assert.equal(android.needs, 'release');
+  assert.deepEqual(production.needs, ['release', 'android']);
+  for (const [job, track] of [
+    [android, 'internal'],
+    [production, 'production'],
+  ]) {
+    assert.equal(
+      fold(job.if),
+      "needs.release.outputs.tag != '' && vars.ANDROID_PLAY_PUBLISH == 'true'"
+    );
+    assert.equal(job.uses, './.github/workflows/android.yml');
+    assert.deepEqual(job.with, { tag: '${{ needs.release.outputs.tag }}', track });
+  }
+
+  const { steps } = workflow('android').jobs.release;
+  const promote = steps.findIndex((step) => step.id === 'promote');
+  const notPromoted = "steps.promote.outputs.promoted != 'true'";
+  const fallback = steps.findIndex((step) => step.if === notPromoted);
+  assert.ok(promote >= 0 && fallback > promote + 1, 'expected a guard before the build fallback');
+  const guard = steps[promote + 1];
+  assert.equal(
+    fold(guard.if),
+    `github.event_name == 'workflow_run' && inputs.track == 'production' && ${notPromoted}`
+  );
+  assert.match(guard.run, /^exit 1$/m);
+  assert.equal(guard['continue-on-error'] ?? false, false);
+});
+
 test('trusted CI and Agent Contract runs request all four AWS labels for their attempt', () => {
   for (const [job, tier] of Object.entries({ typecheck: 4, lint: 16, unit: 8, e2e: 4 })) {
     assert.equal(fold(ci.jobs[job]['runs-on']), routing(`${repo} && ${sameRepoPr}`, tier), job);

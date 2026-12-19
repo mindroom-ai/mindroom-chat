@@ -103,12 +103,15 @@ for (const [width, size, dir] of [
 
 test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable', async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1300, height: 900 });
   await openComposer(page, '150%', 288);
   await control(page, 'Formatting').click();
   await expectWrapping(page);
   await expectReachable(page);
+  await page.mouse.move(0, 0);
+  await expect(control(page, 'Bold')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await frame(page).screenshot({ path: testInfo.outputPath('desktop-narrow-pane.png') });
 
   const picker = modelPicker(page);
   const max = picker.getByRole('radio', { name: 'Max', exact: true });
@@ -126,6 +129,11 @@ test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable'
   await expect(picker).toBeHidden();
   await expect(model(page)).toHaveAccessibleName(/Sketch · Max$/);
   await expect(filledEffortBars(page)).toHaveCount(6);
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  await model(page).press('Enter');
+  await expect(picker).toBeVisible();
+  await expect(model(page)).toHaveCSS('forced-color-adjust', 'none');
 });
 
 test.describe('coarse pointer', () => {

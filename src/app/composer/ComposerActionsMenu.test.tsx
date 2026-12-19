@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Icons } from 'folds';
+import { Icon, Icons } from 'folds';
 import { getDefaultStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { createEditor } from 'slate';
@@ -71,12 +71,18 @@ const entryNames = (name?: string) =>
     entry.textContent?.trim()
   );
 
+const expectIcon = (button: HTMLElement, src: typeof Icons.Plus) => {
+  const { container } = render(<Icon src={src} />);
+  expect(button.querySelector('svg')?.innerHTML).toBe(container.querySelector('svg')?.innerHTML);
+};
+
 describe('attachment choices', () => {
   it('opens the Home file picker directly while debug mode is off', () => {
     const onAttach = vi.fn();
     render(<ComposerActionsMenu attachOnly onAttach={onAttach} onAttachAppLogs={vi.fn()} />);
     const button = screen.getByRole('button', { name: 'Attach files' });
     expect(button.getAttribute('aria-haspopup')).toBeNull();
+    expectIcon(button, Icons.PlusCircle);
 
     fireEvent.click(button);
     expect(onAttach).toHaveBeenCalledOnce();
@@ -105,6 +111,7 @@ describe('attachment choices', () => {
       const name = surface === 'Home' ? 'Attach' : 'More actions';
       const trigger = screen.getByRole('button', { name });
       expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+      expectIcon(trigger, surface === 'Home' ? Icons.PlusCircle : Icons.Plus);
 
       for (const [label, callback] of [
         ['Attach app logs', onAttachAppLogs],

@@ -181,18 +181,23 @@ export const setFrameCanvasMemory = (
  * from the elements in the document and canvas totals reported by sandboxed canvas frames.
  * An image still decoded after it left the DOM, or a canvas never attached, is not seen.
  */
-export const readMediaMemory = () => {
+export const readMediaMemory = (includeLoading = false) => {
   let blobBytes = 0;
   objectUrlBytes.forEach((size) => {
     blobBytes += size;
   });
   let imagePixels = 0;
+  let imagesLoading = 0;
   const { images } = document;
   // A source shown several times (an avatar) is decoded once.
   const sources = new Set<string>();
   for (let index = 0; index < images.length; index += 1) {
     const image = images[index]!;
-    if (!image.complete || sources.has(image.currentSrc)) continue;
+    if (!image.complete) {
+      imagesLoading += 1;
+      continue;
+    }
+    if (sources.has(image.currentSrc)) continue;
     sources.add(image.currentSrc);
     imagePixels += image.naturalWidth * image.naturalHeight;
   }
@@ -213,6 +218,7 @@ export const readMediaMemory = () => {
     object_urls: objectUrlBytes.size,
     object_url_mb: toMb(blobBytes),
     images: images.length,
+    ...(includeLoading && { images_loading: imagesLoading }),
     image_decoded_mb: toMb(imagePixels * 4),
     media_elements:
       document.getElementsByTagName('video').length + document.getElementsByTagName('audio').length,

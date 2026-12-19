@@ -6,6 +6,7 @@ import { ComposerActionsMenu } from '../../src/app/composer/ComposerActionsMenu'
 import { ComposerInlineFormatting } from '../../src/app/composer/ComposerFormattingToolbar';
 import { ComposerIconButton } from '../../src/app/composer/ComposerIconButton';
 import { ComposerSendButton } from '../../src/app/composer/ComposerSendButton';
+import { ConversationTools } from '../../src/app/composer/RoomInput.css';
 import { CustomEditor, useEditor } from '../../src/app/editor/Editor';
 import { ModelPicker } from '../../src/app/models/ModelPicker';
 import { TriggerDivider } from '../../src/app/models/ModelPicker.css';
@@ -37,7 +38,10 @@ export function InlineComposerGlass() {
   const [action, setAction] = useState('');
   return (
     <main style={{ marginBlockStart: 'auto', marginInline: 'auto', width: 360 }}>
-      <div className={ComposerInsets} style={{ paddingInline: composerGutter }}>
+      <div
+        className={`${ComposerInsets} ${ConversationTools}`}
+        style={{ paddingInline: composerGutter }}
+      >
         <CustomEditor
           editor={editor}
           inlineBottom
@@ -74,11 +78,7 @@ export function InlineComposerGlass() {
                 }}
               />
               <span className={TriggerDivider} aria-hidden="true" />
-              <ComposerActionsMenu
-                icon={Icons.Plus}
-                onAttach={() => {}}
-                onAttachAppLogs={() => {}}
-              />
+              <ComposerActionsMenu onAttach={() => {}} onAttachAppLogs={() => {}} />
               <ComposerIconButton label="Emoji" icon={Icons.Smile} onPress={() => {}} />
               <ComposerIconButton label="AI edit" icon={Icons.Bulb} onPress={() => {}} />
             </>

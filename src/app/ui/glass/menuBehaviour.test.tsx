@@ -36,6 +36,7 @@ function Page({ role = 'menu' }: { role?: 'menu' | 'none' }) {
       >
         Options
       </button>
+      {menu && <div data-backdrop="" />}
       {menu && <Menu role={role} aria-label="Options" />}
       {toolbar && <Menu aria-label="Toolbar" />}
     </>
@@ -47,9 +48,9 @@ describe('a press on the button of a menu', () => {
   let root: Root;
   const button = () => container.querySelector('button') as HTMLButtonElement;
   const menuShown = () => !!container.querySelector('[aria-label="Options"]');
-  const fire = (type: string) =>
+  const fire = (type: string, target: HTMLElement = button(), detail = type === 'click' ? 1 : 0) =>
     act(() => {
-      button().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail }));
     });
 
   beforeEach(() => {
@@ -76,6 +77,22 @@ describe('a press on the button of a menu', () => {
     fire('click');
     expect(controls.clicks).toBe(1);
     expect(menuShown()).toBe(false);
+  });
+
+  it('reopens from the keyboard and still suppresses the trailing pointer click', () => {
+    act(() => root.render(<Page />));
+    fire('pointerdown');
+    fire('click');
+
+    fire('pointerdown', container.querySelector<HTMLElement>('[data-backdrop]')!);
+    act(() => controls.setMenu(false));
+    expect(menuShown()).toBe(false);
+
+    fire('click', button(), 0);
+    expect(menuShown()).toBe(true);
+
+    fire('click');
+    expect(controls.clicks).toBe(2);
   });
 
   it('reaches the button when another surface closes during it', () => {

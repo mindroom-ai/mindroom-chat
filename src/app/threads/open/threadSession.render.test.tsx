@@ -26,6 +26,8 @@ import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { THREAD_FIRST_PAINT_CAP_MS } from './threadOpenFirstPaint';
 import { deferred } from './test-utils/deferred';
+import * as deepTrace from '../../diagnostics/deepTrace';
+import * as nativeBridge from '../../diagnostics/nativeDiagnosticsBridge';
 import { createRendererCleanup, threadMessage } from './test-utils/threadOpenFixtures';
 
 const rendererCleanup = createRendererCleanup();
@@ -133,7 +135,7 @@ const mountThreadSession = async ({
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
   let firstTargetIndex: number | undefined | null = null;
-  function Harness({ threadId }: { threadId: string }) {
+  function Harness({ threadId, eventId }: { threadId: string; eventId?: string }) {
     const { route, session, timeline, runtime } = useRenderedThreadSession({
       mx,
       room,
@@ -211,7 +213,7 @@ const mountThreadSession = async ({
     );
   }
   await act(async () => {
-    renderer = create(<Harness threadId="$root" />);
+    renderer = create(<Harness threadId="$root" eventId={eventId} />);
   });
   return {
     bodies: () => readBodies(renderer),
@@ -228,7 +230,8 @@ const mountThreadSession = async ({
     canRetryLoad: () => renderer.root.findByType('div').props['data-retryable-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     paginateBack: () => paginateBack(),
-    switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
+    switchTo: (threadId: string, targetId = eventId) =>
+      act(() => renderer.update(<Harness threadId={threadId} eventId={targetId} />)),
     unmount: rendererCleanup.track(renderer),
   };
 };
@@ -411,6 +414,59 @@ it.each([
     }
   }
 );
+
+it('keeps late settlement with the original open when the same thread retargets', async () => {
+  vi.spyOn(deepTrace, 'getDeepTraceRuntimeStatus').mockReturnValue('recording');
+  const native = vi.spyOn(nativeBridge, 'recordNativeThreadMilestone').mockImplementation(() => {});
+  const support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const { mx, room } = makeReaderRoom();
+  const first = deferred<boolean>();
+  const second = deferred<boolean>();
+  const paginate = vi
+    .spyOn(mx, 'paginateEventTimeline')
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const thread = room.createThread('$root', placeholderRoot(room, 2), [], false);
+  thread.initialEventsFetched = true;
+  thread.replayEvents = null;
+  thread.liveTimeline.setPaginationToken('older', Direction.Backward);
+  const view = await mountThreadSession({ mx, room, eventId: '$first' });
+  try {
+    await view.switchTo('$root', '$second');
+    expect(paginate).toHaveBeenCalledTimes(2);
+    const starts = native.mock.calls.filter(([, phase]) => phase === 'thread.open.start');
+    expect(starts).toHaveLength(2);
+    const firstOpen = starts[0]![0];
+    const secondOpen = starts[1]![0];
+    expect(secondOpen).not.toBe(firstOpen);
+    const terminalSteps = () =>
+      native.mock.calls
+        .filter(([, phase]) =>
+          ['thread.open.close', 'thread.open.error', 'thread.open.settled'].includes(phase)
+        )
+        .map(([open, phase]) => [open, phase]);
+
+    await act(async () => first.reject(new Error('Old visit')));
+    expect(terminalSteps()).toEqual([
+      [firstOpen, 'thread.open.close'],
+      [firstOpen, 'thread.open.settled'],
+    ]);
+    await act(async () => second.reject(new Error('Current visit')));
+    expect(view.hasLoadError()).toBe(true);
+    expect(terminalSteps()).toEqual([
+      [firstOpen, 'thread.open.close'],
+      [firstOpen, 'thread.open.settled'],
+      [secondOpen, 'thread.open.error'],
+      [secondOpen, 'thread.open.settled'],
+    ]);
+  } finally {
+    first.resolve(false);
+    second.resolve(false);
+    view.unmount();
+    Thread.hasServerSideSupport = support;
+  }
+});
 
 it.each([
   ['same window', false],

@@ -1,12 +1,14 @@
-import { useId, type ReactNode, type PointerEvent } from 'react';
+import { useEffect, useId, type ReactNode, type PointerEvent } from 'react';
 import { Text, Tooltip } from 'folds';
 import { PopOut } from './directional';
 import { useAnchoredCard } from './useAnchoredCard';
 
 type TipButtonProps = {
   /** The text the tip shows. */
-  tip: string;
+  tip: ReactNode;
   align?: 'Start' | 'Center' | 'End';
+  /** Dismiss on focus entering an iframe in the trigger's closest matching ancestor. */
+  dismissOnFrameFocusWithin?: string;
   className?: string;
   'aria-label'?: string;
   children: ReactNode;
@@ -18,9 +20,28 @@ type TipButtonProps = {
  * follows the button as the page moves. For a short label whose whole text does not fit, such as
  * an agent's model name.
  */
-export function TipButton({ tip, align = 'Start', children, ...props }: TipButtonProps) {
+export function TipButton({
+  tip,
+  align = 'Start',
+  dismissOnFrameFocusWithin,
+  children,
+  ...props
+}: TipButtonProps) {
   const tipId = useId();
   const { open, triggerRef, show, close, hover } = useAnchoredCard();
+  const isOpen = !!open;
+
+  useEffect(() => {
+    if (!isOpen || !dismissOnFrameFocusWithin) return undefined;
+    // On WebKit a tap may not focus the trigger, and a tap inside an iframe bypasses the parent.
+    const onWindowBlur = (event: FocusEvent) => {
+      const active = document.activeElement;
+      if (!event.isTrusted || !(active instanceof HTMLIFrameElement)) return;
+      if (triggerRef.current?.closest(dismissOnFrameFocusWithin)?.contains(active)) close();
+    };
+    window.addEventListener('blur', onWindowBlur);
+    return () => window.removeEventListener('blur', onWindowBlur);
+  }, [close, dismissOnFrameFocusWithin, isOpen, triggerRef]);
 
   return (
     <>
@@ -54,7 +75,7 @@ export function TipButton({ tip, align = 'Start', children, ...props }: TipButto
           <Tooltip
             id={tipId}
             role="tooltip"
-            style={{ maxInlineSize: 'min(20rem, calc(100vw - 2rem))' }}
+            style={{ maxInlineSize: 'min(20rem, calc(100vw - 2rem))', overflowWrap: 'anywhere' }}
           >
             <Text size="T200">{tip}</Text>
           </Tooltip>

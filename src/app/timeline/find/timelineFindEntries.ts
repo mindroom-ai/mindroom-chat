@@ -12,12 +12,13 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts } from '../timelineRowFold';
+import { foldTimelineRowContexts, type ThreadAuthorContinuation } from '../timelineRowFold';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
+  continuesAfterMetadata?: ThreadAuthorContinuation;
   hasContentAfter?: (event: MatrixEvent) => boolean;
   readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
@@ -37,6 +38,7 @@ type Options = {
 export function timelineFindEntries({
   events,
   isSkipped,
+  continuesAfterMetadata,
   hasContentAfter,
   readHistoricalActivity,
   isQuietMarker,
@@ -62,6 +64,7 @@ export function timelineFindEntries({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
     isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    continuesAfterMetadata,
     hasContentAfter,
     breaksAuthorGroup: readHistoricalActivity
       ? (event) => readHistoricalActivity(event) !== undefined

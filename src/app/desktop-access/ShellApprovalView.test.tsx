@@ -128,6 +128,29 @@ const lineNumbers = (preview: Element) =>
   Array.from(preview.querySelectorAll('[data-line]'), (gutter) => gutter.getAttribute('data-line'));
 
 describe('ShellApprovalView', () => {
+  it.each(['rejection', 'failed result'])(
+    'shows a status failure until a status push confirms the queue is empty (%s)',
+    async (failure) => {
+      installBridge(null);
+      if (failure === 'rejection') mocks.status.mockRejectedValueOnce(new Error('mock failure'));
+      else mocks.status.mockResolvedValueOnce({ ok: false, code: 'mock_failure' });
+      await act(async () => {
+        render(<ShellApprovalView />);
+      });
+
+      const empty = 'No shell command is waiting for approval.';
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Could not check for pending shell commands.'
+      );
+      expect(screen.queryByText(empty)).toBeNull();
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
+
+      pushApproval(null);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByText(empty)).toBeTruthy();
+    }
+  );
+
   it('identifies the account and controller of the selected pending command and sends its key', async () => {
     const command = { approval_id: 'approval-1', cwd: '/tmp/demo' };
     const pending = { ...command, command: 'echo first' };

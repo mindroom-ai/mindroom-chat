@@ -14,7 +14,7 @@ import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
-import { getActiveSession, listSessions } from '../../matrix/session/sessions';
+import { getActiveSession } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import { needsUploadEncryption } from '../../matrix/send/roomInputUploadPreparation';
@@ -31,6 +31,7 @@ import {
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  draftRecoveryEligibility,
   parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomUploadAtomFamily,
@@ -406,14 +407,9 @@ export const startDetachedDictationSend = (
 
   const restoreDocOnAccountSwitch = (lateCaption?: Descendant[]) => {
     if (discarded || accountRestored || sendSessionOwnsDraft || !input.ownUserId) return;
-    const owners = listSessions().filter((entry) => entry.userId === input.ownUserId);
-    if (owners.length === 0) return;
-    const [owner] = owners;
-    // The already-typed draft keeps its existing lifetime. New transcript text can only go
-    // into the shared MXID draft if the originating session and device are its sole owner.
-    const retainCaption =
-      owners.length === 1 && owner?.sessionId === sessionId && owner?.deviceId === deviceId;
-    const fragment = (retainCaption && lateCaption) || input.docSnapshot;
+    const eligibility = draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
+    if (!eligibility) return;
+    const fragment = (eligibility === 'sole-owner' && lateCaption) || input.docSnapshot;
     if (!hasDocContent(fragment)) return;
     accountRestored = true;
     if (destinationAtom) store.set(destinationAtom, roomId);

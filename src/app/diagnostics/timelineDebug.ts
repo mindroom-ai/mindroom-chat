@@ -2,6 +2,7 @@
 import { getDeepTraceRuntimeStatus, recordDeepTraceEvent, type DeepTraceData } from './deepTrace';
 import { THREAD_TRACE_PHASES } from './threadTraceSchema';
 import { sampleMemory } from './memorySampler';
+import { recordNativeThreadMilestone } from './nativeDiagnosticsBridge';
 
 const TIMELINE_DEBUG_STORAGE_KEY = 'mindroom.debug.timeline';
 
@@ -47,7 +48,7 @@ export const logTimelineDebug = (
   traceId: string | undefined,
   phase: string,
   payload?: Record<string, unknown>,
-  options?: { deepTraceOnly?: boolean }
+  options?: { deepTraceOnly?: boolean; threadKey?: string }
 ): void => {
   const phaseSchema = Object.prototype.hasOwnProperty.call(THREAD_TRACE_PHASES, phase)
     ? THREAD_TRACE_PHASES[phase]
@@ -73,6 +74,7 @@ export const logTimelineDebug = (
           data[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] = value;
         }
       });
+      recordNativeThreadMilestone(traceNumber, phaseSchema[0], data, options?.threadKey);
       recordDeepTraceEvent(phaseSchema[0], data);
     }
     // Memory figures at each thread open, the step after which the iOS app was seen to reload.

@@ -3,7 +3,7 @@ import { TextField } from '../../../ui/kit/TextField';
 import { ChangeEventHandler, FormEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Spinner, Text, color } from 'folds';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixError, Method, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
 import { useObjectURL } from '../../../lib/hooks/useObjectURL';
@@ -16,6 +16,7 @@ import {
 } from '../../custom/prepareEmojiImage';
 import { type PackContent } from '../../custom/types';
 import {
+  addEmoticonToPackContent,
   ShortcodeTakenError,
   getRoomImagePacks,
   getUserImagePack,
@@ -25,15 +26,24 @@ import { AccountDataEvent } from '../../../matrix/types/accountData';
 import { loadImageElement } from '../../../lib/dom';
 import { getFileNameWithoutExt } from '../../../lib/mimeTypes';
 import { getMxIdServer } from '../../../matrix/matrix';
-import { getAccountData } from '../../../matrix/room';
 import { mobileOrTablet } from '../../../lib/user-agent';
 import * as css from './styles.css';
 
 /** A shortcode from what the user typed: no spaces or colons. */
 const toShortcode = (name: string): string => name.trim().replace(/:/g, '').replace(/\s+/g, '-');
 
-const getPersonalPackContent = (client: MatrixClient): PackContent =>
-  getAccountData(client, AccountDataEvent.PoniesUserEmotes)?.getContent<PackContent>() ?? {};
+const readFreshPersonalPack = async (client: MatrixClient): Promise<PackContent | undefined> => {
+  try {
+    // The SDK's getAccountDataFromServer can return cached sync data.
+    return await client.http.authedRequest<PackContent>(
+      Method.Get,
+      `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${AccountDataEvent.PoniesUserEmotes}`
+    );
+  } catch (error) {
+    if (error instanceof MatrixError && error.errcode === 'M_NOT_FOUND') return undefined;
+    throw error;
+  }
+};
 
 /** Whether the pack the emoji would go to (the server room's packs, or the personal pack) has the name. */
 const isShortcodeTaken = (
@@ -119,11 +129,14 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
       if (target) {
         await addToServerPack(client, target, shortcode, image);
       } else {
-        const pack = getPersonalPackContent(client);
-        await client.setAccountData(
-          AccountDataEvent.PoniesUserEmotes as never,
-          { ...pack, images: { ...pack.images, [shortcode]: image } } as never
-        );
+        if (isShortcodeTaken(client, undefined, shortcode))
+          throw new ShortcodeTakenError(shortcode);
+        const fresh = await readFreshPersonalPack(client);
+        // Sync may have brought in a claim while the GET was in flight.
+        if (isShortcodeTaken(client, undefined, shortcode))
+          throw new ShortcodeTakenError(shortcode);
+        const pack = addEmoticonToPackContent(fresh, shortcode, image);
+        await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, pack as never);
       }
       if (!alive()) return;
       setBusy(false);
