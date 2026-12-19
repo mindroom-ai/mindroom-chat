@@ -147,6 +147,8 @@ const useButtonPressCloses = (
         window.clearTimeout(timer);
       };
       const drop = (event: MouseEvent) => {
+        // Keyboard and assistive clicks do not consume the pending pointer suppression.
+        if (event.detail === 0) return;
         stop();
         if (!(event.target instanceof Node) || !button.contains(event.target)) return;
         event.stopPropagation();
