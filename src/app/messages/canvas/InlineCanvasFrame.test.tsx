@@ -15,7 +15,7 @@ import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
 import { ThreadBannerStepShortcuts } from '../../threads/ThreadBannerChrome';
 import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
-import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
+import { agentId, makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
 import { InlineCanvasFrame } from './InlineCanvasFrame';
 import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
@@ -229,7 +229,11 @@ describe('InlineCanvasFrame', () => {
   it('keeps a read-only row display-only: no saved state, answers, saves, or error reports', () => {
     const send = vi.spyOn(fixture.mx, 'sendEvent');
     saved.value = { json: '{"step":2}' };
-    render(event(), true, false, { readOnly: true });
+    render(event(), true, false, {
+      readOnly: true,
+      read: (e) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room),
+      unavailable: () => 'End the call to open interactive panels.',
+    });
     expect(frame().srcdoc).toContain('state: undefined');
     for (const type of ['submit', 'state', 'error'])
       post({
@@ -244,6 +248,7 @@ describe('InlineCanvasFrame', () => {
     expect(frame().closest(`[role="group"][aria-label="${canvas.title}"]`)).not.toBeNull();
     expect(container.querySelector('[data-canvas-notice-title]')).toBeNull();
     expect(container.querySelector('button')).toBeNull();
+    expect(container.querySelector('[role="note"]')).toBeNull();
     expect(saved.value).toEqual({ json: '{"step":2}' });
     expect(shares.enabled).toEqual([]);
     expect(frame().style.height).toBe('160px');
@@ -747,6 +752,33 @@ describe('InlineCanvasFrame as a host', () => {
     expect(info.getAttribute('aria-describedby')).toBeNull();
   });
 
+  it('isolates a long mixed-direction agent name without losing its disambiguating ID', () => {
+    const name = 'مساعد التخطيط Planning and documentation across the entire workspace';
+    for (const id of [agentId, '@mindroom_second:example.org']) {
+      fixture.room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: `$name-${id}`,
+          room_id: fixture.room.roomId,
+          sender: id,
+          type: 'm.room.member',
+          state_key: id,
+          content: { membership: 'join', displayname: name },
+        }),
+      ]);
+    }
+    render();
+    const info = container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Interactive panel from"]'
+    )!;
+    expect(info.querySelector('bdi')?.textContent).toBe(name);
+    expect(info.textContent).toContain(agentId);
+    expect(info.getAttribute('aria-label')).toContain(agentId);
+    act(() => info.click());
+    const tip = document.querySelector('[role="tooltip"]')!;
+    expect(tip.querySelector('bdi')?.textContent).toBe(name);
+    expect(tip.textContent).toContain(agentId);
+  });
+
   it('offers an answer for Send, as the panel does, and sends it once armed', async () => {
     render();
     expect(status()).toBe('');
@@ -1026,6 +1058,34 @@ describe('InlineCanvasFrame as a host', () => {
     expect(title!.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it.for(['Open canvas', 'disclosure'])(
+    'keeps %s focused across an idle width edit',
+    (control, { onTestFinished }) => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        }
+      );
+      onTestFinished(() => vi.unstubAllGlobals());
+      const request = event();
+      const read = (e: MatrixEvent) =>
+        readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
+      const button = () =>
+        control === 'Open canvas'
+          ? buttonNamed(control)
+          : container.querySelector<HTMLButtonElement>(
+              'button[aria-label^="Interactive panel from"]'
+            );
+      render(request, true, false, { read });
+      act(() => button()!.focus());
+      act(() => request.makeReplaced(edit(request, '<p>Wide</p>', 960)));
+      expect(frame().style.width).toBe('960px');
+      expect(document.activeElement?.isSameNode(button() ?? null)).toBe(true);
+    }
+  );
+
   it('names the panel instead of running a second copy while the panel shows the canvas', () => {
     const request = event();
     const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
@@ -1045,6 +1105,23 @@ describe('InlineCanvasFrame as a host', () => {
     render(request, true, false, { read });
     expect(pageSource()).toContain('{\\"step\\":4}');
     expect(document.activeElement).toBe(buttonNamed('Open canvas'));
+  });
+
+  it('does not restore focus later when a replacement Open button was disabled', () => {
+    const request = event();
+    const read = (e: MatrixEvent) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room);
+    render(request, true, false, { read });
+    act(() => buttonNamed('Open canvas')!.focus());
+    render(request, true, false, {
+      read,
+      openCanvasId: '$request',
+      unavailable: () => 'End the call to open interactive panels.',
+    });
+    expect(buttonNamed('Open canvas')?.disabled).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    render(request, true, false, { read, openCanvasId: '$request' });
+    expect(buttonNamed('Open canvas')?.disabled).toBe(false);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('finishes sending a large answer after its row scrolled away', async () => {

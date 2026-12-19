@@ -5,7 +5,7 @@ import { useAnchoredCard } from './useAnchoredCard';
 
 type TipButtonProps = {
   /** The text the tip shows. */
-  tip: string;
+  tip: ReactNode;
   align?: 'Start' | 'Center' | 'End';
   className?: string;
   'aria-label'?: string;

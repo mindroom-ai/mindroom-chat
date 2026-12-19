@@ -62,6 +62,7 @@ test('a themed canvas flows flush with the reply and opens by keyboard', async (
   await expect(canvas.locator('[data-canvas-notice-title]')).toHaveCount(0);
   await expect(canvas).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(canvas).toHaveCSS('border-top-width', '0px');
+  await expect(canvas).toHaveCSS('margin-block-start', '0px');
   // 400px of content and its own 1px border, without Chat adding a gutter or header.
   await expect.poll(frameHeight(page, title), { timeout: 20_000 }).toBe(402);
   const content = frame.contentFrame().frameLocator('iframe').getByText('Flow mockup body');

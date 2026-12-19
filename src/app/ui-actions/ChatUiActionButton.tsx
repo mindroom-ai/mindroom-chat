@@ -1,4 +1,4 @@
-import { type Ref, useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -79,12 +79,10 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
 export function ChatUiActionButton({
   event,
   placement = 'notice',
-  ref,
 }: {
   event: MatrixEvent;
   /** The inline canvas places the reason itself; its footer uses a quiet text action. */
   placement?: 'notice' | 'header' | 'footer';
-  ref?: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const actions = useContext(ChatUiActionContext);
@@ -115,7 +113,7 @@ export function ChatUiActionButton({
   if (placement === 'footer')
     return (
       <KitButton
-        ref={ref}
+        data-inline-canvas-control="open"
         size="sm"
         fill="None"
         className={TouchControl}
@@ -127,7 +125,7 @@ export function ChatUiActionButton({
     );
   const button = (
     <Button
-      ref={ref}
+      data-inline-canvas-control={placement === 'header' ? 'open' : undefined}
       size="300"
       variant="Secondary"
       fill="Soft"

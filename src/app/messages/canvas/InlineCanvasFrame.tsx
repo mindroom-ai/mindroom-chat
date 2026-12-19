@@ -1,13 +1,13 @@
 import {
-  Component,
-  createRef,
   type ReactNode,
   type Ref,
   use,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
 } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
@@ -17,10 +17,10 @@ import { canvasesEnabled } from '../../config/canvases';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
-import { getMemberDisplayName } from '../../matrix/room';
+import { getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
-import { ownDirectionLine } from '../../ui/directional';
+import { IsolatedText, isolateInSentence, ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
 import { ChatUiActionButton } from '../../ui-actions/ChatUiActionButton';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
@@ -134,8 +134,8 @@ function InteractiveInlineCanvas({
   agentName,
   libraries,
   remote,
-  openerRef,
-}: InlineCanvasProps & { agentName: string; openerRef: Ref<HTMLButtonElement> }) {
+  controlsRef,
+}: InlineCanvasProps & { agentName: string; controlsRef: Ref<HTMLDivElement> }) {
   const { colorScheme, theme } = useCanvasTheme();
   const { t } = useTranslation();
   const [attempt, setAttempt] = useState(0);
@@ -232,59 +232,69 @@ function InteractiveInlineCanvas({
   );
   return (
     <InlineCanvasPresentation
-      event={action.event}
+      action={action}
       canvas={displayed}
       agentName={agentName}
-      openerRef={openerRef}
+      controlsRef={controlsRef}
     >
       {body}
     </InlineCanvasPresentation>
   );
 }
 
-type PanelSwitchProps = {
-  inPanel: boolean;
-  children: (openerRef: Ref<HTMLButtonElement>) => ReactNode;
-};
-
-/** The inline host unmounts while the panel runs the page, but its opener keeps keyboard focus. */
-class InlineCanvasPanelSwitch extends Component<PanelSwitchProps> {
-  private readonly openerRef = createRef<HTMLButtonElement>();
-
-  override getSnapshotBeforeUpdate(previous: PanelSwitchProps): boolean {
-    const opener = this.openerRef.current;
-    return (
-      !!opener &&
-      previous.inPanel !== this.props.inPanel &&
-      opener.ownerDocument.activeElement === opener
-    );
-  }
-
-  override componentDidUpdate(_previous: PanelSwitchProps, _state: unknown, hadFocus: boolean) {
-    const opener = this.openerRef.current;
-    if (hadFocus && opener && opener.ownerDocument.activeElement === opener.ownerDocument.body) {
-      opener.focus({ preventScroll: true });
+/** The panel handoff and a change between header and footer both replace the trusted controls. */
+function InlineCanvasControlsFocus({
+  children,
+}: {
+  children: (controlsRef: Ref<HTMLDivElement>) => ReactNode;
+}) {
+  // Undefined while the whole canvas is unmounted or hidden, null while there is no handoff.
+  const focused = useRef<HTMLButtonElement | null>(undefined);
+  useLayoutEffect(() => {
+    focused.current = null;
+    return () => {
+      focused.current = undefined;
+    };
+  }, []);
+  const ref = useCallback((controls: HTMLDivElement | null) => {
+    if (!controls) return undefined;
+    const doc = controls.ownerDocument;
+    const buttons = () => [
+      ...controls.querySelectorAll<HTMLButtonElement>('button[data-inline-canvas-control]'),
+    ];
+    const previous = focused.current;
+    if (previous) {
+      focused.current = null;
+      if (!previous.isConnected && doc.activeElement === doc.body) {
+        const next = buttons().find(
+          (button) => button.dataset.inlineCanvasControl === previous.dataset.inlineCanvasControl
+        );
+        if (next && !next.disabled && !next.closest('[inert]')) next.focus({ preventScroll: true });
+      }
     }
-  }
-
-  override render() {
-    return this.props.children(this.openerRef);
-  }
+    // React detaches this ref before it removes the old controls from the DOM.
+    return () => {
+      if (focused.current !== undefined) {
+        focused.current = buttons().find((button) => button === doc.activeElement) ?? null;
+      }
+    };
+  }, []);
+  return children(ref);
 }
 
 function InlineCanvasPresentation({
-  event,
+  action,
   canvas,
   agentName,
   readOnly = false,
-  openerRef,
+  controlsRef,
   children,
 }: {
-  event: MatrixEvent;
+  action: CanvasAction;
   canvas: Pick<CanvasAction['canvas'], 'title' | 'raw' | 'width'>;
   agentName: string;
   readOnly?: boolean;
-  openerRef: Ref<HTMLButtonElement>;
+  controlsRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -295,32 +305,30 @@ function InlineCanvasPresentation({
     return () => setInlineCanvasCount((count) => count - 1);
   }, [setInlineCanvasCount]);
   const framed = canvas.raw === true || canvas.width !== undefined;
+  const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
   const unavailableReason = openAction ? actions?.unavailable(openAction) : undefined;
-  const attribution = t('mindroomUi.canvas.fromAgent', { agent: agentName });
+  const [name, idSuffix] = splitUserIdSuffix(agentName, agentUserId);
+  const agent = `${isolateInSentence(name)}${idSuffix}`;
+  const attribution = t('mindroomUi.canvas.fromAgent', { agent });
   const controls = !readOnly && (
-    <div className={framed ? css.InlineCardControls : css.InlineFooter}>
+    <div ref={controlsRef} className={framed ? css.InlineCardControls : css.InlineFooter}>
       <TipButton
+        data-inline-canvas-control="info"
         align={framed ? 'End' : 'Start'}
         className={framed ? css.InlineCardInfo : css.InlineFooterInfo}
-        tip={t('mindroomUi.canvas.inlineDisclosure', { agent: agentName })}
+        tip={<IsolatedText text={t('mindroomUi.canvas.inlineDisclosure', { agent })} />}
         aria-label={attribution}
       >
         <Icon size="50" src={Icons.Info} style={{ flexShrink: 0 }} />
         {!framed && (
           <Text as="span" size="T200" truncate>
-            {attribution}
+            <IsolatedText text={attribution} />
           </Text>
         )}
       </TipButton>
-      {openAction && (
-        <ChatUiActionButton
-          ref={openerRef}
-          event={event}
-          placement={framed ? 'header' : 'footer'}
-        />
-      )}
+      {openAction && <ChatUiActionButton event={event} placement={framed ? 'header' : 'footer'} />}
     </div>
   );
   const note = unavailableReason && (
@@ -403,31 +411,37 @@ export function InlineCanvasFrame({
     getMemberDisplayName(room, action.agentUserId) ??
     getMxIdLocalPart(action.agentUserId) ??
     action.agentUserId;
-  const inPanel = actions?.openCanvasId === action.eventId;
-  const renderCanvas = (openerRef: Ref<HTMLButtonElement>) =>
-    !readOnly && !inPanel ? (
-      <InteractiveInlineCanvas {...props} agentName={agentName} openerRef={openerRef} />
-    ) : (
+  if (readOnly)
+    return (
       <InlineCanvasPresentation
-        event={event}
+        key={action.eventId}
+        action={action}
         canvas={action.canvas}
         agentName={agentName}
-        readOnly={readOnly}
-        openerRef={openerRef}
+        readOnly
       >
-        {readOnly ? (
-          <PassiveInlineCanvas {...props} />
-        ) : (
-          <Text size="T300" priority="300" role="status" data-canvas-in-panel>
-            {t('mindroomUi.canvas.shownInPanel')}
-          </Text>
-        )}
+        <PassiveInlineCanvas {...props} />
       </InlineCanvasPresentation>
     );
   // One host per canvas: its saved and shared state hooks rely on the canvas never changing under them.
   return (
-    <InlineCanvasPanelSwitch key={action.eventId} inPanel={inPanel}>
-      {renderCanvas}
-    </InlineCanvasPanelSwitch>
+    <InlineCanvasControlsFocus key={action.eventId}>
+      {(controlsRef) =>
+        actions?.openCanvasId === action.eventId ? (
+          <InlineCanvasPresentation
+            action={action}
+            canvas={action.canvas}
+            agentName={agentName}
+            controlsRef={controlsRef}
+          >
+            <Text size="T300" priority="300" role="status" data-canvas-in-panel>
+              {t('mindroomUi.canvas.shownInPanel')}
+            </Text>
+          </InlineCanvasPresentation>
+        ) : (
+          <InteractiveInlineCanvas {...props} agentName={agentName} controlsRef={controlsRef} />
+        )
+      }
+    </InlineCanvasControlsFocus>
   );
 }
