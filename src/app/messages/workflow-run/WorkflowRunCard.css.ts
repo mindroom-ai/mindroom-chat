@@ -1,10 +1,11 @@
 import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
-import { ButtonFace, InsetButtonFace } from '../../ui/kit/Button.css';
 import { textFieldInset } from '../../ui/kit/Fields.css';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 const { space, radii, borderWidth, fontWeight } = config;
+const coarse = '(pointer: coarse)';
+const nonCoarse = 'not (pointer: coarse)';
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const forcedColors = '(forced-colors: active)';
 const hairline = `${borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 75%, ${color.Surface.Container})`;
@@ -233,28 +234,44 @@ export const ShelfItem = style({
 export const Nested = style({ minInlineSize: 0, maxInlineSize: '100%' });
 export const ReceiptHeader = style({
   display: 'flex',
-  alignItems: 'stretch',
+  alignItems: 'center',
   minInlineSize: 0,
   position: 'relative',
   isolation: 'isolate',
+  '@media': { [coarse]: { alignItems: 'stretch' } },
 });
+const compactAction = {
+  blockSize: 'auto',
+  minBlockSize: toRem(26),
+  paddingBlock: toRem(2),
+  paddingInline: toRem(9),
+  borderRadius: radii.R300,
+  borderWidth: borderWidth.B300,
+  borderStyle: 'solid' as const,
+  borderColor: 'color-mix(in srgb, currentColor 24%, transparent)',
+};
 const receiptEndGutter = space.S200;
-const graphAction = style({
+const clipBeforeGutter = `calc(100% - ${receiptEndGutter})`;
+export const GraphAction = style({
   flexShrink: 0,
   maxInlineSize: '100%',
   selectors: {
     [`${ReceiptHeader} > &`]: { maxInlineSize: '50%', marginInlineEnd: receiptEndGutter },
   },
-  '@media': { 'not (pointer: coarse)': { minBlockSize: 0 } },
+  '@media': {
+    [nonCoarse]: {
+      selectors: { '&&': { ...compactAction, whiteSpace: 'normal', overflowWrap: 'anywhere' } },
+    },
+  },
 });
-export const GraphAction = style([InsetButtonFace, graphAction]);
+const receiptWithGraph = `${ReceiptHeader}:has(> ${GraphAction})`;
 export const Toggle = style([
   disclosure.Header,
   {
     flex: 1,
     minInlineSize: 0,
     selectors: {
-      // Keep full-header paint out of hit testing.
+      // Keep full-header paint behind both buttons.
       '&::before': {
         content: '""',
         position: 'absolute',
@@ -262,14 +279,6 @@ export const Toggle = style([
         zIndex: -1,
         borderRadius: 'inherit',
         pointerEvents: 'none',
-      },
-      // Give the toggle only the space reserved by Graph's end margin.
-      [`${ReceiptHeader}:has(> ${graphAction}) > &::after`]: {
-        content: '""',
-        position: 'absolute',
-        insetInlineEnd: 0,
-        inlineSize: receiptEndGutter,
-        insetBlock: 0,
       },
       // Outrank the shared header in any CSS order so only ::before paints hover and focus.
       [`${ReceiptHeader} > &:hover`]: { background: 'transparent' },
@@ -288,6 +297,26 @@ export const Toggle = style([
           borderEndStartRadius: radii.R400,
           borderEndEndRadius: radii.R400,
         },
+    },
+    '@media': {
+      [coarse]: {
+        selectors: {
+          // A narrow box attracts adjusted Graph taps in Chromium, so clip a row-wide box instead.
+          [`${receiptWithGraph} > &::after`]: {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            clipPath: `inset(0 0 0 ${clipBeforeGutter})`,
+          },
+          [`html[dir="rtl"] ${receiptWithGraph} > &::after`]: {
+            clipPath: `inset(0 ${clipBeforeGutter} 0 0)`,
+          },
+        },
+      },
+      [nonCoarse]: {
+        // Let clicks above and below the compact Graph button fall through to the toggle.
+        selectors: { [`${receiptWithGraph} > &::before`]: { pointerEvents: 'auto' } },
+      },
     },
   },
 ]);
@@ -376,17 +405,4 @@ export const Metric = style({
 export const Muted = style(muted);
 export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
 export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });
-const compactAction = {
-  blockSize: 'auto',
-  minBlockSize: toRem(26),
-  paddingBlock: toRem(2),
-  paddingInline: toRem(9),
-  borderRadius: radii.R300,
-  borderWidth: borderWidth.B300,
-  borderStyle: 'solid' as const,
-  borderColor: 'color-mix(in srgb, currentColor 24%, transparent)',
-};
-globalStyle(`${Actions} button:not(.${graphAction})`, compactAction);
-globalStyle(`${graphAction}.${graphAction} > ${ButtonFace}`, {
-  '@media': { 'not (pointer: coarse)': compactAction },
-});
+globalStyle(`${Actions} button:not(.${GraphAction})`, compactAction);

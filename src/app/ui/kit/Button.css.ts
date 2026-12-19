@@ -45,14 +45,6 @@ const unpaintedRoot = {
   whiteSpace: 'normal',
 } as const;
 
-/** A row owner can stretch the hit box without stretching the face, even on a fine pointer. */
-export const InsetButtonFace = style({
-  selectors: {
-    'button&&&&': unpaintedRoot,
-    'button&&&&:not(:focus-visible)': { boxShadow: 'none' },
-  },
-});
-
 const insetFace: StyleRule = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -79,13 +71,11 @@ const systemFace = {
 };
 
 export const ButtonFace = style({
-  // Keep the fine-pointer layout and root styling unless its owner needs a stretched box.
+  // Keep fine-pointer layout and paint on the native root.
   display: 'contents',
-  selectors: { [`${InsetButtonFace} > &`]: insetFace },
   '@media': {
     [coarse]: insetFace,
     [reducedMotion]: { selectors: { '&&': { transition: 'none' } } },
-    [forcedColors]: { selectors: { [`${InsetButtonFace} > &&`]: systemFace } },
     [`${coarse} and ${forcedColors}`]: { selectors: { '&&': systemFace } },
   },
 });
