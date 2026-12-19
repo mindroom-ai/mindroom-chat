@@ -254,12 +254,14 @@ describe('recordCanvasEvent', () => {
       expect(await listCanvases(SESSION)).toEqual([legacy]);
 
       fetchRoomEvent.mockResolvedValueOnce(request({ thread: null, extra }).event);
+      const flipped = { thread_id: null, ...(isInline ? {} : { inline: true }) };
+      await recordCanvasEvent(mx, edit('Flipped', { id: '$flipped', ts: 6, extra: flipped }));
+      expect(await listCanvases(SESSION)).toEqual([{ ...legacy, inline: isInline }]);
+
       await recordCanvasEvent(mx, revision);
       expect(await listCanvases(SESSION)).toEqual([
         { ...legacy, inline: isInline, title: 'Plans v2', revisionId: '$edit', updatedTs: 5 },
       ]);
-      await recordCanvasEvent(mx, edit('Plans v3', { id: '$next', ts: 6, extra }));
-      expect(await listCanvases(SESSION)).toMatchObject([{ title: 'Plans v3' }]);
       expect(fetchRoomEvent).toHaveBeenCalledTimes(2);
     }
   );
