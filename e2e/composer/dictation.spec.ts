@@ -248,6 +248,7 @@ test('uploads a speech segment before Finish, inserts editable text, and makes n
         await expect(control.locator('svg')).toHaveCSS('width', glyphWidth);
       })
     );
+    await page.emulateMedia({ contrast: null });
 
     // Early segment upload must fire after the natural pause BEFORE Finish is clicked.
     await expect.poll(() => transcribeCalls.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
