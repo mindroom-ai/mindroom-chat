@@ -2,6 +2,8 @@ import React from 'react';
 import { act, type ReactTestInstance } from 'react-test-renderer';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import * as deepTrace from '../../diagnostics/deepTrace';
+import * as nativeBridge from '../../diagnostics/nativeDiagnosticsBridge';
 
 const heldReportState = vi.hoisted(() => ({
   active: false,
@@ -172,18 +174,23 @@ const setVirtualizerEnd = (lastEnd: number, holdOffset = 0) => {
 const makeNodeMock = (
   contentRect: { top: number; bottom: number },
   innerRect: { top: number; bottom: number },
-  heldHeightPx = 500
+  heldHeightPx = 500,
+  warmLastRow?: number
 ) => {
   const scrollElement = {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600, width: 390, height: 600 })),
-    querySelector: vi.fn(() => null),
+    querySelector: vi.fn((selector: string) =>
+      warmLastRow !== undefined && selector === `[data-index="${warmLastRow}"]`
+        ? { getBoundingClientRect: () => ({ top: 100, bottom: 140 }) }
+        : null
+    ),
     querySelectorAll: vi.fn(() => []),
-    scrollHeight: 1200,
+    scrollHeight: warmLastRow === undefined ? 1200 : 600,
     clientHeight: 600,
     offsetHeight: 600,
-    scrollTop: 600,
+    scrollTop: warmLastRow === undefined ? 600 : 0,
     scrollTo: vi.fn(),
   };
   const contentElement = { getBoundingClientRect: () => contentRect };
@@ -265,6 +272,47 @@ const stubPaddingStyle = (paddingTop: string, paddingBottom: string) =>
 importBeforeTests(() => import('../RoomTimeline'));
 
 describe('RoomTimeline held-list end spacer', () => {
+  it('records one viewport reveal with the opening ordinal when warm rows already fit', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const { room, rootId } = setupThread('$warm-root', 2);
+    const status = vi.spyOn(deepTrace, 'getDeepTraceRuntimeStatus').mockReturnValue('recording');
+    const enabled = vi.spyOn(deepTrace, 'isDeepTraceRecording').mockReturnValue(true);
+    const native = vi
+      .spyOn(nativeBridge, 'recordNativeThreadMilestone')
+      .mockImplementation(() => {});
+    const element = React.createElement(Harness, { room, threadId: rootId });
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      renderer = await mountTimeline(
+        element,
+        makeNodeMock({ top: 0, bottom: 600 }, { top: 0, bottom: 140 }, 140, 2)
+      );
+      const starts = native.mock.calls.filter(([, phase]) => phase === 'thread.open.start');
+      const reveals = native.mock.calls.filter(([, phase]) => phase === 'thread.viewport.reveal');
+      expect(starts).toHaveLength(1);
+      const [ordinal] = starts[0]!;
+      expect(reveals).toEqual([
+        [
+          ordinal,
+          'thread.viewport.reveal',
+          expect.objectContaining({
+            trace_id: ordinal,
+            row_count: 3,
+            ready_at_end: true,
+            timed_out: false,
+          }),
+          undefined,
+        ],
+      ]);
+    } finally {
+      act(() => renderer?.unmount());
+      native.mockRestore();
+      enabled.mockRestore();
+      status.mockRestore();
+    }
+  });
+
   it('keeps the sticky header and growth spacer outside the observed rows content during held commits', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);

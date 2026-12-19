@@ -40,8 +40,8 @@ import {
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
-import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { isDeepTraceRecording } from '../diagnostics/deepTrace';
+import { createTimelineDebugTrace } from '../diagnostics/timelineDebug';
 import { createThreadViewportTrace } from './threadViewportTrace';
 import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
@@ -212,14 +212,92 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ) {
     supplementalSilentWakesRef.current = { room, threadId, byId: new Map() };
   }
-  const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
-
   const route = useMemo<ThreadRoute>(
     () => ({ roomId: room.roomId, threadId, eventId }),
     [room.roomId, threadId, eventId]
   );
   const session = useThreadSession(route);
   const { notifyEventsChanged } = session.commands;
+
+  const threadStateRef = useRef<ReturnType<typeof useThreadTimelineState>>(null);
+  const renderPort = useMemo<ThreadRenderPort>(
+    () => ({
+      reset: (id) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.byId.size) {
+          wakes.byId.clear();
+          if (groupRenderersEnabledRef.current) refreshSilentWakes();
+        }
+        threadStateRef.current?.resetThreadRenderState(id);
+      },
+      append: (id, events) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.threadId === id) {
+          let changed = false;
+          for (const event of events) {
+            const eventId = event.getId();
+            if (!eventId) continue;
+            if (event.status === EventStatus.CANCELLED) {
+              if (wakes.byId.delete(eventId)) changed = true;
+            } else if (
+              (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
+              isSilentScheduledWakeCandidate(event) &&
+              wakes.byId.get(eventId) !== event
+            ) {
+              wakes.byId.set(eventId, event);
+              changed = true;
+            }
+          }
+          if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
+        }
+        threadStateRef.current?.setSupplementalThreadEvents(id, events);
+      },
+      getEvents: (id) => threadStateRef.current?.getThreadRenderEvents(id) ?? [],
+    }),
+    [groupRenderersEnabledRef, room]
+  );
+  const beginThreadCacheWrite = useCallback(
+    () => engine.persist.forRoom(room).persistThreadEventCache,
+    [engine, room]
+  );
+  const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
+  const { onThreadHistoryUnavailable } = props;
+  // The runtime and trace change together, before the opening layout effects run.
+  const runtime = useMemo<ThreadOpenRuntime & { debugTraceId: string }>(
+    () => ({
+      room,
+      mx,
+      sessionId,
+      beginCacheWrite: beginThreadCacheWrite,
+      reconcile: (args) =>
+        scheduleReconcile({
+          ...args,
+          mx,
+          sessionId,
+          scheduler: engine.scheduler,
+        }),
+      render: renderPort,
+      debugTraceId: createTimelineDebugTrace('thread-open', route.roomId, route.threadId),
+      isForkDraft: !!forkAt,
+      onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
+      onThreadHistoryUnavailable,
+      readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
+    }),
+    [
+      beginThreadCacheWrite,
+      engine.scheduler,
+      forkAt,
+      mx,
+      onThreadHistoryUnavailable,
+      onThreadLoadErrorRef,
+      readerScrolledRef,
+      renderPort,
+      room,
+      route,
+      sessionId,
+    ]
+  );
+  const threadDebugTraceId = runtime.debugTraceId;
 
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
@@ -249,7 +327,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     ignoredUsersSet,
   });
-  const threadStateRef = useLatestRef(threadState);
+  threadStateRef.current = threadState;
   const {
     threadEvents,
     silentRuns,
@@ -320,93 +398,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
-  const [openingTrace] = useViewScopedState(visit, () =>
-    opensAtLatest && threadDebugTraceId && isDeepTraceRecording()
+  const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
+    const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
-      : undefined
-  );
+      : undefined;
+    return { renderTrace: trace, openingTrace: opensAtLatest ? trace : undefined };
+  });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
   }, [bottomFollow, visit, visitOpensAtLatest]);
-  const renderPort = useMemo<ThreadRenderPort>(
-    () => ({
-      reset: (id) => {
-        const wakes = supplementalSilentWakesRef.current;
-        if (wakes?.room === room && wakes.byId.size) {
-          wakes.byId.clear();
-          if (groupRenderersEnabledRef.current) refreshSilentWakes();
-        }
-        threadStateRef.current.resetThreadRenderState(id);
-      },
-      append: (id, events) => {
-        const wakes = supplementalSilentWakesRef.current;
-        if (wakes?.room === room && wakes.threadId === id) {
-          let changed = false;
-          for (const event of events) {
-            const eventId = event.getId();
-            if (!eventId) continue;
-            if (event.status === EventStatus.CANCELLED) {
-              if (wakes.byId.delete(eventId)) changed = true;
-            } else if (
-              (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
-              isSilentScheduledWakeCandidate(event) &&
-              wakes.byId.get(eventId) !== event
-            ) {
-              wakes.byId.set(eventId, event);
-              changed = true;
-            }
-          }
-          if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
-        }
-        threadStateRef.current.setSupplementalThreadEvents(id, events);
-      },
-      getEvents: (id) => threadStateRef.current.getThreadRenderEvents(id),
-    }),
-    [groupRenderersEnabledRef, room, threadStateRef]
-  );
-  const beginThreadCacheWrite = useCallback(
-    () => engine.persist.forRoom(room).persistThreadEventCache,
-    [engine, room]
-  );
-  const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
-  const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
-  const { onThreadHistoryUnavailable } = props;
-  const runtime = useMemo<ThreadOpenRuntime>(
-    () => ({
-      room,
-      mx,
-      sessionId,
-      beginCacheWrite: beginThreadCacheWrite,
-      reconcile: (args) =>
-        scheduleReconcile({
-          ...args,
-          mx,
-          sessionId,
-          scheduler: engine.scheduler,
-          debugTraceId: threadDebugTraceIdRef.current,
-        }),
-      render: renderPort,
-      debugTraceId: threadDebugTraceId,
-      isForkDraft: !!forkAt,
-      onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
-      onThreadHistoryUnavailable,
-      readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
-    }),
-    [
-      beginThreadCacheWrite,
-      engine.scheduler,
-      forkAt,
-      mx,
-      onThreadHistoryUnavailable,
-      onThreadLoadErrorRef,
-      readerScrolledRef,
-      renderPort,
-      room,
-      sessionId,
-      threadDebugTraceId,
-      threadDebugTraceIdRef,
-    ]
-  );
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
 
   const onStartEdit = useCallback(() => {
@@ -1231,6 +1231,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [threadHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const renderedRows = threadEvents.length;
+  useLayoutEffect(() => {
+    if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
+  }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,

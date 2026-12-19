@@ -61,7 +61,7 @@ import {
   useThreadOverviewRefreshCounter,
   type ThreadOverviewRefresh,
 } from '../threads/overview/threadOverviewRefreshCounter';
-import { useTimelineDebugTraceIds } from './timelineDebugController';
+import { useRoomTimelineDebugTraceId } from './timelineDebugController';
 import { useThreadIndex } from '../threads/overview/useThreadIndex';
 import { useReusedRoomOverview } from '../threads/overview/roomOverviewReuse';
 import { useStaleCleanupDialog } from '../threads/overview/useStaleCleanupDialog';
@@ -138,7 +138,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const windowLimit = Math.min(settings.prefetchDepth, ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE);
   const windowLimitRef = useLatestRef(windowLimit);
   const roomPaginatingBackRef = useRef(false);
-  const { roomDebugTraceId } = useTimelineDebugTraceIds({ eventId, room });
+  const roomDebugTraceId = useRoomTimelineDebugTraceId(room.roomId, eventId);
 
   const filterOpts = useMemo<RecalibrateFilterOpts>(
     () => ({ room, threadId: undefined, ...filters, showThreadRepliesInRoom }),
