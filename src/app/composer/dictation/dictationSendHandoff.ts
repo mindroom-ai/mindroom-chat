@@ -276,14 +276,26 @@ export const handoffComposerDictationSend = (
   const tracksEnrollment =
     stagedSnapshot.length > 0 &&
     attachments.snapshot(roomId).enrolled.some((entry) => entry.file === stagedSnapshot[0]!.file);
-  // Model waits and adopted batches keep the exact reply selection until delivery.
-  if (replyDraft && !params.modelChange && !params.recovery?.adopted)
+  let recovery = params.recovery;
+  const reply = recovery?.reply;
+  if (
+    recovery?.adopted &&
+    reply &&
+    reply.value === replyDraft &&
+    store.get(reply.atom) === reply.value
+  ) {
+    // The view can move to a different thread while this attempt owns its reply.
+    store.set(reply.atom, undefined);
+    recovery = { ...recovery, replyTaken: true };
+  } else if (replyDraft && !params.modelChange && !recovery?.adopted) {
     params.clearReplyDraft({ roomId, replyDraft });
+  }
   params.resetComposer();
   params.stopTyping();
   ask?.onSendingChange?.(true);
   return startDetachedDictationSend({
     ...params,
+    recovery,
     sendContext: {
       roomId,
       room,

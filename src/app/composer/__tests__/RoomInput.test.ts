@@ -1967,45 +1967,94 @@ describe('RoomInput', () => {
     }
   );
 
-  it('offers dictation discard to the replacement SDK as one batch', async () => {
-    const { store, mount, close, source, send, owner, sdk, second, draft, doc } =
-      await recoveredCompact({ sdkOwns: true });
-    const selected = createReplyDraft('$reply-target');
-    await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), selected));
-    const session = createDictationSession({});
-    vi.spyOn(session, 'finish').mockResolvedValue({
-      status: 'failed',
-      failedSegments: 1,
-      completedSegments: 0,
-      errorMessage: 'Transcription failed',
-    });
-    dictationState.getLiveStatus.mockReturnValue('sendable');
-    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
-    await act(async () => {
-      await send(owner);
-      editorOutputState.emptyEditor = true;
-      owner.root.findByType(CustomEditor).props.onChange();
-    });
-    const [failed] = store.get(detachedDictationSendsAtom).values();
-    expect(failed?.status).toBe('failed');
-    close(owner);
-    close(source);
-    const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
-      '../dictation/useRoomInputDictation'
-    );
-    const hook = vi
-      .spyOn(dictationHooks, 'useRoomInputDictation')
-      .mockImplementation(useRoomInputDictation);
-    onTestFinished(() => hook.mockRestore());
-    const replacement = 'replacement-sdk';
-    await mount({ ...sdk, view: replacement });
-    const board = composerUploadItemsAtom(ROOM_ID, replacement);
-    dictationState.getLiveStatus.mockReturnValue('idle');
-    await act(async () => failed!.discard());
-    expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
-    expect.soft(store.get(draft)).toEqual(doc);
-    expect(store.get(composerReplyDraftAtom(ROOM_ID, replacement))).toBe(selected);
-  });
+  it.each(['replace', 'retarget'])(
+    'returns a discarded dictation batch to its SDK thread (%s)',
+    async (action) => {
+      const {
+        store,
+        mount,
+        close,
+        source,
+        send,
+        owner,
+        sdk,
+        second,
+        draft,
+        doc,
+        retarget,
+        caption,
+      } = await recoveredCompact({ sdkOwns: true });
+      const selected = createReplyDraft('$reply-target', {
+        rel_type: RelationType.Thread,
+        event_id: sdk.threadId,
+      });
+      await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), selected));
+      const session = createDictationSession({});
+      vi.spyOn(session, 'finish').mockResolvedValue({
+        status: 'failed',
+        failedSegments: 1,
+        completedSegments: 0,
+        errorMessage: 'Transcription failed',
+      });
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      await act(async () => {
+        await send(owner);
+        editorOutputState.emptyEditor = true;
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
+      const [failed] = store.get(detachedDictationSendsAtom).values();
+      expect(failed?.status).toBe('failed');
+      const view = action === 'replace' ? 'replacement-sdk' : sdk.view;
+      let retry = owner;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      if (action === 'retarget') {
+        const otherThread = '$other-thread';
+        await retarget(otherThread);
+        await act(async () => {
+          stageComposerText('Independent Y');
+          editorOutputState.emptyEditor = false;
+          owner.root.findByType(CustomEditor).props.onChange();
+        });
+        await act(async () => send(owner));
+        expect.soft(sentBodies().at(-1)).toBe('Independent Y');
+        expect
+          .soft(mxState.sendMessage.mock.calls.at(-1)?.[1])
+          .toHaveProperty(['m.relates_to', 'event_id'], otherThread);
+        editorOutputState.emptyEditor = true;
+      } else {
+        close(owner);
+        close(source);
+        const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
+          '../dictation/useRoomInputDictation'
+        );
+        const hook = vi
+          .spyOn(dictationHooks, 'useRoomInputDictation')
+          .mockImplementation(useRoomInputDictation);
+        onTestFinished(() => hook.mockRestore());
+        retry = await mount({ ...sdk, view });
+      }
+      await act(async () => failed!.discard());
+      if (action === 'retarget') {
+        expect(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBeUndefined();
+        await retarget(sdk.threadId);
+      }
+      const board = composerUploadItemsAtom(ROOM_ID, view);
+      expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+      expect.soft(store.get(draft)).toEqual(doc);
+      expect(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
+      if (action === 'retarget') {
+        stageComposerText(caption);
+        editorOutputState.emptyEditor = false;
+        await act(async () => send(retry));
+        expect(sentBodies().slice(-2)).toEqual(['second.txt', caption]);
+        expect(mxState.sendMessage.mock.calls.at(-2)?.[1]).toHaveProperty(
+          ['m.relates_to', 'm.in_reply_to', 'event_id'],
+          selected.eventId
+        );
+      }
+    }
+  );
 
   it.each([
     'plain reject',

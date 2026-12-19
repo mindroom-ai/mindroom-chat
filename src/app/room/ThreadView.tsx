@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -202,15 +203,22 @@ export function ThreadView({
   const roomsShown = useRef(new Set<string>()).current;
   roomsShown.add(roomId);
   const last = useLatestRef({ threadId, onUnmount });
-  useEffect(
-    () => () => {
-      last.current.onUnmount?.(last.current.threadId);
-      roomsShown.forEach((shownRoomId) =>
-        forgetConversationComposerDraft(store, shownRoomId, view)
-      );
-    },
-    [last, roomsShown, store, view]
-  );
+  const lifetime = useRef<{ store: typeof store; view: string }>(undefined);
+  // Insertion effects stay connected across Activity hides. Wait until after the commit so a
+  // same-view refresh can reconnect and genuine close can safely update the store.
+  useInsertionEffect(() => {
+    const lease = { store, view };
+    lifetime.current = lease;
+    return () =>
+      queueMicrotask(() => {
+        const current = lifetime.current;
+        if (current !== lease && current?.store === store && current.view === view) return;
+        last.current.onUnmount?.(last.current.threadId);
+        roomsShown.forEach((shownRoomId) =>
+          forgetConversationComposerDraft(store, shownRoomId, view)
+        );
+      });
+  }, [last, roomsShown, store, view]);
 
   // The fork draft: the thread up to the fork point, read-only, and a composer whose first message
   // starts the fork, then opens it in the draft's place. A point that is not among the thread's

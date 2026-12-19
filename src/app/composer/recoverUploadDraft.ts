@@ -49,6 +49,7 @@ export const captureUploadRecovery = (
 
 export type UploadDraftRecovery = ReturnType<typeof captureUploadRecovery> & {
   adopted?: AdoptedCaption;
+  replyTaken?: true;
 };
 
 export const captureAdoptedUploadRecovery = (
@@ -125,21 +126,23 @@ export const settleUploadDraft = (
         return live ? [live] : !wasStaged.has(item.file) ? [item] : [];
       });
       const files = new Set(remaining.map(({ file }) => file));
-      // A live source keeps its selection; a retired source may donate it once with this caption.
       const donation =
-        adopted &&
-        fragment &&
-        files.size &&
-        reply &&
-        store.get(reply.atom) === reply.value &&
-        !Array.from(
-          roomIdToReplyDraftAtomFamily.getParams(),
-          roomIdToReplyDraftAtomFamily
-        ).includes(reply.atom)
-          ? () =>
-              sameAccount() && mayRecover() && store.get(reply.atom) === reply.value
-                ? reply.value
-                : undefined
+        adopted && fragment && files.size && reply
+          ? () => {
+              if (!sameAccount() || !mayRecover()) return undefined;
+              const selected = store.get(reply.atom);
+              if (recovery.replyTaken) return selected === undefined ? reply.value : undefined;
+              // A reply left on a live source still belongs to that composer.
+              if (
+                selected === reply.value &&
+                !Array.from(
+                  roomIdToReplyDraftAtomFamily.getParams(),
+                  roomIdToReplyDraftAtomFamily
+                ).includes(reply.atom)
+              )
+                return reply.value;
+              return undefined;
+            }
           : undefined;
       if (
         adopted &&
@@ -156,7 +159,7 @@ export const settleUploadDraft = (
         (!fragment || !readStoredMsgDraft(key).length)
       ) {
         if (fragment) {
-          if (donation) parkedUploadReplies.set(fragment, donation);
+          if (donation?.()) parkedUploadReplies.set(fragment, donation);
           publishAdoptedCaption(store, key, board, remaining, fragment);
         }
         return;
@@ -165,7 +168,7 @@ export const settleUploadDraft = (
         source.origin.release(roomId, [...files]);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
         const parked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-        if (fragment && donation && !store.get(parked).length) {
+        if (fragment && donation?.() && !store.get(parked).length) {
           parkedUploadReplies.set(fragment, donation);
           store.set(parked, fragment);
           return;
