@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Box, Switch, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -13,6 +13,7 @@ import { isolateInSentence } from '../../ui/directional';
 import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { Select } from '../../ui/kit/Select';
+import { Switch } from '../../ui/kit/Switch';
 import { meetingRoomEligible } from './meetingCaptureRoute';
 import {
   recheckLocalWatcher,
@@ -87,9 +88,8 @@ export function MeetingDetectionSettings({ permissions, permission }: Props) {
         description={t(`${copy}.description`)}
         after={
           <Switch
-            variant="Primary"
             aria-label={title}
-            value={enabled}
+            checked={enabled}
             onChange={(on: boolean) => setPref({ ...pref, enabled: on })}
           />
         }
