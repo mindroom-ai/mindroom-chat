@@ -564,6 +564,8 @@ const appendStoredEvents = (
   const work = async () => {
     try {
       const db = await opening.promise;
+      // Reads that joined the same pending open get to queue before the write.
+      if (opening.pendingReads > 0) await Promise.resolve();
       if (!isActive()) return;
       assertCurrentOpening(opening, databaseOpening);
       liveWriteSequence += 1;
@@ -573,6 +575,7 @@ const appendStoredEvents = (
       const eventStore = tx.objectStore(EVENT_STORE);
       const metaStore = tx.objectStore(META_STORE);
       const stats = { ...((await metaStore.get(STATS_KEY)) ?? EMPTY_STATS) };
+      if (!isActive()) return;
       stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedEventCount;
 
       await Promise.all(events.map((stored) => eventStore.add(stored)));
@@ -586,6 +589,7 @@ const appendStoredEvents = (
       let cursor = await eventStore.openCursor();
       while (
         cursor &&
+        isActive() &&
         (stats.eventCount > DEEP_TRACE_MAX_EVENTS || stats.byteCount > DEEP_TRACE_MAX_BYTES)
       ) {
         stats.eventCount -= 1;
@@ -596,6 +600,7 @@ const appendStoredEvents = (
       stats.oldestAt = cursor?.value.at ?? (stats.eventCount > 0 ? stats.newestAt : null);
       if (stats.eventCount === 0) stats.newestAt = null;
 
+      if (!isActive()) return;
       await metaStore.put(stats, STATS_KEY);
       await tx.done;
     } finally {
@@ -605,7 +610,7 @@ const appendStoredEvents = (
   return withIdbTimeout(work(), 'flush', () => {
     timedOut = true;
     if (!abortTransaction(tx)) onUncertainCommit();
-    releaseDatabase(opening);
+    if (isCurrent()) releaseDatabase(opening);
   });
 };
 
@@ -750,12 +755,12 @@ const scheduleFlush = (target: Runtime, immediate = false): void => {
   );
 };
 
-export const recordDeepTraceEvent = (
+const captureEvent = (
+  target: Runtime | undefined,
   name: string,
   data?: DeepTraceData,
-  options: { flush?: boolean } = {}
-): void => {
-  const target = runtime;
+  immediate?: boolean
+): StoredDeepTraceEvent | undefined => {
   const normalizedName = safeEventName(name);
   if (!target || !target.enabled || target.disposed || !normalizedName) {
     return;
@@ -784,7 +789,7 @@ export const recordDeepTraceEvent = (
     target.memoryBytes -= oldest.bytes;
     target.droppedMemoryEvents += 1;
   }
-  if (target.unavailable) return;
+  if (target.unavailable) return storedEvent;
   while (
     target.queue.length > 0 &&
     (target.queue.length >= DEEP_TRACE_MAX_PENDING_EVENTS ||
@@ -805,7 +810,16 @@ export const recordDeepTraceEvent = (
     target.queue.push(storedEvent);
     target.queueBytes += eventBytes;
   }
-  scheduleFlush(target, options.flush);
+  scheduleFlush(target, immediate);
+  return storedEvent;
+};
+
+export const recordDeepTraceEvent = (
+  name: string,
+  data?: DeepTraceData,
+  options: { flush?: boolean } = {}
+): void => {
+  captureEvent(runtime, name, data, options.flush);
 };
 
 /** Cheap check for callers that would otherwise prepare events nobody records. */
@@ -984,16 +998,18 @@ const startGlobalCapture = (target: Runtime): void => {
     source.addEventListener(type, listener, options);
     removers.push(() => source.removeEventListener(type, listener, options));
   };
-  const visibility = () => {
-    const state = document.visibilityState === 'visible' ? 'visible' : 'hidden';
-    target.lastLoopTick = nowMonotonic();
-    recordDeepTraceEvent(`lifecycle.${state}`, undefined, { flush: state === 'hidden' });
+  let awaitingForeground = document.visibilityState !== 'visible';
+  const lifecycle = (state: 'visible' | 'hidden' | 'pagehide' | 'pageshow') => {
+    if (state !== 'pagehide') target.lastLoopTick = nowMonotonic();
+    const event = captureEvent(target, `lifecycle.${state}`, undefined, state !== 'visible');
+    if (state === 'pagehide' || document.visibilityState !== 'visible') {
+      awaitingForeground = true;
+    } else if (awaitingForeground) {
+      awaitingForeground = false;
+      if (event) recoverPersistence(target, event);
+    }
   };
-  const pageHide = () => recordDeepTraceEvent('lifecycle.pagehide', undefined, { flush: true });
-  const pageShow = () => {
-    target.lastLoopTick = nowMonotonic();
-    recordDeepTraceEvent('lifecycle.pageshow', undefined, { flush: true });
-  };
+  const visibility = () => lifecycle(document.visibilityState === 'visible' ? 'visible' : 'hidden');
   const online = () => recordDeepTraceEvent('network.online');
   const offline = () => recordDeepTraceEvent('network.offline', undefined, { flush: true });
   const preferenceChanged = (event: StorageEvent) => {
@@ -1086,8 +1102,8 @@ const startGlobalCapture = (target: Runtime): void => {
   };
 
   listen(document, 'visibilitychange', visibility);
-  listen(window, 'pagehide', pageHide);
-  listen(window, 'pageshow', pageShow);
+  listen(window, 'pagehide', () => lifecycle('pagehide'));
+  listen(window, 'pageshow', () => lifecycle('pageshow'));
   listen(window, 'online', online);
   listen(window, 'offline', offline);
   listen(window, 'storage', preferenceChanged as EventListener);
@@ -1366,6 +1382,10 @@ const stop = (target: Runtime, clearUnavailable = false): void => {
     releaseAbnormalDatabase();
   }
   if (!target.unavailable) void flush(target);
+  else if (target.flushPromise) {
+    target.flushPromise = undefined;
+    releaseDatabase();
+  }
   if (clearUnavailable) target.unavailable = false;
   notifyStatus(target);
 };
@@ -1417,6 +1437,38 @@ const verifyDatabaseWritable = async () => {
 
 const ownsActivation = (target: Runtime, generation: number): boolean =>
   runtime === target && !target.disposed && target.activationSequence === generation;
+
+const recoverPersistence = (target: Runtime, event: StoredDeepTraceEvent): void => {
+  if (!target.unavailable || target.flushFailures <= MAX_FLUSH_RETRIES || target.flushPromise)
+    return;
+  // Stop and Clear both abandon the flush slot, even if the transaction has not settled.
+  const ownsRecovery = (): boolean =>
+    target.flushPromise === recovery && getDeepTraceEnabled(target.storage);
+  const recovery = Promise.resolve()
+    .then(async () => {
+      if (!ownsRecovery()) return;
+      let opening: DatabaseOpening | undefined;
+      try {
+        // Write only the new lifecycle event, not the memory tail or an uncertain batch.
+        opening = getDatabase();
+        await appendStoredEvents(opening, [event], 0, ownsRecovery, () => undefined);
+      } catch (error: unknown) {
+        if (!ownsRecovery()) return;
+        if (opening) releaseDatabase(opening);
+        retainFailure(target, 'flush', error);
+        return;
+      }
+      if (!ownsRecovery()) return;
+      target.unavailable = false;
+      target.flushFailures = 0;
+      target.flushPromise = undefined;
+      notifyStatus(target);
+    })
+    .finally(() => {
+      if (target.flushPromise === recovery) target.flushPromise = undefined;
+    });
+  target.flushPromise = recovery;
+};
 
 const replaceAbnormalTrace = async (
   tx: IDBPTransaction<AbnormalDeepTraceDB, typeof TRACE_STORES, 'readwrite'>,
@@ -1760,7 +1812,8 @@ export const clearDeepTrace = async (): Promise<void> => {
   removeStorageItemSafe(storage, DEEP_TRACE_FAILURE_KEY);
   if (target) {
     target.lastFailure = null;
-    target.flushFailures = 0;
+    // An exhausted live writer can still recover on the next foreground return.
+    if (!target.unavailable) target.flushFailures = 0;
     notifyStatus(target);
   }
 };

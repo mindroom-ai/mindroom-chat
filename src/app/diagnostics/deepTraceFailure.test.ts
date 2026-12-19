@@ -30,6 +30,20 @@ describe('deep diagnostic trace storage failure', () => {
     return { promise, resolve, reject };
   };
 
+  const failEventWrite = function (this: IDBObjectStore) {
+    const fail = () => {
+      throw new DOMException('Synthetic write failure', 'UnknownError');
+    };
+    // fake-indexeddb's own way to run a request, here one that fails (a private method of
+    // its transaction, as of fake-indexeddb 6.2.5): its `error` event reaches idb's listeners
+    // as a browser's does.
+    type Internals = { _execRequestAsync: (work: object) => IDBRequest<IDBValidKey> };
+    return (this.transaction as unknown as Internals)._execRequestAsync({
+      source: this,
+      operation: fail,
+    });
+  };
+
   const trackLiveDatabase = async () => {
     const { openDB } = await vi.importActual<typeof import('idb')>('idb');
     let database: IDBPDatabase | undefined;
@@ -468,21 +482,7 @@ describe('deep diagnostic trace storage failure', () => {
       await trace.clearDeepTrace();
       // Hold the delayed retry so it cannot write during the checks.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(function failRequest(
-        this: IDBObjectStore
-      ) {
-        const fail = () => {
-          throw new DOMException('private failure detail', 'UnknownError');
-        };
-        // fake-indexeddb's own way to run a request, here one that fails (a private method of
-        // its transaction, as of fake-indexeddb 6.2.5): its `error` event reaches idb's listeners
-        // as a browser's does.
-        type Internals = { _execRequestAsync: (work: object) => IDBRequest<IDBValidKey> };
-        return (this.transaction as unknown as Internals)._execRequestAsync({
-          source: this,
-          operation: fail,
-        });
-      });
+      vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(failEventWrite);
 
       trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
       await vi.waitFor(() =>
@@ -595,7 +595,7 @@ describe('deep diagnostic trace storage failure', () => {
           done: lostDone.promise,
         } as typeof tx;
       });
-      return { committed: committed.promise, resume: lostDone.resolve };
+      return { committed: committed.promise, resume: lostDone.resolve, fail: lostDone.reject };
     };
     const hangNextOpen = async () => {
       const { openDB } = await vi.importActual<typeof import('idb')>('idb');
@@ -909,6 +909,148 @@ describe('deep diagnostic trace storage failure', () => {
         });
         if (phase === 'write') expect(abort).toHaveBeenCalledOnce();
         await resumeOpen?.();
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(new Event('pageshow'));
+        await nextTurn();
+        expect(mocks.openDB).toHaveBeenCalledOnce();
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+      }
+    );
+
+    const exhaustEventWrites = async () => {
+      expect(await trace.setDeepTraceEnabled(true)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000); // Prime the initial route sample.
+      await trace.readDeepTraceSnapshot();
+      const failedAdd = vi
+        .spyOn(IDBObjectStore.prototype, 'add')
+        .mockImplementation(failEventWrite);
+      trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
+      for (const [attempt, delay] of [1_000, 2_000, 4_000].entries()) {
+        await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false), {
+          interval: 1,
+        });
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+        await vi.advanceTimersByTimeAsync(delay - 50);
+        expect(failedAdd).toHaveBeenCalledTimes(attempt + 1);
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only'));
+      expect(failedAdd).toHaveBeenCalledTimes(4);
+      return failedAdd;
+    };
+
+    it('resumes durable event writes on a real foreground return after live exhaustion', async () => {
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const failedAdd = await exhaustEventWrites();
+      const failureKey = trace.DEEP_TRACE_FAILURE_KEY;
+      expect(trace.getDeepTraceHealthSnapshot().lastFailure).toMatchObject({
+        stage: 'flush',
+        errorName: 'UnknownError',
+      });
+      trace.recordDeepTraceEvent('test.memory_only', undefined, { flush: true });
+      const sessionId = trace.readDeepTraceMemorySnapshot().events.at(-1)?.sessionId;
+      const pageShow = () => window.dispatchEvent(new Event('pageshow'));
+      const visibilityChange = () => document.dispatchEvent(new Event('visibilitychange'));
+      pageShow(); // Initial pageshow is not a foreground return.
+      visibility.mockReturnValue('hidden');
+      visibilityChange();
+      pageShow(); // Nor is pageshow while hidden.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(failedAdd).toHaveBeenCalledTimes(4);
+
+      visibility.mockReturnValue('visible');
+      pageShow();
+      visibilityChange();
+      await vi.waitFor(() => expect(failedAdd).toHaveBeenCalledTimes(5));
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      const failure = window.localStorage.getItem(failureKey);
+      pageShow();
+      visibilityChange();
+      trace.recordDeepTraceEvent('test.still_memory_only', undefined, { flush: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(failedAdd).toHaveBeenCalledTimes(5);
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+      expect(window.localStorage.getItem(failureKey)).toBe(failure);
+
+      failedAdd.mockRestore();
+      visibility.mockReturnValue('hidden');
+      visibilityChange();
+      visibility.mockReturnValue('visible');
+      visibilityChange();
+      await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+      expect(window.localStorage.getItem(failureKey)).toBe(failure);
+      trace.recordDeepTraceEvent('test.after_recovery', undefined, { flush: true });
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+
+      dispose();
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      vi.resetModules();
+      trace = await import('./deepTrace');
+      dispose = trace.initializeDeepTraceRecorder();
+      expect(await trace.setDeepTraceEnabled(true)).toBe(true);
+      const { events } = await trace.readDeepTraceSnapshot();
+      expect(events.filter(({ name }) => name.startsWith('test.'))).toEqual([
+        expect.objectContaining({ name: 'test.after_recovery', sessionId }),
+      ]);
+      expect(window.localStorage.getItem(failureKey)).toBe(failure);
+    });
+
+    it.each(['clear', 'opt-out', 'storage opt-out'])(
+      'ignores the completion of a foreground write after %s',
+      async (boundary) => {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+        const tracked = await trackLiveDatabase();
+        (await exhaustEventWrites()).mockRestore();
+        const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+        const db = await openDB(trace.DEEP_TRACE_DB_NAME);
+        const write = withholdNextCommit(db);
+        tracked.openLive.mockResolvedValueOnce(db);
+        const foreground = () => {
+          window.dispatchEvent(new Event('pagehide'));
+          window.dispatchEvent(new Event('pageshow'));
+        };
+        foreground();
+        await write.committed;
+        expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+          status: 'memory-only',
+          flushing: true,
+        });
+        if (boundary === 'clear') {
+          await trace.clearDeepTrace();
+          write.resume();
+          await nextTurn();
+          expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+            status: 'memory-only',
+            lastFailure: null,
+          });
+          expect(trace.readDeepTraceMemorySnapshot().events).toEqual([]);
+          expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
+          foreground();
+          await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+          expect((await trace.readDeepTraceSnapshot()).events.map(({ name }) => name)).toEqual([
+            'lifecycle.pageshow',
+          ]);
+        } else {
+          if (boundary === 'opt-out') await trace.setDeepTraceEnabled(false);
+          else {
+            window.localStorage.removeItem(trace.DEEP_TRACE_ENABLED_KEY);
+            window.dispatchEvent(
+              new StorageEvent('storage', {
+                storageArea: window.localStorage,
+                key: trace.DEEP_TRACE_ENABLED_KEY,
+              })
+            );
+          }
+          const health = trace.getDeepTraceHealthSnapshot();
+          expect(health).toMatchObject({ status: 'disabled', flushing: false });
+          const memory = trace.readDeepTraceMemorySnapshot();
+          write.fail(new DOMException('Synthetic late completion failure', 'ConstraintError'));
+          foreground();
+          await nextTurn();
+          expect(trace.getDeepTraceHealthSnapshot()).toEqual(health);
+          expect(trace.readDeepTraceMemorySnapshot()).toEqual(memory);
+        }
       }
     );
 
