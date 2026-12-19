@@ -60,10 +60,15 @@ const openThread = async (
   for (let i = 0; i <= count; i += 1) {
     // Timestamp ties are ordered by event ID, not by send order.
     await wait(5);
+    // Keep the first unread above the Latest viewport, with the reply page spanning the receipt.
+    const notes =
+      roomReceiptAfter !== undefined && i > receiptAfter
+        ? '\nLeave space between pots.\nWater again tomorrow.'
+        : '';
     ids.push(
       await sendRoomMessage(homeserver, writer.accessToken, roomId, {
         msgtype: 'm.text',
-        body: `Seedling ${i + 1} is ready.`,
+        body: `Seedling ${i + 1} is ready.${notes}`,
         ...threadRelation(root, ids.at(-1)),
       })
     );
