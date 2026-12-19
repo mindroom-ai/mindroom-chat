@@ -21,8 +21,10 @@ import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';
 import { loadImageElement } from '../../lib/dom';
 import * as keptPastes from '../keptPastes';
-import type { ComposerActionsMenu } from '../ComposerActionsMenu';
+import { ComposerActionsMenu } from '../ComposerActionsMenu';
+import { ComposerSendButton } from '../ComposerSendButton';
 import { RoomInput } from '../RoomInput';
+import { ConversationTools } from '../RoomInput.css';
 import {
   createRoomInputPasteMarkerElement,
   getRoomInputPasteMarkerFileNames,
@@ -1855,7 +1857,7 @@ describe('RoomInput', () => {
     }
   });
 
-  it('mounts the thread model picker before More actions on a phone', async () => {
+  it('keeps phone layout and uses conversation tools, with the model before More actions', async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
@@ -1872,6 +1874,14 @@ describe('RoomInput', () => {
       .findAll((node) => node.type === 'button')
       .map((button) => button.props['aria-label']);
     expect(labels.slice(0, 2)).toEqual(['Model picker seam', 'More actions']);
+    expect(renderer.root.findByType(CustomEditor).props.inlineBottom).toBe(false);
+    expect(
+      renderer.root.findByProps({ 'data-composer-expanded': false }).props.className.split(' ')
+    ).toContain(ConversationTools);
+    expect(renderer.root.findByType(ComposerSendButton).props).toMatchObject({
+      alone: true,
+      upArrow: true,
+    });
 
     renderer.unmount();
   });
@@ -7625,6 +7635,17 @@ describe("RoomInput as Home's ask field", () => {
   });
   const LONG_QUESTION = 'A long question. '.repeat(3000);
   const question = [{ type: 'paragraph', children: [{ text: LONG_QUESTION }] }];
+
+  it('keeps the attach-only and directional Send controls outside the conversation style', async () => {
+    const { renderer } = await renderRoomInput(createStore(), { ask: askProps() });
+    expect(renderer.root.findByType(CustomEditor).props.inlineBottom).toBe(false);
+    expect(
+      renderer.root.findByProps({ 'data-composer-expanded': true }).props.className.split(' ')
+    ).not.toContain(ConversationTools);
+    expect(renderer.root.findByType(ComposerActionsMenu).props.attachOnly).toBe(true);
+    expect(renderer.root.findByType(ComposerSendButton).props.upArrow).toBe(false);
+    act(() => renderer.unmount());
+  });
 
   const sendLongQuestion = async (
     ask: Partial<NonNullable<React.ComponentProps<typeof RoomInput>['ask']>> = {},

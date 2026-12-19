@@ -7,7 +7,7 @@ import {
   ComposerRadioMenuEntry,
   type ComposerMenuControls,
 } from '../../composer/ComposerMenuButton';
-import { DesktopTool } from '../../composer/RoomInput.css';
+import { ConversationTool } from '../../composer/RoomInput.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isComposingKey } from '../../lib/keyboard';
 import { ownDirectionLine } from '../../ui/directional';
@@ -168,7 +168,7 @@ export function ComposerDestinationBar({
                 face={{
                   content: face,
                   label: target ? postTo(target.badgeLabel) : label,
-                  className: classNames(css.DestinationTrigger, DesktopTool),
+                  className: classNames(css.DestinationTrigger, ConversationTool),
                 }}
                 triggerButtonRef={triggerRef}
               >
