@@ -708,7 +708,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             let states = snapshot.events.compactMap(\.data)
             XCTAssertEqual(states.map(\.webContentFootprintMb), [32, nil, 64])
             XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, nil, 64])
-            XCTAssertEqual(states.map(\.webKitTerminationReason), [.crash, nil, .crash])
+            XCTAssertNil(states.dropFirst().first?.webContentMemory, "The unidentified exit must not have a memory series")
+            XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, nil, .crash])
             XCTAssertEqual(states.map(\.webContentExitCode), [11, nil, nil])
             read.fulfill()
         }
