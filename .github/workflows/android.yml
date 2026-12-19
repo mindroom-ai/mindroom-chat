@@ -6,7 +6,7 @@
 # - workflow_call (from release.yml) and workflow_dispatch (with a vYYYY.M.N tag): verifies the
 #   published GitHub release and promotes its bundle if already on Google Play. Otherwise it
 #   builds, signs, and verifies a release AAB, uploads the artifact, and publishes it to the
-#   requested Google Play track.
+#   requested Google Play track, except that automatic production must reuse the internal bundle.
 name: Android
 
 on:
@@ -21,6 +21,10 @@ on:
         type: string
         required: false
         default: internal
+    secrets:
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:
+        description: Play service account with permission to release to the requested track.
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -191,6 +195,11 @@ jobs:
           set -euo pipefail
           trap 'rm -rf .play-promote-scripts' EXIT
           node .play-promote-scripts/scripts/android-play-promote.mjs --package com.mindroom_ai.app --tag "$RELEASE_TAG" --track "$PLAY_TRACK" --repo "$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
+      - name: Require an uploaded bundle for automatic production
+        if: github.event_name == 'workflow_run' && inputs.track == 'production' && steps.promote.outputs.promoted != 'true'
+        run: |
+          echo "::error::Automatic Play production promotion requires the already-uploaded bundle for $RELEASE_TAG; refusing to rebuild."
+          exit 1
       - name: Validate upload keystore secrets
         if: steps.promote.outputs.promoted != 'true'
         env:
