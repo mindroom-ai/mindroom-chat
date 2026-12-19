@@ -1,6 +1,7 @@
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { KitButton } from '../../ui/kit/Button';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
 import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
@@ -72,16 +73,11 @@ export function Direct() {
               </Text>
             }
             options={
-              <Button
-                variant="Secondary"
-                size="300"
-                radii="300"
-                onClick={() => void navigate(getDirectCreatePath())}
-              >
-                <Text size="B300" truncate>
+              <KitButton fill="Solid" onClick={() => void navigate(getDirectCreatePath())}>
+                <Text as="span" size="B300" truncate>
                   {t('nav.directMessage')}
                 </Text>
-              </Button>
+              </KitButton>
             }
           />
         ) : (

@@ -10,9 +10,11 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUN_ERROR_ACTION_KEY, type AiRunErrorInfo } from '../../matrix/protocol/aiRun';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { formatRunErrorCode } from './aiRunDisplay';
 import { RestartSeam, RunErrorCard, type RunErrorCardProps, getRunErrorTone } from './RunErrorCard';
@@ -344,13 +346,12 @@ describe('RunErrorCard', () => {
     };
     renderCard(props, mx);
 
-    const continueBtn = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('Continue')
-    );
-    expect(continueBtn).toBeDefined();
+    const continueBtn = within(container).getByRole('button', { name: 'Continue' });
+    expect(continueBtn.getAttribute('type')).toBe('button');
+    expect(continueBtn.querySelector(`:scope > .${ButtonFace}`)?.textContent).toContain('Continue');
 
     await act(async () => {
-      continueBtn?.click();
+      continueBtn.click();
       await Promise.resolve();
     });
 
@@ -566,13 +567,10 @@ describe('RunErrorCard', () => {
       mx
     );
 
-    const getContinueBtn = () =>
-      [...container.querySelectorAll('button')].find((btn) =>
-        btn.textContent?.includes('Continue')
-      );
+    const getContinueBtn = () => within(container).getByRole('button', { name: 'Continue' });
 
     await act(async () => {
-      getContinueBtn()?.click();
+      getContinueBtn().click();
       await Promise.resolve();
     });
 
@@ -583,7 +581,7 @@ describe('RunErrorCard', () => {
     );
 
     await act(async () => {
-      getContinueBtn()?.click();
+      getContinueBtn().click();
       await Promise.resolve();
     });
 

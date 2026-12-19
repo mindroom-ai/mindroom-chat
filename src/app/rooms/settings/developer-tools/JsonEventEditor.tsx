@@ -1,5 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
+import { TextField } from '../../../ui/kit/TextField';
+import { TextAreaField } from '../../../ui/kit/TextAreaField';
 import { type FormEvent, useState } from 'react';
-import { Box, Button, Input, Spinner, Text, TextArea, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAlive } from '../../../lib/hooks/useAlive';
 import { describeError } from '../../../lib/describeError';
@@ -75,15 +78,13 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
   const field = (label: string, value: string, onChange: (next: string) => void) => (
     <Box direction="Column" gap="100">
       <Text size="L400">{label}</Text>
-      <Input
+      <TextField
         aria-label={label}
         value={value}
         onChange={(evt) => onChange(evt.currentTarget.value)}
         readOnly={fixed}
         disabled={busy}
-        variant="Background"
-        size="300"
-        radii="300"
+        size="sm"
         spellCheck={false}
         autoComplete="off"
       />
@@ -102,13 +103,11 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
       {kind === 'state' && field(t(`${SEND}.stateKeyOptional`), stateKey, setStateKey)}
       <Box direction="Column" gap="100">
         <Text size="L400">{t(`${SEND}.jsonContent`)}</Text>
-        <TextArea
+        <TextAreaField
           aria-label={t(`${SEND}.jsonContent`)}
           value={json}
           onChange={(evt) => setJson(evt.currentTarget.value)}
           disabled={busy}
-          variant="Background"
-          radii="300"
           rows={8}
           spellCheck={false}
           style={{ fontFamily: 'var(--font-mono)' }}
@@ -127,27 +126,21 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
         </Text>
       )}
       <Box gap="200">
-        <Button
+        <KitButton
           type="submit"
-          size="300"
-          radii="300"
-          variant="Primary"
+          tone="primary"
           disabled={busy}
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
         >
-          <Text size="B300">{t(kind === 'message' ? `${SEND}.send` : `${EDITOR}.save`)}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={busy}
-          onClick={onDone}
-        >
-          <Text size="B300">{t(`${EDITOR}.cancel`)}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t(kind === 'message' ? `${SEND}.send` : `${EDITOR}.save`)}
+          </Text>
+        </KitButton>
+        <KitButton type="button" disabled={busy} onClick={onDone}>
+          <Text as="span" size="B300">
+            {t(`${EDITOR}.cancel`)}
+          </Text>
+        </KitButton>
       </Box>
     </Box>
   );

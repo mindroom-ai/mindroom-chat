@@ -1,5 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import React, { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Badge, Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Badge, Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { IMyDevice } from 'matrix-js-sdk';
 import { CryptoEvent, type VerificationRequest } from 'matrix-js-sdk/lib/crypto-api';
@@ -110,38 +113,30 @@ function RenameForm({ device, onDone }: RenameFormProps) {
     <Box as="form" direction="Column" gap="100" onSubmit={submit}>
       <Box gap="200" alignItems="Center">
         <Box grow="Yes" direction="Column">
-          <Input
+          <TextField
             aria-label={t(`${TILE}.deviceName`)}
             value={draft}
             onChange={(event) => setDraft(event.currentTarget.value)}
-            variant="Background"
-            size="300"
-            radii="300"
+            size="sm"
             autoFocus
           />
         </Box>
-        <Button
+        <KitButton
           type="submit"
-          size="300"
-          radii="300"
-          variant="Primary"
+          tone="primary"
           fill="Soft"
           disabled={saving || !name || name === device.display_name}
           before={saving ? <Spinner size="50" variant="Primary" /> : undefined}
         >
-          <Text size="B300">{t(`${TILE}.save`)}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={saving}
-          onClick={() => onDone(false)}
-        >
-          <Text size="B300">{t(`${TILE}.cancel`)}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t(`${TILE}.save`)}
+          </Text>
+        </KitButton>
+        <KitButton type="button" disabled={saving} onClick={() => onDone(false)}>
+          <Text as="span" size="B300">
+            {t(`${TILE}.cancel`)}
+          </Text>
+        </KitButton>
       </Box>
       <Text size="T200" priority="300">
         {t(`${TILE}.deviceNamesAreVisibleToPublic`)}
@@ -213,43 +208,40 @@ function DeviceRow(props: DeviceRowProps) {
   const actions = (
     <Box gap="200" alignItems="Center">
       {onVerify && (
-        <Button
-          size="300"
-          radii="300"
-          variant="Primary"
+        <KitButton
+          tone="primary"
           fill="Soft"
           disabled={verifying}
           aria-label={`${t(`${TRUST}.verify`)} ${name}`}
           before={verifying ? <Spinner size="50" variant="Primary" /> : undefined}
           onClick={onVerify}
         >
-          <Text size="B300">{t(`${TRUST}.verify`)}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t(`${TRUST}.verify`)}
+          </Text>
+        </KitButton>
       )}
-      <Button
-        size="300"
-        radii="300"
-        variant="Secondary"
-        fill="Soft"
+      <KitButton
         aria-label={`${t(`${TILE}.edit`)} ${name}`}
         aria-pressed={renaming}
         onClick={() => setRenaming((open) => !open)}
       >
-        <Text size="B300">{t(`${TILE}.edit`)}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {t(`${TILE}.edit`)}
+        </Text>
+      </KitButton>
       {onSignOut && (
-        <Button
-          size="300"
-          radii="300"
-          variant="Critical"
-          fill="Soft"
+        <KitButton
+          tone="critical"
           disabled={signingOut}
           aria-label={`${t(`${TILE}.logout`)} ${name}`}
           before={signingOut ? <Spinner size="50" variant="Critical" /> : undefined}
           onClick={onSignOut}
         >
-          <Text size="B300">{t(`${TILE}.logout`)}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t(`${TILE}.logout`)}
+          </Text>
+        </KitButton>
       )}
     </Box>
   );
@@ -344,9 +336,11 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
         <SettingTile
           title={t('featureUi.settings.devices.loadFailed')}
           after={
-            <Button size="300" radii="300" fill="Soft" onClick={() => void reload()}>
-              <Text size="B300">{t('sharedUi.clientRoot.retry')}</Text>
-            </Button>
+            <KitButton tone="primary" fill="Soft" onClick={() => void reload()}>
+              <Text as="span" size="B300">
+                {t('sharedUi.clientRoot.retry')}
+              </Text>
+            </KitButton>
           }
         />
       </SettingsCard>
@@ -438,19 +432,18 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
             <SettingTile
               title={t(`${OTHERS}.deviceDashboard`)}
               description={t(`${OTHERS}.manageYourDevicesOnOidcDashboard`)}
+              wrapAfter
               after={
-                <Button
-                  as="a"
+                <a
                   href={dashboardUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  size="300"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
+                  className={actionLinkClass({ size: 'sm', tone: 'neutral', fill: 'Soft' })}
                 >
-                  <Text size="B300">{t(`${OTHERS}.open`)}</Text>
-                </Button>
+                  <Text as="span" size="B300">
+                    {t(`${OTHERS}.open`)}
+                  </Text>
+                </a>
               }
             />
           </SettingsCard>

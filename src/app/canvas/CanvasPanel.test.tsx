@@ -47,7 +47,8 @@ vi.mock('../messages/canvas/canvasDocument', async (importOriginal) => {
   };
 });
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Button: ({
     children,
@@ -77,7 +78,6 @@ vi.mock('folds', () => ({
     radii?: string;
     outlined?: boolean;
   }) => <button {...props}>{children}</button>,
-  color: { Critical: { Main: 'red' } },
   Icon: () => <span />,
   IconButton: ({
     children,

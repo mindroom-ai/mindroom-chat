@@ -43,6 +43,7 @@ import {
   Dialog,
   Header,
   IconButton,
+  Line,
   Menu,
   MenuItem,
   Modal,
@@ -63,6 +64,7 @@ import { ActionDialog } from '../app/ui/ActionDialog';
 import { BottomSheet } from '../app/ui/BottomSheet';
 import { ModalLayer } from '../app/ui/ModalLayer';
 import { KitButton as Button } from '../app/ui/kit/Button';
+import { Checkbox } from '../app/ui/kit/Checkbox';
 import { DateField } from '../app/ui/kit/DateField';
 import { FormSheet } from '../app/ui/kit/FormSheet';
 import { InlineEditableText } from '../app/ui/kit/InlineEditableText';
@@ -71,6 +73,7 @@ import { MultiSelect } from '../app/ui/kit/MultiSelect';
 import { NativeSelect } from '../app/ui/kit/NativeSelect';
 import { PropertyList, PropertyRow, SectionLabel, SheetActions } from '../app/ui/kit/PropertyList';
 import { Select } from '../app/ui/kit/Select';
+import { Switch } from '../app/ui/kit/Switch';
 import { TextAreaField } from '../app/ui/kit/TextAreaField';
 import { TextField } from '../app/ui/kit/TextField';
 import * as ui from './ui';
@@ -122,17 +125,52 @@ describe('@mindroom/client-sdk/ui', () => {
     expectTypeOf<NamedDate & { variant: 'popover' }>().not.toExtend<ui.DateFieldProps>();
   });
 
+  it('defaults SDK glass actions to non-submit buttons without changing links or explicit types', () => {
+    const submit = vi.fn();
+    const { getByLabelText, getByText } = render(
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <ui.IconButton aria-label="Expand" />
+        <ui.Chip>Choose</ui.Chip>
+        <ui.MenuItem>Open</ui.MenuItem>
+        <ui.Chip as="a" href="/notes">
+          View notes
+        </ui.Chip>
+        <ui.IconButton aria-label="Save" type="submit" />
+      </form>
+    );
+    for (const button of [getByLabelText('Expand'), getByText('Choose'), getByText('Open')]) {
+      expect(button.closest('button')?.getAttribute('type')).toBe('button');
+      fireEvent.click(button);
+    }
+    expect(submit).not.toHaveBeenCalled();
+    const link = getByText('View notes').closest('a');
+    expect(link?.getAttribute('href')).toBe('/notes');
+    expect(link?.hasAttribute('type')).toBe(false);
+    fireEvent.click(getByLabelText('Save'));
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("is the app's own components, not copies, so a plugin's menus, dialogs and rows look like the app's", () => {
+    expectTypeOf({ variant: 'Surface', size: '300' } as const).toExtend<
+      ComponentProps<typeof ui.Line>
+    >();
     const app = {
       ActionDialog,
       BottomSheet,
       Button,
       Chip,
+      Checkbox,
       ChoiceMenu,
       DateField,
       DialogCloseButton,
       FormSheet,
       InlineEditableText,
+      Line,
       MemberPicker,
       MenuItem,
       MenuSwitchEntry,
@@ -147,6 +185,7 @@ describe('@mindroom/client-sdk/ui', () => {
       SheetActions,
       SheetScrollArea,
       Surface,
+      Switch,
       TextAreaField,
       TextField,
       Dialog,

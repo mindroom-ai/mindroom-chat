@@ -1,8 +1,10 @@
 import { FormEvent, useState } from 'react';
-import { Box, Button, Input, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PasswordInput } from '../../../ui/PasswordInput';
+import { KitButton } from '../../../ui/kit/Button';
+import { TextField } from '../../../ui/kit/TextField';
 import { getDeviceDisplayName } from '../authUi';
 import { getResetPasswordPath } from '../../../routes/pathUtils';
 import { isAddAccountSearch, withAddAccountSearchIf } from '../../../navigation/addAccount';
@@ -18,6 +20,7 @@ import {
 import { isServerChoiceAllowed } from '../authRouteUtils';
 import { useClientConfig } from '../../../config/useClientConfig';
 import { AuthField } from '../AuthField';
+import { PasswordSubmit } from '../styles.css';
 
 const LOGIN_ERROR_KEYS = {
   [LoginError.ServerNotAllowed]:
@@ -97,24 +100,10 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordLoginForm.username2')}>
-        <Input
-          autoComplete="username"
-          name="usernameInput"
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <TextField autoComplete="username" name="usernameInput" required size="lg" />
       </AuthField>
       <AuthField caption={t('sharedUi.passwordLoginForm.password')}>
-        <PasswordInput
-          autoComplete="current-password"
-          name="passwordInput"
-          outlined
-          required
-          size="500"
-          variant="Background"
-        />
+        <PasswordInput autoComplete="current-password" name="passwordInput" required size="lg" />
         <Box justifyContent="End">
           <Text as={Link} size="T200" to={resetLink}>
             {t('sharedUi.passwordLoginForm.forgotPassword')}
@@ -135,19 +124,18 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
         />
       )}
       {/* Beside single sign-on, the password is the second way in and its button says so. */}
-      <Button
+      <KitButton
+        className={PasswordSubmit}
         type="submit"
-        variant={ssoProviderNames ? 'Secondary' : 'Primary'}
-        fill={ssoProviderNames ? 'Soft' : undefined}
-        outlined={!!ssoProviderNames}
-        size="500"
+        fullWidth
+        tone={ssoProviderNames ? 'neutral' : 'primary'}
         disabled={busy}
         before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
       >
         <Text as="span" size="B500">
           {t('sharedUi.passwordLoginForm.login')}
         </Text>
-      </Button>
+      </KitButton>
     </Box>
   );
 }

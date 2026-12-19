@@ -39,6 +39,7 @@ export function VoiceVolumeButton({ className }: { className: string }) {
 
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The labelled volume target aligns with download and anchors the slider dialog. */}
       <button
         ref={triggerRef}
         type="button"

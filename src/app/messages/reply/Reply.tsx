@@ -103,6 +103,7 @@ export const Reply = as<'div', ReplyProps>(
     return (
       <Box direction="Column" alignItems="Start" {...wrapperProps} ref={ref}>
         {onClick ? (
+          // eslint-disable-next-line mindroom/no-raw-folds-element -- Quoted message preview is the navigation target; its reply layout stays intact.
           <Box
             as="button"
             type="button"

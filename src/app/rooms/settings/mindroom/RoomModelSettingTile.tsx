@@ -1,7 +1,8 @@
 import { MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, color, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, color, type RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../../ui/kit/Button';
 import { ModelIcon } from '../../../models/ModelIcon';
 import { TrappedModelPickerPanel } from '../../../models/ModelPicker';
 import {
@@ -174,7 +175,7 @@ export function RoomModelSettingTile({
         description={t(definition.description)}
         after={
           <>
-            <Button
+            <KitButton
               ref={triggerRef}
               type="button"
               className={tileCss.TriggerButton}
@@ -186,11 +187,6 @@ export function RoomModelSettingTile({
               disabled={!canEdit}
               aria-disabled={sending || undefined}
               onClick={toggle}
-              variant="Secondary"
-              fill="Soft"
-              outlined
-              size="300"
-              radii="300"
               before={
                 stored.kind === 'known' ? (
                   <ModelIcon
@@ -203,10 +199,10 @@ export function RoomModelSettingTile({
               }
               after={<Icon size="100" src={Icons.ChevronBottom} />}
             >
-              <Text size="T300" truncate>
+              <Text as="span" size="T300" truncate>
                 {shownLabel}
               </Text>
-            </Button>
+            </KitButton>
             <PopOut anchor={anchor} position="Bottom" align="End" offset={5} content={popover} />
           </>
         }

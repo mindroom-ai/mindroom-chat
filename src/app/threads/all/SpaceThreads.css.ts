@@ -3,7 +3,6 @@ import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
 import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
@@ -315,8 +314,6 @@ export const RecentDestination = style({
   maxInlineSize: '9rem',
   paddingInline: config.space.S100,
   color: color.SurfaceVariant.OnContainer,
-  vars: { [touchInlineReach]: '0px' },
-  '@media': { '(pointer: coarse)': { minBlockSize: shortcutTouchSize } },
   '@container': {
     [narrowDestinations]: {
       inlineSize: shortcutTouchSize,

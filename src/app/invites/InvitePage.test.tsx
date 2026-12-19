@@ -10,27 +10,6 @@ import { InvitePage } from './InvitePage';
 import { startClaim, type ClaimOutcome } from './inviteClaim';
 import { getHomeRoomPath } from '../routes/pathUtils';
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-  type Props = { children?: React.ReactNode; [key: string]: unknown };
-  const element =
-    (tag: string) =>
-    ({ children, before, after, as, ...props }: Props) =>
-      reactModule.createElement(
-        (as as string | undefined) ?? tag,
-        props,
-        before as React.ReactNode,
-        children,
-        after as React.ReactNode
-      );
-  return {
-    Box: element('div'),
-    Button: element('button'),
-    Spinner: () => null,
-    Text: element('span'),
-  };
-});
-
 vi.mock('../ui/page/Page', () => ({
   PageMain: ({ children }: { children: React.ReactNode }) => children,
 }));

@@ -99,6 +99,7 @@ export function TextAttachmentViewer({
           aria-label={t('sharedUi.attachmentViewer.viewMode')}
         >
           {MODES.map((tab) => (
+            // eslint-disable-next-line mindroom/no-raw-button -- Rendered and raw modes form a roving tab set with unavailable modes.
             <button
               key={tab}
               ref={(button) => {

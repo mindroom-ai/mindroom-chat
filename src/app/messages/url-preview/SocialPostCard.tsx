@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { Box, Button, Icon, Icons, Text, color } from 'folds';
+import { Box, Icon, Icons, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { ownDirectionBlock, revealDirectionControls } from '../../ui/directional';
 import type { PreviewAuthor, PreviewPost, PreviewQuote } from './normalizePreview';
 import { external } from './UrlPreview';
@@ -149,20 +150,18 @@ export function SocialPostCard({
           </Text>
         )}
         {!compact && long && (
-          <Button
-            variant="Secondary"
+          <KitButton
             fill="None"
-            size="300"
             style={{ alignSelf: 'start' }}
             data-message-disclosure-toggle=""
             aria-expanded={expanded}
             aria-controls={textId}
             onClick={() => setExpanded(!expanded)}
           >
-            <Text size="B300">
+            <Text as="span" size="B300">
               {t(expanded ? 'sharedUi.urlPreview.showLess' : 'sharedUi.urlPreview.showMore')}
             </Text>
-          </Button>
+          </KitButton>
         )}
         {!compact && <PostMedia media={post.media} title={platform} />}
         {!compact && post.quote && <Quote quote={post.quote} />}

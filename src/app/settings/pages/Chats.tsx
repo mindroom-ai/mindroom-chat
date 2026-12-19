@@ -1,5 +1,5 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useState } from 'react';
-import { Switch } from 'folds';
 import type { ParseKeys } from 'i18next';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -68,9 +68,8 @@ function IosMicrophonePriorityTile() {
       description={t('featureUi.settings.iosMicrophonePriority.description')}
       after={
         <Switch
-          variant="Primary"
           aria-label={title}
-          value={priority === 'builtIn'}
+          checked={priority === 'builtIn'}
           onChange={(on: boolean) => setPriority(on ? 'builtIn' : 'system')}
         />
       }
@@ -90,9 +89,8 @@ function ThreadLayoutTile() {
       description={t('featureUi.settings.threadLayout.description')}
       after={
         <Switch
-          variant="Primary"
           aria-label={title}
-          value={layout === 'beside'}
+          checked={layout === 'beside'}
           onChange={(on: boolean) => setLayout(on ? 'beside' : 'full')}
         />
       }

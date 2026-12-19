@@ -1,8 +1,9 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useSetAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
-import { Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
+import { Icon, Icons, Text, type IconSrc } from 'folds';
 import classNames from 'classnames';
 import { useLocation } from 'react-router-dom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';

@@ -1,7 +1,8 @@
 import { ReactNode, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { IAuthData, ILoginFlowsResponse, MatrixClient } from 'matrix-js-sdk';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { useAutoDiscoveryInfo } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
@@ -92,9 +93,9 @@ export function AuthFlowsLoader(props: AuthFlowsLoaderProps) {
             {t('sharedUi.authFlowsLoader.failedToLoadAuthenticationFlowInformation')}
           </Text>
         )}
-        <Button variant="Secondary" size="300" onClick={retry}>
+        <KitButton fill="Solid" onClick={retry}>
           {t('sharedUi.authFlowsLoader.retry')}
-        </Button>
+        </KitButton>
       </Box>
     );
   }

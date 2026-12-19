@@ -283,6 +283,7 @@ export function TitlebarRecentlyOpened({
       panelClassName={css.RecentMenu}
       focusOnOpen={focusFirstRow}
       trigger={
+        // eslint-disable-next-line mindroom/no-raw-button -- The titlebar trigger anchors the compact recent-items popover and focus return.
         <button
           {...triggerProps}
           className={css.Button}

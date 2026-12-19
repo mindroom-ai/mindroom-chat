@@ -1,12 +1,11 @@
 import { style, globalStyle, keyframes } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
-import { Button as kitButton } from '../ui/kit/Button.css';
+import { color, config } from 'folds';
+import { ButtonFace } from '../ui/kit/Button.css';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
 import { composerGutter } from '../ui/styles/RoomOverlay.css';
-import { globalTouchTarget } from '../ui/styles/touchTarget';
-import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
+import { ACTION_TOUCH_ROW_GAP } from './approvalTouchSpacing';
 
 export const Bar = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -47,8 +46,16 @@ export const ReviewButton = style({
   flexShrink: 0,
   overflow: 'visible',
 });
+const reviewAttentionShadow = `0 0 0 1px ${color.Warning.Main}, 0 0 8px 1px color-mix(in srgb, ${color.Warning.Main} 20%, transparent)`;
 export const ReviewButtonPending = style({
-  boxShadow: `0 0 0 1px ${color.Warning.Main}, 0 0 8px 1px color-mix(in srgb, ${color.Warning.Main} 20%, transparent)`,
+  '@media': { 'not all and (pointer: coarse)': { boxShadow: reviewAttentionShadow } },
+});
+// Anchor the warning ring and pulse to the visible face without moving the native focus ring.
+globalStyle(`.${ReviewButtonPending} > .${ButtonFace}`, {
+  '@media': {
+    '(pointer: coarse)': { position: 'relative' },
+    '(pointer: coarse) and (forced-colors: none)': { boxShadow: reviewAttentionShadow },
+  },
 });
 const reviewPulse = keyframes({
   '0%, 100%': { opacity: 0 },
@@ -157,14 +164,6 @@ export const Actions = style({
   rowGap: 10,
   selectors: { '[data-approval-arguments] > &': { marginInlineStart: 'auto' } },
   '@media': { '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP } },
-});
-// Grow from the padding box to half the gap between buttons, including the border.
-const outlinedActions = `${Actions} > button:not(.${kitButton.classNames.base})`;
-globalStyle(outlinedActions, {
-  '@media': { '(pointer: coarse)': { borderWidth: config.borderWidth.B300 } },
-});
-globalTouchTarget(outlinedActions, `calc(4px + ${config.borderWidth.B300})`, {
-  blockReach: actionTouchBlockReach(config.borderWidth.B300),
 });
 
 export const Call = style({
@@ -325,10 +324,10 @@ globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stac
   flex: '1 1 100%',
   minWidth: 0,
 });
-// The reason field fills the row; the actions stay at the end even when they wrap below it.
-globalStyle(`${DenyRow} > :first-child`, { flex: '1 1 12rem', minWidth: 0 });
-// The folds reason input fills its wrapper's height. Make the field itself a full touch target.
-globalStyle(`[data-approval-arguments] > ${DenyRow} > :first-child`, {
-  '@media': { '(pointer: coarse)': { blockSize: `max(44px, ${toRem(40)})` } },
+// Keep a flex item even when the shared field chrome has no label or feedback box.
+export const DenyField = style({
+  display: 'grid',
+  flex: '1 1 12rem',
+  minInlineSize: 0,
 });
 globalStyle(`${DenyRow} > ${Actions}`, { marginInlineStart: 'auto', minInlineSize: 0 });

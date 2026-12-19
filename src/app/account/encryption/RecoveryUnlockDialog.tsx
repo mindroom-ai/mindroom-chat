@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import type { VerificationRequest } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../../ui/kit/Button';
 import { SecurityDialog } from '../verification/SecurityDialog';
 import {
   VerificationRequestDialog,
@@ -77,20 +78,21 @@ export function RecoveryUnlockDialog({
       />
       {!unlocked && (
         <Box direction="Column" gap="100" alignItems="Start">
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
+          <KitButton
             fill="None"
             disabled={requesting}
             before={requesting ? <Spinner size="50" variant="Secondary" /> : undefined}
             onClick={verifyWithDevice}
           >
-            <Text size="B300">{t(`${KEY}.verifyWithDevice`)}</Text>
-          </Button>
-          <Button size="300" radii="300" variant="Secondary" fill="None" onClick={onForgot}>
-            <Text size="B300">{t(`${KEY}.forgot`)}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t(`${KEY}.verifyWithDevice`)}
+            </Text>
+          </KitButton>
+          <KitButton fill="None" onClick={onForgot}>
+            <Text as="span" size="B300">
+              {t(`${KEY}.forgot`)}
+            </Text>
+          </KitButton>
           {error && (
             <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
               {describeError(t, error.failure)}
@@ -99,9 +101,11 @@ export function RecoveryUnlockDialog({
           )}
         </Box>
       )}
-      <Button variant="Secondary" fill="Soft" onClick={onClose}>
-        <Text size="B400">{t(unlocked ? `${KEY}.done` : `${KEY}.notNow`)}</Text>
-      </Button>
+      <KitButton size="lg" onClick={onClose}>
+        <Text as="span" size="B400">
+          {t(unlocked ? `${KEY}.done` : `${KEY}.notNow`)}
+        </Text>
+      </KitButton>
     </SecurityDialog>
   );
 }

@@ -1,3 +1,6 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Chip, IconButton } from '../../ui/glass/GlassPrimitives';
+import { TextField } from '../../ui/kit/TextField';
 import {
   type ChangeEvent,
   type ReactNode,
@@ -7,19 +10,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  Box,
-  Button,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Input,
-  Spinner,
-  Text,
-  type IconSrc,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { formatNumber } from '../../lib/localDigits';
@@ -159,18 +150,18 @@ export function AgentCapabilities({ state, onViewAll, viewAllRef }: Capabilities
           </Text>
         )}
         {!few && (
-          <Button
+          <KitButton
             ref={viewAllRef}
             className={css.ViewAll}
-            size="300"
-            radii="300"
-            variant="Primary"
+            tone="primary"
             fill="None"
             after={<Icon size="50" src={Icons.ChevronRight} data-directional />}
             onClick={onViewAll}
           >
-            <Text size="T200">{t(`${KEY}.viewAll`, { count: tools.length })}</Text>
-          </Button>
+            <Text as="span" size="T200">
+              {t(`${KEY}.viewAll`, { count: tools.length })}
+            </Text>
+          </KitButton>
         )}
         <Text size="T200" priority="300">
           {t(`${KEY}.availability`)}
@@ -212,14 +203,12 @@ export function AgentToolList({ name, tools, onBack }: ListProps) {
           {title}
         </Text>
       </Box>
-      <Input
+      <TextField
         value={query}
         onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
         placeholder={t(`${KEY}.filter`)}
         aria-label={t(`${KEY}.filter`)}
-        variant="SurfaceVariant"
-        size="300"
-        radii="300"
+        size="sm"
         before={<Icon size="50" src={Icons.Search} />}
       />
       <Box

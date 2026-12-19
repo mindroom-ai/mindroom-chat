@@ -237,6 +237,7 @@ export function CaptureInput({
               <span key={`${index}:${image.name}`} className={css.Attachment}>
                 <Icon size="50" src={Icons.Photo} className={css.Muted} />
                 <span className={css.AttachmentName}>{image.name}</span>
+                {/* eslint-disable-next-line mindroom/no-raw-button -- The compact remove target sits beside the filename and leaves composer focus in place on pointer press. */}
                 <button
                   type="button"
                   className={css.AttachmentRemove}
@@ -285,9 +286,10 @@ export function CaptureInput({
             {/* Gray while there is nothing to send, the accent once there is. */}
             <KitButton
               size="sm"
+              pill
               tone={ready ? 'primary' : 'neutral'}
               fill={ready ? 'Solid' : 'Soft'}
-              className={ready ? css.SendButton : css.IdleSendButton}
+              className={ready ? css.EntryButton : css.IdleSendButton}
               aria-label={t('featureUi.quickCapture.input.send')}
               title={t('featureUi.quickCapture.input.send')}
               disabled={sending}

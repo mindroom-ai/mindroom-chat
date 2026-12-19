@@ -1,5 +1,6 @@
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
 import type { CompactThreadSectionId } from './compactThreadSections';
@@ -38,7 +39,7 @@ export function CompactSectionHeader({
   const label = (
     <>
       <WorkflowBucketIcon id={id} motion={motion} />
-      <Text size="B300">
+      <Text as="span" size="B300">
         {`${t(`thread.workflow.${id}`)} · `}
         <WorkflowBucketCount id={id} value={count} pending={countPending} motion={motion} />
       </Text>
@@ -46,26 +47,27 @@ export function CompactSectionHeader({
   );
   return (
     <div className={css.SectionHeader} data-motion-row={motionRow} data-compact-section={id}>
-      <Button
-        as={onToggle ? 'button' : 'div'}
-        size="300"
-        variant="Secondary"
-        fill="None"
-        radii="300"
-        aria-expanded={onToggle ? !closed : undefined}
-        onClick={onToggle}
-        before={
-          onToggle && (
+      {onToggle ? (
+        <KitButton
+          size="sm"
+          fill="None"
+          className={css.SectionToggle}
+          aria-expanded={!closed}
+          onClick={onToggle}
+          before={
             <Icon
               size="100"
               src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
               data-directional={closed || undefined}
+              aria-hidden
             />
-          )
-        }
-      >
-        {label}
-      </Button>
+          }
+        >
+          {label}
+        </KitButton>
+      ) : (
+        <div className={css.PassiveSectionLabel}>{label}</div>
+      )}
       {emptyLabel && (
         <Text
           as="span"

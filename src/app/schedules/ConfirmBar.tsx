@@ -1,11 +1,10 @@
 import type { Ref } from 'react';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import * as css from './roomSchedules.css';
 
 const CONFIRM_BTN = {
-  type: 'button',
-  size: '300',
-  radii: '300',
+  size: 'sm',
   className: css.CancelBarButton,
 } as const;
 
@@ -46,26 +45,24 @@ export function ConfirmBar({
         </Text>
       )}
       <div className={css.CancelBarActions}>
-        <Button
+        <KitButton
           ref={keepRef}
           {...CONFIRM_BTN}
-          variant="Secondary"
-          fill="Soft"
           aria-describedby={promptId}
           aria-disabled={disabled}
           onClick={onKeep}
         >
-          <Text size="T200">{keepLabel}</Text>
-        </Button>
-        <Button
+          {keepLabel}
+        </KitButton>
+        <KitButton
           {...CONFIRM_BTN}
-          variant="Critical"
+          tone="critical"
           fill="Solid"
           aria-disabled={disabled}
           onClick={onConfirm}
         >
-          <Text size="T200">{confirmLabel}</Text>
-        </Button>
+          {confirmLabel}
+        </KitButton>
       </div>
     </div>
   );

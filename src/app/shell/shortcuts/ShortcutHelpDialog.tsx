@@ -1,3 +1,4 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   IconArrowBarDown,
@@ -18,7 +19,7 @@ import {
   IconZoomOut,
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, Icons, Switch, Text, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { isComposingKey } from '../../lib/keyboard';
 import { isBundledApp } from '../../lib/nativeShell';
 import { mobileOrTablet } from '../../lib/user-agent';
@@ -242,18 +243,13 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
               <Text as="label" htmlFor={switchId} size="T300">
                 {t('shortcuts.help.hintsSwitch', { key: apple ? '⌘' : 'Ctrl' })}
               </Text>
-              <Switch id={switchId} variant="Primary" value={hintsOn} onChange={setHintsOn} />
+              <Switch id={switchId} checked={hintsOn} onChange={setHintsOn} />
             </Box>
             <Box alignItems="Center" justifyContent="SpaceBetween" gap="300">
               <Text as="label" htmlFor={voiceSwitchId} size="T300">
                 {t('shortcuts.voiceKey.label', { voiceKey: formatShortcut('voiceRecord', apple) })}
               </Text>
-              <Switch
-                id={voiceSwitchId}
-                variant="Primary"
-                value={voiceKeyOn}
-                onChange={setVoiceKeyOn}
-              />
+              <Switch id={voiceSwitchId} checked={voiceKeyOn} onChange={setVoiceKeyOn} />
             </Box>
           </Box>
         </SheetScrollArea>

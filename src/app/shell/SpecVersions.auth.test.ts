@@ -7,27 +7,6 @@ import { createSessionTokenRefresh } from '../matrix/client/sessionTokenRefresh'
 import { useSpecVersions } from '../matrix/hooks/useSpecVersions';
 import { getActiveSession, putSession, updateSessionLastPath } from '../matrix/session/sessions';
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Box: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Dialog: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('div', null, children),
-    Text: ({ children }: { children: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) =>
-      reactModule.createElement('button', { onClick }, children),
-    Spinner: () => reactModule.createElement('div', null, 'spinner'),
-    config: {
-      space: {
-        S400: '16px',
-      },
-    },
-  };
-});
-
 vi.mock('../ui/splash/SplashScreen', () => ({
   SplashScreen: ({ children }: { children: React.ReactNode }) =>
     React.createElement('div', null, children),

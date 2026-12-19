@@ -191,6 +191,18 @@ const checkPhone = async (page: Page, seeded: Seeded, engine: string) => {
   await expect(sheet).toBeHidden();
   await expectInvitesPage(page, 2);
   await expectNoSidewaysScroll(page);
+  const quietActions = page.getByRole('button', { name: /^(Decline|Accept All)$/i });
+  await expect(quietActions).toHaveCount(3);
+  const rootPaint = await quietActions.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const css = getComputedStyle(button);
+      return {
+        rim: getComputedStyle(button, '::before').content,
+        backdrop: css.backdropFilter || css.getPropertyValue('-webkit-backdrop-filter') || 'none',
+      };
+    })
+  );
+  expect(rootPaint).toEqual(Array.from({ length: 3 }, () => ({ rim: 'none', backdrop: 'none' })));
   // The page fills the screen: the rail and the Activity list wait behind Back.
   await expect(rail(page)).toHaveCount(0);
 

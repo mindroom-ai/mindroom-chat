@@ -167,6 +167,7 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
   return (
     <>
       <div className={reasoningCss.Reasoning}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The finished-work disclosure pairs its compact clock with the toggle used to scroll opened work into view. */}
         <button
           ref={toggleRef}
           type="button"

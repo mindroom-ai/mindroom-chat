@@ -1,9 +1,11 @@
+import { InlineAction } from '../../ui/kit/InlineAction';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { isBundledApp } from '../../lib/nativeShell';
 import { ErrorBoundary } from 'react-error-boundary';
-import { Icon, IconButton, Icons, IconSrc, Text } from 'folds';
+import { Icon, Icons, IconSrc, Text } from 'folds';
 import { appUrl } from '../../lib/basePath';
 import { useResizeObserver } from '../../lib/hooks/useResizeObserver';
 import { Notice, NoticeIconName, NoticeLevel, NOTICES_FILE, isNoticeIconName } from './notices';
@@ -91,16 +93,13 @@ function NoticeBanner({ notice, onDismiss }: NoticeBannerProps) {
           </Text>
         )}
         {(clamped || expanded) && (
-          <Text
-            as="button"
-            size="T300"
-            type="button"
+          <InlineAction
             className={css.NoticeAction}
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
           >
             {expanded ? t('mindroomUi.notices.showLess') : t('mindroomUi.notices.showMore')}
-          </Text>
+          </InlineAction>
         )}
       </div>
       {notice.dismissible && (

@@ -271,6 +271,7 @@ function PaletteTabs({ listRef, tab, tabId, panelId, onChoose }: PaletteTabsProp
       aria-label={t('commandPalette.tabsLabel')}
     >
       {COMMAND_PALETTE_TABS.map((id) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- The palette tab strip keeps search focus during pointer selection.
         <button
           type="button"
           key={id}
@@ -590,6 +591,7 @@ export function CommandPalette({
             <>
               <Icon src={Icons.Search} size="300" aria-hidden />
               {page && (
+                // eslint-disable-next-line mindroom/no-raw-button -- The breadcrumb returns to the parent page without taking focus from search.
                 <button
                   type="button"
                   className={css.PageChip}

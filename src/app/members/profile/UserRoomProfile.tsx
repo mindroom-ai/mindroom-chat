@@ -1,12 +1,14 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { IconPlug } from '@tabler/icons-react';
 import { useOpenConnections } from '../../routes/useOpenConnections';
 import { useRoomAgentServers } from '../../computer/useAgentServers';
 import { KitButton } from '../../ui/kit/Button';
+import { CriticalSpinner } from '../../ui/kit/Button.css';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Avatar, Badge, Box, Button, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
+import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -102,19 +104,29 @@ function BlockControl({ userId }: { userId: string }) {
           <Text size="T200">{t(`${CHIPS}.youDoNotReceiveAnyMessagesOrInvitesFromThisUser`)}</Text>
         </Box>
       )}
-      <Button
-        size="300"
-        radii="300"
-        variant="Critical"
+      <KitButton
+        fullWidth
+        tone="critical"
         fill={blocked ? 'Solid' : 'Soft'}
         disabled={busy}
         before={
-          busy ? <Spinner size="50" variant="Critical" /> : <Icon size="100" src={Icons.NoEntry} />
+          busy ? (
+            <Spinner
+              size="50"
+              variant="Critical"
+              fill={blocked ? 'Solid' : 'Soft'}
+              className={blocked ? CriticalSpinner : undefined}
+            />
+          ) : (
+            <Icon size="100" src={Icons.NoEntry} />
+          )
         }
         onClick={toggle}
       >
-        <Text size="B300">{t(`${CHIPS}.${blocked ? 'unblockUser' : 'blockUser'}`)}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {t(`${CHIPS}.${blocked ? 'unblockUser' : 'blockUser'}`)}
+        </Text>
+      </KitButton>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {t('sharedUi.invites.actionFailed')}
@@ -339,16 +351,16 @@ export function ProfileCard({
         )}
         {!isMe && (
           <Box gap="200">
-            <Button
+            <KitButton
               style={{ flexGrow: 1 }}
-              size="300"
-              radii="300"
-              variant="Primary"
+              tone="primary"
               before={<Icon size="100" src={Icons.Message} />}
               onClick={openDirectRoom}
             >
-              <Text size="B300">{t('sharedUi.userRoomProfile.message')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('sharedUi.userRoomProfile.message')}
+              </Text>
+            </KitButton>
             {agent && (
               <IconButton
                 size="300"
@@ -376,19 +388,17 @@ export function ProfileCard({
         )}
         {agent && <AgentConnectionsAction room={room} userId={userId} onDone={onDone} />}
         {isMe && (
-          <Button
-            size="300"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
+          <KitButton
             before={<Icon size="100" src={Icons.Pencil} />}
             onClick={() => {
               onDone();
               openSettings({ initialPage: SettingsPages.AccountPage });
             }}
           >
-            <Text size="B300">{t('sharedUi.userRoomProfile.editProfile')}</Text>
-          </Button>
+            <Text as="span" size="B300">
+              {t('sharedUi.userRoomProfile.editProfile')}
+            </Text>
+          </KitButton>
         )}
         {agent
           ? moreOpen && (

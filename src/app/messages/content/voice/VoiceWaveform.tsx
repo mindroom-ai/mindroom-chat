@@ -318,6 +318,7 @@ export function VoiceWaveform({
         )}
       >
         {svg}
+        {/* eslint-disable-next-line no-restricted-syntax -- Range control is the accessible scrubber for the waveform. */}
         <input
           className={css.SeekInput}
           type="range"

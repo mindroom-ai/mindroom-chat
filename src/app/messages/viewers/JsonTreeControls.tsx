@@ -21,6 +21,7 @@ export function JsonTreeToolbar({
   const { t } = useTranslation();
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Collapse all fits the narrow JSON toolbar beside expansion and string folding. */}
       <button
         type="button"
         className={css.ToolbarButton}
@@ -36,6 +37,7 @@ export function JsonTreeToolbar({
       >
         {t('sharedUi.eventSourceViewer.collapseAll')}
       </button>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Expand all shares the JSON toolbar's compact sizing and raw-mode locking. */}
       <button
         type="button"
         className={css.ToolbarButton}
@@ -46,6 +48,7 @@ export function JsonTreeToolbar({
       >
         {t('sharedUi.eventSourceViewer.expandAll')}
       </button>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- Fold strings retains pressed-hover paint alongside the other tree tools. */}
       <button
         type="button"
         className={css.ToolbarButton}

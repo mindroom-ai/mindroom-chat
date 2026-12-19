@@ -1,5 +1,6 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import type { MouseEvent, ReactNode, RefObject } from 'react';
-import { Icon, IconButton, Icons, type RectCords } from 'folds';
+import { Icon, Icons, type RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { stopPropagation } from '../../lib/keyboard';

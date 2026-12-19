@@ -16,7 +16,12 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
-import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import {
+  boxedTouchPoint,
+  expectNoCompetingHits,
+  measureHitAreas,
+  tapBoxedTarget,
+} from '../helpers/hitAreas';
 import {
   joinRoom,
   matrixFetch,
@@ -983,6 +988,31 @@ test.describe('375 px', () => {
     await expectInsideViewport(toolbar);
   });
 
+  test('Compact Reset all keeps its outline and returns focus to the list @webkit', async ({
+    page,
+  }) => {
+    const { toolbar, compact } = await openRoom(page);
+    await toolbar.getByRole('button', { name: 'For me', exact: true }).tap();
+    await toolbar.getByRole('button', { name: 'Search threads', exact: true }).tap();
+    await toolbar.locator('[data-search-input]').fill('no-matching-garden-thread');
+    const empty = compact.locator('[data-compact-room-empty-state="filtered"]');
+    const reset = empty.getByRole('button', { name: 'Reset all', exact: true });
+    await boxedTouchPoint(reset);
+    const line = await empty
+      .locator('[data-empty-state-ring="neutral"]')
+      .evaluate((ring) => getComputedStyle(ring).borderTopColor);
+    const face = reset.locator(':scope > span');
+    await expect(face).toHaveCSS('border-top-color', line);
+    await expect(face).toHaveCSS('border-top-style', 'solid');
+    await expect(face).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(reset).toHaveCSS('border-top-width', '0px');
+    await expectNoCompetingHits(empty.getByRole('button'));
+    await reset.press('Enter');
+    await expect(empty).toHaveCount(0);
+    await expectCompactCardCount(compact, 3);
+    await expect(compact).toBeFocused();
+  });
+
   test('phone controls stay inside the toolbar while chips wrap inside Filters @webkit', async ({
     page,
   }) => {
@@ -1013,8 +1043,7 @@ test.describe('375 px', () => {
     await expect(toolbarCleanup).toBeHidden();
     await expectPhoneGeometry();
     const review = compact.locator('[data-stale-cleanup-trigger="divider"]');
-    await expect(review).toBeVisible();
-    await review.tap();
+    await tapBoxedTarget(review, 'inset-face');
     const cleanupDialog = page.getByRole('dialog', { name: 'Resolve inactive threads' });
     await expect(
       cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })
@@ -1060,6 +1089,27 @@ test.describe('375 px', () => {
     await group.tap();
     await expect(group).toHaveAttribute('aria-pressed', 'true');
     await expectLayoutPill(layouts, 32);
+    const quiet = compact.locator('[data-compact-section="quiet"]');
+    const quietCleanup = quiet.locator('[data-stale-cleanup-trigger="quiet-header"]');
+    const quietToggle = quiet.getByRole('button', { name: /^Quiet · / });
+    await expect(quietToggle).toHaveAttribute('aria-expanded', /^(true|false)$/);
+    const expanded = (await quietToggle.getAttribute('aria-expanded'))!;
+    const quietEdge = await boxedTouchPoint(quietCleanup, 'inset-face');
+    const quietFace = quietCleanup.locator(':scope > span');
+    await expect(quietFace).toHaveCSS('min-block-size', '32px');
+    expect(
+      await quietFace.evaluate((face) => {
+        const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(face);
+        return parseFloat(paddingInlineStart) < parseFloat(paddingInlineEnd);
+      })
+    ).toBe(true);
+    await expectNoCompetingHits(quietToggle.or(quietCleanup));
+    await page.touchscreen.tap(quietEdge.x, quietEdge.y);
+    await expect(cleanupDialog).toBeVisible();
+    await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(cleanupDialog).toBeHidden();
+    await expect(quietCleanup).toBeFocused();
+    await expect(quietToggle).toHaveAttribute('aria-expanded', expanded);
     await selectThreadLayout(toolbar, 'list');
     await toolbar.locator('[data-thread-count]').click();
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));

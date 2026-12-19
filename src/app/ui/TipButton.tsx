@@ -45,6 +45,7 @@ export function TipButton({
 
   return (
     <>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The caller-sized label anchors the tooltip on hover, keyboard focus and tap. */}
       <button
         {...props}
         ref={triggerRef}

@@ -13,41 +13,11 @@ import { clearUrlPreviewCache } from './urlPreviewCache';
 
 const { mx } = vi.hoisted(() => ({ mx: { getUrlPreview: vi.fn() } }));
 
-vi.mock('folds', () => {
-  const tag =
-    (name: string, extra = {}) =>
-    ({
-      children,
-      className,
-      style,
-      ref,
-    }: Record<string, unknown> & { children?: React.ReactNode; ref?: React.Ref<HTMLElement> }) =>
-      React.createElement(name, { ref, className, style, ...extra }, children);
-  return {
-    Box: tag('div'),
-    Scroll: tag('div', { 'data-scroll': true }),
-    Icon: ({ src }: { src: string }) => React.createElement('span', null, src),
-    IconButton: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) =>
-      React.createElement('button', { onClick }, children),
-    Icons: { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight' },
-    Spinner: tag('span'),
-    Text: ({
-      as: element = 'span',
-      children,
-      href,
-    }: {
-      as?: string;
-      children: React.ReactNode;
-      href?: string;
-    }) => React.createElement(element, { href }, children),
-    as:
-      (render: (props: object, ref: React.Ref<HTMLElement>) => React.ReactNode) =>
-      ({ ref, ...props }: { ref?: React.Ref<HTMLElement> } & Record<string, unknown>) =>
-        render(props, ref ?? null),
-    color: { Success: { Main: 'green' } },
-    config: { space: { S200: '8px' } },
-  };
-});
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
+  Scroll: ({ children, className, ref }: React.ComponentPropsWithRef<'div'>) =>
+    React.createElement('div', { ref, className, 'data-scroll': true }, children),
+}));
 vi.mock('./UrlPreview', () => ({
   UrlPreview: ({ rich, ...props }: React.ComponentPropsWithRef<'div'> & { rich?: boolean }) =>
     React.createElement('div', { ...props, 'data-preview': true, 'data-rich': String(rich) }),
@@ -110,7 +80,8 @@ const contentWidth = (scroll: HTMLElement) => {
 const viewport = () => container.querySelector<HTMLElement>('[data-scroll]')!;
 const trackEmpty = () =>
   container.querySelector(`.${UrlPreviewHolderRoot} .${UrlPreviewHolderTrack}`)?.matches(':empty');
-const buttons = () => Array.from(container.querySelectorAll('button')).map((e) => e.textContent);
+const buttons = () =>
+  Array.from(container.querySelectorAll('button')).map((e) => e.getAttribute('aria-label'));
 const notifyResize = () => {
   act(() =>
     observers.forEach((observer) => observer.callback([], observer as unknown as ResizeObserver))
@@ -245,9 +216,9 @@ describe('UrlPreviewHolder', () => {
   it('shows only the usable direction at either edge and both in the middle', async () => {
     renderCards(['https://one.example', 'https://two.example', 'https://three.example']);
     await flushPreviews();
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
     moveTo(200);
-    expect(buttons()).toEqual(['ArrowLeft', 'ArrowRight']);
+    expect(buttons()).toEqual(['Previous link previews', 'More link previews']);
     // Keyboard order stays back control, cards, forward control.
     const [back, forward] = Array.from(container.querySelectorAll('button'));
     expect(
@@ -257,7 +228,7 @@ describe('UrlPreviewHolder', () => {
       forward!.compareDocumentPosition(viewport()) & Node.DOCUMENT_POSITION_PRECEDING
     ).toBeTruthy();
     moveTo(contentWidth(viewport()) - viewportWidth);
-    expect(buttons()).toEqual(['ArrowLeft']);
+    expect(buttons()).toEqual(['Previous link previews']);
     container.querySelector('button')!.click();
     expect(scrollTo).toHaveBeenCalledWith({ left: 616 - 600 / 1.3, behavior: 'smooth' });
   });
@@ -284,13 +255,13 @@ describe('UrlPreviewHolder', () => {
   it('updates when the viewport changes or mounted children grow', async () => {
     renderCards(['https://one.example', 'https://two.example']);
     await flushPreviews();
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
     viewportWidth = 900;
     notifyResize();
     expect(buttons()).toEqual([]);
     renderCards(['https://one.example', 'https://two.example', 'https://three.example']);
     await flushPreviews();
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
     viewportWidth = 0;
     notifyResize();
     expect(buttons()).toEqual([]);
@@ -341,7 +312,7 @@ describe('UrlPreviewHolder', () => {
     act(() => {
       vi.advanceTimersToNextFrame();
     });
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
   });
 
   it('keeps a successful card while another loads and after it fails, without controls', async () => {
@@ -371,22 +342,22 @@ describe('UrlPreviewHolder', () => {
     renderCards(['https://one.example', 'https://two.example']);
     viewport().style.direction = 'rtl';
     await flushPreviews();
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
     container.querySelector('button')!.click();
     expect(scrollTo).toHaveBeenCalledWith({ left: -600 / 1.3, behavior: 'smooth' });
     moveTo(-208);
-    expect(buttons()).toEqual(['ArrowLeft']);
+    expect(buttons()).toEqual(['Previous link previews']);
     moveTo(-300);
-    expect(buttons()).toEqual(['ArrowLeft']);
+    expect(buttons()).toEqual(['Previous link previews']);
     moveTo(30);
-    expect(buttons()).toEqual(['ArrowRight']);
+    expect(buttons()).toEqual(['More link previews']);
   });
 
   it('tolerates fractional scroll positions and disconnects on unmount', async () => {
     renderCards(['https://one.example', 'https://two.example']);
     await flushPreviews();
     moveTo(207.5);
-    expect(buttons()).toEqual(['ArrowLeft']);
+    expect(buttons()).toEqual(['Previous link previews']);
     const remove = vi.spyOn(viewport(), 'removeEventListener');
     const observer = observers[0];
     act(() => root.unmount());

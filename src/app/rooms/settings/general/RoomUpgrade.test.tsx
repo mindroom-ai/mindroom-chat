@@ -57,20 +57,6 @@ vi.mock('../../../ui/SettingTile', () => ({
   SettingTile: ({ title, after }: { title: string; after?: React.ReactNode }) =>
     React.createElement('div', null, title, after),
 }));
-vi.mock('folds', () => {
-  const element =
-    (tag: string) =>
-    ({ children, ...props }: { children?: React.ReactNode }) =>
-      React.createElement(tag, props, children);
-  return {
-    Box: element('div'),
-    Button: element('button'),
-    Spinner: element('span'),
-    Text: element('span'),
-    color: { Critical: { Main: 'red' } },
-  };
-});
-
 const room = { roomId: '!old', getVersion: () => '10' } as unknown as Room;
 
 const textOf = (node: ReactTestInstance | string): string =>

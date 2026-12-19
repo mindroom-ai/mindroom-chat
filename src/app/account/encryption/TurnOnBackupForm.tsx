@@ -1,6 +1,7 @@
 import { FormEventHandler, useCallback, useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { PasswordInput } from '../../ui/PasswordInput';
 import { ErrorDetail } from '../../ui/ErrorDetail';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -60,9 +61,7 @@ export function TurnOnBackupForm({ secretStorageKey, onDone, onFailed }: TurnOnB
       <PasswordInput
         id={inputId}
         name="recoveryInput"
-        size="300"
-        variant="Background"
-        outlined
+        size="sm"
         required
         autoFocus
         autoComplete="off"
@@ -74,16 +73,17 @@ export function TurnOnBackupForm({ secretStorageKey, onDone, onFailed }: TurnOnB
           <ErrorDetail error={failure.detailOf} />
         </Text>
       )}
-      <Button
+      <KitButton
+        fullWidth
         type="submit"
-        size="300"
-        radii="300"
-        variant="Primary"
+        tone="primary"
         disabled={loading}
         before={loading ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text size="B300">{t(`${KEY}.turnOnBackup`)}</Text>
-      </Button>
+        <Text as="span" size="B300">
+          {t(`${KEY}.turnOnBackup`)}
+        </Text>
+      </KitButton>
     </Box>
   );
 }

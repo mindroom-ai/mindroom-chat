@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
@@ -68,19 +69,13 @@ export function MindroomSettingsPage({ requestClose, onNavigate }: MindroomSetti
   else if (urls.length > 0) description = urls.join(', ');
 
   const saveServerButton = ({ url, parsed }: { url: string; parsed: URL }) => (
-    <Button
-      onClick={() => setSaveFailed(!setPreference(url))}
-      variant="Secondary"
-      fill="Soft"
-      size="300"
-      radii="300"
-    >
-      <Text size="B300">
+    <KitButton onClick={() => setSaveFailed(!setPreference(url))}>
+      <Text as="span" size="B300">
         {t('featureUi.settings.computers.useServer', {
           host: (hostCounts.get(parsed.host) ?? 0) > 1 ? parsed.origin : parsed.host,
         })}
       </Text>
-    </Button>
+    </KitButton>
   );
 
   return (

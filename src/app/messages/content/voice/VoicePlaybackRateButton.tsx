@@ -14,6 +14,7 @@ export function VoicePlaybackRateButton() {
   const label = formatVoicePlaybackRate(rate);
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- Playback speed fits the fixed transport slot as its rate label changes.
     <button
       className={css.Button}
       type="button"

@@ -3,6 +3,7 @@ import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { motion } from '../styles/Motion.css';
+import { MIN_TARGET } from '../styles/touchTarget';
 
 const variant = (name: 'Background' | 'Surface' | 'SurfaceVariant' | 'Primary' | 'Secondary') => ({
   vars: {
@@ -97,6 +98,12 @@ export const NavAction = style([
     textAlign: 'start',
     borderRadius: 'inherit',
     outline: 'none',
+    '@media': {
+      // Fill the row in flow without changing its compact desktop layout or the options slot.
+      '(pointer: coarse)': {
+        selectors: { 'button&, a&': { minBlockSize: MIN_TARGET, minInlineSize: MIN_TARGET } },
+      },
+    },
     selectors: {
       '&:focus-visible': {
         boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,

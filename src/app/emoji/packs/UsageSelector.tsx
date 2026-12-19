@@ -1,9 +1,9 @@
 import { MouseEventHandler, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Chip, Icon, Icons, type RectCords, Text, config } from 'folds';
+import { Box, Icon, Icons, type RectCords, Text, config } from 'folds';
 import { PopOut } from '../../ui/directional';
-import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { Menu, MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { stopPropagation } from '../../lib/keyboard';
 import type { UsageOption } from './packDraft';
 

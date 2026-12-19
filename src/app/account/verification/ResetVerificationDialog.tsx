@@ -1,5 +1,6 @@
 import { Trans, useTranslation } from 'react-i18next';
-import { Button, Text, color } from 'folds';
+import { Text, color } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { SecurityDialog } from './SecurityDialog';
 
 const KEY = 'sharedUi.deviceVerificationSetup';
@@ -31,9 +32,11 @@ export function ResetVerificationDialog({ onReset, onCancel }: ResetVerification
       <Text as="p" size="T300" style={{ margin: 0 }}>
         {t('sharedUi.recoveryPassword.resetLoss')}
       </Text>
-      <Button onClick={onReset} fill="Solid" variant="Critical">
-        <Text size="B400">{t(`${KEY}.reset`)}</Text>
-      </Button>
+      <KitButton size="lg" onClick={onReset} fill="Solid" tone="critical">
+        <Text as="span" size="B400">
+          {t(`${KEY}.reset`)}
+        </Text>
+      </KitButton>
     </SecurityDialog>
   );
 }

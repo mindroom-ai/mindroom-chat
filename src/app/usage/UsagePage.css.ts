@@ -120,7 +120,6 @@ export const ActionButton = style({
   whiteSpace: 'nowrap',
   selectors: {
     '&:hover:not(:disabled)': { backgroundColor: color.SurfaceVariant.ContainerHover },
-    '&:disabled': { opacity: config.opacity.Disabled, cursor: 'default' },
     '&[aria-pressed="true"]': {
       borderColor: color.Primary.Main,
       color: color.Primary.Main,

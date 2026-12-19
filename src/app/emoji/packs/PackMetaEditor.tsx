@@ -1,18 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-  Box,
-  Button,
-  Icon,
-  Icons,
-  Input,
-  Spinner,
-  Text,
-  color,
-} from 'folds';
+import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -103,12 +93,8 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <Box direction="Column" gap="200">
           <Text size="L400">{t('sharedUi.packMeta.packAvatar')}</Text>
           <Box gap="200" wrap="Wrap">
-            <Button
+            <KitButton
               type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
               disabled={uploading}
               before={uploading ? <Spinner size="100" variant="Secondary" /> : undefined}
               onClick={() => void uploadAvatar()}
@@ -116,34 +102,25 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
               <Text as="span" size="B300">
                 {t('sharedUi.packMeta.upload')}
               </Text>
-            </Button>
+            </KitButton>
             {avatarUrl !== meta.avatar_url && (
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="None"
-                onClick={() => setAvatarUrl(meta.avatar_url)}
-              >
+              <KitButton type="button" fill="None" onClick={() => setAvatarUrl(meta.avatar_url)}>
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.reset')}
                 </Text>
-              </Button>
+              </KitButton>
             )}
             {avatarUrl && (
-              <Button
+              <KitButton
                 type="button"
-                size="300"
-                radii="300"
-                variant="Critical"
+                tone="critical"
                 fill="None"
                 onClick={() => setAvatarUrl(undefined)}
               >
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.remove')}
                 </Text>
-              </Button>
+              </KitButton>
             )}
           </Box>
         </Box>
@@ -157,13 +134,10 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <Text as="label" size="L400" htmlFor="image-pack-name">
           {t('sharedUi.packMeta.name')}
         </Text>
-        <Input
+        <TextField
           id="image-pack-name"
           value={name}
           onChange={(evt) => setName(evt.currentTarget.value)}
-          variant="Background"
-          size="400"
-          radii="300"
           autoFocus
         />
       </Box>
@@ -171,33 +145,23 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <Text as="label" size="L400" htmlFor="image-pack-attribution">
           {t('sharedUi.packMeta.attribution')}
         </Text>
-        <Input
+        <TextField
           id="image-pack-attribution"
           value={attribution}
           onChange={(evt) => setAttribution(evt.currentTarget.value)}
-          variant="Background"
-          size="400"
-          radii="300"
         />
       </Box>
       <Box gap="200" justifyContent="End">
-        <Button
-          type="button"
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
-          onClick={onCancel}
-        >
+        <KitButton type="button" onClick={onCancel}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.cancel')}
           </Text>
-        </Button>
-        <Button type="submit" size="300" radii="300" variant="Success" disabled={uploading}>
+        </KitButton>
+        <KitButton fill="Solid" type="submit" tone="success" disabled={uploading}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.save')}
           </Text>
-        </Button>
+        </KitButton>
       </Box>
     </Box>
   );

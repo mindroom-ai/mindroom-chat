@@ -254,6 +254,7 @@ export function DataTable({
               const direction = sort?.column === column ? sort.direction : 'none';
               return (
                 <div key={column} role="columnheader" aria-sort={direction} className={css.Cell}>
+                  {/* eslint-disable-next-line mindroom/no-raw-button -- The column header aligns the sort glyph and truncates the label in the table grid. */}
                   <button
                     type="button"
                     className={css.SortButton}

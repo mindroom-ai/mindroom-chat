@@ -1,6 +1,7 @@
-import { Icon, IconButton, Icons, config, toRem } from 'folds';
+import { Icon, Icons, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { IconButton } from '../glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { previousHistoryPathname } from '../../routes/historyStack';
 import { IconTooltip } from '../IconTooltip';

@@ -104,6 +104,7 @@ export function RoomViewFollowing({ room, threadId }: RoomViewFollowingProps) {
 
   return (
     <div className={css.Following} data-room-following="true">
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The dock's reader names form their own clickable chip above the composer. */}
       <button
         type="button"
         className={css.FollowingButton}

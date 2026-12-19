@@ -1,16 +1,17 @@
 import { useId, useLayoutEffect, type FocusEvent, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Button, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
+import { Icon, Icons, Text, type IconSrc } from 'folds';
 import { IconKeyboard } from '@tabler/icons-react';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../ui/kit/Button';
 import { stopPropagation } from '../lib/keyboard';
 import { shortcutHelpOpenAtom } from '../navigation/shortcutHelpState';
 import { helpMenuOpenAtom, tourAtom, type TourLevel } from '../navigation/tourState';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
-import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
 import { useViewportMenuPlacement } from '../ui/useViewportMenuPlacement';
 import { useContextualTip } from './useContextualTip';
@@ -140,19 +141,17 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                     )}
                   </Text>
                   <div className={css.SuggestedActions}>
-                    <Button
+                    <KitButton
                       type="button"
                       role="menuitem"
-                      size="300"
-                      radii="300"
-                      variant="Primary"
+                      tone="primary"
                       fill="Solid"
                       onClick={closeThen(() => openTipTour(tip))}
                     >
                       <Text as="span" size="B300">
                         {t('tour.help.showHow')}
                       </Text>
-                    </Button>
+                    </KitButton>
                   </div>
                 </div>
                 <Line variant="Surface" size="300" role="separator" />
@@ -188,6 +187,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
           </div>
           <Line variant="Surface" size="300" role="separator" className={css.Shrink} />
           <div className={css.SplitFooter}>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- Full Tour shares the clipped split footer and its keyboard order. */}
             <button
               type="button"
               role="menuitem"
@@ -199,6 +199,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
                 {t('tour.help.fullTour')}
               </Text>
             </button>
+            {/* eslint-disable-next-line mindroom/no-raw-button -- The shortcut half shares the split footer and fits its key hint beside the label. */}
             <button
               type="button"
               role="menuitem"
