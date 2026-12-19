@@ -944,7 +944,7 @@
         "shareSelecting": "Wähle bei Aufforderung mit der Maus oder dem Trackpad dieses Macs aus, was du teilen möchtest.",
         "shareCancel": "Freigabeanfrage abbrechen",
         "shareAgentError": "Bildschirmfreigabe beendet. Die Bildschirmverbindung zum Agenten konnte nicht bestätigt werden. Warte, bis der Agent beitritt, und versuche es erneut.",
-        "shareLiveTimeout": "Der Agent hat die Live-Ansicht nicht bestätigt. Verwende ein GPT-Live-1.2-Profil mit aktiviertem nativem Video oder wähle „Share stills“, um Standbilder zu teilen.",
+        "shareLiveUnconfirmed": "Der Agent hat die Live-Ansicht nicht bestätigt. Verwende ein GPT-Live-1.2-Profil mit aktiviertem nativem Video oder wähle „Share stills“, um Standbilder zu teilen.",
         "shareWithAgent": "Mit {{agent}} teilen",
         "shareUnavailable": "Für die Bildschirmfreigabe benötigst du die Mac-App ab macOS 15.2, einen privaten Anruf mit dem Agenten und ein unterstütztes Fenster.",
         "shareNoWindows": "Öffne auf diesem Schreibtisch ein Fenster in einer unterstützten App wie TextEdit und versuche es erneut.",

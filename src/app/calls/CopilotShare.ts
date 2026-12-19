@@ -39,11 +39,13 @@ export type CopilotStatus =
   | 'unverified'
   | 'protected'
   | 'agent'
-  | 'live-timeout'
+  | 'live-unconfirmed'
   | 'stopped';
 
-const pickerFailure = (code: string | boolean) =>
-  code === 'no-windows' || code === 'unverified' || code === 'live-timeout' ? code : 'unavailable';
+const pickerFailure = (code: string | boolean) => {
+  if (code === 'live-timeout') return 'live-unconfirmed';
+  return code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
+};
 
 type Options = {
   mx: MatrixClient;
@@ -118,7 +120,7 @@ export class CopilotShare {
   private consentSent = false;
   private ack: 'waiting' | 'checking' | 'verified' = 'waiting';
   private deadline = Infinity;
-  private timeoutReason: 'agent' | 'live-timeout' = 'agent';
+  private startupFailure: 'agent' | 'live-unconfirmed' = 'agent';
   private timeout?: number;
   private retry?: number;
   private timer?: number;
@@ -134,7 +136,7 @@ export class CopilotShare {
   check = (): boolean => {
     if (this.closed) return false;
     if (performance.now() >= this.deadline) {
-      this.stop(this.timeoutReason);
+      this.stop(this.startupFailure);
       return false;
     }
     const pub = this.publication;
@@ -215,8 +217,8 @@ export class CopilotShare {
       const mode = selected.value === 'openai_live_video' ? selected.value : undefined;
       if (!this.check()) return;
       this.deadline = performance.now() + 15_000;
-      if (mode) this.timeoutReason = 'live-timeout';
-      this.timeout = window.setTimeout(() => this.stop(this.timeoutReason), 15_000);
+      if (mode) this.startupFailure = 'live-unconfirmed';
+      this.timeout = window.setTimeout(() => this.stop(this.startupFailure), 15_000);
       // Discovering a previously untracked agent can itself emit device and trust updates.
       // Pin the signed device, then recheck it under the listeners before publishing.
       const devices = await signedModelDevices(mx, [agent]).catch(() => []);
@@ -314,7 +316,8 @@ export class CopilotShare {
     );
     if (!reply?.matchRuntime([runtime])) return;
     // A pinned refusal revokes the tuple even if the track is already gone.
-    if (reply.response === false) return this.stop('agent');
+    if (reply.response === false)
+      return this.stop(this.deadline === Infinity ? 'agent' : this.startupFailure);
     if (!this.check()) return;
     if (ready) {
       if (this.readiness !== 'waiting') return;

@@ -944,7 +944,7 @@
         "shareSelecting": "When prompted, choose what to share with this Mac’s mouse or trackpad.",
         "shareCancel": "Cancel sharing request",
         "shareAgentError": "Screen sharing stopped. Could not verify screen sharing with the agent. Wait for the agent to join, then try again.",
-        "shareLiveTimeout": "The agent didn’t confirm live viewing. Use a GPT-Live 1.2 profile with native video enabled, or choose Share stills.",
+        "shareLiveUnconfirmed": "The agent didn’t confirm live viewing. Use a GPT-Live 1.2 profile with native video enabled, or choose Share stills.",
         "shareWithAgent": "Share with {{agent}}",
         "shareUnavailable": "Screen sharing needs the Mac app on macOS 15.2 or later, a private call with the agent and a supported window.",
         "shareNoWindows": "Open a window in a supported app like TextEdit on this desktop, then try again.",

@@ -961,7 +961,7 @@
         "shareSelecting": "Quando richiesto, scegli cosa condividere con il mouse o il trackpad di questo Mac.",
         "shareCancel": "Annulla richiesta di condivisione",
         "shareAgentError": "Condivisione dello schermo interrotta. Impossibile verificare la connessione per la condivisione con l’agente. Attendi che si unisca e riprova.",
-        "shareLiveTimeout": "L’agente non ha confermato la visualizzazione in diretta. Usa un profilo GPT-Live 1.2 con video nativo attivo o scegli «Share stills» per condividere immagini statiche.",
+        "shareLiveUnconfirmed": "L’agente non ha confermato la visualizzazione in diretta. Usa un profilo GPT-Live 1.2 con video nativo attivo o scegli «Share stills» per condividere immagini statiche.",
         "shareWithAgent": "Condividi con {{agent}}",
         "shareUnavailable": "Per condividere lo schermo servono l’app Mac su macOS 15.2 o successivo, una chiamata privata con l’agente e una finestra supportata.",
         "shareNoWindows": "Apri su questa scrivania una finestra di un’app supportata come TextEdit, poi riprova.",

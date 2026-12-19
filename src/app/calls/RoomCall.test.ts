@@ -3902,6 +3902,29 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
+  it.each([false, true])('reports a pinned native refusal (already active: %s)', async (active) => {
+    const { call, capture, liveReply, envelope, track } = await fixture(false);
+    capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
+    await call.setScreenShare(true);
+    if (active) {
+      liveReply('ready');
+      await settle();
+      liveReply('ack');
+      await settle();
+      expect(call.getState().screenShare).toBe(true);
+    }
+    liveReply('ack', { active: false }, { ...envelope, senderDevice: 'other' });
+    expect(track.stop).not.toHaveBeenCalled();
+    liveReply('ack', { active: false });
+    expect(call.getState()).toMatchObject({
+      screenShare: false,
+      copilotStatus: active ? 'agent' : 'live-unconfirmed',
+    });
+    expect(track.stop).toHaveBeenCalledOnce();
+    if (!active) expect(capture.frame).not.toHaveBeenCalled();
+    await call.leave();
+  });
+
   it('does not activate a live sample with a legacy or malformed acknowledgement', async () => {
     const { call, capture, ack, liveReply, envelope, track } = await fixture(false);
     capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
@@ -3939,10 +3962,13 @@ describe('agent-only screen publishing', () => {
         // The helper's 15 seconds start at native selection, before renderer IPC resolves.
         await vi.advanceTimersByTimeAsync(999);
         capture.onStop.mock.calls[0]?.[0](shareId, 'live-timeout');
-        expect(call.getState().copilotStatus).toBe('live-timeout');
+        expect(call.getState().copilotStatus).toBe('live-unconfirmed');
       } else await vi.advanceTimersByTimeAsync(1000);
       expect(capture.frame.mock.calls.length > 0).toBe(ready);
-      expect(call.getState()).toMatchObject({ screenShare: false, copilotStatus: 'live-timeout' });
+      expect(call.getState()).toMatchObject({
+        screenShare: false,
+        copilotStatus: 'live-unconfirmed',
+      });
       expect(track.stop).toHaveBeenCalledOnce();
       expect(unpublishTrack).toHaveBeenCalledOnce();
       liveReply('ready');
@@ -4008,11 +4034,13 @@ describe('agent-only screen publishing', () => {
       if (why === 'rejected') {
         media.localParticipant.trackPublications.delete('screen_share');
         liveReply('ack', { active: false });
-        expect(call.getState().copilotStatus).toBe('agent');
+        expect(call.getState().copilotStatus).toBe('live-unconfirmed');
       }
       frame.resolve({ ok: true, value: why === 'protected' ? '' : btoa('late') });
       await vi.advanceTimersByTimeAsync(0);
-      expect(call.getState().copilotStatus).toBe(why === 'protected' ? 'protected' : 'agent');
+      expect(call.getState().copilotStatus).toBe(
+        why === 'protected' ? 'protected' : 'live-unconfirmed'
+      );
       expect(call.getState().screenShare).toBe(false);
       expect(ctx.drawImage).toHaveBeenCalledTimes(firstSample);
       expect(track.requestFrame).toHaveBeenCalledTimes(firstSample);
