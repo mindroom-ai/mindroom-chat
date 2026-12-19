@@ -81,7 +81,7 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import { offerUploadRecovery, restoreAdoptedUploadCaption } from './recoverUploadDraft';
+import { offerUploadRecovery } from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -259,6 +259,7 @@ export type StartRoomInputSendSessionOptions = {
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
   composerFallback?: Descendant[];
+  restoreAdopted?: SendDraftSnapshot['restoreAdopted'];
   composerContext?: ComposerContext;
   composerAlreadyReset?: boolean;
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
@@ -472,14 +473,26 @@ export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string)
   });
 };
 
+const restoreCapturedText = (
+  composer: SessionComposer,
+  context: ComposerContext,
+  draft?: SendDraftSnapshot
+) => {
+  const fragment = takeSendDraftSnapshot(draft);
+  if (!fragment) return undefined;
+  if (draft?.restoreAdopted) draft.restoreAdopted(fragment, composer.attachments);
+  else composer.restoreText(context, fragment);
+  return fragment;
+};
+
 const restoreComposerFallback = (session: SendSession) => {
-  // A caption that failed before it had a row of its own (its long-text file did not
-  // upload, or an earlier upload of a lifecycle-complete send failed) goes back into the
-  // composer instead of parking in the session: by then the uploads have left the board, so
-  // the board's Send-again affordance that resumes a blocked session no longer exists.
+  // A caption without a message row still belongs to its captured draft.
   session.textPending = false;
-  const fragment = takeSendDraftSnapshot(session.composerFallback);
-  if (fragment) session.composer.restoreText(session.composerContext, fragment);
+  const fragment = restoreCapturedText(
+    session.composer,
+    session.composerContext,
+    session.composerFallback
+  );
   consumeSessionText(session, fragment);
 };
 
@@ -491,6 +504,7 @@ const disposeCapturedText = (
 ) => {
   const fragment = takeSendDraftSnapshot(draft);
   if (onTextConsumed) onTextConsumed(fragment, 'dispose');
+  else if (draft?.restoreAdopted) draft.restoreAdopted(fragment, null);
   else if (fragment) restoreRetainedText(context, fragment);
 };
 
@@ -524,13 +538,16 @@ const settlePendingUpload = (
   const { pending, roomId, composer } = session;
   if (!pending) return false;
   const root = confirmedUploadRoot(session);
-  const token = pending.adoptedCaption;
-  if (!root && !token && stop === 'dispose') return false;
+  const restoreAdopted = session.composerFallback?.restoreAdopted;
+  if (!root && !restoreAdopted && stop === 'dispose') return false;
+  const live = stop === 'restore';
   const mayRecover = pending.mayRecover ?? composer.accountActive;
-  if (mayRecover()) {
-    const live = stop === 'restore';
+  if (restoreAdopted) {
+    const caption = takeSendDraftSnapshot(session.composerFallback);
+    restoreAdopted(caption, live ? composer.attachments : null);
+  } else if (mayRecover()) {
     const destination = root ?? (live ? session.rootEventId : undefined);
-    if (!destination && !offscreenSdk && !token) {
+    if (!destination && !offscreenSdk) {
       restoreComposerFallback(session);
       return true;
     }
@@ -541,32 +558,13 @@ const settlePendingUpload = (
       destination ?? session.composerContext.threadId
     );
     const caption = takeSendDraftSnapshot(session.composerFallback);
-    if (
-      !token ||
-      !live ||
-      !restoreAdoptedUploadCaption(
-        store,
-        key,
-        roomId,
-        composer.attachments,
-        token,
-        caption,
-        offscreenSdk
-      )
-    ) {
-      const items = pending.items.filter(
-        ({ file }) => session.orderedFiles.includes(file) && !session.sentFiles.has(file)
-      );
-      if (root || token || items.length)
-        offerUploadRecovery(store, userId, key, caption, items, mayRecover);
-      else if (caption) restoreTextToDraft(store, key, caption);
-      if (live && items.length)
-        composer.attachments.restage?.(
-          roomId,
-          items.map(({ file }) => file),
-          key
-        );
-    }
+    const items = pending.items.filter(
+      ({ file }) => session.orderedFiles.includes(file) && !session.sentFiles.has(file)
+    );
+    if (root || items.length) offerUploadRecovery(store, userId, key, caption, items, mayRecover);
+    else if (caption) restoreTextToDraft(store, key, caption);
+    const files = items.map(({ file }) => file);
+    if (live && files.length) composer.attachments.restage?.(roomId, files, key);
   }
   consumeSessionText(session);
   return true;
@@ -1056,8 +1054,11 @@ export const useRoomInputSendSessionController = ({
               continue;
             }
             if (step.kind === 'send-text') {
-              if (confirmedUploadRoot(session) || session.pending?.adoptedCaption) {
-                session.pending?.finish('restore');
+              if (
+                session.pending &&
+                (confirmedUploadRoot(session) || session.composerFallback?.restoreAdopted)
+              ) {
+                session.pending.finish('restore');
                 return;
               }
               if (session.failFast && session.pending) throw error;
@@ -1072,7 +1073,7 @@ export const useRoomInputSendSessionController = ({
                 session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
               if (
                 session.sentFiles.size === 0 ||
-                pending.adoptedCaption ||
+                session.composerFallback?.restoreAdopted ||
                 session.rootEventId ||
                 (session.threadId && !session.composer.showsContext(session.composerContext))
               ) {
@@ -1085,7 +1086,10 @@ export const useRoomInputSendSessionController = ({
               }
             }
             if (session.failFast) throw error;
-            if (error instanceof BeforeSendRefusedError) {
+            if (
+              session.composerFallback?.restoreAdopted ||
+              error instanceof BeforeSendRefusedError
+            ) {
               if (session.textPending) restoreComposerFallback(session);
               clearSendSession(mx, store, sendSlot);
               return;
@@ -1149,6 +1153,7 @@ export const useRoomInputSendSessionController = ({
         context,
         completeWithinCall = false,
         composerFallback,
+        restoreAdopted,
         composerContext,
         composerAlreadyReset = false,
         onUploadSent,
@@ -1211,17 +1216,21 @@ export const useRoomInputSendSessionController = ({
       ) {
         activeSlot = createSendSlot(true);
       }
-      const restoreResetFallback = () => {
-        if (!composerAlreadyReset || !composerFallback) return;
-        restoreText(targetComposerContext, composerFallback);
-        onTextConsumed?.(composerFallback);
-      };
       const captureDraft = (): SendDraftSnapshot =>
         pending?.captionDraft ?? {
+          restoreAdopted,
           fragment: textContent
             ? (composerFallback ?? structuredClone(editor.children))
             : undefined,
         };
+      const restoreResetFallback = () => {
+        if (!composerAlreadyReset || !composerFallback) return;
+        const fragment = restoreCapturedText(composer, targetComposerContext, {
+          fragment: composerFallback,
+          restoreAdopted,
+        });
+        onTextConsumed?.(fragment);
+      };
       const resetComposer = () => {
         if (composerAlreadyReset) return;
         resetEditor(editor);
@@ -1343,7 +1352,6 @@ export const useRoomInputSendSessionController = ({
             }
             return;
           }
-          const fallback = pending?.captionDraft ? undefined : takeSendDraftSnapshot(nextDraft);
           let queuedItems = capturedItems;
           if (withdrawable.size > 0) {
             // Read the originating board even when an adopter now starts this slot's sends.
@@ -1357,12 +1365,13 @@ export const useRoomInputSendSessionController = ({
             queuedItems.length !== capturedItems.length &&
             hasMissingPasteAttachmentForText(textContent, capturedItems, queuedItems)
           ) {
-            if (fallback) {
-              restoreText(targetComposerContext, fallback);
-              onTextConsumed?.(fallback);
+            if (!pending?.captionDraft) {
+              const fragment = restoreCapturedText(composer, targetComposerContext, nextDraft);
+              if (fragment) onTextConsumed?.(fragment);
             }
             return;
           }
+          const fallback = pending?.captionDraft ? undefined : takeSendDraftSnapshot(nextDraft);
           const options: StartRoomInputSendSessionOptions = {
             textContent,
             midTurnMode: resolvedMidTurnMode,
@@ -1373,6 +1382,7 @@ export const useRoomInputSendSessionController = ({
             batch: { ...batch, fileItems: queuedItems },
             context: nextContext,
             composerFallback: fallback,
+            restoreAdopted: nextDraft.restoreAdopted,
             composerContext: targetComposerContext,
             composerAlreadyReset: true,
             onUploadSent,
@@ -1497,6 +1507,8 @@ export const useRoomInputSendSessionController = ({
       }
       if (completeWithinCall && activeSlot.session === session) {
         if (pending) return pending.finish('restore');
+        if (session.composerFallback?.restoreAdopted && session.textPending)
+          restoreComposerFallback(session);
         clearSendSession(mx, store, activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
       }
@@ -1611,7 +1623,7 @@ export const useRoomInputSendSessionController = ({
           [mx.getUserId() ?? '', roomId, composerThreadId],
           [],
           resolveCanonicalThreadRootId,
-          session.pending
+          { pending: session.pending }
         )
       ) !== 'empty'
     )

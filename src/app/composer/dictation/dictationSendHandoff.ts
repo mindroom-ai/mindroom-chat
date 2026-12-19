@@ -70,6 +70,8 @@ export {
 };
 
 type JotaiStore = ReturnType<typeof createStore>;
+import type { AdoptedCaptionRollback } from '../recoverUploadDraft';
+
 type ComposerContext = { roomId: string; threadId: string | undefined };
 
 export type MountedDictationOwner = {
@@ -172,6 +174,7 @@ export type StartDetachedDictationSendInput = {
     onUnconfirmed: () => boolean;
   };
   docSnapshot: Descendant[];
+  restoreAdopted?: AdoptedCaptionRollback;
   savedSelection: BaseRange | null;
   pendingMarks: Record<string, unknown> | null;
   stagedSnapshot: TUploadItem[];
@@ -413,13 +416,15 @@ export const startDetachedDictationSend = (
     if (!hasDocContent(fragment)) return;
     accountRestored = true;
     if (destinationAtom) store.set(destinationAtom, roomId);
-    restoreTextToDraft(store, input.draftKey, fragment);
+    if (input.restoreAdopted) input.restoreAdopted(fragment, null);
+    else restoreTextToDraft(store, input.draftKey, fragment);
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
-    if (owner) owner.restoreText(fragment);
+    if (input.restoreAdopted) input.restoreAdopted(fragment);
+    else if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
   };
 
@@ -848,6 +853,7 @@ export const startDetachedDictationSend = (
         completeWithinCall:
           isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
         composerFallback: mergedFallback,
+        restoreAdopted: input.restoreAdopted,
         onUploadSent: (file) => {
           const paste = sendStaged.find((item) => item.file === file)?.metadata
             .mindroomPasteAttachment;
@@ -1023,6 +1029,7 @@ export const startDetachedDictationSend = (
           batch: { fileItems: [...(sendStaged ?? []), readyVoiceItem] },
           completeWithinCall: isDeferredSend,
           composerFallback: isDeferredSend ? [] : mergedFallback,
+          restoreAdopted: input.restoreAdopted,
           onTextConsumed: isDeferredSend
             ? (unsent, stop) => {
                 // On exit the empty fallback still distinguishes an unsent caption from a sent one.

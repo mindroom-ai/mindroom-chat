@@ -1576,6 +1576,9 @@ describe('RoomInput', () => {
     'retry',
     'retry rejected',
     'retry partially rejected',
+    'voice upload failure',
+    'dictation discard',
+    'pruned retry paste',
     'cancel retry',
     'use original',
     'remove',
@@ -1588,6 +1591,27 @@ describe('RoomInput', () => {
     'only sends the recovered Compact caption from its attachment board (%s)',
     async (action) => {
       const store = createStore();
+      const prunedPaste = action === 'pruned retry paste';
+      if (prunedPaste) {
+        const fake = await import('fake-indexeddb');
+        const storage = new Map<string, string>();
+        const stub = (name: string, value: unknown) => {
+          const before = Object.getOwnPropertyDescriptor(globalThis, name);
+          Object.defineProperty(globalThis, name, { configurable: true, value });
+          onTestFinished(() => {
+            if (before) Object.defineProperty(globalThis, name, before);
+            else Reflect.deleteProperty(globalThis, name);
+          });
+        };
+        for (const [name, value] of Object.entries(fake))
+          if (name.startsWith('IDB')) stub(name, value);
+        stub('indexedDB', new fake.IDBFactory());
+        stub('localStorage', {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, value),
+          removeItem: (key: string) => storage.delete(key),
+        });
+      }
       const renderers = new Set<ReactTestRenderer>();
       const mount = async (props: Parameters<typeof renderRoomInput>[1]) => {
         const { renderer } = await renderRoomInput(store, props);
@@ -1606,7 +1630,7 @@ describe('RoomInput', () => {
       });
       const threadId = '$confirmed-batch';
       const source = await mount({ pendingPane: { context: ROOM_ID } });
-      const { second, caption } = await stageCompactBatch(store);
+      const { second, caption } = await stageCompactBatch(store, prunedPaste);
       const third =
         action === 'retry partially rejected' ? new File(['third'], 'third.txt') : undefined;
       if (third) act(() => stageUploadItems(store, [createUploadItem(third)], [third]));
@@ -1716,6 +1740,42 @@ describe('RoomInput', () => {
           expect(content).toHaveProperty(['m.relates_to', 'event_id'], threadId);
         return;
       }
+      if (prunedPaste) {
+        const name = second.originalFile.name;
+        const kept = () => keptPastes.readKeptPasteTexts(USER_ID, [name], key);
+        await vi.waitFor(() => expect(store.get(draft)).not.toEqual([]));
+        expect((await kept()).get(name)).toBe('paste');
+        const retry = createDeferred<{ event_id: string }>();
+        mxState.sendMessage.mockReturnValueOnce(retry.promise);
+        let retrying!: Promise<void>;
+        onTestFinished(async () => {
+          retry.resolve({ event_id: '$unused-retry' });
+          await retrying;
+        });
+        await act(async () => {
+          retrying = getPrimarySendButton(owner).props.onClick();
+          await vi.waitFor(() => expect(sentBodies()).toHaveLength(3));
+        });
+        expect(store.get(draft)).toEqual([]);
+        // The other tab sees the same disk data, but has no in-memory pending claim.
+        await keptPastes.forgetPastesOutsideDraft(USER_ID, key, new Set());
+        expect((await kept()).size).toBe(0);
+        await act(async () => {
+          retry.reject(new Error('Retry rejected'));
+          await retrying;
+        });
+        await vi.waitFor(() => expect(store.get(draft)).not.toEqual([]));
+        const reloaded = createStore();
+        const reopened = await renderRoomInput(reloaded, app);
+        onTestFinished(() => {
+          act(() => reopened.renderer.unmount());
+        });
+        const reopenedBoard = composerUploadItemsAtom(ROOM_ID, app.appDraftView);
+        await vi.waitFor(() => expect(reloaded.get(reopenedBoard)).toHaveLength(1));
+        expect(await reloaded.get(reopenedBoard)[0]!.originalFile.text()).toBe('paste');
+        expect(getRoomInputPasteMarkerFileNames(reloaded.get(draft))).toEqual(new Set([name]));
+        return;
+      }
       const other = await mount(sdkOwns ? app : sdk);
       const enter = () =>
         other.root.findByType(CustomEditor).props.onKeyDown({
@@ -1754,6 +1814,75 @@ describe('RoomInput', () => {
       const board = composerUploadItemsAtom(ROOM_ID, sdkOwns ? sdk.view : app.appDraftView);
       expect(store.get(board)[0]?.file).toBe(second.file);
 
+      if (action === 'voice upload failure' || action === 'dictation discard') {
+        const saveOwner = () => owner.root.findByType(CustomEditor).props.onChange();
+        const clearOnChange = () => {
+          editorOutputState.emptyEditor = true;
+          saveOwner();
+        };
+        editorMocks.restoreEditorContent.mockImplementationOnce((editor, fragment) => {
+          editor.children = fragment;
+          editorOutputState.emptyEditor = false;
+          saveOwner();
+        });
+        if (action === 'voice upload failure') {
+          const upload = createDeferred<{ content_uri: string }>();
+          await openVoiceRecorder(owner);
+          const recorder = voiceRecorderState.byView.get(app.view)!;
+          voiceRecorderState.send.mockImplementationOnce(async () => {
+            if (recorder.onSendStopRequest?.() === false) return false;
+            await recorder.onSendRecording(
+              new File(['voice'], 'voice.m4a'),
+              900,
+              undefined,
+              undefined
+            );
+            return true;
+          });
+          mxState.uploadContent.mockReturnValueOnce(upload.promise);
+          const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+          onTestFinished(() => log.mockRestore());
+          let sendingVoice!: Promise<unknown>;
+          await act(async () => {
+            const pressing: Promise<void> = getPrimarySendButton(owner).props.onClick();
+            sendingVoice = pressing.catch((error: unknown) => error);
+            await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledOnce());
+            clearOnChange();
+          });
+          expect(store.get(draft)).toEqual([]);
+          await act(async () => {
+            upload.reject(new Error('Voice upload refused'));
+            expect(await sendingVoice).toBeInstanceOf(Error);
+            store.set(liveCaptureAtom, undefined);
+          });
+        } else {
+          const session = createDictationSession({});
+          vi.spyOn(session, 'finish').mockResolvedValue({
+            status: 'failed',
+            failedSegments: 1,
+            completedSegments: 0,
+            errorMessage: 'Transcription failed',
+          });
+          dictationState.getLiveStatus.mockReturnValue('sendable');
+          dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+          await act(async () => {
+            await getPrimarySendButton(owner).props.onClick();
+            clearOnChange();
+          });
+          expect(store.get(draft)).toEqual([]);
+          const [failed] = store.get(detachedDictationSendsAtom).values();
+          expect(failed?.status).toBe('failed');
+          dictationState.getLiveStatus.mockReturnValue('idle');
+          await act(async () => failed!.discard());
+        }
+        expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+        expect.soft(getPrimarySendButton(other).props.disabled).toBe(true);
+        await act(async () => enter());
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+        await act(async () => getPrimarySendButton(owner).props.onClick());
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt', second.file.name, caption]);
+        return;
+      }
       if (action === 'cancel retry') {
         act(() =>
           store.set(roomUploadAtomFamily(second.file), {

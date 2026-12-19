@@ -59,13 +59,9 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
-  adoptedCaptionBoardAtomFamily,
-  adoptedCaptionOf,
-  captureDraftGeneration,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
-  isDraftSessionRetained,
   type IReplyDraft,
   keepReplyDraft,
   parseSpaceThreadsDraftKey,
@@ -73,7 +69,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
-import { restoreAdoptedUploadCaption } from './recoverUploadDraft';
+import { captureAdoptedCaptionRollback, captureUploadRecovery } from './recoverUploadDraft';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
@@ -714,6 +710,8 @@ export function RoomInput({
         threadView: view !== undefined,
       }),
       snapshotText: () => structuredClone(editor.children),
+      captureAdopted: () =>
+        captureAdoptedCaptionRollback(store, mx, userId, textKey, roomId, attachments.access),
       resetText: () => {
         resetEditor(editor);
         resetEditorHistory(editor);
@@ -725,8 +723,10 @@ export function RoomInput({
       clearConsumedReply: clearReplyDraft,
     }),
     [
+      attachments.access,
       clearReplyDraft,
       editor,
+      mx,
       replyDraft,
       restoreSentText,
       room,
@@ -964,7 +964,7 @@ export function RoomInput({
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       if (passive) return;
       const sameAccount = captureAccountGuard(store);
-      const sameGeneration = captureDraftGeneration(userId);
+      const mayRecover = captureUploadRecovery(store, userId);
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (voiceActive && voice.blocksSubmit()) return;
@@ -1064,6 +1064,7 @@ export function RoomInput({
           deferredDraft,
           prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
+          restoreAdopted: preExistingContent ? composer.captureAdopted() : undefined,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
           dismissLostNotices: () => {
@@ -1141,8 +1142,6 @@ export function RoomInput({
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
       const owner = getActiveSession()?.sessionId;
-      const mayRecover = () =>
-        sameGeneration() && (owner ? isDraftSessionRetained(owner) : sameAccount());
       const restoreForRetainedSession = (fragment: Descendant[]) => {
         if (owner && mayRecover()) restoreTextToDraft(store, textKey, fragment);
       };
@@ -1154,13 +1153,7 @@ export function RoomInput({
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
         let pendingRootModel: ThreadModelContent | undefined;
-        const binding = store.get(adoptedCaptionBoardAtomFamily(textKey));
-        const adoptedCaption =
-          textContent &&
-          binding?.board === attachments.itemsAtom &&
-          items.some((item) => adoptedCaptionOf.get(item) === binding.token)
-            ? binding.token
-            : undefined;
+        const restoreAdopted = textContent ? composer.captureAdopted() : undefined;
         const release = attachments.access.protectPasteItems(items);
         const pending = claimPendingUpload(
           store,
@@ -1170,25 +1163,18 @@ export function RoomInput({
             room,
             fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
-            captionDraft: textContent ? composer.snapshotText() : undefined,
-            adoptedCaption,
+            captionDraft: textContent
+              ? { fragment: composer.snapshotText(), restoreAdopted }
+              : undefined,
             mayRecover,
             items,
           },
           (stop, fragment) => {
             if (fragment && mayRecover()) {
-              if (stop === 'restore' && sameAccount()) {
-                if (adoptedCaption)
-                  restoreAdoptedUploadCaption(
-                    store,
-                    textKey,
-                    roomId,
-                    attachments.access,
-                    adoptedCaption,
-                    fragment
-                  );
-                else sessions.restoreText(composerContext, fragment);
-              } else restoreForRetainedSession(fragment);
+              if (restoreAdopted) restoreAdopted(fragment, stop === 'dispose' ? null : undefined);
+              else if (stop === 'restore' && sameAccount())
+                sessions.restoreText(composerContext, fragment);
+              else restoreForRetainedSession(fragment);
             }
             if (sameAccount()) {
               if (pendingRootModel && stop !== 'dispose')

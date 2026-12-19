@@ -298,7 +298,11 @@ const claimTestUpload = (
     getDefaultStore(),
     key,
     mx as never,
-    { room: { roomId: '!room:example.org' } as never, items, captionDraft },
+    {
+      room: { roomId: '!room:example.org' } as never,
+      items,
+      captionDraft: captionDraft && { fragment: captionDraft },
+    },
     onFinish
   );
 

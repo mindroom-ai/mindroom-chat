@@ -1,7 +1,12 @@
 import type { createStore } from 'jotai';
+import type { MatrixClient } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
+import { isClientDeactivated } from '../matrix/client/closeClient';
+import { getActiveSession } from '../matrix/session/sessions';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { isEmptyEditor } from '../editor/utils';
 import type { TUploadItem } from '../matrix/state/upload';
+import { captureAccountGuard } from './capture/liveCapture';
 import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
 import { pendingUploadRecoveryWritesAtom } from './pendingUploadSend';
@@ -9,43 +14,60 @@ import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import {
   adoptedCaptionBoardAtomFamily,
   adoptedCaptionOf,
+  captureDraftGeneration,
+  composerOfferAtom,
+  isDraftSessionRetained,
   getBlockedCaptionDraftKey,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
 
-/** Restore a retry against the board that actually holds its adopted files now. */
-export const restoreAdoptedUploadCaption = (
-  store: ReturnType<typeof createStore>,
-  draftKey: string,
-  roomId: string,
-  attachments: RoomInputAttachmentAccess,
-  token: symbol,
+export const captureUploadRecovery = (store: ReturnType<typeof createStore>, userId: string) => {
+  const sameAccount = captureAccountGuard(store);
+  const current = captureDraftGeneration(userId);
+  const owner = getActiveSession()?.sessionId;
+  return () => current() && (owner ? isDraftSessionRetained(owner) : sameAccount());
+};
+
+export type AdoptedCaptionRollback = (
   caption: Descendant[] | undefined,
-  offscreen = false
-): boolean => {
-  const { board } = attachments;
-  const members = board
-    ? store.get(board).filter((item) => adoptedCaptionOf.get(item) === token)
-    : [];
-  // The SDK view may have closed before a successor took the enrolled items.
-  if (offscreen && members.length === 0) return false;
-  if (!caption || isEmptyEditor({ children: caption })) return true;
-  const draft = roomIdToMsgDraftAtomFamily(draftKey);
-  if (store.get(draft).length) {
-    if (members.length)
-      attachments.restage?.(
-        roomId,
-        members.map((item) => item.file),
-        draftKey
-      );
-    restoreTextToDraft(store, getBlockedCaptionDraftKey(draftKey), caption);
-  } else {
-    if (board && members.length)
-      store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
-    store.set(draft, caption);
-  }
-  return true;
+  owner?: RoomInputAttachmentAccess | null
+) => void;
+
+/** Take only a caption attached to this board, before a send empties the shared draft. */
+export const captureAdoptedCaptionRollback = (
+  store: ReturnType<typeof createStore>,
+  mx: MatrixClient,
+  userId: string,
+  key: string,
+  roomId: string,
+  origin: RoomInputAttachmentAccess
+): AdoptedCaptionRollback | undefined => {
+  const binding = store.get(adoptedCaptionBoardAtomFamily(key));
+  if (!binding || binding.board !== origin.board) return undefined;
+  const { token, board } = binding;
+  const items = store.get(board);
+  const belongs = (item: TUploadItem) => adoptedCaptionOf.get(item) === token;
+  if (!items.some(belongs)) return undefined;
+  const mayRecover = captureUploadRecovery(store, userId);
+  const sameAccount = captureAccountGuard(store);
+  const draft = roomIdToMsgDraftAtomFamily(key);
+  const eligible = composerOfferAtom(key, [], resolveCanonicalThreadRootId, { adopted: token });
+  return (caption, owner = origin) =>
+    offerUploadRecovery(store, userId, key, caption, items, mayRecover, (fragment) => {
+      const current = sameAccount() && !isClientDeactivated(mx) ? owner?.board : undefined;
+      const live = current && store.get(current);
+      if (current && live?.some(belongs)) {
+        if (store.get(eligible) === 'empty' && live.every(belongs)) {
+          store.set(adoptedCaptionBoardAtomFamily(key), { board: current, token });
+          store.set(draft, fragment);
+          return;
+        }
+        const files = live.filter(belongs).map(({ file }) => file);
+        owner?.restage?.(roomId, files, key);
+      }
+      restoreTextToDraft(store, getBlockedCaptionDraftKey(key), fragment);
+    });
 };
 
 /** Offer one failed caption, together with its live board and any recoverable pastes. */
@@ -55,14 +77,15 @@ export const offerUploadRecovery = (
   draftKey: string,
   caption: Descendant[] | undefined,
   unsent: readonly TUploadItem[],
-  mayRecover: () => boolean
+  mayRecover: () => boolean,
+  restore = (fragment: Descendant[]) =>
+    restoreTextToDraft(store, getBlockedCaptionDraftKey(draftKey), fragment)
 ): void => {
-  if (!mayRecover()) return;
+  if (!caption || isEmptyEditor({ children: caption }) || !mayRecover()) return;
   const publish = () => {
-    if (caption && !isEmptyEditor({ children: caption }) && mayRecover())
-      restoreTextToDraft(store, getBlockedCaptionDraftKey(draftKey), caption);
+    if (mayRecover()) restore(caption);
   };
-  const names = getRoomInputPasteMarkerFileNames(caption ?? []);
+  const names = getRoomInputPasteMarkerFileNames(caption);
   // Only prepared, undelivered pastes with a surviving marker may be kept.
   const pastes = unsent.flatMap(({ metadata, originalFile, prepError }) => {
     const name = metadata.mindroomPasteAttachment?.fileName;

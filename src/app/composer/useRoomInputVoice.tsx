@@ -72,12 +72,15 @@ import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import type { VoiceComposer } from './voiceHoldShortcut';
 
+import type { AdoptedCaptionRollback } from './recoverUploadDraft';
+
 type VoiceComposerAdapter = {
   getContext: () => Pick<
     PendingVoiceSendContext,
     'roomId' | 'room' | 'threadId' | 'replyDraft' | 'threadingEnabled' | 'threadView'
   >;
   snapshotText: () => Descendant[];
+  captureAdopted?: () => AdoptedCaptionRollback | undefined;
   resetText: () => void;
   restoreText: (roomId: string, fragment: Descendant[], threadId?: string) => void;
   clearConsumedReply: (context: Pick<PendingVoiceSendContext, 'roomId' | 'replyDraft'>) => void;
@@ -144,6 +147,7 @@ type PendingVoiceComposerBundle = {
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   composerFallback?: Descendant[];
+  restoreAdopted?: AdoptedCaptionRollback;
   companionItems: TUploadItem[];
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
@@ -157,7 +161,14 @@ type PendingVoiceComposerBundle = {
 
 export const useRoomInputVoice = ({
   mx,
-  composer: { getContext, snapshotText, resetText, restoreText, clearConsumedReply },
+  composer: {
+    getContext,
+    snapshotText,
+    captureAdopted,
+    resetText,
+    restoreText,
+    clearConsumedReply,
+  },
   attachments: attachmentAccess,
   transport: { createVoiceUploadItems, uploadItem, uploadItemWhileStaged, sendVoiceItem },
   sessions: { hasActiveSendSession, startSendSession },
@@ -334,7 +345,9 @@ export const useRoomInputVoice = ({
     const bundle = pendingVoiceComposerBundleRef.current;
     if (bundle?.composerReset && !bundle.handedOff && bundle.composerFallback) {
       const userId = mx.getUserId();
-      if (sameAccount) {
+      if (bundle.restoreAdopted) {
+        bundle.restoreAdopted(bundle.composerFallback, sameAccount ? undefined : null);
+      } else if (sameAccount) {
         restoreText(bundle.roomId, bundle.composerFallback, bundle.composerThreadId);
       } else if (userId && draftRecoveryEligibility(userId)) {
         // Left, not signed out: the caption waits in the stored draft of the account it was
@@ -571,6 +584,7 @@ export const useRoomInputVoice = ({
               context: liveContext,
               completeWithinCall: true,
               composerFallback: composerBundle?.composerFallback,
+              restoreAdopted: composerBundle?.restoreAdopted,
               composerContext: composerBundle
                 ? { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId }
                 : undefined,
@@ -689,6 +703,7 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         composerFallback: content ? snapshotText() : undefined,
+        restoreAdopted: content ? captureAdopted?.() : undefined,
         companionItems,
         stagedList,
         hasVisibleFiles,
@@ -715,6 +730,7 @@ export const useRoomInputVoice = ({
     },
     [
       attachmentAccess,
+      captureAdopted,
       defaultMidTurnModeRef,
       getContext,
       hasVisibleFiles,

@@ -3,10 +3,14 @@ import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { TUploadItem } from '../matrix/state/upload';
+import type { AdoptedCaptionRollback } from './recoverUploadDraft';
 
 export type PendingUploadStop = 'restore' | 'dispose';
 
-export type SendDraftSnapshot = { fragment?: Descendant[] };
+export type SendDraftSnapshot = {
+  fragment?: Descendant[];
+  restoreAdopted?: AdoptedCaptionRollback;
+};
 
 export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] | undefined => {
   if (!draft) return undefined;
@@ -20,7 +24,6 @@ export type PendingUploadSend = {
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
-  adoptedCaption?: symbol;
   mayRecover?: () => boolean;
   items: TUploadItem[];
   cancellable: boolean;
@@ -48,15 +51,10 @@ export const claimPendingUpload = (
   store: ReturnType<typeof createStore>,
   key: string,
   mx: MatrixClient,
-  {
-    captionDraft,
-    ...details
-  }: Pick<
+  details: Pick<
     PendingUploadSend,
-    'room' | 'caption' | 'items' | 'fromCompact' | 'adoptedCaption' | 'mayRecover'
-  > & {
-    captionDraft?: Descendant[];
-  },
+    'room' | 'caption' | 'items' | 'fromCompact' | 'mayRecover' | 'captionDraft'
+  >,
   onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
 ): PendingUploadSend | undefined => {
   if (store.get(pendingUploadSendsAtom).has(key) || isClientClosed(mx)) return undefined;
@@ -68,7 +66,6 @@ export const claimPendingUpload = (
   };
   const pending: PendingUploadSend = {
     ...details,
-    captionDraft: captionDraft ? { fragment: captionDraft } : undefined,
     cancellable: true,
     active: () => store.get(pendingUploadSendsAtom).get(key) === pending,
     admit: () => {

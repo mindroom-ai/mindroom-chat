@@ -791,7 +791,7 @@ export const composerOfferAtom = (
   key: [string, string, string?] | string,
   offer: Descendant[],
   confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
-  ownPendingUpload?: PendingUploadSend,
+  ignore?: { pending?: PendingUploadSend; adopted?: symbol },
   adoptingView?: string
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
@@ -824,11 +824,15 @@ export const composerOfferAtom = (
           (registered.includes(adoptingView) &&
             get(voiceDraftRestoresAtom).get(userId) !== null))) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
-      (!!pendingUpload && pendingUpload !== ownPendingUpload) ||
+      (!!pendingUpload && pendingUpload !== ignore?.pending) ||
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
         return (
-          get(items).length || get(items.pendingStaging) || get(composerReplyDraftAtom(roomId, v))
+          get(items).some(
+            (item) => !ignore?.adopted || adoptedCaptionOf.get(item) !== ignore.adopted
+          ) ||
+          get(items.pendingStaging) ||
+          get(composerReplyDraftAtom(roomId, v))
         );
       });
     const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
