@@ -1090,7 +1090,8 @@ export function RoomRowsTimeline({
       events: roomRows,
       hasContentAfter: hasContentAfterRoomRow,
       readHistoricalActivity,
-      isSkipped: isHiddenBeforeFolding,
+      isSkipped: (event) =>
+        isHiddenBeforeFolding(event) || hiddenCanvasIds.has(event.getId() ?? ''),
       isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
@@ -1106,6 +1107,7 @@ export function RoomRowsTimeline({
     findSearching,
     timelineSetForRow,
     isHiddenBeforeFolding,
+    hiddenCanvasIds,
     hasContentAfterRoomRow,
     latestAtTop,
     membershipFolds.view,

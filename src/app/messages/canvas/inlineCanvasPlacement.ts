@@ -293,15 +293,18 @@ export const useInlineCanvasPlacement = ({
     drawn.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
   }, [drawn, revisions]);
   const claimed = useSyncExternalStore(drawn.subscribe, drawn.getIds);
-  // Parking is only for the first placement; a released claim goes back to its own row.
-  const previouslyDrawn = useRef(new Set<string>());
+  // A scope-level heartbeat can resume a run, but can't take back a usable standalone row.
+  // After the first fallback or placement, only a claim can hide the row again.
+  const parkingEnded = useRef(new Set<string>());
   useLayoutEffect(() => {
-    for (const id of claimed) previouslyDrawn.current.add(id);
-    for (const id of previouslyDrawn.current)
-      if (!index.notices.has(id)) previouslyDrawn.current.delete(id);
-  }, [claimed, index]);
+    const ended = parkingEnded.current;
+    for (const id of index.notices.keys()) {
+      if (!parked.has(id) || claimed.has(id)) ended.add(id);
+    }
+    for (const id of ended) if (!index.notices.has(id)) ended.delete(id);
+  }, [claimed, index, parked]);
   const hidden = useRef<ReadonlySet<string>>(new Set());
-  const nextHidden = new Set([...parked].filter((id) => !previouslyDrawn.current.has(id)));
+  const nextHidden = new Set([...parked].filter((id) => !parkingEnded.current.has(id)));
   for (const id of claimed) if (revisions.has(id)) nextHidden.add(id);
   if (
     nextHidden.size !== hidden.current.size ||
