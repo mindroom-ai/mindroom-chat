@@ -244,7 +244,7 @@ export const useInlineCanvasPlacement = ({
       offSyncedEdit();
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(MatrixEventEvent.Replaced, onReplaced);
-      room.off(RoomEvent.Redaction, refresh);
+      room.removeListener(RoomEvent.Redaction, refresh);
     };
   }, [enabled, index, mx, room]);
   const [drawn] = useState(createDrawnSecretRequests);
