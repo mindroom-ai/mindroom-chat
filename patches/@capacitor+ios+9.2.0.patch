@@ -1,13 +1,15 @@
 diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift b/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
-index 19272e6..e4f3504 100644
+index 19272e6..ff5acff 100644
 --- a/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
 +++ b/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
-@@ -21,6 +21,16 @@ extension Notification.Name {
+@@ -21,6 +21,18 @@ extension Notification.Name {
      public static let capacitorSceneOpenURL = Notification.Name(rawValue: "CapacitorSceneOpenURLNotification")
      public static let capacitorSceneOpenUniversalLink =
          Notification.Name(rawValue: "CapacitorSceneOpenUniversalLinkNotification")
 +    public static let capacitorWebViewNavigationStarted =
 +        Notification.Name(rawValue: "CapacitorWebViewNavigationStartedNotification")
++    public static let capacitorWebViewNavigationCommitted =
++        Notification.Name(rawValue: "CapacitorWebViewNavigationCommittedNotification")
 +    public static let capacitorWebViewNavigationFinished =
 +        Notification.Name(rawValue: "CapacitorWebViewNavigationFinishedNotification")
 +    public static let capacitorWebViewNavigationFailed =
@@ -67,7 +69,7 @@ index 2a98ee1..f5f8eb2 100644
                  } else {
                      urlSchemeTask.didReceive(httpResponse!)
 diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
-index be3f579..08b16e6 100644
+index be3f579..de6bc33 100644
 --- a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
 +++ b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
 @@ -16,13 +16,28 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
@@ -99,7 +101,7 @@ index be3f579..08b16e6 100644
          contentController.removeScriptMessageHandler(forName: handlerName)
      }
  
-@@ -43,6 +58,8 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -43,6 +58,14 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -108,7 +110,13 @@ index be3f579..08b16e6 100644
          // Reset the bridge on each navigation
          bridge?.reset()
      }
-@@ -129,6 +146,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
++
++    // The force unwrap is part of the protocol declaration, so we should keep it.
++    // swiftlint:disable:next implicitly_unwrapped_optional
++    open func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
++        NotificationCenter.default.post(name: .capacitorWebViewNavigationCommitted, object: webView)
++    }
+@@ -129,6 +152,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -116,7 +124,7 @@ index be3f579..08b16e6 100644
          if case .initialLoad(let isOpaque) = webViewLoadingState {
              webView.isOpaque = isOpaque
              webViewLoadingState = .subsequentLoad
-@@ -139,6 +157,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -139,6 +163,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -128,7 +136,7 @@ index be3f579..08b16e6 100644
          if case .initialLoad(let isOpaque) = webViewLoadingState {
              webView.isOpaque = isOpaque
              webViewLoadingState = .subsequentLoad
-@@ -155,6 +178,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -155,6 +184,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -140,7 +148,7 @@ index be3f579..08b16e6 100644
          if let errorURL = bridge?.config.errorPathURL {
              webView.load(URLRequest(url: errorURL))
          }
-@@ -164,8 +192,23 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -164,8 +198,23 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      }
  
      open func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -164,7 +172,7 @@ index be3f579..08b16e6 100644
          webView.reload()
      }
  
-@@ -269,6 +312,12 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -269,6 +318,12 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
  
      open func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
  

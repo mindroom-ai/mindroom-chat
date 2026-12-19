@@ -173,6 +173,21 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(unrelated, MindRoomDiagnosticState(osLogStatus: .available, webkitTerminationReason: .crash))
     }
 
+    func testProcessMarkerCutsOffMemoryBeforeLaterDispatchForTheSamePID() {
+        let state = details([
+            log("[PID=456] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -5),
+            log("WebContent[123] phys_footprint_mb: 32", at: -3, category: "PerformanceLogging"),
+            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch:", at: -2),
+            log("WebContent[123] phys_footprint_mb: 64", at: -1, category: "PerformanceLogging"),
+            log("[pageProxyID=1, webPageID=2, PID=123] WebPageProxy::dispatchProcessDidTerminate: reason=Crash",
+                at: -0.1, category: "Loading")
+        ])
+        XCTAssertEqual(state.webkitTerminationReason, .crash, "Keep the reason from the dispatch")
+        XCTAssertEqual(state.webContentFootprintMb, 32)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 3_000)
+        XCTAssertEqual(state.webContentMemory?.readings.map(\.metrics), [["phys_footprint_mb": 32]])
+    }
+
     func testSamePageDispatchDoesNotMergeAcrossTheCallbackOutsideTheTolerance() {
         let state = details([
             log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 123)", at: -0.05),

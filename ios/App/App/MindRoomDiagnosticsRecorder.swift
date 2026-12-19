@@ -50,6 +50,10 @@ final class MindRoomDiagnosticsRecorder {
         resourceHistory.startPressureMonitoring()
 
         observe(.capacitorWebViewNavigationStarted, as: .navigationStarted)
+        observe(.capacitorWebViewNavigationCommitted) { [weak self] notification in
+            // A provisional load can fail while the traced document remains active.
+            self?.resourceHistory.clearSamples(for: notification.object as? WKWebView)
+        }
         observe(.capacitorWebViewNavigationFinished, as: .navigationFinished)
         observe(.capacitorWebViewNavigationFailed, as: .navigationFailed)
         observe(.capacitorWebViewNavigationProvisionalFailed, as: .navigationProvisionalFailed)
@@ -199,7 +203,7 @@ final class MindRoomDiagnosticsRecorder {
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         var webKitExit: TerminationMarker?
-        var loggedWebKitPIDs: Set<Int> = []
+        var firstWebKitExitByPID: [Int: Date] = [:]
         var extensionExits: [(pid: Int, date: Date)] = []
         let ordered = entries.sorted { $0.date < $1.date }
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
@@ -229,18 +233,23 @@ final class MindRoomDiagnosticsRecorder {
                 } else {
                     continue
                 }
-                if let pid { loggedWebKitPIDs.insert(pid) }
+                if let pid, firstWebKitExitByPID[pid] == nil {
+                    firstWebKitExitByPID[pid] = date
+                }
             }
         }
         details.webkitTerminationReason = webKitExit?.reason
         // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
         // marker's PID does not identify this process, even if it was logged late.
         let extensionExit = extensionExits.lazy
-            .filter { exit in webKitExit?.pid.map { $0 == exit.pid } ?? !loggedWebKitPIDs.contains(exit.pid) }
+            .filter { exit in webKitExit?.pid.map { $0 == exit.pid } ?? (firstWebKitExitByPID[exit.pid] == nil) }
             .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }
         let terminatedPID = webKitExit?.pid ?? extensionExit?.pid
 
-        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt, extensionExit?.date ?? terminatedAt)
+        // Dispatch can refine the reason without moving the process exit boundary forward.
+        let processExitDate = terminatedPID.flatMap { firstWebKitExitByPID[$0] }
+        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt,
+                               processExitDate ?? terminatedAt, extensionExit?.date ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
                 if let terminatedPID,
@@ -269,7 +278,7 @@ final class MindRoomDiagnosticsRecorder {
             }
         }
         // Keep the best-effort memory fallback only when no older marker named a PID.
-        if terminatedPID != nil || loggedWebKitPIDs.isEmpty {
+        if terminatedPID != nil || firstWebKitExitByPID.isEmpty {
             let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, pid: terminatedPID)
             details.webContentMemory = memory.history
             if let summary = memory.summary {
@@ -379,14 +388,14 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     private func observe(_ notificationName: Notification.Name, as eventName: MindRoomDiagnosticEventName) {
+        observe(notificationName) { [weak self] notification in
+            self?.recordNavigation(eventName, notification: notification)
+        }
+    }
+
+    private func observe(_ name: Notification.Name, using observer: @escaping @Sendable (Notification) -> Void) {
         notificationTokens.append(
-            NotificationCenter.default.addObserver(
-                forName: notificationName,
-                object: nil,
-                queue: .main
-            ) { [weak self] notification in
-                self?.recordNavigation(eventName, notification: notification)
-            }
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: observer)
         )
     }
 
@@ -394,7 +403,6 @@ final class MindRoomDiagnosticsRecorder {
         onMain { [self] in
             let webView = notification.object as? WKWebView
             var data = webViewState(webView)
-            if name == .navigationStarted { resourceHistory.clearSamples(for: webView) }
             if name == .webViewTerminated {
                 (data.preExitResources, data.preExitActivity) = resourceHistory.freeze(for: webView)
             }

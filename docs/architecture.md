@@ -39,7 +39,8 @@ Each stage is mirrored at most once per tracked open, and delayed stages for ope
 A trail can start midway through an open or end before its terminal milestone.
 Hiding or resuming the page does not reset it; use the native scene events to line up the observations around foreground resume.
 
-Navigation and turning tracing off discard the current JavaScript trail but do not change the saved trail.
+A committed navigation or turning tracing off discards the current JavaScript trail without changing the saved trail.
+A provisional navigation that fails before replacing the document leaves its live trail in place.
 When Capacitor reports a WebContent exit, the native journal freezes the trail on that `webview.terminated` event before reload.
 Attach app logs exports legacy gauges and host pressure in `data.preExitResources`, even if Deep trace is off at export time.
 The optional `data.preExitActivity` holds the additional recent gauges, coarse checkpoints with all available gauges, and milestones.

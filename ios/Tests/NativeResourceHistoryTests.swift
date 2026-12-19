@@ -138,6 +138,48 @@ final class NativeResourceHistoryTests: XCTestCase {
         XCTAssertEqual(afterClear.count, initialCount + 1, "Clear must work before another exit")
         XCTAssertEqual(try XCTUnwrap(afterClear.last) as NSDictionary, expectedExit as NSDictionary)
     }
+
+    func testFailedProvisionalNavigationPreservesCaptureInTheSurvivingDocument() async throws {
+        let (_, webView) = try await loadNativeTestFixture()
+        let delegate = try XCTUnwrap(webView.navigationDelegate as? WebViewDelegationHandler)
+        _ = try await webView.callAsyncJavaScript("""
+            return await Capacitor.nativePromise('MindRoomDiagnostics', 'recordResourceSample', {
+              reason: 'start', gauges: { dom_nodes: 12 }
+            });
+            """, arguments: [:], in: nil, contentWorld: .page)
+
+        // Drive the real delegate and notifications without network requests or replacing the fixture document.
+        delegate.webView(webView, didStartProvisionalNavigation: nil)
+        delegate.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.notConnectedToInternet))
+        _ = try await webView.callAsyncJavaScript("""
+            const send = (method, options) => Capacitor.nativePromise('MindRoomDiagnostics', method, options);
+            await send('recordResourceSample', { reason: 'interval', gauges: { dom_nodes: 19 } });
+            return await send('recordThreadMilestone', { open: 1, phase: 'thread.open.start' });
+            """, arguments: [:], in: nil, contentWorld: .page)
+
+        try await terminateAndWaitForReload(webView)
+        let exits = try await readExits(webView)
+        let data = try XCTUnwrap(exits.last?["data"] as? [String: Any])
+        let resources = try XCTUnwrap(data["preExitResources"] as? [String: Any])
+        let samples = try XCTUnwrap(resources["samples"] as? [[String: Any]])
+        XCTAssertEqual(samples.compactMap { ($0["gauges"] as? [String: Int])?["dom_nodes"] }, [12, 19])
+        let activity = try XCTUnwrap(data["preExitActivity"] as? [String: Any])
+        let milestones = try XCTUnwrap(activity["milestones"] as? [[String: Any]])
+        XCTAssertEqual(milestones.compactMap { $0["phase"] as? String }, ["thread.open.start"])
+    }
+
+    func testCommittedNavigationRequiresANewStart() throws {
+        let webView = WKWebView()
+        let history = MindRoomDiagnosticsRecorder.shared.resourceHistory
+        XCTAssertTrue(history.recordSample(["reason": "start", "gauges": ["dom_nodes": 12]], from: webView))
+        WebViewDelegationHandler().webView(webView, didCommit: nil)
+        XCTAssertFalse(history.recordSample(["reason": "interval", "gauges": ["dom_nodes": 19]], from: webView))
+        XCTAssertFalse(history.recordMilestone(["open": 1, "phase": "thread.open.start"], from: webView))
+        XCTAssertTrue(history.recordSample(["reason": "start", "gauges": ["dom_nodes": 7]], from: webView))
+        let resources = try XCTUnwrap(history.freeze(for: webView).resources)
+        XCTAssertEqual(resources.samples.map(\.gauges), [["dom_nodes": 7]])
+    }
+
     func testCheckpointCoverageSurvivesBusyDaysWithoutExtraSampling() throws {
         var uptime: TimeInterval = 2
         let webView = WKWebView()
