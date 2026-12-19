@@ -32,6 +32,7 @@ export const PAGE_ZOOM_WITNESS_ID = 'page-zoom-witness';
 
 export const expectPageZoom = async (page: Page, zoom: number) => {
   await page.evaluate((id) => {
+    if (document.getElementById(id)) return;
     const witness = document.createElement('div');
     witness.id = id;
     // Compare a laid-out rem against an em at the browser's initial font size.

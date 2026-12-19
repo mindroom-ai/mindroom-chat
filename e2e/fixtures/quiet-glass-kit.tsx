@@ -513,6 +513,20 @@ if (params.has('buttonRollout')) {
   void import('@mindroom/client-sdk/ui').then(({ Button }) =>
     root.render(<ButtonRollout Button={Button} />)
   );
+} else if (params.has('configRecovery')) {
+  void import('../../src/app/shell/ConfigConfig').then(({ ConfigConfigError }) =>
+    root.render(
+      <ConfigConfigError
+        error={new Error('Example configuration is unavailable.')}
+        retry={() => {}}
+        authenticate={() => {}}
+      />
+    )
+  );
+} else if (params.has('pendingModeration')) {
+  void import('./quiet-glass-touch').then(({ PendingModeration }) =>
+    root.render(<PendingModeration />)
+  );
 } else if (params.get('actionEdges') === 'settings') {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)

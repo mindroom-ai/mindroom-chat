@@ -366,7 +366,54 @@ for (const phone of [false, true]) {
       }
     });
 
+    test('keeps the pending moderation arc distinct from the critical face @webkit', async ({
+      page,
+    }) => {
+      await page.goto(`${path}?theme=midnight&pendingModeration`);
+      await expect(page.locator('html')).toHaveClass(/\bmidnight-theme\b/);
+      const ban = page.getByRole('button', { name: 'Ban', exact: true });
+      await ban.click();
+      const confirm = page.locator('form').getByRole('button', { name: 'Ban', exact: true });
+      await expect(confirm).toHaveAttribute('type', 'submit');
+      await confirm.click();
+      await expect(confirm).toBeDisabled();
+      const face = phone ? confirm.locator(':scope > span') : confirm;
+      const background = await expectButtonContrast(face);
+      const arc = face.locator('svg path').last();
+      await expect(arc).toBeVisible();
+      const fill = await arc.evaluate((path) => getComputedStyle(path).fill);
+      expect(
+        contrastRatio(parseRgb(fill), parseRgb(background)),
+        `${fill} on ${background}`
+      ).toBeGreaterThanOrEqual(3);
+    });
+
     if (phone) {
+      test('fills the config recovery action on a narrow phone @webkit', async ({ page }) => {
+        await page.setViewportSize({ width: 320, height: 844 });
+        await page.goto(`${path}?theme=midnight&configRecovery`);
+        const retry = page.getByRole('button', { name: 'Retry', exact: true });
+        const copy = page.getByText('Failed to load client configuration file.', { exact: true });
+        const face = retry.locator(':scope > span');
+        await expect(face).toHaveCSS('background-color', 'rgb(160, 39, 63)');
+        for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
+          await setPageZoom(page, zoom);
+          await expectPageZoom(page, zoom);
+          await expectBoxedHits(retry);
+          const [root, painted, column] = await Promise.all([
+            bounds(retry),
+            bounds(face),
+            bounds(copy.locator('..')),
+          ]);
+          expect(root.width).toBeCloseTo(column.width, 0);
+          const inset = Math.max(
+            Math.abs(painted.left - root.left),
+            Math.abs(root.right - painted.right)
+          );
+          expect.soft(inset, `face fills the native root at ${zoom}%`).toBeLessThan(0.5);
+        }
+      });
+
       for (const zoom of [PAGE_ZOOM_MIN, PAGE_ZOOM_MAX]) {
         const title = `keeps both month arrows reachable at ${zoom}% Page Zoom on a narrow phone @webkit`;
         test(title, async ({ page }) => {

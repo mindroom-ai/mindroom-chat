@@ -14,6 +14,7 @@ import { ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
+import { UserModeration } from '../../src/app/members/profile/UserModeration';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../src/app/matrix/state/roomList';
 import * as profileCss from '../../src/app/desktop-profiles/ProfilesDialog.css';
@@ -121,6 +122,30 @@ export function ForkRoomTouch() {
         </MatrixClientProvider>
       </ScreenSizeProvider>
     </Provider>
+  );
+}
+
+export function PendingModeration() {
+  const [{ client, room }] = useState(() => {
+    const userId = '@moderator:example.invalid';
+    const client = createClient({
+      baseUrl: 'https://example.invalid',
+      userId,
+      fetchFn: () => Promise.reject(new Error('Unexpected fixture request.')),
+    });
+    client.ban = () => new Promise<never>(() => {});
+    return { client, room: new Room('!trail:example.invalid', client, userId) };
+  });
+  return (
+    <MatrixClientProvider value={client}>
+      <main style={{ padding: toRem(24) }}>
+        <UserModeration
+          room={room}
+          userId="@example-member:example.invalid"
+          abilities={{ ban: true, kick: false, unban: false, invite: false, changePower: false }}
+        />
+      </main>
+    </MatrixClientProvider>
   );
 }
 
