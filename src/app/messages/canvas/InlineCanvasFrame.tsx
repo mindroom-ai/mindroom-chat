@@ -345,7 +345,8 @@ function InlineCanvasPresentation({
       className={framed ? css.InlineCard : css.InlineFlow}
       {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }}
     >
-      {framed ? (
+      {/* Separate slots let the ref cleanup see the focused button before React removes it. */}
+      {framed && (
         <div className={css.InlineCardHeader}>
           <div className={css.InlineCardTitle} data-canvas-notice-title>
             <Icon size="100" src={Icons.Category} style={{ flexShrink: 0 }} />
@@ -355,9 +356,8 @@ function InlineCanvasPresentation({
           </div>
           {controls}
         </div>
-      ) : (
-        controls
       )}
+      {!framed && controls}
       {framed && note}
       <div className={framed ? css.InlineCardBody : css.InlineFlowBody}>{children}</div>
       {!framed && note}

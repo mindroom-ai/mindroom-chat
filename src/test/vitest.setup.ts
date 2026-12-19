@@ -88,6 +88,8 @@ vi.mock('../app/messages/canvas/canvasHost.css', () => ({
   StickyAnswer: 'StickyAnswer',
   SentIcon: 'SentIcon',
   InlineCard: 'InlineCard',
+  InlineFlow: 'InlineFlow',
+  InlineFlowBody: 'InlineFlowBody',
   InlineCardHeader: 'InlineCardHeader',
   InlineCardTitle: 'InlineCardTitle',
   InlineCardControls: 'InlineCardControls',
