@@ -1,5 +1,5 @@
 import React, { createRef } from 'react';
-import { Provider, atom, createStore, useAtomValue } from 'jotai';
+import { Provider, atom, createStore, useAtomValue, useStore } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
@@ -17,11 +17,19 @@ import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
   composerUploadItemsAtom,
   roomUploadAtomFamily,
+  getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   clearRoomInputDrafts,
+  forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
+  roomIdToUploadItemsAtomFamily,
 } from './roomInputDrafts';
-import { ConversationViewContext, HOME_ASK_VIEW } from '../navigation/conversationView';
+import {
+  ConversationDraftViewContext,
+  createComposerWorkSignal,
+  ConversationViewContext,
+  HOME_ASK_VIEW,
+} from '../navigation/conversationView';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { toMatrixUploadError } from '../matrix/matrix';
@@ -42,6 +50,14 @@ const mediaCompressMocks = vi.hoisted(() => ({
   compressImage: vi.fn(),
   compressVideo: vi.fn(),
 }));
+const memoCache = vi.hoisted(() => ({ revision: 0 }));
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  // Discard memoized values like Fast Refresh, without remounting or replacing state.
+  const useMemo: typeof react.useMemo = (factory, deps) =>
+    react.useMemo(factory, deps && [...deps, memoCache.revision]);
+  return { ...react, useMemo };
+});
 vi.mock('../lib/media/compressImage', () => ({
   compressImage: (...args: unknown[]) => mediaCompressMocks.compressImage(...args),
 }));
@@ -127,6 +143,7 @@ const renderHarness = (
   options?: {
     stagedListKey?: string;
     view?: string;
+    durable?: boolean;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
@@ -157,7 +174,8 @@ const renderHarness = (
       editor,
       getRoomInputDraftKey('@tester:example.org', roomId, threadId)
     ));
-    const transport = useRoomInputUploadTransport(mx as never, store, room);
+    const activeStore = useStore();
+    const transport = useRoomInputUploadTransport(mx as never, activeStore, room);
     const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
       mx: mx as never,
@@ -179,15 +197,25 @@ const renderHarness = (
     });
     return feature.board;
   };
-  const wrap = (props: { threadId?: string; roomId?: string; room?: Room } = {}) =>
+  const draftView = options?.durable
+    ? { view: options.view, composerWork: createComposerWorkSignal() }
+    : undefined;
+  const wrap = (
+    props: { threadId?: string; roomId?: string; room?: Room } = {},
+    activeStore = store
+  ) =>
     React.createElement(
       Provider,
-      { store },
+      { store: activeStore },
       options?.view !== undefined
         ? React.createElement(
             ConversationViewContext,
             { value: options.view },
-            React.createElement(Harness, props)
+            React.createElement(
+              ConversationDraftViewContext,
+              { value: draftView },
+              React.createElement(Harness, props)
+            )
           )
         : React.createElement(Harness, props)
     );
@@ -204,6 +232,7 @@ const renderHarness = (
     editor,
     renderer,
     mx,
+    rerender: (activeStore = store) => act(() => renderer.update(wrap({}, activeStore))),
     changeThread: (threadId: string) => act(() => renderer.update(wrap({ threadId }))),
     changeRoom: (roomId: string, room?: Room) =>
       act(() => renderer.update(wrap({ roomId, room: room ?? initialRoom }))),
@@ -726,6 +755,66 @@ describe('smart paste routing', () => {
 });
 
 describe('attachment staging ownership', () => {
+  it('keeps a parked batch behind independently typed text with the same caption', async () => {
+    const harness = renderHarness(undefined, { view: 'parked-batch', durable: true });
+    const { store, editor } = harness;
+    const threadId = '$parked-batch';
+    harness.changeThread(threadId);
+    editor.onChange = harness.onEditorChange;
+    const caption = 'Caption for the undelivered file';
+    await act(async () => Transforms.insertText(editor, caption));
+    const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
+    const parked = roomIdToUploadItemsAtomFamily(key);
+    const file = createUploadItem('undelivered.txt');
+    act(() => {
+      store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), [
+        { type: 'paragraph', children: [{ text: caption }] },
+      ]);
+      store.set(parked, { type: 'PUT', item: file });
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    expect(toPlainText(editor.children)).toBe(caption);
+
+    await act(async () => Transforms.delete(editor, { at: Editor.range(editor, []) }));
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(toPlainText(editor.children)).toBe(caption);
+
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
+    harness.changeThread(threadId);
+    expect(toPlainText(editor.children)).toBe(caption);
+    expect(harness.feature.access.snapshot().staged).toEqual([file]);
+    expect(store.get(parked)).toEqual([]);
+  });
+
+  it.each(['unmount', 'session ends'] as const)(
+    'finishes file preparation only for a surviving draft: %s',
+    async (exit) => {
+      let finish!: (items: TUploadItem[]) => void;
+      const prepare = vi.fn(
+        () =>
+          new Promise<TUploadItem[]>((resolve) => {
+            finish = resolve;
+          })
+      );
+      const harness = renderHarness(prepare, { view: 'stable-orchard-draft', durable: true });
+      const item = createUploadItem('notes.txt');
+      const files = harness.feature.itemsAtom;
+      act(() =>
+        harness.feature.onPaste({
+          clipboardData: { files: [item.file] },
+          preventDefault: vi.fn(),
+        } as never)
+      );
+      expect(harness.store.get(files.pendingStaging)).toBe(1);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith([item.file]));
+      act(() => harness.renderer.unmount());
+      if (exit === 'session ends') forgetComposerStateOfSession(harness.store);
+      await act(async () => finish([item]));
+      expect(harness.store.get(files.pendingStaging)).toBe(0);
+      expect(harness.store.get(files)).toEqual(exit === 'unmount' ? [item] : []);
+    }
+  );
+
   it.each([false, true])(
     'does not recover a delayed paste after logout (preparation failure: %s)',
     async (fails) => {
@@ -805,6 +894,8 @@ describe('attachment staging ownership', () => {
           preventDefault: vi.fn(),
         } as never);
       });
+      expect(harness.feature.isPreparingNow()).toBe(true);
+      expect(harness.feature.isPreparing).toBe(true);
       harness.changeThread('$paste-other');
       await act(async () => {
         Transforms.insertText(harness.editor, 'Keep this draft');
@@ -812,6 +903,7 @@ describe('attachment staging ownership', () => {
         finish(prepared);
         await Promise.resolve();
       });
+      expect(harness.feature.isPreparing).toBe(false);
       expect(harness.editor.children).toEqual([
         { type: 'paragraph', children: [{ text: 'Keep this draft' }] },
       ]);
@@ -1005,7 +1097,10 @@ describe('attachment staging ownership', () => {
     // Asked in A, the composer moves to B while the export runs, then back to A while the file
     // is prepared.
     act(() => harness.feature.attachAppLogs());
+    expect(harness.feature.isPreparingNow()).toBe(true);
+    expect(harness.feature.access.snapshot().staged).toHaveLength(0);
     harness.changeRoom(OTHER_ROOM);
+    expect(harness.feature.isPreparingNow()).toBe(false);
     await act(async () => {
       finishExport({ fileName: 'mindroom-diagnostics-x.json', blob: new Blob(['{}']) });
       await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
@@ -1018,6 +1113,7 @@ describe('attachment staging ownership', () => {
       );
     });
 
+    expect(harness.feature.isPreparingNow()).toBe(false);
     expect(harness.feature.access.snapshot(OTHER_ROOM).staged).toHaveLength(0);
     expect(harness.feature.access.snapshot(ROOM_ID).staged[0]!.file.name).toBe(
       'mindroom-diagnostics-x.json'
@@ -1053,9 +1149,11 @@ describe('attachment staging ownership', () => {
 
     await act(async () => {
       harness.feature.attachAppLogs();
+      expect(harness.feature.isPreparingNow()).toBe(true);
       await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     });
 
+    expect(harness.feature.isPreparingNow()).toBe(false);
     expect(prepare).not.toHaveBeenCalled();
     expect(harness.feature.access.snapshot().staged).toHaveLength(0);
     warn.mockRestore();
@@ -1108,30 +1206,63 @@ describe('attachment staging ownership', () => {
     });
   });
 
-  it('releases a file removed in one composer from the sends of every other', () => {
+  it('releases a handoff locally but removes a file from every send, even after unmount', () => {
     const holder = renderHarness();
+    const detached = renderHarness();
     const other = renderHarness();
     const item = createUploadItem('cancelled.txt');
+    const card = () => holder.renderer.root.findByType(UploadCardRenderer);
     act(() => {
+      holder.feature.access.append(ROOM_ID, [item]);
       holder.feature.access.enroll([item]);
-      other.feature.access.remove(ROOM_ID, [item.file]);
+      detached.feature.access.enroll([item]);
+      other.feature.access.enroll([item]);
+      other.feature.access.release(ROOM_ID, [item.file]);
     });
+    expect(other.feature.access.snapshot().enrolled).toEqual([]);
+    holder.rerender(other.store);
     expect(holder.feature.access.snapshot().enrolled).toEqual([]);
+    holder.rerender();
+    expect(holder.feature.access.snapshot().enrolled).toEqual([item]);
+    expect(card().props.canUseOriginal).toBe(false);
+    act(() => detached.renderer.unmount());
+    expect(detached.feature.access.snapshot().enrolled).toEqual([item]);
+
+    act(() => other.feature.access.remove(ROOM_ID, [item.file]));
+    expect(detached.feature.access.snapshot().enrolled).toEqual([]);
+    expect(holder.feature.access.snapshot().enrolled).toEqual([]);
+    expect(card().props.canUseOriginal).toBe(true);
   });
 
-  it('keeps a file a send claimed as the board changes it', async () => {
+  it('keeps a captured send and the board in sync when React drops memo caches', async () => {
     const harness = renderHarness();
     const { access } = harness.feature;
-    const item = createUploadItem('photo.png');
+    const sourceFile = new File(['original'], 'photo.png', { type: 'image/png' });
+    const item: TUploadItem = {
+      ...createUploadItem('photo.webp'),
+      compression: { status: 'compressed', sourceFile, originalSize: sourceFile.size },
+    };
+    const card = () => harness.renderer.root.findByType(UploadCardRenderer);
     act(() => {
       access.append(ROOM_ID, [item]);
       access.enroll([item]);
     });
-    const card = harness.renderer.root.findByType(UploadCardRenderer);
-    await act(() => card.props.setMetadata(item, { markedAsSpoiler: true }));
+
+    memoCache.revision += 1;
+    harness.rerender();
+    expect(harness.feature.access).not.toBe(access);
+    expect(card().props.canUseOriginal).toBe(false);
+    await act(() => card().props.onUseOriginal(item));
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([item]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+
+    await act(() => card().props.setMetadata(item, { markedAsSpoiler: true }));
     expect(access.snapshot().enrolled.map((entry) => entry.metadata)).toEqual([
       { markedAsSpoiler: true },
     ]);
+    act(() => access.clearEnrollment([item.file]));
+    expect(harness.feature.access.snapshot().enrolled).toEqual([]);
+    expect(card().props.canUseOriginal).toBe(true);
   });
 
   it('keeps recorder enrollment when canceling only board uploads', () => {
@@ -1171,22 +1302,46 @@ describe('attachment staging ownership', () => {
       const release = access.protectPasteItems([item]);
       resetEditor(harness.editor);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
+      expect(access.snapshot().staged).toEqual([]);
       access.remove(ROOM_ID, [item.file]);
       expect(access.snapshot().staged).toEqual([]);
       release();
     });
   });
 
-  it('cleans orphan paste items after protection is released', () => {
-    const harness = renderHarness();
+  it('leaves an enrolled paste on the shared board when a reopened composer edits text', async () => {
+    const harness = renderHarness(undefined, { view: 'stable-draft', durable: true });
     const { access } = harness.feature;
     const item = createPasteItem();
     act(() => {
       access.append(ROOM_ID, [item]);
+      access.enroll([item]);
+    });
+    act(() => harness.renderer.update(React.createElement(React.Fragment)));
+    harness.changeThread('$thread');
+
+    await act(async () => {
+      Transforms.insertText(harness.editor, 'Draft for the next message');
+      harness.onEditorChange();
+    });
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([item]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    act(() => access.clearEnrollment([item.file]));
+    act(harness.onEditorChange);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([]);
+  });
+
+  it('protects the replacement file until the original paste lease is released', () => {
+    const harness = renderHarness();
+    const { access } = harness.feature;
+    const item = createPasteItem();
+    const replacement = { ...item, file: new File(['prepared bytes'], item.file.name) };
+    act(() => {
       const release = access.protectPasteItems([item]);
+      access.append(ROOM_ID, [replacement]);
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([replacement]);
       release();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);
@@ -1204,7 +1359,7 @@ describe('attachment staging ownership', () => {
       releaseFirst();
       releaseFirst();
       harness.feature.onEditorChange();
-      expect(access.snapshot().staged).toEqual([item]);
+      expect(access.snapshot(ROOM_ID).staged).toEqual([item]);
       releaseSecond();
       harness.feature.onEditorChange();
       expect(access.snapshot().staged).toEqual([]);
@@ -1383,13 +1538,20 @@ describe('attachment staging ownership', () => {
         },
       });
 
-      // Reactive canUseOriginal updates when enrolled changes.
-      const cardBefore = harness.renderer.root.findByType(UploadCardRenderer);
-      expect(cardBefore.props.canUseOriginal).toBe(true);
-      act(() => harness.feature.access.enroll([stagedImg!]));
-      expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(false);
+      // Only the owning send can retry a failed deferred upload until it releases the card.
+      const card = () => harness.renderer.root.findByType(UploadCardRenderer);
+      expect(card().props.canUseOriginal).toBe(true);
+      act(() => {
+        harness.feature.access.enroll([stagedImg!]);
+        harness.store.set(roomUploadAtomFamily(stagedImg!.file), {
+          error: new Error('Temporary upload failure'),
+        });
+      });
+      expect(card().props.canUseOriginal).toBe(false);
+      expect.soft(card().props.onPrepareRetry).toBeUndefined();
       act(() => harness.feature.access.clearEnrollment([stagedImg!.file]));
-      expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(true);
+      expect(card().props.canUseOriginal).toBe(true);
+      expect(card().props.onPrepareRetry).toBeTypeOf('function');
       act(() => harness.feature.access.remove(ROOM_ID, [stagedImg!.file]));
 
       // 2. Async video compression keeps isPreparing true, hasSendableFiles false, and prepareForSend skips unready placeholders.

@@ -192,35 +192,79 @@ const LOCAL = 'mindroomUi.local-mindroom.localMindroom';
 const ABOUT = 'featureUi.settings.about';
 const DEV = 'featureUi.settings.developerTools';
 
-/** The setting of each sidebar button's switch. */
-export const SIDEBAR_SWITCH_SETTINGS = {
-  direct: 'sidebarDirect',
-  threads: 'sidebarThreads',
-  canvases: 'sidebarCanvases',
-  usage: 'sidebarUsage',
-  connections: 'sidebarConnections',
-  explore: 'sidebarExplore',
-  createSpace: 'sidebarCreateSpace',
-  search: 'sidebarSearch',
-  localMindroom: 'sidebarLocalMindroom',
-  help: 'sidebarHelp',
-} as const;
-
-const sidebarSwitch = (
-  button: keyof typeof SIDEBAR_SWITCH_SETTINGS,
-  group: TranslationKey,
-  labelKey: TranslationKey,
-  descriptionKey: TranslationKey
-): SettingDefinition => ({
-  id: SIDEBAR_SWITCH_SETTINGS[button],
-  page: 'sidebar',
-  group,
-  labelKey,
-  descriptionKey,
-  keywordsKey: `${KEYWORDS}.sidebar`,
-  scope: 'account',
-  hidden: (context) => !context.railButtons[button],
-});
+/** Built-in switches in Settings > Sidebar order, shared by the page and settings search. */
+export const SIDEBAR_SWITCH_SECTIONS = [
+  {
+    group: `${SIDEBAR}.navigation`,
+    switches: [
+      {
+        button: 'direct',
+        id: 'sidebarDirect',
+        labelKey: `${SIDEBAR}.direct`,
+        descriptionKey: `${SIDEBAR}.directDescription`,
+      },
+      {
+        button: 'threads',
+        id: 'sidebarThreads',
+        labelKey: `${SIDEBAR}.threads`,
+        descriptionKey: `${SIDEBAR}.threadsDescription`,
+      },
+      {
+        button: 'explore',
+        id: 'sidebarExplore',
+        labelKey: `${SIDEBAR}.explore`,
+        descriptionKey: `${SIDEBAR}.exploreDescription`,
+      },
+      {
+        button: 'createSpace',
+        id: 'sidebarCreateSpace',
+        labelKey: `${SIDEBAR}.createSpace`,
+        descriptionKey: `${SIDEBAR}.createSpaceDescription`,
+      },
+      {
+        button: 'search',
+        id: 'sidebarSearch',
+        labelKey: `${SIDEBAR}.search`,
+        descriptionKey: `${SIDEBAR}.searchDescription`,
+      },
+      {
+        button: 'help',
+        id: 'sidebarHelp',
+        labelKey: `${SIDEBAR}.help`,
+        descriptionKey: `${SIDEBAR}.helpDescription`,
+      },
+    ],
+  },
+  {
+    group: 'featureUi.settings.menu.groups.mindroom',
+    switches: [
+      {
+        button: 'canvases',
+        id: 'sidebarCanvases',
+        labelKey: 'settings.general.interface.showCanvasesInSidebar',
+        descriptionKey: `${SIDEBAR}.canvasesDescription`,
+      },
+      {
+        button: 'usage',
+        id: 'sidebarUsage',
+        labelKey: `${SIDEBAR}.usage`,
+        descriptionKey: `${SIDEBAR}.usageDescription`,
+      },
+      {
+        button: 'connections',
+        id: 'sidebarConnections',
+        labelKey: 'mindroomUi.connectionsNav.sidebarLabel',
+        descriptionKey: 'mindroomUi.connectionsNav.sidebarDescription',
+      },
+      {
+        button: 'localMindroom',
+        id: 'sidebarLocalMindroom',
+        labelKey: `${SIDEBAR}.localMindroom`,
+        descriptionKey: `${SIDEBAR}.localMindroomDescription`,
+      },
+    ],
+  },
+] as const;
 
 export const SETTINGS = [
   // You: Account
@@ -690,60 +734,15 @@ export const SETTINGS = [
     scope: 'room-personal',
   },
   // App: Sidebar
-  sidebarSwitch(
-    'direct',
-    `${SIDEBAR}.navigation`,
-    `${SIDEBAR}.direct`,
-    `${SIDEBAR}.directDescription`
-  ),
-  sidebarSwitch(
-    'threads',
-    `${SIDEBAR}.navigation`,
-    `${SIDEBAR}.threads`,
-    `${SIDEBAR}.threadsDescription`
-  ),
-  sidebarSwitch(
-    'explore',
-    `${SIDEBAR}.navigation`,
-    `${SIDEBAR}.explore`,
-    `${SIDEBAR}.exploreDescription`
-  ),
-  sidebarSwitch(
-    'createSpace',
-    `${SIDEBAR}.navigation`,
-    `${SIDEBAR}.createSpace`,
-    `${SIDEBAR}.createSpaceDescription`
-  ),
-  sidebarSwitch(
-    'search',
-    `${SIDEBAR}.navigation`,
-    `${SIDEBAR}.search`,
-    `${SIDEBAR}.searchDescription`
-  ),
-  sidebarSwitch('help', `${SIDEBAR}.navigation`, `${SIDEBAR}.help`, `${SIDEBAR}.helpDescription`),
-  sidebarSwitch(
-    'canvases',
-    'featureUi.settings.menu.groups.mindroom',
-    'settings.general.interface.showCanvasesInSidebar',
-    `${SIDEBAR}.canvasesDescription`
-  ),
-  sidebarSwitch(
-    'usage',
-    'featureUi.settings.menu.groups.mindroom',
-    `${SIDEBAR}.usage`,
-    `${SIDEBAR}.usageDescription`
-  ),
-  sidebarSwitch(
-    'connections',
-    'featureUi.settings.menu.groups.mindroom',
-    'mindroomUi.connectionsNav.sidebarLabel',
-    'mindroomUi.connectionsNav.sidebarDescription'
-  ),
-  sidebarSwitch(
-    'localMindroom',
-    'featureUi.settings.menu.groups.mindroom',
-    `${SIDEBAR}.localMindroom`,
-    `${SIDEBAR}.localMindroomDescription`
+  ...SIDEBAR_SWITCH_SECTIONS.flatMap(({ group, switches }) =>
+    switches.map(({ button, ...setting }): SettingDefinition => ({
+      ...setting,
+      page: 'sidebar',
+      group,
+      keywordsKey: `${KEYWORDS}.sidebar`,
+      scope: 'account',
+      hidden: (context) => !context.railButtons[button],
+    }))
   ),
   // App: Plugins
   {

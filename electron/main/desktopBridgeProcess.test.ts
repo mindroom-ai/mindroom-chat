@@ -385,6 +385,8 @@ describe('DesktopBridgeProcess', () => {
     await expect(pending).rejects.toMatchObject({ code: 'helper_exited' });
     expect(proc.isRunning()).toBe(false);
     expect(proc.lastStatus()).toBeNull();
+    // EOF can reject the request before the OS reports the exit code.
+    await vi.waitFor(() => expect(onExit).toHaveBeenCalled());
     expect(onExit).toHaveBeenCalledExactlyOnceWith({
       code: 2,
       signal: null,

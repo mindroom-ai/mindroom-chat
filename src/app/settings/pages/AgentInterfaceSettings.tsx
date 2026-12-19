@@ -10,7 +10,7 @@ import {
 } from '../railButtons';
 import { getCommandPaletteShortcutLabel } from '../../shortcuts/paletteShortcut';
 import { formatShortcut } from '../../shortcuts/shortcuts';
-import { SIDEBAR_SWITCH_SETTINGS } from '../../preferences/settingsRegistry';
+import { SIDEBAR_SWITCH_SECTIONS } from '../../preferences/settingsRegistry';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
@@ -98,88 +98,16 @@ export function AgentInterfaceSettings({ className }: AgentInterfaceSettingsProp
   const pluginTabs = usePluginRailTabs(registeredPlugins, usePluginClientConfig());
   const shortcut = getCommandPaletteShortcutLabel();
   const helpShortcut = formatShortcut('help');
-  const sections: Array<{
-    id: 'navigation' | 'mindroom';
-    title: string;
-    switches: Array<[RailButton, string, string]>;
-  }> = [
-    {
-      id: 'navigation',
-      title: t('featureUi.settings.sidebar.navigation'),
-      switches: [
-        [
-          'direct',
-          t('featureUi.settings.sidebar.direct'),
-          t('featureUi.settings.sidebar.directDescription'),
-        ],
-        [
-          'threads',
-          t('featureUi.settings.sidebar.threads'),
-          t('featureUi.settings.sidebar.threadsDescription'),
-        ],
-        [
-          'explore',
-          t('featureUi.settings.sidebar.explore'),
-          t('featureUi.settings.sidebar.exploreDescription'),
-        ],
-        [
-          'createSpace',
-          t('featureUi.settings.sidebar.createSpace'),
-          t('featureUi.settings.sidebar.createSpaceDescription', { shortcut }),
-        ],
-        [
-          'search',
-          t('featureUi.settings.sidebar.search'),
-          t('featureUi.settings.sidebar.searchDescription', { shortcut }),
-        ],
-        [
-          'help',
-          t('featureUi.settings.sidebar.help'),
-          t('featureUi.settings.sidebar.helpDescription', { shortcut, helpShortcut }),
-        ],
-      ],
-    },
-    {
-      id: 'mindroom',
-      title: t('featureUi.settings.menu.groups.mindroom'),
-      switches: [
-        [
-          'canvases',
-          t('settings.general.interface.showCanvasesInSidebar'),
-          t('featureUi.settings.sidebar.canvasesDescription'),
-        ],
-        [
-          'usage',
-          t('featureUi.settings.sidebar.usage'),
-          t('featureUi.settings.sidebar.usageDescription'),
-        ],
-        [
-          'connections',
-          t('mindroomUi.connectionsNav.sidebarLabel'),
-          t('mindroomUi.connectionsNav.sidebarDescription'),
-        ],
-        [
-          'localMindroom',
-          t('featureUi.settings.sidebar.localMindroom'),
-          t('featureUi.settings.sidebar.localMindroomDescription'),
-        ],
-      ],
-    },
-  ];
 
   return (
     <>
-      {sections
-        .map(({ id, title, switches }) => ({
-          id,
-          title,
-          switches: switches.filter(([button]) => offered[button]),
-        }))
-        .filter(({ switches }) => switches.length > 0)
-        .map(({ id, title, switches }) => (
-          <Box key={id} direction="Column" gap="100">
+      {SIDEBAR_SWITCH_SECTIONS.map(({ group, switches }) => {
+        const visible = switches.filter(({ button }) => offered[button]);
+        if (visible.length === 0) return null;
+        return (
+          <Box key={group} direction="Column" gap="100">
             <Text size="L400" data-settings-heading="">
-              {title}
+              {t(group)}
             </Text>
             <SequenceCard
               className={className}
@@ -187,18 +115,19 @@ export function AgentInterfaceSettings({ className }: AgentInterfaceSettingsProp
               direction="Column"
               gap="400"
             >
-              {switches.map(([button, label, description]) => (
+              {visible.map(({ button, id, labelKey, descriptionKey }) => (
                 <AccountSettingSwitch
                   key={button}
-                  focusId={SIDEBAR_SWITCH_SETTINGS[button]}
+                  focusId={id}
                   button={button}
-                  title={label}
-                  description={description}
+                  title={t(labelKey)}
+                  description={t(descriptionKey, { shortcut, helpShortcut })}
                 />
               ))}
             </SequenceCard>
           </Box>
-        ))}
+        );
+      })}
       {pluginTabs.length > 0 && (
         <Box direction="Column" gap="100">
           <Text size="L400" data-settings-heading="">

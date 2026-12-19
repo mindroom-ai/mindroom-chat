@@ -3,6 +3,8 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
+import { isClientDeactivated } from '../matrix/client/closeClient';
+import { needsUploadEncryption } from '../matrix/send/roomInputUploadPreparation';
 import type { Descendant } from 'slate';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
@@ -53,7 +55,7 @@ import { hasFailedPasteMarkerInText, skipsRootModel } from './useRoomInputSendSe
 import type { useRoomInputSendSessionController } from './useRoomInputSendSessionController';
 import {
   hasMissingPasteAttachmentForText,
-  prepareAndUploadDeferredAttachments,
+  type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import type { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
@@ -62,6 +64,7 @@ import { revealDirectionControls } from '../ui/directional';
 import { useConversationDraftView } from '../navigation/conversationView';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { isJoined } from '../matrix/state/roomList';
+import type { ShortcutId } from '../shortcuts/shortcuts';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { isMidTurnMode, type MidTurnMode } from '../preferences/midTurnModes';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -96,12 +99,20 @@ type UseRoomInputVoiceOptions = {
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
+  acceptMicrophoneClick?: (clickCount: number) => boolean;
+  keepMicrophoneTextFocus?: boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
   stagedList: StagedList;
+  hasVisibleFiles: (predicate: (item: TUploadItem) => boolean) => boolean;
   /** Fixed draft key for fallback text restore when not tied to a single room draft. */
   stagedDraftKey?: string;
-  /** Prepares/encrypts deferred staged companion files for the target room at Send. */
-  prepareAttachmentsForSend?: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
+  deferredDraft: boolean;
+  /** Prepares/encrypts staged companion files for the target room at Send. */
+  prepareAttachmentsForSend: (
+    room: Room,
+    items: TUploadItem[],
+    options: DeferredPreparation
+  ) => Promise<TUploadItem[]>;
 };
 
 type VoiceFeature = {
@@ -120,6 +131,7 @@ type VoiceFeature = {
   microphone: React.ReactNode;
   microphoneLabel: string;
   microphoneDisabled: boolean;
+  voiceShortcut: ShortcutId | undefined;
   startRecording: () => boolean;
   renderRecorder: (onRetryRequest: () => void) => React.ReactNode;
   /** What the voice key (⌃⇧Space, Ctrl+Shift+Space) reads and does here. */
@@ -135,6 +147,7 @@ type PendingVoiceComposerBundle = {
   companionItems: TUploadItem[];
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
+  hasVisibleFiles: UseRoomInputVoiceOptions['hasVisibleFiles'];
   composerReset: boolean;
   handedOff: boolean;
   releasePasteProtection: () => void;
@@ -151,8 +164,12 @@ export const useRoomInputVoice = ({
   takeRootModelDraft,
   onRoomMessageSent,
   recover = true,
+  acceptMicrophoneClick,
+  keepMicrophoneTextFocus,
   stagedList,
+  hasVisibleFiles,
   stagedDraftKey,
+  deferredDraft,
   prepareAttachmentsForSend,
 }: UseRoomInputVoiceOptions): VoiceFeature => {
   const { t } = useTranslation();
@@ -209,11 +226,11 @@ export const useRoomInputVoice = ({
   const setThreadViewComposers = useSetAtom(threadViewVoiceComposersAtom);
   // Before the page paints: it would show the recording for a frame.
   useLayoutEffect(() => {
-    if (draftView === undefined) return undefined;
+    if (!recover || draftView === undefined) return undefined;
     const entry = { key: composerKey, view: draftView };
     setThreadViewComposers((entries) => [...entries, entry]);
     return () => setThreadViewComposers((entries) => entries.filter((other) => other !== entry));
-  }, [composerKey, draftView, setThreadViewComposers]);
+  }, [composerKey, draftView, recover, setThreadViewComposers]);
   const threadViewComposers = useAtomValue(threadViewVoiceComposersAtom);
   // Without one, the room's page offers it while it shows that thread: on a page with no room for
   // the thread's column, the thread shows only there.
@@ -245,12 +262,15 @@ export const useRoomInputVoice = ({
   //      cannot render and the user has no way to retry/discard. Treat
   //      "not joined" the same as "not present".
   // A recovered recording names no room, so only the first case drops it. The disk copy of a
-  // dropped draft stays, unlocked, for its account to recover on a later page load.
+  // dropped draft stays for its account to recover. An in-flight retry owns its lock until it
+  // settles; releasing it here would let recovery offer audio that might still be delivered.
   useEffect(() => {
     if (!pendingVoiceSendDraft) return;
     const sourceRoom = mx.getRoom(pendingVoiceSendDraft.context.roomId);
     if (!draftBelongsToCurrentSession || (!recovered && (!sourceRoom || !isJoined(sourceRoom)))) {
-      if (pendingVoiceSendDraft.recordingId) releaseCapture(pendingVoiceSendDraft.recordingId);
+      if (pendingVoiceSendDraft.recordingId && !pendingVoiceSendDraft.inFlight) {
+        releaseCapture(pendingVoiceSendDraft.recordingId);
+      }
       setPendingVoiceSendDraft(undefined);
     }
   }, [
@@ -428,67 +448,56 @@ export const useRoomInputVoice = ({
             'create'
           );
         }
-        if (
-          composerBundle &&
-          composerBundle.companionItems.length > 0 &&
-          prepareAttachmentsForSend
-        ) {
-          const { prepared, missingPasteMarker } = await prepareAndUploadDeferredAttachments({
-            room: liveContext.room,
-            items: composerBundle.companionItems,
-            batchItems: composerBundle.companionItems,
-            textContent: composerBundle.textContent,
-            prepareForSend: prepareAttachmentsForSend,
-            onPrepared: (preparedCompanions) => {
-              const releasePrepared = attachmentAccess.protectPasteItems(preparedCompanions);
-              const prevRelease = composerBundle.releasePasteProtection;
-              composerBundle.releasePasteProtection = () => {
-                releasePrepared();
-                prevRelease();
-              };
-            },
+        const { room } = liveContext;
+        const capturedCompanions = composerBundle?.companionItems ?? [];
+        let companionItems = capturedCompanions;
+        const toPrepare = deferredDraft
+          ? capturedCompanions
+          : capturedCompanions.filter((item) => needsUploadEncryption(room, item));
+        if (toPrepare.length > 0) {
+          const prepared = await prepareAttachmentsForSend(room, toPrepare, {
+            isAborted: () => !sameAccount(),
           });
           ensureSameAccount();
-          if (missingPasteMarker) {
-            return logAndThrowUploadError(
-              new Error('A pasted attachment could not be prepared for this room.'),
-              'create'
+          if (deferredDraft) {
+            companionItems = prepared;
+          } else {
+            // Preparation replaces the upload File, not its original File (or paste lease).
+            const replacedFiles = new Set(toPrepare.map((item) => item.file));
+            const byOriginal = new Map(prepared.map((item) => [item.originalFile, item]));
+            companionItems = capturedCompanions.flatMap((item) =>
+              replacedFiles.has(item.file) ? (byOriginal.get(item.originalFile) ?? []) : item
             );
           }
-          composerBundle.companionItems = prepared;
         }
-        const liveRoomEncrypted = liveContext.room.hasEncryptionStateEvent();
+        const liveRoomEncrypted = room.hasEncryptionStateEvent();
         // A file removed from the composer before it goes is left out.
         const stillStaged = (item: TUploadItem): boolean =>
           !!composerBundle &&
           store.get(composerBundle.stagedList).some((staged) => staged.file === item.file);
-        const getEligibleCompanionItems = (): TUploadItem[] =>
-          (composerBundle?.companionItems ?? []).filter(
-            (item) =>
-              stillStaged(item) &&
-              isUploadItemReady(item) &&
-              Boolean(item.encInfo) === liveRoomEncrypted &&
-              store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
-              item.file.size < allowUploadSize
-          );
+        const canSendCompanion = (item: TUploadItem) =>
+          isUploadItemReady(item) &&
+          Boolean(item.encInfo) === liveRoomEncrypted &&
+          store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
+          item.file.size < allowUploadSize;
+        const getEligibleCompanionItems = () =>
+          companionItems.filter((item) => stillStaged(item) && canSendCompanion(item));
         let eligibleCompanionItems = getEligibleCompanionItems();
-        if (
+        const hasWorkBesideVoice = () =>
           composerBundle &&
-          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
-          hasActiveSendSession()
-        ) {
-          // Give a previously failed attachment session one chance to finish after its
-          // upload cards were retried or removed before parking this new voice bundle.
+          (composerBundle.textContent ||
+            eligibleCompanionItems.length > 0 ||
+            composerBundle.hasVisibleFiles(
+              (item) => hasActiveSendSession(item.file) && canSendCompanion(item)
+            ));
+        if (hasActiveSendSession() && hasWorkBesideVoice()) {
+          // Retry this slot's earlier files without claiming them for the new voice bundle.
           await startSendSession();
           ensureSameAccount();
           eligibleCompanionItems = getEligibleCompanionItems();
         }
         const activeSendSession = hasActiveSendSession();
-        if (
-          composerBundle &&
-          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
-          activeSendSession
-        ) {
+        if (activeSendSession && hasWorkBesideVoice()) {
           throw new Error(t('composer.voiceBundleBlocked'));
         }
         const shouldCombineWithCompanions =
@@ -497,6 +506,26 @@ export const useRoomInputVoice = ({
           fileItem.file.size < allowUploadSize &&
           (eligibleCompanionItems.length > 0 || Boolean(composerBundle.textContent));
 
+        if (
+          hasMissingPasteAttachmentForText(
+            composerBundle?.textContent,
+            capturedCompanions,
+            shouldCombineWithCompanions ? eligibleCompanionItems : []
+          )
+        ) {
+          return logAndThrowUploadError(
+            new Error('A pasted attachment could not be prepared for this room.'),
+            'create'
+          );
+        }
+        // The room can become encrypted while preparation or an earlier send is pending.
+        if (
+          needsUploadEncryption(room, fileItem) ||
+          (shouldCombineWithCompanions &&
+            eligibleCompanionItems.some((item) => needsUploadEncryption(room, item)))
+        ) {
+          throw new Error(t('mindroomUi.voice.errors.sendFailed'));
+        }
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
@@ -517,7 +546,7 @@ export const useRoomInputVoice = ({
           if (
             hasMissingPasteAttachmentForText(
               composerBundle.textContent,
-              eligibleCompanionItems,
+              capturedCompanions,
               uploadedCompanions
             )
           ) {
@@ -572,6 +601,10 @@ export const useRoomInputVoice = ({
           return logAndThrowUploadError(err, 'upload');
         }
         ensureSameAccount();
+        if (isClientDeactivated(mx)) throw new Error(t('composer.voiceRoomUnavailable'));
+        if (needsUploadEncryption(room, fileItem)) {
+          throw new Error(t('mindroomUi.voice.errors.sendFailed'));
+        }
         try {
           sentEventIdToNotify = await sendVoiceItem(
             liveContext,
@@ -603,6 +636,7 @@ export const useRoomInputVoice = ({
       defaultMidTurnModeRef,
       clearConsumedReply,
       createVoiceUploadItems,
+      deferredDraft,
       hasActiveSendSession,
       mx,
       prepareAttachmentsForSend,
@@ -647,6 +681,7 @@ export const useRoomInputVoice = ({
       const content = pastesMissing ? undefined : takeText(midTurnMode);
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
+      const companionItems = staged.filter(isUploadItemReady);
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
@@ -654,11 +689,10 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         composerFallback: content ? snapshotText() : undefined,
-        companionItems: staged.filter(isUploadItemReady),
+        companionItems,
         stagedList,
-        releasePasteProtection: attachmentAccess.protectPasteItems(
-          staged.filter(isUploadItemReady)
-        ),
+        hasVisibleFiles,
+        releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
         composerReset: false,
         handedOff: false,
         pastesMissing,
@@ -683,6 +717,7 @@ export const useRoomInputVoice = ({
       attachmentAccess,
       defaultMidTurnModeRef,
       getContext,
+      hasVisibleFiles,
       ownsPendingVoiceDraft,
       snapshotText,
       stagedList,
@@ -773,7 +808,9 @@ export const useRoomInputVoice = ({
       {(triggerRef) => (
         <IconButton
           ref={triggerRef}
-          onClick={() => {
+          onMouseDown={keepMicrophoneTextFocus ? (event) => event.preventDefault() : undefined}
+          onClick={(event) => {
+            if (acceptMicrophoneClick?.(event.detail) === false) return;
             startRecording();
           }}
           variant="SurfaceVariant"
@@ -781,6 +818,7 @@ export const useRoomInputVoice = ({
           radii="300"
           disabled={microphoneDisabled}
           aria-label={microphoneLabel}
+          data-inline-trailing-action={acceptMicrophoneClick ? '' : undefined}
           {...shortcutAttributes(voiceShortcut)}
           className={ComposerIconButton}
         >
@@ -797,6 +835,7 @@ export const useRoomInputVoice = ({
     microphone,
     microphoneLabel,
     microphoneDisabled,
+    voiceShortcut,
     startRecording,
     renderRecorder,
     voiceKey,

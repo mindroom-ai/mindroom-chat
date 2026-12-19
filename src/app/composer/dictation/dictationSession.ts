@@ -47,7 +47,7 @@ import {
   type DictationVoiceAudio,
 } from './dictationVoiceAudio';
 import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
-import { loadSileroVad, type SileroVadInstance } from './sileroVad';
+import { loadSileroVad, type SileroVadInstance } from '../../lib/sileroVad';
 
 export type {
   DictationAudioCaptureOptions,

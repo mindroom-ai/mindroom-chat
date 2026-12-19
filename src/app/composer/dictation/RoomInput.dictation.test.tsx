@@ -7,7 +7,7 @@ import { createEditor, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { ComposerExtraVoiceAction } from '../ComposerActionsMenu';
+import type { ComposerActionsMenu, ComposerExtraVoiceAction } from '../ComposerActionsMenu';
 import { RoomInput } from '../RoomInput';
 import { VoiceMessageIcon } from '../voice/VoiceMessageIcon';
 import { useRoomInputDictation } from './useRoomInputDictation';
@@ -111,6 +111,7 @@ vi.mock('../useRoomInputVoice', () => ({
     microphone: <button type="button" aria-label="Record voice" data-testid="voice-btn" />,
     microphoneLabel: 'Record voice',
     microphoneDisabled: false,
+    voiceShortcut: 'voiceRecord',
     startRecording: () => true,
     voiceKey: {
       active: () => false,
@@ -122,14 +123,11 @@ vi.mock('../useRoomInputVoice', () => ({
 }));
 
 vi.mock('../ComposerActionsMenu', () => ({
-  ComposerActionsMenu: ({ voiceAction }: { voiceAction?: ComposerExtraVoiceAction }) => {
-    layoutState.actionsMenuVoiceAction = voiceAction;
+  ComposerActionsMenu: (props: React.ComponentProps<typeof ComposerActionsMenu>) => {
+    if (props.attachOnly) return <button type="button" aria-label="Attach" />;
+    layoutState.actionsMenuVoiceAction = props.voiceAction;
     return <button type="button" aria-label="More actions" data-testid="more-actions" />;
   },
-}));
-
-vi.mock('../ComposerAttachButton', () => ({
-  ComposerAttachButton: () => <button type="button" aria-label="Attach" />,
 }));
 
 vi.mock('../ComposerSendButton', () => ({
@@ -219,7 +217,8 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
   useThreadStreamingState: () => false,
 }));
 vi.mock('../../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
-vi.mock('../useRoomInputSendSessionController', () => ({
+vi.mock('../useRoomInputSendSessionController', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../useRoomInputSendSessionController')>()),
   useRoomInputSendSessionController: () => ({
     startSendSession: layoutState.startSendSession,
     restoreText: vi.fn(),
@@ -228,6 +227,7 @@ vi.mock('../useRoomInputSendSessionController', () => ({
 vi.mock('../useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: { snapshot: () => ({ staged: [] }) },
+    hasVisibleFiles: () => false,
     hasSendableFiles: layoutState.hasSendableFiles,
     board: null,
     dropZoneVisible: false,
@@ -268,6 +268,7 @@ const renderInput = (
   opts: {
     screenSize?: ScreenSize;
     text?: string;
+    passive?: boolean;
     forkFrom?: { threadId: string; eventId: string };
     stagedDraftKey?: string;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
@@ -284,6 +285,7 @@ const renderInput = (
           fileDropContainerRef={createRef<HTMLElement>()}
           roomId={room.roomId}
           room={room}
+          passive={opts.passive}
           forkFrom={opts.forkFrom}
           stagedDraftKey={opts.stagedDraftKey}
           ask={opts.ask}
@@ -321,7 +323,7 @@ const inSlot = (slot: 'before' | 'after', id: string) =>
   screen.getByTestId(`slot-${slot}`).querySelector(`[data-testid="${id}"]`);
 
 describe('RoomInput dictation layout and submit guard', () => {
-  it('renders fixed waveform voice icon and keeps desktop layout across dictation states', async () => {
+  it('renders the fixed waveform voice icon', async () => {
     const { useRoomInputVoice: actualUseRoomInputVoice } =
       await vi.importActual<typeof import('../useRoomInputVoice')>('../useRoomInputVoice');
     function RealVoiceButton() {
@@ -347,6 +349,9 @@ describe('RoomInput dictation layout and submit guard', () => {
         transport: {} as never,
         sessions: {} as never,
         stagedList: {} as never,
+        hasVisibleFiles: () => false,
+        deferredDraft: false,
+        prepareAttachmentsForSend: vi.fn(async () => []),
         recover: false,
       });
       return <>{voice.microphone}</>;
@@ -360,25 +365,44 @@ describe('RoomInput dictation layout and submit guard', () => {
       voiceRender.container.querySelector('path[d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"]')
     ).not.toBeNull();
     voiceRender.unmount();
-
-    layoutState.dictationAvailable = false;
-    const unavailable = renderInput({ screenSize: ScreenSize.Desktop });
-    expect(screen.queryByTestId('dictate-btn')).toBeNull();
-    expect(inSlot('before', 'voice-btn')).not.toBeNull();
-    unavailable.unmount();
-
-    layoutState.dictationAvailable = true;
-    renderInput({ screenSize: ScreenSize.Desktop });
-    expect(inSlot('before', 'voice-btn')).not.toBeNull();
-    expect(inSlot('after', 'dictate-btn')).not.toBeNull();
-    expect(inSlot('after', 'send-btn')).not.toBeNull();
-    expect(layoutState.sendAlone).toBe(false);
   });
+
+  it.each([false, true])(
+    'keeps the desktop voice action independent of Dictate (available: %s)',
+    (available) => {
+      layoutState.dictationAvailable = available;
+      const expectVoiceMenuAction = () =>
+        expect(layoutState.actionsMenuVoiceAction).toMatchObject({
+          label: 'Record voice',
+          icon: VoiceMessageIcon,
+          shortcut: 'voiceRecord',
+          disabled: false,
+        });
+      const empty = renderInput({ screenSize: ScreenSize.Desktop });
+      expect(inSlot('before', 'more-actions')).not.toBeNull();
+      expect(inSlot('before', 'voice-btn')).toBeNull();
+      expect(inSlot('after', 'voice-btn')).not.toBeNull();
+      expect(screen.queryByTestId('send-btn')).toBeNull();
+      expect(Boolean(inSlot('after', 'dictate-btn'))).toBe(available);
+      expectVoiceMenuAction();
+      empty.unmount();
+
+      renderInput({ screenSize: ScreenSize.Desktop, text: 'Bring the chart.' });
+      expect(inSlot('after', 'send-btn')).not.toBeNull();
+      expect(layoutState.sendHasContent?.()).toBe(true);
+      expect(layoutState.sendDisabled).toBe(false);
+      expect(layoutState.sendAlone).toBe(false);
+      expect(screen.queryByTestId('voice-btn')).toBeNull();
+      expect(Boolean(inSlot('after', 'dictate-btn'))).toBe(available);
+      expectVoiceMenuAction();
+    }
+  );
 
   it('enables Dictate with Send in forkFrom drafts on desktop and phone while hiding voice messages', () => {
     const forkFrom = { threadId: '$root', eventId: '$point' };
     const desktop = renderInput({ screenSize: ScreenSize.Desktop, forkFrom });
     expect(screen.queryByTestId('voice-btn')).toBeNull();
+    expect(layoutState.actionsMenuVoiceAction).toBeUndefined();
     expect(inSlot('after', 'dictate-btn')).not.toBeNull();
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     desktop.unmount();
@@ -438,6 +462,32 @@ describe('RoomInput dictation layout and submit guard', () => {
     expect(layoutState.sendAlone).toBe(true);
   });
 
+  it.each([
+    { placement: 'before', available: false, text: '' },
+    { placement: 'after', available: true, text: '' },
+    { placement: 'menu', available: true, text: 'Bring the chart.' },
+  ])(
+    'keeps phone Record in $placement during a swipe preview',
+    ({ placement, available, text }) => {
+      layoutState.dictationAvailable = available;
+      renderInput({ screenSize: ScreenSize.Mobile, passive: true, text });
+
+      expect({
+        before: Boolean(inSlot('before', 'voice-btn')),
+        after: Boolean(inSlot('after', 'voice-btn')),
+        menu: layoutState.actionsMenuVoiceAction?.label,
+        send: Boolean(inSlot('after', 'send-btn')),
+        dictate: Boolean(inSlot('after', 'dictate-btn')),
+      }).toEqual({
+        before: placement === 'before',
+        after: placement === 'after',
+        menu: placement === 'menu' ? 'Record voice' : undefined,
+        send: placement !== 'after',
+        dictate: available,
+      });
+    }
+  );
+
   it('keeps Dictate beside Send in after on phones when ask.pickers replaces the before slot', () => {
     renderInput({
       screenSize: ScreenSize.Mobile,
@@ -450,6 +500,8 @@ describe('RoomInput dictation layout and submit guard', () => {
     });
 
     expect(inSlot('before', 'ask-pickers')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Attach' })).toBeTruthy();
+    expect(screen.queryByTestId('more-actions')).toBeNull();
     expect(inSlot('after', 'dictate-btn')).not.toBeNull();
     expect(inSlot('after', 'send-btn')).not.toBeNull();
     expect(screen.queryByTestId('voice-btn')).toBeNull();
@@ -591,6 +643,7 @@ describe('RoomInput dictation layout and submit guard', () => {
     for (const opts of deferredCases) {
       layoutState.createVoiceUploadItems.mockClear();
       const view = renderInput(opts);
+      expect(Boolean(inSlot('before', 'more-actions'))).toBe(!opts?.ask);
       expect(await prepareLastVoice()).toEqual([
         {
           file,

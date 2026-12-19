@@ -51,8 +51,6 @@ export const sendCallKey = async (
   mx: MatrixClient,
   { roomId, key, keyIndex, memberId, claimedDeviceId, to }: CallKeyDelivery
 ): Promise<void> => {
-  const cryptoApi = mx.getCrypto();
-  if (!cryptoApi) throw new Error('No crypto to encrypt a call key with');
   // The content of the SDK's own send (`ToDeviceKeyTransport.sendKey`), so that a device takes this
   // key as it takes that one: `keys` and `member.id` are what a peer reading the older format takes.
   const mediaKey = { index: keyIndex, key: encodeBase64(key) };
@@ -63,12 +61,57 @@ export const sendCallKey = async (
     keys: mediaKey,
     member: { claimed_device_id: claimedDeviceId ?? mx.getDeviceId() ?? '', id: memberId },
   };
+  await sendCallDeviceEvent(mx, to, EventType.CallEncryptionKeysPrefix, payload);
+};
+
+export type ScreenConsent = {
+  to: CallKeyDelivery['to'];
+  roomId: string;
+  deviceId: string;
+  shareId: string;
+  trackSid: string;
+  mediaE2EE: boolean;
+  active: boolean;
+};
+
+export const sendScreenConsent = (
+  mx: MatrixClient,
+  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, active }: ScreenConsent,
+  current?: () => boolean
+) =>
+  sendCallDeviceEvent(
+    mx,
+    to,
+    'io.mindroom.screen_share.v1',
+    {
+      v: 1,
+      room_id: roomId,
+      device_id: deviceId,
+      share_id: shareId,
+      track_sid: trackSid,
+      active,
+      // The original six-field consent always means encrypted media.
+      ...(mediaE2EE === false ? { media_e2ee: false } : {}),
+    },
+    current
+  );
+
+async function sendCallDeviceEvent(
+  mx: MatrixClient,
+  to: CallKeyDelivery['to'],
+  type: string,
+  payload: Record<string, unknown>,
+  current?: () => boolean
+) {
+  const cryptoApi = mx.getCrypto();
+  if (!cryptoApi) throw new Error('No crypto for a call event');
   const encrypt = async () => {
     const { eventType, batch } = await cryptoApi.encryptToDeviceMessages(
-      EventType.CallEncryptionKeysPrefix,
+      type,
       [{ userId: to.userId, deviceId: to.deviceId }],
       payload
     );
+    if (eventType !== 'm.room.encrypted') throw new Error('Missing Olm encryption');
     const message = batch.find((m) => m.userId === to.userId && m.deviceId === to.deviceId);
     return message && { eventType, content: message.payload };
   };
@@ -81,8 +124,9 @@ export const sendCallKey = async (
     encrypted = await encrypt();
   }
   if (!encrypted) throw new Error(`No known device ${to.deviceId} of ${to.userId} for a call key`);
+  if (current && !current()) throw new Error('Call ended');
   await mx.sendToDevice(
     encrypted.eventType,
     new Map([[to.userId, new Map([[to.deviceId, encrypted.content]])]])
   );
-};
+}

@@ -374,7 +374,7 @@ describe('TranscriptionClient routes', () => {
 
   it('cancels each route with the signal it was given', async () => {
     const server = fakeServer();
-    server.route.mockImplementationOnce(() => json({ call: CALL }));
+    server.route.mockImplementation(() => json({ call: CALL, lines: [], names: {}, line: LINE }));
     const { api } = client(server);
     const { signal } = new AbortController();
 
@@ -391,6 +391,30 @@ describe('TranscriptionClient routes', () => {
       signal,
       signal,
     ]);
+  });
+
+  it('keeps every live row and accepts only integer labels on remote speech', async () => {
+    const server = fakeServer();
+    const remote = { ...LINE, speaker: 'others' };
+    const gap = { ...remote, kind: 'gap', reason: 'paused' };
+    const self = { ...LINE, speaker: 'self' };
+    const invalid = [true, 0, 17, 1.5, '2', null];
+    const numbered = [1, 16].map((remoteSpeaker) => ({ ...remote, remoteSpeaker }));
+    const withIds = (lines: object[]) =>
+      lines.map((line, index) => ({ ...line, id: `line-${index}` }));
+    const lines = withIds([
+      ...numbered,
+      remote,
+      ...invalid.map((remoteSpeaker) => ({ ...remote, remoteSpeaker })),
+      { ...gap, remoteSpeaker: 2 },
+      { ...self, remoteSpeaker: 2 },
+    ]);
+    server.route.mockImplementation(() => json({ call: CALL, lines, names: {} }));
+    const { api } = client(server);
+
+    expect((await api.live(ROOM_ID)).lines).toStrictEqual(
+      withIds([...numbered, remote, ...invalid.map(() => remote), gap, self])
+    );
   });
 
   it('falls back for one live poll when the direct body stalls, then polls Direct again', async () => {

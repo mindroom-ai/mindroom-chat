@@ -15,6 +15,7 @@ struct MeetingHelperTests {
         onlyWatcherAutoEndsWhenMuted()
         emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
+        quietSpeechTail()
         try MeetingBleedTests.run()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
@@ -410,6 +411,29 @@ struct MeetingHelperTests {
             for i in 0..<frames { _ = short.append(speech, atMs: Int64(i * 20)) }
             precondition(short.hasPendingSpeech == (frames == 20))
             precondition(short.finish()?.durationMs == (frames == 20 ? 400 : nil))
+        }
+    }
+
+    static func quietSpeechTail() {
+        let size = MeetingStretcher.frameSize
+        let voice = [Int16](repeating: 800, count: size)
+        let quiet = [Int16](repeating: 100, count: size)
+        let silence = [Int16](repeating: 0, count: size)
+        for (barrier, disposition) in [(silence, MeetingStretcher.FrameDisposition.pass),
+                                       (quiet, .echoCandidate), (quiet, .suppress), (quiet, .pass)] {
+            var gate = MeetingStretcher()
+            var output = [MeetingStretch]()
+            let keep = disposition == .pass && barrier == quiet ? 15 : 5
+            for frame in 0..<95 {
+                let pcm = frame < 20 ? voice : (frame == 25 ? barrier : quiet)
+                output += gate.append(pcm, atMs: Int64(frame * 20)) { pcm, _ in
+                    (pcm, frame == 25 ? disposition : .pass)
+                }
+                if frame < 94 { precondition(output.isEmpty, "Quiet tail must not change the close clock") }
+            }
+            precondition(output.count == 1 && output[0].startedAtMs == 0)
+            precondition(output[0].samples == [Int16](repeating: 800, count: 20 * size)
+                         + [Int16](repeating: 100, count: keep * size))
         }
     }
 

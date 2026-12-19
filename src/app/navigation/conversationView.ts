@@ -12,12 +12,33 @@ import type { ViewedPlace } from './viewedPlace';
  */
 export const ConversationViewContext = createContext<string | undefined>(undefined);
 
-/** App-owned slots may share a draft across mounts, never a visibility registration. */
-export const ConversationDraftViewContext = createContext<string | undefined>(undefined);
+const noComposerWork = atom(false);
+export const createComposerWorkSignal = () => {
+  const source = atom<Atom<boolean>>(noComposerWork);
+  return atom(
+    (get) => get(get(source)),
+    (_get, set, work?: Atom<boolean>) => set(source, work ?? noComposerWork)
+  );
+};
+
+/** App-owned drafts have a stable view key; the composer work signal belongs to the mounted slot. */
+export const ConversationDraftViewContext = createContext<
+  | {
+      view?: string;
+      /** The current text draft of this handle, including a pending root's promotion. */
+      getDraftKey?: () => string | undefined;
+      composerWork: ReturnType<typeof createComposerWorkSignal>;
+    }
+  | undefined
+>(undefined);
+export const useAppThreadDraftView = (): string | undefined =>
+  useContext(ConversationDraftViewContext)?.view;
 export const useConversationDraftView = (): string | undefined => {
   const view = useContext(ConversationViewContext);
-  return useContext(ConversationDraftViewContext) ?? view;
+  return useAppThreadDraftView() ?? view;
 };
+export const useComposerWork = () =>
+  useContext(ConversationDraftViewContext)?.composerWork ?? noComposerWork;
 
 /** The key of a composer's reply and staged files in `roomId`: the room ID on the room's page. */
 export const composerStateKey = (roomId: string, view: string | undefined): string =>

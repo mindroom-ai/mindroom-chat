@@ -5,6 +5,7 @@ import { corner } from '../../ui/styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
 import { readingPalettes } from '../../theme/colors.css';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
+import { CompactFileCard, FilePreview } from '../content/FileRow.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
 const gutterHover =
@@ -183,6 +184,9 @@ export const BubbleContent = style({
   backgroundColor: bubbleColors.Container,
   color: bubbleColors.OnContainer,
 });
+
+// A short or loading drawer must fill the bubble, not set its fit-content width.
+globalStyle(`${BubbleContent}:has(${CompactFileCard} > ${FilePreview})`, { width: '100%' });
 
 // The reader's own bubble sits at the end of the content column.
 export const OwnBubble = style({ marginInlineStart: 'auto' });

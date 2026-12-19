@@ -1,31 +1,32 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
   EventType,
   KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
   MemoryStore,
+  RelationType,
   Room,
   RoomEvent,
   type IEvent,
+  type MatrixClient,
 } from 'matrix-js-sdk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
+import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { discoverThreadLinks } from './threadLinkHistory';
-import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
+import { readThreadLinkRoot, resolveThreadLinks } from './threadLinkHistory';
+import fixture from '../../matrix/protocol/__fixtures__/thread-links-v2.json';
 import { observeThreadLinks, threadLinkIndex } from './threadLinkIndex';
 
-const [a, b] = (fixture.manualHalves as [typeof fixture.unlink, typeof fixture.unlink]).map(
-  (half) => ({ ...half, origin_server_ts: 1, unsigned: {} })
-) as [IEvent & typeof fixture.unlink, IEvent & typeof fixture.unlink];
-const endpoint = (raw: typeof a) => ({
-  roomId: raw.room_id,
-  threadId: raw.content['m.relates_to'].event_id,
-});
-const source = endpoint(a);
-const other = endpoint(b);
+const a = { ...fixture.manualHalves[0]!, origin_server_ts: 1, unsigned: {} };
+const b = { ...fixture.manualHalves[1]!, origin_server_ts: 1, unsigned: {} };
+const source = { roomId: a.room_id, threadId: a.content['m.relates_to'].event_id };
+const other = { roomId: b.room_id, threadId: b.content['m.relates_to'].event_id };
+const visit = (mx: MatrixClient, room: Room) =>
+  resolveThreadLinks(mx, room, source.threadId, new AbortController().signal);
 
 function setup() {
   const mx = createClient({ baseUrl: 'https://example.org', userId: a.sender });
@@ -85,16 +86,24 @@ function syncClient(respond: (url: URL) => Response | Promise<Response>) {
 }
 
 describe('the thread link marker projection', () => {
-  it('requires two different endpoints and binds a pair to its sender', () => {
+  it.each(Object.entries(fixture.unpaired))('leaves %s markers unpaired', (_case, markers) => {
+    const { index } = setup();
+    for (const marker of markers) index.record(new MatrixEvent(marker));
+    expect(index.connections(source)).toEqual([]);
+    expect(index.connections(other)).toEqual([]);
+  });
+
+  it('rejects a self-link before retaining any peer candidate', () => {
+    const { index } = setup();
+    index.record(new MatrixEvent(fixture.rejected.selfLink));
+    expect(index.peerCandidates(source)).toEqual([]);
+  });
+
+  it('matches exact peer sets locally, without consulting unrelated endpoints', () => {
     const { index } = setup();
     index.record(new MatrixEvent(a));
     index.record(new MatrixEvent({ ...a, event_id: '$copy' }));
-    index.record(new MatrixEvent({ ...b, event_id: '$spoof', sender: '@other:example.org' }));
-    expect(index.connections(source)).toEqual([]);
     index.record(new MatrixEvent(b));
-    index.record(new MatrixEvent(b));
-    expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
-    expect(index.connections(other)).toEqual([{ other: source, ids: [a.content.id] }]);
     index.record(
       new MatrixEvent({
         ...b,
@@ -105,7 +114,41 @@ describe('the thread link marker projection', () => {
         },
       })
     );
-    expect(index.connections(source)).toEqual([]);
+    expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+    expect(index.connections(other)).toEqual([{ other: source, ids: [a.content.id] }]);
+  });
+
+  it('deduplicates and sorts joined peers, excluding ignored and locally canceled markers', () => {
+    const { mx, index, addRoom } = setup();
+    const extra = addRoom('!extra:example.org');
+    const left = addRoom('!left:example.org');
+    left.updateMyMembership(KnownMembership.Leave);
+    const marker = (eventId: string, roomId: string, threadId: string, sender = a.sender) =>
+      new MatrixEvent({
+        ...a,
+        event_id: eventId,
+        sender,
+        content: { ...a.content, peer_room_id: roomId, peer_thread_id: threadId },
+      });
+    index.record(new MatrixEvent(a));
+    index.record(marker('$copy', other.roomId, other.threadId));
+    index.record(marker('$extra', extra.roomId, '$extra'));
+    index.record(marker('$left', left.roomId, '$left'));
+    index.record(marker('$unknown', '!unknown:example.org', '$unknown'));
+    index.record(marker('$ignored', extra.roomId, '$ignored', '@ignored:example.org'));
+    vi.spyOn(mx, 'isUserIgnored').mockImplementation((sender) => sender === '@ignored:example.org');
+    expect(index.peerCandidates(source)).toEqual([
+      { roomId: extra.roomId, threadId: '$extra' },
+      other,
+    ]);
+    index.record(
+      new MatrixEvent({
+        ...fixture.unlink,
+        room_id: a.room_id,
+        content: { ...fixture.unlink.content, 'm.relates_to': a.content['m.relates_to'] },
+      })
+    );
+    expect(index.peerCandidates(source)).toEqual([]);
   });
 
   it('groups duplicate explicit pairs and unlinks only the matched ID at an endpoint', () => {
@@ -146,6 +189,8 @@ describe('the thread link marker projection', () => {
     vi.spyOn(mx, 'isUserIgnored').mockImplementation((sender) => sender === unlinkAuthor);
     expect(index.connections(source)).toEqual([]);
     expect(index.connections(other)).toEqual([]);
+    index.redact(other.roomId, fixture.unlink.event_id);
+    expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
   });
 
   it('updates on ignore, redaction and leave, then stops observing on unmount', () => {
@@ -209,49 +254,112 @@ describe('the thread link marker projection', () => {
   });
 });
 
-it('loads a cold local half and seeks its counterpart only in bounded recent marker pages', async () => {
-  const { mx, work, index, addRoom } = setup();
-  const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a] });
-  const messages = vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
-    chunk: path.includes(encodeURIComponent(b.room_id)) ? [b] : [],
-    end: 'more-history',
-  }));
-  for (let i = 0; i < 15; i += 1) addRoom(`!other${i}:example.org`);
-  await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
-  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
-  expect(relations).toHaveBeenCalledOnce();
-  expect(messages.mock.calls.length).toBeLessThanOrEqual(8);
-  for (const [, path, query] of messages.mock.calls) {
-    expect(path).toMatch(/\/messages$/);
-    expect(query?.filter).toBe('{"types":["io.mindroom.thread.link"]}');
+it.each([false, true])(
+  'resolves a cold peer via exact relations roots (same room: %s)',
+  async (sameRoom) => {
+    const { mx, work, index, addRoom } = setup();
+    const peer = sameRoom ? { ...other, roomId: source.roomId } : other;
+    addRoom('!unrelated:example.org');
+    const requests = vi
+      .spyOn(mx.http, 'authedRequest')
+      .mockImplementation(async (_method, path) => {
+        const localPath = `/rooms/${encodeURIComponent(source.roomId)}/relations/${encodeURIComponent(source.threadId)}`;
+        return path.startsWith(localPath)
+          ? {
+              chunk: [{ ...a, content: { ...a.content, peer_room_id: peer.roomId } }],
+              next_batch: 'ignored-in-clear',
+            }
+          : { chunk: [{ ...b, room_id: peer.roomId }], next_batch: 'ignored-in-clear' };
+      });
+
+    await visit(mx, work);
+
+    const paths = requests.mock.calls.map(([, path]) => path);
+    expect(paths.some((path) => path.includes('/messages'))).toBe(false);
+    expect(paths).toEqual(
+      [source, peer].map(
+        ({ roomId, threadId }) =>
+          `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(threadId)}/m.reference/${MINDROOM_THREAD_LINK}?dir=b&limit=100`
+      )
+    );
+    expect(index.connections(source)).toEqual([{ other: peer, ids: [a.content.id] }]);
   }
-});
+);
 
-it('keeps an unlink for an already paired ID while looking for another counterpart', async () => {
-  const { mx, work, index } = setup();
-  for (const raw of [a, b]) index.record(new MatrixEvent(raw));
-  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
-
-  const id = 'b'.repeat(64);
-  const nextHalf = (raw: typeof a) => ({
-    ...raw,
-    event_id: `${raw.event_id}Again`,
-    content: { ...raw.content, id },
+it('caps relations fanout at six peers and aborts outstanding reads at the shared deadline', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
   });
-  const ignore = vi
-    .spyOn(mx, 'isUserIgnored')
-    .mockImplementation((user) => user === fixture.unlink.sender);
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a, nextHalf(a)] });
-  vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
-    chunk: path.includes(encodeURIComponent(b.room_id)) ? [fixture.unlink, nextHalf(b)] : [],
+  const { mx, work } = setup();
+  const peers = Array.from({ length: 8 }, (_, i) => ({
+    ...a,
+    event_id: `$half${i}`,
+    content: { ...a.content, peer_thread_id: `$peer${i}`, id: String(i).repeat(64) },
   }));
-
-  await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
-  ignore.mockReturnValue(false);
-  expect(index.connections(source)).toEqual([{ other, ids: [id] }]);
+  const page = deferred<{ chunk: IEvent[] }>();
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce({ chunk: peers })
+    .mockReturnValueOnce(page.promise)
+    .mockImplementation(() => new Promise(() => {}));
+  const loading = visit(mx, work);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relations).toHaveBeenCalledTimes(7);
+  page.resolve({ chunk: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(relations).toHaveBeenCalledTimes(8);
+  await vi.advanceTimersByTimeAsync(9_000);
+  await loading;
+  expect(relations).toHaveBeenCalledTimes(8);
+  expect(relations.mock.calls.slice(2).every(([, , , , opts]) => opts?.abortSignal?.aborted)).toBe(
+    true
+  );
 });
 
-it('keeps readable encrypted markers in both history pages when another reference lacks a key', async () => {
+it('invalidates an empty peer room only while its root read is in flight', async () => {
+  const { mx, work, notes, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const page = deferred<{ chunk: IEvent[] }>();
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce({ chunk: [a] })
+    .mockReturnValueOnce(page.promise);
+  const reset = () => {
+    notes.resetLiveTimeline('gap', null);
+    mx.emit(RoomEvent.TimelineReset, notes, notes.getUnfilteredTimelineSet(), true);
+  };
+
+  const loading = visit(mx, work);
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
+  const gap = index.getGapRevision();
+  reset();
+  expect(index.getGapRevision()).toBe(gap + 1);
+  page.resolve({ chunk: [b] });
+  await loading;
+  expect(index.connections(source)).toEqual([]);
+  reset();
+  expect(index.getGapRevision()).toBe(gap + 1);
+});
+
+it('aborts the peer read when its room is forgotten', async () => {
+  const { mx, work, notes, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const page = deferred<{ chunk: IEvent[] }>();
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce({ chunk: [a] })
+    .mockReturnValueOnce(page.promise);
+  const loading = visit(mx, work);
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
+  mx.emit(ClientEvent.DeleteRoom, notes.roomId);
+  expect(relations.mock.calls[1]?.[4]?.abortSignal?.aborted).toBe(true);
+  page.resolve({ chunk: [b] });
+  await loading;
+  expect(index.connections(source)).toEqual([]);
+});
+
+it('paginates encrypted relations up to three pages per root despite unreadable references', async () => {
   vi.useFakeTimers();
   onTestFinished(() => {
     vi.useRealTimers();
@@ -277,16 +385,81 @@ it('keeps readable encrypted markers in both history pages when another referenc
     const clear = [a, b].find((raw) => raw.event_id === event.getId());
     if (clear) event['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
   });
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(a), wire(a, '$noLocalKey')] });
-  vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
-    chunk: path.includes(encodeURIComponent(b.room_id)) ? [wire(b), wire(b, '$noRemoteKey')] : [],
-  }));
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockImplementation(async (roomId, _root, _kind, _type, opts) => {
+      const half = roomId === a.room_id ? a : b;
+      if (!opts?.from) return { chunk: [wire(half, '$noKey')], next_batch: 'second' };
+      if (opts.from === 'second') return { chunk: [], next_batch: 'third' };
+      return { chunk: [wire(half)], next_batch: 'fourth' };
+    });
 
-  const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
-  await vi.advanceTimersByTimeAsync(9_000);
+  const loading = visit(mx, work);
+  await vi.advanceTimersByTimeAsync(4_000);
   await loading;
 
   expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+  expect(relations.mock.calls).toEqual(
+    [source, other].flatMap(({ roomId, threadId }) =>
+      [undefined, 'second', 'third'].map((from) => [
+        roomId,
+        threadId,
+        RelationType.Reference,
+        null,
+        expect.objectContaining({ dir: Direction.Backward, limit: 100, ...(from && { from }) }),
+      ])
+    )
+  );
+});
+
+it('honors a sync redaction of a first-page marker while encrypted relations still paginate', async () => {
+  const { mx, work, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  index.record(new MatrixEvent(b));
+  work.currentState.setStateEvents([
+    new MatrixEvent({
+      type: EventType.RoomEncryption,
+      state_key: '',
+      room_id: work.roomId,
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const wire = {
+    ...a,
+    type: EventType.RoomMessageEncrypted,
+    content: { ciphertext: 'opaque', 'm.relates_to': a.content['m.relates_to'] },
+  };
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    event['setClearData']({ clearEvent: { type: a.type, content: a.content } });
+  });
+  const page = deferred<{ chunk: IEvent[] }>();
+  onTestFinished(() => page.resolve({ chunk: [] }));
+  const relations = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce({ chunk: [wire], next_batch: 'second' })
+    .mockReturnValueOnce(page.promise);
+
+  const loading = readThreadLinkRoot(mx, work, source.threadId);
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
+  const before = index.connections(source);
+  mx.emit(
+    ClientEvent.Event,
+    new MatrixEvent({
+      type: EventType.RoomRedaction,
+      room_id: a.room_id,
+      sender: a.sender,
+      event_id: '$redact-first-page',
+      redacts: a.event_id,
+      content: {},
+    })
+  );
+  const after = index.connections(source);
+  page.resolve({ chunk: [] });
+  await loading;
+
+  expect(index.connections(source)).toEqual([]);
+  expect(before).toEqual([{ other, ids: [a.content.id] }]);
+  expect(after).toEqual([]);
 });
 
 it('decrypts a quiet cached-sync marker even without its root or a timeline placement', async () => {
@@ -346,15 +519,14 @@ it('rechecks the counterpart across gaps without forgetting an observed unlink',
       'm.relates_to': b.content['m.relates_to'],
     },
   };
-  const counterpart = `/rooms/${encodeURIComponent(b.room_id)}/messages`;
+  const counterpart = `/rooms/${encodeURIComponent(b.room_id)}/relations/${encodeURIComponent(other.threadId)}/`;
   const lookups: string[] = [];
   let recent: IEvent[] = [b];
   const mx = syncClient((url) => {
     const path = url.pathname;
-    if (path.includes('/relations/')) return json({ chunk: [a] });
-    if (path.endsWith('/messages')) {
+    if (path.includes('/relations/')) {
       lookups.push(path);
-      return json({ chunk: path.endsWith(counterpart) ? recent : [] });
+      return json({ chunk: path.includes(counterpart) ? recent : [a] });
     }
     if (!path.endsWith('/sync')) return json({});
     const since = url.searchParams.get('since');
@@ -377,8 +549,7 @@ it('rechecks the counterpart across gaps without forgetting an observed unlink',
   const index = threadLinkIndex(mx);
   const work = mx.getRoom(a.room_id)!;
   const notes = mx.getRoom(b.room_id)!;
-  const visit = () => discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
-  await visit();
+  await visit(mx, work);
   expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
   const previous = notes.getLiveTimeline();
   const roomSignal = index.roomSignal(notes.roomId);
@@ -407,15 +578,13 @@ it('rechecks the counterpart across gaps without forgetting an observed unlink',
   pending['setClearData']({ clearEvent: { type: b.type, content: b.content } });
   pending.emit(MatrixEventEvent.Decrypted, pending);
   expect(index.connections(source)).toEqual([]);
-  expect(index.unpairedIds(source)).toEqual(new Set([a.content.id]));
   expect(roomSignal.aborted).toBe(false);
   lookups.length = 0;
 
-  await visit();
+  await visit(mx, work);
 
-  expect(lookups.some((path) => path.endsWith(counterpart))).toBe(true);
+  expect(lookups.some((path) => path.includes(counterpart))).toBe(true);
   expect(index.connections(source)).toEqual([]);
-  expect(index.unpairedIds(source).size).toBe(0);
 
   // Following another gap, the server withholds the previously observed unlink.
   mx.store.storeAccountDataEvents([
@@ -426,7 +595,7 @@ it('rechecks the counterpart across gaps without forgetting an observed unlink',
   ]);
   recent = [b];
   notes.resetLiveTimeline('after-ignore', null);
-  await visit();
+  await visit(mx, work);
   expect(index.connections(source)).toEqual([]);
 });
 
@@ -436,9 +605,8 @@ it('removes a detached history half when its author redacts it over sync', async
   const initial = joined([], [a.sender, visitor]);
   const mx = syncClient((url) => {
     const path = url.pathname;
-    if (path.includes('/relations/')) return json({ chunk: [a] });
-    if (path.endsWith('/messages')) {
-      return json({ chunk: path.includes(encodeURIComponent(b.room_id)) ? [b] : [] });
+    if (path.includes('/relations/')) {
+      return json({ chunk: path.includes(encodeURIComponent(b.room_id)) ? [b] : [a] });
     }
     if (!path.endsWith('/sync')) return json({});
     const since = url.searchParams.get('since');
@@ -455,7 +623,7 @@ it('removes a detached history half when its author redacts it over sync', async
     expect(mx.getRoom(b.room_id)?.getMyMembership()).toBe(KnownMembership.Join)
   );
   const index = threadLinkIndex(mx);
-  await discoverThreadLinks(
+  await resolveThreadLinks(
     mx,
     mx.getRoom(a.room_id)!,
     source.threadId,
@@ -493,7 +661,6 @@ it('removes a detached history half when its author redacts it over sync', async
 
   expect(sdkRedaction).not.toHaveBeenCalled();
   expect(index.connections(source)).toEqual([]);
-  expect(index.unpairedIds(source)).toEqual(new Set([a.content.id]));
 });
 
 it('honors a content-only redaction of an SDK-held marker only from an authorized sender', async () => {
@@ -525,11 +692,15 @@ it('honors a content-only redaction of an SDK-held marker only from an authorize
 });
 
 it('does not search other rooms for an ordinary thread without markers', async () => {
-  const { mx, work } = setup();
+  const { mx, work, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   const messages = vi.spyOn(mx.http, 'authedRequest');
-  await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  await resolveThreadLinks(mx, work, source.threadId, new AbortController().signal);
   expect(messages).not.toHaveBeenCalled();
+  const gap = index.getGapRevision();
+  mx.emit(RoomEvent.TimelineReset, work, work.getUnfilteredTimelineSet(), true);
+  expect(index.getGapRevision()).toBe(gap + 1);
 });
 
 it.each(['view closes', 'room is left and rejoined', 'room timeline resets'])(
@@ -541,7 +712,7 @@ it.each(['view closes', 'room is left and rejoined', 'room timeline resets'])(
     const page = deferred<{ chunk: (typeof a)[] }>();
     vi.spyOn(mx, 'fetchRelations').mockReturnValue(page.promise);
     const controller = new AbortController();
-    const loading = discoverThreadLinks(mx, work, source.threadId, controller.signal);
+    const loading = resolveThreadLinks(mx, work, source.threadId, controller.signal);
     if (interruption === 'room is left and rejoined') {
       work.updateMyMembership(KnownMembership.Leave);
       mx.emit(RoomEvent.MyMembership, work, KnownMembership.Leave, KnownMembership.Join);

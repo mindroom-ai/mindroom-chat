@@ -39,6 +39,7 @@ import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
+import type { ThreadListOrder } from '../../navigation/threadListOrder';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import {
@@ -481,10 +482,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const resetFilters = () => applyView(createDefaultThreadFilterState());
   const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
   const handleOpenThread = useCallback(
-    (roomId: string, threadRootId: string) =>
+    (roomId: string, threadRootId: string, listOrder?: ThreadListOrder) =>
       navigateRoomThread(roomId, threadRootId, undefined, {
         returnToOrigin: true,
         overviewCard: getCrossRoomThreadIndexKey(roomId, threadRootId),
+        listOrder,
       }),
     [navigateRoomThread]
   );

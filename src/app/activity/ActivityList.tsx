@@ -36,6 +36,7 @@ import {
 } from '../messages/reminders/useReminders';
 import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { useListMotion } from '../ui/listMotion';
+import { usePanelPresence } from '../ui/panels/panelPresence';
 import {
   activityDay,
   filterActivityRows,
@@ -58,6 +59,7 @@ import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
 import { useActivityViewTab } from './useActivityViewTab';
+import { useActivityReceiptTargets } from './useActivityReceiptTargets';
 import * as css from './ActivityList.css';
 
 const PAGE_SIZE = 40;
@@ -214,6 +216,9 @@ function ActivityListContent({
       ? []
       : visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
   );
+
+  const closing = usePanelPresence()?.phase === 'exit';
+  useActivityReceiptTargets(mx, closing || isSupplementalView(activeView) ? [] : visibleRest);
 
   // Show more appends a page when it is activated and when it nears the view. Its focus then
   // goes to the first new row: the page mounts before it, and the last page takes it away.

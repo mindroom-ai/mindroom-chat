@@ -1,7 +1,7 @@
 import type { Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { InlineThreadTitleEditor } from './InlineThreadTitleEditor';
+import { InlineThreadTitleEditor, useInlineThreadTitleEdit } from './InlineThreadTitleEditor';
 
 const state = vi.hoisted(() => ({
   save: vi.fn(),
@@ -28,14 +28,29 @@ vi.mock('react-i18next', async () => {
 const ROOT = '$root:test';
 const room = (roomId = '!room:test') => ({ roomId }) as unknown as Room;
 
+function BannerTitle({
+  text,
+  rootId,
+  roomValue,
+}: {
+  text: string;
+  rootId: string;
+  roomValue: Room;
+}) {
+  const edit = useInlineThreadTitleEdit(roomValue.roomId, rootId, true);
+  return (
+    <InlineThreadTitleEditor room={roomValue} rootId={rootId} text={text} edit={edit}>
+      {({ onDoubleClick, hint }) => (
+        <span data-title="" title={hint} onDoubleClick={onDoubleClick}>
+          {text}
+        </span>
+      )}
+    </InlineThreadTitleEditor>
+  );
+}
+
 const editor = (text: string, rootId = ROOT, roomValue = room()) => (
-  <InlineThreadTitleEditor room={roomValue} rootId={rootId} text={text}>
-    {({ onDoubleClick, hint }) => (
-      <span data-title="" title={hint} onDoubleClick={onDoubleClick}>
-        {text}
-      </span>
-    )}
-  </InlineThreadTitleEditor>
+  <BannerTitle text={text} rootId={rootId} roomValue={roomValue} />
 );
 
 const focus = vi.fn();

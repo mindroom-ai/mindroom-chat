@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
-import { MatrixRtcKeyProvider, sendCallKey, type CallKeyDelivery } from './callKeyProvider';
+import {
+  MatrixRtcKeyProvider,
+  sendCallKey,
+  sendScreenConsent,
+  type CallKeyDelivery,
+} from './callKeyProvider';
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
@@ -153,5 +158,45 @@ describe('MatrixRtcKeyProvider', () => {
     } finally {
       importKeySpy.mockRestore();
     }
+  });
+});
+
+describe('screen consent', () => {
+  const consent = {
+    roomId: '!call:test',
+    deviceId: 'MYDEVICE',
+    shareId: 'nonce',
+    mediaE2EE: true,
+    trackSid: 'TR_sid',
+    active: true,
+    to: agent,
+  };
+  it.each([true, false])('binds start and stop over Olm (media E2EE: %s)', async (mediaE2EE) => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true, true);
+    for (const active of [true, false]) {
+      await sendScreenConsent(mx, { ...consent, active, mediaE2EE });
+      expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
+        'io.mindroom.screen_share.v1',
+        [agent],
+        {
+          v: 1,
+          room_id: '!call:test',
+          device_id: 'MYDEVICE',
+          share_id: 'nonce',
+          track_sid: 'TR_sid',
+          active,
+          ...(mediaE2EE ? {} : { media_e2ee: false }),
+        }
+      );
+      expect(sendToDevice).toHaveBeenLastCalledWith('m.room.encrypted', sentContent);
+    }
+    expect(sendToDevice).toHaveBeenCalledTimes(2);
+  });
+  it('rechecks permission after key discovery and rejects plaintext transport', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
+    await expect(sendScreenConsent(mx, consent, () => false)).rejects.toThrow();
+    encryptToDeviceMessages.mockResolvedValueOnce({ ...batchFor(true), eventType: 'plain' });
+    await expect(sendScreenConsent(mx, consent)).rejects.toThrow();
+    expect(sendToDevice).not.toHaveBeenCalled();
   });
 });

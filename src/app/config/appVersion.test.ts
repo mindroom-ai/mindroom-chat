@@ -50,6 +50,7 @@ describe('app version updates', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
     Object.defineProperty(globalThis, 'document', {
@@ -128,13 +129,16 @@ describe('app version updates', () => {
     });
     const nextRegistration = { active: {} };
     serviceWorker.register.mockResolvedValue(nextRegistration);
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
 
     const stop = startAppVersionMonitor();
     await vi.waitFor(() => expect(serviceWorker.register).toHaveBeenCalledTimes(1));
 
     expect(serviceWorker.register).toHaveBeenCalledWith(
-      new URL(`https://chat.example.com/sw.js?version=${publishedVersion}&non-disruptive-update=1`),
-      expect.objectContaining({ updateViaCache: 'none' })
+      new URL(
+        `https://chat.example.com/team/chat/sw.js?version=${publishedVersion}&non-disruptive-update=1`
+      ),
+      { scope: '/team/chat/', type: 'classic', updateViaCache: 'none' }
     );
     serviceWorker.dispatchEvent(new Event('controllerchange'));
     serviceWorker.dispatchEvent(new Event('controllerchange'));

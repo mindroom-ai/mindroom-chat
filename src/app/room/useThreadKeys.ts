@@ -36,8 +36,8 @@ type UseThreadKeysOptions = {
  * thread to its card, and from a focused card to the composer. Where no cards show, Alt and the
  * right arrow opens the thread just left again. ⌘ (Ctrl elsewhere), Alt and the up or down arrow
  * moves the focus through the cards, from outside them to the card beside the open thread's or
- * that of the thread just left. None acts on what a side panel, a plugin's cover or a thread that
- * fills the page hides.
+ * that of the thread just left. Full-page stepping belongs to the thread banner, which shares
+ * the composer draft's scope.
  *
  * Returns how the page gives away the focus a closed thread left: `otherwise` runs unless the
  * card of a thread these keys left takes it, at once or after the pass that card shows in.

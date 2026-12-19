@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
@@ -57,28 +58,32 @@ test('icon buttons in the composer and the message toolbar show their names', as
     const tooltip = page.getByRole('tooltip');
 
     const footer = page.locator('[data-room-footer]');
-    for (const name of ['Attach files', 'Formatting', 'Emoji', 'Send message']) {
+    const voiceLabel = 'Record voice message';
+    const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
+    const voiceKeys = apple ? '⌃⇧Space' : 'Ctrl+Shift+Space';
+    for (const name of ['More actions', 'Formatting', 'Emoji', voiceLabel]) {
       const button = footer.getByRole('button', { name, exact: true });
       // eslint-disable-next-line no-await-in-loop
       await pointAt(page, button);
       // eslint-disable-next-line no-await-in-loop
-      await expect(tooltip).toHaveText(name);
+      await expect(tooltip).toHaveText(name === voiceLabel ? `${voiceLabel}${voiceKeys}` : name);
       // eslint-disable-next-line no-await-in-loop
       await page.mouse.move(0, 0);
       // eslint-disable-next-line no-await-in-loop
       await expect(tooltip).toHaveCount(0);
     }
-    const voiceLabel = 'Record voice message';
-    const microphone = footer.getByRole('button', { name: voiceLabel, exact: true });
+    await footer.locator('[data-editable-name="RoomInput"]').fill('A draft with a tooltip.');
+    await pointAt(page, footer.getByRole('button', { name: 'Send message', exact: true }));
+    await expect(tooltip).toHaveText('Send message');
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toHaveCount(0);
+
+    const actions = await openComposerMenu(page, footer);
+    const microphone = actions.getByRole('menuitem', { name: voiceLabel, exact: true });
     await expect(microphone).toHaveAccessibleName(voiceLabel);
     await expect(microphone).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
-    await pointAt(page, microphone);
-    await expect(tooltip.getByText(voiceLabel, { exact: true })).toBeVisible();
-    const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
-    await expect(tooltip.locator('[data-shortcut-keys]')).toHaveText(
-      apple ? '⌃⇧Space' : 'Ctrl+Shift+Space'
-    );
-    await page.mouse.move(0, 0);
+    await expect(microphone.locator('kbd[data-keys]')).toHaveAttribute('data-keys', voiceKeys);
+    await page.keyboard.press('Escape');
 
     // The toolbar shows while the pointer rests on the message. The room header
     // has a More Options button too, so look inside the toolbar Reply sits in.

@@ -8,9 +8,10 @@ import { fakeActiveCall } from '../../test/utils/fakeActiveCall';
 import { activeCallAtom, callStartingAtom } from '../calls/callStore';
 import { hasActiveNativeIOSCapture, shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
 import * as liveVoice from './voice/startLiveVoiceRecording';
-import { composersHoldUnsavedWork } from './roomInputDrafts';
+import { composersHoldUnsavedWork, pendingVoiceSendDraftAtom } from './roomInputDrafts';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from './capture/liveCapture';
+import * as journal from './capture/captureJournal';
 import { createSessionId } from '../matrix/session/sessions';
 import { dictationRestoresAtom } from './dictation/startLiveDictation';
 import { voiceDraftRestoresAtom } from './voice/savedVoiceDraft';
@@ -59,6 +60,9 @@ function Composer({ onVoiceKey }: { onVoiceKey?: (key: VoiceKey) => void }) {
     transport: {} as never,
     sessions: {} as never,
     stagedList: {} as never,
+    hasVisibleFiles: () => false,
+    deferredDraft: false,
+    prepareAttachmentsForSend: vi.fn(async () => []),
   });
   useEffect(() => onVoiceKey?.(voice.voiceKey), [onVoiceKey, voice.voiceKey]);
   return (
@@ -218,6 +222,33 @@ it('keeps voice microphone disabled while dictationRestoresAtom is still in flig
     store.set(dictationRestoresAtom, new Map([[sessionId, null]]));
   });
   expect(mic.disabled).toBe(false);
+});
+
+it('hides an orphaned voice retry without releasing the recording owned by that retry', () => {
+  const store = createStore();
+  const release = vi.spyOn(journal, 'releaseCapture');
+  store.set(pendingVoiceSendDraftAtom, {
+    file: new File(['voice'], 'voice.ogg', { type: 'audio/ogg' }),
+    duration: 4200,
+    recordingId: 'orphaned-retry',
+    inFlight: { token: 'retry', startedAt: 1 },
+    context: {
+      ownerSessionId: '@previous:example.org',
+      roomId: ROOM_ID,
+      room,
+      threadId: undefined,
+      replyDraft: undefined,
+      threadingEnabled: true,
+      signalBridgedRoom: false,
+    },
+  });
+  render(
+    <Provider store={store}>
+      <Composer />
+    </Provider>
+  );
+  expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+  expect(release).not.toHaveBeenCalled();
 });
 
 it.each([true, false])(

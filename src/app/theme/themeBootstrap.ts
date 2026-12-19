@@ -1,5 +1,5 @@
 import { configClass, varsClass } from 'folds';
-import { matchRoutes } from 'react-router-dom';
+import { parsePath } from 'react-router-dom';
 import {
   DarkTheme,
   THEMES,
@@ -9,26 +9,18 @@ import {
   resolveDeploymentThemes,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
-import { getAppBasePath } from '../lib/basePath';
-import { CONNECT_PATH } from '../routes/paths';
+import { getAppRouterAddressing } from '../routes/pathUtils';
+import { matchesBrandedAddress } from '../routes/brandedRoutes';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
 import { CUSTOM_THEME_ID } from '../preferences/themeNames';
 import { primaryColors } from './colors.css';
 
-const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
-
-const isUnauthRoute = (raw: string | undefined): boolean => {
-  if (typeof raw !== 'string') return false;
-
-  let normalized = raw.startsWith('#') ? raw.slice(1) : raw;
-  const queryIndex = normalized.indexOf('?');
-  if (queryIndex >= 0) {
-    normalized = normalized.slice(0, queryIndex);
-  }
-
-  return UNAUTH_ROUTE_PATH_PATTERN.test(normalized);
+const hashPathname = (hash: string | undefined): string => {
+  const { pathname = '/' } = parsePath(hash?.slice(1) ?? '');
+  // Like the hash router, allow links that omit the slash after '#'.
+  return pathname.startsWith('/') || pathname.startsWith('.') ? pathname : `/${pathname}`;
 };
 
 /** The startup address, until the mounted router can supply the actual matched route. */
@@ -36,13 +28,9 @@ export const isInitialBrandedRoute = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): boolean => {
-  if (isUnauthRoute(pathname) || isUnauthRoute(hash)) return true;
-  const hashRouter = readCachedClientConfig()?.hashRouter;
-  const hashMode = hashRouter?.enabled === true;
-  const path = hashMode ? hash?.replace(/^#?\/?/, '/') : pathname;
-  const rawBasename = hashMode ? hashRouter.basename : getAppBasePath();
-  const basename = typeof rawBasename === 'string' ? rawBasename : '/';
-  return !!path && matchRoutes([{ path: CONNECT_PATH }], path, basename) !== null;
+  const { hashMode, basename } = getAppRouterAddressing(readCachedClientConfig()?.hashRouter);
+  const path = hashMode ? hashPathname(hash) : pathname;
+  return !!path && matchesBrandedAddress(path, basename);
 };
 
 const hasActiveStoredSession = (): boolean => {

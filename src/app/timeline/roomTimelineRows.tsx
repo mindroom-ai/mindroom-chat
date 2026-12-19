@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type Dispatch,
   type MutableRefObject,
   type ReactNode,
@@ -13,6 +12,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
+import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
@@ -23,8 +23,8 @@ import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
-import { Text, color, config } from 'folds';
 import { RoomDayDivider } from './RoomTimeline.css';
+import * as dividerCss from './TimelineDisclosure.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { localDigits } from '../lib/localDigits';
@@ -311,11 +311,7 @@ const rowContentSizing = (
     const setFor = (event: MatrixEvent) =>
       timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
     // Keep a single media allowance, but not for a file already drawn inline in the caption.
-    const file = send.members.find(
-      (member) =>
-        member !== caption &&
-        !captionShowsHiddenPaste(o.pasteAttachments, captionId, member.getId() ?? '')
-    );
+    const file = visibleSendAttachments(send, o.pasteAttachments)[0];
     attachmentCaption = {
       event: caption,
       timelineSet: setFor(caption),
@@ -455,40 +451,19 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   return { estimateSize, getItemKey };
 };
 
-const dividerStyle: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1fr auto 1fr',
-  alignItems: 'center',
-  columnGap: config.space.S200,
-  padding: `${config.space.S200} ${config.space.S400}`,
-};
-
-/** A date or unread separator: a label between two hairlines. */
+/** A date or unread separator, using the same pill without a disclosure button. */
 function DividerLabel({
   label,
-  unread = false,
-  separatorRef,
   className,
+  separatorRef,
 }: {
   label: string;
-  className?: string;
-  unread?: boolean;
+  className: string;
   separatorRef?: Ref<HTMLDivElement>;
 }) {
-  const lineColor = unread ? color.Success.ContainerLine : color.SurfaceVariant.ContainerLine;
-  const rule = <span style={{ height: 1, background: lineColor }} />;
-  const labelColor = unread ? color.Success.OnContainer : color.SurfaceVariant.OnContainer;
   return (
-    <div
-      ref={separatorRef}
-      role="separator"
-      aria-label={label}
-      className={className}
-      style={{ ...(!className && dividerStyle), color: labelColor }}
-    >
-      {rule}
-      <Text size="L400">{label}</Text>
-      {rule}
+    <div ref={separatorRef} role="separator" aria-label={label} className={className}>
+      <span className={dividerCss.Capsule}>{label}</span>
     </div>
   );
 }
@@ -515,7 +490,7 @@ function UnreadDivider({ separatorRef }: { separatorRef: Ref<HTMLDivElement> }) 
   const { t } = useTranslation();
   return (
     <DividerLabel
-      unread
+      className={dividerCss.UnreadSeparator}
       separatorRef={separatorRef}
       label={t('mindroomUi.threads.mindroomRoomTimeline.newMessages')}
     />
@@ -645,6 +620,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.index === b.index &&
     a.timelineSet === b.timelineSet &&
     a.collapse === b.collapse &&
+    a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
     a.previousEventId === b.previousEventId &&
     quiet?.length === nextQuiet?.length &&
@@ -782,6 +758,8 @@ export const renderTimelineTiles = (p: {
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
+  /** Edit relations for each row when they do not all belong to this timeline set. */
+  getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet;
   focusItem: RoomTimelineFocusItem | undefined;
   messageData: TimelineMessageData;
   rowDataRevision?: unknown;
@@ -865,7 +843,7 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
-  const anchorByTail = messageData.attachmentSends?.anchorByTail;
+  const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -877,6 +855,13 @@ export const renderTimelineTiles = (p: {
       !threadId && messageData.readHistoricalActivity
         ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
         : undefined,
+    countAttachments: (event) =>
+      countTimelineAttachments(
+        event,
+        p.getRowTimelineSet?.(event) ?? timelineSet,
+        byAnchor?.get(event.getId() ?? ''),
+        messageData.pasteAttachments
+      ),
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -937,6 +922,7 @@ export const renderTimelineTiles = (p: {
         index: eventIndex,
         timelineSet,
         collapse: context.collapse,
+        multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
         previousEventId: replyNeedingNoQuote(
           event,

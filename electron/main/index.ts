@@ -461,6 +461,7 @@ const initializeApp = (): void => {
   );
   configureMainWindow({
     screenShare,
+    copilotCapture: primaryServices?.copilotCapture,
     updater: Boolean(primaryServices?.updates),
     desktopAccess: activeDesktopAccess?.isAvailable(),
     meetingCapture,

@@ -21,6 +21,35 @@ without deep tracing. Add a mark's `atMs` to `timeOrigin` for epoch milliseconds
 [`readStartupTimeline` documentation](../src/app/lib/startupTimeline.ts) for navigation timing
 and the meaning of individual marks.
 
+### Pre-exit resource history on iOS
+
+With Deep trace on, iOS also keeps the most recent 24 resource samples from the current page in native app memory.
+They reuse the existing sampling points: tracing starts, once a minute while visible, the page hides, a thread opens, or a plugin panel opens or closes.
+There are no additional DOM or heap scans and no per-sample native disk writes.
+Navigation, turning tracing off, and clearing the trace discard the active samples.
+When Capacitor reports a WebContent exit, the native journal freezes the trail on that `webview.terminated` event before reload.
+Attach app logs exports it as `data.preExitResources`.
+Navigation and stopping the sampler do not change the saved trail.
+**Clear trace** also removes the saved JavaScript samples across native journal sessions, even when Deep trace is off.
+It waits for the journal write and leaves exit metadata, host pressure, and OSLog observations intact.
+Previous exits remain subject to the same 128-event and 64 KiB journal limits.
+Nothing is uploaded by the recorder, and browser-only sessions keep their existing export behavior.
+
+The trail also holds up to 16 host memory pressure transitions observed since app launch or the previous WebContent exit, even without Deep trace.
+Dispatch can coalesce signals.
+`normal` marks an observed return from pressure, not an initial state; an empty trail does not rule out pressure.
+These are signals received by the native host, not WebContent measurements.
+UIKit warnings remain separate `memory.warning` journal events, and `availableMemoryBytes` on `webview.termination_reason` is host headroom.
+Any WebContent footprint or heap value from the existing OSLog enrichment is a separate observation; check `webContentFootprintAgeMs` before interpreting it.
+
+Both arrays run oldest to newest.
+`ageMs` is measured at native receipt, relative to the exit callback: subtract it from the exit's `monotonicMs` to line up the observations.
+The last sample may be stale, especially when hidden or if a bridge call never arrived.
+Compare the first and last available value for each gauge for growth, and use the maximum and its `ageMs` for the sampled peak.
+Counts are proxies, not unique events, heap usage, or OS footprint.
+Non-live SDK slots include held room and thread timelines, pagination counts pending SDK directions, and seed counts cover in-memory thread-open snapshots for the active client's rooms, not disk.
+Media and Wasm estimates in the native trail are rounded to whole MiB; absent gauges are not zero.
+
 ### Reopening thread lists
 
 Space Threads and All threads combine live discoveries with summaries from the session event cache before filtering. Compact contributes server listings, including offscreen threads, and standalone roots. It reads its own event cache and SDK list, not the summary index. Downloaded pages and writer backfill can improve the room view without changing a shared reply count, preview or participant. A merged SDK bundle is not a fresh listing. Share confirmed replies and observed removals, not guesses about which reply a lower count displaced.
@@ -154,7 +183,21 @@ Outside `src/` and `e2e/`:
 
 Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-environment jsdom`.
 
-The URL names the main conversation. `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload. Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row. A narrow row renders only a named recovery control. A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts. App-owned thread slots share transient draft and event-relative reading state while either a live view or the active selection holds it. Plugin views still own their individual replies and attachments.
+The URL names the main conversation.
+`useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
+Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+A narrow row renders only a named recovery control.
+A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
+App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
+Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
+These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
+Preparation still blocks Full steps.
+Editing a reopened draft does not remove paste attachments claimed by an in-flight send.
+A paste whose preparation finishes offscreen does not create a saved copy of its plaintext.
+A failed batch from a newly sent root waits separately until the thread has no unrelated draft work.
+Plugin, fork and peek views keep their separate composer state.
+Passive previews do not take over pending sends or recover paste files.
+A retained file is prepared again before Send if the room now requires encryption.
 
 ## Placement and naming
 
@@ -210,7 +253,7 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 
 Limits:
 
-- Inline type imports (`typeof import('...')`) are not checked by the rule. The one cross-domain use, `shell/Router.tsx` to `room/Room`, points downward.
+- Inline type imports (`typeof import('...')`) are not checked by the rule.
 - File-level cycles are checked separately: `threads/__tests__/featureOwnership.architecture.test.ts` requires the runtime import graph of `src/app` to be acyclic, apart from one listed cycle, `emoji/emojiData.ts` and `emoji/emoji.ts` (a lazy `import()` and the handover of the emoji tables back). Remove the allowance when that handshake goes.
 
 ## Client plugins

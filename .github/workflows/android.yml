@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       track:
-        description: The Google Play track to publish to (internal or alpha).
+        description: The Google Play track to publish to (internal, alpha, beta, or production).
         type: string
         required: false
         default: internal
@@ -34,6 +34,8 @@ on:
         options:
           - internal
           - alpha
+          - beta
+          - production
         required: false
         default: internal
   pull_request:
@@ -145,10 +147,13 @@ jobs:
             echo "::error::'${RELEASE_TAG:-}' is not a release tag vYYYY.M.N"
             exit 1
           fi
-          if [[ ${PLAY_TRACK:-} != internal && ${PLAY_TRACK:-} != alpha ]]; then
-            echo "::error::PLAY_TRACK must be 'internal' or 'alpha', got '${PLAY_TRACK:-}'"
-            exit 1
-          fi
+          case ${PLAY_TRACK:-} in
+            internal|alpha|beta|production) ;;
+            *)
+              echo "::error::PLAY_TRACK must be internal, alpha, beta, or production, got '${PLAY_TRACK:-}'"
+              exit 1
+              ;;
+          esac
           if ! kind=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
             --jq 'if .draft or .prerelease then "unpublished" else "published" end'); then
             echo "::error::GitHub release '$RELEASE_TAG' does not exist or is not published"

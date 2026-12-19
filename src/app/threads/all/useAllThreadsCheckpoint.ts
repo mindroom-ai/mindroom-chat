@@ -25,6 +25,7 @@ import {
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isReplayingActiveRuns, onActiveRunsLive } from '../../matrix/protocol/activeRunsContract';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -130,6 +131,11 @@ export function useAllThreadsCheckpoint({
   const invalidation = useSyncExternalStore(
     subscribe,
     () => sessionId && getAllThreadsRevision(sessionId, roomById.keys())
+  );
+  // Some checkpoint rows never appear in the bounded live index and get no wakeup from it.
+  const replayingActiveRuns = useSyncExternalStore(
+    useCallback((notify) => onActiveRunsLive(mx, notify), [mx]),
+    () => isReplayingActiveRuns(mx)
   );
 
   // Re-read even on warm reentry: other views may have learned more in our absence.
@@ -295,6 +301,7 @@ export function useAllThreadsCheckpoint({
       paused,
       pinnedByRoom,
       ready,
+      replayingActiveRuns,
       roomById,
       sessionId,
       showLiveWhileRestoring,
@@ -433,6 +440,7 @@ export function useAllThreadsCheckpoint({
     paused,
     pinnedByRoom,
     ready,
+    replayingActiveRuns,
     roomById,
     roomReads,
     sessionId,

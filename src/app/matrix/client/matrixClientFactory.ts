@@ -9,14 +9,11 @@ import {
 } from 'matrix-js-sdk';
 import { traceDeepDiagnosticFetch } from '../../diagnostics/deepTrace';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { observeActiveRunsSync } from '../protocol/activeRunsContract';
 import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { bindHomeserverReachability, createHomeserverReachability } from './homeserverReachability';
 import { bindSyncStallWatch, createSyncStallWatch } from './syncStall';
 import { getCloudflareAccessToken } from '../../native/cloudflareAccess';
-
-type CreateClientOpts = ICreateClientOpts & {
-  threadSupport?: boolean;
-};
 
 type RuntimeLocation = {
   origin: string;
@@ -171,7 +168,7 @@ class MessageSendScheduler extends MatrixScheduler {
   }
 }
 
-export const createMatrixClient = (options: CreateClientOpts) => {
+export const createMatrixClient = (options: ICreateClientOpts) => {
   const syncStall = createSyncStallWatch(createMatrixFetchFn(options.fetchFn ?? globalThis.fetch));
   const reachability = createHomeserverReachability(syncStall.fetchFn, options.baseUrl);
   const mx = createClient({
@@ -181,5 +178,6 @@ export const createMatrixClient = (options: CreateClientOpts) => {
   });
   bindHomeserverReachability(mx, reachability);
   bindSyncStallWatch(mx, syncStall);
+  if (options.store && options.accessToken) observeActiveRunsSync(mx);
   return mx;
 };

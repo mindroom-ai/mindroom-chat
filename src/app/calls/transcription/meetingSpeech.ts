@@ -6,9 +6,18 @@ import {
   MindroomServerError,
   untilAborted,
 } from '../../lib/mindroomRequestError';
+import { loadSileroVad } from '../../lib/sileroVad';
+import {
+  SILERO_FRAME_SAMPLES,
+  SILERO_MIN_SPEECH_FRAMES,
+  SILERO_NEGATIVE_THRESHOLD,
+  SILERO_POSITIVE_THRESHOLD,
+  SILERO_SAMPLE_RATE,
+} from '../../lib/sileroVadFormat';
 
 type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
 type Prepared = { event: Stretch; clipped: boolean; ogg?: Blob };
+type Preparation = Prepared | { clipped: boolean; silent: true };
 type Outcome =
   | { kind: 'ack'; line: 'speech' | 'gap' | null }
   | { kind: 'retry'; floor: number }
@@ -29,10 +38,13 @@ export const retryFloor = (body: unknown, response?: Response) => {
 };
 
 const HEADER = 44;
+const BYTES_PER_MS = (SILERO_SAMPLE_RATE * 2) / 1000;
+const VAD_MS = 4_000;
+const ENCODE_MS = 2_000;
 /** Native stretches are canonical mono 16 kHz s16 WAV. */
 const canonical = ({ wav, durationMs }: Stretch) => {
   const bytes = wav.byteLength - HEADER;
-  if (bytes <= 0 || bytes % 2 || Math.floor(bytes / 32) !== durationMs) return false;
+  if (bytes <= 0 || bytes % 2 || Math.floor(bytes / BYTES_PER_MS) !== durationMs) return false;
   const header = new DataView(wav.buffer, wav.byteOffset, HEADER);
   const tag = (from: number, to: number) => String.fromCharCode(...wav.subarray(from, to));
   if (
@@ -44,8 +56,8 @@ const canonical = ({ wav, durationMs }: Stretch) => {
     header.getUint32(16, true) !== 16 ||
     header.getUint16(20, true) !== 1 ||
     header.getUint16(22, true) !== 1 ||
-    header.getUint32(24, true) !== 16_000 ||
-    header.getUint32(28, true) !== 32_000 ||
+    header.getUint32(24, true) !== SILERO_SAMPLE_RATE ||
+    header.getUint32(28, true) !== SILERO_SAMPLE_RATE * 2 ||
     header.getUint16(32, true) !== 2 ||
     header.getUint16(34, true) !== 16
   )
@@ -58,7 +70,7 @@ const trimBefore = (event: Stretch, cutoff: number): Stretch | undefined => {
   if (elapsed <= 0) return event;
   const { wav } = event;
   const bytes = wav.byteLength - HEADER;
-  const skip = elapsed * 32;
+  const skip = elapsed * BYTES_PER_MS;
   if (!Number.isSafeInteger(elapsed) || skip >= bytes || !canonical(event)) return undefined;
   const retained = bytes - skip;
   const tail = new Uint8Array(HEADER + retained);
@@ -67,7 +79,40 @@ const trimBefore = (event: Stretch, cutoff: number): Stretch | undefined => {
   const sizes = new DataView(tail.buffer);
   sizes.setUint32(4, retained + 36, true);
   sizes.setUint32(40, retained, true);
-  return { ...event, startedAtMs: cutoff, durationMs: Math.floor(retained / 32), wav: tail };
+  return {
+    ...event,
+    startedAtMs: cutoff,
+    durationMs: Math.floor(retained / BYTES_PER_MS),
+    wav: tail,
+  };
+};
+
+/** Keep accepted PCM contiguous and untouched, including any soft trailing words. */
+const hasSpeech = async (wav: Uint8Array, signal: AbortSignal) => {
+  signal.throwIfAborted();
+  // The loader handles cancellation during startup, including a late session creation.
+  const vad = await loadSileroVad(signal, { workerOnly: true });
+  try {
+    const pcm = new DataView(wav.buffer, wav.byteOffset + HEADER, wav.byteLength - HEADER);
+    let peak = 0;
+    let voiced = 0;
+    for (let offset = 0; offset < pcm.byteLength;) {
+      signal.throwIfAborted();
+      const frame = new Float32Array(SILERO_FRAME_SAMPLES);
+      for (let i = 0; i < frame.length && offset < pcm.byteLength; i++, offset += 2) {
+        frame[i] = pcm.getInt16(offset, true) / 32_768;
+      }
+      const score = await untilAborted(vad.score(frame), signal);
+      signal.throwIfAborted();
+      if (!Number.isFinite(score) || score < 0 || score > 1) return true;
+      peak = Math.max(peak, score);
+      if (score >= SILERO_NEGATIVE_THRESHOLD) voiced++;
+      if (peak >= SILERO_POSITIVE_THRESHOLD && voiced >= SILERO_MIN_SPEECH_FRAMES) return true;
+    }
+    return false;
+  } finally {
+    void vad.release().catch(() => undefined);
+  }
 };
 
 const carrierOutcome = (error: unknown): Outcome => {
@@ -97,6 +142,7 @@ const carrierOutcome = (error: unknown): Outcome => {
 export function createSpeechUploader() {
   let oggAccepted = false;
   let wavOnly = false;
+  let vadTimedOut = false;
   return {
     advertise(value: unknown) {
       oggAccepted =
@@ -108,21 +154,35 @@ export function createSpeechUploader() {
       queued: Stretch,
       cutoff: number,
       resumed: boolean,
-      parent: AbortSignal
-    ): Promise<Prepared | undefined> {
+      parent: AbortSignal,
+      stopVad?: AbortSignal
+    ): Promise<Preparation | undefined> {
+      parent.throwIfAborted();
       const event = trimBefore(queued, cutoff);
       if (!event) return undefined;
-      const prepared = { event, clipped: event !== queued };
-      if (
-        prepared.clipped ||
-        !oggAccepted ||
-        wavOnly ||
-        event.durationMs < 400 ||
-        event.durationMs > 25_000 ||
-        !canonical(event)
-      )
+      const clipped = event !== queued;
+      const scorable = event.durationMs <= 25_000 && canonical(event);
+      // Zero padding can finish a partial frame, but cannot supply a missing evidence frame.
+      const frames = Math.ceil((event.wav.byteLength - HEADER) / (2 * SILERO_FRAME_SAMPLES));
+      let silent = false;
+      if (!stopVad?.aborted && !vadTimedOut && scorable && frames >= SILERO_MIN_SPEECH_FRAMES) {
+        const budget = abortDeadline(VAD_MS, parent, stopVad);
+        try {
+          silent = !(await hasSpeech(event.wav, budget.signal)) && !budget.signal.aborted;
+        } catch {
+          parent.throwIfAborted();
+          // Fail open on Stop or model failure. After a timeout, skip scoring this call's backlog.
+          if (budget.expired()) vadTimedOut = true;
+        } finally {
+          budget.stop();
+        }
+      }
+      parent.throwIfAborted();
+      if (silent) return { clipped, silent: true };
+      const prepared = { event, clipped };
+      if (clipped || !oggAccepted || wavOnly || event.durationMs < 400 || !scorable)
         return prepared;
-      const budget = abortDeadline(2_000, parent);
+      const budget = abortDeadline(ENCODE_MS, parent);
       try {
         const { encodeSpeechOgg } = await untilAborted(import('./encodeSpeechOgg'), budget.signal);
         budget.signal.throwIfAborted();

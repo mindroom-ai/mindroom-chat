@@ -101,10 +101,13 @@ describe('the dock styles', () => {
 
   it('moves both the lane and the standalone float to inline-end in compact areas without visible Following', async () => {
     await withCssRules(async (rules) => {
+      const { config } = await import('folds');
       const { RoomArea } = await import('./RoomView.css');
+      const { CollapsibleStickyFooter } = await import('../timeline/CollapsibleMessage.css');
       const { JumpToLatestFloat } = await import('../timeline/RoomTimeline.css');
       const { Following } = await import('../timeline/RoomViewFollowing.css');
-      const { DockRow, composerGutter, jumpLane } = await import('../ui/styles/RoomOverlay.css');
+      const { DockRow, composerGutter, footerInset, jumpInset, jumpLane } =
+        await import('../ui/styles/RoomOverlay.css');
       const { compactJumpArea } = await import('../ui/styles/roomArea.css');
       const { shortViewport } = await import('../ui/styles/shortViewport');
       const ruleFor = (selector: string) => rules.find((css) => css.selector === selector)?.rule;
@@ -120,6 +123,10 @@ describe('the dock styles', () => {
         inlineSize: 'max(44px, 2rem)',
         justifyContent: 'center',
       };
+      const gap = config.space.S200;
+      const sticky = {
+        bottom: `max(${footerInset} + ${gap}, ${jumpInset} + ${float.inlineSize} + ${gap} * 2)`,
+      };
       const sharedDock = `${RoomArea}:has(${JumpToLatestFloat}[data-jump-to-latest]):not(:has([data-jobs-bar], [data-approvals-bar]))`;
       const absent = `${sharedDock}:not(:has([data-room-following]))`;
       expect(ruleFor(`${absent} ${DockRow}`)).toEqual({
@@ -128,6 +135,9 @@ describe('the dock styles', () => {
       expect(ruleFor(`${absent} ${JumpToLatestFloat}`)).toEqual({
         '@container': { [compactJumpArea]: float },
       });
+      expect(ruleFor(`${absent} ${CollapsibleStickyFooter}`)).toEqual({
+        '@container': { [compactJumpArea]: sticky },
+      });
 
       const hidden = `${sharedDock}:has([data-room-following])`;
       expect(ruleFor(`${hidden} ${DockRow}`)).toEqual({
@@ -135,6 +145,9 @@ describe('the dock styles', () => {
       });
       expect(ruleFor(`${hidden} ${JumpToLatestFloat}`)).toEqual({
         '@container': { [compactJumpArea]: { '@media': { [shortViewport]: float } } },
+      });
+      expect(ruleFor(`${hidden} ${CollapsibleStickyFooter}`)).toEqual({
+        '@container': { [compactJumpArea]: { '@media': { [shortViewport]: sticky } } },
       });
     });
   });

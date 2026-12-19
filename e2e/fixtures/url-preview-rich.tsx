@@ -60,6 +60,9 @@ const samples = [
     '<code>https://hidden-toolbar.example/</code>',
   ],
 ] as const;
+const textPair = [
+  ['Trail information', 'https://hours.example/ and https://status.example/'],
+] as const;
 const wrapTextBody = (body: ReactNode) => <CollapsibleMessage>{body}</CollapsibleMessage>;
 
 function Fixture() {
@@ -86,7 +89,7 @@ function Fixture() {
           gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 25rem), 30rem))',
         }}
       >
-        {samples.map(([label, body, html]) => {
+        {(params.has('text-pair') ? textPair : samples).map(([label, body, html]) => {
           const folded = params.has('folded') && body === youtube;
           const event = new MatrixEvent({
             room_id: roomId,

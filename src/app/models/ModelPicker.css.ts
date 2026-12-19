@@ -1,4 +1,11 @@
-import { type StyleRule, createContainer, globalStyle, style } from '@vanilla-extract/css';
+import {
+  type StyleRule,
+  createContainer,
+  createVar,
+  fallbackVar,
+  globalStyle,
+  style,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuItemRadius } from '../ui/glass/Surface.css';
 import { touchTarget } from '../ui/styles/touchTarget';
@@ -443,12 +450,13 @@ export const Empty = style([
 ]);
 
 const triggerSize = toRem(32);
+export const modelTriggerReach = createVar();
 
 // The button at the start of the composer: the model's logo in the glass frame of the buttons
 // after it, the same 32 px square, 44 px tall and 40 px wide to a finger (4 px gap + 1 px
 // divider + 4 px gap = 9 px to the next button, so 4 px stays on its side of the hairline).
 export const Trigger = style([
-  touchTarget('4px'),
+  touchTarget(fallbackVar(modelTriggerReach, '4px')),
   {
     flexShrink: 0,
     minInlineSize: triggerSize,

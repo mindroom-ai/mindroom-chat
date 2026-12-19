@@ -277,8 +277,24 @@ export const confirmsNoControllerGrants = (
   return !Object.hasOwn(control, key) || (isRecord(grant) && grant.control_available === false);
 };
 
+// Live Desktop requires a single active account. The UI also calls unknown states stopped.
+export const otherSlotsStopped = (status: DesktopAccessDeviceStatus, accountKey: string) =>
+  Object.entries(status.accounts).every(
+    ([key, slot]) => key === accountKey || wireGrantEvidence.get(slot)?.state === 'stopped'
+  );
+
 export const hasControllerConfig = (slot: DesktopAccessHelperStatus): boolean =>
   wireGrantEvidence.get(slot)?.validConfig === true;
+
+/** Positive wire evidence, not the display defaults used for older helpers. */
+export const activeControllerScope = (slot: DesktopAccessHelperStatus, key: string) => {
+  const control = wireGrantEvidence.get(slot)?.control;
+  const grant = isRecord(control) && Object.hasOwn(control, key) ? control[key] : null;
+  if (!isRecord(grant) || grant.control_available !== true) return undefined;
+  return grant.control_scope === 'saved_apps' || grant.control_scope === 'computer'
+    ? grant.control_scope
+    : undefined;
+};
 
 export const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};

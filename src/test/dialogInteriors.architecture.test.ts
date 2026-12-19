@@ -252,7 +252,7 @@ const legacy = {
   'composer/voice/VoiceRecorderDialog.tsx': { Button: 2, ActionBar: 1 },
   'desktop-profiles/ProfilesDialog.tsx': { NativeButton: 1 },
   'members/invite/InviteUserPrompt.tsx': { NativeButton: 3 },
-  'messages/Message.tsx': { ActionBar: 1 },
+  'messages/MessageModerationItem.tsx': { ActionBar: 1 },
   'messages/reminders/RemindMeDialog.tsx': { Button: 1, TextArea: 1 },
   'rooms/create/CreateRoom.tsx': { Button: 1, Input: 1, TextArea: 1 },
   'rooms/create/CreateRoomAliasInput.tsx': { Input: 1 },

@@ -313,41 +313,65 @@ function TourSetting({ onStart }: { onStart: () => void }) {
   );
 }
 
+type UpdateCheck = {
+  scope: { version: string | undefined };
+  pending?: boolean;
+  outcome?: DesktopUpdateCheckOutcome;
+};
+type UpdateRestart = { version?: string; pending: boolean };
+
 /** In-app update check and install control for the packaged Electron desktop app. */
 function AppUpdateSetting() {
   const { t } = useTranslation();
   const readyVersion = useSyncExternalStore(subscribeToNewVersion, getReadyVersion);
-  const [trackedVersion, setTrackedVersion] = useState(readyVersion);
-  const [checking, setChecking] = useState(false);
-  const [checkOutcome, setCheckOutcome] = useState<DesktopUpdateCheckOutcome>();
-  const [installState, setInstallState] = useState<'idle' | 'restarting' | 'failed'>('idle');
+  const [{ scope, pending: checking = false, outcome: checkOutcome }, setCheck] =
+    useState<UpdateCheck>(() => ({ scope: { version: readyVersion } }));
+  const [restart, setRestart] = useState<UpdateRestart>();
+  const restarting = restart?.pending ?? false;
 
-  if (trackedVersion !== readyVersion) {
-    setTrackedVersion(readyVersion);
-    setCheckOutcome(undefined);
-    setInstallState('idle');
+  if (scope.version !== readyVersion) {
+    setCheck({ scope: { version: readyVersion }, pending: checking });
+    // A quit veto can restore an install's hidden version, but a replacement invalidates its result.
+    if (
+      restart?.version !== undefined &&
+      restart.version !== readyVersion &&
+      (!restarting || readyVersion !== undefined)
+    ) {
+      setRestart(restarting ? { pending: true } : undefined);
+    }
   }
 
   const handleCheck = async () => {
-    setChecking(true);
-    setCheckOutcome(undefined);
+    setCheck({ scope, pending: true });
+    let checkResult: DesktopUpdateCheckOutcome | undefined;
     try {
-      const result = await checkNativeUpdate();
-      setCheckOutcome(result.version ? undefined : result.outcome);
-    } finally {
-      setChecking(false);
+      const { outcome, version } = await checkNativeUpdate();
+      checkResult = version ? undefined : outcome;
+    } catch {
+      checkResult = 'error';
     }
+    setCheck((current) => ({
+      scope: current.scope,
+      outcome: current.scope === scope ? checkResult : undefined,
+    }));
   };
 
   const handleRestart = () => {
-    setInstallState('restarting');
-    void reloadForNewVersion().catch(() => setInstallState('failed'));
+    setRestart({ version: readyVersion, pending: true });
+    void reloadForNewVersion().catch(() => {
+      // Sample at rejection: a version restored after the timeout must not inherit it.
+      const version = getReadyVersion();
+      setRestart((current) =>
+        version !== undefined && current?.version === version
+          ? { version, pending: false }
+          : undefined
+      );
+    });
   };
 
-  const restarting = installState === 'restarting';
   const description =
     readyVersion !== undefined
-      ? installState === 'failed'
+      ? restart?.version === readyVersion && !restarting
         ? t('featureUi.settings.about.updateInstallFailed')
         : t('featureUi.settings.about.updateReady', { version: readyVersion })
       : checking

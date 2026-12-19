@@ -167,6 +167,7 @@ const {
   settingsState: {
     prefetchDepth: 300,
     showHiddenEvents: false,
+    mediaAutoLoad: false,
     urlPreview: false,
     encUrlPreview: false,
   },
@@ -315,6 +316,8 @@ vi.mock('../../preferences/useSetting', () => ({
         return [settingsState.prefetchDepth];
       case 'showHiddenEvents':
         return [settingsState.showHiddenEvents];
+      case 'mediaAutoLoad':
+        return [settingsState.mediaAutoLoad];
       case 'urlPreview':
         return [settingsState.urlPreview];
       case 'encUrlPreview':
@@ -1679,6 +1682,7 @@ beforeEach(() => {
   groupRendererMock.renderer = undefined;
   messageContentMock.render = undefined;
   settingsState.showHiddenEvents = false;
+  settingsState.mediaAutoLoad = false;
   settingsState.urlPreview = false;
   settingsState.encUrlPreview = false;
   threadLastActivityTsMapMock.clear();

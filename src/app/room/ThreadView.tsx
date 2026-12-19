@@ -7,6 +7,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -33,12 +34,12 @@ import { StateEvent } from '../matrix/types/room';
 import {
   ConversationViewContext,
   ConversationDraftViewContext,
-  composerStateKey,
+  createComposerWorkSignal,
   useShownConversationView,
 } from '../navigation/conversationView';
 import {
-  roomIdToReplyDraftAtomFamily,
-  roomIdToUploadItemsAtomFamily,
+  composerReplyDraftAtom,
+  forgetConversationComposerDraft,
 } from '../composer/roomInputDrafts';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
@@ -173,7 +174,17 @@ export function ThreadView({
   const outOfSight = folded || hidden || loadingRoot;
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
-  const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
+  const draft = useAppThreadDraft(
+    client,
+    room,
+    threadId,
+    appOwned && !passive && !sourceRoom && !forkAt
+  );
+  const [composerWork] = useState(createComposerWorkSignal);
+  const draftView = useMemo(
+    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, composerWork }),
+    [draft?.view, draft?.getDraftKey, composerWork]
+  );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
   const composerInteractive = paneAvailable && !loadingRoot;
@@ -193,10 +204,7 @@ export function ThreadView({
   useEffect(
     () => () => {
       last.current.onUnmount?.(last.current.threadId);
-      roomsShown.forEach((shownRoomId) => {
-        roomIdToReplyDraftAtomFamily.remove(composerStateKey(shownRoomId, view));
-        roomIdToUploadItemsAtomFamily.remove(composerStateKey(shownRoomId, view));
-      });
+      roomsShown.forEach((shownRoomId) => forgetConversationComposerDraft(shownRoomId, view));
     },
     [last, roomsShown, view]
   );
@@ -222,7 +230,7 @@ export function ThreadView({
     (forkRootId: string) => {
       // A reply chosen in the thread before the draft would take the fork's next message back
       // into the thread: the fork starts without it.
-      store.set(roomIdToReplyDraftAtomFamily(composerStateKey(roomId, view)), undefined);
+      store.set(composerReplyDraftAtom(roomId, view), undefined);
       navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
       return true;
     },
@@ -259,7 +267,7 @@ export function ThreadView({
   return (
     <PaneCollapsedContext.Provider value={folded || parentCollapsed}>
       <ConversationViewContext value={view}>
-        <ConversationDraftViewContext value={draft?.view}>
+        <ConversationDraftViewContext value={draftView}>
           <PowerLevelsContextProvider value={targetPowerLevels}>
             <MessageLinkCards roomId={readRoom.roomId}>
               <ConversationLayout
@@ -315,7 +323,7 @@ export function ThreadView({
                       threadId={forkFrom ? undefined : threadId}
                       forkFrom={forkFrom}
                       onRoomMessageSent={forkFrom ? openFork : undefined}
-                      pauseModelDiscovery={passive}
+                      passive={passive}
                       onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
                       fileDropContainerRef={dropTarget}

@@ -6,7 +6,10 @@ import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { motion } from '../ui/styles/Motion.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { inlineBadgeGap } from './agent-run/ModelBadge.css';
-import { MESSAGE_SENDER_TARGET_PX as senderTargetPx } from './layout/config';
+import {
+  MESSAGE_SENDER_TARGET_PX as senderTargetPx,
+  MESSAGE_TOOLBAR_ROW_END_GAP_PX,
+} from './layout/config';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -174,11 +177,9 @@ export const ReactionsTooltipText = style({ maxWidth: toRem(240), wordBreak: 'br
 // Banner action buttons (ThreadBannerChrome, ThreadContextBanner, CrossRoomForkDraftBanner) keep
 // their 32 px square geometry via MessageOptionsButton below.
 const toolbarButtonSize = toRem(32);
-const toolbarButtonRadius = config.radii.R400;
 
 // The message hover toolbar's compact buttons are 26 px square inside 2 px of padding, 2 px apart.
 const compactToolbarButtonSize = toRem(26);
-const compactToolbarButtonRadius = corner.control;
 const compactToolbarPadding = toRem(2);
 
 /**
@@ -192,6 +193,7 @@ export const MessageOptionsBase = style([
     zIndex: 1,
     position: 'absolute',
     inlineSize: 'max-content',
+    pointerEvents: 'none',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -225,6 +227,13 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
+// The absolute rail ends inside the row and never gets shorter than the pill on tiny rows.
+// No scroll container may sit between the pill and the scroller measured by useToolbarClearance.
+export const StickyMessageOptions = style({
+  insetBlockEnd: MESSAGE_TOOLBAR_ROW_END_GAP_PX,
+  minBlockSize: 'max-content',
+});
+
 // With no clear slot, allow Tab in without putting an unfocused pill over a link.
 export const ObstructedMessageOptions = style({
   selectors: { '&:not(:focus-within)': { clipPath: 'inset(50%)' } },
@@ -250,9 +259,12 @@ export const MessageOptionsBar = style([
   glassDenseOverBackdrop,
   {
     padding: compactToolbarPadding,
+    position: 'relative',
+    pointerEvents: 'auto',
     selectors: {
+      [`${StickyMessageOptions} > &`]: { position: 'sticky' },
       '&&&': {
-        borderRadius: `calc(${compactToolbarButtonRadius} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
+        borderRadius: `calc(${corner.control} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
       },
     },
   },
@@ -272,7 +284,7 @@ export const MessageToolbarButton = style({
       blockSize: compactToolbarButtonSize,
       padding: 0,
       flexShrink: 0,
-      borderRadius: compactToolbarButtonRadius,
+      borderRadius: corner.control,
     },
   },
   '@media': {
@@ -354,7 +366,7 @@ export const MessageOptionsButton = style([
         blockSize: toolbarButtonSize,
         padding: 0,
         flexShrink: 0,
-        borderRadius: toolbarButtonRadius,
+        borderRadius: corner.control,
       },
     },
     '@media': {

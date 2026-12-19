@@ -2,13 +2,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientEvent, EventStatus } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { use, useLayoutEffect, type ReactNode } from 'react';
+import { use, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as roomServer from '../computer/useRoomMindroomServer';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
+import { TimelineDisclosure } from '../timeline/TimelineDisclosure';
 import { timelineFindEntries } from '../timeline/find/timelineFindEntries';
 import { buildTimelineFindIndex } from '../timeline/find/timelineFindIndex';
 import { collectPaneFindRanges } from '../timeline/find/timelineFindHighlights';
@@ -91,6 +92,8 @@ const mountMessage = async (
       | 'historicalActivity'
       | 'groupedEventIds'
       | 'messageLayout'
+      | 'canDelete'
+      | 'firstAttachmentName'
       | 'canSendReaction'
       | 'canReplyInThread'
     >
@@ -245,6 +248,34 @@ const allowMenuFocus = () => {
   const rects = [new DOMRect()] as unknown as DOMRectList;
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(rects);
 };
+
+it('reopens a disclosure after a neighbouring message toolbar appears and blurs', async () => {
+  vi.stubGlobal('matchMedia', undefined);
+  function Disclosure() {
+    const [open, setOpen] = useState(true);
+    return <TimelineDisclosure label="Working" open={open} onToggle={() => setOpen(!open)} />;
+  }
+  render(<Disclosure />);
+  await renderMessage();
+  const toggle = screen.getByRole('button', { name: 'Working', expanded: true });
+  const toolbar = () => row().querySelector('[data-message-toolbar]');
+
+  fireEvent.pointerDown(toggle);
+  act(() => toggle.focus());
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(toolbar()).toBeNull();
+  act(() => row().focus());
+  expect(toolbar()).not.toBeNull();
+
+  fireEvent.pointerDown(toggle);
+  act(() => toggle.focus());
+  expect(toolbar()).toBeNull();
+  fireEvent.pointerUp(toggle);
+  fireEvent.click(toggle);
+  expect(toggle.isConnected).toBe(true);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
 
 describe('Message toolbar on a phone', () => {
   it('renders a historical notice without message chrome and opens its actions on touch', async () => {
@@ -508,6 +539,52 @@ describe('Message toolbar on a phone', () => {
     expect(document.activeElement).not.toBe(message);
     await press(text, 'touch', message);
     expect(toolbarShown()).toBe(true);
+  });
+
+  it('confirms first-attachment deletion and omits a whitespace-only reason', async () => {
+    allowMenuFocus();
+    const { mx, room, text } = await mountMessage(false, undefined, undefined, {
+      canDelete: true,
+      firstAttachmentName: 'photo.jpg',
+    });
+    const redact = vi.spyOn(mx, 'redactEvent').mockResolvedValue({ event_id: '$redaction' });
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Delete first attachment' }));
+    expect(
+      dialog.getByText('Only the first attachment (photo.jpg)', { exact: false })
+    ).toBeTruthy();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '  ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(redact).toHaveBeenCalledExactlyOnceWith(room.roomId, '$event', undefined, undefined);
+  });
+
+  it('keeps a failed report editable and shows confirmation instead of a second submit', async () => {
+    allowMenuFocus();
+    const { mx, room, text } = await mountMessage(false, undefined, undefined, undefined, {
+      sender: agentId,
+    });
+    const report = vi
+      .spyOn(mx, 'reportEvent')
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValue({});
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report Message' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Report Message' }));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '  spam  ' } });
+    const submit = dialog.getByRole('button', { name: 'Report' });
+    fireEvent.click(submit);
+    expect(dialog.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+    expect((await dialog.findByRole('alert')).textContent).toContain('Failed to report message');
+    fireEvent.click(submit);
+    expect((await dialog.findByRole('status')).textContent).toContain('Message has been reported');
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenLastCalledWith(room.roomId, '$event', -100, 'spam');
+    expect(dialog.queryByRole('alert')).toBeNull();
+    expect(dialog.queryByRole('button', { name: 'Report' })).toBeNull();
   });
 
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {

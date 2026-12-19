@@ -297,7 +297,9 @@ const warmHistoricalContent = async (
   });
   // The fixture can be outside the virtualized room list on a reused test account.
   await page.goto(`/home/${encodeURIComponent(fixture.roomId)}`);
-  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+  await expect(
+    page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]')
+  ).toBeVisible();
 
   await openRoomSettings(page, fixture.roomName);
   await page.getByRole('switch', { name: 'Include all media', exact: true }).check();

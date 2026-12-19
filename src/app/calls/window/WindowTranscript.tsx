@@ -10,6 +10,7 @@ import { textDirection } from '../../ui/directional';
 import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
+import { remoteSpeakerLabel } from '../transcription/remoteSpeakerLabel';
 import { useCanShowCallTranscript } from '../transcription/transcriptionState';
 import {
   dismissCallTranscriptPanel,
@@ -172,7 +173,7 @@ function Subtitle({ room, line }: { room: Room; line: TranscriptLine | undefined
         <>
           <span className={css.SubtitleName}>
             {line.speaker === 'others'
-              ? t('featureUi.calls.external.others')
+              ? remoteSpeakerLabel(t, line.remoteSpeaker)
               : getSenderName(room, line.userId)}
           </span>{' '}
           <span dir={textDirection(line.text) ?? 'auto'}>{line.text}</span>

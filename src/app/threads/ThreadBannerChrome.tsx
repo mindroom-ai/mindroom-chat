@@ -1,10 +1,16 @@
-import type { MouseEvent, ReactNode, RefObject } from 'react';
+import { useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
+import { useStore } from 'jotai';
+import { hasOpenOverlay } from '../lib/openOverlay';
+import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
+import { useComposerWork } from '../navigation/conversationView';
+import { useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
-import type { ShortcutId } from '../shortcuts/shortcuts';
+import { fieldStateOf, type ShortcutId } from '../shortcuts/shortcuts';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { IconTooltip } from '../ui/IconTooltip';
 import { ExpandIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
@@ -54,6 +60,33 @@ export function ThreadBannerBackButton({
       )}
     </IconTooltip>
   );
+}
+
+export type ThreadStep = (direction: -1 | 1) => boolean;
+
+export function ThreadBannerStepShortcuts({
+  editingTitle,
+  step,
+}: {
+  editingTitle: boolean;
+  step: ThreadStep;
+}) {
+  const store = useStore();
+  const timelineEditInProgress = useContext(TimelineEditInProgress);
+  const composerWork = useComposerWork();
+  const unsavedAnswers = useUnsavedAnswers();
+  const runStep = ({ target }: KeyboardEvent, direction: -1 | 1) =>
+    !(target instanceof Element && target.closest('[data-side-panel-host]')) &&
+    fieldStateOf(target) !== 'text' &&
+    !hasOpenOverlay() &&
+    !editingTitle &&
+    !timelineEditInProgress &&
+    !store.get(composerWork) &&
+    !store.get(unsavedAnswers).length &&
+    step(direction);
+  useShortcut('previousThread', (event) => runStep(event, -1));
+  useShortcut('nextThread', (event) => runStep(event, 1));
+  return null;
 }
 
 export type ThreadMoveActions = {

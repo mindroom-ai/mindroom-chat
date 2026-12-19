@@ -7,6 +7,7 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
 const JWT_GRANT = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
 const PLAY_URL = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications';
+const PLAY_TRACKS = ['internal', 'alpha', 'beta', 'production'];
 
 /** @typedef {{ client_email?: string, private_key?: string, token_uri?: string }} ServiceAccount */
 /** @typedef {{ fetchImpl?: typeof fetch, nowSeconds?: number }} OAuthOptions */
@@ -90,8 +91,8 @@ export async function promoteUploadedPlayRelease({
     throw new Error('Android package name is required.');
   const version = resolveAndroidVersionMetadata(tag);
   tag = tag.trim();
-  if (track !== 'internal' && track !== 'alpha')
-    throw new Error("Play track must be 'internal' or 'alpha'.");
+  if (!PLAY_TRACKS.includes(track))
+    throw new Error(`Play track must be one of: ${PLAY_TRACKS.join(', ')}.`);
   if (typeof repo !== 'string' || !/^[a-z\d-]+\/[a-z\d_.-]+$/i.test(repo))
     throw new Error('GitHub repository must be owner/repo.');
 
@@ -213,7 +214,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
     if (args.length !== 8 || !packageName || !tag || !track || !repo) {
       throw new Error(
-        'Usage: node scripts/android-play-promote.mjs --package <name> --tag <vYYYY.M.N> --track <internal|alpha> --repo <owner/repo>'
+        `Usage: node scripts/android-play-promote.mjs --package <name> --tag <vYYYY.M.N> --track <${PLAY_TRACKS.join('|')}> --repo <owner/repo>`
       );
     }
     const result = await promoteUploadedPlayRelease({

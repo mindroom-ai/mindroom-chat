@@ -115,7 +115,7 @@ vi.mock('../../composer/RoomInput', () => ({
     roomId: string;
     stagedDraftKey?: string;
     top?: ReactNode;
-    pauseModelDiscovery?: boolean;
+    passive?: boolean;
     onRestoreDestination?: (roomId: string) => void;
     onRoomMessageSent?: (id: string) => boolean | void;
   }) => (
@@ -126,7 +126,7 @@ vi.mock('../../composer/RoomInput', () => ({
     >
       {props.top}
       {mocks.renderModelPicker && (
-        <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.pauseModelDiscovery} />
+        <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.passive} />
       )}
       <button
         type="button"
@@ -544,6 +544,11 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
       overviewCard: getCrossRoomThreadIndexKey(ROOM_ENG, '$t-eng'),
+      listOrder: [
+        { roomId: ROOM_ENG, threadId: '$t-eng' },
+        { roomId: ROOM_DES, threadId: '$t-des' },
+        { roomId: ROOM_OPS, threadId: '$t-ops' },
+      ],
     });
   });
 

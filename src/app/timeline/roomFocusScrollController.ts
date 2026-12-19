@@ -438,7 +438,8 @@ const useThreadJumpTarget = (o: Options) => {
     if (!threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
-    const { requestId, eventId, restoreOffset } = target;
+    const { requestId, eventId, restoreOffset, align } = target;
+    const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
       threadTargets.complete(requestId, false);
       return;
@@ -455,24 +456,21 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
-      scrollToElement(
-        row,
-        restoreOffset === undefined
-          ? { align: 'center', behavior: 'instant', stopInView: true }
-          : {
-              align: 'start',
-              behavior: 'instant',
-              // A wrapped row can shrink enough that the old offset hides it entirely.
-              offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
-            }
-      );
+      scrollToElement(row, {
+        align: startsAtTop ? 'start' : 'center',
+        behavior: 'instant',
+        // A wrapped row can shrink enough that the old offset hides it entirely.
+        ...(restoreOffset === undefined
+          ? { stopInView: !startsAtTop }
+          : { offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset }),
+      });
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
       threadTargets.complete(requestId, !!row);
       return;
     }
-    if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
-    else scrollThreadEventIntoView?.(eventId, 'start');
+    if (startsAtTop) scrollThreadEventIntoView?.(eventId, 'start');
+    else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [

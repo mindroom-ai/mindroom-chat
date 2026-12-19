@@ -412,14 +412,24 @@ describe('the live transcript in the floating window', () => {
     expect(screen.getByRole('log')).toBeTruthy();
   });
 
-  it("does not label remote speech with the recorder's name in a short window", () => {
-    inCall('transcribing', [{ ...speech('l1', USER, 'From the other app.'), speaker: 'others' }]);
-    showTranscript();
-    render(windowWith({ width: 400, height: 300 }));
-    expect(document.querySelector('[data-call-window-subtitle]')?.textContent).toBe(
-      'Others From the other app.'
-    );
-  });
+  it.each([
+    { remoteSpeaker: undefined, label: 'Others' },
+    { remoteSpeaker: 2, label: 'Speaker 2' },
+  ])(
+    'shows $label in both the log and subtitle without the recorder profile',
+    ({ remoteSpeaker, label }) => {
+      inCall('transcribing', [
+        { ...speech('l1', USER, 'From the other app.'), speaker: 'others', remoteSpeaker },
+      ]);
+      showTranscript();
+      render(windowWith({ width: 400, height: 300 }));
+      expect(texts('[data-live-transcript-name]')).toEqual([label]);
+      expect(screen.getByRole('log').querySelector('[data-avatar]')).toBeNull();
+      expect(document.querySelector('[data-call-window-subtitle]')?.textContent).toBe(
+        `${label} From the other app.`
+      );
+    }
+  );
 
   it('shows a gap as the latest line in the subtitle, and nothing before anyone spoke', () => {
     inCall('transcribing', [speech('l1', USER, 'Hello.'), { ...LINES[1]!, id: 'l2' }]);

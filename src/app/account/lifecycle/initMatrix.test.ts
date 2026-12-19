@@ -355,9 +355,10 @@ describe('initClient', () => {
     expect(vi.mocked(createMatrixClient)).toHaveBeenCalledWith(
       expect.objectContaining({
         timelineSupport: true,
-        threadSupport: true,
       })
     );
+    // Only startClient applies the SDK's thread option; the factory configures timelines.
+    expect(vi.mocked(createMatrixClient).mock.lastCall?.[0]).not.toHaveProperty('threadSupport');
     expect(SYNC_ARCHIVE_TIMELINE_LIMIT).toBe(STARTUP_SYNC_TIMELINE_LIMIT * 2);
     expect(SYNC_ARCHIVE_TIMELINE_LIMIT).toBe(40);
     expect(syncAccumulator.opts.maxTimelineEntries).toBe(SYNC_ARCHIVE_TIMELINE_LIMIT);

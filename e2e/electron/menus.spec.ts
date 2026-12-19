@@ -1,3 +1,4 @@
+import { openComposerMenu } from '../helpers/attachFiles';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -573,9 +574,10 @@ test('@homeserver closing window while recording stops live tracks, keeps page a
       (window as unknown as { __p4AliveMarker?: string }).__p4AliveMarker = marker;
     }, aliveMarker);
 
-    const recordButton = page
-      .getByRole('button', { name: 'Record voice message', exact: true })
-      .first();
+    const recordButton = (await openComposerMenu(page)).getByRole('menuitem', {
+      name: 'Record voice message',
+      exact: true,
+    });
     await expect(recordButton).toBeEnabled();
     await recordButton.click();
 

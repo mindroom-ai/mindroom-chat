@@ -253,7 +253,7 @@ describe('CompactRoomView', () => {
     expect(selectedMenu.rootId).toBe('$context');
     expect(selectedMenu.anchor).toEqual({ x: 123, y: 234, width: 0, height: 0 });
     await act(() => selectedMenu.onOpenThread());
-    expect(onThreadClick).toHaveBeenCalledWith('$context', 'Recent summary');
+    expect(onThreadClick).toHaveBeenCalledWith('$context', 'Recent summary', undefined);
     renderer.unmount();
   });
 
@@ -887,7 +887,7 @@ describe('CompactRoomView', () => {
       button.props.onClick();
     });
 
-    expect(onThreadClick).toHaveBeenCalledWith('$thread-3', 'Recent sidebar summary');
+    expect(onThreadClick).toHaveBeenCalledWith('$thread-3', 'Recent sidebar summary', undefined);
   });
 
   // The scroll memory's own rules live in scrollAnchorMemory.test.ts; these

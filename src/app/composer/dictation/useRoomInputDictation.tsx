@@ -101,6 +101,8 @@ export type UseRoomInputDictationOptions = {
   threadId?: string;
   /** Whether this composer writes a thread (used to prioritize Mod+Shift+D). */
   thread?: boolean;
+  /** A swipe preview cannot act as the owner of a dictation. */
+  passive?: boolean;
   /** Home and fork composers do not start a saved-voice restore of their own. */
   voiceRestoreEnabled?: boolean;
   ownerKey: string;
@@ -126,6 +128,7 @@ export type RoomInputDictationFeature = {
   available: boolean;
   blocksSubmit: boolean;
   canSend: boolean;
+  voiceFallbackPending: boolean;
   active: boolean;
   disabled: boolean;
   label: string;
@@ -264,6 +267,7 @@ export const useRoomInputDictation = ({
   roomId,
   threadId,
   thread = threadId !== undefined,
+  passive = false,
   voiceRestoreEnabled = true,
   ownerKey,
   sendKey = ownerKey,
@@ -433,7 +437,7 @@ export const useRoomInputDictation = ({
   // A recovered or failed detached session can bind only to its original provider, if known.
   // Check all detached sends so opening another room can supply the matching provider.
   useEffect(() => {
-    if (!provider) return;
+    if (passive || !provider) return;
     const bindMatchingSession = (session: DictationSession | undefined) => {
       if (
         session &&
@@ -449,10 +453,11 @@ export const useRoomInputDictation = ({
         bindMatchingSession(entry.session);
       }
     });
-  }, [detachedSends, liveSession, provider, roomId]);
+  }, [detachedSends, liveSession, passive, provider, roomId]);
 
   // Register this mounted composer so background Finish (✓) and Finish & Send reach a live view.
   useEffect(() => {
+    if (passive) return undefined;
     setLocalNotice(undefined);
     const failure = store.get(detachedDictationErrorAtom);
     // A restored draft has no inline retry controls to explain an unconfirmed model change.
@@ -492,7 +497,16 @@ export const useRoomInputDictation = ({
       pendingButtonFocusRef.current = undefined;
       clearSelectionRef();
     };
-  }, [callbacksRef, clearSelectionRef, consumeSelectionRef, editor, rootRef, sendKey, store]);
+  }, [
+    callbacksRef,
+    clearSelectionRef,
+    consumeSelectionRef,
+    editor,
+    passive,
+    rootRef,
+    sendKey,
+    store,
+  ]);
 
   const start = useCallback(
     (source?: 'click' | 'shortcut'): boolean => {
@@ -846,11 +860,15 @@ export const useRoomInputDictation = ({
       getLiveStatus() === 'sendable' && (onSendKey?.(event) ?? false),
   });
 
-  useEffect(() => registerDictationComposer(composerEntryRef.current), []);
+  useEffect(
+    () => (passive ? undefined : registerDictationComposer(composerEntryRef.current)),
+    [passive]
+  );
 
   // Escape in a focused composer acts like Discard, even in rooms where dictation cannot start.
   useEffect(() => {
     if (
+      passive ||
       !showingLive ||
       (livePhase !== 'requesting' &&
         livePhase !== 'recording' &&
@@ -876,7 +894,7 @@ export const useRoomInputDictation = ({
     };
     window.addEventListener('keydown', onBubbleKeyDown);
     return () => window.removeEventListener('keydown', onBubbleKeyDown);
-  }, [discardTargetRef, handleRequestDiscardLive, livePhase, rootRef, showingLive]);
+  }, [discardTargetRef, handleRequestDiscardLive, livePhase, passive, rootRef, showingLive]);
 
   const discardDialogOpen = discardTarget !== undefined && liveSession === discardTarget.session;
 
@@ -993,6 +1011,7 @@ export const useRoomInputDictation = ({
     available,
     blocksSubmit,
     canSend,
+    voiceFallbackPending,
     active,
     disabled,
     label,

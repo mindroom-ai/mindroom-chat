@@ -1,34 +1,56 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { createServiceWorkerUrl } from './serviceWorkerRegistration';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  getAppServiceWorkerRegistration,
+  registerAppServiceWorker,
+} from './serviceWorkerRegistration';
 
-describe('service worker registration URL', () => {
-  const runtime = globalThis as {
-    __APP_BASE_PATH__?: string;
-    __SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__?: unknown;
-  };
-  const originalBasePath = runtime.__APP_BASE_PATH__;
-  const originalExcludePaths = runtime.__SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__;
+describe('application service worker registration', () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  afterEach(() => {
-    runtime.__APP_BASE_PATH__ = originalBasePath;
-    runtime.__SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__ = originalExcludePaths;
-  });
+  it.each([
+    ['/', '/sw.js', '/'],
+    ['/team/chat', '/team/chat/sw.js', '/team/chat/'],
+  ])(
+    'uses the same deployment scope for installation and lookup (%s)',
+    async (basePath, scriptPath, scope) => {
+      vi.stubGlobal('window', { location: { origin: 'https://chat.example.com' } });
+      vi.stubGlobal('__APP_BASE_PATH__', basePath);
+      vi.stubGlobal('__SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__', [
+        '/other-app',
+        '/control-panel/',
+      ]);
+      const registration = { scope: new URL(scope, window.location.origin).href };
+      const register = vi.fn().mockResolvedValue(registration);
+      const getRegistration = vi.fn().mockResolvedValue(registration);
+      const container = Object.assign(new EventTarget() as ServiceWorkerContainer, {
+        register,
+        getRegistration,
+      });
 
-  it('carries deployment exclusions through initial and update registrations', () => {
-    runtime.__APP_BASE_PATH__ = '/';
-    runtime.__SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__ = [
-      '/other-app',
-      '/control-panel/',
-    ];
+      await registerAppServiceWorker(container, 'abc123');
+      await expect(getAppServiceWorkerRegistration(container)).resolves.toBe(registration);
 
-    const url = createServiceWorkerUrl('abc123', 'https://chat.example.com');
+      const expected = new URL(scriptPath, 'https://chat.example.com');
+      expected.searchParams.set('version', 'abc123');
+      expected.searchParams.set('non-disruptive-update', '1');
+      expected.searchParams.append('navigation-fallback-exclude', '/other-app');
+      expected.searchParams.append('navigation-fallback-exclude', '/control-panel');
+      expect(register).toHaveBeenCalledExactlyOnceWith(expected, {
+        scope,
+        type: 'classic',
+        updateViaCache: 'none',
+      });
+      expect(getRegistration).toHaveBeenCalledExactlyOnceWith(scope);
+    }
+  );
 
-    expect(url.pathname).toBe('/sw.js');
-    expect(url.searchParams.get('version')).toBe('abc123');
-    expect(url.searchParams.get('non-disruptive-update')).toBe('1');
-    expect(url.searchParams.getAll('navigation-fallback-exclude')).toEqual([
-      '/other-app',
-      '/control-panel',
-    ]);
+  it('ignores a parent registration returned by the browser', async () => {
+    vi.stubGlobal('window', { location: { origin: 'https://chat.example.com' } });
+    vi.stubGlobal('__APP_BASE_PATH__', '/team/chat');
+    const container = Object.assign(new EventTarget() as ServiceWorkerContainer, {
+      getRegistration: vi.fn().mockResolvedValue({ scope: 'https://chat.example.com/' }),
+    });
+
+    await expect(getAppServiceWorkerRegistration(container)).resolves.toBeUndefined();
   });
 });

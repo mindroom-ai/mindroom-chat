@@ -190,4 +190,64 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   );
   await block.getByRole('button', { name: 'Copy code', exact: true }).click({ timeout: 5_000 });
   await expect(block.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+
+  const fold = row.getByRole('button', { name: 'Show full message', exact: true });
+  if (await fold.isVisible()) await fold.click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const point = await row.evaluate((element) => {
+    const scroller = element.closest('[data-thread-header-scroller]')!;
+    const edge =
+      scroller.getBoundingClientRect().top +
+      Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop);
+    scroller.scrollBy({
+      top: element.getBoundingClientRect().top - edge + 120,
+      behavior: 'instant',
+    });
+    return { x: element.getBoundingClientRect().left + 60, y: edge + 16 };
+  });
+  await twoFrames(page);
+  await page.mouse.move(point.x, point.y);
+  const pill = row.locator('[data-message-toolbar]');
+  await expect(pill).toBeVisible();
+  await twoFrames(page);
+
+  // Read the whole pill before scroll events or rAF can correct its position.
+  const { samples, stickyTop, end, rowBottom, hitBody } = await pill.evaluate((element) => {
+    const row = element.closest('[data-message-reading-row]')!;
+    const scroller = row.closest('[data-thread-header-scroller]')!;
+    const stickyTop =
+      scroller.getBoundingClientRect().top +
+      Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) +
+      6;
+    const read = () => ({
+      row: row.getBoundingClientRect().top,
+      pill: element.getBoundingClientRect().top,
+    });
+    const samples = [0, 32, 32, -48, -16].map((top) => {
+      scroller.scrollBy({ top, behavior: 'instant' });
+      return read();
+    });
+    const { left, width, bottom } = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(left + width / 2, bottom + 12);
+    scroller.scrollBy({
+      top: row.getBoundingClientRect().bottom - bottom + 8,
+      behavior: 'instant',
+    });
+    const end = element.getBoundingClientRect();
+    return {
+      samples,
+      stickyTop,
+      end: { top: end.top, bottom: end.bottom },
+      rowBottom: row.getBoundingClientRect().bottom,
+      hitBody: row.contains(hit) && !element.parentElement!.contains(hit),
+    };
+  });
+  const [start, down, fartherDown, up] = samples;
+  expect(Math.abs(start!.pill - stickyTop)).toBeLessThanOrEqual(1);
+  expect(fartherDown!.row).toBeLessThan(down!.row - 30);
+  expect(up!.row).toBeGreaterThan(fartherDown!.row + 46);
+  for (const { pill: top } of samples) expect(Math.abs(top - start!.pill)).toBeLessThanOrEqual(1);
+  expect(hitBody).toBe(true);
+  expect(end.top).toBeLessThan(start!.pill - 1);
+  expect(end.bottom).toBeLessThanOrEqual(rowBottom + 1);
 });

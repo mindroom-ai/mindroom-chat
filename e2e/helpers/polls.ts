@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openComposerMenu } from './attachFiles';
 import { loginWithPassword, waitForLoggedInShell } from './auth';
 import { createRoom } from './createRoom';
 import {
@@ -27,6 +28,11 @@ export const openPollRoom = async (page: Page, name: string, { encrypted = false
   const composer = page.locator('[data-editable-name="RoomInput"]');
   await expect(composer).toBeVisible({ timeout: 30_000 });
   return { user, roomId, composer };
+};
+
+export const openComposerPoll = async (page: Page, composer?: Locator) => {
+  const menu = await openComposerMenu(page, composer);
+  await menu.getByRole('menuitem', { name: 'Create poll', exact: true }).click();
 };
 
 const editor = (page: Page) => page.getByRole('dialog', { name: 'Create poll' });

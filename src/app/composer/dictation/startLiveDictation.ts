@@ -38,7 +38,7 @@ import {
   createNativeIOSDictationTranscriber,
   NATIVE_IOS_DICTATION_ORIGIN,
 } from './nativeIOSDictationTranscriber';
-import type { SileroVadInstance } from './sileroVad';
+import type { SileroVadInstance } from '../../lib/sileroVad';
 
 type JotaiStore = ReturnType<typeof createStore>;
 
