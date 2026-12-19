@@ -346,6 +346,13 @@ const FORM = `<form data-mindroom-label="Region chosen">
   <button type="submit">Choose</button>
 </form>`;
 
+const SAVING_FORM = `${FORM}<output></output><script>
+  document.querySelector('output').value = mindroom.state?.choice ?? '';
+  document.querySelector('input').addEventListener('input', (event) => {
+    if (event.isTrusted) mindroom.saveState({ choice: event.target.value });
+  });
+</script>`;
+
 const responses = async ({ roomId, viewer }: PanelRoom) =>
   (
     await matrixFetch<{ chunk: Array<{ sender: string; content: Record<string, unknown> }> }>(
@@ -453,6 +460,85 @@ test('keeps a staged standalone Canvas on resume while an untouched Canvas yield
   await expect(row(canvasId).locator('[data-canvas-send]')).toHaveCount(0);
 });
 
+test('restores the displaced Canvas and keeps its staged answer when placements reverse', async ({
+  page,
+  context,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const { row, beginReply, canvas, href, replaceReply } = fixture(page, room, room.rootId);
+  await allowActiveRunsState(HOMESERVER, room.viewer.accessToken, room.roomId);
+  await publishActiveRuns(HOMESERVER, room.agent, room.roomId, [room.rootId]);
+  const replyId = await beginReply('m.notice');
+  const reply = row(replyId);
+  await expect(reply.getByText('Starting a draft')).toBeVisible();
+  const firstId = await canvas(FIRST, { canvas: { title: FIRST, html: SAVING_FORM } });
+  const secondId = await canvas(SECOND);
+  const links = [
+    [firstId, FIRST],
+    [secondId, SECOND],
+  ] as const;
+  const edit = (order: readonly (readonly [string, string])[]) =>
+    replaceReply(replyId, {
+      msgtype: 'm.notice',
+      body: order
+        .map(([id, label]) => `[Canvas: ${label}](${href(id)})`)
+        .join('\n\nBetween the choices.\n\n'),
+      format: LINK_FORMAT,
+      formatted_body: order
+        .map(([id, label]) => `<p><a href="${href(id)}">Canvas: ${label}</a></p>`)
+        .join('<p>Between the choices.</p>'),
+      'io.mindroom.stream_status': 'streaming',
+    });
+  const expectOrder = async (order: string[]) => {
+    await expect
+      .poll(() =>
+        reply
+          .locator('[data-inline-canvas]')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')))
+      )
+      .toEqual(order);
+    await expect(row(firstId)).toHaveCount(0);
+    await expect(row(secondId)).toHaveCount(0);
+  };
+  const group = (label: string) => reply.getByRole('group', { name: label, exact: true });
+  const frame = (label: string) => group(label).locator('iframe');
+  const form = (label: string) => frame(label).contentFrame().frameLocator('iframe');
+  await edit([links[1]]);
+  const retained = await frame(SECOND).elementHandle();
+  const untouched = form(SECOND).getByRole('textbox');
+  await untouched.evaluate((element: HTMLElement) => {
+    element.dataset.original = 'yes';
+  });
+  await edit(links);
+  await expectOrder([FIRST, SECOND]);
+  const input = form(FIRST).getByRole('textbox');
+  await input.fill('North region');
+  await form(FIRST).getByRole('button', { name: 'Choose' }).click();
+  const pending = group(FIRST);
+  const send = pending.locator('[data-canvas-send]');
+  await expect(pending.locator('[data-auto-send]')).toBeVisible();
+  await input.fill('South region');
+
+  await edit([links[1], links[0]]);
+  await expectOrder([SECOND, FIRST]);
+  await expect(input).toHaveValue('South region', { timeout: 5_000 });
+  await expect(form(FIRST).locator('output')).toHaveText('South region');
+  expect(await frame(SECOND).evaluate((node, before) => node === before, retained)).toBe(true);
+  await expect(untouched).toHaveAttribute('data-original', 'yes');
+  await expect(pending.locator('[data-canvas-summary]')).toContainText('North region');
+  await expect(pending.locator('[data-auto-send]')).toHaveCount(0);
+  await page.waitForTimeout(2_800);
+  expect(await responses(room)).toEqual([]);
+  await input.fill('West region');
+  await expect(input).toHaveValue('West region');
+  await send.click();
+  await expectOneAnswer(room, firstId);
+  await edit([links[1]]);
+  await expect(group(FIRST)).toHaveCount(0);
+  expect(await frame(SECOND).evaluate((node, before) => node === before, retained)).toBe(true);
+  await expect(untouched).toHaveAttribute('data-original', 'yes');
+});
+
 test('removing a placement returns the same pending answer to the original notice', async ({
   page,
   context,
@@ -465,12 +551,7 @@ test('removing a placement returns the same pending answer to the original notic
   const canvasId = await canvas(FIRST, {
     canvas: {
       title: FIRST,
-      html: `${FORM}<output></output><script>
-        document.querySelector('output').value = mindroom.state?.choice ?? '';
-        document.querySelector('input').addEventListener('input', (event) => {
-          if (event.isTrusted) mindroom.saveState({ choice: event.target.value });
-        });
-      </script>`,
+      html: SAVING_FORM,
     },
   });
   await replaceReply(replyId, {
