@@ -274,6 +274,7 @@ MindRoom does not add screen pixels to chat or transcripts, but ordinary text an
 After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
 
 **Live actions are separate.**
+On any call profile, once the agent verifies a request for either sharing mode, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
 Only a shared window can be controlled, with a [compatible Desktop Helper](development.md#native-shells), pairing and an active Computer Access grant.
 Choose **Allow live desktop actions** and physically click the Mac helper's confirmation.
 Commands and replies remain end-to-end encrypted separately from call media.
