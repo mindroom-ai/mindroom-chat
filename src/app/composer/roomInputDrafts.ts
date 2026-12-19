@@ -652,16 +652,24 @@ export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: T
   roomUploadAtomFamily.remove(item.file);
 };
 
-/** Forgets a conversation view's in-memory draft, without ending work it may have handed off. */
+// An SDK view owns idle staging only while mounted. In-flight work can still hold the old list.
+const detachedBoards = new WeakSet<StagedList>();
+export const isDetachedComposerBoard = (board: StagedList): boolean => detachedBoards.has(board);
+
 export const forgetConversationComposerDraft = (
   store: JotaiStore,
   roomId: string,
   view: string
 ): void => {
   const stateKey = composerStateKey(roomId, view);
-  store.set(roomIdToUploadItemsAtomFamily(stateKey), { type: 'RESET' });
+  const board = roomIdToUploadItemsAtomFamily(stateKey);
+  detachedBoards.add(board);
   roomIdToUploadItemsAtomFamily.remove(stateKey);
   roomIdToReplyDraftAtomFamily.remove(stateKey);
+  for (const key of adoptedCaptionBoardAtomFamily.getParams()) {
+    const binding = adoptedCaptionBoardAtomFamily(key);
+    if (store.get(binding)?.board === board) store.set(binding, undefined);
+  }
 };
 
 /** Disposes an app thread's board and reply after its pending sends have been notified. */
@@ -673,6 +681,7 @@ export const discardAppThreadComposerDraft = (
   items: readonly TUploadItem[]
 ): void => {
   store.set(composerReplyDraftAtom(roomId, view), undefined);
+  store.set(composerUploadItemsAtom(roomId, view), { type: 'RESET' });
   forgetConversationComposerDraft(store, roomId, view);
   items.forEach((item) => discardStagedUpload(store, mx, item));
 };
@@ -791,7 +800,12 @@ export const composerOfferAtom = (
   key: [string, string, string?] | string,
   offer: Descendant[],
   confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
-  ignore?: { pending?: PendingUploadSend; adopted?: symbol },
+  ignore?: {
+    pending?: PendingUploadSend;
+    board?: StagedList;
+    files?: ReadonlySet<TUploadContent>;
+    voice?: TUploadContent;
+  },
   adoptingView?: string
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
@@ -812,7 +826,8 @@ export const composerOfferAtom = (
     if (appView && !draftViews.includes(appView)) draftViews.push(appView);
     if (adoptingView !== undefined && !draftViews.includes(adoptingView))
       draftViews.push(adoptingView);
-    const voice = get(pendingVoiceSendDraftAtom)?.context;
+    const recording = get(pendingVoiceSendDraftAtom);
+    const voice = recording?.file === ignore?.voice ? undefined : recording?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
     const pendingUpload = get(pendingUploadSendsAtom).get(draftKey);
     const busy =
@@ -828,9 +843,7 @@ export const composerOfferAtom = (
       draftViews.some((v) => {
         const items = composerUploadItemsAtom(roomId, v);
         return (
-          get(items).some(
-            (item) => !ignore?.adopted || adoptedCaptionOf.get(item) !== ignore.adopted
-          ) ||
+          get(items).some(({ file }) => items !== ignore?.board || !ignore.files?.has(file)) ||
           get(items.pendingStaging) ||
           get(composerReplyDraftAtom(roomId, v))
         );

@@ -69,7 +69,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
-import { captureAdoptedCaptionRollback, captureUploadRecovery } from './recoverUploadDraft';
+import { captureAdoptedUploadRecovery, captureUploadRecovery } from './recoverUploadDraft';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
@@ -111,7 +111,7 @@ import {
   createRoomUploadItems,
   needsUploadEncryption,
 } from '../matrix/send/roomInputUploadPreparation';
-import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
+import { prepareAndUploadDeferredAttachments, uploadDraftItems } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
@@ -144,7 +144,11 @@ import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { getActiveSession } from '../matrix/session/sessions';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
-import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
+import {
+  claimPendingUpload,
+  pendingUploadSendsAtom,
+  type PendingUploadSend,
+} from './pendingUploadSend';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
@@ -711,7 +715,7 @@ export function RoomInput({
       }),
       snapshotText: () => structuredClone(editor.children),
       captureAdopted: () =>
-        captureAdoptedCaptionRollback(store, mx, userId, textKey, roomId, attachments.access),
+        captureAdoptedUploadRecovery(store, mx, textKey, roomId, attachments.access),
       resetText: () => {
         resetEditor(editor);
         resetEditorHistory(editor);
@@ -731,6 +735,8 @@ export function RoomInput({
       restoreSentText,
       room,
       roomId,
+      store,
+      textKey,
       threadId,
       threadingEnabled,
       view,
@@ -1064,7 +1070,7 @@ export function RoomInput({
           deferredDraft,
           prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
-          restoreAdopted: preExistingContent ? composer.captureAdopted() : undefined,
+          recovery: preExistingContent ? composer.captureAdopted() : undefined,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
           dismissLostNotices: () => {
@@ -1153,9 +1159,9 @@ export function RoomInput({
       if (items.length > 0) {
         if (modelChange) return refuseModelSend();
         let pendingRootModel: ThreadModelContent | undefined;
-        const restoreAdopted = textContent ? composer.captureAdopted() : undefined;
+        const recovery = textContent ? composer.captureAdopted() : undefined;
         const release = attachments.access.protectPasteItems(items);
-        const pending = claimPendingUpload(
+        const pending: PendingUploadSend | undefined = claimPendingUpload(
           store,
           textKey,
           mx,
@@ -1163,15 +1169,22 @@ export function RoomInput({
             room,
             fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
-            captionDraft: textContent
-              ? { fragment: composer.snapshotText(), restoreAdopted }
-              : undefined,
+            captionDraft: textContent ? { fragment: composer.snapshotText(), recovery } : undefined,
             mayRecover,
             items,
           },
           (stop, fragment) => {
             if (fragment && mayRecover()) {
-              if (restoreAdopted) restoreAdopted(fragment, stop === 'dispose' ? null : undefined);
+              if (recovery)
+                recovery(
+                  fragment,
+                  uploadDraftItems(
+                    attachments.access,
+                    roomId,
+                    pending?.items.map(({ file }) => file) ?? []
+                  ),
+                  stop === 'dispose' ? undefined : attachments.access
+                );
               else if (stop === 'restore' && sameAccount())
                 sessions.restoreText(composerContext, fragment);
               else restoreForRetainedSession(fragment);

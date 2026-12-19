@@ -42,6 +42,7 @@ import {
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import type { UploadDraftRecovery } from '../recoverUploadDraft';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';
 import {
@@ -70,7 +71,6 @@ export {
 };
 
 type JotaiStore = ReturnType<typeof createStore>;
-import type { AdoptedCaptionRollback } from '../recoverUploadDraft';
 
 type ComposerContext = { roomId: string; threadId: string | undefined };
 
@@ -174,7 +174,7 @@ export type StartDetachedDictationSendInput = {
     onUnconfirmed: () => boolean;
   };
   docSnapshot: Descendant[];
-  restoreAdopted?: AdoptedCaptionRollback;
+  recovery?: UploadDraftRecovery;
   savedSelection: BaseRange | null;
   pendingMarks: Record<string, unknown> | null;
   stagedSnapshot: TUploadItem[];
@@ -416,14 +416,14 @@ export const startDetachedDictationSend = (
     if (!hasDocContent(fragment)) return;
     accountRestored = true;
     if (destinationAtom) store.set(destinationAtom, roomId);
-    if (input.restoreAdopted) input.restoreAdopted(fragment, null);
+    if (input.recovery) input.recovery(fragment, getActiveStaged());
     else restoreTextToDraft(store, input.draftKey, fragment);
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
-    if (input.restoreAdopted) input.restoreAdopted(fragment);
+    if (input.recovery) input.recovery(fragment, getActiveStaged(), attachments);
     else if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
   };
@@ -440,7 +440,7 @@ export const startDetachedDictationSend = (
         input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
       }
       const activeStaged = getActiveStaged();
-      if (activeStaged.length > 0 && owner) {
+      if (!input.recovery && activeStaged.length > 0 && owner) {
         if (destinationAtom) store.set(destinationAtom, roomId);
         owner.restoreAttachments(roomId, activeStaged);
       }
@@ -470,9 +470,9 @@ export const startDetachedDictationSend = (
   };
 
   const abortDetachedSend = () => {
-    clearEnrollments();
     session.reset();
     restoreDocOnAccountSwitch();
+    clearEnrollments();
     removeEntry();
   };
 
@@ -810,7 +810,7 @@ export const startDetachedDictationSend = (
         !stop && restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
       if (stop) {
         sendSessionOwnsDraft = false;
-        restoreDocOnAccountSwitch();
+        if (!input.recovery) restoreDocOnAccountSwitch();
         if (journalId) releaseCapture(journalId);
         return;
       }
@@ -853,7 +853,7 @@ export const startDetachedDictationSend = (
         completeWithinCall:
           isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
         composerFallback: mergedFallback,
-        restoreAdopted: input.restoreAdopted,
+        recovery: input.recovery,
         onUploadSent: (file) => {
           const paste = sendStaged.find((item) => item.file === file)?.metadata
             .mindroomPasteAttachment;
@@ -1029,7 +1029,7 @@ export const startDetachedDictationSend = (
           batch: { fileItems: [...(sendStaged ?? []), readyVoiceItem] },
           completeWithinCall: isDeferredSend,
           composerFallback: isDeferredSend ? [] : mergedFallback,
-          restoreAdopted: input.restoreAdopted,
+          recovery: input.recovery,
           onTextConsumed: isDeferredSend
             ? (unsent, stop) => {
                 // On exit the empty fallback still distinguishes an unsent caption from a sent one.
@@ -1161,8 +1161,8 @@ export const startDetachedDictationSend = (
     if (aborted || discarded) return;
     aborted = true;
     session.reset();
-    clearEnrollments();
     restoreDocOnAccountSwitch();
+    clearEnrollments();
   }
 
   if (destinationAtom && sameAccount()) {

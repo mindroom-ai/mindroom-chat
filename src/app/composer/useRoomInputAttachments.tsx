@@ -29,6 +29,7 @@ import {
   captureDraftGeneration,
   composerOfferAtom,
   getBlockedCaptionDraftKey,
+  isDetachedComposerBoard,
   getRoomInputDraftKey,
   discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
@@ -272,7 +273,8 @@ export const useRoomInputAttachments = ({
     (targetRoomId?: string) => stagedListKey ?? targetRoomId ?? current.current.roomId,
     [stagedListKey]
   );
-  const itemsAtom = composerUploadItemsAtom(listKey(roomId), view);
+  const boardKey = listKey(roomId);
+  const itemsAtom = composerUploadItemsAtom(boardKey, view);
   const otherCaptionBoard = useMemo(
     () =>
       atom((get) => {
@@ -293,8 +295,11 @@ export const useRoomInputAttachments = ({
   const durableList = durable ? itemsAtom : undefined;
   // Detached sends and asynchronous preparation still address the list they started with.
   const getTargetAtom = useCallback(
-    (targetRoomId?: string) => durableList ?? composerUploadItemsAtom(listKey(targetRoomId), view),
-    [durableList, listKey, view]
+    (targetRoomId?: string) => {
+      const key = listKey(targetRoomId ?? roomId);
+      return durableList ?? (key === boardKey ? itemsAtom : composerUploadItemsAtom(key, view));
+    },
+    [boardKey, durableList, itemsAtom, listKey, roomId, view]
   );
   const roomItems = useAtomValue(itemsAtom);
   const [boardOpen, setBoardOpen] = useState(true);
@@ -424,7 +429,9 @@ export const useRoomInputAttachments = ({
         // A file that could not be prepared shows its error on its card instead of uploading.
         if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
       });
-      store.set(getTargetAtom(key), {
+      const board = getTargetAtom(key);
+      if (isDetachedComposerBoard(board)) return;
+      store.set(board, {
         type: 'PUT',
         item: items,
       });
@@ -479,13 +486,6 @@ export const useRoomInputAttachments = ({
         enrollment.replace((entry) => entry.file === file, next);
         const list = getTargetAtom(target);
         store.set(list, { type: 'REPLACE', item, replacement: next });
-      },
-      restage: (target, files, key) => {
-        if (!active()) return;
-        const items = trackedAttachments(snapshot(target));
-        const item = files.flatMap((file) => items.get(file) ?? []);
-        release(target, files);
-        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item });
       },
       enroll: (items) => {
         enrollment.enroll(items);

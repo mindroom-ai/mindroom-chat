@@ -19,7 +19,7 @@ import {
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
-import { offerUploadRecovery } from '../composer/recoverUploadDraft';
+import { createUploadDraftRecovery } from '../composer/recoverUploadDraft';
 import * as keptPastes from '../composer/keptPastes';
 import { createRoomInputPasteMarkerElement } from '../composer/RoomInputExtensions';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
@@ -267,9 +267,9 @@ describe('ClientRoot when an account session ends', () => {
         createClient() as never,
         { room: { roomId: ROOM_ID } as never, items: [paste] },
         () =>
-          offerUploadRecovery(store, userId, key, caption, [paste], () =>
+          createUploadDraftRecovery(store, { getUserId: () => userId } as never, key, ROOM_ID, () =>
             isDraftSessionRetained(sessionId)
-          )
+          )(caption, [paste])
       )!;
       pending.finish('restore');
       await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());

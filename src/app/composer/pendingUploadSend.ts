@@ -3,13 +3,13 @@ import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { TUploadItem } from '../matrix/state/upload';
-import type { AdoptedCaptionRollback } from './recoverUploadDraft';
+import type { UploadDraftRecovery } from './recoverUploadDraft';
 
 export type PendingUploadStop = 'restore' | 'dispose';
 
 export type SendDraftSnapshot = {
   fragment?: Descendant[];
-  restoreAdopted?: AdoptedCaptionRollback;
+  recovery?: UploadDraftRecovery;
 };
 
 export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] | undefined => {

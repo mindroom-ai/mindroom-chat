@@ -72,7 +72,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import type { VoiceComposer } from './voiceHoldShortcut';
 
-import type { AdoptedCaptionRollback } from './recoverUploadDraft';
+import type { UploadDraftRecovery } from './recoverUploadDraft';
 
 type VoiceComposerAdapter = {
   getContext: () => Pick<
@@ -80,7 +80,7 @@ type VoiceComposerAdapter = {
     'roomId' | 'room' | 'threadId' | 'replyDraft' | 'threadingEnabled' | 'threadView'
   >;
   snapshotText: () => Descendant[];
-  captureAdopted?: () => AdoptedCaptionRollback | undefined;
+  captureAdopted?: () => UploadDraftRecovery | undefined;
   resetText: () => void;
   restoreText: (roomId: string, fragment: Descendant[], threadId?: string) => void;
   clearConsumedReply: (context: Pick<PendingVoiceSendContext, 'roomId' | 'replyDraft'>) => void;
@@ -147,7 +147,7 @@ type PendingVoiceComposerBundle = {
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   composerFallback?: Descendant[];
-  restoreAdopted?: AdoptedCaptionRollback;
+  recovery?: UploadDraftRecovery;
   companionItems: TUploadItem[];
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
@@ -345,8 +345,13 @@ export const useRoomInputVoice = ({
     const bundle = pendingVoiceComposerBundleRef.current;
     if (bundle?.composerReset && !bundle.handedOff && bundle.composerFallback) {
       const userId = mx.getUserId();
-      if (bundle.restoreAdopted) {
-        bundle.restoreAdopted(bundle.composerFallback, sameAccount ? undefined : null);
+      if (bundle.recovery) {
+        const originals = new Set(bundle.companionItems.map(({ originalFile }) => originalFile));
+        bundle.recovery(
+          bundle.composerFallback,
+          store.get(bundle.stagedList).filter(({ originalFile }) => originals.has(originalFile)),
+          sameAccount ? attachmentAccess : undefined
+        );
       } else if (sameAccount) {
         restoreText(bundle.roomId, bundle.composerFallback, bundle.composerThreadId);
       } else if (userId && draftRecoveryEligibility(userId)) {
@@ -365,7 +370,7 @@ export const useRoomInputVoice = ({
     voiceAutoSendInFlightRef.current = false;
     voiceAutoSendClaimedRef.current = undefined;
     if (sameAccount) store.set(voiceAutoSendPendingAtom, false);
-  }, [mx, restoreText, stagedDraftKey, store]);
+  }, [attachmentAccess, mx, restoreText, stagedDraftKey, store]);
 
   const handleVoiceSend = useCallback(
     async (
@@ -389,7 +394,8 @@ export const useRoomInputVoice = ({
       // Left meanwhile, the account sends nothing more: the send fails, and parks nothing.
       const sameAccount = captureAccountGuard(store);
       const ensureSameAccount = () => {
-        if (!sameAccount()) throw new Error(t('composer.voiceRoomUnavailable'));
+        if (!sameAccount() || isClientDeactivated(mx))
+          throw new Error(t('composer.voiceRoomUnavailable'));
       };
       const logAndThrowUploadError = (err: unknown, stage: MatrixUploadErrorStage): never => {
         const originalName =
@@ -419,6 +425,12 @@ export const useRoomInputVoice = ({
         const pendingComposerBundle = pendingVoiceComposerBundleRef.current;
         const composerBundle =
           pendingComposerBundle?.roomId === context.roomId ? pendingComposerBundle : undefined;
+        if (composerBundle?.recovery) {
+          const recover = composerBundle.recovery;
+          composerBundle.recovery = (caption, items, origin) =>
+            recover(caption, items, origin, file);
+        }
+        ensureSameAccount();
         if (composerBundle?.pastesMissing) throw new Error(t('composer.voiceBundleBlocked'));
         liveContext = refreshRoomInputVoiceSendContext(mx, context);
         if (!liveContext) {
@@ -584,7 +596,7 @@ export const useRoomInputVoice = ({
               context: liveContext,
               completeWithinCall: true,
               composerFallback: composerBundle?.composerFallback,
-              restoreAdopted: composerBundle?.restoreAdopted,
+              recovery: composerBundle?.recovery,
               composerContext: composerBundle
                 ? { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId }
                 : undefined,
@@ -615,7 +627,6 @@ export const useRoomInputVoice = ({
           return logAndThrowUploadError(err, 'upload');
         }
         ensureSameAccount();
-        if (isClientDeactivated(mx)) throw new Error(t('composer.voiceRoomUnavailable'));
         if (needsUploadEncryption(room, fileItem)) {
           throw new Error(t('mindroomUi.voice.errors.sendFailed'));
         }
@@ -703,7 +714,7 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         composerFallback: content ? snapshotText() : undefined,
-        restoreAdopted: content ? captureAdopted?.() : undefined,
+        recovery: content ? captureAdopted?.() : undefined,
         companionItems,
         stagedList,
         hasVisibleFiles,

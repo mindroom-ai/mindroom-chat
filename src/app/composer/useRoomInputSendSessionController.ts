@@ -23,6 +23,7 @@ import {
   getRoomInputDraftKey,
   IReplyDraft,
   isDraftSessionRetained,
+  isDetachedComposerBoard,
   restoreTextToDraft,
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
@@ -48,6 +49,7 @@ import {
   hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
   trackedAttachments,
+  uploadDraftItems,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import { isTooLargeError, TUploadContent } from '../matrix/matrix';
@@ -81,7 +83,7 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import { offerUploadRecovery } from './recoverUploadDraft';
+import { createUploadDraftRecovery } from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -123,6 +125,7 @@ type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
 
 type SessionComposer = {
   accountActive: () => boolean;
+  sdkThread: boolean;
   attachments: RoomInputAttachmentAccess;
   buildUploadMessageContent: UseRoomInputSendSessionControllerOptions['buildUploadMessageContent'];
   clearReplyDraft: UseRoomInputSendSessionControllerOptions['clearReplyDraft'];
@@ -259,7 +262,7 @@ export type StartRoomInputSendSessionOptions = {
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
   composerFallback?: Descendant[];
-  restoreAdopted?: SendDraftSnapshot['restoreAdopted'];
+  recovery?: SendDraftSnapshot['recovery'];
   composerContext?: ComposerContext;
   composerAlreadyReset?: boolean;
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
@@ -473,25 +476,34 @@ export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string)
   });
 };
 
+const enrolledRemainder = ({ composer, roomId, orderedFiles, sentFiles }: SendSession) =>
+  uploadDraftItems(
+    composer.attachments,
+    roomId,
+    orderedFiles.filter((file) => !sentFiles.has(file)),
+    true
+  );
+
 const restoreCapturedText = (
   composer: SessionComposer,
   context: ComposerContext,
-  draft?: SendDraftSnapshot
+  draft?: SendDraftSnapshot,
+  items: TUploadItem[] = []
 ) => {
   const fragment = takeSendDraftSnapshot(draft);
   if (!fragment) return undefined;
-  if (draft?.restoreAdopted) draft.restoreAdopted(fragment, composer.attachments);
+  if (draft?.recovery) draft.recovery(fragment, items, composer.attachments);
   else composer.restoreText(context, fragment);
   return fragment;
 };
 
 const restoreComposerFallback = (session: SendSession) => {
-  // A caption without a message row still belongs to its captured draft.
   session.textPending = false;
   const fragment = restoreCapturedText(
     session.composer,
     session.composerContext,
-    session.composerFallback
+    session.composerFallback,
+    session.composerFallback?.recovery && enrolledRemainder(session)
   );
   consumeSessionText(session, fragment);
 };
@@ -500,24 +512,25 @@ const disposeCapturedText = (
   draft: SendDraftSnapshot | undefined,
   context: ComposerContext,
   restoreRetainedText: SessionComposer['restoreRetainedText'],
-  onTextConsumed: StartRoomInputSendSessionOptions['onTextConsumed']
+  onTextConsumed: StartRoomInputSendSessionOptions['onTextConsumed'],
+  items: TUploadItem[] = []
 ) => {
   const fragment = takeSendDraftSnapshot(draft);
-  if (onTextConsumed) onTextConsumed(fragment, 'dispose');
-  else if (draft?.restoreAdopted) draft.restoreAdopted(fragment, null);
+  if (draft?.recovery) {
+    draft.recovery(fragment, items);
+    onTextConsumed?.(undefined, 'dispose');
+  } else if (onTextConsumed) onTextConsumed(fragment, 'dispose');
   else if (fragment) restoreRetainedText(context, fragment);
 };
 
-const disposeSessionText = (session: SendSession) => {
-  const callback = session.onTextConsumed;
-  session.onTextConsumed = undefined;
+const disposeSessionText = (session: SendSession) =>
   disposeCapturedText(
     session.composerFallback,
     session.composerContext,
     session.composer.restoreRetainedText,
-    callback
+    session.onTextConsumed,
+    session.composerFallback?.recovery && enrolledRemainder(session)
   );
-};
 
 const confirmedUploadRoot = (session: SendSession) =>
   session.pending?.fromCompact &&
@@ -532,39 +545,39 @@ const settlePendingUpload = (
   store: ReturnType<typeof useStore>,
   mx: MatrixClient,
   session: SendSession,
-  stop: PendingUploadStop,
-  offscreenSdk: boolean
+  stop: PendingUploadStop
 ): boolean => {
   const { pending, roomId, composer } = session;
   if (!pending) return false;
   const root = confirmedUploadRoot(session);
-  const restoreAdopted = session.composerFallback?.restoreAdopted;
-  if (!root && !restoreAdopted && stop === 'dispose') return false;
+  const recovery = session.composerFallback?.recovery;
   const live = stop === 'restore';
+  if (!root && !recovery && !live) return false;
+  const destination = root ?? (live ? session.rootEventId : undefined);
+  const board = composer.attachments.board;
+  const offscreenSdk =
+    composer.sdkThread &&
+    (!composer.showsContext(session.composerContext) || (board && isDetachedComposerBoard(board)));
+  if (!recovery && !destination && !offscreenSdk) {
+    restoreComposerFallback(session);
+    return true;
+  }
+  const items = enrolledRemainder(session);
+  const caption = takeSendDraftSnapshot(session.composerFallback);
+  const key = getRoomInputDraftKey(
+    mx.getUserId() ?? '',
+    roomId,
+    destination ?? session.composerContext.threadId
+  );
   const mayRecover = pending.mayRecover ?? composer.accountActive;
-  if (restoreAdopted) {
-    const caption = takeSendDraftSnapshot(session.composerFallback);
-    restoreAdopted(caption, live ? composer.attachments : null);
-  } else if (mayRecover()) {
-    const destination = root ?? (live ? session.rootEventId : undefined);
-    if (!destination && !offscreenSdk) {
-      restoreComposerFallback(session);
-      return true;
-    }
-    const userId = mx.getUserId() ?? '';
-    const key = getRoomInputDraftKey(
-      userId,
-      roomId,
-      destination ?? session.composerContext.threadId
+  if (recovery || root || items.length) {
+    (recovery ?? createUploadDraftRecovery(store, mx, key, roomId, mayRecover))(
+      caption,
+      items,
+      live ? composer.attachments : undefined
     );
-    const caption = takeSendDraftSnapshot(session.composerFallback);
-    const items = pending.items.filter(
-      ({ file }) => session.orderedFiles.includes(file) && !session.sentFiles.has(file)
-    );
-    if (root || items.length) offerUploadRecovery(store, userId, key, caption, items, mayRecover);
-    else if (caption) restoreTextToDraft(store, key, caption);
-    const files = items.map(({ file }) => file);
-    if (live && files.length) composer.attachments.restage?.(roomId, files, key);
+  } else if (caption && mayRecover()) {
+    restoreTextToDraft(store, key, caption);
   }
   consumeSessionText(session);
   return true;
@@ -661,8 +674,7 @@ const clearSendSession = (
   mx: MatrixClient,
   store: ReturnType<typeof useStore>,
   sendSlot: SendSlot,
-  stop?: PendingUploadStop,
-  offscreenSdk = false
+  stop?: PendingUploadStop
 ) => {
   const session = sendSlot.session;
   const sends = sendsByClient.get(mx);
@@ -674,7 +686,7 @@ const clearSendSession = (
   sendSlot.adopted = false;
   if (session) {
     if (stop) {
-      if (!settlePendingUpload(store, mx, session, stop, offscreenSdk)) disposeSessionText(session);
+      if (!settlePendingUpload(store, mx, session, stop)) disposeSessionText(session);
     } else if (!session.textPending) consumeSessionText(session);
     session.composer.attachments.clearEnrollment(session.orderedFiles);
   }
@@ -1056,7 +1068,7 @@ export const useRoomInputSendSessionController = ({
             if (step.kind === 'send-text') {
               if (
                 session.pending &&
-                (confirmedUploadRoot(session) || session.composerFallback?.restoreAdopted)
+                (confirmedUploadRoot(session) || session.composerFallback?.recovery)
               ) {
                 session.pending.finish('restore');
                 return;
@@ -1073,7 +1085,7 @@ export const useRoomInputSendSessionController = ({
                 session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
               if (
                 session.sentFiles.size === 0 ||
-                session.composerFallback?.restoreAdopted ||
+                session.composerFallback?.recovery ||
                 session.rootEventId ||
                 (session.threadId && !session.composer.showsContext(session.composerContext))
               ) {
@@ -1086,10 +1098,7 @@ export const useRoomInputSendSessionController = ({
               }
             }
             if (session.failFast) throw error;
-            if (
-              session.composerFallback?.restoreAdopted ||
-              error instanceof BeforeSendRefusedError
-            ) {
+            if (session.composerFallback?.recovery || error instanceof BeforeSendRefusedError) {
               if (session.textPending) restoreComposerFallback(session);
               clearSendSession(mx, store, sendSlot);
               return;
@@ -1153,7 +1162,7 @@ export const useRoomInputSendSessionController = ({
         context,
         completeWithinCall = false,
         composerFallback,
-        restoreAdopted,
+        recovery,
         composerContext,
         composerAlreadyReset = false,
         onUploadSent,
@@ -1172,6 +1181,7 @@ export const useRoomInputSendSessionController = ({
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
         accountActive,
+        sdkThread: threadView && draftView === undefined && !stagedDraftKey,
         attachments,
         buildUploadMessageContent,
         clearReplyDraft,
@@ -1218,17 +1228,27 @@ export const useRoomInputSendSessionController = ({
       }
       const captureDraft = (): SendDraftSnapshot =>
         pending?.captionDraft ?? {
-          restoreAdopted,
+          recovery,
           fragment: textContent
             ? (composerFallback ?? structuredClone(editor.children))
             : undefined,
         };
       const restoreResetFallback = () => {
         if (!composerAlreadyReset || !composerFallback) return;
-        const fragment = restoreCapturedText(composer, targetComposerContext, {
-          fragment: composerFallback,
-          restoreAdopted,
-        });
+        const fragment = restoreCapturedText(
+          composer,
+          targetComposerContext,
+          {
+            fragment: composerFallback,
+            recovery,
+          },
+          recovery &&
+            uploadDraftItems(
+              attachments,
+              targetComposerContext.roomId,
+              batch?.fileItems.map(({ file }) => file) ?? []
+            )
+        );
         onTextConsumed?.(fragment);
       };
       const resetComposer = () => {
@@ -1310,7 +1330,13 @@ export const useRoomInputSendSessionController = ({
           const sending = activeSlot.textsBeside.then(() =>
             sendSessionText(session).catch(() => {
               if (canSendSession(session)) restoreComposerFallback(session);
-              else disposeSessionText(session);
+              else
+                disposeCapturedText(
+                  nextDraft,
+                  targetComposerContext,
+                  restoreRetainedText,
+                  onTextConsumed
+                );
             })
           );
           activeSlot.textsBeside = sending;
@@ -1340,16 +1366,17 @@ export const useRoomInputSendSessionController = ({
           if (pending?.active() === false) return;
           const start = activeSlot.start;
           if (stop || !accountActive() || !start) {
-            releasePreEnrollment();
             pending?.finish('dispose');
             if (!pending?.captionDraft) {
               disposeCapturedText(
                 nextDraft,
                 targetComposerContext,
                 restoreRetainedText,
-                onTextConsumed
+                onTextConsumed,
+                recovery && uploadDraftItems(attachments, nextContext.roomId, withdrawable)
               );
             }
+            releasePreEnrollment();
             return;
           }
           let queuedItems = capturedItems;
@@ -1366,7 +1393,17 @@ export const useRoomInputSendSessionController = ({
             hasMissingPasteAttachmentForText(textContent, capturedItems, queuedItems)
           ) {
             if (!pending?.captionDraft) {
-              const fragment = restoreCapturedText(composer, targetComposerContext, nextDraft);
+              const fragment = restoreCapturedText(
+                composer,
+                targetComposerContext,
+                nextDraft,
+                recovery &&
+                  uploadDraftItems(
+                    attachments,
+                    nextContext.roomId,
+                    queuedItems.map(({ file }) => file)
+                  )
+              );
               if (fragment) onTextConsumed?.(fragment);
             }
             return;
@@ -1382,7 +1419,7 @@ export const useRoomInputSendSessionController = ({
             batch: { ...batch, fileItems: queuedItems },
             context: nextContext,
             composerFallback: fallback,
-            restoreAdopted: nextDraft.restoreAdopted,
+            recovery: nextDraft.recovery,
             composerContext: targetComposerContext,
             composerAlreadyReset: true,
             onUploadSent,
@@ -1460,16 +1497,11 @@ export const useRoomInputSendSessionController = ({
             if (!activeSlot.processing) clearSendSession(mx, store, activeSlot, 'dispose');
             return true;
           }
-          const offscreenSdk =
-            threadView &&
-            draftView === undefined &&
-            !stagedDraftKey &&
-            !session.composer.showsContext(session.composerContext);
           // An unadmitted preparation no longer owns the slot after cancellation.
           if (pending.cancellable && activeSlot.processing?.phase === 'working') {
             activeSlot.processing = undefined;
           }
-          clearSendSession(mx, store, activeSlot, 'restore', offscreenSdk);
+          clearSendSession(mx, store, activeSlot, 'restore');
           if (!activeSlot.processing) releaseQueuedSends(activeSlot);
         };
       }
@@ -1507,7 +1539,7 @@ export const useRoomInputSendSessionController = ({
       }
       if (completeWithinCall && activeSlot.session === session) {
         if (pending) return pending.finish('restore');
-        if (session.composerFallback?.restoreAdopted && session.textPending)
+        if (session.composerFallback?.recovery && session.textPending)
           restoreComposerFallback(session);
         clearSendSession(mx, store, activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
@@ -1633,6 +1665,7 @@ export const useRoomInputSendSessionController = ({
     session.composer = {
       ...session.composer,
       attachments,
+      sdkThread: threadView && draftView === undefined && !stagedDraftKey,
       restoreText,
       reportSent,
       showsContext,
@@ -1666,7 +1699,9 @@ export const useRoomInputSendSessionController = ({
     roomId,
     showsContext,
     slotRef,
+    stagedDraftKey,
     store,
+    threadView,
   ]);
 
   const hasActiveSendSession = useCallback(
