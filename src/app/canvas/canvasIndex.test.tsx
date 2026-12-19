@@ -232,9 +232,9 @@ describe('recordCanvasEvent', () => {
     });
   });
 
-  it.each([true, false])(
-    'recovers a row without inline or requester from its original (inline: %s)',
-    async (isInline) => {
+  it.each([{ isInline: false }, { isInline: true }, { isInline: true, replyId: 'reply-a' }])(
+    'recovers a legacy row from its original (inline: $isInline, reply: $replyId)',
+    async ({ isInline, replyId }) => {
       const { mx, fetchRoomEvent } = fixture();
       const legacy = {
         canvasId: '$canvas',
@@ -247,7 +247,12 @@ describe('recordCanvasEvent', () => {
         shared: false,
       };
       await recordCanvas(SESSION, legacy);
-      const extra = { thread_id: null, ...(isInline ? { inline: true } : {}) };
+      const binding = replyId ? { replyId } : {};
+      const extra = {
+        thread_id: null,
+        ...(isInline ? { inline: true } : {}),
+        ...(replyId ? { reply_id: replyId } : {}),
+      };
       const revision = edit('Plans v2', { ts: 5, extra });
       fetchRoomEvent.mockRejectedValueOnce(new Error('Unavailable'));
       await recordCanvasEvent(mx, revision);
@@ -256,11 +261,12 @@ describe('recordCanvasEvent', () => {
       fetchRoomEvent.mockResolvedValueOnce(request({ thread: null, extra }).event);
       const flipped = { thread_id: null, ...(isInline ? {} : { inline: true }) };
       await recordCanvasEvent(mx, edit('Flipped', { id: '$flipped', ts: 6, extra: flipped }));
-      expect(await listCanvases(SESSION)).toEqual([{ ...legacy, inline: isInline }]);
+      const recovered = { ...legacy, inline: isInline, ...binding };
+      expect(await listCanvases(SESSION)).toEqual([recovered]);
 
       await recordCanvasEvent(mx, revision);
       expect(await listCanvases(SESSION)).toEqual([
-        { ...legacy, inline: isInline, title: 'Plans v2', revisionId: '$edit', updatedTs: 5 },
+        { ...recovered, title: 'Plans v2', revisionId: '$edit', updatedTs: 5 },
       ]);
       expect(fetchRoomEvent).toHaveBeenCalledTimes(2);
     }
@@ -420,19 +426,30 @@ describe('recordCanvasEvent', () => {
     expect((await listCanvases(SESSION))[0]).toMatchObject({ title: 'Plans v2', updatedTs: 5 });
   });
 
-  it('updates a detached unbound inline canvas without letting an edit drop inline', async () => {
-    const { mx, fetchRoomEvent } = fixture();
-    const unbound = { thread_id: null, requester_id: '@bob:example.org' };
-    const inline = { ...unbound, inline: true };
-    await recordCanvasEvent(mx, request({ thread: null, extra: inline }));
-    const latest = { title: 'Plans v2', revisionId: '$edit', updatedTs: 5, inline: true };
-    await recordCanvasEvent(mx, edit(latest.title, { ts: 5, extra: inline }));
-    expect(await listCanvases(SESSION)).toMatchObject([latest]);
+  it.each([undefined, 'reply-a'])(
+    'renames a detached inline canvas without changing its reply binding (%s)',
+    async (replyId) => {
+      const { mx, fetchRoomEvent } = fixture();
+      const panel = { thread_id: null, requester_id: '@bob:example.org' };
+      const inline = { ...panel, inline: true };
+      const original = { ...inline, ...(replyId ? { reply_id: replyId } : {}) };
+      await recordCanvasEvent(mx, request({ thread: null, extra: original }));
+      const latest = { title: 'Plans v2', revisionId: '$edit', updatedTs: 5, inline: true };
+      await recordCanvasEvent(mx, edit(latest.title, { ts: 5, extra: original }));
+      expect(await listCanvases(SESSION)).toMatchObject([latest]);
 
-    await recordCanvasEvent(mx, edit('Moved', { id: '$moved', ts: 6, extra: unbound }));
-    expect(await listCanvases(SESSION)).toMatchObject([latest]);
-    expect(fetchRoomEvent).not.toHaveBeenCalled();
-  });
+      await recordCanvasEvent(
+        mx,
+        edit('Rebound', { id: '$rebound', ts: 6, extra: { ...inline, reply_id: 'other' } })
+      );
+      await recordCanvasEvent(
+        mx,
+        edit('Moved', { id: '$moved', ts: 7, extra: replyId ? inline : panel })
+      );
+      expect(await listCanvases(SESSION)).toMatchObject([latest]);
+      expect(fetchRoomEvent).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('recordCanvasEvent for the computer', () => {

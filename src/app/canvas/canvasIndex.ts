@@ -92,6 +92,7 @@ export const recordCanvasEvent = (
         thread_id: known.threadId ?? null,
         ...(known.shared ? { share_state: true } : {}),
         ...(known.inline ? { inline: true } : {}),
+        reply_id: known.replyId,
       });
       return version && { title: version.canvas.title, revisionId: version.revisionEventId };
     };
@@ -116,6 +117,11 @@ export const recordCanvasEvent = (
   return entry && recordCanvas(canvasSessionId(mx), entry);
 };
 
+const inlineAuthority = ({ inline, replyId }: { inline?: true; replyId?: string }) => ({
+  inline: !!inline,
+  ...(replyId ? { replyId } : {}),
+});
+
 /** The row for a canvas request this user can open, at the version it shows. */
 const readCanvasEntry = (mx: MatrixClient, event: MatrixEvent): CanvasListEntry | undefined => {
   const room = mx.getRoom(event.getRoomId());
@@ -133,7 +139,7 @@ const readCanvasEntry = (mx: MatrixClient, event: MatrixEvent): CanvasListEntry 
     createdTs: event.getTs(),
     updatedTs: shown?.getTs() ?? event.getTs(),
     shared: !!action.shareState,
-    inline: !!action.inline,
+    ...inlineAuthority(action),
   };
 };
 
@@ -158,7 +164,7 @@ const recoverInline = async (mx: MatrixClient, known: CanvasListEntry, edit: Mat
     return action?.action === 'show_canvas' &&
       action.eventId === known.canvasId &&
       action.agentUserId === known.agentUserId
-      ? !!action.inline
+      ? inlineAuthority(action)
       : undefined;
   } catch {
     return undefined;
