@@ -212,9 +212,13 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   await twoFrames(page);
 
   // Read the whole pill before scroll events or rAF can correct its position.
-  const { samples, end, rowBottom, hitBody } = await pill.evaluate((element) => {
+  const { samples, stickyTop, end, rowBottom, hitBody } = await pill.evaluate((element) => {
     const row = element.closest('[data-message-reading-row]')!;
     const scroller = row.closest('[data-thread-header-scroller]')!;
+    const stickyTop =
+      scroller.getBoundingClientRect().top +
+      Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) +
+      6;
     const read = () => ({
       row: row.getBoundingClientRect().top,
       pill: element.getBoundingClientRect().top,
@@ -232,12 +236,14 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
     const end = element.getBoundingClientRect();
     return {
       samples,
+      stickyTop,
       end: { top: end.top, bottom: end.bottom },
       rowBottom: row.getBoundingClientRect().bottom,
       hitBody: row.contains(hit) && !element.parentElement!.contains(hit),
     };
   });
   const [start, down, fartherDown, up] = samples;
+  expect(Math.abs(start!.pill - stickyTop)).toBeLessThanOrEqual(1);
   expect(fartherDown!.row).toBeLessThan(down!.row - 30);
   expect(up!.row).toBeGreaterThan(fartherDown!.row + 46);
   for (const { pill: top } of samples) expect(Math.abs(top - start!.pill)).toBeLessThanOrEqual(1);

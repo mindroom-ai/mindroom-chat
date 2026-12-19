@@ -228,6 +228,7 @@ export const MessageOptionsBaseAbove = style({
 });
 
 // The absolute rail ends inside the row and never gets shorter than the pill on tiny rows.
+// No scroll container may sit between the pill and the scroller measured by useToolbarClearance.
 export const StickyMessageOptions = style({
   insetBlockEnd: MESSAGE_TOOLBAR_ROW_END_GAP_PX,
   minBlockSize: 'max-content',

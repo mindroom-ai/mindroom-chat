@@ -243,6 +243,20 @@ const renderRow = (
 };
 
 describe('useToolbarClearance', () => {
+  const stickyInsetUnderHeader = (
+    senderRight?: number,
+    codeActionsAt?: number,
+    actionsAttribute?: string
+  ) => {
+    let stickyInset: number | undefined;
+    renderRow(108, senderRight, codeActionsAt, actionsAttribute, {
+      onClearance: (clearance) => {
+        stickyInset = clearance?.stickyInset;
+      },
+    });
+    return stickyInset;
+  };
+
   it('renders one row at a time', () => {
     renderRow(400);
     renderRow(108);
@@ -285,7 +299,7 @@ describe('useToolbarClearance', () => {
     // The sender line ends at 134, plus an 8 px gap; the row starts at 108.
     expect(renderRow(108, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
-    expect(renderRow(108, 800)).toBeUndefined();
+    expect(stickyInsetUnderHeader(800)).toBe(106);
   });
 
   it('does not request body padding when moving a reading toolbar', () => {
@@ -299,10 +313,10 @@ describe('useToolbarClearance', () => {
   it('stays over the sender line where the buttons of a code block are further down', () => {
     // Below the sender line (34) it would cover the code block's buttons at 46 to 70, so it stays
     // clear of the header, over the sender line.
-    expect(renderRow(108, 1000, 46)).toBeUndefined();
+    expect(stickyInsetUnderHeader(1000, 46)).toBe(106);
     // Buttons right under the sender line, with no room below them in the 80 px row, do not push
     // it up under the header either.
-    expect(renderRow(108, 1000, 30)).toBeUndefined();
+    expect(stickyInsetUnderHeader(1000, 30)).toBe(106);
     // Buttons further down leave it below the sender line.
     expect(renderRow(108, 1000, 80)).toBe(34);
   });
@@ -311,7 +325,7 @@ describe('useToolbarClearance', () => {
     // Just below the header (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
     expect(renderRow(108, undefined, 4)).toBe(36);
     // Buttons it is clear of leave it below the header.
-    expect(renderRow(108, undefined, 48)).toBeUndefined();
+    expect(stickyInsetUnderHeader(undefined, 48)).toBe(106);
     // When the resting toolbar edge overlaps code block buttons at the top of the row, it moves
     // below them instead of covering them, and stays in place when clear.
     expect(renderRow(400, undefined, 4)).toBe(36);
@@ -320,7 +334,7 @@ describe('useToolbarClearance', () => {
 
   it('stays over the sender line where the buttons of a file card are under it', () => {
     // A file card right under the sender line has its View and Download buttons at its end.
-    expect(renderRow(108, 1000, 46, 'data-file-actions')).toBeUndefined();
+    expect(stickyInsetUnderHeader(1000, 46, 'data-file-actions')).toBe(106);
   });
 
   it('leaves a short file’s actions clear when the header leaves no room to move the toolbar', () => {
