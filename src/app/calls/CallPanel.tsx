@@ -356,8 +356,12 @@ function JoinedCall({
     screenShareControl = (
       <CallControl
         label={t('featureUi.calls.panel.shareWithAgent', { agent: agentUserId ?? title })}
+        description={
+          state.copilotWaiting ? t('featureUi.calls.panel.shareWaitingForMedia') : undefined
+        }
         icon={Icons.ScreenShare}
         disabled={state.phase !== 'connected'}
+        held={state.copilotWaiting}
         onClick={() => void call.setScreenShare(true)}
       />
     );

@@ -16,11 +16,11 @@ import {
 } from 'livekit-client';
 import E2EEWorker from 'livekit-client/e2ee-worker?worker';
 import { MatrixRTCSessionEvent, type MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { LiveShare } from '../lib/liveDesktop';
 import { startLiveDesktop, type LiveState } from './liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
-import { CopilotShare, type CopilotStatus } from './CopilotShare';
+import { agentShareBinding, CopilotShare, type CopilotStatus } from './CopilotShare';
 import { StateEvent } from '../matrix/types/room';
 import { MatrixRtcKeyProvider, sendCallKey } from './callKeyProvider';
 import {
@@ -35,6 +35,7 @@ import { activeMemberships, membershipIdentity } from './callMemberships';
 import { RESUME_WINDOW_MS, screenCompanionDeviceId, withdrawOwnMemberships } from './callResume';
 import type { CallNotifyInputs } from './callRings';
 import { startCallRingTrace } from './callRingTrace';
+import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { screenShareIsInAppOnly } from './callSupport';
 import {
   isNativeScreenShareAvailable,
@@ -126,6 +127,8 @@ export type CallState = {
   copilotShare?: LiveShare;
   liveDesktop?: { shareId: string; state: LiveState };
   copilotStatus?: CopilotStatus;
+  /** The agent share is eligible but its private media is not ready for the picker. */
+  copilotWaiting?: boolean;
   /** This device shares its entire screen via the native iOS broadcast extension. */
   nativeScreenShare?: boolean;
   /** Status or error notice for native iOS whole-phone screen sharing. */
@@ -270,7 +273,7 @@ export class RoomCall {
 
   private keyProvider?: MatrixRtcKeyProvider;
   private copilot?: CopilotShare;
-  private localKeyInstalled = false;
+  private localKeyInstalled: boolean | 'failed' = false;
   private sharedOutsideCall = false;
   private agentDevice?: string;
 
@@ -377,11 +380,15 @@ export class RoomCall {
 
   private update(change: Partial<CallState>) {
     this.state = { ...this.state, ...change };
+    if (change.phase !== undefined && this.options.agentUserId !== undefined) {
+      this.state.copilotWaiting = this.isCopilotWaiting();
+    }
     this.listeners.forEach((listener) => listener());
   }
 
   private refresh = () => {
     this.copilot?.check();
+    this.refreshCopilotWaiting();
     void this.refreshState();
   };
 
@@ -721,6 +728,9 @@ export class RoomCall {
     [RoomEvent.EncryptionError]: () => {
       this.copilot?.stop('unavailable');
     },
+    [RoomEvent.TrackPublished]: () => this.refreshCopilotWaiting(),
+    [RoomEvent.TrackUnpublished]: () => this.refreshCopilotWaiting(),
+    [RoomEvent.ParticipantEncryptionStatusChanged]: () => this.refreshCopilotWaiting(),
     [RoomEvent.TrackMuted]: this.refresh,
     [RoomEvent.TrackUnmuted]: this.refresh,
     [RoomEvent.LocalTrackPublished]: this.onLocalTrackPublished,
@@ -805,6 +815,7 @@ export class RoomCall {
       return;
     }
     this.shownAt = Date.now();
+    this.refreshCopilotWaiting();
     this.nativeScreenShare?.onForeground();
     // The deadline's timer can be late on a page that was suspended.
     if (this.rejoin && this.shownAt >= this.rejoin.deadline) this.fail('connection');
@@ -907,15 +918,20 @@ export class RoomCall {
   };
 
   private installLocalKey() {
-    const own = this.ownKey;
+    const { ownKey: own, keyProvider } = this;
     this.localKeyInstalled = false;
-    if (!own) return;
-    this.keyProvider
-      ?.setParticipantKey(own.key, own.index, this.identity)
-      .then(() => {
-        if (own === this.ownKey) this.localKeyInstalled = true;
-      })
-      .catch(() => this.copilot?.stop('unavailable'));
+    this.refreshCopilotWaiting();
+    if (!own || !keyProvider) return;
+    const installed = (result: boolean | 'failed') => {
+      if (own !== this.ownKey || keyProvider !== this.keyProvider || this.stopped) return;
+      this.localKeyInstalled = result;
+      if (result === 'failed') this.copilot?.stop('unavailable');
+      this.refreshCopilotWaiting();
+    };
+    void keyProvider.setParticipantKey(own.key, own.index, this.identity).then(
+      () => installed(true),
+      () => installed('failed')
+    );
   }
 
   /**
@@ -1036,6 +1052,7 @@ export class RoomCall {
     this.session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, this.onKey);
     this.session.on(MatrixRTCSessionEvent.MembershipManagerError, this.onMembershipError);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.watchShareAudience('on');
     await this.connectCall(deviceId);
   }
 
@@ -1317,45 +1334,94 @@ export class RoomCall {
 
   /** Sharing and every live action must stay in the media mode chosen at join. */
   matchesShareMedia(media: MediaRoom, peer: Participant): boolean {
-    const { encrypted } = this;
-    const local = media.localParticipant;
-    return (
-      !this.stopped &&
-      this.media === media &&
-      this.state.phase === 'connected' &&
-      !this.sharedOutsideCall &&
-      this.room.hasEncryptionStateEvent() === encrypted &&
-      media.isE2EEEnabled === encrypted &&
-      local.isE2EEEnabled === encrypted &&
-      (encrypted ? this.localKeyInstalled && !!this.ownKey : !this.keyProvider && !this.ownKey) &&
-      [...local.trackPublications.values()].every((pub) => pub.isEncrypted === encrypted) &&
-      // LiveKit's peer.isEncrypted is also false for mixed or empty publication sets.
-      peer.trackPublications.size > 0 &&
-      [...peer.trackPublications.values()].every((pub) => pub.isEncrypted === encrypted)
-    );
+    return this.shareMediaReadiness(media, peer) === true;
   }
 
-  private async shareWithAgent() {
-    if (this.copilot) return;
+  private shareMediaReadiness(media: MediaRoom, peer?: Participant): boolean | 'waiting' {
+    const { encrypted } = this;
+    const local = media.localParticipant;
+    if (
+      this.stopped ||
+      this.media !== media ||
+      this.state.phase !== 'connected' ||
+      this.sharedOutsideCall ||
+      this.room.hasEncryptionStateEvent() !== encrypted ||
+      media.isE2EEEnabled !== encrypted ||
+      local.isE2EEEnabled !== encrypted ||
+      (encrypted ? this.localKeyInstalled === 'failed' : !!this.keyProvider || !!this.ownKey) ||
+      [...local.trackPublications.values()].some((pub) => pub.isEncrypted !== encrypted) ||
+      // LiveKit's peer.isEncrypted is also false for mixed or empty publication sets.
+      (peer && [...peer.trackPublications.values()].some((pub) => pub.isEncrypted !== encrypted))
+    )
+      return false;
+    if ((encrypted && !(this.localKeyInstalled && this.ownKey)) || !peer?.trackPublications.size)
+      return 'waiting';
+    return true;
+  }
+
+  private watchShareAudience(operation: 'on' | 'off') {
+    if (this.options.agentUserId === undefined) return;
+    this.mx[operation](ClientEvent.Sync, this.refreshCopilotWaiting);
+    this.room[operation](RoomStateEvent.Events, this.refreshCopilotWaiting);
+    this.room[operation](RoomStateEvent.Members, this.refreshCopilotWaiting);
+  }
+
+  private shareOptions() {
     const agent = this.options.agentUserId;
     const media = this.media;
+    if (!agent || !media || this.sharedOutsideCall || this.state.phase !== 'connected') return;
     const capture = desktopBridge()?.copilotCapture;
-    if (!agent || !media || !capture || !this.agentDevice || this.sharedOutsideCall) {
-      this.update({ copilotStatus: 'unavailable' });
-      return;
-    }
-    const device = this.agentDevice;
-    if (this.encrypted && this.ownKey) this.ownKey.screenPeer = { userId: agent, deviceId: device };
-    const share = new CopilotShare({
+    if (!capture) return;
+    return {
       mx: this.mx,
       room: this.room,
       session: this.session,
       agent,
       media,
       capture,
+      pinnedDevice: this.agentDevice,
+      mediaReadiness: (peer?: Participant) => this.shareMediaReadiness(media, peer),
+    };
+  }
+
+  private shareBinding(options: ReturnType<RoomCall['shareOptions']>) {
+    if (!options || options.media.localParticipant.isScreenShareEnabled) return undefined;
+    try {
+      return agentShareBinding(options);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private isCopilotWaiting() {
+    return this.shareBinding(this.shareOptions()) === 'waiting';
+  }
+
+  private refreshCopilotWaiting = () => {
+    if (this.options.agentUserId === undefined || this.stopped) return;
+    const copilotWaiting = this.isCopilotWaiting();
+    if (copilotWaiting !== this.state.copilotWaiting) this.update({ copilotWaiting });
+  };
+
+  private async shareWithAgent() {
+    if (this.copilot) return;
+    const options = this.shareOptions();
+    const binding = this.shareBinding(options);
+    if (!options || !binding || binding === 'waiting') {
+      recordDeepTraceEvent('call.agent_share.preflight_rejected', {
+        waiting: binding === 'waiting',
+      });
+      if (binding === 'waiting') this.refreshCopilotWaiting();
+      else this.update({ copilotStatus: 'unavailable' });
+      return;
+    }
+    const share = new CopilotShare({
+      ...options,
       encrypted: this.encrypted,
-      ready: (peer) =>
-        peer.identity === `${agent}:${device}` && this.matchesShareMedia(media, peer),
+      pinScreenPeer: (deviceId) => {
+        if (this.encrypted && this.ownKey)
+          this.ownKey.screenPeer = { userId: options.agent, deviceId };
+      },
       publishing: () => this.update({ copilotStatus: 'publishing' }),
       started: (copilotShare) =>
         this.update({ copilotShare, screenShare: true, copilotStatus: undefined }),
@@ -1489,6 +1555,7 @@ export class RoomCall {
     this.session.off(MatrixRTCSessionEvent.EncryptionKeyChanged, this.onKey);
     this.session.off(MatrixRTCSessionEvent.MembershipManagerError, this.onMembershipError);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.watchShareAudience('off');
     const rejoin = this.rejoin;
     this.rejoin = undefined;
     window.clearTimeout(rejoin?.timer);
