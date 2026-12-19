@@ -116,14 +116,15 @@ for (const surface of ['thread', 'room'] as const) {
       const mediaPath = (candidate: URL) =>
         candidate.pathname.endsWith(`/download/${url.slice('mxc://'.length)}`);
       const response = deferred<void>();
+      let requested = false;
       await context.route(mediaPath, async (route) => {
-        if (route.request().method() === 'GET') await response.promise;
+        if (route.request().method() === 'GET') {
+          // The media service worker can make this request outside the Playwright page.
+          requested = true;
+          await response.promise;
+        }
         await route.continue();
       });
-      const download = page.waitForRequest(
-        (request) => request.method() === 'GET' && mediaPath(new URL(request.url())),
-        { timeout: 15_000 }
-      );
       await replaceReply(replyId, {
         msgtype: 'm.file',
         body: 'Response preview without links',
@@ -133,7 +134,7 @@ for (const surface of ['thread', 'room'] as const) {
         'io.mindroom.stream_status': 'completed',
         'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
       });
-      return { download, finish: response.resolve };
+      return { requested: () => requested, finish: response.resolve };
     };
     await replace('begins');
     const first = reply.getByRole('group', { name: FIRST, exact: true });
@@ -181,7 +182,7 @@ for (const surface of ['thread', 'room'] as const) {
     const sidecar = await replace('finishes', true);
     if (typeof sidecar !== 'string') {
       try {
-        await sidecar.download;
+        await expect.poll(sidecar.requested, { timeout: 15_000 }).toBe(true);
         await expect(reply.getByText('Paragraph C continues')).toBeVisible();
         await unchanged();
       } finally {
