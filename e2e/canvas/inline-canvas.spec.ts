@@ -164,6 +164,31 @@ test('closing the desktop panel returns its latest input to the only running can
   expect(await report.evaluate((counts) => counts.overlap)).toBe(false);
 });
 
+test('switching the desktop canvas preserves the previous panel input', async ({
+  context,
+  page,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const html = '<input id="note" aria-label="Note">';
+  await sendInlineCanvas(room, 'First canvas', html);
+  await sendInlineCanvas(room, 'Second canvas', html);
+  const first = page.getByRole('group', { name: 'First canvas', exact: true });
+  const second = page.getByRole('group', { name: 'Second canvas', exact: true });
+  const panel = panelLocator(page, 'canvas');
+  const open = (canvas: Locator) =>
+    canvas.getByRole('button', { name: 'Open canvas', exact: true });
+  await noteInput(first).fill('Earlier inline value');
+  await open(first).click();
+  await expect(noteInput(panel)).toHaveValue('Earlier inline value');
+  await expect(open(second)).toBeVisible();
+  await expect(panel.and(page.locator('[data-panel-motion]'))).toHaveCount(0);
+  await noteInput(panel).fill('Latest before switching');
+  await open(second).click();
+  await expect(panel.getByText('Second canvas', { exact: true })).toBeVisible();
+  await expect(noteInput(first)).toHaveValue('Latest before switching');
+  await expect(noteInput(panel)).toHaveValue('');
+});
+
 test.describe('on touch', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

@@ -595,9 +595,11 @@ function RoomContent() {
       close: closeCanvas,
       label: t('mindroomUi.canvases.canvas'),
       covers: mobile,
+      // On a direct switch, the old panel must flush its state before its inline page reads it.
       render: () =>
         canvas && (
           <RoomCanvasPanel
+            key={canvas.event.getId()}
             mx={client}
             room={room}
             event={canvas.event}
