@@ -175,6 +175,8 @@ const primeReplyRun = (
   return { rowId, markerIds: markerIds.reverse() };
 };
 
+export type ThreadAuthorContinuation = (index: number, event: MatrixEvent) => boolean;
+
 type FoldOptions = {
   /** The virtual indexes that render, ascending. */
   indexes: readonly number[];
@@ -185,6 +187,8 @@ type FoldOptions = {
   hasContentAfter?: (event: MatrixEvent) => boolean;
   /** An independent row with no speech chrome. It keeps its date and reply placement. */
   breaksAuthorGroup?: (event: MatrixEvent) => boolean;
+  /** A thread canvas may continue its prose row past invisible relation traffic. */
+  continuesAfterMetadata?: ThreadAuthorContinuation;
   /** Number of visible attachments on a row, including members of a grouped send. */
   countAttachments?: (event: MatrixEvent) => number;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
@@ -250,6 +254,7 @@ export const foldTimelineRowContexts = ({
   isSkipped,
   hasContentAfter = () => false,
   breaksAuthorGroup,
+  continuesAfterMetadata,
   countAttachments = () => 0,
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
@@ -418,7 +423,10 @@ export const foldTimelineRowContexts = ({
       const row = authorGroupRow(index, event);
       const { hasRow, insertsAfter } = row;
       const absoluteIndex = getAbsoluteIndex?.(index);
-      const groupsWithAbove = !dayChanged && joinsAuthorGroup(aboveGroup, row);
+      const groupsWithAbove =
+        !dayChanged &&
+        (joinsAuthorGroup(aboveGroup, row) ||
+          (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
       const unreadDivider =
         hasRow &&
         shouldRenderUnreadDividerAt({
