@@ -15,26 +15,6 @@ import { SettingTile } from '../../ui/SettingTile';
 import { getMxIdServer } from '../../matrix/matrix';
 import { SequenceCardStyle } from '../../ui/settings/styles.css';
 
-type ImagePackLike = {
-  deleted?: boolean;
-  content?: Record<string, unknown>;
-  meta?: { name?: string };
-  address?: { roomId: string; stateKey: string };
-};
-
-/** A pack whose state event was cleared is gone, even though the event remains. */
-const isDeletedPack = (pack: ImagePack): boolean => {
-  const { deleted, content } = pack as unknown as ImagePackLike;
-  if (typeof deleted === 'boolean') return deleted;
-  return !content || Object.keys(content).length === 0;
-};
-
-const packName = (pack: ImagePack, fallback: string): string => {
-  const like = pack as unknown as ImagePackLike;
-  const contentName = (like.content?.pack as { display_name?: unknown } | undefined)?.display_name;
-  return like.meta?.name ?? (typeof contentName === 'string' ? contentName : undefined) ?? fallback;
-};
-
 const SERVER_PACK_KEY = 'featureUi.settings.emojisStickers.serverPack';
 
 /** Shared look of the section's tile buttons; Permissions adds an outline. */
@@ -54,7 +34,7 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
   const creators = useRoomCreators(room);
   const powerLevels = usePowerLevels(room);
 
-  const livePacks = useMemo(() => packs.filter((pack) => !isDeletedPack(pack)), [packs]);
+  const livePacks = useMemo(() => packs.filter((pack) => !pack.deleted), [packs]);
   // A room without packs still offers its first one, so the first emoji can be added.
   const shownPacks = useMemo(
     () =>
@@ -83,7 +63,7 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
     <SettingTile
       focusId="serverEmoji"
       key={pack.address?.stateKey ?? pack.id}
-      title={packName(pack, sectionTitle)}
+      title={pack.meta.name ?? sectionTitle}
       after={
         <Button {...tileButton} onClick={() => onViewPack(pack)}>
           <Text size="B300">{viewLabel}</Text>
