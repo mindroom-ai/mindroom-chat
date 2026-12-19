@@ -3,7 +3,8 @@
 # release, when package.json says "autoRelease": true. With false the job still runs, logs
 # that automatic releases are off and stops. scripts/calver.mjs does the work; docs/ios-release.md
 # describes the scheme and how Xcode Cloud builds the tags. A new release then gets its container
-# image (image.yml), its desktop apps for macOS and Linux (desktop.yml), and, when enabled, its Google Play upload (android.yml).
+# image (image.yml), its desktop apps for macOS and Linux (desktop.yml), and, when enabled, its
+# Google Play release (android.yml, internal then production).
 name: Release
 
 on:
@@ -83,3 +84,17 @@ jobs:
       tag: ${{ needs.release.outputs.tag }}
       track: internal
     secrets: inherit
+
+  android-production:
+    name: Promote the Android app to production
+    needs: [release, android]
+    if: needs.release.outputs.tag != '' && vars.ANDROID_PLAY_PUBLISH == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      track: production
+    # The Play service account needs permission to release to production.
+    secrets:
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
