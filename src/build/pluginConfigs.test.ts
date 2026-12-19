@@ -126,7 +126,6 @@ describe('eslint.config.plugin.mjs', () => {
     // The resolver resolves nothing from a folder that does not exist, which would leave the
     // boundary rule silent.
     'src/panel.tsx': '',
-    'src/panel.test.tsx': '',
     'e2e/panel.spec.ts': '',
   });
   const eslint = syntaxOnlyEslint(dir);
@@ -211,16 +210,15 @@ describe('eslint.config.plugin.mjs', () => {
   });
 
   it.each([
-    '<input />',
-    '<select />',
-    '<textarea />',
-    '<dialog />',
-    '<input data-child={<input type="file" />} />',
-  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control) => {
+    ['<input />', 'no-restricted-syntax'],
+    ['<select />', 'no-restricted-syntax'],
+    ['<textarea />', 'no-restricted-syntax'],
+    ['<dialog />', 'no-restricted-syntax'],
+    ['<input data-child={<input type="file" />} />', 'no-restricted-syntax'],
+    ['<button>Save</button>', 'mindroom/no-raw-button'],
+  ])('directs raw JSX %s to the SDK in JS, JSX and TSX', async (control, rule) => {
     for (const file of ['src/panel.tsx', 'src/panel.jsx', 'src/panel.js']) {
-      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([
-        sdkRule('no-restricted-syntax'),
-      ]);
+      expect(await lint(`export const Panel = () => ${control};`, file)).toEqual([sdkRule(rule)]);
     }
   });
 
@@ -237,15 +235,6 @@ describe('eslint.config.plugin.mjs', () => {
       const source = `import { Box as Layout } from 'folds';
         export const Panel = ({ choice }: { choice: boolean }) => <Layout as=${as} />;`;
       expect(await lint(source)).toEqual([sdkRule('mindroom/no-raw-folds-element')]);
-    }
-  );
-
-  it.each(['src/panel.js', 'src/panel.jsx', 'src/panel.tsx'])(
-    'directs a literal native button to the SDK in %s',
-    async (file) => {
-      expect(await lint('export const Panel = () => <button>Save</button>;', file)).toEqual([
-        sdkRule('mindroom/no-raw-button'),
-      ]);
     }
   );
 

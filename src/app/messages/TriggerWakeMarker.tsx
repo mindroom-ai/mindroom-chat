@@ -241,9 +241,10 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
 
   const summary = summaryParts(wake);
   const source = describeSource(wake);
+  const { triggerId } = wake;
   const metaItems: ReactNode[] = [];
-  if (wake.triggerId) {
-    const id = revealDirectionControls(wake.triggerId);
+  if (triggerId) {
+    const id = revealDirectionControls(triggerId);
     const label = t(`${KEY}.triggerLabel`, { id });
     metaItems.push(
       roomId && currentRoom?.roomId === roomId ? (
@@ -254,7 +255,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
           onClick={(event) =>
             store.set(roomTriggersDialogAtom, {
               roomId,
-              triggerId: wake.triggerId!,
+              triggerId,
               opener: event.currentTarget,
             })
           }

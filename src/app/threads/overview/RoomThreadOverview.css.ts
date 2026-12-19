@@ -538,5 +538,4 @@ export const EmptyState = style({
 export const ResetLink = style({
   textDecoration: 'underline',
   textUnderlineOffset: toRem(2),
-  selectors: { '&&': { color: color.SurfaceVariant.OnContainer } },
 });

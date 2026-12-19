@@ -220,7 +220,7 @@ When advancing an external plugin's `.mindroom-chat` pin, migrate raw `folds` co
 It also rejects literal and inline `as` targets that render Folds layout as controls.
 The polymorphic check does not follow data flow through variables or prop spreads.
 Folds layout, icons and theme tokens remain available.
-Replace ordinary native `<button>` actions with the SDK `Button` or the appropriate shared control, keeping labels, explicit submit types and pending behavior.
+When replacing a native action, preserve its label and pending behavior.
 Production lint rejects literal JSX `<button>`, `<input>`, `<select>`, `<textarea>` and `<dialog>` openings, except literal `<input type="file">`.
 These intrinsic checks do not apply to existing unit and end-to-end test paths.
 When a native button owns a specialized interaction, put `eslint-disable-next-line mindroom/no-raw-button -- <reason>` immediately above the opening and explain why the native geometry or behavior is necessary.
