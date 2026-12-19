@@ -5,7 +5,7 @@ import {
   style,
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { color, toRem } from 'folds';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
