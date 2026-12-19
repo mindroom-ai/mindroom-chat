@@ -69,7 +69,7 @@ const openThread = async (
     await wait(5);
     // Keep the first unread above the Latest viewport, with the reply page spanning the receipt.
     const notes =
-      roomReceiptAfter !== undefined && i > receiptAfter
+      roomReceiptAfter !== undefined && (i > receiptAfter || pageSize > stagedPageSize)
         ? '\nLeave space between pots.\nWater again tomorrow.'
         : '';
     ids.push(
@@ -254,9 +254,9 @@ for (const action of ['scroll', 'click'] as const) {
   }) => {
     const { first, lastRead, olderCursor, olderRequests, served } = await openThread(page, {
       staged: true,
-      // Keep the click landing out of the viewport's independent near-head pagination band.
+      // Leave two virtualizer lookbehind viewports plus headroom before the click landing.
       ...(action === 'click'
-        ? { count: 55, roomReceiptAfter: 40, pageSize: 44 }
+        ? { count: 75, roomReceiptAfter: 60, pageSize: 64 }
         : { count: 32, roomReceiptAfter: 17 }),
     });
     expect(olderCursor, 'the staged reply page still has an older cursor').toBe(true);
