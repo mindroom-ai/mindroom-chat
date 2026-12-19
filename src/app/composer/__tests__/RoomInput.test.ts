@@ -5678,7 +5678,8 @@ describe('RoomInput', () => {
       renderer.unmount();
     });
     await act(async () => {
-      upload.reject(new Error('voice upload failed'));
+      if (outcome === 'alias only') upload.reject(new Error('voice upload failed'));
+      else upload.resolve({ content_uri: 'mxc://mindroom/voice' });
       await sending.catch(() => undefined);
     });
 
