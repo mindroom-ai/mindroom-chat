@@ -23,16 +23,13 @@ export const Slot = style({
 });
 const revealFrom = createVar();
 const reveal = keyframes({
-  from: { opacity: 0.55, clipPath: revealFrom },
-  to: { opacity: 1, clipPath: 'inset(-4px)' },
+  from: { opacity: 0.2, translate: revealFrom },
+  to: { opacity: 1, translate: '0' },
 });
 
 export const Toolbar = style({
-  '@media': {
-    '(prefers-reduced-motion: no-preference)': { animation: `${reveal} 150ms ease-out` },
-  },
-  vars: { [revealFrom]: 'inset(-4px 55% -4px -4px)' },
-  selectors: { 'html[dir="rtl"] &': { vars: { [revealFrom]: 'inset(-4px -4px -4px 55%)' } } },
+  vars: { [revealFrom]: '-4px' },
+  selectors: { 'html[dir="rtl"] &': { vars: { [revealFrom]: '4px' } } },
   '@container': {
     [wrappingFormattingFrame]: {
       flexWrap: 'wrap',
@@ -54,6 +51,14 @@ export const Toolbar = style({
 export const Button = style({
   flexShrink: 0,
   position: 'relative',
+});
+
+// Only the glyphs move. Keep the buttons, focus rings and touch targets in place.
+globalStyle(`${Toolbar} ${Button} > svg`, {
+  pointerEvents: 'none',
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': { animation: `${reveal} 300ms ease-out` },
+  },
 });
 
 export const Divider = style({

@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import {
@@ -7,6 +7,8 @@ import {
   glassOutline,
   glassSurface,
 } from '../../ui/styles/Glass.css';
+import { globalTouchTarget } from '../../ui/styles/touchTarget';
+import { DesktopTool, DesktopTools } from '../RoomInput.css';
 
 // The bar floats above the composer, as tall as the composer's single text line.
 const CAPSULE_MIN_HEIGHT = toRem(40);
@@ -61,6 +63,18 @@ export const ControlsRow = style({
 // which turned them into tall slivers with shrunken icons beside a long label.
 export const Control = style({
   flexShrink: 0,
+});
+
+const desktopControl = `${DesktopTools} ${Control}${DesktopTool}`;
+globalStyle(desktopControl, { inlineSize: '32px', blockSize: '32px', borderRadius: '8px' });
+// Target only the glyph, not the spinner nested in its own span.
+globalStyle(`${desktopControl} > svg`, {
+  inlineSize: config.size.X400,
+  blockSize: config.size.X400,
+  maxBlockSize: '100%',
+});
+globalTouchTarget(desktopControl, `calc(${config.space.S200} / 2)`, {
+  blockReach: config.space.S100,
 });
 
 // A busy control stays disabled without fading its spinner.
