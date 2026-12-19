@@ -28,6 +28,7 @@ const theme = process.env.THREAD_READ_RELOAD_THEME ?? 'light-theme';
 const pill = (page: Page) => page.getByRole('button', { name: 'Jump to Unread', exact: true });
 const row = (page: Page, id: string) => scrollBox(page).locator(`[data-message-id="${id}"]`);
 const landedPx = 4;
+const stagedPageSize = 20;
 
 test.use({ viewport: { width: 1200, height: 760 } });
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
@@ -77,7 +78,7 @@ const openThread = async (
   const served = new Set<string>();
   let olderAvailable = false;
   if (staged) {
-    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -20))));
+    await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -stagedPageSize))));
     await page.route(threadRelations(root), async (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.has('from') && !olderAvailable) {
@@ -87,7 +88,7 @@ const openThread = async (
         });
         return;
       }
-      url.searchParams.set('limit', '20');
+      url.searchParams.set('limit', String(stagedPageSize));
       const response = await route.fetch({ url: url.href });
       const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
       chunk?.forEach(({ event_id }) => served.add(event_id));
@@ -111,6 +112,7 @@ const openThread = async (
   if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
   return {
     first: ids[1]!,
+    firstLoaded: ids.at(-stagedPageSize)!,
     served,
     releaseOlder: () => {
       olderAvailable = true;
@@ -173,4 +175,38 @@ test('keeps the pill after the opening receipt until scrolling reaches the first
   });
   await expect(row(page, first)).toBeInViewport({ ratio: 1 });
   await expect(pill(page)).toHaveCount(0);
+});
+
+test('keeps the jump retryable when older pages are withheld', async ({ page }) => {
+  const { first, firstLoaded, served, releaseOlder } = await openThread(page, {
+    count: 32,
+    staged: true,
+  });
+  await pill(page).click();
+  await expect
+    .poll(() => distanceFromReadableTop(row(page, firstLoaded)))
+    .toBeLessThanOrEqual(landedPx);
+  expect(served.has(first)).toBe(false);
+  await expect(pill(page)).toBeVisible();
+
+  releaseOlder();
+  await pill(page).click();
+  await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
+  expect(served.has(first)).toBe(true);
+  await expect(pill(page)).toHaveCount(0);
+});
+
+test('keeps the pill when manually scrolling to the oldest loaded unread reply', async ({
+  page,
+}) => {
+  const { first, firstLoaded, served } = await openThread(page, { count: 32, staged: true });
+  await expect(pill(page)).toBeVisible();
+  await scrollBox(page).evaluate((element) => {
+    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    element.scrollTop = 0;
+  });
+  await expect(row(page, firstLoaded)).toBeInViewport({ ratio: 1 });
+  await settlePaint(page);
+  expect(served.has(first)).toBe(false);
+  await expect(pill(page)).toBeVisible();
 });

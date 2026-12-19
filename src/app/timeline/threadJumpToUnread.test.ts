@@ -1,6 +1,9 @@
 import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { getThreadReadState } from '../event-store/threads/roomThreadList';
+import {
+  getThreadReadState,
+  getUnreadThreadReply,
+} from '../event-store/threads/roomThreadList';
 import { findThreadUnreadBeforeLanding } from './threadJumpToUnread';
 
 const roomId = '!garden:example.org';
@@ -93,4 +96,41 @@ it('finds the first eligible reply above the landing, or nothing for just one un
   read(lastFinish.getId()!, 13);
   expect(find()).toBeUndefined();
   expect(find(snapshot)?.getId()).toBe('$first');
+});
+
+it('includes the first row when it finishes last and is itself the unread badge reply', () => {
+  const room = new Room(
+    roomId,
+    createClient({ baseUrl: 'https://example.org', userId: viewer }),
+    viewer
+  );
+  const root = message(rootId, 1, { 'm.relates_to': undefined });
+  const thread = room.createThread(rootId, root, [], false);
+  const early = message('$early', 2);
+  const later = message('$later', 3);
+  const finish = (id: string, ts: number) =>
+    message(`$finish-${id}`, ts, {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Ready',
+        'io.mindroom.stream_status': 'completed',
+      },
+    });
+  later.makeReplaced(finish('$later', 4));
+  early.makeReplaced(finish('$early', 5));
+  const rows = [root, early, later];
+  vi.spyOn(thread, 'events', 'get').mockReturnValue(rows);
+  const badge = getUnreadThreadReply(thread, viewer)!;
+  expect(badge).toBe(early);
+  expect(
+    findThreadUnreadBeforeLanding(
+      rows,
+      thread,
+      viewer,
+      getThreadReadState(thread, viewer)!,
+      badge.getId()!,
+      () => false
+    )
+  ).toBe(early);
 });
