@@ -33,7 +33,9 @@ export function ResetVerificationDialog({ onReset, onCancel }: ResetVerification
         {t('sharedUi.recoveryPassword.resetLoss')}
       </Text>
       <KitButton size="lg" onClick={onReset} fill="Solid" tone="critical">
-        <Text as="span" size="B400">{t(`${KEY}.reset`)}</Text>
+        <Text as="span" size="B400">
+          {t(`${KEY}.reset`)}
+        </Text>
       </KitButton>
     </SecurityDialog>
   );

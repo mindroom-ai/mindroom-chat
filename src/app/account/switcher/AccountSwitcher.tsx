@@ -23,7 +23,6 @@ type AccountSwitcherProps = {
   onClose: () => void;
 };
 
-
 function AccountRow({
   account,
   onOpenSettings,
@@ -67,23 +66,21 @@ function AccountRow({
       <Box gap="200" wrap="Wrap">
         {active ? (
           <KitButton onClick={onOpenSettings}>
-            <Text as="span" size="B300">{t('accountSwitcher.openSettings')}</Text>
+            <Text as="span" size="B300">
+              {t('accountSwitcher.openSettings')}
+            </Text>
           </KitButton>
         ) : (
           <>
-            <KitButton
-              tone="primary"
-              fill="Soft"
-              onClick={() => onSwitchAccount(session)}
-            >
-              <Text as="span" size="B300">{t('accountSwitcher.switch')}</Text>
+            <KitButton tone="primary" fill="Soft" onClick={() => onSwitchAccount(session)}>
+              <Text as="span" size="B300">
+                {t('accountSwitcher.switch')}
+              </Text>
             </KitButton>
-            <KitButton
-              tone="critical"
-              fill="None"
-              onClick={() => onRemoveAccount(session)}
-            >
-              <Text as="span" size="B300">{t('accountSwitcher.removeFromDevice')}</Text>
+            <KitButton tone="critical" fill="None" onClick={() => onRemoveAccount(session)}>
+              <Text as="span" size="B300">
+                {t('accountSwitcher.removeFromDevice')}
+              </Text>
             </KitButton>
           </>
         )}
@@ -129,11 +126,15 @@ export function AccountSwitcher({
       <Box gap="200" justifyContent="End">
         {onAddAccount && (
           <KitButton tone="primary" onClick={onAddAccount}>
-            <Text as="span" size="B300">{t('accountSwitcher.addAccount')}</Text>
+            <Text as="span" size="B300">
+              {t('accountSwitcher.addAccount')}
+            </Text>
           </KitButton>
         )}
         <KitButton onClick={onClose}>
-          <Text as="span" size="B300">{t('accountSwitcher.close')}</Text>
+          <Text as="span" size="B300">
+            {t('accountSwitcher.close')}
+          </Text>
         </KitButton>
       </Box>
     </Box>

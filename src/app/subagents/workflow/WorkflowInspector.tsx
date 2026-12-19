@@ -223,16 +223,16 @@ export function WorkflowNodeInspector({
               type="button"
               onClick={() => openSubagentsPanel(jotaiStore, room.roomId, threadId, node.run)}
             >
-              <Text as="span" size="B300">{t('mindroomUi.workflowRun.node.open')}</Text>
+              <Text as="span" size="B300">
+                {t('mindroomUi.workflowRun.node.open')}
+              </Text>
             </KitButton>
           )}
           {canStop && node.job && (
-            <KitButton
-              type="button"
-              tone="critical"
-              onClick={() => onStopNode(node.job!)}
-            >
-              <Text as="span" size="B300">{t('mindroomUi.workflowRun.node.stop')}</Text>
+            <KitButton type="button" tone="critical" onClick={() => onStopNode(node.job!)}>
+              <Text as="span" size="B300">
+                {t('mindroomUi.workflowRun.node.stop')}
+              </Text>
             </KitButton>
           )}
         </div>

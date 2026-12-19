@@ -145,11 +145,10 @@ export function SearchRoomPicker({
         </div>
         <Box gap="200" justifyContent="End" style={{ padding: config.space.S200 }}>
           {draft.size > 0 && (
-            <KitButton
-              fill="None"
-              onClick={() => setDraft(new Set())}
-            >
-              <Text as="span" size="B300">{t('mindroomUi.message-search.searchFilters.deselectAll')}</Text>
+            <KitButton fill="None" onClick={() => setDraft(new Set())}>
+              <Text as="span" size="B300">
+                {t('mindroomUi.message-search.searchFilters.deselectAll')}
+              </Text>
             </KitButton>
           )}
           <KitButton tone="primary" onClick={save}>

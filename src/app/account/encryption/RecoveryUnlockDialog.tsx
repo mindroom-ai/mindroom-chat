@@ -84,10 +84,14 @@ export function RecoveryUnlockDialog({
             before={requesting ? <Spinner size="50" variant="Secondary" /> : undefined}
             onClick={verifyWithDevice}
           >
-            <Text as="span" size="B300">{t(`${KEY}.verifyWithDevice`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${KEY}.verifyWithDevice`)}
+            </Text>
           </KitButton>
           <KitButton fill="None" onClick={onForgot}>
-            <Text as="span" size="B300">{t(`${KEY}.forgot`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${KEY}.forgot`)}
+            </Text>
           </KitButton>
           {error && (
             <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -98,7 +102,9 @@ export function RecoveryUnlockDialog({
         </Box>
       )}
       <KitButton size="lg" onClick={onClose}>
-        <Text as="span" size="B400">{t(unlocked ? `${KEY}.done` : `${KEY}.notNow`)}</Text>
+        <Text as="span" size="B400">
+          {t(unlocked ? `${KEY}.done` : `${KEY}.notNow`)}
+        </Text>
       </KitButton>
     </SecurityDialog>
   );

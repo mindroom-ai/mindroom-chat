@@ -125,7 +125,9 @@ export function CanvasAnswerBar({
                 onClick={handleToggleInspect}
                 data-canvas-inspect
               >
-                <Text as="span" size="B300">{t('mindroomUi.canvas.data')}</Text>
+                <Text as="span" size="B300">
+                  {t('mindroomUi.canvas.data')}
+                </Text>
               </KitButton>
               <KitButton
                 fill={isCountdown ? 'Soft' : 'None'}

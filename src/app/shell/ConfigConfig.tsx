@@ -68,7 +68,12 @@ export function ConfigConfigError({ error, retry, ignore, authenticate }: Config
       onPress={authenticate}
     />
   ) : (
-    <ConfigAction tone="critical" fill="Solid" label={t('sharedUi.configConfig.retry')} onPress={retry} />
+    <ConfigAction
+      tone="critical"
+      fill="Solid"
+      label={t('sharedUi.configConfig.retry')}
+      onPress={retry}
+    />
   );
 
   return (
@@ -82,10 +87,7 @@ export function ConfigConfigError({ error, retry, ignore, authenticate }: Config
             </Box>
             {recovery}
             {ignore ? (
-              <ConfigAction
-                label={t('sharedUi.configConfig.continueOffline')}
-                onPress={ignore}
-              />
+              <ConfigAction label={t('sharedUi.configConfig.continueOffline')} onPress={ignore} />
             ) : null}
           </Box>
         </Dialog>

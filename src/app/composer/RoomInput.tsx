@@ -1737,7 +1737,9 @@ export function RoomInput({
                 });
               }}
             >
-              <Text as="span" size="B300">{t('featureUi.room.commandAutocomplete.sendAnyway')}</Text>
+              <Text as="span" size="B300">
+                {t('featureUi.room.commandAutocomplete.sendAnyway')}
+              </Text>
             </KitButton>
           )}
         </Box>

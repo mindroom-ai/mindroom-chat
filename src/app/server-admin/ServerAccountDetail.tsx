@@ -143,7 +143,9 @@ export function ServerAccountDetail({ account, onBack, onChanged }: ServerAccoun
     <Box direction="Column" gap="500">
       <Box>
         <KitButton onClick={onBack}>
-          <Text as="span" size="B300">{t('thread.back')}</Text>
+          <Text as="span" size="B300">
+            {t('thread.back')}
+          </Text>
         </KitButton>
       </Box>
       <Box direction="Column" gap="100">
@@ -206,7 +208,9 @@ export function ServerAccountDetail({ account, onBack, onChanged }: ServerAccoun
                     data-account-action={action}
                     onClick={() => setConfirming(action)}
                   >
-                    <Text as="span" size="B300">{t(`serverAccounts.actions.${action}`)}</Text>
+                    <Text as="span" size="B300">
+                      {t(`serverAccounts.actions.${action}`)}
+                    </Text>
                   </KitButton>
                 }
               />

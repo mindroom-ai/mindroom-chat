@@ -78,7 +78,9 @@ function ConnectingSplash({
           before={cancelling ? <Spinner size="100" variant="Secondary" /> : undefined}
           onClick={onCancel}
         >
-          <Text as="span" size="B300">{t('sharedUi.specVersions.cancelAndReturnToSignIn')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.specVersions.cancelAndReturnToSignIn')}
+          </Text>
         </KitButton>
       )}
     </MindRoomSplashScreen>

@@ -158,7 +158,9 @@ export function AgentCapabilities({ state, onViewAll, viewAllRef }: Capabilities
             after={<Icon size="50" src={Icons.ChevronRight} data-directional />}
             onClick={onViewAll}
           >
-            <Text as="span" size="T200">{t(`${KEY}.viewAll`, { count: tools.length })}</Text>
+            <Text as="span" size="T200">
+              {t(`${KEY}.viewAll`, { count: tools.length })}
+            </Text>
           </KitButton>
         )}
         <Text size="T200" priority="300">

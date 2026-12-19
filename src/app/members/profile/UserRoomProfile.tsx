@@ -113,7 +113,9 @@ function BlockControl({ userId }: { userId: string }) {
         }
         onClick={toggle}
       >
-        <Text as="span" size="B300">{t(`${CHIPS}.${blocked ? 'unblockUser' : 'blockUser'}`)}</Text>
+        <Text as="span" size="B300">
+          {t(`${CHIPS}.${blocked ? 'unblockUser' : 'blockUser'}`)}
+        </Text>
       </KitButton>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -345,7 +347,9 @@ export function ProfileCard({
               before={<Icon size="100" src={Icons.Message} />}
               onClick={openDirectRoom}
             >
-              <Text as="span" size="B300">{t('sharedUi.userRoomProfile.message')}</Text>
+              <Text as="span" size="B300">
+                {t('sharedUi.userRoomProfile.message')}
+              </Text>
             </KitButton>
             {agent && (
               <IconButton
@@ -381,7 +385,9 @@ export function ProfileCard({
               openSettings({ initialPage: SettingsPages.AccountPage });
             }}
           >
-            <Text as="span" size="B300">{t('sharedUi.userRoomProfile.editProfile')}</Text>
+            <Text as="span" size="B300">
+              {t('sharedUi.userRoomProfile.editProfile')}
+            </Text>
           </KitButton>
         )}
         {agent

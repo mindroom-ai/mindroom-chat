@@ -181,7 +181,13 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 {t(`featureUi.reminders.errors.${reminderErrorKind(mutation.error)}`)}
               </Text>
             )}
-            <KitButton size="lg" fullWidth type="submit" tone="primary" disabled={locked || noChange}>
+            <KitButton
+              size="lg"
+              fullWidth
+              type="submit"
+              tone="primary"
+              disabled={locked || noChange}
+            >
               <Text as="span" size="B300">
                 {mutation.isPending
                   ? t('featureUi.reminders.saving')

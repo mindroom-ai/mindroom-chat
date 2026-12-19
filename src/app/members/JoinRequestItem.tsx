@@ -141,7 +141,9 @@ export function JoinRequestItem({ room, member, canApprove, canDecline }: JoinRe
               )
             }
           >
-            <Text as="span" size="B300">{t('featureUi.room.joinRequestItem.approve')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.room.joinRequestItem.approve')}
+            </Text>
           </KitButton>
         )}
         {canDecline && (
@@ -156,7 +158,9 @@ export function JoinRequestItem({ room, member, canApprove, canDecline }: JoinRe
               ) : undefined
             }
           >
-            <Text as="span" size="B300">{t('featureUi.room.joinRequestItem.decline')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.room.joinRequestItem.decline')}
+            </Text>
           </KitButton>
         )}
       </Box>

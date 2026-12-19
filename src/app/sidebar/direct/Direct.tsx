@@ -73,10 +73,7 @@ export function Direct() {
               </Text>
             }
             options={
-              <KitButton
-                fill="Solid"
-                onClick={() => void navigate(getDirectCreatePath())}
-              >
+              <KitButton fill="Solid" onClick={() => void navigate(getDirectCreatePath())}>
                 <Text as="span" size="B300" truncate>
                   {t('nav.directMessage')}
                 </Text>

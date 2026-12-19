@@ -112,7 +112,9 @@ export function ChatUiActionButton({
       before={<Icon size="100" src={actionIcon(action)} />}
       onClick={() => actions.activate(event)}
     >
-      <Text as="span" size="B300">{label}</Text>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </KitButton>
   );
   if (compact) return button;

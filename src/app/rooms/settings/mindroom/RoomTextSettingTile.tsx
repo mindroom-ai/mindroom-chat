@@ -99,7 +99,9 @@ export function RoomTextSettingTile({
             aria-label={t(`${STRINGS}.clearSetting`, { setting: label })}
             onClick={() => void write('').then((took) => took && setDraft(undefined))}
           >
-            <Text as="span" size="B300">{t(`${STRINGS}.clear`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${STRINGS}.clear`)}
+            </Text>
           </KitButton>
         )}
         {canEdit && (
@@ -118,7 +120,9 @@ export function RoomTextSettingTile({
               ) : undefined
             }
           >
-            <Text as="span" size="B300">{t(justSaved ? `${STRINGS}.saved` : `${STRINGS}.save`)}</Text>
+            <Text as="span" size="B300">
+              {t(justSaved ? `${STRINGS}.saved` : `${STRINGS}.save`)}
+            </Text>
           </KitButton>
         )}
       </Box>

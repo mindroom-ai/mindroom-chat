@@ -155,13 +155,10 @@ function MembersCannotCallNotice({ room }: { room: Room }) {
   return (
     <Notice
       action={
-        <KitButton
-          tone="warning"
-          fill="Solid"
-          disabled={saving}
-          onClick={allow}
-        >
-          <Text as="span" size="B300">{t('featureUi.calls.access.allowMembers')}</Text>
+        <KitButton tone="warning" fill="Solid" disabled={saving} onClick={allow}>
+          <Text as="span" size="B300">
+            {t('featureUi.calls.access.allowMembers')}
+          </Text>
         </KitButton>
       }
     >
@@ -438,7 +435,9 @@ function JoinedCall({
     <div className={css.ControlBar}>
       <div className={css.Controls}>
         <KitButton size="lg" pill onClick={dismissCall}>
-          <Text as="span" size="B400">{dismissLabel}</Text>
+          <Text as="span" size="B400">
+            {dismissLabel}
+          </Text>
         </KitButton>
       </div>
     </div>
@@ -480,7 +479,9 @@ function JoinedCall({
             }
             onClick={() => call.setLiveDesktop(!live)}
           >
-            <Text as="span" size="T200">{liveLabel}</Text>
+            <Text as="span" size="T200">
+              {liveLabel}
+            </Text>
           </KitButton>
         )}
         <CallControl
@@ -541,7 +542,9 @@ function JoinedCall({
     closes: finished,
     controls: finished ? (
       <KitButton onClick={dismissCall}>
-        <Text as="span" size="B300">{dismissLabel}</Text>
+        <Text as="span" size="B300">
+          {dismissLabel}
+        </Text>
       </KitButton>
     ) : (
       <>
@@ -620,7 +623,9 @@ function JoinedCall({
                       .catch(() => undefined)
                   }
                 >
-                  <Text as="span" size="B300">{t('featureUi.quickCapture.screenshot.openSettings')}</Text>
+                  <Text as="span" size="B300">
+                    {t('featureUi.quickCapture.screenshot.openSettings')}
+                  </Text>
                 </KitButton>
               )}
               <IconButton
@@ -643,12 +648,10 @@ function JoinedCall({
       {state.audioBlocked && (
         <Notice
           action={
-            <KitButton
-              tone="warning"
-              fill="Solid"
-              onClick={() => void call.resumeAudio()}
-            >
-              <Text as="span" size="B300">{t('featureUi.calls.panel.playSound')}</Text>
+            <KitButton tone="warning" fill="Solid" onClick={() => void call.resumeAudio()}>
+              <Text as="span" size="B300">
+                {t('featureUi.calls.panel.playSound')}
+              </Text>
             </KitButton>
           }
         >

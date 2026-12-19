@@ -313,7 +313,14 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
                 {t('sharedUi.clientRoot.signInAgain')}
               </Text>
             </KitButton>
-            <KitButton size="lg" fullWidth tone="critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="critical"
+              fill="None"
+              disabled={busy}
+              onClick={recovery.removeAccount}
+            >
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.removeAccount')}
               </Text>
@@ -370,7 +377,14 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
                 {recovery.clearCacheLabel}
               </Text>
             </KitButton>
-            <KitButton size="lg" fullWidth tone="critical" fill="None" disabled={busy} onClick={recovery.removeAccount}>
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="critical"
+              fill="None"
+              disabled={busy}
+              onClick={recovery.removeAccount}
+            >
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.removeAccount')}
               </Text>

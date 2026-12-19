@@ -163,7 +163,9 @@ export function InvitePage(): JSX.Element {
       <div role="status">{message}</div>
       {action && (
         <KitButton tone="primary" size="lg" onClick={action.onClick}>
-          <Text as="span" size="B400">{t(`mindroomUi.invites.${action.label}`)}</Text>
+          <Text as="span" size="B400">
+            {t(`mindroomUi.invites.${action.label}`)}
+          </Text>
         </KitButton>
       )}
     </InviteCard>

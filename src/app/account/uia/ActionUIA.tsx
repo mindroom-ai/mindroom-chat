@@ -99,7 +99,9 @@ function PasswordStage({ session, action }: StageProps) {
         />
       </Box>
       <KitButton size="lg" fullWidth tone="primary" type="submit">
-        <Text as="span" size="B400">{t('sharedUi.passwordStage.continue')}</Text>
+        <Text as="span" size="B400">
+          {t('sharedUi.passwordStage.continue')}
+        </Text>
       </KitButton>
     </Box>
   );
@@ -127,7 +129,9 @@ function SsoStage({ session, stage, action }: StageProps) {
       </Text>
       {opened && (
         <KitButton size="lg" fullWidth tone="primary" autoFocus onClick={() => action({ session })}>
-          <Text as="span" size="B400">{t('sharedUi.sSOStage.continue')}</Text>
+          <Text as="span" size="B400">
+            {t('sharedUi.sSOStage.continue')}
+          </Text>
         </KitButton>
       )}
       <KitButton
@@ -178,7 +182,9 @@ function OAuthStage({ session, stage, action, url }: StageProps & { url?: string
       </Text>
       {opened && (
         <KitButton size="lg" fullWidth tone="primary" autoFocus onClick={() => action({ session })}>
-          <Text as="span" size="B400">{t('sharedUi.sSOStage.continue')}</Text>
+          <Text as="span" size="B400">
+            {t('sharedUi.sSOStage.continue')}
+          </Text>
         </KitButton>
       )}
       <KitButton

@@ -131,7 +131,9 @@ function RowActions({
           t('activity.actions.joined')
         )}
       >
-        <Text as="span" size="B300">{t('activity.actions.join')}</Text>
+        <Text as="span" size="B300">
+          {t('activity.actions.join')}
+        </Text>
       </KitButton>,
       <KitButton
         key="decline"
@@ -139,7 +141,9 @@ function RowActions({
         disabled={busy}
         onClick={run(() => declineInvite(mx, row.roomId), t('activity.actions.declined'))}
       >
-        <Text as="span" size="B300">{t('activity.actions.decline')}</Text>
+        <Text as="span" size="B300">
+          {t('activity.actions.decline')}
+        </Text>
       </KitButton>,
     ];
   } else if (row.kind === 'approval' && row.signals.pendingApproval) {

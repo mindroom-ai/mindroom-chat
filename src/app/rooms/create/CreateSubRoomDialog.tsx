@@ -119,7 +119,9 @@ export function CreateSubRoomDialog({ parent, spaceId, requestClose }: CreateSub
           disabled={creating || !!refusal}
           before={creating ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
         >
-          <Text as="span" size="B500">{t('featureUi.createRoom.create')}</Text>
+          <Text as="span" size="B500">
+            {t('featureUi.createRoom.create')}
+          </Text>
         </KitButton>
       </Box>
     </CreateDialogFrame>

@@ -80,7 +80,9 @@ export function TurnOnBackupForm({ secretStorageKey, onDone, onFailed }: TurnOnB
         disabled={loading}
         before={loading ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text as="span" size="B300">{t(`${KEY}.turnOnBackup`)}</Text>
+        <Text as="span" size="B300">
+          {t(`${KEY}.turnOnBackup`)}
+        </Text>
       </KitButton>
     </Box>
   );

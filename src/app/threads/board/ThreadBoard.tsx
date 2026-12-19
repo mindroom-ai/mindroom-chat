@@ -69,12 +69,10 @@ function BoardColumn({ room, column, rootIds, records, onThreadClick }: ColumnPr
         />
       )}
       {shown.length < rootIds.length && (
-        <KitButton
-          fill="None"
-          className={css.More}
-          onClick={() => setLimit(limit + PAGE)}
-        >
-          <Text as="span" size="B300">{t('threadsPage.showMore')}</Text>
+        <KitButton fill="None" className={css.More} onClick={() => setLimit(limit + PAGE)}>
+          <Text as="span" size="B300">
+            {t('threadsPage.showMore')}
+          </Text>
         </KitButton>
       )}
     </section>

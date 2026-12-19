@@ -411,13 +411,10 @@ export function ThreadActionsMenu({
       >
         {tagEditor(false, true)}
         <Box justifyContent="End">
-          <KitButton
-            fill="Solid"
-            type="button"
-            disabled={tagsUpdating}
-            onClick={closeDialog}
-          >
-            <Text as="span" size="B300">{t('threadActions.done')}</Text>
+          <KitButton fill="Solid" type="button" disabled={tagsUpdating} onClick={closeDialog}>
+            <Text as="span" size="B300">
+              {t('threadActions.done')}
+            </Text>
           </KitButton>
         </Box>
       </ActionDialog>

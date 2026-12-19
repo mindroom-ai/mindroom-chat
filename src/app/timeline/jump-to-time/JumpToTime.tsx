@@ -358,7 +358,9 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
             }}
             before={looking ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
           >
-            <Text as="span" size="B500">{t('featureUi.room.jumpToTime.openTimeline')}</Text>
+            <Text as="span" size="B500">
+              {t('featureUi.room.jumpToTime.openTimeline')}
+            </Text>
           </KitButton>
         </Box>
       </Dialog>

@@ -155,7 +155,9 @@ function CompareEmoji({ sas }: CompareProps) {
           onClick={confirm}
           before={<Icon size="100" src={Icons.Check} />}
         >
-          <Text as="span" size="B400">{t(`${KEY}.theyMatch`)}</Text>
+          <Text as="span" size="B400">
+            {t(`${KEY}.theyMatch`)}
+          </Text>
         </KitButton>
         <KitButton
           size="lg"
@@ -164,7 +166,9 @@ function CompareEmoji({ sas }: CompareProps) {
           onClick={() => sas.mismatch()}
           before={<Icon size="100" src={Icons.Cross} />}
         >
-          <Text as="span" size="B400">{t(`${KEY}.doNotMatch`)}</Text>
+          <Text as="span" size="B400">
+            {t(`${KEY}.doNotMatch`)}
+          </Text>
         </KitButton>
       </Box>
     </Box>
@@ -209,7 +213,9 @@ function VerificationStep({ request, onClose }: StepProps) {
           <ErrorDetail error={failure.error} />
         </Text>
         <KitButton size="lg" fullWidth onClick={onClose}>
-          <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+          <Text as="span" size="B400">
+            {t(`${KEY}.close`)}
+          </Text>
         </KitButton>
       </Box>
     );
@@ -234,7 +240,9 @@ function VerificationStep({ request, onClose }: StepProps) {
               {t(`${KEY}.acceptStalled`)}
             </Text>
             <KitButton size="lg" fullWidth onClick={onClose}>
-              <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+              <Text as="span" size="B400">
+                {t(`${KEY}.close`)}
+              </Text>
             </KitButton>
           </Box>
         );
@@ -263,7 +271,9 @@ function VerificationStep({ request, onClose }: StepProps) {
             }
             onClick={accept}
           >
-            <Text as="span" size="B400">{t(`${KEY}.accept`)}</Text>
+            <Text as="span" size="B400">
+              {t(`${KEY}.accept`)}
+            </Text>
           </KitButton>
         </Box>
       );
@@ -298,7 +308,9 @@ function VerificationStep({ request, onClose }: StepProps) {
             <Text size="T300">{t(`${KEY}.yourDeviceIsVerified`)}</Text>
           </Box>
           <KitButton size="lg" fullWidth tone="primary" fill="Solid" onClick={onClose}>
-            <Text as="span" size="B400">{t(`${KEY}.okay`)}</Text>
+            <Text as="span" size="B400">
+              {t(`${KEY}.okay`)}
+            </Text>
           </KitButton>
         </Box>
       );
@@ -308,7 +320,9 @@ function VerificationStep({ request, onClose }: StepProps) {
         <Box direction="Column" gap="400">
           <Text size="T300">{t(`${KEY}.verificationHasBeenCanceled`)}</Text>
           <KitButton size="lg" fullWidth onClick={onClose}>
-            <Text as="span" size="B400">{t(`${KEY}.close`)}</Text>
+            <Text as="span" size="B400">
+              {t(`${KEY}.close`)}
+            </Text>
           </KitButton>
         </Box>
       );

@@ -205,7 +205,9 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
       </Box>
       <Box gap="200" justifyContent="End">
         <KitButton type="button" onClick={onCancel}>
-          <Text as="span" size="B300">{t('sharedUi.emojiBoard.cancel')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.emojiBoard.cancel')}
+          </Text>
         </KitButton>
         <KitButton
           type="submit"
@@ -213,7 +215,9 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
           disabled={!canSubmit}
           before={busy ? <Spinner size="100" variant="Primary" fill="Solid" /> : undefined}
         >
-          <Text as="span" size="B300">{t('sharedUi.emojiBoard.add')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.emojiBoard.add')}
+          </Text>
         </KitButton>
       </Box>
     </Box>

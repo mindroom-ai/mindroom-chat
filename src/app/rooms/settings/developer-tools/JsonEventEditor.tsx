@@ -132,14 +132,14 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
           disabled={busy}
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
         >
-          <Text as="span" size="B300">{t(kind === 'message' ? `${SEND}.send` : `${EDITOR}.save`)}</Text>
+          <Text as="span" size="B300">
+            {t(kind === 'message' ? `${SEND}.send` : `${EDITOR}.save`)}
+          </Text>
         </KitButton>
-        <KitButton
-          type="button"
-          disabled={busy}
-          onClick={onDone}
-        >
-          <Text as="span" size="B300">{t(`${EDITOR}.cancel`)}</Text>
+        <KitButton type="button" disabled={busy} onClick={onDone}>
+          <Text as="span" size="B300">
+            {t(`${EDITOR}.cancel`)}
+          </Text>
         </KitButton>
       </Box>
     </Box>

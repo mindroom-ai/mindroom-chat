@@ -87,21 +87,15 @@ export function MessageGlass() {
             <b>web_search · 2 calls</b>
             <small>Research · Requested by Avery</small>
             <div className={approvals.Actions}>
-              <KitButton tone="success">
-                Approve all 2 once
-              </KitButton>
-              <KitButton tone="critical">
-                Deny all 2
-              </KitButton>
+              <KitButton tone="success">Approve all 2 once</KitButton>
+              <KitButton tone="critical">Deny all 2</KitButton>
             </div>
           </ApprovalGroup>
         </div>
         <div>
           <div className={approvals.Bar} data-testid="approval-bar">
             <small>2 calls paused for approval</small>
-            <KitButton tone="warning">
-              Review 2
-            </KitButton>
+            <KitButton tone="warning">Review 2</KitButton>
           </div>
           <div data-testid="composer">
             <CustomEditor editor={editor} editableName="Message" placeholder="Send a message" />

@@ -187,7 +187,9 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
               {t('serverAccounts.loadFailed')} {describeError(t, error)}
             </Text>
             <KitButton onClick={load}>
-              <Text as="span" size="B300">{t('sharedUi.roomCard.retry')}</Text>
+              <Text as="span" size="B300">
+                {t('sharedUi.roomCard.retry')}
+              </Text>
             </KitButton>
           </Box>
         )}
@@ -200,10 +202,7 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
                 description={hidden > 0 && t('serverAccounts.hiddenDeactivated', { count: hidden })}
                 after={
                   hidden > 0 && (
-                    <KitButton
-                      data-show-hidden=""
-                      onClick={() => setShowDeactivated(true)}
-                    >
+                    <KitButton data-show-hidden="" onClick={() => setShowDeactivated(true)}>
                       <Text as="span" size="B300">
                         {t('serverAccounts.showDeactivated', { count: hidden })}
                       </Text>
@@ -226,10 +225,10 @@ export function ServerAccounts({ requestClose }: SettingsPageProps) {
         )}
         {matches.length > limit && (
           <Box justifyContent="Center">
-            <KitButton
-              onClick={() => setLimit(limit + STEP)}
-            >
-              <Text as="span" size="B300">{t('threadsPage.showMore')}</Text>
+            <KitButton onClick={() => setLimit(limit + STEP)}>
+              <Text as="span" size="B300">
+                {t('threadsPage.showMore')}
+              </Text>
             </KitButton>
           </Box>
         )}

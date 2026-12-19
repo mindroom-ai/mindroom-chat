@@ -69,9 +69,7 @@ export function MindroomSettingsPage({ requestClose, onNavigate }: MindroomSetti
   else if (urls.length > 0) description = urls.join(', ');
 
   const saveServerButton = ({ url, parsed }: { url: string; parsed: URL }) => (
-    <KitButton
-      onClick={() => setSaveFailed(!setPreference(url))}
-    >
+    <KitButton onClick={() => setSaveFailed(!setPreference(url))}>
       <Text as="span" size="B300">
         {t('featureUi.settings.computers.useServer', {
           host: (hostCounts.get(parsed.host) ?? 0) > 1 ? parsed.origin : parsed.host,

@@ -155,7 +155,9 @@ export function RegistrationInvites() {
               data-invite-add=""
               onClick={() => setAdding(true)}
             >
-              <Text as="span" size="B300">{t('serverAccounts.invites.add')}</Text>
+              <Text as="span" size="B300">
+                {t('serverAccounts.invites.add')}
+              </Text>
             </KitButton>
           }
         />
@@ -163,7 +165,9 @@ export function RegistrationInvites() {
           <SettingTile
             after={
               <KitButton onClick={load}>
-                <Text as="span" size="B300">{t('sharedUi.roomCard.retry')}</Text>
+                <Text as="span" size="B300">
+                  {t('sharedUi.roomCard.retry')}
+                </Text>
               </KitButton>
             }
           >

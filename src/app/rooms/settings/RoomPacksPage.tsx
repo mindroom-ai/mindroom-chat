@@ -87,12 +87,10 @@ function NewPackForm({
             size="sm"
           />
         </Box>
-        <KitButton
-          type="submit"
-          tone="success"
-          disabled={!trimmed || creating}
-        >
-          <Text as="span" size="B300">{t(`${PACKS}.create`)}</Text>
+        <KitButton type="submit" tone="success" disabled={!trimmed || creating}>
+          <Text as="span" size="B300">
+            {t(`${PACKS}.create`)}
+          </Text>
         </KitButton>
       </Box>
       {failed && (
@@ -129,13 +127,17 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
         <Box gap="200" alignItems="Center">
           {!marked && (
             <KitButton onClick={onView}>
-              <Text as="span" size="B300">{t(`${PACKS}.view`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${PACKS}.view`)}
+              </Text>
             </KitButton>
           )}
           {canEdit &&
             (marked ? (
               <KitButton onClick={onToggleMark}>
-                <Text as="span" size="B300">{t('sharedUi.imageTile.undo')}</Text>
+                <Text as="span" size="B300">
+                  {t('sharedUi.imageTile.undo')}
+                </Text>
               </KitButton>
             ) : (
               <IconButton
@@ -191,11 +193,10 @@ function DeletePacksBar({
           <Text size="T300">{t(`${PACKS}.deleteSelectedPacks`, { count })}</Text>
         </Box>
         <Box gap="200">
-          <KitButton
-            disabled={deleting}
-            onClick={onCancel}
-          >
-            <Text as="span" size="B300">{t(`${PACKS}.cancel`)}</Text>
+          <KitButton disabled={deleting} onClick={onCancel}>
+            <Text as="span" size="B300">
+              {t(`${PACKS}.cancel`)}
+            </Text>
           </KitButton>
           <KitButton
             fill="Solid"
@@ -204,7 +205,9 @@ function DeletePacksBar({
             before={deleting ? <Spinner size="100" variant="Critical" fill="Solid" /> : undefined}
             onClick={onDelete}
           >
-            <Text as="span" size="B300">{t(`${PACKS}.delete`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${PACKS}.delete`)}
+            </Text>
           </KitButton>
         </Box>
       </Box>

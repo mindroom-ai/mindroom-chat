@@ -83,12 +83,10 @@ export function RemindersList({
             {t(`featureUi.reminders.errors.${reminderErrorKind(list.error)}`)}
           </Text>
           {!list.hasNextPage && (
-            <KitButton
-              fill="None"
-              disabled={list.isFetching}
-              onClick={() => void list.refresh()}
-            >
-              <Text as="span" size="B300">{t('featureUi.reminders.retry')}</Text>
+            <KitButton fill="None" disabled={list.isFetching} onClick={() => void list.refresh()}>
+              <Text as="span" size="B300">
+                {t('featureUi.reminders.retry')}
+              </Text>
             </KitButton>
           )}
         </div>

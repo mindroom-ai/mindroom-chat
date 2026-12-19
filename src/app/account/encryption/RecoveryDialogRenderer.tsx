@@ -148,7 +148,9 @@ function OpenRecoveryDialog({ dialog, onChange }: OpenDialogProps) {
           {t(`${KEY}.setupCheckFailed`)}
         </Text>
         <KitButton size="lg" onClick={retry} fill="Solid" tone="primary">
-          <Text as="span" size="B400">{t('sharedUi.partUnavailable.retry')}</Text>
+          <Text as="span" size="B400">
+            {t('sharedUi.partUnavailable.retry')}
+          </Text>
         </KitButton>
       </SecurityDialog>
     );

@@ -51,7 +51,9 @@ function ConnectedAccountsTile() {
               }
               onClick={() => backendUrl && open(backendUrl)}
             >
-              <Text as="span" size="B300">{t('settings.general.connections.open')}</Text>
+              <Text as="span" size="B300">
+                {t('settings.general.connections.open')}
+              </Text>
             </KitButton>
             {backendUrl && discovered && <Text size="T200">{backendUrl}</Text>}
           </Box>

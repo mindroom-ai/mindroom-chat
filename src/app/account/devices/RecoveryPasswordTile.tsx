@@ -65,9 +65,7 @@ function RecoveryPasswordRow({ secretStorageKey }: { secretStorageKey: DefaultSe
       title={t(`${KEY}.title`)}
       description={t(`${KEY}.tileDescription`)}
       after={
-        <KitButton
-          onClick={() => setOpen(true)}
-        >
+        <KitButton onClick={() => setOpen(true)}>
           <Text as="span" size="B300">
             {t(secretStorageKey.hasPassphrase ? `${KEY}.change` : `${KEY}.setRecoveryPassword`)}
           </Text>

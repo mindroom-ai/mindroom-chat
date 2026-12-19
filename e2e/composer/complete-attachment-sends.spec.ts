@@ -4,7 +4,7 @@ import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
 import { fingersOn } from '../helpers/fingers';
-import { boxedTouchPoint, expectNoCompetingHits, expectPageZoom } from '../helpers/hitAreas';
+import { expectNoCompetingHits, expectPageZoom, measureBoxedTouchPoint } from '../helpers/hitAreas';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -20,6 +20,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { settlePaint } from '../helpers/threadHistory';
 
 type RoomEvent = { event_id: string; type: string; content: Record<string, unknown> };
 
@@ -733,9 +734,40 @@ test.describe('on a narrow touchscreen', () => {
     await expectPageZoom(page, PAGE_ZOOM_MIN);
     const view = row.getByRole('button', { name: `View ${retryName}`, exact: true });
     const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
-    const viewEdge = await boxedTouchPoint(view);
-    await expectNoCompetingHits(view.or(more));
-    await page.touchscreen.tap(viewEdge.x, viewEdge.y);
+    const tapAlbumEdge = async (
+      target: Locator,
+      neighbours: Locator,
+      kind: 'button' | 'inset-face' = 'button'
+    ) => {
+      await target.scrollIntoViewIfNeeded();
+      await settlePaint(page);
+      // Check frame stability and actionability without sending any input.
+      await target.tap({ trial: true });
+      const click = await target.evaluateHandle((button) => {
+        let trusted = false;
+        button.addEventListener(
+          'click',
+          (event) => {
+            trusted = event.isTrusted && event.target === button;
+          },
+          { capture: true, once: true }
+        );
+        return () => trusted;
+      });
+      try {
+        await expectNoCompetingHits(neighbours);
+        const edge = await measureBoxedTouchPoint(target, kind);
+        await page.touchscreen.tap(edge.x, edge.y);
+        await expect
+          .poll(() => click.evaluate((wasTrusted) => wasTrusted()), {
+            message: 'the edge tap clicks the intended native album button',
+          })
+          .toBe(true);
+      } finally {
+        await click.dispose();
+      }
+    };
+    await tapAlbumEdge(view, view.or(more));
     const retry = row.getByRole('button', { name: `Retry ${retryName}`, exact: true });
     const fourthName = row.getByText(retryName, { exact: true });
     await expect(retry).toBeVisible();
@@ -744,9 +776,7 @@ test.describe('on a narrow touchscreen', () => {
     await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const moreFace = more.locator(':scope > span');
     await expect(moreFace).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    const moreEdge = await boxedTouchPoint(more, 'inset-face');
-    await expectNoCompetingHits(retry.or(more));
-    await page.touchscreen.tap(moreEdge.x, moreEdge.y);
+    await tapAlbumEdge(more, retry.or(more), 'inset-face');
     const viewer = page.getByRole('dialog', { name: retryName, exact: true });
     await expect(viewer).toBeVisible();
     await viewerMore(viewer).tap();

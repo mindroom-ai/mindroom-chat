@@ -22,15 +22,15 @@ export function EditorButtons({
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
           onClick={onSave}
         >
-          <Text as="span" size="B300">{t('featureUi.room.message.messageEditor.save')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.room.message.messageEditor.save')}
+          </Text>
         </KitButton>
       )}
-      <KitButton
-        type="button"
-        disabled={busy}
-        onClick={onCancel}
-      >
-        <Text as="span" size="B300">{t('featureUi.room.message.messageEditor.cancel')}</Text>
+      <KitButton type="button" disabled={busy} onClick={onCancel}>
+        <Text as="span" size="B300">
+          {t('featureUi.room.message.messageEditor.cancel')}
+        </Text>
       </KitButton>
     </Box>
   );

@@ -283,12 +283,7 @@ export default function ResolveOldThreadsDialog({
         </div>
       </SheetScrollArea>
       <Box className={SheetFooter} gap="200" justifyContent="End" wrap="Wrap">
-        <KitButton
-          size="lg"
-          type="button"
-          disabled={submitting}
-          onClick={requestClose}
-        >
+        <KitButton size="lg" type="button" disabled={submitting} onClick={requestClose}>
           <Text as="span" size="B400">
             {t('threadActions.cancel')}
           </Text>

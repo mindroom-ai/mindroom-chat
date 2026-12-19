@@ -69,7 +69,9 @@ function ToggleTile({ focusId, title, description, open, onToggle, children }: T
             after={<Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} />}
             onClick={onToggle}
           >
-            <Text as="span" size="B300">{label}</Text>
+            <Text as="span" size="B300">
+              {label}
+            </Text>
           </KitButton>
         }
       />
@@ -180,7 +182,9 @@ function ExportKeys() {
             disabled={busy || !longEnough || confirmation !== password}
             before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
           >
-            <Text as="span" size="B300">{t(`${KEY}.export`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${KEY}.export`)}
+            </Text>
           </KitButton>
           <OutcomeLine outcome={outcome} />
         </Box>

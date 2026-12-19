@@ -93,29 +93,22 @@ function ConnectionRow({ connection, index, onRevoke }: ConnectionRowProps) {
           <Box gap="200" alignItems="Center" shrink="No">
             {confirming ? (
               <>
-                <KitButton
-                  tone="critical"
-                  fill="Solid"
-                  disabled={revoking}
-                  onClick={revoke}
-                >
+                <KitButton tone="critical" fill="Solid" disabled={revoking} onClick={revoke}>
                   <Text as="span" size="B300">
                     {t('mindroomUi.local-mindroom.localMindroom.confirmRevoke')}
                   </Text>
                 </KitButton>
-                <KitButton
-                  disabled={revoking}
-                  onClick={() => setConfirming(false)}
-                >
-                  <Text as="span" size="B300">{t('mindroomUi.local-mindroom.localMindroom.cancel')}</Text>
+                <KitButton disabled={revoking} onClick={() => setConfirming(false)}>
+                  <Text as="span" size="B300">
+                    {t('mindroomUi.local-mindroom.localMindroom.cancel')}
+                  </Text>
                 </KitButton>
               </>
             ) : (
-              <KitButton
-                tone="critical"
-                onClick={() => setConfirming(true)}
-              >
-                <Text as="span" size="B300">{t('mindroomUi.local-mindroom.localMindroom.revoke')}</Text>
+              <KitButton tone="critical" onClick={() => setConfirming(true)}>
+                <Text as="span" size="B300">
+                  {t('mindroomUi.local-mindroom.localMindroom.revoke')}
+                </Text>
               </KitButton>
             )}
           </Box>
@@ -191,7 +184,9 @@ function LinkedInstallations({ provisioningBaseUrl }: { provisioningBaseUrl: str
             void load();
           }}
         >
-          <Text as="span" size="B300">{t('mindroomUi.local-mindroom.localMindroom.tryAgain')}</Text>
+          <Text as="span" size="B300">
+            {t('mindroomUi.local-mindroom.localMindroom.tryAgain')}
+          </Text>
         </KitButton>
       </Box>
     );

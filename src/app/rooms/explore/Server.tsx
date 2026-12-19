@@ -91,7 +91,9 @@ export function PublicRooms() {
                   />
                 </Box>
                 <KitButton fill="Solid" type="submit" size="xl">
-                  <Text as="span" size="B400">{t('sharedUi.server.search')}</Text>
+                  <Text as="span" size="B400">
+                    {t('sharedUi.server.search')}
+                  </Text>
                 </KitButton>
               </Box>
               {isLoading && (

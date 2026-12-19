@@ -78,7 +78,9 @@ export function RoomProfileEditor({ room }: { room: Room }) {
         after={
           (canName || canTopic) && (
             <KitButton onClick={startEditing}>
-              <Text as="span" size="B300">{t(`${PROFILE}.edit`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${PROFILE}.edit`)}
+              </Text>
             </KitButton>
           )
         }
@@ -121,14 +123,14 @@ export function RoomProfileEditor({ room }: { room: Room }) {
       )}
       <Box gap="200">
         <KitButton fill="Solid" type="submit" tone="success" disabled={saving}>
-          <Text as="span" size="B300">{t(`${PROFILE}.save`)}</Text>
+          <Text as="span" size="B300">
+            {t(`${PROFILE}.save`)}
+          </Text>
         </KitButton>
-        <KitButton
-          type="button"
-          disabled={saving}
-          onClick={() => setEditing(false)}
-        >
-          <Text as="span" size="B300">{t(`${PROFILE}.cancel`)}</Text>
+        <KitButton type="button" disabled={saving} onClick={() => setEditing(false)}>
+          <Text as="span" size="B300">
+            {t(`${PROFILE}.cancel`)}
+          </Text>
         </KitButton>
       </Box>
     </Box>

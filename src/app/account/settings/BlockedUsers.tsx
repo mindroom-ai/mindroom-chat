@@ -79,7 +79,9 @@ export function BlockedUsers() {
               disabled={!canBlock || saving}
               before={saving ? <Spinner size="50" variant="Critical" /> : undefined}
             >
-              <Text as="span" size="B300">{t(`${KEY}.block`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${KEY}.block`)}
+              </Text>
             </KitButton>
           </Box>
           {failed && (

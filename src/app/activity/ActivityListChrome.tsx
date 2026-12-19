@@ -368,22 +368,20 @@ export function ActivityApprovalButtons({
           disabled={disabled}
           onClick={onApprove}
         >
-          <Text as="span" size="B300">{t('activity.actions.approve')}</Text>
+          <Text as="span" size="B300">
+            {t('activity.actions.approve')}
+          </Text>
         </KitButton>
       )}
-      <KitButton
-        className={css.ActionButton}
-        disabled={disabled}
-        onClick={onDeny}
-      >
-        <Text as="span" size="B300">{t('activity.actions.deny')}</Text>
+      <KitButton className={css.ActionButton} disabled={disabled} onClick={onDeny}>
+        <Text as="span" size="B300">
+          {t('activity.actions.deny')}
+        </Text>
       </KitButton>
-      <KitButton
-        fill="None"
-        className={css.ActionButton}
-        onClick={onDetails}
-      >
-        <Text as="span" size="B300">{t('activity.actions.details')}</Text>
+      <KitButton fill="None" className={css.ActionButton} onClick={onDetails}>
+        <Text as="span" size="B300">
+          {t('activity.actions.details')}
+        </Text>
       </KitButton>
     </>
   );

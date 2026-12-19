@@ -47,7 +47,9 @@ function PageStatus({ failed, onRetry }: { failed: boolean; onRetry: () => void 
       </Text>
       {failed && (
         <KitButton onClick={onRetry}>
-          <Text as="span" size="B300">{t('mindroomUi.canvas.retry')}</Text>
+          <Text as="span" size="B300">
+            {t('mindroomUi.canvas.retry')}
+          </Text>
         </KitButton>
       )}
     </Box>

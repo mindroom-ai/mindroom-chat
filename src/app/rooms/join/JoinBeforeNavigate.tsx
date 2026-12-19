@@ -179,7 +179,9 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
         disabled={busy || (!action.critical && pending?.preview && pending.roomId === roomId)}
         onClick={action.onClick}
       >
-        <Text as="span" size="B400">{action.label}</Text>
+        <Text as="span" size="B400">
+          {action.label}
+        </Text>
       </KitButton>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -324,7 +326,9 @@ function UnreachableRoom({
   const { room, membership } = useMyMembership(roomId);
   const retryButton = (
     <KitButton onClick={retry}>
-      <Text as="span" size="B300">{t('sharedUi.roomCard.retryRoomInfo')}</Text>
+      <Text as="span" size="B300">
+        {t('sharedUi.roomCard.retryRoomInfo')}
+      </Text>
     </KitButton>
   );
   const banned = membership === Membership.Ban;
@@ -544,7 +548,9 @@ function PageBack({ addresses, phone }: { addresses: string[]; phone: boolean })
     <PhoneBackButton onBack={leave} />
   ) : (
     <KitButton onClick={leave}>
-      <Text as="span" size="B300">{t('mindroomUi.threads.mindroomRoomViewHeader.back')}</Text>
+      <Text as="span" size="B300">
+        {t('mindroomUi.threads.mindroomRoomViewHeader.back')}
+      </Text>
     </KitButton>
   );
 }

@@ -249,7 +249,9 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
                 data-tour-action="replay"
                 onClick={playAgain}
               >
-                <Text as="span" size="B300">{t('tour.dialog.replay')}</Text>
+                <Text as="span" size="B300">
+                  {t('tour.dialog.replay')}
+                </Text>
               </KitButton>
             )}
           </div>
@@ -298,12 +300,10 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
 
         <div className={classNames(css.Buttons, phone && css.PhoneButtons)}>
           {index > 0 && (
-            <KitButton
-              size="lg"
-              data-tour-action="back"
-              onClick={goBack}
-            >
-              <Text as="span" size="B400">{t('tour.dialog.back')}</Text>
+            <KitButton size="lg" data-tour-action="back" onClick={goBack}>
+              <Text as="span" size="B400">
+                {t('tour.dialog.back')}
+              </Text>
             </KitButton>
           )}
           <span className={css.ButtonSpacer} />
@@ -329,7 +329,9 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
             data-tour-action={last ? 'done' : 'next'}
             onClick={last ? () => close('done') : goOn}
           >
-            <Text as="span" size="B400">{t(last ? 'tour.dialog.done' : 'tour.dialog.next')}</Text>
+            <Text as="span" size="B400">
+              {t(last ? 'tour.dialog.done' : 'tour.dialog.next')}
+            </Text>
           </KitButton>
         </div>
       </div>

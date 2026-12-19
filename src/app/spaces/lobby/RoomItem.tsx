@@ -162,7 +162,9 @@ export function RoomItemCard({
               // Names the room this button opens.
               data-room-id={roomId}
             >
-              <Text as="span" size="B300">{t('featureUi.lobby.roomItem.openRoom')}</Text>
+              <Text as="span" size="B300">
+                {t('featureUi.lobby.roomItem.openRoom')}
+              </Text>
             </KitButton>
           )}
           {!joined && (

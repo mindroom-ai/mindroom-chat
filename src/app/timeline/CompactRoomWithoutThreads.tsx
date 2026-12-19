@@ -47,7 +47,9 @@ export function CompactRoomWithoutThreads({ room }: { room: Room }) {
             fill="None"
             onClick={() => setTour({ level: 'quick' })}
           >
-            <Text as="span" size="B300">{t('tour.entries.howThreadsWork')}</Text>
+            <Text as="span" size="B300">
+              {t('tour.entries.howThreadsWork')}
+            </Text>
           </KitButton>
         </Box>
       </Box>

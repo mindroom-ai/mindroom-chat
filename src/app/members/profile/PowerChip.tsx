@@ -105,7 +105,9 @@ export function PowerChip({ room, userId, tag, mine, editable, onManagePowers }:
           before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
           onClick={() => apply(pending.level)}
         >
-          <Text as="span" size="B300">{t(`${KEY}.${action}` as never)}</Text>
+          <Text as="span" size="B300">
+            {t(`${KEY}.${action}` as never)}
+          </Text>
         </KitButton>
       </Box>
     );

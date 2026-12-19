@@ -104,7 +104,9 @@ export function ShowMoreButton({
   return (
     <div>
       <KitButton type="button" onClick={onExpand}>
-        <Text as="span" size="B300">{t('mindroomUi.workflowRun.panel.showMore', { count })}</Text>
+        <Text as="span" size="B300">
+          {t('mindroomUi.workflowRun.panel.showMore', { count })}
+        </Text>
       </KitButton>
     </div>
   );

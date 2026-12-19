@@ -38,7 +38,6 @@ const packName = (pack: ImagePack, fallback: string): string => {
 
 const SERVER_PACK_KEY = 'featureUi.settings.emojisStickers.serverPack';
 
-
 type ServerPackSectionProps = {
   room: Room;
   onViewPack: (pack: ImagePack) => void;
@@ -74,7 +73,9 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
 
   const permissionsButton = canChangePermissions ? (
     <KitButton onClick={openPermissions}>
-      <Text as="span" size="B300">{t(`${SERVER_PACK_KEY}.permissions`)}</Text>
+      <Text as="span" size="B300">
+        {t(`${SERVER_PACK_KEY}.permissions`)}
+      </Text>
     </KitButton>
   ) : undefined;
 
@@ -85,7 +86,9 @@ function ServerPackSection({ room, onViewPack }: ServerPackSectionProps) {
       title={packName(pack, sectionTitle)}
       after={
         <KitButton onClick={() => onViewPack(pack)}>
-          <Text as="span" size="B300">{viewLabel}</Text>
+          <Text as="span" size="B300">
+            {viewLabel}
+          </Text>
         </KitButton>
       }
     />

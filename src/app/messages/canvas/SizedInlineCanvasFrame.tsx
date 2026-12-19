@@ -127,10 +127,10 @@ export function SizedInlineCanvasFrame({
         <Text size="T300" role="alert">
           {t('mindroomUi.canvas.escaped')}
         </Text>
-        <KitButton
-          onClick={() => setReloads(0)}
-        >
-          <Text as="span" size="B300">{t('mindroomUi.canvas.reload')}</Text>
+        <KitButton onClick={() => setReloads(0)}>
+          <Text as="span" size="B300">
+            {t('mindroomUi.canvas.reload')}
+          </Text>
         </KitButton>
       </Box>
     );

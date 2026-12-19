@@ -18,7 +18,9 @@ function SubagentsPanelUnavailable({
   return (
     <PartUnavailable retryLoad={retryLoad}>
       <KitButton type="button" fill="None" onClick={onClose}>
-        <Text as="span" size="B300">{t('mindroomUi.subagents.close')}</Text>
+        <Text as="span" size="B300">
+          {t('mindroomUi.subagents.close')}
+        </Text>
       </KitButton>
     </PartUnavailable>
   );

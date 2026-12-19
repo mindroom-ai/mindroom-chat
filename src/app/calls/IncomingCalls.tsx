@@ -206,7 +206,9 @@ export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: 
       </Box>
       <Box gap="200" justifyContent="End" wrap="Wrap">
         <KitButton pill fill="None" onClick={onIgnore}>
-          <Text as="span" size="B300">{t('sharedUi.callEmbedProvider.ignore')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.ignore')}
+          </Text>
         </KitButton>
         <KitButton
           pill
@@ -215,7 +217,9 @@ export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: 
           before={<Icon size="100" src={Icons.PhoneDown} />}
           onClick={onDecline}
         >
-          <Text as="span" size="B300">{t('sharedUi.callEmbedProvider.reject')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.reject')}
+          </Text>
         </KitButton>
         <KitButton
           pill
@@ -224,7 +228,9 @@ export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: 
           before={<Icon size="100" src={Icons.Phone} />}
           onClick={onAnswer}
         >
-          <Text as="span" size="B300">{t('sharedUi.callEmbedProvider.answer')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.callEmbedProvider.answer')}
+          </Text>
         </KitButton>
       </Box>
     </Surface>

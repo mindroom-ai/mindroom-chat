@@ -118,13 +118,14 @@ function AvatarTile() {
           before={busy === 'removing' ? <Spinner size="50" variant="Critical" /> : undefined}
           onClick={removeAvatar}
         >
-          <Text as="span" size="B300">{t('featureUi.settings.account.profile.removeAvatar')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.settings.account.profile.removeAvatar')}
+          </Text>
         </KitButton>
-        <KitButton
-          disabled={busy !== undefined}
-          onClick={() => setConfirmRemove(false)}
-        >
-          <Text as="span" size="B300">{t('featureUi.settings.account.accountDeactivation.cancel')}</Text>
+        <KitButton disabled={busy !== undefined} onClick={() => setConfirmRemove(false)}>
+          <Text as="span" size="B300">
+            {t('featureUi.settings.account.accountDeactivation.cancel')}
+          </Text>
         </KitButton>
       </Box>
     </Box>
@@ -135,7 +136,9 @@ function AvatarTile() {
         before={busy === 'uploading' ? <Spinner size="50" variant="Secondary" /> : undefined}
         onClick={pickImage}
       >
-        <Text as="span" size="B300">{t('featureUi.settings.account.profile.upload')}</Text>
+        <Text as="span" size="B300">
+          {t('featureUi.settings.account.profile.upload')}
+        </Text>
       </KitButton>
       {avatarUrl && !locked && (
         <KitButton
@@ -144,7 +147,9 @@ function AvatarTile() {
           disabled={busy !== undefined}
           onClick={() => setConfirmRemove(true)}
         >
-          <Text as="span" size="B300">{t('featureUi.settings.account.profile.remove')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.settings.account.profile.remove')}
+          </Text>
         </KitButton>
       )}
     </Box>
@@ -221,7 +226,9 @@ function DisplayNameTile() {
           disabled={saving || !canSave}
           before={saving ? <Spinner variant="Primary" fill="Soft" size="100" /> : undefined}
         >
-          <Text as="span" size="B400">{t('featureUi.settings.account.profile.save')}</Text>
+          <Text as="span" size="B400">
+            {t('featureUi.settings.account.profile.save')}
+          </Text>
         </KitButton>
       </Box>
       <FailureNote shown={failed} />

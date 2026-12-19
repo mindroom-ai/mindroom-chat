@@ -48,12 +48,10 @@ function SmallButton({
   critical?: boolean;
 }) {
   return (
-    <KitButton
-      tone={critical ? 'critical' : 'neutral'}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <Text as="span" size="B300">{label}</Text>
+    <KitButton tone={critical ? 'critical' : 'neutral'} disabled={disabled} onClick={onClick}>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </KitButton>
   );
 }
@@ -260,12 +258,10 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
                 }
               />
             </Box>
-            <KitButton
-              type="submit"
-              tone="primary"
-              disabled={busy || !draft.trim()}
-            >
-              <Text as="span" size="B300">{t(`${KEY}.save`)}</Text>
+            <KitButton type="submit" tone="primary" disabled={busy || !draft.trim()}>
+              <Text as="span" size="B300">
+                {t(`${KEY}.save`)}
+              </Text>
             </KitButton>
           </Box>
           <Text size="T200" priority="300">

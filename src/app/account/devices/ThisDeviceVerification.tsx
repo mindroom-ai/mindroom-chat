@@ -163,11 +163,15 @@ export function ThisDeviceVerification({
                 }
                 onClick={requestVerification}
               >
-                <Text as="span" size="B300">{t(`${KEY}.verify`)}</Text>
+                <Text as="span" size="B300">
+                  {t(`${KEY}.verify`)}
+                </Text>
               </KitButton>
               {openManual && !manual && (
                 <KitButton tone="warning" onClick={openManual}>
-                  <Text as="span" size="B300">{t('sharedUi.recoveryPassword.useRecoveryPassword')}</Text>
+                  <Text as="span" size="B300">
+                    {t('sharedUi.recoveryPassword.useRecoveryPassword')}
+                  </Text>
                 </KitButton>
               )}
             </Box>

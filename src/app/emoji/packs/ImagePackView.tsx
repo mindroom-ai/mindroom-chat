@@ -312,12 +312,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                     </Text>
                   </Box>
                   <Box gap="200">
-                    <KitButton
-                      type="button"
-                      tone="warning"
-                      disabled={saving}
-                      onClick={reset}
-                    >
+                    <KitButton type="button" tone="warning" disabled={saving} onClick={reset}>
                       <Text as="span" size="B300">
                         {t('sharedUi.imagePackContent.reset')}
                       </Text>
@@ -373,10 +368,7 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       )}
                     </Box>
                     {canEdit && (
-                      <KitButton
-                        type="button"
-                        onClick={() => setEditingMeta(true)}
-                      >
+                      <KitButton type="button" onClick={() => setEditingMeta(true)}>
                         <Text as="span" size="B300">
                           {t('sharedUi.packMeta.edit')}
                         </Text>

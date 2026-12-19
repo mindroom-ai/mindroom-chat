@@ -2,17 +2,7 @@ import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-  Box,
-  Icon,
-  Icons,
-  Spinner,
-  Text,
-  color,
-} from 'folds';
+import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -114,11 +104,7 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
               </Text>
             </KitButton>
             {avatarUrl !== meta.avatar_url && (
-              <KitButton
-                type="button"
-                fill="None"
-                onClick={() => setAvatarUrl(meta.avatar_url)}
-              >
+              <KitButton type="button" fill="None" onClick={() => setAvatarUrl(meta.avatar_url)}>
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.reset')}
                 </Text>
@@ -166,10 +152,7 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         />
       </Box>
       <Box gap="200" justifyContent="End">
-        <KitButton
-          type="button"
-          onClick={onCancel}
-        >
+        <KitButton type="button" onClick={onCancel}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.cancel')}
           </Text>

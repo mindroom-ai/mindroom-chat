@@ -322,7 +322,9 @@ export function KeywordNotifications() {
             disabled={!canAdd || adding}
             before={adding ? <Spinner size="50" variant="Primary" /> : undefined}
           >
-            <Text as="span" size="B300">{t(`${key}.save`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${key}.save`)}
+            </Text>
           </KitButton>
         </Box>
         <FailedNote shown={failed} />

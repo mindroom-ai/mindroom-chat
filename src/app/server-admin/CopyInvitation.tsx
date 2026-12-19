@@ -53,7 +53,9 @@ export function CopyInvitation({ email, providers, showText = false }: CopyInvit
           data-copy-invitation={email}
           onClick={copy}
         >
-          <Text as="span" size="B300">{label}</Text>
+          <Text as="span" size="B300">
+            {label}
+          </Text>
         </KitButton>
       </div>
     );

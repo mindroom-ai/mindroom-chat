@@ -172,7 +172,9 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
         }
         after={
           <KitButton onClick={recheck}>
-            <Text as="span" size="B300">{t('sharedUi.clientRoot.retry')}</Text>
+            <Text as="span" size="B300">
+              {t('sharedUi.clientRoot.retry')}
+            </Text>
           </KitButton>
         }
       />
@@ -193,12 +195,10 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
         }
         after={
           offerTurnOn && !turningOn ? (
-            <KitButton
-              tone="primary"
-              fill="Solid"
-              onClick={() => setTurningOn(true)}
-            >
-              <Text as="span" size="B300">{t('sharedUi.recoveryPassword.turnOnBackup')}</Text>
+            <KitButton tone="primary" fill="Solid" onClick={() => setTurningOn(true)}>
+              <Text as="span" size="B300">
+                {t('sharedUi.recoveryPassword.turnOnBackup')}
+              </Text>
             </KitButton>
           ) : undefined
         }
@@ -268,7 +268,9 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
           before={restoring ? <Spinner size="50" variant="Secondary" /> : undefined}
           onClick={() => void restore()}
         >
-          <Text as="span" size="B300">{restoreLabel}</Text>
+          <Text as="span" size="B300">
+            {restoreLabel}
+          </Text>
         </KitButton>
       }
     >

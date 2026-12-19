@@ -40,11 +40,10 @@ export function SavedList({ onNavigate }: { onNavigate?: () => void }) {
       )}
       {items.length > limit && (
         <div className={css.ShowMore}>
-          <KitButton
-            fill="None"
-            onClick={() => setLimit(limit + PAGE_SIZE)}
-          >
-            <Text as="span" size="B300">{t('featureUi.savedMessages.showMore')}</Text>
+          <KitButton fill="None" onClick={() => setLimit(limit + PAGE_SIZE)}>
+            <Text as="span" size="B300">
+              {t('featureUi.savedMessages.showMore')}
+            </Text>
           </KitButton>
         </div>
       )}

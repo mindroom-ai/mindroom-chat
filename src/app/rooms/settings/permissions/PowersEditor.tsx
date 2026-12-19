@@ -151,9 +151,7 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                   )}
                   after={
                     !creating && (
-                      <KitButton
-                        onClick={() => setCreating(true)}
-                      >
+                      <KitButton onClick={() => setCreating(true)}>
                         <Text as="span" size="B300">
                           {t('featureUi.commonSettings.permissions.powersEditor.create')}
                         </Text>

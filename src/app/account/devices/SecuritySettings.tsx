@@ -61,7 +61,9 @@ function DeviceVerificationTile({ crossSigning }: { crossSigning: boolean }) {
             tone="critical"
             onClick={() => setStep('confirm-reset')}
           >
-            <Text as="span" size="B300">{t('featureUi.settings.devices.verification.reset')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.devices.verification.reset')}
+            </Text>
           </KitButton>
         ) : (
           <KitButton
@@ -72,7 +74,9 @@ function DeviceVerificationTile({ crossSigning }: { crossSigning: boolean }) {
             before={checking ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
             onClick={enable}
           >
-            <Text as="span" size="B300">{t('featureUi.settings.devices.verification.enable')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.devices.verification.enable')}
+            </Text>
           </KitButton>
         )
       }

@@ -81,7 +81,9 @@ export function ApprovalDecisionControls({
                 }
               }}
             >
-              <Text as="span" size="B300">{t('mindroomUi.messages.approvalDecisionControls.deny')}</Text>
+              <Text as="span" size="B300">
+                {t('mindroomUi.messages.approvalDecisionControls.deny')}
+              </Text>
             </KitButton>
             {eligibility.approve && (
               <KitButton
@@ -181,13 +183,11 @@ export function ApprovalDecisionControls({
                 setReason('');
               }}
             >
-              <Text as="span" size="B300">{t('mindroomUi.messages.approvalDecisionControls.cancel')}</Text>
+              <Text as="span" size="B300">
+                {t('mindroomUi.messages.approvalDecisionControls.cancel')}
+              </Text>
             </KitButton>
-            <KitButton
-              type="submit"
-              tone="critical"
-              disabled={disabled}
-            >
+            <KitButton type="submit" tone="critical" disabled={disabled}>
               <Text as="span" size="B300">
                 {index === undefined
                   ? t('mindroomUi.messages.approvalDecisionControls.confirmDeny')

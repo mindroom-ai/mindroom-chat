@@ -93,7 +93,9 @@ function DiagnosticsExport() {
           onClick={() => void handleExport()}
           before={exporting ? <Spinner size="100" /> : undefined}
         >
-          <Text as="span" size="B300">{t('featureUi.settings.about.exportDiagnostics')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.settings.about.exportDiagnostics')}
+          </Text>
         </KitButton>
       }
     />
@@ -178,11 +180,10 @@ function DeepTraceSetting() {
       description={description}
       after={
         <Box alignItems="Center" gap="200">
-          <KitButton
-            disabled={pending}
-            onClick={() => void handleClear()}
-          >
-            <Text as="span" size="B300">{t('featureUi.settings.about.clearTrace')}</Text>
+          <KitButton disabled={pending} onClick={() => void handleClear()}>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.clearTrace')}
+            </Text>
           </KitButton>
           <Switch
             checked={enabled}
@@ -268,10 +269,14 @@ function TourSetting({ onStart }: { onStart: () => void }) {
   const buttons = (
     <Box wrap="Wrap" gap="200">
       <KitButton tone="primary" fill="Soft" onClick={() => start('quick')}>
-        <Text as="span" size="B300">{t('tour.offer.quick')}</Text>
+        <Text as="span" size="B300">
+          {t('tour.offer.quick')}
+        </Text>
       </KitButton>
       <KitButton onClick={() => start('full')}>
-        <Text as="span" size="B300">{t('tour.offer.full')}</Text>
+        <Text as="span" size="B300">
+          {t('tour.offer.full')}
+        </Text>
       </KitButton>
     </Box>
   );
@@ -393,7 +398,9 @@ function AppUpdateSetting() {
             disabled={checking}
             onClick={() => void handleCheck()}
           >
-            <Text as="span" size="B300">{t('featureUi.settings.about.checkForUpdates')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.settings.about.checkForUpdates')}
+            </Text>
           </KitButton>
         )
       }
@@ -604,7 +611,9 @@ function ThirdPartyNotices() {
         onClick={() => void open()}
         before={loading ? <Spinner size="100" /> : <Icon size="100" src={Icons.File} />}
       >
-        <Text as="span" size="B300">{title}</Text>
+        <Text as="span" size="B300">
+          {title}
+        </Text>
       </KitButton>
       {failed && (
         <Text size="T200" style={{ color: color.Critical.Main }}>

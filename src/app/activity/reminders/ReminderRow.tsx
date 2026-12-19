@@ -35,7 +35,9 @@ function PendingActions({
         aria-haspopup="dialog"
         onClick={(event) => onEdit(item, event.currentTarget)}
       >
-        <Text as="span" size="B300">{t('featureUi.reminders.edit')}</Text>
+        <Text as="span" size="B300">
+          {t('featureUi.reminders.edit')}
+        </Text>
       </KitButton>
       <KitButton
         type="button"

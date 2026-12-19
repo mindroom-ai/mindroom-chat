@@ -98,12 +98,14 @@ export function ComputerSettings({ className }: { className?: string }) {
             />
             <Box wrap="Wrap" gap="200">
               <KitButton onClick={save} tone="primary" fill="Soft">
-                <Text as="span" size="B300">{t('settings.general.computers.save')}</Text>
+                <Text as="span" size="B300">
+                  {t('settings.general.computers.save')}
+                </Text>
               </KitButton>
-              <KitButton
-                onClick={followDefault}
-              >
-                <Text as="span" size="B300">{t('settings.general.computers.reset')}</Text>
+              <KitButton onClick={followDefault}>
+                <Text as="span" size="B300">
+                  {t('settings.general.computers.reset')}
+                </Text>
               </KitButton>
             </Box>
             {isPlainHttp(draft) && (

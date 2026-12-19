@@ -307,11 +307,10 @@ export function RoomPermissionsPage({ room, space = false, requestClose }: Permi
             title={t(`${POWERS}.powerLevels`)}
             description={t(`${POWERS}.manageAndCustomizeIncrementalPowerLevelsFor`)}
             after={
-              <KitButton
-                disabled={!canEdit}
-                onClick={() => setEditingPowers(true)}
-              >
-                <Text as="span" size="B300">{t(`${POWERS}.edit`)}</Text>
+              <KitButton disabled={!canEdit} onClick={() => setEditingPowers(true)}>
+                <Text as="span" size="B300">
+                  {t(`${POWERS}.edit`)}
+                </Text>
               </KitButton>
             }
           />

@@ -201,7 +201,9 @@ function EncryptionTile({ room }: OptionProps) {
             disabled={!may.stateEvent(StateEvent.RoomEncryption, me)}
             onClick={() => setConfirming(true)}
           >
-            <Text as="span" size="B300">{t(`${KEY}.enable`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${KEY}.enable`)}
+            </Text>
           </KitButton>
         )
       }
@@ -219,13 +221,14 @@ function EncryptionTile({ room }: OptionProps) {
               before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
               onClick={() => write(StateEvent.RoomEncryption, { algorithm: MEGOLM })}
             >
-              <Text as="span" size="B300">{t(`${KEY}.enableE2eEncryption`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${KEY}.enableE2eEncryption`)}
+              </Text>
             </KitButton>
-            <KitButton
-              disabled={busy}
-              onClick={() => setConfirming(false)}
-            >
-              <Text as="span" size="B300">{t(`${GENERAL}.roomProfile.cancel`)}</Text>
+            <KitButton disabled={busy} onClick={() => setConfirming(false)}>
+              <Text as="span" size="B300">
+                {t(`${GENERAL}.roomProfile.cancel`)}
+              </Text>
             </KitButton>
           </Box>
         </Box>

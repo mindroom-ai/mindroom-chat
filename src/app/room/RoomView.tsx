@@ -854,10 +854,10 @@ export function RoomView(props: RoomViewProps) {
                     icon={<Icon size="600" src={Icons.Thread} />}
                     title={t('thread.notFound')}
                   >
-                    <KitButton
-                      onClick={threadState.handleThreadRootDeleted}
-                    >
-                      <Text as="span" size="B300">{t('thread.back')}</Text>
+                    <KitButton onClick={threadState.handleThreadRootDeleted}>
+                      <Text as="span" size="B300">
+                        {t('thread.back')}
+                      </Text>
                     </KitButton>
                   </PageHero>
                 </PageHeroSection>

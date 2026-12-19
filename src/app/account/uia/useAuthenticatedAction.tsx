@@ -61,7 +61,9 @@ function UnsupportedStages({ stages, onClose }: { stages: string[]; onClose: () 
           </Text>
         )}
         <KitButton size="lg" fullWidth onClick={onClose}>
-          <Text as="span" size="B400">{t('featureUi.settings.devices.otherDevices.cancel')}</Text>
+          <Text as="span" size="B400">
+            {t('featureUi.settings.devices.otherDevices.cancel')}
+          </Text>
         </KitButton>
       </Box>
     </Dialog>

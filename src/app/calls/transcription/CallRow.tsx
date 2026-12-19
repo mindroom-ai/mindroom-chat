@@ -141,7 +141,9 @@ function LiveCallRow({ room, row }: RowProps) {
               if (floats) expand();
             }}
           >
-            <Text as="span" size="B300">{t('featureUi.call.prescreenControls.join')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.call.prescreenControls.join')}
+            </Text>
           </KitButton>
         )}
         {serverKnown && (
@@ -158,7 +160,9 @@ function LiveCallRow({ room, row }: RowProps) {
               transcript.open(false);
             }}
           >
-            <Text as="span" size="B300">{t('featureUi.calls.transcript.transcript')}</Text>
+            <Text as="span" size="B300">
+              {t('featureUi.calls.transcript.transcript')}
+            </Text>
           </KitButton>
         )}
       </div>

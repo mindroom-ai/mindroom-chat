@@ -211,7 +211,9 @@ function OpenButton({
       disabled={busy}
       onClick={onOpen}
     >
-      <Text as="span" size="B300">{label}</Text>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </KitButton>
   );
 }

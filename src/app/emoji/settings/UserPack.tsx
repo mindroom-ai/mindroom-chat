@@ -41,10 +41,10 @@ export function UserPack({ onViewPack }: { onViewPack: (pack: ImagePack) => void
           title={name}
           description={t(`${USER_PACK}.imageCount`, { count: pack.images.collection.size })}
           after={
-            <KitButton
-              onClick={() => onViewPack(pack)}
-            >
-              <Text as="span" size="B300">{t(`${USER_PACK}.view`)}</Text>
+            <KitButton onClick={() => onViewPack(pack)}>
+              <Text as="span" size="B300">
+                {t(`${USER_PACK}.view`)}
+              </Text>
             </KitButton>
           }
         />

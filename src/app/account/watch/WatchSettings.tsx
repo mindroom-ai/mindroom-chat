@@ -237,13 +237,15 @@ function WatchSettingsSection() {
             before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
             onClick={() => void verify(device)}
           >
-            <Text as="span" size="B300">{t(`${W}.verify`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${W}.verify`)}
+            </Text>
           </KitButton>
         )}
-        <KitButton
-          onClick={() => void disconnect(device.deviceId)}
-        >
-          <Text as="span" size="B300">{t(`${W}.disconnect`)}</Text>
+        <KitButton onClick={() => void disconnect(device.deviceId)}>
+          <Text as="span" size="B300">
+            {t(`${W}.disconnect`)}
+          </Text>
         </KitButton>
       </Box>
     );
@@ -256,7 +258,9 @@ function WatchSettingsSection() {
         before={busy ? <Spinner size="50" variant="Primary" /> : undefined}
         onClick={() => void connect()}
       >
-        <Text as="span" size="B300">{t(`${W}.connect`)}</Text>
+        <Text as="span" size="B300">
+          {t(`${W}.connect`)}
+        </Text>
       </KitButton>
     );
   }

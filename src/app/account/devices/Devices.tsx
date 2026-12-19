@@ -129,14 +129,14 @@ function RenameForm({ device, onDone }: RenameFormProps) {
           disabled={saving || !name || name === device.display_name}
           before={saving ? <Spinner size="50" variant="Primary" /> : undefined}
         >
-          <Text as="span" size="B300">{t(`${TILE}.save`)}</Text>
+          <Text as="span" size="B300">
+            {t(`${TILE}.save`)}
+          </Text>
         </KitButton>
-        <KitButton
-          type="button"
-          disabled={saving}
-          onClick={() => onDone(false)}
-        >
-          <Text as="span" size="B300">{t(`${TILE}.cancel`)}</Text>
+        <KitButton type="button" disabled={saving} onClick={() => onDone(false)}>
+          <Text as="span" size="B300">
+            {t(`${TILE}.cancel`)}
+          </Text>
         </KitButton>
       </Box>
       <Text size="T200" priority="300">
@@ -217,7 +217,9 @@ function DeviceRow(props: DeviceRowProps) {
           before={verifying ? <Spinner size="50" variant="Primary" /> : undefined}
           onClick={onVerify}
         >
-          <Text as="span" size="B300">{t(`${TRUST}.verify`)}</Text>
+          <Text as="span" size="B300">
+            {t(`${TRUST}.verify`)}
+          </Text>
         </KitButton>
       )}
       <KitButton
@@ -225,7 +227,9 @@ function DeviceRow(props: DeviceRowProps) {
         aria-pressed={renaming}
         onClick={() => setRenaming((open) => !open)}
       >
-        <Text as="span" size="B300">{t(`${TILE}.edit`)}</Text>
+        <Text as="span" size="B300">
+          {t(`${TILE}.edit`)}
+        </Text>
       </KitButton>
       {onSignOut && (
         <KitButton
@@ -235,7 +239,9 @@ function DeviceRow(props: DeviceRowProps) {
           before={signingOut ? <Spinner size="50" variant="Critical" /> : undefined}
           onClick={onSignOut}
         >
-          <Text as="span" size="B300">{t(`${TILE}.logout`)}</Text>
+          <Text as="span" size="B300">
+            {t(`${TILE}.logout`)}
+          </Text>
         </KitButton>
       )}
     </Box>
@@ -332,7 +338,9 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
           title={t('featureUi.settings.devices.loadFailed')}
           after={
             <KitButton tone="primary" fill="Soft" onClick={() => void reload()}>
-              <Text as="span" size="B300">{t('sharedUi.clientRoot.retry')}</Text>
+              <Text as="span" size="B300">
+                {t('sharedUi.clientRoot.retry')}
+              </Text>
             </KitButton>
           }
         />

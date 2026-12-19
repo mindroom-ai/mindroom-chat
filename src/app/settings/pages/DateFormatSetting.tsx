@@ -168,7 +168,9 @@ function CustomFormatForm({ initial, onSave }: { initial: string; onSave: (f: st
           fill="Soft"
           disabled={!trimmed || trimmed === initial}
         >
-          <Text as="span" size="B300">{t('settings.general.dateTime.save')}</Text>
+          <Text as="span" size="B300">
+            {t('settings.general.dateTime.save')}
+          </Text>
         </KitButton>
       </Box>
       {trimmed && (

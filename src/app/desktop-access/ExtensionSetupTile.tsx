@@ -302,11 +302,7 @@ export function ExtensionSetupTile({
                   {t('featureUi.desktopAccess.browserControl.openExtensionFolder')}
                 </Text>
               </KitButton>
-              <KitButton
-                type="button"
-                disabled={disabled}
-                onClick={handleCopyExtensionPath}
-              >
+              <KitButton type="button" disabled={disabled} onClick={handleCopyExtensionPath}>
                 <Text as="span" size="B300">
                   {pathCopied
                     ? t('featureUi.desktopAccess.browserControl.copied')

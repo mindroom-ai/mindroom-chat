@@ -105,7 +105,9 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
       before={busy === action ? <Spinner size="50" variant="Secondary" /> : undefined}
       onClick={onClick}
     >
-      <Text as="span" size="B300">{label}</Text>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </KitButton>
   );
 
@@ -186,14 +188,18 @@ export function UserModeration({ room, userId, abilities }: UserModerationProps)
               disabled={busy !== undefined}
               before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
             >
-              <Text as="span" size="B300">{t(`${KEY}.${asking}`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${KEY}.${asking}`)}
+              </Text>
             </KitButton>
             <KitButton
               type="button"
               disabled={busy !== undefined}
               onClick={() => setAsking(undefined)}
             >
-              <Text as="span" size="B300">{t('featureUi.commonSettings.general.roomProfile.cancel')}</Text>
+              <Text as="span" size="B300">
+                {t('featureUi.commonSettings.general.roomProfile.cancel')}
+              </Text>
             </KitButton>
           </Box>
         </Box>

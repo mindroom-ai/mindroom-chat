@@ -102,10 +102,10 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
     <SettingTile
       title={t(`${KEY}.old${noun}` as never)}
       after={
-        <KitButton
-          onClick={() => open(predecessor)}
-        >
-          <Text as="span" size="B300">{t(`${KEY}.old${noun}` as never)}</Text>
+        <KitButton onClick={() => open(predecessor)}>
+          <Text as="span" size="B300">
+            {t(`${KEY}.old${noun}` as never)}
+          </Text>
         </KitButton>
       }
     />
@@ -118,12 +118,10 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
           title={t(`${KEY}.${space ? 'space' : 'room'}Replaced` as never)}
           description={t(`${KEY}.currentVersion`, { version: current })}
           after={
-            <KitButton
-              tone="primary"
-              disabled={busy}
-              onClick={() => open(replacement)}
-            >
-              <Text as="span" size="B300">{t(`${KEY}.openNew${noun}` as never)}</Text>
+            <KitButton tone="primary" disabled={busy} onClick={() => open(replacement)}>
+              <Text as="span" size="B300">
+                {t(`${KEY}.openNew${noun}` as never)}
+              </Text>
             </KitButton>
           }
         />
@@ -157,11 +155,10 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
               onChoose={setTarget}
             />
             {!confirming && (
-              <KitButton
-                disabled={!allowed}
-                onClick={() => setConfirming(true)}
-              >
-                <Text as="span" size="B300">{t(`${KEY}.upgrade`)}</Text>
+              <KitButton disabled={!allowed} onClick={() => setConfirming(true)}>
+                <Text as="span" size="B300">
+                  {t(`${KEY}.upgrade`)}
+                </Text>
               </KitButton>
             )}
           </Box>
@@ -181,13 +178,14 @@ export function RoomUpgrade({ room, space, onOpened }: RoomUpgradeProps) {
               before={busy ? <Spinner size="50" variant="Critical" fill="Solid" /> : undefined}
               onClick={upgrade}
             >
-              <Text as="span" size="B300">{t(`${KEY}.upgrade${noun}` as never)}</Text>
+              <Text as="span" size="B300">
+                {t(`${KEY}.upgrade${noun}` as never)}
+              </Text>
             </KitButton>
-            <KitButton
-              disabled={busy}
-              onClick={() => setConfirming(false)}
-            >
-              <Text as="span" size="B300">{t('featureUi.commonSettings.general.roomProfile.cancel')}</Text>
+            <KitButton disabled={busy} onClick={() => setConfirming(false)}>
+              <Text as="span" size="B300">
+                {t('featureUi.commonSettings.general.roomProfile.cancel')}
+              </Text>
             </KitButton>
           </Box>
         </Box>

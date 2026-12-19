@@ -82,12 +82,16 @@ export function RecoverySavedStep({ recoveryKey, onDone }: RecoverySavedStepProp
           aria-expanded={keyShown}
           onClick={() => setKeyShown((shown) => !shown)}
         >
-          <Text as="span" size="B300">{t('sharedUi.recoveryPassword.keyToggle')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.recoveryPassword.keyToggle')}
+          </Text>
         </KitButton>
         {keyShown && <RecoveryKeyForOtherApps recoveryKey={recoveryKey} />}
       </Box>
       <KitButton size="lg" fullWidth tone="primary" disabled={!saved} onClick={onDone}>
-        <Text as="span" size="B400">{t('sharedUi.recoveryPassword.done')}</Text>
+        <Text as="span" size="B400">
+          {t('sharedUi.recoveryPassword.done')}
+        </Text>
       </KitButton>
     </Box>
   );

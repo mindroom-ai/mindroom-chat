@@ -740,7 +740,9 @@ export function ComputerPanel({
                   }}
                   tone="primary"
                 >
-                  <Text as="span" size="B300">Watch computer</Text>
+                  <Text as="span" size="B300">
+                    Watch computer
+                  </Text>
                 </KitButton>
               )}
               {canControl && status?.mode === 'view' && (
@@ -762,7 +764,9 @@ export function ComputerPanel({
                   onClick={() => void handleResumeAgent()}
                   tone="primary"
                 >
-                  <Text as="span" size="B300">{operation === 'resume' ? 'Releasing…' : 'Resume agent'}</Text>
+                  <Text as="span" size="B300">
+                    {operation === 'resume' ? 'Releasing…' : 'Resume agent'}
+                  </Text>
                 </KitButton>
               )}
               {inControl && connected && hasCoarsePointer() && (
@@ -778,7 +782,9 @@ export function ComputerPanel({
                       : screenRef.current?.openKeyboard()
                   }
                 >
-                  <Text as="span" size="B300">Keyboard</Text>
+                  <Text as="span" size="B300">
+                    Keyboard
+                  </Text>
                 </KitButton>
               )}
               {(phase === 'disconnected' || phase === 'error') && (
@@ -787,7 +793,9 @@ export function ComputerPanel({
                   disabled={!!operation}
                   onClick={() => void handleReconnect()}
                 >
-                  <Text as="span" size="B300">Reconnect</Text>
+                  <Text as="span" size="B300">
+                    Reconnect
+                  </Text>
                 </KitButton>
               )}
               {phase === 'stopped' && (
@@ -796,7 +804,9 @@ export function ComputerPanel({
                   onClick={() => void handleReconnect()}
                   tone="primary"
                 >
-                  <Text as="span" size="B300">Start computer</Text>
+                  <Text as="span" size="B300">
+                    Start computer
+                  </Text>
                 </KitButton>
               )}
               {sessionRef.current && phase !== 'stopped' && (
@@ -806,7 +816,9 @@ export function ComputerPanel({
                   onClick={() => void handleStop()}
                   tone="critical"
                 >
-                  <Text as="span" size="B300">{operation === 'stop' ? 'Stopping…' : 'Stop'}</Text>
+                  <Text as="span" size="B300">
+                    {operation === 'stop' ? 'Stopping…' : 'Stop'}
+                  </Text>
                 </KitButton>
               )}
             </div>

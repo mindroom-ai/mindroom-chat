@@ -140,12 +140,23 @@ function SetupVerification({
       <Box as="form" onSubmit={handleSubmit} direction="Column" gap="400">
         <Text size="T300">{t('sharedUi.recoveryPassword.setupIntro')}</Text>
         <NewRecoveryPasswordFields disabled={busy} />
-        <KitButton size="lg" fullWidth type="submit" before={spinner} disabled={busy} tone="primary">
-          <Text as="span" size="B400">{t('sharedUi.deviceVerificationSetup.continue')}</Text>
+        <KitButton
+          size="lg"
+          fullWidth
+          type="submit"
+          before={spinner}
+          disabled={busy}
+          tone="primary"
+        >
+          <Text as="span" size="B400">
+            {t('sharedUi.deviceVerificationSetup.continue')}
+          </Text>
         </KitButton>
         {!busy && (
           <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
-            <Text as="span" size="B400">{t('sharedUi.recoveryPassword.notNow')}</Text>
+            <Text as="span" size="B400">
+              {t('sharedUi.recoveryPassword.notNow')}
+            </Text>
           </KitButton>
         )}
         {inputError !== undefined && (

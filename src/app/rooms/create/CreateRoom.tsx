@@ -274,7 +274,9 @@ export function CreateRoomForm({
           disabled={creating}
           before={creating ? spinner : undefined}
         >
-          <Text as="span" size="B500">{t(`${strings}.create`)}</Text>
+          <Text as="span" size="B500">
+            {t(`${strings}.create`)}
+          </Text>
         </KitButton>
       </Box>
     </Box>

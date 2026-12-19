@@ -50,7 +50,9 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
           />
         </Box>
         <KitButton type="submit" tone="primary" size="lg">
-          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.continue')}</Text>
+          <Text as="span" size="B400">
+            {t('mindroomUi.local-mindroom.connect.continue')}
+          </Text>
         </KitButton>
       </Box>
       {invalid && (

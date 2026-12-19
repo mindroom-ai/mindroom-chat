@@ -429,7 +429,9 @@ function ShellApprovalPending({
             disabled={submitting}
             onClick={() => decide(false)}
           >
-            <Text as="span" size="B300">{t('deny')}</Text>
+            <Text as="span" size="B300">
+              {t('deny')}
+            </Text>
           </KitButton>
           <KitButton
             type="button"

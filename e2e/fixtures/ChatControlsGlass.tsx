@@ -115,11 +115,7 @@ export function ChatControlsGlass() {
                 info: { mimetype: workbookMimeType, size: 2400 },
               }}
               renderFileContent={(_file, renderRow) =>
-                renderRow(
-                  <KitButton>
-                    Download · 2.4 KB
-                  </KitButton>
-                )
+                renderRow(<KitButton>Download · 2.4 KB</KitButton>)
               }
             />
           </div>

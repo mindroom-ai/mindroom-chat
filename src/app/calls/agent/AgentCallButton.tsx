@@ -67,7 +67,9 @@ export function AgentCallButton({
         }
         onClick={() => void start()}
       >
-        <Text as="span" size="B300">{t('mindroomUi.calls.agentCallButton.call')}</Text>
+        <Text as="span" size="B300">
+          {t('mindroomUi.calls.agentCallButton.call')}
+        </Text>
       </KitButton>
       {error && (
         <Text size="T200" style={{ color: color.Critical.Main }} role="alert">

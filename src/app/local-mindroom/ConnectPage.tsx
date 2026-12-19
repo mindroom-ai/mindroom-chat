@@ -189,7 +189,9 @@ export function ConnectPage() {
           onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
           fill="Soft"
         >
-          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.openInNewTab')}</Text>
+          <Text as="span" size="B400">
+            {t('mindroomUi.local-mindroom.connect.openInNewTab')}
+          </Text>
         </KitButton>
       </>
     );
@@ -210,13 +212,10 @@ export function ConnectPage() {
         <Text size="T300" priority="300">
           {t('mindroomUi.local-mindroom.connect.noAccountAppGuidance', { code: pairCode })}
         </Text>
-        <KitButton
-          tone="primary"
-          size="lg"
-          onClick={() => handleSignIn()}
-          fill="Soft"
-        >
-          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
+        <KitButton tone="primary" size="lg" onClick={() => handleSignIn()} fill="Soft">
+          <Text as="span" size="B400">
+            {t('mindroomUi.local-mindroom.connect.signIn')}
+          </Text>
         </KitButton>
       </>
     );
@@ -326,7 +325,9 @@ export function ConnectPage() {
                 onClick={() => handleSignIn(getMxIdServer(account.session.userId))}
                 fill="Soft"
               >
-                <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.signIn')}</Text>
+                <Text as="span" size="B400">
+                  {t('mindroomUi.local-mindroom.connect.signIn')}
+                </Text>
               </KitButton>
             ) : (
               <KitButton
@@ -359,11 +360,10 @@ export function ConnectPage() {
       <Text size="H2">{t('mindroomUi.local-mindroom.localMindroom.connectLocalMindroom')}</Text>
       {content}
       {activeSession && (
-        <KitButton
-          size="lg"
-          onClick={() => void navigate(getRootPath())}
-        >
-          <Text as="span" size="B400">{t('mindroomUi.local-mindroom.connect.backToChat')}</Text>
+        <KitButton size="lg" onClick={() => void navigate(getRootPath())}>
+          <Text as="span" size="B400">
+            {t('mindroomUi.local-mindroom.connect.backToChat')}
+          </Text>
         </KitButton>
       )}
     </ConnectCard>

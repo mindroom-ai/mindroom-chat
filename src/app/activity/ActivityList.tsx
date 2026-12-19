@@ -415,11 +415,10 @@ function ActivityListContent({
               </div>
               {hasMore && (
                 <div ref={moreRef} className={css.ShowMore}>
-                  <KitButton
-                    fill="None"
-                    onClick={appendPage}
-                  >
-                    <Text as="span" size="B300">{t('threadsPage.showMore')}</Text>
+                  <KitButton fill="None" onClick={appendPage}>
+                    <Text as="span" size="B300">
+                      {t('threadsPage.showMore')}
+                    </Text>
                   </KitButton>
                 </div>
               )}
@@ -434,7 +433,9 @@ function ActivityListContent({
                   className={css.ActionButton}
                   onClick={() => setShowAutomations(false)}
                 >
-                  <Text as="span" size="B300">{t('activity.hideAutomations')}</Text>
+                  <Text as="span" size="B300">
+                    {t('activity.hideAutomations')}
+                  </Text>
                 </KitButton>
               ) : (
                 <>
@@ -447,7 +448,9 @@ function ActivityListContent({
                     className={css.ActionButton}
                     onClick={() => setShowAutomations(true)}
                   >
-                    <Text as="span" size="B300">{t('activity.showAutomations')}</Text>
+                    <Text as="span" size="B300">
+                      {t('activity.showAutomations')}
+                    </Text>
                   </KitButton>
                 </>
               )}
@@ -455,12 +458,10 @@ function ActivityListContent({
           )}
           {hasInvites && (
             <div className={css.Footer}>
-              <KitButton
-                fill="None"
-                className={css.ActionButton}
-                onClick={openInvites}
-              >
-                <Text as="span" size="B300">{t('activity.allInvites')}</Text>
+              <KitButton fill="None" className={css.ActionButton} onClick={openInvites}>
+                <Text as="span" size="B300">
+                  {t('activity.allInvites')}
+                </Text>
               </KitButton>
             </div>
           )}

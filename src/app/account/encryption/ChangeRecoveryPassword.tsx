@@ -122,11 +122,15 @@ function CurrentStep({
         disabled={busy}
         before={busy ? <Spinner size="200" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text as="span" size="B400">{t('sharedUi.deviceVerificationSetup.continue')}</Text>
+        <Text as="span" size="B400">
+          {t('sharedUi.deviceVerificationSetup.continue')}
+        </Text>
       </KitButton>
       {!busy && (
         <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
-          <Text as="span" size="B400">{t(`${KEY}.notNow`)}</Text>
+          <Text as="span" size="B400">
+            {t(`${KEY}.notNow`)}
+          </Text>
         </KitButton>
       )}
       {state.status === AsyncStatus.Error && <Failure error={state.error} />}
@@ -200,11 +204,15 @@ function NewStep({ onChanged, onCancel, onRunningChange }: NewStepProps) {
         disabled={busy}
         before={busy ? <Spinner size="200" variant="Primary" fill="Solid" /> : undefined}
       >
-        <Text as="span" size="B400">{retrying ? t('sharedUi.clientRoot.retry') : t(`${KEY}.change`)}</Text>
+        <Text as="span" size="B400">
+          {retrying ? t('sharedUi.clientRoot.retry') : t(`${KEY}.change`)}
+        </Text>
       </KitButton>
       {!busy && (
         <KitButton size="lg" fullWidth type="button" fill="None" onClick={onCancel}>
-          <Text as="span" size="B400">{t(`${KEY}.notNow`)}</Text>
+          <Text as="span" size="B400">
+            {t(`${KEY}.notNow`)}
+          </Text>
         </KitButton>
       )}
       {inputError !== undefined && (

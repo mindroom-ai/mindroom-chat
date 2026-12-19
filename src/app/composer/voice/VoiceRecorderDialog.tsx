@@ -209,18 +209,10 @@ export function VoiceRecorderComposer({
                   </Text>
                 </Box>
                 <Box justifyContent="End" gap="200">
-                  <KitButton
-                    size="lg"
-                    onClick={handleRequestDiscard}
-                  >
+                  <KitButton size="lg" onClick={handleRequestDiscard}>
                     {t('mindroomUi.voice.voiceRecorderDialog.discard')}
                   </KitButton>
-                  <KitButton
-                    size="lg"
-                    tone="primary"
-                    onClick={onRetryRequest}
-                    fill="Soft"
-                  >
+                  <KitButton size="lg" tone="primary" onClick={onRetryRequest} fill="Soft">
                     {t('mindroomUi.voice.voiceRecorderDialog.retry')}
                   </KitButton>
                 </Box>

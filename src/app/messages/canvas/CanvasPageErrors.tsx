@@ -44,11 +44,7 @@ export function CanvasPageErrors({
             <Text size="T300">{t('mindroomUi.canvas.pageError')}</Text>
             <pre className={css.Data}>{pageErrors.errors.join('\n')}</pre>
             <Box>
-              <KitButton
-                disabled={reportOpen}
-                onClick={host.report}
-                data-canvas-report
-              >
+              <KitButton disabled={reportOpen} onClick={host.report} data-canvas-report>
                 <Text as="span" size="B300" truncate>
                   {t('mindroomUi.canvas.tellAgent', { agent: agentName })}
                 </Text>

@@ -89,10 +89,10 @@ function JsonChips({
       )}
       {shown && onEdit && (
         <Box>
-          <KitButton
-            onClick={() => onEdit(shown)}
-          >
-            <Text as="span" size="B300">{t(`${EDITOR}.edit`)}</Text>
+          <KitButton onClick={() => onEdit(shown)}>
+            <Text as="span" size="B300">
+              {t(`${EDITOR}.edit`)}
+            </Text>
           </KitButton>
         </Box>
       )}
@@ -154,7 +154,9 @@ const useRoomAccountData = (room: Room): MatrixEvent[] => {
 function SideButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <KitButton onClick={onClick}>
-      <Text as="span" size="B300">{label}</Text>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </KitButton>
   );
 }
@@ -208,9 +210,7 @@ export function RoomDeveloperToolsPage({
           title={t(`${TOOLS}.roomId`)}
           description={room.roomId}
           after={
-            <KitButton
-              onClick={() => void copyToClipboard(room.roomId).then(setCopied)}
-            >
+            <KitButton onClick={() => void copyToClipboard(room.roomId).then(setCopied)}>
               <Text as="span" size="B300">
                 {copied ? t('featureUi.settings.account.matrixId.copied') : t(`${TOOLS}.copy`)}
               </Text>

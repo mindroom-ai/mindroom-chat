@@ -175,11 +175,10 @@ export function CanvasPanel({
       {versions && onSelectVersion && versions.current < versions.total && (
         <div className={css.Notice} role="status">
           <Text size="T300">{t('mindroomUi.canvas.earlierVersion')}</Text>
-          <KitButton
-            disabled={host.locked}
-            onClick={() => selectVersion(versions.total)}
-          >
-            <Text as="span" size="B300">{t('mindroomUi.canvas.showLatest')}</Text>
+          <KitButton disabled={host.locked} onClick={() => selectVersion(versions.total)}>
+            <Text as="span" size="B300">
+              {t('mindroomUi.canvas.showLatest')}
+            </Text>
           </KitButton>
         </div>
       )}
@@ -198,10 +197,10 @@ export function CanvasPanel({
               : t('mindroomUi.canvas.loadFailed')}
           </Text>
           {displayed.status === 'failed' && onRetry && (
-            <KitButton
-              onClick={onRetry}
-            >
-              <Text as="span" size="B300">{t('mindroomUi.canvas.retry')}</Text>
+            <KitButton onClick={onRetry}>
+              <Text as="span" size="B300">
+                {t('mindroomUi.canvas.retry')}
+              </Text>
             </KitButton>
           )}
         </Box>
@@ -211,11 +210,10 @@ export function CanvasPanel({
           <Text className={css.Error} size="T300" role="alert">
             {t('mindroomUi.canvas.escaped')}
           </Text>
-          <KitButton
-            data-canvas-reload
-            onClick={() => setReloads((count) => count + 1)}
-          >
-            <Text as="span" size="B300">{t('mindroomUi.canvas.reload')}</Text>
+          <KitButton data-canvas-reload onClick={() => setReloads((count) => count + 1)}>
+            <Text as="span" size="B300">
+              {t('mindroomUi.canvas.reload')}
+            </Text>
           </KitButton>
         </Box>
       )}

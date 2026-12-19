@@ -206,7 +206,9 @@ export function AddExistingModal({ kind, into, requestClose }: AddExistingModalP
             setFailed(false);
           }}
         >
-          <Text as="span" size="B300">{t('featureUi.addExisting.reset')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.addExisting.reset')}
+          </Text>
         </KitButton>
         <KitButton
           tone="primary"
@@ -214,7 +216,9 @@ export function AddExistingModal({ kind, into, requestClose }: AddExistingModalP
           before={applying ? <Spinner variant="Primary" fill="Solid" size="100" /> : undefined}
           onClick={() => void apply()}
         >
-          <Text as="span" size="B300">{t('featureUi.addExisting.applyChanges')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.addExisting.applyChanges')}
+          </Text>
         </KitButton>
       </Box>
     ) : null;

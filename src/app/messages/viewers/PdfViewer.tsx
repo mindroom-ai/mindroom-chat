@@ -132,7 +132,9 @@ export const PdfViewer = as<'div', PdfViewerProps>(
                       disabled={busy || !savable}
                       onClick={startOpen}
                     >
-                      <Text as="span" size="B300">{t('sharedUi.fileContent.openPdf')}</Text>
+                      <Text as="span" size="B300">
+                        {t('sharedUi.fileContent.openPdf')}
+                      </Text>
                     </KitButton>
                     <KitButton
                       tone={failed ? 'critical' : 'neutral'}

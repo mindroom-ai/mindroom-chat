@@ -358,20 +358,16 @@ export function MediaMessageEditor({
             event.currentTarget.value = '';
           }}
         />
-        <KitButton
-          type="button"
-          disabled={busy}
-          onClick={() => fileInput.current?.click()}
-        >
-          <Text as="span" size="B300">{isImage ? strings.replaceImage : strings.replaceFile}</Text>
+        <KitButton type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          <Text as="span" size="B300">
+            {isImage ? strings.replaceImage : strings.replaceFile}
+          </Text>
         </KitButton>
         {stagedFile && (
-          <KitButton
-            type="button"
-            disabled={busy}
-            onClick={() => setStagedFile(undefined)}
-          >
-            <Text as="span" size="B300">{strings.revert}</Text>
+          <KitButton type="button" disabled={busy} onClick={() => setStagedFile(undefined)}>
+            <Text as="span" size="B300">
+              {strings.revert}
+            </Text>
           </KitButton>
         )}
       </Box>

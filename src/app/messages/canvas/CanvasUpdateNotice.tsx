@@ -24,11 +24,10 @@ export function CanvasUpdateNotice({
           agent: agentName,
         })}
       </Text>
-      <KitButton
-        onClick={host.loadUpdate}
-        data-message-disclosure-toggle={inline ? '' : undefined}
-      >
-        <Text as="span" size="B300">{t('mindroomUi.canvas.loadUpdate')}</Text>
+      <KitButton onClick={host.loadUpdate} data-message-disclosure-toggle={inline ? '' : undefined}>
+        <Text as="span" size="B300">
+          {t('mindroomUi.canvas.loadUpdate')}
+        </Text>
       </KitButton>
     </div>
   );

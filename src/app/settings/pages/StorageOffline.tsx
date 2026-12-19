@@ -47,7 +47,9 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
                 });
               }}
             >
-              <Text as="span" size="B300">{t('featureUi.settings.about.clearCache')}</Text>
+              <Text as="span" size="B300">
+                {t('featureUi.settings.about.clearCache')}
+              </Text>
             </KitButton>
           }
         />

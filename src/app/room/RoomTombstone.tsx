@@ -79,7 +79,9 @@ export function RoomTombstone({
           before={joining ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
           onClick={go}
         >
-          <Text as="span" size="B300">{t(`${KEY}.${joined ? 'openNewRoom' : 'joinNewRoom'}`)}</Text>
+          <Text as="span" size="B300">
+            {t(`${KEY}.${joined ? 'openNewRoom' : 'joinNewRoom'}`)}
+          </Text>
         </KitButton>
       )}
     </Box>

@@ -14,7 +14,9 @@ function WorkflowPanelUnavailable({
   return (
     <PartUnavailable retryLoad={retryLoad}>
       <KitButton type="button" fill="None" onClick={onClose}>
-        <Text as="span" size="B300">{t('mindroomUi.workflowRun.panel.close')}</Text>
+        <Text as="span" size="B300">
+          {t('mindroomUi.workflowRun.panel.close')}
+        </Text>
       </KitButton>
     </PartUnavailable>
   );

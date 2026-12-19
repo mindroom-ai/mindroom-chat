@@ -322,7 +322,9 @@ export function BrowserControlSection({
           before={busyKey === 'disconnect' ? <Spinner size="100" /> : undefined}
           onClick={handleDisconnect}
         >
-          <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.disconnect')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.desktopAccess.browserControl.disconnect')}
+          </Text>
         </KitButton>
       ) : (
         <KitButton
@@ -341,7 +343,9 @@ export function BrowserControlSection({
           before={busyKey === 'connect' ? <Spinner size="100" /> : undefined}
           onClick={handleConnect}
         >
-          <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.connect')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.desktopAccess.browserControl.connect')}
+          </Text>
         </KitButton>
       )}
     </Box>
@@ -437,7 +441,9 @@ export function BrowserControlSection({
                 disabled={controlsDisabled || !cdpNeedsSave}
                 before={busyKey === 'cdp' ? <Spinner size="100" /> : undefined}
               >
-                <Text as="span" size="B300">{t('featureUi.desktopAccess.browserControl.save')}</Text>
+                <Text as="span" size="B300">
+                  {t('featureUi.desktopAccess.browserControl.save')}
+                </Text>
               </KitButton>
             </Box>
             {cdpError && (

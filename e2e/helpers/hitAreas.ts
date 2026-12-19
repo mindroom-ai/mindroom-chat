@@ -205,12 +205,10 @@ export const measureHitAreas = (
     { controls: CONTROLS, target: TARGET }
   );
 
-// Return an actual native edge for a trusted tap, not the center of the painted label.
-export const boxedTouchPoint = async (
-  target: Locator,
-  kind: 'button' | 'inset-face' | 'link' = 'button'
-) => {
-  await target.scrollIntoViewIfNeeded();
+type BoxedTouchKind = 'button' | 'inset-face' | 'link';
+
+// Measure an actual native edge without scrolling after a caller has checked neighbouring hits.
+export const measureBoxedTouchPoint = async (target: Locator, kind: BoxedTouchKind = 'button') => {
   const hit = await target.evaluate((node) => {
     const { left, top, width, height } = node.getBoundingClientRect();
     const x = Math.round(left + width / 2);
@@ -223,13 +221,14 @@ export const boxedTouchPoint = async (
       width,
       height,
       tag: node.localName,
+      label: node.textContent,
       ownsEdge: document.elementFromPoint(x, y)?.closest('button, a') === node,
       extendsPastRoot: document.elementsFromPoint(x, Math.floor(top) - 2).includes(node),
       inertFace: !!face && !!paint?.height && getComputedStyle(face).pointerEvents === 'none',
       aboveFace: !!paint && y < paint.top,
     };
   });
-  const label = await target.textContent();
+  const { label } = hit;
   expect(hit.width, `${label}: native root width`).toBeGreaterThanOrEqual(TARGET);
   expect(hit.height, `${label}: native root height`).toBeGreaterThanOrEqual(TARGET);
   expect(hit).toMatchObject({
@@ -240,6 +239,11 @@ export const boxedTouchPoint = async (
   if (kind !== 'link') expect(hit.inertFace, `${label}: inert face`).toBe(true);
   if (kind === 'inset-face') expect(hit.aboveFace, `${label}: hit outside the face`).toBe(true);
   return { x: hit.x, y: hit.y };
+};
+
+export const boxedTouchPoint = async (target: Locator, kind: BoxedTouchKind = 'button') => {
+  await target.scrollIntoViewIfNeeded();
+  return measureBoxedTouchPoint(target, kind);
 };
 
 // Hit stacks catch layers hidden by a neighbour on the same surface.

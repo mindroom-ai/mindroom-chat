@@ -120,10 +120,7 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
             <UsageSelector value={usage} options={IMAGE_USAGE_OPTIONS} onChange={setUsage} />
           </Box>
           <Box gap="200">
-            <KitButton
-              type="button"
-              onClick={onCancel}
-            >
+            <KitButton type="button" onClick={onCancel}>
               <Text as="span" size="B300">
                 {t('sharedUi.imageTile.cancel')}
               </Text>

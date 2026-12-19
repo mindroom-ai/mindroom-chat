@@ -53,7 +53,9 @@ export function ApprovalGrantStatus({
             if (canSend) void submit(record, { revoke: true });
           }}
         >
-          <Text as="span" size="B300">{t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}</Text>
+          <Text as="span" size="B300">
+            {t('mindroomUi.messages.approvalGrantStatus.stopAutoApproval')}
+          </Text>
         </KitButton>
       )}
       {action?.status === 'submitted' && (

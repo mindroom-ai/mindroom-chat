@@ -28,7 +28,9 @@ export function SettingsActionEdges() {
                   aria-label={`Restore ${name}`}
                   onClick={(event) => recordTouchAction(name, event.isTrusted)}
                 >
-                  <Text as="span" size="B300">Restore</Text>
+                  <Text as="span" size="B300">
+                    Restore
+                  </Text>
                 </KitButton>
               }
             />

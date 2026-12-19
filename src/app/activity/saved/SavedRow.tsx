@@ -78,12 +78,10 @@ export function SavedRow({
   return (
     <div role="listitem" className={css.Row}>
       <MessageReferencePreview item={item} onNavigate={onNavigate} />
-      <KitButton
-        fill="None"
-        disabled={readOnly || pending}
-        onClick={() => onRemove(item)}
-      >
-        <Text as="span" size="B300">{t('featureUi.savedMessages.remove')}</Text>
+      <KitButton fill="None" disabled={readOnly || pending} onClick={() => onRemove(item)}>
+        <Text as="span" size="B300">
+          {t('featureUi.savedMessages.remove')}
+        </Text>
       </KitButton>
     </div>
   );

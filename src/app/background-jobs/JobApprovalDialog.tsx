@@ -145,7 +145,9 @@ function ThreadJobApprovalDialog({
           onClose();
         }}
       >
-        <Text as="span" size="B300">{t('roomSchedules.openThread')}</Text>
+        <Text as="span" size="B300">
+          {t('roomSchedules.openThread')}
+        </Text>
       </KitButton>
     ) : null;
 
@@ -165,12 +167,7 @@ function ThreadJobApprovalDialog({
             {t(HISTORY_ERROR_KEYS[context.error])}
           </Text>
           <div className={approvalCss.Actions}>
-            <KitButton
-              type="button"
-              tone="primary"
-              fill="Soft"
-              onClick={context.refresh}
-            >
+            <KitButton type="button" tone="primary" fill="Soft" onClick={context.refresh}>
               <Text as="span" size="B300">
                 {t('mindroomUi.messages.threadApprovalControls.retryHistory')}
               </Text>

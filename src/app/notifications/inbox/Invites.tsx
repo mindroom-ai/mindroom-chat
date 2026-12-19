@@ -1,16 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import {
-  Avatar,
-  Badge,
-  Box,
-  Icon,
-  Icons,
-  Spinner,
-  Text,
-  color,
-  config,
-  toRem,
-} from 'folds';
+import { Avatar, Badge, Box, Icon, Icons, Spinner, Text, color, config, toRem } from 'folds';
 import classNames from 'classnames';
 import { useAtomValue } from 'jotai';
 import { Link, useNavigate } from 'react-router-dom';
@@ -361,7 +350,9 @@ export function InviteCard({
             onClick={() => void handleDecline()}
             before={state === 'leaving' ? <Spinner size="100" variant="Secondary" /> : undefined}
           >
-            <Text as="span" size="B300">{t('sharedUi.invites.decline')}</Text>
+            <Text as="span" size="B300">
+              {t('sharedUi.invites.decline')}
+            </Text>
           </KitButton>
           <KitButton
             tone="success"
@@ -370,7 +361,9 @@ export function InviteCard({
             onClick={() => void handleAccept()}
             before={state === 'joining' ? <Spinner size="100" variant="Success" /> : undefined}
           >
-            <Text as="span" size="B300">{t('sharedUi.invites.accept')}</Text>
+            <Text as="span" size="B300">
+              {t('sharedUi.invites.accept')}
+            </Text>
           </KitButton>
         </Box>
       </Box>
@@ -544,7 +537,9 @@ export function Invites() {
                       onClick={() => void handleAcceptAll()}
                       before={acceptingAll ? <Spinner size="100" variant="Secondary" /> : undefined}
                     >
-                      <Text as="span" size="B300">{t('sharedUi.invites.acceptAll')}</Text>
+                      <Text as="span" size="B300">
+                        {t('sharedUi.invites.acceptAll')}
+                      </Text>
                     </KitButton>
                   )}
                 </Box>

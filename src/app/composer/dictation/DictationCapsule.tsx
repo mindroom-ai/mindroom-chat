@@ -154,11 +154,7 @@ export function DictationCapsule({
             </Text>
             <div className={css.RecoveryActions}>
               {onRetry && (
-                <KitButton
-                  tone="primary"
-                  className={css.RecoveryButton}
-                  onClick={onRetry}
-                >
+                <KitButton tone="primary" className={css.RecoveryButton} onClick={onRetry}>
                   <Text as="span" size="B300">
                     {sending ? t('composer.dictation.retryAndSend') : t('composer.dictation.retry')}
                   </Text>
@@ -179,19 +175,16 @@ export function DictationCapsule({
                 </KitButton>
               )}
               {hasPartialText && (
-                <KitButton
-                  className={css.RecoveryButton}
-                  onClick={onInsertPartial}
-                >
-                  <Text as="span" size="B300">{t('composer.dictation.insertPartial')}</Text>
+                <KitButton className={css.RecoveryButton} onClick={onInsertPartial}>
+                  <Text as="span" size="B300">
+                    {t('composer.dictation.insertPartial')}
+                  </Text>
                 </KitButton>
               )}
-              <KitButton
-                tone="critical"
-                className={css.RecoveryButton}
-                onClick={onDiscard}
-              >
-                <Text as="span" size="B300">{t('composer.dictation.discard')}</Text>
+              <KitButton tone="critical" className={css.RecoveryButton} onClick={onDiscard}>
+                <Text as="span" size="B300">
+                  {t('composer.dictation.discard')}
+                </Text>
               </KitButton>
             </div>
           </div>

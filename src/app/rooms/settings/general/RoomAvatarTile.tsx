@@ -94,7 +94,9 @@ export function RoomAvatarTile({ room, space }: { room: Room; space: boolean }) 
             before={busy ? <Spinner size="50" variant="Secondary" /> : undefined}
             onClick={pick}
           >
-            <Text as="span" size="B300">{t(`${PROFILE}.upload`)}</Text>
+            <Text as="span" size="B300">
+              {t(`${PROFILE}.upload`)}
+            </Text>
           </KitButton>
           {mxc && (
             <KitButton
@@ -103,7 +105,9 @@ export function RoomAvatarTile({ room, space }: { room: Room; space: boolean }) 
               disabled={busy}
               onClick={() => setPicture(async () => '')}
             >
-              <Text as="span" size="B300">{t(`${PROFILE}.remove`)}</Text>
+              <Text as="span" size="B300">
+                {t(`${PROFILE}.remove`)}
+              </Text>
             </KitButton>
           )}
         </Box>

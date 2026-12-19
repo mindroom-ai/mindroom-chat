@@ -72,12 +72,10 @@ export function JoinRoomRow({
 
   const actionProps = { [ROW_ACTION_ATTRIBUTE]: true, ref: takeFocus, className: css.RowAction };
   const openButton = (
-    <KitButton
-      {...actionProps}
-      pill
-      onClick={() => onOpen(target)}
-    >
-      <Text as="span" size="B300">{t('sharedUi.joinAddressPrompt.open')}</Text>
+    <KitButton {...actionProps} pill onClick={() => onOpen(target)}>
+      <Text as="span" size="B300">
+        {t('sharedUi.joinAddressPrompt.open')}
+      </Text>
     </KitButton>
   );
 
@@ -123,10 +121,7 @@ export function JoinRoomRow({
           viaServers={viaServers}
           fallback={
             joinRule === undefined ? (
-              <KitButton
-                className={css.RowAction}
-                disabled
-              >
+              <KitButton className={css.RowAction} disabled>
                 <Spinner variant="Secondary" fill="Soft" size="100" />
               </KitButton>
             ) : (
@@ -166,9 +161,15 @@ export function JoinRoomRow({
                     holdFocus(event);
                     access.activate();
                   }}
-                  before={access.loading ? <Spinner size="100" variant="Secondary" fill="Soft" /> : undefined}
+                  before={
+                    access.loading ? (
+                      <Spinner size="100" variant="Secondary" fill="Soft" />
+                    ) : undefined
+                  }
                 >
-                  <Text as="span" size="B300">{label}</Text>
+                  <Text as="span" size="B300">
+                    {label}
+                  </Text>
                 </KitButton>
                 {failure !== undefined && <JoinFailure error={failure} className={css.RowError} />}
               </>

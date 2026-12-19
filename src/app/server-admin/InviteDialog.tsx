@@ -150,7 +150,9 @@ export function InviteDialog({
         </Box>
         <Box justifyContent="End">
           <KitButton type="button" tone="primary" onClick={onClose}>
-            <Text as="span" size="B300">{t('threadActions.done')}</Text>
+            <Text as="span" size="B300">
+              {t('threadActions.done')}
+            </Text>
           </KitButton>
         </Box>
       </ActionDialog>
@@ -253,12 +255,10 @@ export function InviteDialog({
         <Text size="T300">{t('serverAccounts.invites.noEmail')}</Text>
       </div>
       <Box justifyContent="End" gap="200">
-        <KitButton
-          type="button"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <Text as="span" size="B300">{t('threadActions.cancel')}</Text>
+        <KitButton type="button" disabled={busy} onClick={onClose}>
+          <Text as="span" size="B300">
+            {t('threadActions.cancel')}
+          </Text>
         </KitButton>
         <KitButton
           type="button"
@@ -267,7 +267,9 @@ export function InviteDialog({
           data-invite-send=""
           onClick={invite}
         >
-          <Text as="span" size="B300">{t('sharedUi.inviteUserPrompt.invite')}</Text>
+          <Text as="span" size="B300">
+            {t('sharedUi.inviteUserPrompt.invite')}
+          </Text>
         </KitButton>
       </Box>
     </ActionDialog>

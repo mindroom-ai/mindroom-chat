@@ -125,7 +125,9 @@ function DesktopNotificationTile({ permission }: { permission: PermissionState }
   const control =
     shown === 'prompt' ? (
       <KitButton tone="primary" fill="Soft" onClick={enable}>
-        <Text as="span" size="B300">{t('featureUi.settings.notifications.systemNotification.enable')}</Text>
+        <Text as="span" size="B300">
+          {t('featureUi.settings.notifications.systemNotification.enable')}
+        </Text>
       </KitButton>
     ) : (
       <Switch checked={granted && enabled} disabled={!granted} onChange={setEnabled} />

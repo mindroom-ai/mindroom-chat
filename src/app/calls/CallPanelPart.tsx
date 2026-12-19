@@ -41,15 +41,15 @@ export function CallPanelUnavailable({
             endCall().catch(() => undefined);
           }}
         >
-          <Text as="span" size="B300">{t('featureUi.call.callControls.end')}</Text>
+          <Text as="span" size="B300">
+            {t('featureUi.call.callControls.end')}
+          </Text>
         </KitButton>
       )}
-      <KitButton
-        type="button"
-        fill="None"
-        onClick={onClose}
-      >
-        <Text as="span" size="B300">{t('featureUi.calls.panel.dismiss')}</Text>
+      <KitButton type="button" fill="None" onClick={onClose}>
+        <Text as="span" size="B300">
+          {t('featureUi.calls.panel.dismiss')}
+        </Text>
       </KitButton>
     </PartUnavailable>
   );

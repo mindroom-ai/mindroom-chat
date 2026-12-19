@@ -17,12 +17,14 @@ import {
 } from '../helpers/hitAreas';
 import { createPrivateRoom, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { deferred } from '../helpers/threadHistory';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 // The Activity bell: an agent's mention and its pending tool approval in the person's thread show
 // as rows and on the bell's count; Approve answers from the popover; a row opens its thread beside
 // the Activity list, and reading it clears the row; resolving a thread takes its question out of
 // Activity until something new happens in it; on a phone the top bar's bell opens a sheet.
 test.describe.configure({ mode: 'serial', timeout: 240_000 });
+test.use(blockWebKitServiceWorkers);
 
 const PASSWORD = 'activity-e2e-password';
 const RUN = Date.now().toString(36);
@@ -265,13 +267,19 @@ test('the bell lists what waits and what is new, and answers an approval in plac
   await expect(popover.locator('[data-activity-row="reply"]')).toContainText('Leave at 7:45 AM.');
 
   const responseGate = deferred<void>();
+  let responseHeld = false;
   await page.route('**/send/io.mindroom.tool_approval_response/**', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    responseHeld = true;
     await responseGate.promise;
     await route.continue();
   });
   const approve = approvalRow.getByRole('button', { name: 'Approve', exact: true });
   try {
     await approve.click();
+    await expect
+      .poll(() => responseHeld, { message: 'the approval response PUT is held by the route' })
+      .toBe(true);
     await expect(approve).toBeDisabled();
     await expect(approvalRow.getByRole('button', { name: 'Deny', exact: true })).toBeDisabled();
     await expect(approvalRow.getByRole('button', { name: 'Details', exact: true })).toBeEnabled();
