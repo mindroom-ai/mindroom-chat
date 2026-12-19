@@ -927,6 +927,7 @@
         "shareSelecting": "出现提示时，请用这台 Mac 的鼠标或触控板选择要共享的内容。",
         "shareCancel": "取消共享请求",
         "shareAgentError": "屏幕共享已停止。无法验证与智能体的屏幕共享连接。请等待智能体加入后再试。",
+        "shareLiveTimeout": "智能体未确认实时查看。请使用已启用原生视频的 GPT-Live 1.2 配置，或选择“Share stills”分享静态图片。",
         "shareWithAgent": "与 {{agent}} 共享",
         "shareUnavailable": "共享屏幕需要使用 macOS 15.2 或更高版本的 Mac 应用、与智能体进行私人通话，并选择受支持的窗口。",
         "shareNoWindows": "请在当前桌面上打开受支持的应用（如“文本编辑”）的窗口，然后再试。",

@@ -122,10 +122,13 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
   The `v2026.12.455` pin predates native guidance and live actions.
   Guidance requires protocol 2 with `overlay_v1`; live actions also require `live_desktop_v1`, a paired controller with an active grant and a physical confirmation.
   Older helpers keep their existing features.
-  [Protected sharing](configuration.md#share-a-picture-with-a-voice-agent) is a separate opt-in on macOS 15.2 or newer and requires a compatible agent that acknowledges the share over Olm.
-  The original six-field `io.mindroom.screen_share.v1` start and stop messages mean end-to-end encrypted media.
-  Only calls without media E2EE add `media_e2ee: false` to both messages.
-  The acknowledgment and Desktop Helper protocol stay the same.
+  [Protected sharing](configuration.md#share-your-screen-with-a-voice-agent) is a separate opt-in on macOS 15.2 or newer and targets the pinned agent device over Olm.
+  Still assistance keeps `io.mindroom.screen_share.v1` for Start and Stop and `io.mindroom.screen_share_ack.v1` for the acknowledgement.
+  Native viewing uses `io.mindroom.screen_share.v2` for Start and Stop with `v: 2` and `mode: openai_live_video`.
+  In both versions, only Start and Stop for unencrypted media add `media_e2ee: false`.
+  The positive `io.mindroom.screen_share_ready.v2` reply lets the Mac begin capture, while `io.mindroom.screen_share_ack.v2` acknowledges the first admitted sample or rejects the share.
+  The v2 replies carry the same fields as each other and neither carries `media_e2ee`.
+  The separate paired Desktop Helper protocol and per-action authority are unchanged.
 
   For source development, pair an unpackaged Chat build with the matching MindRoom checkout. Point `MINDROOM_DESKTOP_HELPER_BIN` at an executable wrapper that forwards the supplied arguments, for example `exec /absolute/path/to/mindroom/.venv/bin/python -m mindroom.desktop.native_entry "$@"` in a shell script. Use a disposable profile and a backend environment with the desktop-helper dependencies. Chat defaults the override's config, storage and helper home to `desktop-bridge-test/` under its user data directory. Packaged builds ignore this override. The `MINDROOM_DESKTOP_TEST=1` mode deliberately disables native capture and overlays; `electron/main/primaryServices.copilot.test.ts` exercises both routes with synthetic child processes and no OS permissions.
 

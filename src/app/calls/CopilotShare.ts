@@ -39,10 +39,11 @@ export type CopilotStatus =
   | 'unverified'
   | 'protected'
   | 'agent'
+  | 'live-timeout'
   | 'stopped';
 
 const pickerFailure = (code: string | boolean) =>
-  code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
+  code === 'no-windows' || code === 'unverified' || code === 'live-timeout' ? code : 'unavailable';
 
 type Options = {
   mx: MatrixClient;
@@ -117,6 +118,7 @@ export class CopilotShare {
   private consentSent = false;
   private ack: 'waiting' | 'checking' | 'verified' = 'waiting';
   private deadline = Infinity;
+  private timeoutReason: 'agent' | 'live-timeout' = 'agent';
   private timeout?: number;
   private retry?: number;
   private timer?: number;
@@ -132,7 +134,7 @@ export class CopilotShare {
   check = (): boolean => {
     if (this.closed) return false;
     if (performance.now() >= this.deadline) {
-      this.stop('agent');
+      this.stop(this.timeoutReason);
       return false;
     }
     const pub = this.publication;
@@ -213,7 +215,8 @@ export class CopilotShare {
       const mode = selected.value === 'openai_live_video' ? selected.value : undefined;
       if (!this.check()) return;
       this.deadline = performance.now() + 15_000;
-      this.timeout = window.setTimeout(() => this.stop('agent'), 15_000);
+      if (mode) this.timeoutReason = 'live-timeout';
+      this.timeout = window.setTimeout(() => this.stop(this.timeoutReason), 15_000);
       // Discovering a previously untracked agent can itself emit device and trust updates.
       // Pin the signed device, then recheck it under the listeners before publishing.
       const devices = await signedModelDevices(mx, [agent]).catch(() => []);

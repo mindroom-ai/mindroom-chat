@@ -443,8 +443,8 @@ export type DesktopPasteSource = 'none' | 'code' | 'vscode';
 
 export type DesktopProvisioningResponse = { status: number; text: string };
 
-/** False is a normal stop, true an unspecified failure. Only initial inspection can be more specific. */
-export type CopilotStop = boolean | 'no-windows' | 'unverified';
+/** False is a normal stop; true is an unspecified failure. */
+export type CopilotStop = boolean | 'no-windows' | 'unverified' | 'live-timeout';
 export type CopilotCaptureMode = 'stills' | 'openai_live_video';
 
 /** No source IDs or pixels flow into main from the page. Empty JPEG means privacy pause. */

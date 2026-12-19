@@ -3921,9 +3921,13 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it.each([false, true])(
-    'expires live viewing at the original deadline (ready: %s)',
-    async (ready) => {
+  it.each([
+    [false, 'renderer'],
+    [true, 'renderer'],
+    [false, 'desktop'],
+  ] as const)(
+    'reports native startup timeout at the original deadline (ready: %s, first timer: %s)',
+    async (ready, timer) => {
       const { call, capture, liveReply, track, unpublishTrack } = await fixture(false);
       vi.useFakeTimers();
       capture.ready.mockResolvedValueOnce({ ok: true, value: mode });
@@ -3931,9 +3935,14 @@ describe('agent-only screen publishing', () => {
       await vi.advanceTimersByTimeAsync(14_000);
       expect(capture.frame).not.toHaveBeenCalled();
       if (ready) liveReply('ready');
-      await vi.advanceTimersByTimeAsync(1000);
+      if (timer === 'desktop') {
+        // The helper's 15 seconds start at native selection, before renderer IPC resolves.
+        await vi.advanceTimersByTimeAsync(999);
+        capture.onStop.mock.calls[0]?.[0](shareId, 'live-timeout');
+        expect(call.getState().copilotStatus).toBe('live-timeout');
+      } else await vi.advanceTimersByTimeAsync(1000);
       expect(capture.frame.mock.calls.length > 0).toBe(ready);
-      expect(call.getState()).toMatchObject({ screenShare: false, copilotStatus: 'agent' });
+      expect(call.getState()).toMatchObject({ screenShare: false, copilotStatus: 'live-timeout' });
       expect(track.stop).toHaveBeenCalledOnce();
       expect(unpublishTrack).toHaveBeenCalledOnce();
       liveReply('ready');

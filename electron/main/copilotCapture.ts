@@ -107,9 +107,9 @@ function openPicker(
     hud(child, []);
     if (valid()) senderFrame.send('desktop:copilot-stopped', shareId, reason);
   };
-  const expire = (ms: number) => {
+  const expire = (ms: number, onExpiry = stop) => {
     clearTimeout(timeout);
-    timeout = setTimeout(stop, ms);
+    timeout = setTimeout(onExpiry, ms);
   };
   const frame = (): Promise<Result<string>> => {
     const now = performance.now();
@@ -147,7 +147,7 @@ function openPicker(
       selected = source;
       hud(child, [ids[0]]);
       // Wait for a publication matching the call's media mode and encrypted device consent.
-      expire(15_000);
+      expire(15_000, mode === 'openai_live_video' ? () => finish('live-timeout') : stop);
       return resolveReady({ ok: true, value: mode });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.

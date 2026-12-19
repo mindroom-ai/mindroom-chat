@@ -961,6 +961,7 @@
         "shareSelecting": "Quando te for pedido, escolhe o que partilhar com o rato ou o trackpad deste Mac.",
         "shareCancel": "Cancelar pedido de partilha",
         "shareAgentError": "Partilha de ecrã interrompida. Não foi possível verificar a ligação de partilha de ecrã com o agente. Aguarde que o agente entre e tente novamente.",
+        "shareLiveTimeout": "O agente não confirmou a visualização em direto. Use um perfil GPT-Live 1.2 com vídeo nativo ativado ou escolha «Share stills» para partilhar imagens fixas.",
         "shareWithAgent": "Partilhar com {{agent}}",
         "shareUnavailable": "A partilha de ecrã requer a app Mac no macOS 15.2 ou posterior, uma chamada privada com o agente e uma janela compatível.",
         "shareNoWindows": "Abra neste ambiente de trabalho uma janela de uma app compatível como o TextEdit e tente novamente.",

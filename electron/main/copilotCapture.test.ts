@@ -214,6 +214,27 @@ describe('native copilot session', () => {
     expect(await invoke('frame', id)).toMatchObject({ ok: false });
   });
 
+  it.each([
+    ['stills', true],
+    ['openai_live_video', 'live-timeout'],
+  ] as const)(
+    'expires an idle %s selection without capturing or leaving the Stop HUD',
+    async (mode, reason) => {
+      const id = await start();
+      child.stdout.write(`${JSON.stringify({ type: 'selected', source, windowIds: [9], mode })}\n`);
+      expect(await invoke('ready', id)).toEqual({ ok: true, value: mode });
+      vi.advanceTimersByTime(14_999);
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.stdin.read()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(windows).toHaveBeenLastCalledWith(child, []);
+      expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, reason);
+      expect(await invoke('frame', id)).toMatchObject({ ok: false });
+      expect(getCopilotCapture(owner)).toBeUndefined();
+    }
+  );
+
   it('does not let a stalled next frame renew a prior source lease', async () => {
     const id = await start();
     child.stdout.write(`${selected}\n`);
