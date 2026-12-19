@@ -258,12 +258,28 @@ describe('CompactThreadColumns', () => {
   });
 
   it.each([
-    { change: 'gains', position: 'mid-column' },
-    { change: 'loses', position: 'mid-column' },
-    { change: 'gains', position: 'near the bottom' },
-  ])(
-    'fits a mounted card that $change a date heading while scrolling $position, before ResizeObserver',
-    ({ change, position }) => {
+    {
+      change: 'a card gains a heading',
+      position: 'mid-column',
+      before: 'first',
+      after: 'survivor',
+    },
+    {
+      change: 'a card loses a heading',
+      position: 'mid-column',
+      before: 'survivor',
+      after: 'first',
+    },
+    {
+      change: 'a card gains a heading',
+      position: 'near the bottom',
+      before: 'first',
+      after: 'survivor',
+    },
+    { change: 'two cards lose headings', position: 'mid-column', before: 'both', after: 'none' },
+  ] as const)(
+    'fits tiles when $change while scrolling $position, before ResizeObserver',
+    ({ position, before, after }) => {
       restoreLayout();
       restoreLayout = stubColumnLayout(200);
       vi.stubGlobal(
@@ -295,16 +311,26 @@ describe('CompactThreadColumns', () => {
           heights.get(key)! + (this.querySelector('[data-time-band]') ? headingHeight : 0);
         return new DOMRect(0, Number.parseFloat(this.style.top) - body.scrollTop, 320, height);
       });
-      const board = (removed: boolean) => (
+      const rootIds = [...heights.keys()];
+      const bands = {
+        first: new Map([['$first', 'thisWeek']] as const),
+        survivor: new Map([['$survivor', 'thisWeek']] as const),
+        both: new Map([
+          ['$first', 'today'],
+          ['$survivor', 'thisWeek'],
+        ] as const),
+        none: undefined,
+      };
+      const board = (layout: keyof typeof bands) => (
         <CompactThreadColumns
           sections={[
             {
               id: 'needsYou',
-              rootIds: [...heights.keys()].filter((key) => !removed || key !== '$first'),
+              rootIds: layout === 'survivor' ? rootIds.filter((key) => key !== '$first') : rootIds,
             },
           ]}
           folded={[]}
-          bandBeforeId={new Map([[removed ? '$survivor' : '$first', 'thisWeek']])}
+          bandBeforeId={bands[layout]}
           onToggleFold={vi.fn()}
           onReorder={vi.fn()}
           renderCard={(id) => (
@@ -314,8 +340,7 @@ describe('CompactThreadColumns', () => {
           )}
         />
       );
-      const removesFirst = change === 'gains';
-      const { container, rerender } = render(board(!removesFirst));
+      const { container, rerender } = render(board(before));
       const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
       const maxScrollTop = () => body.scrollHeight - body.clientHeight;
       const clamp = (top: number) => Math.max(0, Math.min(top, maxScrollTop()));
@@ -343,13 +368,16 @@ describe('CompactThreadColumns', () => {
       body.scrollTop = scrollTop;
       fireEvent.scroll(body);
       const errors = vi.spyOn(console, 'error');
-      rerender(board(removesFirst));
+      rerender(board(after));
 
       expect(gap()).toBe(4);
-      const delta = (removesFirst ? -1 : 1) * (heights.get('$first')! + 4);
+      const delta =
+        after === 'none'
+          ? -2 * headingHeight
+          : (after === 'survivor' ? -1 : 1) * (heights.get('$first')! + 4);
       expect(body.scrollHeight).toBe(extent + delta);
-      expect(body.scrollTop).toBe(scrollTop + delta);
       expect(rect('$following').top).toBe(followingTop - scrollTop);
+      expect(body.scrollTop).toBe(scrollTop + delta);
       expect(survivor.isConnected).toBe(true);
       expect(document.activeElement).toBe(survivor);
       expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('flushSync was called'));

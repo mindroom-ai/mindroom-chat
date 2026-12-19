@@ -236,6 +236,8 @@ export function CompactOpenColumnBody({
     try {
       for (const node of tiles) {
         if (!node.isConnected) continue;
+        // Refresh cached starts before comparing them with the offset an earlier resize moved.
+        virtual.calculateRange();
         const index = virtual.indexFromElement(node);
         virtual.resizeItem(index, options.measureElement(node, undefined, virtual));
       }
