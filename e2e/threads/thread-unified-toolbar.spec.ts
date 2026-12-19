@@ -1207,9 +1207,35 @@ test.describe('375 px', () => {
     await expectPhoneGeometry();
     await expectCollapsedSearchHitArea(page, toolbar, 32);
 
+    // Sample in the same resize delivery as the app, before a later render can catch up.
+    const insetSamples = await overview.evaluateHandle((bar, viewSelector) => {
+      const slot = bar.parentElement!;
+      const view = slot.parentElement!.querySelector(viewSelector)!;
+      const initialWidth = slot.offsetWidth;
+      const samples: { slotBottom: number; paddedTop: number }[] = [];
+      const observer = new ResizeObserver(() => {
+        if (slot.offsetWidth === initialWidth) return;
+        samples.push({
+          slotBottom: slot.getBoundingClientRect().bottom,
+          paddedTop:
+            view.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(view).paddingTop),
+        });
+      });
+      observer.observe(slot);
+      return { samples, observer };
+    }, COMPACT_VIEW);
     await page.setViewportSize({ width: 435, height: 844 });
     await expectCollapsedSearchHitArea(page, toolbar, 28);
     await toolbar.evaluate((bar) => bar.setAttribute('dir', 'rtl'));
     await expectCollapsedSearchHitArea(page, toolbar, 28);
+    const samples = await insetSamples.evaluate(({ samples, observer }) => {
+      observer.disconnect();
+      return samples;
+    });
+    expect(samples.length).toBeGreaterThan(0);
+    for (const { slotBottom, paddedTop } of samples) {
+      const gap = paddedTop - slotBottom;
+      expect(Math.abs(gap), 'list starts below the resized slot').toBeLessThanOrEqual(1);
+    }
   });
 });
