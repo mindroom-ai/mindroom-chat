@@ -288,7 +288,7 @@ for (const action of ['scroll', 'click'] as const) {
 }
 
 test('hides the jump while Find is open and restores it when Find closes', async ({ page }) => {
-  const { first, newest } = await openThread(page, { count: 18, findMatches: true });
+  const { first, newest } = await openThread(page, { count: 32, findMatches: true });
   await expect(pill(page)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('searchbox', { name: 'Find in conversation' });
