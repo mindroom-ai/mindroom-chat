@@ -24,7 +24,11 @@ export const registerThreadSeedMemoryGauge = (getRooms: () => readonly Room[]): 
       });
     return {
       thread_seed_events: count,
-      thread_seed_body_utf16: isNativeIOSDiagnosticsAvailable() ? (count === 0 ? 0 : bodyUnits) : undefined,
+      thread_seed_body_utf16: isNativeIOSDiagnosticsAvailable()
+        ? count === 0
+          ? 0
+          : bodyUnits
+        : undefined,
     };
   });
 

@@ -11,7 +11,10 @@ import type { ReconcileResult, ScheduleReconcileArgs } from '../../event-store/e
 
 /** The caller binds the client, session and scheduler. */
 export type ScheduleReconcileFn = (
-  args: Pick<ScheduleReconcileArgs, 'roomId' | 'room' | 'threadId' | 'cachedPage' | 'onRepaired' | 'debugTraceId'>
+  args: Pick<
+    ScheduleReconcileArgs,
+    'roomId' | 'room' | 'threadId' | 'cachedPage' | 'onRepaired' | 'debugTraceId'
+  >
 ) => Promise<ReconcileResult>;
 
 type RunThreadOpenCacheFirstOptions = {

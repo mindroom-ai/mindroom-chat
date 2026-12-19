@@ -440,12 +440,18 @@ it('keeps late settlement with the original open when the same thread retargets'
     const firstOpen = starts[0]![0];
     const secondOpen = starts[1]![0];
     expect(secondOpen).not.toBe(firstOpen);
-    const terminalSteps = () => native.mock.calls
-      .filter(([, phase]) => ['thread.open.close', 'thread.open.error', 'thread.open.settled'].includes(phase))
-      .map(([open, phase]) => [open, phase]);
+    const terminalSteps = () =>
+      native.mock.calls
+        .filter(([, phase]) =>
+          ['thread.open.close', 'thread.open.error', 'thread.open.settled'].includes(phase)
+        )
+        .map(([open, phase]) => [open, phase]);
 
     await act(async () => first.reject(new Error('Old visit')));
-    expect(terminalSteps()).toEqual([[firstOpen, 'thread.open.close'], [firstOpen, 'thread.open.settled']]);
+    expect(terminalSteps()).toEqual([
+      [firstOpen, 'thread.open.close'],
+      [firstOpen, 'thread.open.settled'],
+    ]);
     await act(async () => second.reject(new Error('Current visit')));
     expect(view.hasLoadError()).toBe(true);
     expect(terminalSteps()).toEqual([

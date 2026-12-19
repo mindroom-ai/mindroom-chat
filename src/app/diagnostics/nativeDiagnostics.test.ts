@@ -383,7 +383,10 @@ describe('native diagnostics reader', () => {
       droppedEventCount: 0,
       events: [
         osExit,
-        { ...event, data: { preExitResources, preExitActivity: { ...preExitActivity, extra: 'synthetic' } } },
+        {
+          ...event,
+          data: { preExitResources, preExitActivity: { ...preExitActivity, extra: 'synthetic' } },
+        },
       ],
     });
 
@@ -428,7 +431,8 @@ describe('native diagnostics reader', () => {
     };
     mockTerminationDetails({ preExitActivity }, 'webview.terminated');
     await expect(readDiagnostics()).resolves.toMatchObject({
-      status: 'available', events: [{ data: { preExitActivity } }],
+      status: 'available',
+      events: [{ data: { preExitActivity } }],
     });
   });
 

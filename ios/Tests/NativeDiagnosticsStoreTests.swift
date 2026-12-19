@@ -149,6 +149,7 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
     }
 
     // The rollback reader ignores additive fields, but rejects empty resources and unknown v1 gauges.
+    @MainActor
     func testJournalResourceEvidenceRemainsReadableAfterRollback() throws {
         struct LegacyJournal: Decodable {
             struct Event: Decodable {
@@ -171,14 +172,21 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         store.record(name: .webViewTerminated, data: .init(preExitResources: .init(samples: [
             .init(ageMs: 100, reason: .start, gauges: ["dom_nodes": 12])
         ], hostPressure: [])))
-        let sample = MindRoomPreExitResources.Sample(ageMs: 10, reason: .start, gauges: ["threads": 7])
-        let milestone = MindRoomPreExitActivity.Milestone(ageMs: 4, phase: .start, open: 1, count: nil)
+        let webView = WKWebView()
+        let history = MindRoomDiagnosticsResourceHistory()
+        let start: [String: Any] = ["reason": "start", "gauges": ["dom_nodes": 14, "threads": 7]]
+        XCTAssertTrue(history.recordSample(start, from: webView))
+        let mixed = history.freeze(for: webView)
+        XCTAssertNotNil(mixed.activity)
+        store.record(name: .webViewTerminated, data: .init(preExitResources: mixed.resources, preExitActivity: mixed.activity))
+
+        XCTAssertTrue(history.recordSample(start, from: webView))
+        history.clearSamples(keepRecording: true)
+        XCTAssertTrue(history.recordMilestone(["open": 1, "phase": "thread.open.start"], from: webView))
+        let milestonesOnly = history.freeze(for: webView)
+        XCTAssertNotNil(milestonesOnly.activity)
         store.record(name: .webViewTerminated, data: .init(
-            preExitResources: .init(samples: [.init(ageMs: 10, reason: .start, gauges: ["dom_nodes": 14])], hostPressure: []),
-            preExitActivity: .init(samples: [sample], checkpoints: [sample], milestones: [milestone])
-        ))
-        store.record(name: .webViewTerminated, data: .init(
-            preExitActivity: .init(samples: [], checkpoints: [], milestones: [milestone])
+            preExitResources: milestonesOnly.resources, preExitActivity: milestonesOnly.activity
         ))
         _ = store.read()
 

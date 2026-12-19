@@ -245,7 +245,10 @@ const normalizeResourceSamples = (value: unknown, limit: number, allowed: readon
       throw new Error('invalid native resource sample');
     }
     const entries = Object.entries(gauges);
-    if (!entries.length || !entries.every(([key, count]) => allowed.includes(key) && isResourceGaugeValue(count))) {
+    if (
+      !entries.length ||
+      !entries.every(([key, count]) => allowed.includes(key) && isResourceGaugeValue(count))
+    ) {
       throw new Error('invalid native resource gauges');
     }
     return { ageMs, reason, gauges: Object.fromEntries(entries) };
@@ -315,8 +318,10 @@ const normalizeData = (value: unknown, name: string): NativeDiagnosticData | und
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('invalid native diagnostic data');
 
-  const safeData: Record<string, number | boolean | string | PreExitResources | PreExitActivity | WebContentMemory> =
-    {};
+  const safeData: Record<
+    string,
+    number | boolean | string | PreExitResources | PreExitActivity | WebContentMemory
+  > = {};
   Object.entries(value).forEach(([key, item]) => {
     if (key === 'preExitResources' && name === 'webview.terminated') {
       safeData[key] = normalizePreExitResources(item);

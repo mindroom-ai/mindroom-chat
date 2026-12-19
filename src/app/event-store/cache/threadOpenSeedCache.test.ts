@@ -91,7 +91,10 @@ describe('saveThreadOpenSeedSnapshot', () => {
     const replyContent = vi.spyOn(reply, 'getContent');
     try {
       saveThreadOpenSeedSnapshot(room, '$root', [root]);
-      saveThreadOpenSeedSnapshot(room, '$root', [...getThreadOpenSeedSnapshot(room, '$root'), reply]);
+      saveThreadOpenSeedSnapshot(room, '$root', [
+        ...getThreadOpenSeedSnapshot(room, '$root'),
+        reply,
+      ]);
       expect(getThreadOpenSeedSnapshot(room, '$root')).toEqual([root, reply]);
       expect(rootContent).not.toHaveBeenCalled();
       expect(replyContent).not.toHaveBeenCalled();

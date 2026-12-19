@@ -40,8 +40,13 @@ describe('timelineDebugController', () => {
     await act(async () => {
       view = create(React.createElement(TraceHarness, { roomId, eventId: '$first' }));
     });
-    await act(async () => view.update(React.createElement(TraceHarness, { roomId, eventId: '$second' })));
-    expect(logCommit.mock.calls).toEqual([['room-open:!room:example.org:'], ['room-open:!room:example.org:']]);
+    await act(async () =>
+      view.update(React.createElement(TraceHarness, { roomId, eventId: '$second' }))
+    );
+    expect(logCommit.mock.calls).toEqual([
+      ['room-open:!room:example.org:'],
+      ['room-open:!room:example.org:'],
+    ]);
     expect(debugMock.calls).toEqual(
       ['$first', '$second'].map((eventId) => [
         'room-open:!room:example.org:',

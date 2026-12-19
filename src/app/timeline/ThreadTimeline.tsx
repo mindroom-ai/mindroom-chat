@@ -319,9 +319,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId ?? visit, () => {
-    const trace = threadDebugTraceId && isDeepTraceRecording()
-      ? createThreadViewportTrace(threadDebugTraceId)
-      : undefined;
+    const trace =
+      threadDebugTraceId && isDeepTraceRecording()
+        ? createThreadViewportTrace(threadDebugTraceId)
+        : undefined;
     return { renderTrace: trace, openingTrace: opensAtLatest ? trace : undefined };
   });
   useLayoutEffect(() => {
