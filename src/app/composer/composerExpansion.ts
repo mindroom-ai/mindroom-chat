@@ -83,8 +83,9 @@ export const isComposerExpanded = ({
   busy,
 }: ComposerExpansionInputs): boolean => !phone || focused || pressing || !empty || busy;
 
-// Header controls and a floating queued upload should not move when a press gives them focus.
-const FIXED_CONTROLS = '[data-composer-header], [data-pending-submission="row"]';
+// Focusing a header control, pending upload or failed-root notice should not move the bar.
+const FIXED_CONTROLS =
+  '[data-composer-header], [data-pending-submission="row"], [data-composer-stack-notice]';
 const OPEN_MENU = `[aria-expanded="true"]:not(:is(${FIXED_CONTROLS}) *)`;
 
 /**

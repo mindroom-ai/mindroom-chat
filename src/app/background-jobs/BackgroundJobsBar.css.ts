@@ -9,6 +9,7 @@ import { color, config } from 'folds';
 import * as approvals from '../approvals/ThreadApprovals.css';
 import { logoRing as rowBackground, logoSize } from '../subagents/RunLogo.css';
 import { compactJumpArea, roomArea } from '../ui/styles/roomArea.css';
+import { composerStackGap } from '../ui/styles/RoomOverlay.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { InlineTyping } from './InlineTyping.css';
 
@@ -23,7 +24,7 @@ export const Anchor = style({
   display: 'flex',
   flexFlow: 'column nowrap',
   justifyContent: 'flex-end',
-  marginBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 
 // The bar's own width, not the screen's, decides what gives way: beside the Sub-agents panel the

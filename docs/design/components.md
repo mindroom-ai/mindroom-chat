@@ -37,6 +37,10 @@ Where controls visibly nest in a surface, the outside radius should include the 
 
 `<Surface>` defaults to `level="overlay"`, with a 20px (`1.25rem`) radius in all appearances. The radius has zero specificity, so any single class can override it, including with `border-radius: 0`. The `panel` and `control` levels have no default radius.
 
+Use `composerStackGap` from `ui/styles/RoomOverlay.css` for one vertical gap between adjacent visible composer surfaces, including dock bars, recording and dictation bars, notices, and file previews.
+It uses Folds `S200` (nominally 8px) independently of horizontal gutters and viewport or safe-area clearance.
+Hidden and empty anchors do not add a gap.
+
 ## Recipes
 
 ### Action and choice menus

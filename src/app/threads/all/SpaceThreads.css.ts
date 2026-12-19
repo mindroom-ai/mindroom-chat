@@ -1,6 +1,7 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { Container as VoiceCapsule } from '../../composer/voice/VoiceRecordingCapsule.css';
 import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { ClearButton } from '../../ui/kit/Fields.css';
@@ -10,6 +11,7 @@ import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import {
   composerGutter,
   ComposerInsets,
+  composerStackGap,
   Footer,
   headerInset,
   Overview as FilterSlot,
@@ -137,10 +139,11 @@ export const ComposerDock = style([
     flexDirection: 'column',
     // The absolute dock is sized against the page's padding box, which includes the filter slot.
     maxBlockSize: `max(0px, calc(100% - ${overviewInset}))`,
-    rowGap: config.space.S100,
-    '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+    rowGap: composerStackGap,
   },
 ]);
+// The dock supplies the gap above parked dictation, with only the footer inset below it.
+globalStyle(`${ComposerDock} > ${VoiceCapsule}`, { marginBlockEnd: 0 });
 
 export const ComposerStatusCard = style([
   Editor,

@@ -2,6 +2,7 @@ import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
+import { composerStackGap } from '../../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../../ui/styles/roomArea.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
@@ -26,7 +27,7 @@ export const TypingStrip = style([
     maxInlineSize: '100%',
     minWidth: 0,
     selectors: { '&:not(:only-child)': { flexGrow: 1 } },
-    marginBlockEnd: config.space.S200,
+    marginBlockEnd: composerStackGap,
     // As tall as the jobs bar: the same padding around a 24 px line.
     paddingBlock: config.space.S100,
     paddingInlineStart: config.space.S300,
@@ -47,7 +48,6 @@ export const TypingStrip = style([
         paddingBlock: toRem(2),
         paddingInlineStart: config.space.S200,
         borderRadius: config.radii.Pill,
-        marginBlockEnd: config.space.S100,
         selectors: { '&:not(:only-child)': { flexGrow: 0 } },
       },
     },
@@ -67,7 +67,7 @@ export const DropButton = style([
             // Keep the 44 px target above the composer rather than extending under it.
             selectors: {
               '&&::after': {
-                transform: `translateY(min(0px, calc(${toRem(12)} + ${config.space.S100} - 22px)))`,
+                transform: `translateY(min(0px, calc(${toRem(12)} + ${composerStackGap} - 22px)))`,
               },
             },
           },

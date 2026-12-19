@@ -81,12 +81,12 @@ const SELECTION_STOP_STYLE: CSSProperties = {
   pointerEvents: 'none',
 };
 // Where the composer would be: why it is not there; or above it, what to do about the unsent root.
-const NOTICE_GAP = config.space.S400;
 const NOTICE_STYLE: CSSProperties = {
   background: color.SurfaceVariant.Container,
-  margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
+  marginInline: overlay.composerGutter,
+  marginBlockEnd: config.space.S400,
   color: color.SurfaceVariant.OnContainer,
-  padding: `${config.space.S300} ${NOTICE_GAP}`,
+  padding: `${config.space.S300} ${config.space.S400}`,
   borderRadius: corner.composer,
 };
 
@@ -199,16 +199,23 @@ const useOverlayInsets = (
 export function ComposerNotice({
   room,
   failedRoot,
+  stacked = false,
   tombstone,
   canMessage,
 }: {
   room: Room;
   failedRoot?: MatrixEvent;
+  stacked?: boolean;
   tombstone?: MatrixEvent;
   canMessage: boolean;
 }) {
   const { t } = useTranslation();
-  if (failedRoot) return <FailedSendActions room={room} event={failedRoot} style={NOTICE_STYLE} />;
+  if (failedRoot) {
+    const style = stacked
+      ? { ...NOTICE_STYLE, marginInline: 0, marginBlockEnd: overlay.composerStackGap }
+      : NOTICE_STYLE;
+    return <FailedSendActions room={room} event={failedRoot} style={style} />;
+  }
   if (tombstone) return <RoomTombstone tombstone={tombstone} style={NOTICE_STYLE} />;
   if (canMessage) return null;
   return (

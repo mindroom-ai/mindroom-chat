@@ -4,7 +4,7 @@ import { ButtonFace } from '../ui/kit/Button.css';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
-import { composerGutter } from '../ui/styles/RoomOverlay.css';
+import { composerGutter, composerStackGap } from '../ui/styles/RoomOverlay.css';
 import { ACTION_TOUCH_ROW_GAP } from './approvalTouchSpacing';
 
 export const Bar = style([
@@ -16,7 +16,7 @@ export const Bar = style([
     justifyContent: 'space-between',
     gap: 8,
     padding: '8px 12px',
-    margin: `0 ${composerGutter} ${config.space.S200}`,
+    margin: `0 ${composerGutter} ${composerStackGap}`,
     minWidth: 0,
     borderRadius: corner.composer,
     color: color.SurfaceVariant.OnContainer,
