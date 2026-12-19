@@ -35,7 +35,12 @@ test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' })
 
 const openThread = async (
   page: Page,
-  { count, read = false, staged = false }: { count: number; read?: boolean; staged?: boolean }
+  {
+    count,
+    read = false,
+    staged = false,
+    roomReceiptAfter,
+  }: { count: number; read?: boolean; staged?: boolean; roomReceiptAfter?: number }
 ) => {
   const stamp = Date.now();
   const reader = await registerDisposableUser(`jtu_reader_${stamp}`, 'unread-fixture-password');
@@ -50,6 +55,7 @@ const openThread = async (
     body: 'How are the seedlings?',
   });
   const ids: string[] = [];
+  const receiptAfter = roomReceiptAfter ?? 0;
   /* eslint-disable no-await-in-loop */
   for (let i = 0; i <= count; i += 1) {
     // Timestamp ties are ordered by event ID, not by send order.
@@ -61,14 +67,22 @@ const openThread = async (
         ...threadRelation(root, ids.at(-1)),
       })
     );
-    if (i === 0 && !read) {
+    if (i === receiptAfter && !read) {
+      let target = ids[i]!;
+      if (roomReceiptAfter !== undefined) {
+        await wait(5);
+        target = await sendRoomMessage(homeserver, writer.accessToken, roomId, {
+          msgtype: 'm.text',
+          body: 'The garden shed is open.',
+        });
+      }
       // An unthreaded receipt retains its timestamp even before the target has hydrated.
       await postReadReceipt(
         homeserver,
         reader.accessToken,
         roomId,
-        ids[0]!,
-        staged ? undefined : root
+        target,
+        staged || roomReceiptAfter !== undefined ? undefined : root
       );
     }
   }
@@ -77,11 +91,15 @@ const openThread = async (
   if (read) await postReadReceipt(homeserver, reader.accessToken, roomId, newest, root);
   const served = new Set<string>();
   let olderAvailable = false;
+  let olderCursor = false;
+  let olderRequests = 0;
   if (staged) {
     await page.route(withheldEventPaths, withholdEvents(new Set(ids.slice(0, -stagedPageSize))));
     await page.route(threadRelations(root), async (route) => {
       const url = new URL(route.request().url());
-      if (url.searchParams.has('from') && !olderAvailable) {
+      const older = url.searchParams.has('from');
+      if (older) olderRequests += 1;
+      if (older && !olderAvailable) {
         await route.fulfill({
           status: 503,
           json: { errcode: 'M_UNKNOWN', error: 'History pending' },
@@ -90,8 +108,12 @@ const openThread = async (
       }
       url.searchParams.set('limit', String(stagedPageSize));
       const response = await route.fetch({ url: url.href });
-      const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
+      const { chunk, next_batch: next } = (await response.json()) as {
+        chunk: { event_id: string }[];
+        next_batch?: string;
+      };
       chunk?.forEach(({ event_id }) => served.add(event_id));
+      olderCursor ||= !older && !!next;
       await route.fulfill({ response });
     });
   }
@@ -111,8 +133,11 @@ const openThread = async (
   await expect.poll(() => gapToLatest(scrollBox(page))).toBeLessThanOrEqual(landedPx);
   if (!read) await expect.poll(() => receipts.acknowledged).toContain(newest);
   return {
-    first: ids[1]!,
+    first: ids[receiptAfter + 1]!,
     firstLoaded: ids.at(-stagedPageSize)!,
+    lastRead: ids[receiptAfter]!,
+    olderCursor,
+    olderRequests: () => olderRequests,
     served,
     releaseOlder: () => {
       olderAvailable = true;
@@ -208,5 +233,48 @@ test('keeps the pill when manually scrolling to the oldest loaded unread reply',
   await expect(row(page, firstLoaded)).toBeInViewport({ ratio: 1 });
   await settlePaint(page);
   expect(served.has(first)).toBe(false);
+  await expect(pill(page)).toBeVisible();
+});
+
+for (const action of ['scroll', 'click'] as const) {
+  test(`dismisses on ${action} when loaded replies span an unrelated room receipt`, async ({
+    page,
+  }) => {
+    const { first, lastRead, olderCursor, olderRequests, served } = await openThread(page, {
+      count: 32,
+      staged: true,
+      roomReceiptAfter: 17,
+    });
+    expect(olderCursor, 'the staged reply page still has an older cursor').toBe(true);
+    expect(served.has(lastRead), 'the loaded page spans the receipt').toBe(true);
+    expect(served.has(first), 'first unread already loaded').toBe(true);
+    await expect(pill(page)).toBeVisible();
+
+    if (action === 'scroll') {
+      await scrollBox(page).evaluate((element) => {
+        element.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+        element.scrollTop = 0;
+      });
+      await expect(row(page, first)).toBeInViewport({ ratio: 1 });
+    } else {
+      await pill(page).click();
+      await expect
+        .poll(() => distanceFromReadableTop(row(page, first)))
+        .toBeLessThanOrEqual(landedPx);
+      expect(olderRequests(), 'jump does not request older pages').toBe(0);
+    }
+    await expect(pill(page)).toHaveCount(0);
+  });
+}
+
+test('hides the jump while Find is open and restores it when Find closes', async ({ page }) => {
+  await openThread(page, { count: 18 });
+  await expect(pill(page)).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('searchbox', { name: 'Find in conversation' });
+  await expect(find).toBeFocused();
+  await expect(pill(page)).toHaveCount(0);
+  await find.press('Escape');
+  await expect(find).toHaveCount(0);
   await expect(pill(page)).toBeVisible();
 });
