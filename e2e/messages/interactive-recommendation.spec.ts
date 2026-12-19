@@ -97,7 +97,9 @@ test('side-by-side recommended pill faces have the same height', async ({ page }
   await open();
   // The pin preview shows the recommendation on a second line, without a shortcut keycap.
   await openRoomPins(page);
-  const card = page.getByRole('dialog', { name: 'Pinned Messages' }).locator('[data-question-card]');
+  const card = page
+    .getByRole('dialog', { name: 'Pinned Messages' })
+    .locator('[data-question-card]');
   const recommended = card.getByRole('button', { name: /Workbook/ });
   await expect(recommended).toBeEnabled({ timeout: 30_000 });
   await expect(recommended.locator('kbd')).toHaveCount(0);
