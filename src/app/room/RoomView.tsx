@@ -799,6 +799,7 @@ export function RoomView(props: RoomViewProps) {
               fileDropContainerRef={areaRef}
               onRoomMessageSent={onRoomMessageSent}
               pendingThread={pendingThread}
+              compact={viewMode === 'compact'}
               passive={peekingOnly}
               onPollOpenerChange={offerRoomPoll ? publishPollOpener : undefined}
             />

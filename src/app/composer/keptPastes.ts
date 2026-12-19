@@ -52,9 +52,30 @@ export const keepPasteText = async (
   userId: string,
   draftKey: string,
   fileName: string,
-  text: string
+  text: string,
+  mayWrite?: () => boolean
 ): Promise<void> => {
-  await withPasteDb((db) => db.put('pastes', { userId, fileName, draftKey, text }));
+  await keepPasteTexts(userId, draftKey, [[fileName, text]], mayWrite);
+};
+
+/** Move the surviving paste rows together, behind any pruning already in progress. */
+export const keepPasteTexts = async (
+  userId: string,
+  draftKey: string,
+  texts: Iterable<readonly [fileName: string, text: string]>,
+  mayWrite?: () => boolean
+): Promise<void> => {
+  await withPasteDb(async (db) => {
+    // Opening IndexedDB can outlive sign-out and its cleanup transaction.
+    if (mayWrite?.() === false) return;
+    const tx = db.transaction('pastes', 'readwrite');
+    await Promise.all([
+      ...Array.from(texts, ([fileName, text]) =>
+        tx.store.put({ userId, fileName, draftKey, text })
+      ),
+      tx.done,
+    ]);
+  });
 };
 
 /**
@@ -84,13 +105,15 @@ export const readKeptPasteTexts = async (
 export const forgetPastesOutsideDraft = async (
   userId: string,
   draftKey: string,
-  held: ReadonlySet<string>
+  held: ReadonlySet<string> | ((fileName: string) => boolean)
 ): Promise<void> => {
   await withPasteDb(async (db) => {
     const tx = db.transaction('pastes', 'readwrite');
     let cursor = await tx.store.index('draft').openCursor([userId, draftKey]);
     while (cursor) {
-      if (!held.has(cursor.value.fileName)) await cursor.delete();
+      const { fileName } = cursor.value;
+      if (!(typeof held === 'function' ? held(fileName) : held.has(fileName)))
+        await cursor.delete();
       cursor = await cursor.continue();
     }
     await tx.done;

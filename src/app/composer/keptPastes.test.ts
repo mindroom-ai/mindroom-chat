@@ -1,11 +1,16 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as idb from 'idb';
 import {
   clearKeptPastes,
   forgetPastesOutsideDraft,
   keepPasteText,
   readKeptPasteTexts,
 } from './keptPastes';
+import { captureDraftGeneration, clearRoomInputDrafts } from './roomInputDrafts';
+import { deferred } from '../threads/open/test-utils/deferred';
+
+vi.mock('idb', { spy: true });
 
 const ALICE = '@alice:example.org';
 const BOB = '@bob:example.org';
@@ -68,5 +73,25 @@ describe('kept paste texts', () => {
     const names = ['mindroom-paste-000001.txt', 'mindroom-paste-000002.txt'];
     expect((await readKeptPasteTexts(ALICE, names)).size).toBe(0);
     expect((await readKeptPasteTexts(BOB, ['mindroom-paste-000003.txt'])).size).toBe(1);
+  });
+
+  it('does not recreate a paste if sign-out clears it while opening IndexedDB for recovery', async () => {
+    const { openDB } = await vi.importActual<typeof idb>('idb');
+    const release = deferred<void>();
+    const delayedOpen = vi.spyOn(idb, 'openDB').mockImplementationOnce(async (...args) => {
+      await release.promise;
+      return openDB(...args);
+    });
+    const fileName = 'mindroom-paste-000001.txt';
+    const keep = keepPasteText(ALICE, THREAD_DRAFT, fileName, LOG, captureDraftGeneration(ALICE));
+    try {
+      clearRoomInputDrafts(ALICE);
+      await clearKeptPastes(ALICE);
+    } finally {
+      release.resolve();
+      await keep;
+      delayedOpen.mockRestore();
+    }
+    expect((await readKeptPasteTexts(ALICE, [fileName])).size).toBe(0);
   });
 });

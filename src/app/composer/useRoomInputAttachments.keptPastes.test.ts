@@ -4,7 +4,7 @@ import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, type Descendant, type Editor } from 'slate';
 import { isEmptyEditor, withInlineElements } from '../editor/utils';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../matrix/state/upload';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
@@ -34,6 +34,7 @@ import {
   createComposerWorkSignal,
 } from '../navigation/conversationView';
 import { claimPendingUpload } from './pendingUploadSend';
+import { offerUploadRecovery } from './recoverUploadDraft';
 import { withHistory } from 'slate-history';
 import { createMentionElement } from '../editor/utils';
 import { composeTextMessage } from './composeTextMessage';
@@ -196,20 +197,60 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(kept).toBe(LOG);
   });
 
-  it('keeps restaged paste text with the confirmed thread after the origin draft is pruned', async () => {
+  it('recovers exact paste bytes after the origin draft is pruned', async () => {
+    const saved = new Map<string, string>();
+    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+        removeItem: (key: string) => saved.delete(key),
+      },
+    });
+    onTestFinished(() => {
+      if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    });
+    const store = createStore();
     const originKey = getRoomInputDraftKey(USER, ROOM_ID);
-    const threadKey = getRoomInputDraftKey(USER, ROOM_ID, '$file1');
+    const threadId = '$file1';
+    const threadKey = getRoomInputDraftKey(USER, ROOM_ID, threadId);
     await keepPasteText(USER, originKey, marker.fileName, LOG);
     const { feature } = await openRestoredDraft();
-    const file = feature.access.snapshot().staged[0]!.file;
-
-    act(() => feature.access.restage!(ROOM_ID, [file], threadKey));
+    const items = feature.access.snapshot().staged;
     await forgetPastesOutsideDraft(USER, originKey, new Set());
-    await expect
-      .poll(async () =>
-        (await readKeptPasteTexts(USER, [marker.fileName], threadKey)).get(marker.fileName)
-      )
-      .toBe(LOG);
+    expect((await readKeptPasteTexts(USER, [marker.fileName])).size).toBe(0);
+
+    // The former account's board is gone. The only surviving bytes are in the captured batch.
+    const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
+    offerUploadRecovery(
+      store,
+      USER,
+      threadKey,
+      draftWithPaste(),
+      items,
+      () => true,
+      () => {}
+    );
+    await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
+    const reloaded = createStore();
+    await openRestoredDraft([], reloaded);
+    const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
+    const reopened = await openRestoredDraft(newer, reloaded, threadId);
+    const draft = roomIdToMsgDraftAtomFamily(threadKey);
+    expect(reloaded.get(draft)).toEqual(newer);
+    expect(reopened.feature.access.snapshot().staged).toEqual([]);
+    await act(async () => {
+      reloaded.set(draft, []);
+      await vi.waitFor(() => expect(reopened.feature.access.snapshot().staged).toHaveLength(1));
+    });
+    expect(await reopened.feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);
+    expect(getRoomInputPasteMarkerFileNames(reopened.editor.children)).toEqual(
+      new Set([marker.fileName])
+    );
+    expect(JSON.stringify(reopened.editor.children)).not.toContain(LOG.slice(0, 200));
+    expect(createStore().get(blocked)).toEqual([]);
   });
 
   it('does not prune the paste in a blocked caption while the newer thread draft is open', async () => {
@@ -229,7 +270,10 @@ describe('large pastes in a draft restored after a reload', () => {
       (await readKeptPasteTexts(USER, [marker.fileName], key)).get(marker.fileName)?.length
     ).toBe(LOG.length);
 
-    await act(async () => store.set(draft, []));
+    await act(async () => {
+      store.set(draft, []);
+      await vi.waitFor(() => expect(feature.access.snapshot().staged).toHaveLength(1));
+    });
     expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
     await act(async () => expect(await feature.settlePastes()).toBe(true));
     expect(await feature.access.snapshot().staged[0]?.file.text()).toBe(LOG);

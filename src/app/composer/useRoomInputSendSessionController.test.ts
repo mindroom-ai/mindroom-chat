@@ -167,6 +167,7 @@ const TestHarness = ({
   onReady: (api: HarnessApi) => void;
   onRoomMessageSent?: (eventId: string) => boolean | void;
   mx: {
+    getUserId: () => string;
     cancelPendingEvent: Mock;
     getEventForTxnId: Mock;
     makeTxnId: Mock;
@@ -317,6 +318,7 @@ const renderHarness = (
   let transactionIds = 0;
   const localEvents = new Map<string, { getId: () => string; status?: EventStatus }>();
   const mx = {
+    getUserId: () => '@me:example.org',
     cancelPendingEvent: vi.fn(),
     getEventForTxnId: vi.fn((txnId: string) => localEvents.get(txnId)),
     makeTxnId: vi.fn(() => `txn-${transactionIds++}`),

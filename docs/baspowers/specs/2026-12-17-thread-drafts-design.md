@@ -47,7 +47,7 @@ Never reintroduce a delivered paste marker.
 
 ### Deferred: late Compact recovery
 
-Task 3 does not ship with these ownership changes.
+Task 3 was deferred from these ownership changes and is specified in [Compact recovery](2026-12-19-compact-recovery-design.md).
 It would recover late unsent work in the confirmed Compact thread rather than the room or an unrelated reply or fork.
 Its proposed fallback would recover an undelivered paste's original bytes from the captured file if another tab pruned the stored text.
 That fallback must revalidate the saved originating account after asynchronous reads and before writing, and must respect sign-out and the existing storage policy.

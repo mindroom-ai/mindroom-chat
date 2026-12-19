@@ -182,6 +182,11 @@ const draftGenerations = new Map<string, number>();
 const getDraftGeneration = (userId: string | undefined) =>
   userId === undefined ? 0 : (draftGenerations.get(userId) ?? 0);
 
+export const captureDraftGeneration = (userId: string): (() => boolean) => {
+  const generation = getDraftGeneration(userId);
+  return () => generation === getDraftGeneration(userId);
+};
+
 /**
  * A staged draft and where it goes, read from storage in one snapshot and stored in one entry,
  * written at once. A write from another tab so never leaves this tab's text with that tab's room,
@@ -268,6 +273,7 @@ const createMsgDraftAtom = (draftKey: string): WritableAtom<Descendant[], [Desce
   return atom<Descendant[], [Descendant[]], void>(
     (get) => get(valueAtom) ?? asDraft(readStoredJson(storageKey)),
     (_get, set, draft) => {
+      if (draft.length === 0) set(adoptedCaptionBoardAtomFamily(draftKey), undefined);
       set(valueAtom, draft);
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
@@ -432,6 +438,7 @@ export const clearRoomInputDrafts = (userId: string): void => {
   clearKeptPastes(userId).catch(() => undefined);
   dropAccountEntries(roomIdToMsgDraftAtomFamily, userId);
   dropAccountEntries(writtenMsgDraftAtomFamily, userId);
+  dropAccountEntries(adoptedCaptionBoardAtomFamily, userId);
   homeAskEntryAtomFamily.remove(userId);
   homeAskDestinationAtomFamily.remove(userId);
   homeAskPendingAtomFamily.remove(userId);
@@ -592,6 +599,11 @@ export const composerUploadItemsAtom = (roomId: string, view: string | undefined
   roomIdToUploadItemsAtomFamily(composerStateKey(roomId, view));
 export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
+/** An adopted caption belongs with its files, not with whichever view happens to show its text. */
+export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
+  atom<{ board: StagedList; originals: WeakSet<TUploadContent> } | undefined>(undefined)
+);
+
 /** The upload state of a staged file. */
 const uploadAtoms = new WeakMap<TUploadContent, TUploadAtom>();
 export const roomUploadAtomFamily = Object.assign(
@@ -618,8 +630,13 @@ export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: T
 };
 
 /** Forgets a conversation view's in-memory draft, without ending work it may have handed off. */
-export const forgetConversationComposerDraft = (roomId: string, view: string): void => {
+export const forgetConversationComposerDraft = (
+  store: JotaiStore,
+  roomId: string,
+  view: string
+): void => {
   const stateKey = composerStateKey(roomId, view);
+  store.set(roomIdToUploadItemsAtomFamily(stateKey), { type: 'RESET' });
   roomIdToUploadItemsAtomFamily.remove(stateKey);
   roomIdToReplyDraftAtomFamily.remove(stateKey);
 };
@@ -632,10 +649,9 @@ export const discardAppThreadComposerDraft = (
   view: string,
   items: readonly TUploadItem[]
 ): void => {
-  store.set(composerUploadItemsAtom(roomId, view), { type: 'RESET' });
   store.set(composerReplyDraftAtom(roomId, view), undefined);
+  forgetConversationComposerDraft(store, roomId, view);
   items.forEach((item) => discardStagedUpload(store, mx, item));
-  forgetConversationComposerDraft(roomId, view);
 };
 
 /**
@@ -781,8 +797,9 @@ export const composerOfferAtom = (
         threadId !== undefined &&
         get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
       (adoptingView !== undefined &&
-        registered.includes(adoptingView) &&
-        get(voiceDraftRestoresAtom).get(userId) !== null) ||
+        (get(liveCaptureAtom) !== undefined ||
+          (registered.includes(adoptingView) &&
+            get(voiceDraftRestoresAtom).get(userId) !== null))) ||
       (!!parked && voiceComposerKey(parked) === owner) ||
       (!!pendingUpload && pendingUpload !== ownPendingUpload) ||
       draftViews.some((v) => {
@@ -842,6 +859,8 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   abortAllMediaCompressions();
   dropEveryEntry(roomIdToReplyDraftAtomFamily);
   dropEveryEntry(roomIdToUploadItemsAtomFamily);
+  for (const key of adoptedCaptionBoardAtomFamily.getParams())
+    store.set(adoptedCaptionBoardAtomFamily(key), undefined);
   dropEveryEntry(homeAskPendingAtomFamily);
   store.set(voiceAutoSendPendingAtom, false);
   endLiveCapturesOfAccount(store);

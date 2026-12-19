@@ -59,6 +59,7 @@ import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
   appThreadDictationSendKey,
+  captureDraftGeneration,
   detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
@@ -157,6 +158,7 @@ const CreatePollDialog = React.lazy(async () => ({
 
 export type RoomInputProps = {
   pendingThread?: ReturnType<typeof usePendingThread>;
+  compact?: boolean;
   onPollOpenerChange?: (open: (() => void) | undefined) => void;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
@@ -316,6 +318,7 @@ export function RoomInput({
   threadingEnabled = true,
   onRoomMessageSent,
   pendingThread,
+  compact = false,
   onPollOpenerChange,
   forkFrom,
   stagedDraftKey,
@@ -961,7 +964,7 @@ export function RoomInput({
       const voiceOnly = options?.voiceOnly === true;
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (voiceActive && voice.blocksSubmit()) return;
-      if (attachments.isPreparingNow()) return;
+      if (attachments.isPreparingNow() || attachments.captionOnAnotherBoardNow()) return;
       const mode = explicitMode ?? midTurnSend;
       const sendAnyway = options?.sendAnyway;
       // A held confirmation applies only to the draft the person approved, never to new text.
@@ -1013,7 +1016,11 @@ export function RoomInput({
           if (settlePastes() !== true) return;
         }
         const { composerKey: _composerKey, ...live } = dictationHandoffRef.current;
-        if (store.get(pendingUploadSendsAtom).has(live.draftKey)) return;
+        if (
+          store.get(pendingUploadSendsAtom).has(live.draftKey) ||
+          attachments.captionOnAnotherBoardNow()
+        )
+          return;
         if (isLocalEchoEventId(live.threadId) || (live.ask && !live.ask.canSend())) return;
         const preExistingContent = buildTextContent(mode);
         if (hasFailedPasteMarkerInText(preExistingContent, getDraftAttachments())) return;
@@ -1117,6 +1124,7 @@ export function RoomInput({
         !mountedRef.current ||
         liveDraftKey.current !== textKey ||
         store.get(pendingUploadSendsAtom).has(textKey) ||
+        attachments.captionOnAnotherBoardNow() ||
         (ask && !ask.canSend())
       )
         return;
@@ -1129,8 +1137,10 @@ export function RoomInput({
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
       const owner = getActiveSession()?.sessionId;
+      const sameGeneration = captureDraftGeneration(userId);
       const restoreForRetainedSession = (fragment: Descendant[]) => {
-        if (owner && isDraftSessionRetained(owner)) restoreTextToDraft(store, textKey, fragment);
+        if (owner && sameGeneration() && isDraftSessionRetained(owner))
+          restoreTextToDraft(store, textKey, fragment);
       };
       const message = {
         textContent,
@@ -1147,6 +1157,7 @@ export function RoomInput({
           mx,
           {
             room,
+            fromCompact: compact,
             caption: textContent?.body,
             captionDraft: textContent ? composer.snapshotText() : undefined,
             items,
@@ -1251,6 +1262,7 @@ export function RoomInput({
           return showModelSendProblem(t('composer.modelChangeNotConfirmed'));
         if (
           document !== JSON.stringify(editor.children) ||
+          attachments.captionOnAnotherBoardNow() ||
           attachments.isPreparingNow() ||
           getDraftAttachments().length > 0 ||
           dictation.getLiveStatus() !== 'idle' ||
@@ -1312,6 +1324,7 @@ export function RoomInput({
       clearModelSendWait,
       clearReplyDraft,
       commands,
+      compact,
       composer,
       deferredDraft,
       dictation,
@@ -1337,6 +1350,7 @@ export function RoomInput({
       sendTypingStatus,
       sessions,
       settlePastes,
+      userId,
       showCommandProblem,
       showModelSendProblem,
       store,
@@ -1947,6 +1961,7 @@ export function RoomInput({
                     askBlocked ||
                     !!pendingUpload ||
                     dictation.blocksSubmit ||
+                    attachments.captionOnAnotherBoard ||
                     attachments.isPreparing
                   }
                   acceptClick={

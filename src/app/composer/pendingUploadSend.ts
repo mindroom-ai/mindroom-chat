@@ -16,6 +16,7 @@ export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot): Descendant[] |
 };
 export type PendingUploadSend = {
   room: Room;
+  fromCompact?: boolean;
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
@@ -44,7 +45,7 @@ export const claimPendingUpload = (
   {
     captionDraft,
     ...details
-  }: Pick<PendingUploadSend, 'room' | 'caption' | 'items'> & {
+  }: Pick<PendingUploadSend, 'room' | 'caption' | 'items' | 'fromCompact'> & {
     captionDraft?: Descendant[];
   },
   onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void

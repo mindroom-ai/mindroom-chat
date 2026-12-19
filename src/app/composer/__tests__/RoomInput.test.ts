@@ -14,6 +14,7 @@ import {
   PendingEventOrdering,
   RelationType,
   Room,
+  type MatrixClient,
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
@@ -45,6 +46,7 @@ import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparat
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MATRIX_AUDIO_DETAILS_PROPERTY_NAME } from '../../matrix/types/common';
 import {
+  clearRoomInputDrafts,
   forgetComposerStateOfSession,
   forgetConversationComposerDraft,
   getBlockedCaptionDraftKey,
@@ -1096,13 +1098,17 @@ const resetEditorOnNextSend = () => {
   editorMocks.resetEditor.mockImplementationOnce(() => setEditorText(''));
 };
 
-const stageCompactBatch = async (store: ReturnType<typeof createStore>) => {
+const stageCompactBatch = async (store: ReturnType<typeof createStore>, pasteSecond = false) => {
   const first = createUploadItem(new File(['first'], 'first.txt'));
-  const second = createUploadItem(new File(['second'], 'second.txt'));
+  const paste = pasteSecond ? createPasteFixture() : undefined;
+  const second = paste?.item ?? createUploadItem(new File(['second'], 'second.txt'));
   await act(async () => stageUploadItems(store, [first, second], [first.file, second.file]));
-  const caption = 'Please review both files';
-  stageComposerText(caption);
-  resetEditorOnNextSend();
+  const caption = paste ? 'Paste: ' : 'Please review both files';
+  if (paste) paste.stageCaption();
+  else {
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+  }
   return { second, caption };
 };
 
@@ -1233,6 +1239,7 @@ const createRoomInputTree = (
     threadId: props?.threadId,
     threadingEnabled: props?.threadingEnabled,
     passive: props?.passive,
+    compact: props?.pendingPane !== undefined,
     onRoomMessageSent: props?.onRoomMessageSent,
     forkFrom: props?.forkFrom,
     stagedDraftKey:
@@ -1565,6 +1572,124 @@ describe('RoomInput', () => {
     }
   );
 
+  it.each(['retry', 'remove', 'clear', 'close SDK', 'async submit'] as const)(
+    'only sends the recovered Compact caption from its attachment board (%s)',
+    async (action) => {
+      const store = createStore();
+      const renderers = new Set<ReactTestRenderer>();
+      const mount = async (props: Parameters<typeof renderRoomInput>[1]) => {
+        const { renderer } = await renderRoomInput(store, props);
+        renderers.add(renderer);
+        return renderer;
+      };
+      onTestFinished(() => {
+        act(() => renderers.forEach((renderer) => renderer.unmount()));
+        vi.mocked(Transforms.insertFragment).mockReset();
+      });
+      editorMocks.resetEditor.mockImplementation((editor: { children: Descendant[] }) => {
+        editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
+      });
+      vi.mocked(Transforms.insertFragment).mockImplementation((editor, nodes) => {
+        if (Array.isArray(nodes)) editor.children = nodes as Descendant[];
+      });
+      const threadId = '$confirmed-batch';
+      const source = await mount({ pendingPane: { context: ROOM_ID } });
+      const { second, caption } = await stageCompactBatch(store);
+      const delivery = createDeferred<{ event_id: string }>();
+      let sending: Promise<void> | undefined;
+      onTestFinished(async () => {
+        delivery.resolve({ event_id: '$unused' });
+        await sending;
+      });
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: threadId })
+        .mockReturnValueOnce(delivery.promise);
+      await act(async () => {
+        sending = getPrimarySendButton(source).props.onClick();
+      });
+      const rejectFile = () =>
+        act(async () => {
+          delivery.reject(new Error('Second file refused'));
+          await sending;
+        });
+
+      const app = { ...appThreadProps, threadId };
+      const sdk = { view: 'recovery-sdk', threadId };
+      const sdkOwns = action === 'close SDK';
+      if (action !== 'async submit') await rejectFile();
+      let owner = await mount(sdkOwns ? sdk : app);
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      const draft = roomIdToMsgDraftAtomFamily(key);
+      const other = await mount(sdkOwns ? app : sdk);
+      const enter = () =>
+        other.root.findByType(CustomEditor).props.onKeyDown({
+          key: 'Enter',
+          preventDefault: vi.fn(),
+        });
+      if (action === 'async submit') {
+        const reading = createDeferred<Map<string, string>>();
+        const read = vi
+          .spyOn(keptPastes, 'readKeptPasteTexts')
+          .mockReturnValueOnce(reading.promise);
+        createPasteFixture().stageCaption();
+        try {
+          await act(async () => enter());
+          expect(read).toHaveBeenCalled();
+          await rejectFile();
+        } finally {
+          await act(async () => reading.resolve(new Map()));
+          read.mockRestore();
+        }
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+        expect(getEditorText()).toBe(caption);
+        return;
+      }
+      expect(store.get(draft)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
+      if (action === 'retry') {
+        // The app board survives navigation even while its editor is offscreen.
+        act(() => owner.unmount());
+        renderers.delete(owner);
+      }
+      const button = getPrimarySendButton(other);
+      expect.soft(button.props.disabled).toBe(true);
+      await act(async () => button.props.onClick());
+      await act(async () => enter());
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+      const board = composerUploadItemsAtom(ROOM_ID, sdkOwns ? sdk.view : app.appDraftView);
+      expect(store.get(board)[0]?.file).toBe(second.file);
+
+      if (action === 'retry') {
+        owner = await mount(app);
+        await act(async () => getPrimarySendButton(owner).props.onClick());
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'second.txt', caption]);
+        expect(store.get(draft)).toEqual([]);
+        for (const [, content] of mxState.sendMessage.mock.calls.slice(2))
+          expect(content).toHaveProperty(['m.relates_to', 'event_id'], threadId);
+        return;
+      }
+      if (action === 'remove') {
+        await act(async () => {
+          owner.root.findByType(UploadCardRenderer).props.onRemove(second.file);
+        });
+      } else if (action === 'clear') {
+        await act(async () => store.set(draft, []));
+        stageComposerText(caption);
+      } else {
+        act(() => {
+          owner.unmount();
+          forgetConversationComposerDraft(store, ROOM_ID, sdk.view);
+        });
+        renderers.delete(owner);
+      }
+      expect(store.get(board).map(({ file }) => file)).toEqual(
+        action === 'clear' ? [second.file] : []
+      );
+      expect(getPrimarySendButton(other).props.disabled).toBe(false);
+      await act(async () => enter());
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt', caption]);
+    }
+  );
+
   it('sends voice in a blank Compact reply while its adopted attachment is still claimed', async () => {
     const onRoomMessageSent = vi.fn(() => true);
     const { store, renderer: source } = await renderRoomInput(createStore(), {
@@ -1790,6 +1915,154 @@ describe('RoomInput', () => {
       act(() => reopened.renderer.unmount());
     }
   );
+
+  it.each([
+    'reject then switch',
+    'switch then reject',
+    'return then reject',
+    'late success',
+    'logout then reject',
+    'reject then logout',
+    'removed owner',
+  ] as const)('settles a promoted Compact batch across account exit (%s)', async (outcome) => {
+    const alice = { userId: USER_ID, sessionId: 'compact-owner' };
+    const bob = { userId: '@bob:example.org', sessionId: 'compact-other' };
+    storedSessions.active = alice;
+    storedSessions.list = [alice, bob];
+    const client = (userId: string): MatrixClient =>
+      ({ ...mxState, getUserId: () => userId }) as unknown as MatrixClient;
+    const aliceMx = client(alice.userId);
+    const useClient = vi.spyOn(matrixClientHooks, 'useMatrixClient').mockReturnValue(aliceMx);
+    const store = createStore();
+    const delivery = createDeferred<{ event_id: string }>();
+    let sending: Promise<void> | undefined;
+    const renderers = new Set<ReactTestRenderer>();
+    const mount = async (props: Parameters<typeof renderRoomInput>[1]) => {
+      const { renderer } = await renderRoomInput(store, props);
+      renderers.add(renderer);
+      return renderer;
+    };
+    const close = (renderer: ReactTestRenderer) => {
+      act(() => renderer.unmount());
+      renderers.delete(renderer);
+    };
+    onTestFinished(async () => {
+      await act(async () => {
+        delivery.resolve({ event_id: '$unused' });
+        await sending;
+        renderers.forEach((renderer) => renderer.unmount());
+      });
+      useClient.mockRestore();
+      vi.mocked(Transforms.insertFragment).mockReset();
+      storedSessions.active = undefined;
+      storedSessions.list = [];
+    });
+
+    const paragraph = (text: string): Descendant[] => [{ type: 'paragraph', children: [{ text }] }];
+    editorMocks.resetEditor.mockImplementation((editor: { children: Descendant[] }) => {
+      editor.children = paragraph('');
+    });
+    vi.mocked(Transforms.insertFragment).mockImplementation((editor, nodes) => {
+      if (Array.isArray(nodes)) editor.children = nodes as Descendant[];
+    });
+    const root = '$compact-account-root';
+    const onRoomMessageSent = vi.fn(() => true);
+    const room = createRoom();
+    const roomProps = { room, pendingPane: { context: ROOM_ID }, onRoomMessageSent };
+    const threadProps = { ...appThreadProps, room, threadId: root };
+    const roomDraft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID));
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, root);
+    const threadDraft = roomIdToMsgDraftAtomFamily(key);
+    const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+    const board = () => composerUploadItemsAtom(ROOM_ID, threadProps.appDraftView);
+    const newer = paragraph('Alice newer independent draft');
+    const source = await mount(roomProps);
+    const { second, caption } = await stageCompactBatch(store, outcome === 'late success');
+    const attempted = ['first.txt', second.originalFile.name];
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: root })
+      .mockReturnValueOnce(delivery.promise);
+    await act(async () => {
+      sending = getPrimarySendButton(source).props.onClick();
+    });
+    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(root);
+    const promoted = await mount(threadProps);
+    close(source);
+    expect(store.get(board()).map(({ file }) => file)).toEqual([second.file]);
+    await act(async () => store.set(threadDraft, newer));
+    close(promoted);
+
+    const settle = () =>
+      act(async () => {
+        if (outcome === 'late success') delivery.resolve({ event_id: '$accepted-second' });
+        else delivery.reject(new Error('Matrix rejected second file'));
+        await sending;
+      });
+    const beforeExit = outcome.startsWith('reject then');
+    const logout = outcome.includes('logout');
+    if (beforeExit) await settle();
+    await act(async () => {
+      storedSessions.active = bob;
+      if (logout) {
+        storedSessions.list = [bob];
+        clearRoomInputDrafts(USER_ID);
+      }
+      if (outcome === 'removed owner')
+        storedSessions.list = [{ ...alice, sessionId: 'compact-replacement' }, bob];
+      forgetComposerStateOfSession(store);
+      markClientDeactivated(aliceMx);
+    });
+    useClient.mockReturnValue(client(bob.userId));
+    const bobThread = await mount(threadProps);
+    expect(getEditorText() ?? '').toBe('');
+    expect(store.get(board())).toEqual([]);
+    const bobFile = createUploadItem(new File(['Bob'], 'bob.txt'));
+    await act(async () => store.set(board(), { type: 'PUT', item: bobFile }));
+    if (!beforeExit && outcome !== 'return then reject') await settle();
+    expect(store.get(board())).toEqual([bobFile]);
+    expect(getEditorText() ?? '').toBe('');
+    close(bobThread);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(sentBodies()).toEqual(attempted);
+    if (logout) {
+      for (const draft of [
+        key,
+        getBlockedCaptionDraftKey(key),
+        getRoomInputDraftKey(USER_ID, ROOM_ID),
+      ])
+        expect(store.get(roomIdToMsgDraftAtomFamily(draft))).toEqual([]);
+      return;
+    }
+    if (outcome === 'removed owner') {
+      expect(store.get(roomDraft)).toEqual([]);
+      expect(store.get(threadDraft)).toEqual(newer);
+      expect(store.get(blocked)).toEqual([]);
+      return;
+    }
+
+    storedSessions.active = alice;
+    forgetComposerStateOfSession(store);
+    useClient.mockReturnValue(client(USER_ID));
+    const returnedRoom = await mount(roomProps);
+    expect(getEditorText() ?? '').toBe('');
+    close(returnedRoom);
+    const returnedThread = await mount(threadProps);
+    if (outcome === 'return then reject') {
+      expect(store.get(blocked)).toEqual([]);
+      await settle();
+    }
+    expect.soft(store.get(roomDraft)).toEqual([]);
+    expect(store.get(threadDraft)).toEqual(newer);
+    expect(getEditorText()).toBe('Alice newer independent draft');
+    await act(async () => store.set(threadDraft, []));
+    expect(getEditorText()).toBe(caption);
+    expect(getRoomInputPasteMarkerFileNames(store.get(threadDraft)).size).toBe(0);
+    expect(store.get(board())).toEqual([]);
+    await act(async () => store.set(threadDraft, []));
+    expect(store.get(threadDraft)).toEqual([]);
+    expect(sentBodies()).toEqual(attempted);
+    close(returnedThread);
+  });
 
   it('uses ordinary thread navigation when a room-mode room in Compact has no pending pane', async () => {
     threadModeState.mode = 'room';
@@ -2464,7 +2737,7 @@ describe('RoomInput', () => {
     const sdkFiles = store.get(composerUploadItemsAtom(ROOM_ID, view));
     await act(async () => delivery.reject(new Error('Delivery refused')));
     await act(async () => sdk.renderer.unmount());
-    forgetConversationComposerDraft(ROOM_ID, view);
+    forgetConversationComposerDraft(store, ROOM_ID, view);
 
     const reopened = await renderRoomInput(store, props);
     const cards = reopened.renderer.root.findAllByType(UploadCardRenderer);
@@ -2493,7 +2766,7 @@ describe('RoomInput', () => {
     });
     expect(sentBodies()).toEqual(['notes.txt']);
     await act(async () => sdk.unmount());
-    forgetConversationComposerDraft(ROOM_ID, view);
+    forgetConversationComposerDraft(store, ROOM_ID, view);
     await act(async () => {
       delivery.reject(new Error('Delivery refused'));
       await sending;
@@ -7520,7 +7793,11 @@ describe('RoomInput main-room next-thread model pick', () => {
         await Promise.resolve();
       });
 
-      expect(forgetSpy).toHaveBeenCalledWith(userId, getHomeAskDraftKey(userId), new Set());
+      expect(forgetSpy).toHaveBeenCalledWith(
+        userId,
+        getHomeAskDraftKey(userId),
+        expect.any(Function)
+      );
       expect(forgetSpy).not.toHaveBeenCalledWith(
         userId,
         getRoomInputDraftKey(userId, ROOM_ID),
