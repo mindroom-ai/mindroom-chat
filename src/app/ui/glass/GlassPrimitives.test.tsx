@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Text } from 'folds';
-import { act, createRef } from 'react';
+import { act, createRef, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,6 +106,25 @@ describe('shared surface appearance', () => {
       iconButtonSurface,
       'caller-style',
     ]);
+  });
+
+  it('uses soft paint only for enabled, implicitly filled pressed or expanded icon buttons', () => {
+    const face = (button: ReactElement) => {
+      act(() => root.render(button));
+      return container.querySelector('button')!.className;
+    };
+    const flat = face(<IconButton fill="None" />);
+    const soft = face(<IconButton fill="Soft" />);
+    expect(soft).not.toBe(flat);
+    expect(face(<IconButton aria-expanded />)).toBe(soft);
+    expect(face(<IconButton aria-pressed="true" />)).toBe(soft);
+    expect(face(<IconButton aria-expanded="false" aria-pressed="mixed" />)).toBe(flat);
+    expect(face(<IconButton aria-pressed="false" />)).toBe(flat);
+    expect(face(<IconButton aria-pressed fill="None" />)).toBe(flat);
+    expect(face(<IconButton aria-expanded disabled />)).toBe(
+      face(<IconButton disabled fill="None" />)
+    );
+    expect(face(<IconButton aria-pressed aria-disabled="true" />)).toBe(flat);
   });
 
   describe.each(['glass', 'plain', 'inherit'] as const)(

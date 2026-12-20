@@ -745,6 +745,11 @@ test('rail buttons and resting utility chips have no glass depth @webkit', async
   const workspace = page.getByRole('button', { name: 'Open workspace' });
   await expect(workspace).toBeVisible();
   await expectNoGlassDepth(workspace);
+  expect(
+    await workspace.evaluate((node) =>
+      getComputedStyle(node).getPropertyValue('-webkit-backdrop-filter')
+    )
+  ).toMatch(/^(none|)$/);
   await expect(workspace).toHaveCSS('background-image', 'none');
 
   await page.goto('/e2e/fixtures/glass-surfaces.html?controls&theme=dark');

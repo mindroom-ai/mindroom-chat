@@ -12,9 +12,11 @@ import {
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { PHONE_SHEET_RADIUS, borderWidthsOf, cornersOf } from '../helpers/cardCorners';
+import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
+  registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
 // On a phone a top bar stays above every page: a menu button, a search field that opens the
@@ -247,6 +249,42 @@ test.beforeEach(async () => {
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
   );
+});
+
+test('the phone drawer toggle stays visibly expanded off hover in Light @webkit', async ({
+  page,
+  browserName,
+}) => {
+  await page.setViewportSize(PHONE.viewport);
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  const { username } = await registerDisposableUser(`drawer_paint_${browserName}_${RUN}`, PASSWORD);
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+  await page.goto('/home/');
+  await expect(page.locator('[data-phone-top-bar]')).toHaveAttribute('data-theme-kind', 'light');
+  await expectDrawer(page, true, 'Home opens with the drawer out');
+  const toggle = menuButton(page);
+  await toggle.click();
+  await expectDrawer(page, false, 'clicking Navigation closes the drawer');
+  await page.mouse.move(200, 100);
+  const box = (await toggle.boundingBox())!;
+  // Sample the flat face, inside its edge but outside the centered menu glyph.
+  const point = { x: box.x + 6, y: box.y + box.height / 2 };
+  const [closed] = await sampleScreenshot(page, [point]);
+  await toggle.click();
+  await expectDrawer(page, true, 'clicking Navigation reopens the drawer');
+  await page.mouse.move(200, 100);
+  await expect
+    .poll(async () => {
+      const [open] = await sampleScreenshot(page, [point]);
+      return pixelDifference(closed!, open!);
+    })
+    .toBeGreaterThan(12);
+  await expect(toggle).toHaveCSS('backdrop-filter', 'none');
+  await expect(toggle).toHaveCSS('box-shadow', 'none');
+  if (browserName === 'chromium') {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(toggle).toHaveCSS('forced-color-adjust', 'none');
+  }
 });
 
 for (const engine of ENGINES) {

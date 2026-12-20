@@ -72,19 +72,25 @@ type IconButtonProps = Pick<
   'variant' | 'size' | 'radii' | 'outlined' | 'fill'
 >;
 
+const ariaTrue = (value: unknown) => value === true || value === 'true';
+
 // Inline controls do not create a new surface.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ as: element, type, className, fill = 'None', variant = 'SurfaceVariant', ...props }, ref) => (
-    <FoldsIconButton
-      {...props}
-      as={element}
-      type={type ?? (!element || element === 'button' ? 'button' : undefined)}
-      ref={ref}
-      fill={fill}
-      variant={variant}
-      className={classNames(iconButtonSurface, className)}
-    />
-  )
+  ({ as: element, type, className, fill, variant = 'SurfaceVariant', ...props }, ref) => {
+    const active = ariaTrue(props['aria-pressed']) || ariaTrue(props['aria-expanded']);
+    const disabled = props.disabled || ariaTrue(props['aria-disabled']);
+    return (
+      <FoldsIconButton
+        {...props}
+        as={element}
+        type={type ?? (!element || element === 'button' ? 'button' : undefined)}
+        ref={ref}
+        fill={fill ?? (active && !disabled ? 'Soft' : 'None')}
+        variant={variant}
+        className={classNames(iconButtonSurface, className)}
+      />
+    );
+  }
 );
 
 type ChipProps = Pick<

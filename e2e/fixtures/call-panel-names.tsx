@@ -117,6 +117,10 @@ const call = {
   setSound: () => undefined,
   setDevice: ignore,
   resumeAudio: ignore,
+  dismissCopilotNotice: () => undefined,
+  dismissStoppedInput: () => undefined,
+  dismissScreenShareNotice: () => undefined,
+  dismissNativeScreenShareStatus: () => undefined,
 } as unknown as RoomCall;
 
 // Everyone may join the room's call: the panel shows no notice about who may.
