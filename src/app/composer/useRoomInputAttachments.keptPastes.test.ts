@@ -272,7 +272,9 @@ describe('large pastes in a draft restored after a reload', () => {
         { key: threadKey, confirmed: true }
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
-      expect(store.get(uploadRecoveryAtomFamily(threadKey)).parked?.batch).toBe(independentlyParked);
+      expect(store.get(uploadRecoveryAtomFamily(threadKey)).parked?.batch).toBe(
+        independentlyParked
+      );
       const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
       const other = createStore();
       const inMemory = scenario === 'in memory' || scenario === 'beside parked files';

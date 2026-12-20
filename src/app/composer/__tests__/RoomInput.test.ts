@@ -4624,9 +4624,7 @@ describe('RoomInput', () => {
       const [replacement] = store.get(board);
       expect(replacement?.originalFile).toBe(companion);
       expect(replacement!.file).not.toBe(companion);
-      expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(
-        UploadStatus.Success
-      );
+      expect(store.get(roomUploadAtomFamily(replacement!.file)).status).toBe(UploadStatus.Success);
     });
 
     const [unrelated] = await createRoomUploadItems([new File(['other'], 'unrelated.txt')], room);
@@ -4639,9 +4637,7 @@ describe('RoomInput', () => {
       await act(async () => {
         entry()!.sendAsVoice();
         await vi.waitFor(() =>
-          expect(entry()?.status === 'failed' || sentBodies().includes('dictation.wav')).toBe(
-            true
-          )
+          expect(entry()?.status === 'failed' || sentBodies().includes('dictation.wav')).toBe(true)
         );
       });
     } else {
