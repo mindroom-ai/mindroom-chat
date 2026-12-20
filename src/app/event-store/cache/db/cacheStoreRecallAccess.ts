@@ -6,6 +6,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
+import { randomUuid } from '../../../lib/randomUuid';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { isClientDeactivated } from '../../../matrix/client/closeClient';
 import {
@@ -17,7 +18,7 @@ import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
+import { buildMetaKey, META_STORE, ROOM_SCOPE, type CachedMetaRecord } from './cacheStoreSchema';
 
 const ACCESS = '__recall_access';
 const receiptScope = (id: string) => `${ACCESS}|${id}`;
@@ -68,7 +69,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
       memberId,
       memberTs: member.getTs(),
       // Legacy caches have no proof linking their rows to this membership.
-      generation: (profileUpdate && previous?.generation) || crypto.randomUUID(),
+      generation: (profileUpdate && previous?.generation) || randomUuid(),
       verification: profileUpdate && previous?.generation ? previous.verification : undefined,
     };
   });
@@ -83,7 +84,7 @@ export const revokeRecallAccess = (sessionId: string, roomId: string) =>
       : {
           memberId: null,
           memberTs: previous?.memberTs ?? 0,
-          generation: crypto.randomUUID(),
+          generation: randomUuid(),
         }
   );
 
@@ -171,6 +172,21 @@ export const scheduleRecallReceipts = (
   };
 };
 
+/** A Matrix page can commit without a grant, but cannot make recall complete. */
+export const scheduleUnverifiedHistory = (
+  meta: IDBObjectStore,
+  roomId: string,
+  changed: () => void
+) => {
+  const request = meta.get(buildMetaKey(roomId, ACCESS));
+  request.onsuccess = () => {
+    const row = request.result as CachedMetaRecord | undefined;
+    if (!row?.recallAccess?.memberId || row.recallAccess.verification) return;
+    meta.put({ ...row, recallAccess: { ...row.recallAccess, verification: {} } });
+    changed();
+  };
+};
+
 /** Only for authenticated sync. Downloaded pages commit receipts with the cache save. */
 export async function recordRecallSync(
   sessionId: string,
@@ -218,12 +234,12 @@ export async function filterRecallObservations(
 export async function captureRecallObservation(sessionId: string, mx: MatrixClient, room: Room) {
   const member = recallMembership(mx, room);
   const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-  const generation = member ? await bindRecallAccess(sessionId, mx, room) : null;
+  // Ordinary Matrix history does not require recall access. A failed bind supplies no evidence.
+  const generation = member ? await bindRecallAccess(sessionId, mx, room).catch(() => null) : null;
   const current = () =>
     !isClientDeactivated(mx) &&
     isCacheStoreWriteLeaseCurrent(lease) &&
-    (!member ||
-      (!!generation && mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
+    (!member || (mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
   return {
     current,
     generation,
@@ -256,6 +272,39 @@ export const readRecallVerification = async (
   const access = row?.recallAccess;
   return access?.generation === generation ? access.verification : undefined;
 };
+
+const coversHistory = (exhausted: boolean | undefined, hasGap: boolean) =>
+  exhausted === true && !hasGap;
+
+/** Offline and recall coverage are two views of one committed checkpoint snapshot. */
+export async function readRoomHistoryCoverage(
+  sessionId: string,
+  roomId: string,
+  generation?: string | null
+) {
+  const db = await open(sessionId);
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const read = (scope: string) =>
+    requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, scope)));
+  const [room, offline, grant] = await Promise.all([
+    read(ROOM_SCOPE),
+    read(OFFLINE_SCOPE),
+    generation ? read(ACCESS) : undefined,
+  ]);
+  const progress = offline?.offline ?? {};
+  const hasGap = !!room?.tailDiscontinuity;
+  const access = grant?.recallAccess;
+  const admitted = !!generation && access?.generation === generation;
+  const verification = admitted ? access?.verification : undefined;
+  return {
+    progress,
+    hasGap,
+    offlineComplete: coversHistory(progress.exhausted, hasGap),
+    recallComplete: admitted && coversHistory((verification ?? progress).exhausted, hasGap),
+    verificationGeneration:
+      verification && !verification.exhausted ? access?.generation : undefined,
+  };
+}
 
 /** Only take IDs from the authenticated input, never revisions merged in from the cache. */
 const collectRecallSourceIds = (

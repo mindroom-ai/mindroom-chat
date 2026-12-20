@@ -26,6 +26,7 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
+import { sha256 } from '../lib/sha256';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import {
@@ -45,9 +46,8 @@ type RoomScan = {
   room: Room;
   lease: CacheStoreWriteLease;
   encrypted: boolean;
-  cursor?: string;
-  scanned: boolean;
-  complete: boolean;
+  cursor?: string | null;
+  complete?: boolean;
   sources: ReturnType<typeof createRecallRoomSources>;
   retryAt?: number;
   removed: Set<string>;
@@ -82,7 +82,6 @@ export function startRecallHistory(
   const controller = new AbortController();
   const { signal } = controller;
   const rooms = new Map<string, RoomScan>();
-  const evicted = new Set<string>();
   const entries = new Map<string, RecallEntry>();
   let titles = 0;
   let passages = 0;
@@ -113,26 +112,18 @@ export function startRecallHistory(
     removes.add(key);
     onRemove(key);
   };
-  const invalidate = (scan: RoomScan, ids: Iterable<string>) => {
+  const invalidate = (scan: RoomScan, ids: Iterable<string>, coverageChanged = false) => {
     for (const id of ids) {
       scan.pending.add(id);
       if (scan.removed.has(id)) scan.sources.forget(id);
       scan.projection.deferred.get(id)?.forEach((reply) => scan.pending.add(reply));
-      scan.projection.deferred.delete(id);
-      const noticeRoot = scan.projection.noticeRoots.get(id);
-      if (noticeRoot) scan.pending.add(noticeRoot);
-      for (const key of [...(scan.dependents.get(id) ?? [])]) {
+      for (const key of scan.dependents.get(id) ?? []) {
         const entry = entries.get(key);
         if (entry) scan.pending.add(entry.eventId);
         remove(scan, key);
       }
-      const owner = scan.projection.editOwners.get(id);
-      if (owner) {
-        scan.pending.add(owner);
-        const root = scan.projection.noticeRoots.get(owner);
-        if (root) scan.pending.add(root);
-      }
     }
+    if (coverageChanged) scan.complete = undefined;
     scan.epoch++;
     flushRemoves();
     schedule();
@@ -166,8 +157,6 @@ export function startRecallHistory(
         room,
         lease: captureCacheStoreWriteLease(sessionId, roomId),
         encrypted: room.hasEncryptionStateEvent(),
-        scanned: evicted.has(roomId),
-        complete: false,
         sources: createRecallRoomSources(
           mx,
           sessionId,
@@ -207,8 +196,7 @@ export function startRecallHistory(
       titlesChanged();
       const live = room.getLiveTimeline().getEvents();
       live.slice(-PAGE).forEach((event) => {
-        if (!event.status && event.getId() && !evicted.has(roomId))
-          scan.pending.add(event.getId()!);
+        if (!event.status && event.getId()) scan.pending.add(event.getId()!);
       });
     }
     schedule();
@@ -235,24 +223,27 @@ export function startRecallHistory(
       async (needed) => scan.sources.adapt(needed, await scan.sources.read(needed)),
       (source) => readDownloadedLongText(sessionId, source)
     );
-    if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
+    const requeue = () => {
+      if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
+      return false;
+    };
+    if (!roomCurrent(scan) || epoch !== scan.epoch) return requeue();
     const sources = await scan.sources.admit(candidates.flatMap((doc) => doc.sourceIds));
     const projected = await Promise.all(
       candidates
         .filter((doc) => doc.sourceIds.every((id) => sources.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
-          const hash = await crypto.subtle.digest(
-            'SHA-256',
+          const hash = await sha256(
             new TextEncoder().encode(JSON.stringify([1, doc.sourceIds, doc.revision, doc.text]))
           );
           return {
             ...doc,
             key: documentKey(doc),
-            stamp: btoa(String.fromCharCode(...new Uint8Array(hash))),
+            stamp: btoa(String.fromCharCode(...hash)),
           };
         })
     );
-    if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
+    if (!roomCurrent(scan) || epoch !== scan.epoch) return requeue();
     dirty.forEach((id) => {
       remove(scan, recallTargetKey('title', scan.room.roomId, id));
       remove(scan, recallTargetKey('message', scan.room.roomId, id));
@@ -273,7 +264,7 @@ export function startRecallHistory(
       if (!roomCurrent(scan) || epoch !== scan.epoch) {
         admitted.forEach((key) => removes.add(key));
         flushRemoves();
-        return false;
+        return requeue();
       }
       for (const entry of projected) {
         if (!admitted.has(entry.key)) continue;
@@ -294,7 +285,9 @@ export function startRecallHistory(
     if (scheduled || signal.aborted) return;
     window.clearTimeout(retry);
     const now = Date.now();
-    const work = [...rooms.values()].filter((scan) => !scan.scanned || scan.pending.size);
+    const work = [...rooms.values()].filter(
+      (scan) => scan.cursor !== null || scan.pending.size || scan.complete === undefined
+    );
     const ready = work.filter((scan) => (scan.retryAt ?? 0) <= now);
     if (!ready.length) {
       const next = Math.min(...work.map((scan) => scan.retryAt ?? now));
@@ -307,14 +300,17 @@ export function startRecallHistory(
     const run = async () => {
       const ids = [...scan.pending].slice(0, PAGE);
       try {
-        if (!roomCurrent(scan)) return;
+        if (!roomCurrent(scan)) {
+          if (rooms.get(scan.room.roomId) === scan) refreshRooms();
+          return;
+        }
         await scan.sources.bind();
         if (!roomCurrent(scan)) return;
         if (ids.length) {
           ids.forEach((id) => scan.pending.delete(id));
           if (!(await process(scan, ids)) && roomCurrent(scan))
             ids.forEach((id) => scan.pending.add(id));
-        } else {
+        } else if (scan.cursor !== null) {
           if (!scan.cursor) await ensureThreadSummaryStateLoaded(sessionId, scan.room.roomId);
           const page = await loadRoomOfflineEventBatch(
             sessionId,
@@ -329,10 +325,13 @@ export function startRecallHistory(
             )
           );
           if (roomCurrent(scan) && (await process(scan, [...raw.keys()], raw))) {
-            if (!page.nextEventId) scan.complete = await scan.sources.complete();
-            scan.cursor = page.nextEventId;
-            scan.scanned = !scan.cursor;
+            scan.cursor = page.nextEventId ?? null;
           }
+        }
+        if (scan.cursor === null && scan.complete === undefined && roomCurrent(scan)) {
+          const epoch = scan.epoch;
+          const complete = await scan.sources.complete();
+          if (roomCurrent(scan) && epoch === scan.epoch) scan.complete = complete;
         }
         scan.retryAt = undefined;
       } catch {
@@ -359,47 +358,25 @@ export function startRecallHistory(
   };
   const unregisterChanges = subscribeHistoryCacheChanges(
     sessionId,
-    ({ roomId, ids, removed, accessChanged, exhausted }) => {
-      if (accessChanged) {
-        const scan = rooms.get(roomId);
-        if (scan) dropRoom(scan);
-        refreshRooms();
-        return;
-      }
-      if (ids === null) {
-        evicted.add(roomId);
-        const scan = rooms.get(roomId);
-        if (scan) dropRoom(scan);
-        refreshRooms();
-        return;
-      }
-      if (!rooms.has(roomId)) refreshRooms();
+    ({ roomId, ids, removed, accessChanged, coverageChanged }) => {
       const scan = rooms.get(roomId);
-      if (!scan) return;
-      if (exhausted !== undefined) {
-        void scan.sources
-          .complete()
-          .then((complete) => {
-            if (roomCurrent(scan)) {
-              scan.complete = complete;
-              changed();
-            }
-          })
-          .catch(() => undefined);
+      if (!scan || accessChanged || ids === null) {
+        if (scan) dropRoom(scan);
+        refreshRooms();
+        return;
       }
       removed?.forEach((id) => scan.removed.add(id));
-      if (ids.length) invalidate(scan, ids);
-      else changed();
+      invalidate(scan, [...ids, ...(removed ?? [])], coverageChanged);
     }
   );
   const unregisterLease = subscribeCacheStoreRevocation(sessionId, (roomId) => {
     rooms.forEach((scan, id) => {
-      if (!roomId || id === roomId) {
-        evicted.add(id);
-        dropRoom(scan);
-      }
+      if (!roomId || id === roomId) dropRoom(scan);
     });
     changed();
+    // Replacement invalidates writers, not retained rows. Reenter through the cache after
+    // the lifecycle owner has queued a clear or closed an obsolete IDB connection.
+    queueMicrotask(refreshRooms);
   });
   const onRoomData = () => refreshRooms();
   const onState = (event: MatrixEvent) => {

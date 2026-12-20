@@ -54,6 +54,7 @@ import {
 // success and resolving the memoized promise so the wipe runs exactly
 // once per session.
 
+const deletingByName = new Map<string, Promise<void>>();
 const dbPromiseByName = new Map<string, Promise<IDBDatabase | undefined>>();
 
 export const getCacheStoreDbName = (sessionId: string): string =>
@@ -184,6 +185,8 @@ export const openCacheStore = (
   allowRecovery = true
 ): Promise<IDBDatabase | undefined> => {
   const dbName = getCacheStoreDbName(sessionId);
+  const deleting = deletingByName.get(dbName);
+  if (deleting) return deleting.then(() => openCacheStore(sessionId, allowRecovery));
   const currentPromise = dbPromiseByName.get(dbName);
   if (currentPromise) return currentPromise;
   if (typeof indexedDB === 'undefined') {
@@ -291,20 +294,30 @@ export const readSessionTotalCachedBytes = async (sessionId: string): Promise<nu
   return db ? readTotalCachedBytes(db) : 0;
 };
 
-export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {
-  revokeCacheStoreWrites(sessionId);
-  if (typeof indexedDB === 'undefined') return;
-
-  const dbName = getCacheStoreDbName(sessionId);
-  const currentDb = await dbPromiseByName.get(dbName)?.catch(() => undefined);
-  // Closing it here fires no close event, so its trace stops here too.
-  if (currentDb) {
-    stopTracingByConnection.get(currentDb)?.();
-    forgetEvictionConnection(currentDb);
-    currentDb.close();
+export const deleteCacheStoreDb = (sessionId: string): Promise<void> => {
+  if (typeof indexedDB === 'undefined') {
+    revokeCacheStoreWrites(sessionId);
+    return Promise.resolve();
   }
-  dbPromiseByName.delete(dbName);
-  await deleteIndexedDb(dbName);
+  const dbName = getCacheStoreDbName(sessionId);
+  const existing = deletingByName.get(dbName);
+  if (existing) return existing;
+  const current = dbPromiseByName.get(dbName);
+  const deleting = Promise.resolve()
+    .then(async () => {
+      const db = await current?.catch(() => undefined);
+      if (db) {
+        stopTracingByConnection.get(db)?.();
+        forgetEvictionConnection(db);
+        db.close();
+      }
+      dbPromiseByName.delete(dbName);
+      await deleteIndexedDb(dbName);
+    })
+    .finally(() => deletingByName.delete(dbName));
+  deletingByName.set(dbName, deleting);
+  revokeCacheStoreWrites(sessionId);
+  return deleting;
 };
 
 const writeGenerationBySession = new Map<string, number>();

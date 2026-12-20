@@ -5,11 +5,14 @@ import { createClient, Direction, KnownMembership, MatrixEvent, Room } from 'mat
 import type { IEvent, MatrixClient } from 'matrix-js-sdk';
 import { saveAttachmentOwner } from '../../cache/__tests__/attachmentFixtures';
 import { createBackfillScheduler } from '../backfillScheduler';
+import { createGapFillExecutor } from '../gapFillExecutor';
 import { enqueueRoomDeepHistoryJob } from '../deepHistoryJob';
 import { StateEvent } from '../../../matrix/types/room';
 import {
   captureCacheStoreWriteLease,
   loadCachedRoomEvent,
+  loadRoomTailDiscontinuity,
+  markRoomTailDiscontinuity,
   loadLatestCachedThreadEvents,
   openCacheStore,
   resetCacheStoreForTesting,
@@ -536,5 +539,69 @@ it('does not advance past a final page if its recall receipts fail to commit', a
   } finally {
     writes.mockRestore();
     request.mockRestore();
+  }
+});
+
+it('downloads and repairs a gap without secure-context crypto or a search consumer', async () => {
+  const sessionId = 'ordinary-lan-page';
+  const roomId = '!room:mindroom.chat';
+  const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
+  const reader = mx.getSafeUserId();
+  const room = new Room(roomId, mx, reader);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: 'm.room.member',
+      room_id: roomId,
+      sender: reader,
+      state_key: reader,
+      event_id: '$joined',
+      origin_server_ts: 1,
+      content: { membership: 'join' },
+    }),
+  ]);
+  room.updateMyMembership(KnownMembership.Join);
+  vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+  const request = vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+    start: 'initial',
+    chunk: [
+      {
+        event_id: '$last',
+        origin_server_ts: 3,
+        type: 'm.room.message',
+        sender: reader,
+        room_id: roomId,
+        content: { msgtype: 'm.text', body: 'Last page' },
+      },
+    ],
+  });
+  const { crypto } = globalThis;
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  try {
+    const scheduler = createBackfillScheduler({ mx });
+    await expect(deepHistory({ mx, sessionId, roomId, scheduler })).resolves.toMatchObject({
+      exhausted: true,
+    });
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({ exhausted: true });
+    expect(await loadCachedRoomEvent(sessionId, roomId, '$last')).toBeDefined();
+    await markRoomTailDiscontinuity(sessionId, roomId, { markedAt: 1, prevBatch: 'gap' });
+    const gap = createGapFillExecutor({
+      mx,
+      sessionId,
+      scheduler,
+      pageAllowance: () => 200,
+      reservePage: () => ({ limit: 200, settle: () => undefined }),
+      canSavePage: async () => true,
+    });
+    try {
+      gap.enqueue({ roomId, markedAt: 1, prevBatch: 'gap', reason: 'limited-sync' });
+      await vi.waitFor(async () => {
+        expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeUndefined();
+      });
+      expect(request.mock.calls.map(([, from]) => from)).toEqual([null, 'gap']);
+    } finally {
+      gap.stop();
+    }
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

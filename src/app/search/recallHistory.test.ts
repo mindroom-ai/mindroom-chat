@@ -1,13 +1,30 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import { BroadcastChannel } from 'node:worker_threads';
 import { webcrypto } from 'node:crypto';
 import {
   createClient,
   KnownMembership,
   MatrixEventEvent,
-  type MatrixEvent,
+  MatrixEvent,
   Room,
+  RoomEvent,
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createSyncEngine } from '../event-store/engine/syncEngine';
+import {
+  __setCacheStoreByteBudgetForTests,
+  runCacheEvictionIfOverBudget,
+  clearRoomCachedContent,
+  markRoomTailDiscontinuity,
+  clearRoomTailDiscontinuity,
+} from '../event-store/cache/db';
+import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
+import {
+  captureRecallObservation,
+  revokeRecallAccess,
+} from '../event-store/cache/db/cacheStoreRecallAccess';
+import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import * as repository from '../event-store/cache/eventRepository';
 import { startRecallHistory } from './recallHistory';
 import type { RecallWork } from './recall.worker';
@@ -19,12 +36,6 @@ vi.mock('./recallWorkerClient', () => ({
       work.action === 'update' ? { admitted: work.puts.map(({ key }) => key) } : undefined,
   }),
 }));
-vi.mock('../event-store/threads/threadSummaryState', () => ({
-  ensureThreadSummaryStateLoaded: vi.fn(async () => undefined),
-  getThreadSummaryStateSnapshot: () => new Map<string, never>(),
-  subscribeToThreadSummaryState: () => () => undefined,
-}));
-
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -55,8 +66,6 @@ const setup = (...roomIds: string[]) => {
   vi.spyOn(repository, 'filterRecallObservations').mockImplementation(
     async (_session, _room, _generation, ids) => new Set(ids)
   );
-  vi.spyOn(repository, 'readRecallVerification').mockResolvedValue(undefined);
-  vi.spyOn(repository, 'readRoomOfflineProgress').mockResolvedValue({ exhausted: true });
   return { mx, rooms };
 };
 
@@ -64,6 +73,7 @@ it('retries only the failed room scan without discarding other downloaded rooms'
   const a = '!a:example.test';
   const b = '!b:example.test';
   const { mx } = setup(a, b);
+  vi.stubGlobal('crypto', { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) });
   const read = vi
     .spyOn(repository, 'loadRoomOfflineEventBatch')
     .mockRejectedValueOnce(new Error('Transient IndexedDB read'))
@@ -216,6 +226,120 @@ it('reprojects a cached reply when its root receives a key after the reply', asy
     );
     expect(send).not.toHaveBeenCalled();
   } finally {
+    history.stop();
+  }
+});
+
+it('rescans retained downloads after replacing the engine but not after rejoin or a cache clear', async () => {
+  const roomId = '!retained:example.test';
+  const mx = createClient({ baseUrl: 'https://replacement.example.test', userId: viewer });
+  const room = new Room(roomId, mx, viewer);
+  const join = (id: string, ts: number) => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: roomId,
+        sender: viewer,
+        state_key: viewer,
+        type: 'm.room.member',
+        event_id: id,
+        origin_server_ts: ts,
+        content: { membership: 'join' },
+      }),
+    ]);
+    room.updateMyMembership(KnownMembership.Join);
+    mx.emit(RoomEvent.MyMembership, room, KnownMembership.Join);
+  };
+  join('$joined', 1);
+  vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+  vi.spyOn(mx, 'getRooms').mockReturnValue([room]);
+  let engine = createSyncEngine({ mx });
+  engine.start();
+  const { sessionId } = engine;
+  const old = raw(roomId, '$old', 'Retained download');
+  const save = async () => {
+    const observation = await captureRecallObservation(sessionId, mx, room);
+    await repository.persistRoomChunkWithPreferLive({
+      mx,
+      sessionId,
+      room,
+      chunk: [old],
+      recallObservation: observation.forEvents([old]),
+    });
+  };
+  const history = startRecallHistory(mx, sessionId, vi.fn(), vi.fn(), vi.fn());
+  const expectPassages = (passages: number) =>
+    vi.waitFor(() => expect(history.coverage()).toMatchObject({ warming: false, passages }), {
+      timeout: 4_000,
+    });
+  try {
+    await save();
+    await expectPassages(1);
+    engine = createSyncEngine({ mx });
+    engine.start();
+    await expectPassages(1);
+
+    await revokeRecallAccess(sessionId, roomId);
+    join('$rejoined', 2);
+    await expectPassages(0);
+    await save();
+    await expectPassages(1);
+
+    await clearRoomCachedContent(sessionId, roomId);
+    await expectPassages(0);
+    expect(history.entries.size).toBe(0);
+    await save();
+    await expectPassages(1);
+    __setCacheStoreByteBudgetForTests(1);
+    expect((await runCacheEvictionIfOverBudget(sessionId)).evictedRoomIds).toContain(roomId);
+    await expectPassages(0);
+  } finally {
+    __setCacheStoreByteBudgetForTests(undefined);
+    history.stop();
+    engine.stop();
+  }
+});
+
+it('projects partial coverage until the durable gap closes even after ordinary exhaustion', async () => {
+  const roomId = '!coverage:example.test';
+  const session = 'recall-coverage';
+  vi.stubGlobal('BroadcastChannel', BroadcastChannel);
+  const otherTab = new BroadcastChannel('mindroom-cache-history');
+  const { mx } = setup(roomId);
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [],
+    roomScopeIds: new Set(),
+  });
+  // Establish a real access record; the ordinary cursor was downloaded under this grant.
+  vi.mocked(repository.bindRecallAccess).mockRestore();
+  const room = mx.getRoom(roomId)!;
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: roomId,
+      sender: viewer,
+      state_key: viewer,
+      type: 'm.room.member',
+      event_id: '$joined',
+      origin_server_ts: 1,
+      content: { membership: 'join' },
+    }),
+  ]);
+  await repository.bindRecallAccess(session, mx, room);
+  await updateRoomOfflineProgress(session, roomId, { exhausted: true });
+  const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
+  try {
+    await vi.waitFor(() =>
+      expect(history.coverage()).toMatchObject({ warming: false, partial: false })
+    );
+    await markRoomTailDiscontinuity(session, roomId, { markedAt: 1, prevBatch: 'gap' });
+    await vi.waitFor(() => expect(history.coverage().partial).toBe(true));
+    // The other tab commits using the same writer but only signals through the channel.
+    vi.spyOn(cacheChanges, 'notifyHistoryCacheChange').mockImplementation((sessionId, change) => {
+      otherTab.postMessage({ sessionId, ...change });
+    });
+    await clearRoomTailDiscontinuity(session, roomId);
+    await vi.waitFor(() => expect(history.coverage().partial).toBe(false));
+  } finally {
+    otherTab.close();
     history.stop();
   }
 });

@@ -120,11 +120,12 @@ export const summarizeOfflineHistory = (
     undecryptedEventIds?: string[];
     unresolvedRelations?: Record<string, string>;
   },
-  hasGap: boolean
+  hasGap: boolean,
+  historyComplete: boolean
 ) => ({
   opened: progress.opened === true,
   historyExhausted: progress.exhausted === true,
-  historyComplete: progress.exhausted === true && !hasGap,
+  historyComplete,
   hasGap,
   savedEvents: progress.savedEvents ?? 0,
   undecryptedEvents: progress.undecryptedEventIds?.length ?? 0,

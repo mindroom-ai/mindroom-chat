@@ -22,7 +22,7 @@ import {
   type CacheStoreWriteLease,
 } from '../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
-import { bindRecallAccess, readRecallVerification } from '../cache/db/cacheStoreRecallAccess';
+import { bindRecallAccess, readRoomHistoryCoverage } from '../cache/db/cacheStoreRecallAccess';
 import { loadRoomOfflineEventBatch } from '../cache/db/cacheStoreEvents';
 import { readRoomMissingAttachmentEventIds } from '../cache/db/cacheStoreAttachments';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
@@ -158,30 +158,25 @@ export const createRoomOfflineController = ({
       },
     };
   };
-  const pendingVerification = async (roomId: string) => {
-    const room = mx.getRoom(roomId);
-    if (!room) return undefined;
-    const generation = await bindRecallAccess(sessionId, mx, room);
-    const verification = await readRecallVerification(sessionId, roomId, generation);
-    return generation && verification && !verification.exhausted ? generation : undefined;
-  };
   const refresh = async (
     roomId: string,
     lease = captureCacheStoreWriteLease(sessionId, roomId)
   ) => {
     try {
-      const [progress, attachments, gap, verificationGeneration] = await Promise.all([
-        readProgress(roomId),
+      const room = isObserved(roomId) ? mx.getRoom(roomId) : undefined;
+      const generation = room
+        ? await bindRecallAccess(sessionId, mx, room).catch(() => null)
+        : undefined;
+      const [history, attachments] = await Promise.all([
+        readRoomHistoryCoverage(sessionId, roomId, generation),
         readRoomAttachmentStorage(sessionId, roomId),
-        loadRoomTailDiscontinuity(sessionId, roomId),
-        isObserved(roomId) ? pendingVerification(roomId).catch(() => undefined) : undefined,
       ]);
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
       publish(roomId, {
         ...attachments,
         loaded: true,
-        verificationGeneration,
-        ...summarizeOfflineHistory(progress, !!gap),
+        verificationGeneration: history.verificationGeneration,
+        ...summarizeOfflineHistory(history.progress, history.hasGap, history.offlineComplete),
       });
     } catch {
       if (isCacheStoreWriteLeaseCurrent(lease))
@@ -386,62 +381,90 @@ export const createRoomOfflineController = ({
         return;
       }
       publish(roomId, { status: 'saving' });
-      if (!verificationGeneration) {
-        // Eviction clears the progress too; a previously warmed room can come back empty.
-        const evictedSinceWarm = !intent.snapshot.opened;
-        if (!(await update({ opened: true }))) {
-          terminalStatus = isCacheWritable() ? 'error' : 'read-only';
-          return;
-        }
-        const recent = recentLiveEvents(room);
-        if ((!intent.warmed || evictedSinceWarm) && recent.length) {
-          const saved = await saveRecent(room, recent, lease);
-          if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
-            await refresh(roomId, lease);
-            return;
-          }
-        }
-        intent.warmed = true;
-
-        // Explicit downloads retry old retained data skipped by automatic continuation.
-        const progress = await readProgress(roomId);
-        let after = intent.explicit ? undefined : (progress.retryAfterEventId ?? undefined);
-        const pendingIds = intent.explicit
-          ? []
-          : [
-              ...new Set([
-                ...(await missingAttachmentIds(roomId)),
-                ...(progress.undecryptedEventIds ?? []),
-                ...Object.keys(progress.unresolvedRelations ?? {}),
-              ]),
-            ].sort();
-        intent.fullScanPending = false;
-        let retried = 0;
-        do {
-          if (!current() || pause()) break;
-          const batch = intent.explicit
-            ? await loadRoomOfflineEventBatch(sessionId, roomId, after)
-            : await loadPendingRetryBatch(roomId, pendingIds, after);
-          const saved = await persistRoomChunkWithPreferLive({
+      if (verificationGeneration) {
+        // Verification advances its own access-generation cursor, not media retries or the
+        // ordinary offline cursor. Use the same scheduler and committed page writer.
+        while (current() && !pause()) {
+          if (!(await canSavePage(roomId, lease, onSpace))) return;
+          const page = await enqueueRoomDeepHistoryJob({
             mx,
             sessionId,
-            room,
-            chunk: batch.events,
-            roomScopeEventIds: batch.roomScopeIds,
-            roomTailLoaded: false,
+            scheduler,
+            roomId,
             writeLease: lease,
+            reservePage: () => ({ limit: 200, settle: () => undefined }),
+            verificationGeneration,
+            canRun: () => current() && !pause(),
           });
-          if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
-            await refresh(roomId, lease);
+          if (!current()) return;
+          if (!page) {
+            terminalStatus = pause();
             return;
           }
-          if (!current() || pause(false)) return;
-          after = batch.nextEventId;
-          if (!(await update({ retryAfterEventId: after ?? null })) || intent.fullScanPending)
+          await refresh(roomId, lease);
+          if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
+          if (page.exhausted) {
+            terminalStatus = 'ready';
             return;
-          retried += batch.events.length;
-        } while (after && (intent.explicit || retried < historyBudget()));
+          }
+        }
+        if (current()) terminalStatus = pause();
+        return;
       }
+
+      // Eviction clears the progress too; a previously warmed room can come back empty.
+      const evictedSinceWarm = !intent.snapshot.opened;
+      if (!(await update({ opened: true }))) {
+        terminalStatus = isCacheWritable() ? 'error' : 'read-only';
+        return;
+      }
+      const recent = recentLiveEvents(room);
+      if ((!intent.warmed || evictedSinceWarm) && recent.length) {
+        const saved = await saveRecent(room, recent, lease);
+        if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
+          await refresh(roomId, lease);
+          return;
+        }
+      }
+      intent.warmed = true;
+
+      // Explicit downloads retry old retained data skipped by automatic continuation.
+      const progress = await readProgress(roomId);
+      let after = intent.explicit ? undefined : (progress.retryAfterEventId ?? undefined);
+      const pendingIds = intent.explicit
+        ? []
+        : [
+            ...new Set([
+              ...(await missingAttachmentIds(roomId)),
+              ...(progress.undecryptedEventIds ?? []),
+              ...Object.keys(progress.unresolvedRelations ?? {}),
+            ]),
+          ].sort();
+      intent.fullScanPending = false;
+      let retried = 0;
+      do {
+        if (!current() || pause()) break;
+        const batch = intent.explicit
+          ? await loadRoomOfflineEventBatch(sessionId, roomId, after)
+          : await loadPendingRetryBatch(roomId, pendingIds, after);
+        const saved = await persistRoomChunkWithPreferLive({
+          mx,
+          sessionId,
+          room,
+          chunk: batch.events,
+          roomScopeEventIds: batch.roomScopeIds,
+          roomTailLoaded: false,
+          writeLease: lease,
+        });
+        if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
+          await refresh(roomId, lease);
+          return;
+        }
+        if (!current() || pause(false)) return;
+        after = batch.nextEventId;
+        if (!(await update({ retryAfterEventId: after ?? null })) || intent.fullScanPending) return;
+        retried += batch.events.length;
+      } while (after && (intent.explicit || retried < historyBudget()));
 
       while (current() && !pause()) {
         if (!(await canSavePage(roomId, lease, onSpace))) return;
@@ -451,18 +474,11 @@ export const createRoomOfflineController = ({
           scheduler,
           roomId,
           writeLease: lease,
-          reservePage: verificationGeneration
-            ? () => ({ limit: 200, settle: () => undefined })
-            : reservePage,
-          verificationGeneration,
+          reservePage,
           canRun: () => current() && !pause(),
         });
         if (!current()) return;
         if (!page) {
-          if (verificationGeneration) {
-            terminalStatus = pause();
-            return;
-          }
           // A gap page can hold the allowance; keep the active status until it settles.
           await Promise.allSettled(
             scheduler
@@ -473,19 +489,15 @@ export const createRoomOfflineController = ({
           if (current()) terminalStatus = pause() ?? 'idle';
           return;
         }
-        const bodiesAdmitted = verificationGeneration
-          ? true
-          : await bodyBatch(roomId, page.events, lease, { onSpace });
+        const bodiesAdmitted = await bodyBatch(roomId, page.events, lease, { onSpace });
         await refresh(roomId, lease);
         if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
           if (!(await canSavePage(roomId, lease, onSpace)) || !current() || intent.fullScanPending)
             return;
-          if (!verificationGeneration) {
-            if (!intent.snapshot.hasGap) intent.explicit = undefined;
-            protectDownloads();
-          }
+          if (!intent.snapshot.hasGap) intent.explicit = undefined;
+          protectDownloads();
           terminalStatus = 'ready';
           return;
         }

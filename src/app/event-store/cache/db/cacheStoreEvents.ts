@@ -1,5 +1,9 @@
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { scheduleRecallReceipts, type RecallObservation } from './cacheStoreRecallAccess';
+import {
+  scheduleRecallReceipts,
+  scheduleUnverifiedHistory,
+  type RecallObservation,
+} from './cacheStoreRecallAccess';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
@@ -1669,7 +1673,7 @@ type ChunkProgress = {
   skipEvictionCheck?: boolean;
   writeLease: CacheStoreWriteLease;
   offlineProgressPatch?: RoomOfflineProgressPatch;
-  recallObservation?: RecallObservation;
+  recallObservation?: RecallObservation | null;
 };
 
 const pendingThreadSaves = new Map<string, Map<string, QueuedThreadSave[]>>();
@@ -1904,7 +1908,7 @@ const runSaveRoomAndThreadBatchTxn = (
     const ledgerStore = hasEvents ? transaction.objectStore(ROOM_LEDGER_STORE) : undefined;
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
-    let exhausted: boolean | undefined;
+    let coverageChanged = false;
     const historyChanges = new Set<string>();
     let recallReceipts: string[] = [];
     const changed = new Set<string>();
@@ -2063,8 +2067,12 @@ const runSaveRoomAndThreadBatchTxn = (
           else {
             recallReceipts = ids;
             // Refresh recall coverage even if ordinary download coverage did not change.
-            if (chunk.recallObservation?.verification?.exhausted) exhausted = true;
+            coverageChanged ||= !!chunk.recallObservation?.verification?.exhausted;
           }
+        });
+      } else if (chunk?.recallObservation === null) {
+        scheduleUnverifiedHistory(metaStore, roomId, () => {
+          coverageChanged = true;
         });
       }
       if (chunk?.offlineProgressPatch) {
@@ -2081,7 +2089,7 @@ const runSaveRoomAndThreadBatchTxn = (
             existing?.offline,
             offlineProgressPatch
           );
-          if (offline.exhausted !== existing?.offline?.exhausted) exhausted = offline.exhausted;
+          coverageChanged ||= !!offline.exhausted !== !!existing?.offline?.exhausted;
           if (changed)
             metaStore.put({
               metaKey,
@@ -2136,7 +2144,7 @@ const runSaveRoomAndThreadBatchTxn = (
       notifyHistoryCacheChange(sessionId, {
         roomId,
         ids: [...new Set([...historyChanges, ...recallReceipts])],
-        exhausted,
+        coverageChanged,
       });
       if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);

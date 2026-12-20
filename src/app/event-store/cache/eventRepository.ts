@@ -4,6 +4,7 @@ export {
   filterRecallObservations,
   recallMembership,
   readRecallVerification,
+  readRoomHistoryCoverage,
 } from './db/cacheStoreRecallAccess';
 export {
   readRecallVectorBlock,
@@ -1355,7 +1356,7 @@ export const persistRoomChunkWithPreferLive = async ({
   skipEvictionCheck?: boolean;
   offlineProgressPatch?: RoomOfflineProgressPatch;
   /** Only a transport owner may supply this, never a local replay. */
-  recallObservation?: RecallObservation;
+  recallObservation?: RecallObservation | null;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
   const mapper = mx.getEventMapper({ decrypt: false });

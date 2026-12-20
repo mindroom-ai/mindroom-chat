@@ -137,7 +137,7 @@ export const updateRoomOfflineProgress = async (
 ): Promise<boolean> => {
   if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(lease)) return false;
   try {
-    let exhausted: boolean | undefined;
+    let coverageChanged = false;
     const committed = await updateMetaRecord(
       sessionId,
       roomId,
@@ -145,7 +145,7 @@ export const updateRoomOfflineProgress = async (
       (existing, store) => {
         const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
         if (!changed) return true;
-        if (offline.exhausted !== existing?.offline?.exhausted) exhausted = offline.exhausted;
+        coverageChanged = !!offline.exhausted !== !!existing?.offline?.exhausted;
         store.put({
           metaKey: buildMetaKey(roomId, OFFLINE_SCOPE),
           roomId,
@@ -157,8 +157,8 @@ export const updateRoomOfflineProgress = async (
       },
       lease
     );
-    if (committed && exhausted !== undefined)
-      notifyHistoryCacheChange(sessionId, { roomId, ids: [], exhausted });
+    if (committed && coverageChanged)
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged });
     return committed;
   } catch (error) {
     if (isCacheStoreWriteLeaseCurrent(lease)) reportCacheWriteError('offline.progress', error);

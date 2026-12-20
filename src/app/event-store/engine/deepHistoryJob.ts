@@ -6,7 +6,7 @@ import {
   saveRoomChunkToCacheCommitted,
   type CacheStoreWriteLease,
 } from '../cache/db';
-import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
+import { readRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
 import {
   captureRecallObservation,
   readRecallVerification,
@@ -56,7 +56,11 @@ export const enqueueRoomDeepHistoryJob = ({
       const room = mx.getRoom(roomId);
       if (!room || !current()) return undefined;
       const observed = await captureRecallObservation(sessionId, mx, room);
-      if (verificationGeneration && observed.generation !== verificationGeneration) return;
+      if (
+        !observed.current() ||
+        (verificationGeneration && observed.generation !== verificationGeneration)
+      )
+        return;
       const verification = verificationGeneration
         ? await readRecallVerification(sessionId, roomId, verificationGeneration)
         : undefined;
@@ -65,7 +69,6 @@ export const enqueueRoomDeepHistoryJob = ({
       const offline = verification ? undefined : await readRoomOfflineProgress(sessionId, roomId);
       const progress = verification ?? offline;
       if (!progress) return;
-      if (!observed.current()) return undefined;
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
       if (admitPage && (!(await admitPage()) || !current())) return undefined;
       const reservation = reservePage(roomId);
@@ -97,10 +100,13 @@ export const enqueueRoomDeepHistoryJob = ({
               : { exhausted: true }
             : undefined
         );
-        const recallObservation = observation && {
-          ...observation,
-          current: () => current() && observation.current(),
-        };
+        const recallObservation = observation
+          ? {
+              ...observation,
+              current: () => current() && observation.current(),
+            }
+          : null;
+        if (verification && !recallObservation) return;
         const checkpoint = offline && {
           ...(markOpened ? { opened: true } : {}),
           nextToken: next,
@@ -109,15 +115,13 @@ export const enqueueRoomDeepHistoryJob = ({
           recentTokens,
         };
         if (chunk.length === 0) {
-          const committed = verification
-            ? await saveRoomChunkToCacheCommitted({
-                sessionId,
-                roomId,
-                writeLease,
-                recallObservation,
-              })
-            : checkpoint &&
-              (await updateRoomOfflineProgress(sessionId, roomId, checkpoint, writeLease));
+          const committed = await saveRoomChunkToCacheCommitted({
+            sessionId,
+            roomId,
+            writeLease,
+            offlineProgressPatch: checkpoint,
+            recallObservation,
+          });
           if (!committed) throw new Error('History progress did not commit');
           return { events: [], exhausted: !next };
         }
