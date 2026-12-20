@@ -6,6 +6,10 @@ struct AgentBroadcastApproval {
 
     private var request: Request?
 
+    static func shouldStopOrphan(broadcasting: Bool, humanActive: Bool, humanStarting: Bool, agentActive: Bool) -> Bool {
+        broadcasting && !humanActive && !humanStarting && !agentActive
+    }
+
     mutating func prepare(_ owner: Owner, broadcasting: Bool) -> Bool {
         if broadcasting {
             guard owner == .human else { return false }

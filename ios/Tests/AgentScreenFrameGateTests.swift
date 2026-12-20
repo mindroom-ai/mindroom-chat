@@ -15,7 +15,7 @@ struct AgentScreenFrameGateTests {
         testLeaseAndRotation()
         testWebViewLoss()
         testRetiredPickerApproval()
-        try testStaleHumanPublishCannotStopNewOwner()
+        testStaleHumanPublishCannotStopNewOwner()
         try testBroadcastPause()
     }
 
@@ -78,22 +78,13 @@ struct AgentScreenFrameGateTests {
         }
     }
 
-    private static func testStaleHumanPublishCannotStopNewOwner() throws {
-        // The iOS plugin is not available to this macOS executable; check the global Stop fence at the await boundary.
-        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("App/App/MindRoomScreenSharePlugin.swift")
-        let plugin = try String(contentsOf: source, encoding: .utf8)
-        let fence = """
-        guard var current = session, current.generation == gen else {
-        if session == nil, humanStarting == nil, agentPublisher == nil, BroadcastManager.shared.isBroadcasting {
-        BroadcastManager.shared.requestStop()
-        }
-        return
-        }
-        """
-        let statements = plugin.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        precondition(statements.joined(separator: "\n").contains(fence),
-                     "A superseded human publish may only stop an ownerless broadcast")
+    private static func testStaleHumanPublishCannotStopNewOwner() {
+        let shouldStop = AgentBroadcastApproval.shouldStopOrphan
+        precondition(!shouldStop(true, false, false, true), "A late human publish may not stop a new agent")
+        precondition(!shouldStop(true, true, false, false))
+        precondition(!shouldStop(true, false, true, false))
+        precondition(!shouldStop(false, false, false, false))
+        precondition(shouldStop(true, false, false, false), "A running broadcast with no owner must stop")
     }
 
     private static func testRetiredPickerApproval() {

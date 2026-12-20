@@ -248,7 +248,8 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             }
             // ReplayKit Stop is global, but this completion only owns its original human session.
             guard var current = session, current.generation == gen else {
-                if session == nil, humanStarting == nil, agentPublisher == nil, BroadcastManager.shared.isBroadcasting {
+                if AgentBroadcastApproval.shouldStopOrphan(broadcasting: BroadcastManager.shared.isBroadcasting,
+                    humanActive: session != nil, humanStarting: humanStarting != nil, agentActive: agentPublisher != nil) {
                     BroadcastManager.shared.requestStop()
                 }
                 return
