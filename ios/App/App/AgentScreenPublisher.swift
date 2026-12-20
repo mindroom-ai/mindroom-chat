@@ -4,6 +4,7 @@ import Capacitor
 import LiveKit
 import ReplayKit
 import UIKit
+import WebKit
 
 private final class AgentVideoProcessor: NSObject, VideoProcessor, @unchecked Sendable {
     let gate = AgentScreenFrameGate<VideoFrame>(lease: 15, now: {
@@ -85,10 +86,11 @@ final class AgentScreenPublisher: NSObject {
     private var capture: Task<Void, Never>?
     private var appRecording = false
     private var watchdog: Task<Void, Never>?
+    private var lifecycle: AgentScreenLifecycle?
     private nonisolated let processor: AgentVideoProcessor
     private static var processorAssociation: UInt8 = 0
 
-    init(_ config: Configuration, presenter: UIViewController, start: CAPPluginCall,
+    init(_ config: Configuration, webView: WKWebView, presenter: UIViewController, start: CAPPluginCall,
          notify: @escaping @MainActor (String, String) -> Void,
          released: @escaping @MainActor () -> Void) {
         id = config.id
@@ -101,6 +103,10 @@ final class AgentScreenPublisher: NSObject {
         self.notify = notify
         self.released = released
         startCall = start
+        super.init()
+        lifecycle = AgentScreenLifecycle(webView: webView,
+            replacementEvents: [.capacitorWebViewNavigationStarted, .capacitorWebViewTerminated],
+            wholeScreen: config.wholeScreen) { [weak self] reason in self?.lost(reason) }
     }
 
     func start(_ config: Configuration) {
@@ -308,6 +314,7 @@ final class AgentScreenPublisher: NSObject {
         processor.gate.close()
         guard !closed else { return }
         closed = true
+        lifecycle = nil
         watchdog?.cancel()
         NotificationCenter.default.removeObserver(self)
         if wholeScreen && armed { BroadcastManager.shared.requestStop() }

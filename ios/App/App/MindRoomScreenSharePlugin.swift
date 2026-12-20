@@ -299,11 +299,12 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.agentPublisher == nil, self.session == nil, self.humanStarting == nil,
-                  !BroadcastManager.shared.isBroadcasting, let presenter = self.topPresenter() else {
+                  !BroadcastManager.shared.isBroadcasting, let webView = self.webView,
+                  let presenter = self.topPresenter() else {
                 return call.reject("Screen share unavailable", "UNAVAILABLE")
             }
             let id = config.id
-            let sender = AgentScreenPublisher(config, presenter: presenter, start: call) { [weak self] state, reason in
+            let sender = AgentScreenPublisher(config, webView: webView, presenter: presenter, start: call) { [weak self] state, reason in
                 self?.notifyListeners("agentStateChange", data: [
                     "shareId": id, "state": state, "reason": reason
                 ])
