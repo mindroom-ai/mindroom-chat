@@ -31,7 +31,7 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSessionTypes';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import {
-  loadCachedThreadEvent,
+  loadCachedEventsAcrossRoomScopes,
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
@@ -50,14 +50,14 @@ const rendererCleanup = createRendererCleanup();
 
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
-  loadCachedThreadEvent: vi.fn(),
+  loadCachedEventsAcrossRoomScopes: vi.fn(),
   loadThreadCachedSnapshot: vi.fn(),
 }));
 
 afterEach(rendererCleanup.unmountAll);
 
 beforeEach(() => {
-  vi.mocked(loadCachedThreadEvent).mockReset().mockResolvedValue(undefined);
+  vi.mocked(loadCachedEventsAcrossRoomScopes).mockReset().mockResolvedValue(new Map());
   vi.mocked(loadThreadCachedSnapshot).mockReset();
 });
 
@@ -721,7 +721,9 @@ describe('thread session opening', () => {
         const raw = { ...fixture.reply.event, event_id: '$reply', origin_server_ts: 2 };
         const observation = await captureRecallObservation(sessionId, mx, room);
         await recordRecallSync(sessionId, room.roomId, observation.forEvents([raw]));
-        vi.mocked(loadCachedThreadEvent).mockResolvedValue(raw);
+        vi.mocked(loadCachedEventsAcrossRoomScopes).mockResolvedValue(
+          new Map([[raw.event_id, raw]])
+        );
       }
       if (mode === 'saved') {
         fixture.getThread.mockReturnValue(null);

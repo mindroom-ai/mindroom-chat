@@ -2,6 +2,7 @@ import {
   ConnectionError,
   MatrixError,
   RelationType,
+  type IEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -16,7 +17,6 @@ import {
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-  loadCachedThreadEvent,
 } from '../../event-store/cache/eventRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../../event-store/engine';
@@ -150,26 +150,32 @@ export const createThreadOpenTargetSession = ({
     return leased() && (room.getKnownEvent(id) === reply || !!room.findTimelineEventById(id));
   };
 
+  const belongsToThread = (raw: Partial<IEvent>) => {
+    const relation: unknown = raw.content?.['m.relates_to'];
+    return (
+      isRecord(relation) &&
+      relation.rel_type === RelationType.Thread &&
+      relation.event_id === threadId
+    );
+  };
   const readSaved = (id: string, current: () => boolean, retained?: MatrixEvent) =>
-    sessionId && lease
-      ? readDetachedCachedEvent(
-          mx,
-          room,
-          lease,
-          id,
-          current,
-          () => {
-            const hint = !retained && detachedEditHint(mx, room, id);
-            return hint
-              ? loadCanonicalDetachedEvent(lease, id, hint)
-              : loadCachedThreadEvent(sessionId, room.roomId, threadId, id);
-          },
-          retained
-        )
-      : undefined;
+    lease &&
+    readDetachedCachedEvent(
+      mx,
+      room,
+      lease,
+      id,
+      current,
+      async () => {
+        const raw = await loadCanonicalDetachedEvent(lease, id, detachedEditHint(mx, room, id));
+        return raw && belongsToThread(raw) ? raw : undefined;
+      },
+      retained
+    );
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
     const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
     if (!saved) return false;
+    if (saved.withheld) return 'withheld' as const;
     if (!indexed) return showReply(id, saved.event, saved.permits);
     if (!saved.permits(indexed)) return false;
     showTarget(indexed);
@@ -180,7 +186,7 @@ export const createThreadOpenTargetSession = ({
     if (!current() || navigator.onLine === false) return false;
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
-    if (error instanceof ConnectionError) return !indexed && showSaved(id);
+    if (error instanceof ConnectionError) return !indexed && (await showSaved(id)) === true;
     if (
       error ||
       !raw ||
@@ -190,13 +196,7 @@ export const createThreadOpenTargetSession = ({
       raw.unsigned?.redacted_because
     )
       return false;
-    const relation: unknown = raw.content?.['m.relates_to'];
-    if (
-      !isRecord(relation) ||
-      relation.rel_type !== RelationType.Thread ||
-      relation.event_id !== threadId
-    )
-      return false;
+    if (!belongsToThread(raw)) return false;
     if (indexed) {
       const permits = await resolveIndexedServerRevision(mx, room, lease, indexed, raw, current);
       if (!permits?.()) return false;
@@ -235,12 +235,13 @@ export const createThreadOpenTargetSession = ({
       ) {
         const indexed = findIndexedTarget(id);
         if (indexed) {
-          if (retained)
+          if (retained) {
+            const saved = await showSaved(id, indexed);
             return (
-              (await showSaved(id, indexed)) ||
-              (await showExact(id, indexed)) ||
-              readRows().some(isVisibleTarget)
+              saved !== 'withheld' &&
+              (saved || (await showExact(id, indexed)) || readRows().some(isVisibleTarget))
             );
+          }
           showTarget(indexed);
           return true;
         }
@@ -282,7 +283,7 @@ export const createThreadOpenTargetSession = ({
       (room.getKnownEvent(id) === event || room.findTimelineEventById(id) === event);
     const saved = await readSaved(id, current, event);
     if (projection !== revision || !isCurrentThreadOpen()) return;
-    if (saved?.permits(event) && isVisibleTarget(event)) {
+    if (saved && !saved.withheld && saved.permits(event) && isVisibleTarget(event)) {
       showTarget(event);
       notifyEventsChanged();
     } else releaseProjection();
@@ -297,7 +298,10 @@ export const createThreadOpenTargetSession = ({
     loadCached: async () => {
       if (!targetId || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
-      if (navigator.onLine === false && (await showSaved(targetId, findIndexedTarget(targetId))))
+      if (
+        navigator.onLine === false &&
+        (await showSaved(targetId, findIndexedTarget(targetId))) === true
+      )
         queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {

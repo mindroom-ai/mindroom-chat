@@ -101,7 +101,7 @@ export const openCachedRoomPermalink = async (
     const saved = await readDetachedCachedEvent(mx, room, lease, eventId, isCurrentRoute, () =>
       loadCanonicalDetachedEvent(lease, eventId, detachedEditHint(mx, room, eventId), true)
     );
-    if (!saved) return false;
+    if (!saved || saved.withheld) return false;
     const { event, permits } = saved;
     if (!isVisible(event)) return false;
     const target = registerScopedKnownEvent(room, event, { displayOnly: true });

@@ -7,7 +7,11 @@ import {
 } from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../../matrix/editEvent';
+import {
+  getSameSenderBundledEdit,
+  getSerializedReplacementEvent,
+  isEventOrderedAfter,
+} from '../../matrix/editEvent';
 import {
   isKnownRedactedEventId,
   mergeRawEventRevisions,
@@ -97,7 +101,7 @@ const applyIndexedRevision = async (
   mergeSameIdEventRevision({
     liveEvent: event,
     rawEvent: raw,
-    mapEvent: mx.getEventMapper({ decrypt: false }),
+    mapEvent: (wire) => new MatrixEvent(wire),
     room,
     acceptsReplacement: (edit) => editId !== undefined && edit.getId() === editId,
   });
@@ -140,12 +144,24 @@ export const readDetachedCachedEvent = async (
       isKnownRedactedEventId(room, id)
     )
       return;
+    if (
+      indexed &&
+      (indexed.status ||
+        indexed.getId() !== id ||
+        indexed.getRoomId() !== room.roomId ||
+        indexed.getSender() !== raw.sender ||
+        indexed.getWireType() !== raw.type)
+    )
+      return;
+    const savedRaw = { ...raw, room_id: room.roomId };
+    const saved = new MatrixEvent(savedRaw);
     const bundle = getSameSenderBundledEdit(raw);
-    const editId = bundle?.event_id;
-    if (bundle && !editId) return;
+    const replacement = bundle && getSerializedReplacementEvent(saved);
+    if (bundle && (!replacement || !isReplacementFor(raw, room.roomId, replacement))) return;
+    const editId = replacement?.getId();
     const initial = editId ? [id, editId] : [id];
     const observe = (ids: string[]) =>
-      readExactRecallEvidence(sessionId, room.roomId, ids, generation);
+      readExactRecallEvidence(sessionId, room.roomId, ids, generation).catch(() => undefined);
     if (!indexed) {
       const evidence = await observe(initial);
       if (
@@ -155,42 +171,40 @@ export const readDetachedCachedEvent = async (
         !current()
       )
         return;
+      // Do not map a private row onto an SDK instance, including a placed edit.
+      if (replacement) saved.makeReplaced(replacement);
+      await Promise.all([
+        decryptLoadedEvent(mx, saved),
+        replacement && decryptLoadedEvent(mx, replacement),
+      ]);
     }
-    const savedRaw = { ...raw, room_id: room.roomId };
-    const event = indexed ?? new MatrixEvent(savedRaw);
-    if (!indexed) {
-      // The SDK mapper can reuse and mutate placed events, including a known edit.
-      const edit = bundle && getSerializedReplacementEvent(event);
-      if (bundle && (!edit || !isReplacementFor(raw, room.roomId, edit))) return;
-      if (edit) event.makeReplaced(edit);
-      await Promise.all([decryptLoadedEvent(mx, event), edit && decryptLoadedEvent(mx, edit)]);
-    }
-    const indexedEdit = indexed && getAppliedEdit(indexed);
-    const indexedEditId = indexedEdit?.getId();
+    const event = indexed ?? saved;
+    const previous = indexed && getAppliedEdit(indexed);
+    const previousId = previous?.getId();
+    const newer =
+      !!indexed && replacement && (!previous || isEventOrderedAfter(replacement, previous));
+    // An exact response naming only the old revision must not turn this refusal into a hit.
+    const withheld = newer ? ({ withheld: true } as const) : undefined;
     const known = room.getKnownEvent(id);
-    const edits = [getAppliedEdit(event)?.getId(), known && getAppliedEdit(known)?.getId()];
+    const edits = [previousId, known && getAppliedEdit(known)?.getId()];
     const evidence = await observe([...initial, ...edits.flatMap((edit) => edit ?? [])]);
-    if (!evidence) return;
+    if (!evidence) return withheld;
     const { admitted, redacted } = evidence;
     const permitsSource = (source: string) =>
       admitted.has(source) && !redacted.has(source) && !isKnownRedactedEventId(room, source);
-    const permitsSaved = () => current() && initial.every(permitsSource);
+    const replace = !!indexed && (newer || (!!previousId && redacted.has(previousId)));
+    const winnerId = indexed && !replace ? previousId : editId;
+    const permitsSaved = () =>
+      current() && permitsSource(id) && (!winnerId || permitsSource(winnerId));
     const permits = (candidate: MatrixEvent) =>
       permitsSaved() &&
       permitsAppliedEdit(candidate, permitsSource) &&
-      (indexed !== undefined || !editId || getAppliedEdit(candidate)?.getId() === editId);
-    if (
-      indexed &&
-      indexedEditId &&
-      redacted.has(indexedEditId) &&
-      permitsSaved() &&
-      getAppliedEdit(indexed) === indexedEdit
-    ) {
-      // Only a committed redaction can displace the retained SDK edit, and only
-      // the independently authorized saved revision may take its place.
-      await applyIndexedRevision(mx, room, indexed, savedRaw, editId);
+      (!(indexed || editId) || getAppliedEdit(candidate)?.getId() === winnerId);
+    if (indexed) {
+      if (!permitsSaved() || getAppliedEdit(indexed) !== previous) return withheld;
+      if (replace) await applyIndexedRevision(mx, room, indexed, savedRaw, editId);
     }
-    return permits(event) ? { event, permits } : undefined;
+    return permits(event) ? { event, permits, withheld: false as const } : withheld;
   } catch {
     return undefined;
   }
