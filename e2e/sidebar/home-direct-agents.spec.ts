@@ -6,6 +6,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { bounds, expectNoCompetingHits } from '../helpers/hitAreas';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -224,6 +225,7 @@ for (const [tab, sectionId, roomName] of [
 }
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
+  browser,
   page,
 }) => {
   test.setTimeout(240_000);
@@ -555,4 +557,46 @@ test('browses and filters Home lists without losing conversations or Direct Mess
       expect(shown.hit, JSON.stringify(shown)).toBe(true);
     });
   }
+
+  await test.step('full-width Home rows stay compact on touch', async () => {
+    const phone = await browser.newPage({
+      baseURL: new URL(page.url()).origin,
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: 'reduce',
+    });
+    try {
+      await loginWithPassword(phone, { homeserver: HOMESERVER, ...viewer });
+      await phone.goto('/home/');
+      expect(await phone.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+      const drawer = homeNav(phone);
+      const checkRows = async (rows: Locator[]) => {
+        await Promise.all(
+          rows.map(async (row) => {
+            await expect(row).toBeInViewport({ ratio: 0.9 });
+            const { height, width } = await bounds(row);
+            expect.soft(height, `${row}: compact row`).toBeCloseTo(36, 0);
+            expect.soft(width, `${row}: inline reach`).toBeGreaterThanOrEqual(44);
+            await expectNoCompetingHits(row);
+          })
+        );
+      };
+      await checkRows([drawer.getByRole('link', { name: 'All threads', exact: true })]);
+      await drawer.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
+      await drawer.getByRole('textbox', { name: 'Filter direct messages' }).fill('Liam');
+      await checkRows([
+        roomLink(drawer.getByTestId('home-direct-section'), liamDm),
+        drawer.getByRole('link', { name: 'New direct message', exact: true }),
+      ]);
+      await drawer.getByRole('tab', { name: /^Agents(?:,|$)/ }).tap();
+      const phoneAgents = drawer.getByTestId('home-agents-section');
+      await checkRows([
+        roomLink(phoneAgents, devDm),
+        phoneAgents.getByRole('button', { name: /TriageBot/ }),
+      ]);
+    } finally {
+      await phone.close();
+    }
+  });
 });
