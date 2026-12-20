@@ -648,6 +648,12 @@ test.describe('phone Home', () => {
         await setInlinePageZoom(page, zoom);
         const expectedHeight = Math.max(24, (36 * zoom) / 100);
         expect.soft((await bounds(allThreads)).height).toBeCloseTo(expectedHeight, 0);
+        const optionsHitHeight = await options.evaluate((button) => {
+          const { insetBlockStart, insetBlockEnd } = getComputedStyle(button, '::after');
+          const { height } = button.getBoundingClientRect();
+          return height - parseFloat(insetBlockStart) - parseFloat(insetBlockEnd);
+        });
+        expect.soft(optionsHitHeight).toBeGreaterThanOrEqual(zoom === 100 ? 44 : 24);
         // The scan includes tabs as competing controls on the shortcut's other side.
         await expectNoCompetingHits(headerTargets);
       });

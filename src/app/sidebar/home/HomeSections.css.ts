@@ -11,7 +11,8 @@ import { ListHeaderActionIdle, listInset } from '../ListNavigation.css';
 // At default zoom these controls are 9px apart, so each can use 4px of the gap.
 const headerBlockReach = toRem(4);
 export const HomeOptionsAction = style([
-  touchTarget('22px', '', { blockReach: headerBlockReach }),
+  // The extra start-side reach keeps the 18px face at least 24px tall at 50% zoom.
+  touchTarget('22px', '', { blockReach: headerBlockReach, blockStartReach: toRem(8) }),
   ListHeaderActionIdle,
 ]);
 export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: headerBlockReach }));
