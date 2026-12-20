@@ -1,7 +1,9 @@
 import {
   ClientEvent,
   createClient,
+  MatrixEvent,
   MatrixEventEvent,
+  RoomEvent,
   ThreadEvent,
   type IEvent,
   type MatrixClient,
@@ -38,6 +40,8 @@ import {
   getThreadSummaryReply,
   keepUnopenedThreadEditsShown,
 } from './unopenedThreadEdits';
+import { startClient } from './clientSyncPolicy';
+import { closeClient } from './closeClient';
 import { defined } from '../../../test/utils/defined';
 
 const roomId = '!room:example.org';
@@ -165,6 +169,7 @@ const fixture = (serverThread: () => IEvent[]) => {
       if (path.endsWith('/pushrules/')) return json({ global: {} });
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (path.endsWith('/capabilities')) return json({ capabilities: {} });
+      if (path.endsWith('/joined_rooms')) return json({ joined_rooms: [roomId] });
       if (path.endsWith('/sync')) {
         const next = pendingSyncs.shift();
         if (next) return json(next);
@@ -173,6 +178,7 @@ const fixture = (serverThread: () => IEvent[]) => {
         });
       }
       if (path.endsWith('/messages')) return json({ chunk: [], start: 'start', end: 'end' });
+      if (path.endsWith('/threads')) return json({ chunk: [] });
       if (path.endsWith(`/event/${rootId}`)) return json(withSummary(reply()));
       const event = serverThread().find((candidate) =>
         path.endsWith(`/event/${candidate.event_id}`)
@@ -207,9 +213,12 @@ const fixture = (serverThread: () => IEvent[]) => {
     else pendingSyncs.push(response);
     await settle();
   };
-  const start = async (keep = true) => {
-    if (keep) keepUnopenedThreadEditsShown(mx);
-    void mx.startClient({ threadSupport: true, lazyLoadMembers: true });
+  const start = async (keep: boolean | 'app' = true) => {
+    if (keep === 'app') await startClient(mx);
+    else {
+      if (keep) keepUnopenedThreadEditsShown(mx);
+      void mx.startClient({ threadSupport: true, lazyLoadMembers: true });
+    }
     await vi.waitFor(() => expect(waitingSyncs.length > 0 || pendingSyncs.length > 0).toBe(true));
     await settle();
   };
@@ -550,6 +559,7 @@ describe('edits of unopened threads', () => {
     const sdkListeners = earlier.listeners(MatrixEventEvent.Decrypted);
     const stop = keepUnopenedThreadEditsShown(f.mx);
     try {
+      expect(earlier.listenerCount(MatrixEventEvent.Decrypted)).toBe(sdkListeners.length + 1);
       const { content } = edit('Superseded while decrypting', 150);
       const clear = deferred<{
         clearEvent: { type: string; content: typeof content };
@@ -566,6 +576,107 @@ describe('edits of unopened threads', () => {
     }
   });
 
+  it('drops a decryption wait when recovery redacts the buffered edit without a room redaction', async () => {
+    const f = await streamingThread(false);
+    await f.deliver([encryptedEdit(150)]);
+    const thread = f.thread();
+    const pending = bufferedEdit(thread, 150);
+    const sdkListeners = pending.listeners(MatrixEventEvent.Decrypted);
+    const stop = keepUnopenedThreadEditsShown(f.mx);
+    try {
+      expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(sdkListeners.length + 1);
+      const room = f.room();
+      const onRedaction = vi.fn();
+      room.on(RoomEvent.Redaction, onRedaction);
+      // Standalone root recovery takes the redaction without saving it as a new live event.
+      room.tryApplyRedaction(new MatrixEvent(redaction('$edit-150', 160)), [], false);
+
+      expect(onRedaction).not.toHaveBeenCalled();
+      expect(pending.isRedacted()).toBe(true);
+      expect(thread.replayEvents).not.toContain(pending);
+      expect(pending.listeners(MatrixEventEvent.Decrypted)).toEqual(sdkListeners);
+    } finally {
+      stop();
+    }
+  });
+
+  it('releases a deleted thread when the SDK redacts its last reply', async () => {
+    const f = fixture(() => [reply()]);
+    await f.start(false);
+    await f.deliver([withSummary(reply())]);
+    const room = f.room();
+    // The SDK installs its thread-list deletion handler when it fetches the list.
+    await room.fetchRoomThreads();
+    await f.deliver([reply(), encryptedEdit(150)]);
+    const thread = f.thread();
+    const pending = bufferedEdit(thread, 150);
+    const sdkListeners = pending.listeners(MatrixEventEvent.Decrypted);
+    const stop = keepUnopenedThreadEditsShown(f.mx);
+    try {
+      expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe('$reply');
+      expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(sdkListeners.length + 1);
+
+      room.tryApplyRedaction(new MatrixEvent(redaction('$reply', 160)));
+
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(room.getThread(rootId)?.id).toBeUndefined();
+      expect(pending.listeners(MatrixEventEvent.Decrypted)).toEqual(sdkListeners);
+      expect(getRetainedThreadSummaryReply(thread)).toBeUndefined();
+    } finally {
+      stop();
+    }
+  });
+
+  it('releases edit subscriptions when the app closes the client', async () => {
+    const f = fixture(() => []);
+    await f.start('app');
+    // The app also records synced edits by reply ID, so use a distinct reply in this test.
+    const closingReply = { ...reply(), event_id: '$closing-reply' };
+    const closingEdit = encryptedEdit(150);
+    closingEdit.content['m.relates_to'] = { rel_type: 'm.replace', event_id: '$closing-reply' };
+    await f.deliver([withSummary(closingReply), closingReply, closingEdit]);
+    const pending = bufferedEdit(f.thread(), 150);
+    const listeners = () => pending.listenerCount(MatrixEventEvent.Decrypted);
+    const before = listeners();
+    closeClient(f.mx);
+
+    expect(before - listeners()).toBe(1);
+  });
+
+  it('releases a queued redaction callback after silent SDK initialization', async () => {
+    const f = fixture(() => [reply()]);
+    await f.start(false);
+    const discovery = deferred<void>();
+    f.mx.threadSupportPending = discovery.promise;
+    await f.deliver([withSummary(reply()), reply()]);
+    await f.deliver([edit('Shown', 150)]);
+    const thread = f.thread();
+    const held = bufferedEdit(thread, 150);
+    const event = MatrixEventEvent.BeforeRedaction;
+    const sdkListeners = held.listeners(event);
+    const stop = keepUnopenedThreadEditsShown(f.mx);
+    try {
+      const watching = held.listeners(event).filter((fn) => !sdkListeners.includes(fn));
+      expect(watching).toHaveLength(1);
+      expect(thread.initialEventsFetched).toBe(false);
+      const update = vi.fn();
+      thread.on(ThreadEvent.Update, update);
+      // The SDK discovers an unsupported server in a microtask. Redact the only buffered
+      // edit first, so there is nothing to replay and no ThreadEvent.Update to do the cleanup.
+      Thread.hasServerSideSupport = FeatureSupport.None;
+      delete f.mx.threadSupportPending;
+      discovery.resolve();
+      f.room().tryApplyRedaction(new MatrixEvent(redaction('$edit-150', 160)), [], false);
+      expect(held.isRedacted()).toBe(true);
+      await discovery.promise;
+      expect(thread.initialEventsFetched).toBe(true);
+      expect(update).not.toHaveBeenCalled();
+      expect(held.listeners(event).filter((fn) => watching.includes(fn))).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
   it.each(['forget', 'stop'])('releases room subscriptions on %s', async (end) => {
     const f = await streamingThread(false);
     await f.deliver([edit('Shown', 150)]);
@@ -575,8 +686,10 @@ describe('edits of unopened threads', () => {
     const pending = bufferedEdit(f.thread(), 149);
     const counts = () => [
       room.listenerCount(ThreadEvent.Update),
+      room.listenerCount(ThreadEvent.Delete),
       shown.listenerCount(MatrixEventEvent.BeforeRedaction),
       pending.listenerCount(MatrixEventEvent.Decrypted),
+      pending.listenerCount(MatrixEventEvent.BeforeRedaction),
     ];
     const before = counts();
     const stop = keepUnopenedThreadEditsShown(f.mx);
@@ -617,6 +730,7 @@ describe('edits of unopened threads', () => {
       const sdkListeners = first.listeners(redacted);
       stop = keepUnopenedThreadEditsShown(f.mx);
       const watcherListeners = first.listeners(redacted).filter((fn) => !sdkListeners.includes(fn));
+      expect(watcherListeners).toHaveLength(1);
       expect(target.replacingEvent()).toBe(first);
 
       await f.deliver([edit('The build passed.', 151)]);

@@ -175,6 +175,7 @@ const watchRoomEdits = (room: Room) => {
     watching?.decrypting.forEach((stop) => stop());
     summarizedReplies.delete(thread);
   };
+  room.on(ThreadEvent.Delete, stopThread);
 
   const showThreadEdits = (thread: Thread, redactedTarget?: MatrixEvent): boolean => {
     if (stopped) return false;
@@ -235,8 +236,8 @@ const watchRoomEdits = (room: Room) => {
       };
       const onRedaction = () => {
         queueMicrotask(() => {
-          if (thread.initialEventsFetched || threads.get(thread)?.shown.get(target)?.stop !== stop)
-            return;
+          if (threads.get(thread)?.shown.get(target)?.stop !== stop) return;
+          if (thread.initialEventsFetched) return stopThread(thread);
           const visible = target.replacingEvent() === edit && isHeldReply(thread, target);
           if (showThreadEdits(thread, visible ? target : undefined) || visible)
             thread.emit(ThreadEvent.Update, thread);
@@ -247,23 +248,30 @@ const watchRoomEdits = (room: Room) => {
     });
 
     decrypting.forEach((stop, edit) => {
-      if (pending?.has(edit)) return;
-      decrypting.delete(edit);
-      stop();
+      if (!pending?.has(edit)) stop();
     });
     pending?.forEach((edit) => {
       if (decrypting.has(edit)) return;
       const stop = () => {
+        decrypting.delete(edit);
         edit.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+        edit.removeListener(MatrixEventEvent.BeforeRedaction, onRedaction);
+      };
+      const onRedaction = () => {
+        if (decrypting.get(edit) !== stop) return;
+        // Recovery removes the buffered edit without announcing a room redaction.
+        stop();
+        if (!shown.size && !decrypting.size) threads.delete(thread);
       };
       const onDecrypted = () => {
-        if (thread.initialEventsFetched || threads.get(thread)?.decrypting.get(edit) !== stop)
-          return;
+        if (decrypting.get(edit) !== stop) return;
+        if (thread.initialEventsFetched) return stopThread(thread);
         // A failed attempt emits Decrypted too. Stay subscribed for a later key while buffered.
         if (!edit.isDecryptionFailure() && showThreadEdits(thread))
           thread.emit(ThreadEvent.Update, thread);
       };
       edit.on(MatrixEventEvent.Decrypted, onDecrypted);
+      edit.on(MatrixEventEvent.BeforeRedaction, onRedaction);
       decrypting.set(edit, stop);
     });
 
@@ -276,6 +284,7 @@ const watchRoomEdits = (room: Room) => {
     showThreadEdits,
     stop: () => {
       stopped = true;
+      room.removeListener(ThreadEvent.Delete, stopThread);
       threads.forEach((_watching, thread) => stopThread(thread));
       room.getThreads().forEach((thread) => summarizedReplies.delete(thread));
     },
