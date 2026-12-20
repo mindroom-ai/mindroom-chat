@@ -331,13 +331,17 @@ const makeAttachmentAccess = (
     append: vi.fn((_roomId, items) => store.set(board, { type: 'PUT', item: items })),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
-    claim: (items, mode) => {
-      const batch = claimAttachmentBatch(store, items, access, mode);
+    claim: (selection) => {
+      const batch = claimAttachmentBatch(
+        store,
+        Array.isArray(selection) ? selection : { ...selection, draftKey: selection.captionKey },
+        access
+      );
       batches.push(batch);
       if (detachOnClaim)
         access.release(
           '',
-          items.map(({ file }) => file)
+          batch.items.map(({ file }) => file)
         );
       return batch;
     },

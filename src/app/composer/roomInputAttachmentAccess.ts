@@ -53,7 +53,10 @@ export type AttachmentBatch = {
 
 type BatchMember = { item: TUploadItem; rollbackOnly?: boolean; bound?: boolean };
 // A companion capture enrolls only ready files and the exact caption's rollback remainder.
-type CompanionCapture = { captionKey?: string };
+type CompanionCapture = { captionKey?: string; draftKey?: string };
+
+export const targetsUploadDraft = (target: string | null | undefined, draftKey?: string) =>
+  target === undefined || target === (draftKey ?? null);
 
 const createFileState = () => {
   const reservation = atom(0);
@@ -150,25 +153,24 @@ const reserveFiles = (batch: AttachmentBatch, before: TUploadItem[], after: TUpl
 
 export const claimAttachmentBatch = (
   store: ReturnType<typeof createStore>,
-  items: TUploadItem[],
-  origin?: RoomInputAttachmentAccess,
-  companions?: CompanionCapture
+  selection: TUploadItem[] | CompanionCapture,
+  origin?: RoomInputAttachmentAccess
 ): AttachmentBatch => {
-  const key = companions?.captionKey;
-  const boundFiles =
-    key !== undefined && origin?.board
-      ? new Set(
-          store
-            .get(origin.board.rows)
-            .flatMap((row) => (row.key === key && row.caption ? [row.item.file] : []))
-        )
-      : undefined;
-  const members = items.flatMap((item): BatchMember[] => {
-    if (!companions) return [{ item }];
-    const bound = boundFiles?.has(item.file);
-    const rollbackOnly = !isUploadItemReady(item);
-    return bound || !rollbackOnly ? [{ item, bound, rollbackOnly }] : [];
-  });
+  if (Array.isArray(selection))
+    return createAttachmentBatch(
+      store,
+      selection.map((item) => ({ item })),
+      origin
+    );
+  const { captionKey, draftKey } = selection;
+  const members = origin?.board
+    ? store.get(origin.board.rows).flatMap(({ item, key, caption }): BatchMember[] => {
+        if (!targetsUploadDraft(key, draftKey) || isAttachmentClaimed(item)) return [];
+        const bound = Boolean(caption) && key === captionKey;
+        const rollbackOnly = !isUploadItemReady(item);
+        return bound || !rollbackOnly ? [{ item, bound, rollbackOnly }] : [];
+      })
+    : [];
   return createAttachmentBatch(store, members, origin);
 };
 
@@ -286,7 +288,7 @@ export type RoomInputAttachmentAccess = {
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, item: TUploadItem, error: unknown) => void;
-  claim: (items: TUploadItem[], companions?: CompanionCapture) => AttachmentBatch;
+  claim: (selection: TUploadItem[] | CompanionCapture) => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
 };

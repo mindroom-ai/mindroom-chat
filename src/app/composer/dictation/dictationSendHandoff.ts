@@ -247,9 +247,7 @@ export const handoffComposerDictationSend = (
   const pendingMarks = editor.marks ? { ...editor.marks } : null;
   const savedSelection =
     params.savedSelection ?? (editor.selection ? structuredClone(editor.selection) : null);
-  const batch = attachments.claim(attachments.snapshot().staged, {
-    captionKey: params.recovery?.key,
-  });
+  const batch = attachments.claim({ captionKey: params.recovery?.key });
   const rootModel =
     !ask &&
     !params.forkFrom &&

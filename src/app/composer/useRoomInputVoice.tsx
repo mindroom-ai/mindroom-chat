@@ -686,7 +686,7 @@ export const useRoomInputVoice = ({
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
       const recovery = content ? captureAdopted?.() : undefined;
-      const batch = attachmentAccess.claim(staged, { captionKey: recovery?.key });
+      const batch = attachmentAccess.claim(pastesMissing ? [] : { captionKey: recovery?.key });
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,

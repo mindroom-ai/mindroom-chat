@@ -154,7 +154,7 @@ const makeTestAttachments = (store: ReturnType<typeof createStore>) => ({
   remove: vi.fn(),
   release: vi.fn(),
   upload: () => undefined,
-  claim: (items: TUploadItem[]) => claimAttachmentBatch(store, items),
+  claim: (items) => claimAttachmentBatch(store, items),
   protectPasteItems: () => () => undefined,
   subscribe: () => () => undefined,
 });

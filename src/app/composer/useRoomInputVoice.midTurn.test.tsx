@@ -110,12 +110,13 @@ const setup = (
 
   const stagedList = extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined);
   const attachments: RoomInputAttachmentAccess = {
+    board: stagedList,
     snapshot: () => ({ staged: store.get(stagedList) }),
     append: vi.fn(),
     remove: vi.fn(),
     release: vi.fn(),
     upload: (file) => store.get(roomUploadAtomFamily(file)),
-    claim: (items) => claimAttachmentBatch(store, items),
+    claim: (items) => claimAttachmentBatch(store, items, attachments),
     protectPasteItems: () => () => undefined,
     subscribe: () => () => undefined,
   };

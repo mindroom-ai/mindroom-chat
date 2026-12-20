@@ -24,7 +24,7 @@ import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
 import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
-import { UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
+import { isUploadItemReady, UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
@@ -279,8 +279,11 @@ vi.mock('./useRoomInputAttachments', () => ({
         },
         protectPasteItems: () => () => {},
         upload: (file: TUploadContent) => state.uploads.find((upload) => upload.file === file),
-        claim: (items: TUploadItem[], companions?: Parameters<typeof claimAttachmentBatch>[3]) =>
-          claimAttachmentBatch(store, items, undefined, companions),
+        claim: (selection: Parameters<typeof claimAttachmentBatch>[1]) =>
+          claimAttachmentBatch(
+            store,
+            Array.isArray(selection) ? selection : state.staged.filter(isUploadItemReady)
+          ),
         release: () => {},
         append: () => {},
         subscribe: () => () => {},

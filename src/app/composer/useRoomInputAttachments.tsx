@@ -346,7 +346,12 @@ export const useRoomInputAttachments = ({
         const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
         store.set(getTargetAtom(target), { type: 'REPLACE', item, replacement: next });
       },
-      claim: (items, companions) => claimAttachmentBatch(store, items, boardAccess, companions),
+      claim: (selection) =>
+        claimAttachmentBatch(
+          store,
+          Array.isArray(selection) ? selection : { ...selection, draftKey: current.current.draftKey },
+          boardAccess
+        ),
       protectPasteItems,
       subscribe: (listener) => {
         let subscribed = true;

@@ -16,7 +16,7 @@ import {
   pendingUploadSendsAtom,
   type PendingUploadSend,
 } from './pendingUploadSend';
-import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentAccess';
+import { roomUploadAtomFamily, targetsUploadDraft, updateClaimedItem } from './roomInputAttachmentAccess';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
@@ -748,7 +748,7 @@ export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftV
 
 export const uploadItemsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
   get(board.rows).flatMap(({ item, key: target }) =>
-    target === undefined || target === (key ?? null) ? [item] : []
+    targetsUploadDraft(target, key) ? [item] : []
   );
 
 export type RecoverableReply = ReplySelection & { view?: ConversationDraftView; taken?: true };
