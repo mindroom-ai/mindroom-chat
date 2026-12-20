@@ -9,6 +9,7 @@ import {
 import {
   bounds,
   expectNoCompetingHits,
+  expectPageZoom,
   measureHitAreas,
   setInlinePageZoom,
 } from '../helpers/hitAreas';
@@ -639,26 +640,40 @@ test.describe('phone Home', () => {
     };
     const allThreads = nav.getByRole('link', { name: 'All threads', exact: true });
     const options = nav.getByRole('button', { name: 'Home Options', exact: true });
-    const headerTargets = options.or(allThreads);
+    const zoomHome = async (zoom: number) => {
+      await setInlinePageZoom(page, zoom);
+      await expectPageZoom(page, zoom);
+      const expectedHeight = Math.max(24, (36 * zoom) / 100);
+      await expect
+        .poll(async () => (await bounds(allThreads)).height)
+        .toBeCloseTo(expectedHeight, 0);
+    };
     await checkRows(allThreads);
-    expect(await measureHitAreas(page, headerTargets)).toEqual({ checked: 2, misses: [] });
+    const defaultHits = await measureHitAreas(page, options.or(allThreads));
+    expect(defaultHits).toEqual({ checked: 2, misses: [] });
     for (const zoom of [100, 90, 50]) {
       // eslint-disable-next-line no-await-in-loop
       await test.step(`Home shortcut hit boundaries at ${zoom}% Page Zoom`, async () => {
-        await setInlinePageZoom(page, zoom);
-        const expectedHeight = Math.max(24, (36 * zoom) / 100);
-        expect.soft((await bounds(allThreads)).height).toBeCloseTo(expectedHeight, 0);
-        const optionsHitHeight = await options.evaluate((button) => {
+        await zoomHome(zoom);
+        const optionsHit = await options.evaluate((button) => {
           const { insetBlockStart, insetBlockEnd } = getComputedStyle(button, '::after');
-          const { height } = button.getBoundingClientRect();
-          return height - parseFloat(insetBlockStart) - parseFloat(insetBlockEnd);
+          const { height, bottom } = button.getBoundingClientRect();
+          return {
+            height: height - parseFloat(insetBlockStart) - parseFloat(insetBlockEnd),
+            bottom: bottom - parseFloat(insetBlockEnd),
+          };
         });
-        expect.soft(optionsHitHeight).toBeGreaterThanOrEqual(zoom === 100 ? 44 : 24);
-        // The scan includes tabs as competing controls on the shortcut's other side.
-        await expectNoCompetingHits(headerTargets);
+        const threadsHitTop = await allThreads.evaluate(
+          (link) =>
+            link.getBoundingClientRect().top +
+            parseFloat(getComputedStyle(link, '::after').insetBlockStart)
+        );
+        expect.soft(optionsHit.height).toBeGreaterThanOrEqual(zoom === 100 ? 44 : 24);
+        expect.soft(optionsHit.bottom).toBeLessThanOrEqual(threadsHitTop + 0.1);
+        await expectNoCompetingHits(allThreads);
       });
     }
-    await setInlinePageZoom(page, 100);
+    await zoomHome(100);
     await nav.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
     await checkRows(
       roomLink(nav.getByTestId('home-direct-section'), humanDm),

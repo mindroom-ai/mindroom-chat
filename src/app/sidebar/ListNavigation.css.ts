@@ -1,7 +1,6 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SCROLLED_BENEATH_ATTRIBUTE } from '../ui/glass/useScrolledBeneath';
-import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
 
 // Keep secondary copy readable on palettes with softer foregrounds; apply only one tint.
 export const quietNavInk = 'color-mix(in srgb, currentColor 89%, transparent)';
@@ -51,8 +50,6 @@ export const ListHeaderActionIdle = style({
     },
   },
 });
-
-export const ListHeaderAction = style([LoneTouchTarget, ListHeaderActionIdle]);
 
 export const ListInset = style({ selectors: { '&&': { paddingInlineStart: listInset } } });
 
