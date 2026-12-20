@@ -158,10 +158,10 @@ export function ViewerOverlay({
   );
 }
 
-type OpenButtonProps = ButtonOptions & {
+type OpenButtonProps = Omit<ButtonOptions, 'buttonText'> & {
   body: string;
   status: AttachmentActionStatus;
-  /** The label without `buttonText`, such as "Open File". */
+  /** The non-error label, such as "Open File". */
   defaultText: string;
   iconOnly?: boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
@@ -176,7 +176,6 @@ export function OpenButton({
   iconOnly,
   buttonRef,
   onOpen,
-  buttonText,
   errorButtonText,
   buttonSize = 'lg',
 }: OpenButtonProps) {
@@ -206,9 +205,7 @@ export function OpenButton({
     );
   }
 
-  const label = failed
-    ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed'))
-    : (buttonText ?? defaultText);
+  const label = failed ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed')) : defaultText;
   return (
     <KitButton
       ref={buttonRef}
@@ -235,11 +232,10 @@ type RenderPdfViewerProps = {
   headerActions?: ReactNode;
 };
 
-type ReadPdfFileProps = AttachmentProps &
-  ButtonOptions & {
-    iconOnly?: boolean;
-    renderViewer: (props: RenderPdfViewerProps) => ReactNode;
-  };
+type ReadPdfFileProps = AttachmentProps & {
+  iconOnly?: boolean;
+  renderViewer: (props: RenderPdfViewerProps) => ReactNode;
+};
 
 /** Loads a PDF attachment into an object URL and shows it in a viewer until it closes. */
 export function ReadPdfFile({
@@ -250,7 +246,6 @@ export function ReadPdfFile({
   owner,
   iconOnly,
   renderViewer,
-  ...buttonOptions
 }: ReadPdfFileProps) {
   const { t } = useTranslation();
   const opener = useRef<HTMLButtonElement>(null);
@@ -273,7 +268,6 @@ export function ReadPdfFile({
         </ViewerOverlay>
       )}
       <OpenButton
-        {...buttonOptions}
         body={body}
         status={status}
         defaultText={t('sharedUi.fileContent.openPdf')}
