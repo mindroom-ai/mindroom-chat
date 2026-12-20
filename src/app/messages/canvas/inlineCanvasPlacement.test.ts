@@ -284,7 +284,9 @@ describe('inline Canvas projection', () => {
     'reconciles a $phase claim at run expiry (evicted first: $evictFirst)',
     ({ phase, evictFirst }) => {
       vi.useFakeTimers();
-      onTestFinished(() => vi.useRealTimers());
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       const fixture = makeUiRoom();
       const now = Date.now();
       fixture.room.currentState.setStateEvents([
