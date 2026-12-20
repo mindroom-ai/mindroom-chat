@@ -1401,24 +1401,29 @@ describe('the minimized bar', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('announces the paused camera and keeps Stop in the minimized bar with focus return', () => {
+  it('shows a short paused camera status in the minimized bar and keeps Stop working', () => {
     agentCall({ roomId: room.roomId });
     calls.state = { ...calls.state!, visualSource: 'camera', copilotStatus: 'camera-paused' };
-    const { rerender } = renderPanel({ frame: frame(true) });
+    store.set(getCallWindowSettingsAtom(USER), {
+      mode: 'floating',
+      rect: { x: 600, y: 240, width: 340, height: 480 },
+    });
+    renderInWindow();
+    press('Minimize');
+
     const bar = screen.getByRole('group', { name: 'Move minimized call window' });
-    expect(
-      within(bar)
-        .getByText(/Camera paused/)
-        .getAttribute('aria-live')
-    ).toBe('polite');
+    const fullStatus = 'Camera paused. It will resume when available.';
+    expect(within(bar).getByText('camera')).toBeTruthy();
+    expect(within(bar).getByText('Paused').closest('[aria-live="polite"]')).not.toBeNull();
+    expect(within(bar).getByText(fullStatus).closest('[aria-live="polite"]')).not.toBeNull();
     const stop = within(bar).getByRole('button', { name: 'Stop Camera' });
     stop.focus();
     fireEvent.click(stop);
     expect(setScreenShare).toHaveBeenCalledExactlyOnceWith(false);
     expect(document.activeElement).toBe(bar);
 
-    rerender(panel({ frame: frame() }));
-    expect(screen.getByText(/Camera paused/).closest('[role="status"]')).not.toBeNull();
+    press('Expand');
+    expect(screen.getByText(fullStatus).closest('[role="status"]')).not.toBeNull();
     press('Stop Camera');
     expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
   });

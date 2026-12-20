@@ -153,7 +153,14 @@ export type BarContent = {
   faces?: ReactNode;
   status?: string;
   controls?: ReactNode;
-  visual?: { source?: string; text: string; stopLabel: string; camera: boolean; stop: () => void };
+  visual?: {
+    source?: string;
+    text: string;
+    shortText?: string;
+    stopLabel: string;
+    camera: boolean;
+    stop: () => void;
+  };
   closes?: boolean;
 };
 
@@ -183,6 +190,7 @@ export function CallViewChrome(props: CallViewChromeProps) {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // A call not joined yet shows only its title, Expand and Close in the window's line.
   const status = frame?.bar ? bar && (bar.visual?.text ?? bar.status ?? subtitle) : subtitle;
+  const shortStatus = frame?.bar ? bar?.visual?.shortText : undefined;
   // The docked panel's title takes the focus Dock hands it (the window's handle takes Float's).
   const titleRef = useRef<HTMLHeadingElement>(null);
   const heading = (
@@ -199,7 +207,14 @@ export function CallViewChrome(props: CallViewChromeProps) {
       </Text>
       {status && (
         <Text size="T200" priority="300" truncate aria-live="polite">
-          {status}
+          {shortStatus ? (
+            <>
+              <span aria-hidden="true">{shortStatus}</span>
+              <span className="visually-hidden">{status}</span>
+            </>
+          ) : (
+            status
+          )}
         </Text>
       )}
     </div>

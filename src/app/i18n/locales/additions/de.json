@@ -977,6 +977,7 @@
         "preview": "Lokale Kameravorschau",
         "flip": "Front-/Rückkamera wechseln",
         "cameraPaused": "Kamera pausiert. Die Freigabe wird fortgesetzt, sobald die Kamera verfügbar ist.",
+        "cameraPausedShort": "Pausiert",
         "iosCameraResume": "Wenn iOS die Kamera unterbricht oder du die App wechselst, wird die Freigabe dieser Kamera im selben Anruf automatisch fortgesetzt, sobald sie wieder verfügbar ist. Du kannst die Freigabe jederzeit beenden, auch während der Pause.",
         "cameraRequires": "Die Kamerafreigabe erfordert einen privaten Anruf mit einem Agenten, der die Liveansicht der Kamera unterstützt.",
         "cameraUnavailable": "Die Kamera konnte nicht verwendet werden. Prüfe den Kamerazugriff und versuche es erneut."

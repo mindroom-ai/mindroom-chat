@@ -35,6 +35,7 @@ export function useVisualShareStatus(state: CallState) {
               ? 'featureUi.calls.panel.nativeScreenShareConnecting'
               : 'featureUi.calls.visual.screen'
         );
+  const shortText = paused ? t('featureUi.calls.visual.cameraPausedShort') : undefined;
   const stopLabel = t(
     visualSource === 'camera'
       ? 'featureUi.call.controls.stopCamera'
@@ -46,5 +47,5 @@ export function useVisualShareStatus(state: CallState) {
             ? 'featureUi.calls.panel.shareCancel'
             : 'featureUi.call.controls.stopScreenshare'
   );
-  return { source, text, stopLabel };
+  return { source, text, shortText, stopLabel };
 }
