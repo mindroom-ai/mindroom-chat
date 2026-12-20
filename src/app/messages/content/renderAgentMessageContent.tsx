@@ -77,11 +77,9 @@ import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { WorkflowQuestionCard } from '../workflow-run/WorkflowQuestionCard';
 import { WorkflowRunCard } from '../workflow-run/WorkflowRunCard';
 import { workflowRunCardUpdatedAt } from '../workflow-run/workflowRunLabels';
-import { readAgentNoticeMarker } from '../agentNoticeMarker';
+import { readAgentNoticeMarker, renderWakeNoticeMarker } from '../agentNoticeMarker';
 import { readAgentCard, readResolvedAgentNotice } from '../../matrix/protocol/agentNotices';
 import { TriggerHealthNotice } from '../TriggerHealthNotice';
-import { TriggerWakeMarker } from '../TriggerWakeMarker';
-import { TodoPokeMarker } from '../TodoPokeMarker';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { InlineCanvasAnswerSlot, InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
 import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
@@ -628,21 +626,14 @@ function AgentTextMessage({
     const notice = readResolvedAgentNotice(resolved.content);
     if (notice?.kind === 'trigger-health')
       return <TriggerHealthNotice health={notice.health} roomId={roomId} />;
-    if (notice?.kind === 'trigger-wake') {
-      return (
-        <TriggerWakeMarker wake={notice.wake} ts={options.ts ?? mEvent?.getTs()} roomId={roomId} />
+    if (notice)
+      return renderWakeNoticeMarker(
+        notice,
+        options.ts ?? mEvent?.getTs(),
+        roomId,
+        options.displayName,
+        notice.kind === 'todo-poke' ? mEvent?.getSender() : undefined
       );
-    }
-    if (notice?.kind === 'todo-poke') {
-      return (
-        <TodoPokeMarker
-          poke={notice.poke}
-          ts={options.ts ?? mEvent?.getTs()}
-          senderDisplayName={options.displayName}
-          senderId={mEvent?.getSender()}
-        />
-      );
-    }
   }
 
   const resolvedPhase = longTextSource && readReplyPhase(resolved.content);

@@ -1,3 +1,5 @@
+import { isRecord } from '../lib/isRecord';
+
 export const MODEL_REQUEST = 'io.mindroom.models.request';
 export const MODEL_RESPONSE = 'io.mindroom.models.response';
 export const MODEL_SELECTION = 'io.mindroom.model_selection';
@@ -93,12 +95,10 @@ export type ModelSelectionResult = {
   override?: string | null;
   error?: string;
 };
-const record = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown, max = 1024): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= max;
 const bounded = (v: unknown): v is Record<string, unknown> => {
-  if (!record(v)) return false;
+  if (!isRecord(v)) return false;
   try {
     return new TextEncoder().encode(JSON.stringify(v)).length <= 65536;
   } catch {
@@ -139,11 +139,12 @@ const scope = (v: Record<string, unknown>): boolean =>
 /** Structured selection sent by the picker, not a message that merely spells the command. */
 export const isModelPickerSelection = (
   v: unknown
-): v is Pick<
-  ModelSelectionResult,
-  'version' | 'operation' | 'model' | 'runtime_user_id' | 'runtime_device_id'
-> =>
-  record(v) &&
+): v is Record<string, unknown> &
+  Pick<
+    ModelSelectionResult,
+    'version' | 'operation' | 'model' | 'runtime_user_id' | 'runtime_device_id'
+  > =>
+  isRecord(v) &&
   v.version === 1 &&
   str(v.runtime_user_id) &&
   str(v.runtime_device_id, 255) &&
@@ -156,17 +157,17 @@ export const parseModelCatalogPayload = (agents: unknown, entries: unknown, sele
     !agents.every((v) => str(v)) ||
     !Array.isArray(entries) ||
     entries.length > 256 ||
-    !record(selection) ||
+    !isRecord(selection) ||
     !(selection.override === null || str(selection.override)) ||
     !Array.isArray(selection.inherited) ||
-    !selection.inherited.every((v) => record(v) && str(v.entity) && str(v.model))
+    !selection.inherited.every((v) => isRecord(v) && str(v.entity) && str(v.model))
   )
     return undefined;
   const models: ModelCatalogEntry[] = [];
   const keys = new Set<string>();
   for (const m of entries) {
     if (
-      !record(m) ||
+      !isRecord(m) ||
       !str(m.key) ||
       keys.has(m.key) ||
       !str(m.provider) ||
@@ -233,10 +234,7 @@ export const parseModelSelectionResult = (value: unknown): ModelSelectionResult 
     !bounded(value) ||
     !scope(value) ||
     !str(value.command_event_id) ||
-    !str(value.runtime_user_id) ||
-    !str(value.runtime_device_id, 255) ||
-    !['set', 'reset'].includes(value.operation as string) ||
-    (value.operation === 'set' ? !str(value.model) : value.model !== undefined) ||
+    !isModelPickerSelection(value) ||
     !['applied', 'rejected'].includes(value.status as string) ||
     (value.error !== undefined && !str(value.error))
   )

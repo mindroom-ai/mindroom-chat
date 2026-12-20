@@ -1272,17 +1272,17 @@ test('the short account popout keeps controls reachable with or without a tall p
           .getByRole('menu')
           .filter({ has: page.getByRole('menuitem', { name: 'Settings', exact: true }) });
         const note = readingNote(page);
-        if (enabled) {
-          await expect(note).toHaveCount(1);
-          await note.evaluate((input) => {
+        const growNoteForm = () =>
+          note.evaluate((input) => {
             const form = input.closest('form')!;
             form.style.minBlockSize = '560px';
             form.querySelector('button')!.disabled = true;
           });
+        await expect(note).toHaveCount(enabled ? 1 : 0);
+        if (enabled) {
+          await growNoteForm();
           await expect(page.getByRole('button', { name: 'Save note' })).toBeDisabled();
           await expect(menu.getByRole('textbox')).toHaveCount(0);
-        } else {
-          await expect(note).toHaveCount(0);
         }
         const hitTarget = (item: Locator, full = false) =>
           item.evaluate((element, requireFullHeight) => {
@@ -1324,13 +1324,7 @@ test('the short account popout keeps controls reachable with or without a tall p
         await page.keyboard.press('Enter');
         const settings = menu.getByRole('menuitem', { name: 'Settings', exact: true });
         await expect(settings).toBeFocused();
-        if (enabled) {
-          await note.evaluate((input) => {
-            const form = input.closest('form')!;
-            form.style.minBlockSize = '560px';
-            form.querySelector('button')!.disabled = true;
-          });
-        }
+        if (enabled) await growNoteForm();
         await expect.poll(() => hitTarget(settings)).toBe(true);
         for (const name of ['Add account', 'Log out']) {
           await page.keyboard.press('ArrowDown');

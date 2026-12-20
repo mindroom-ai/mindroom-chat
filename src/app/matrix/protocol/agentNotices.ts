@@ -18,6 +18,8 @@ const readWakeNotice = (content: Record<string, unknown>) => {
   return poke ? { kind: 'todo-poke' as const, poke } : null;
 };
 
+export type AgentWakeNotice = NonNullable<ReturnType<typeof readWakeNotice>>;
+
 /** Notices the text renderer can recognize after resolving a long-text source. */
 export const readResolvedAgentNotice = (content: Record<string, unknown>) => {
   const health = readTriggerHealth(content);

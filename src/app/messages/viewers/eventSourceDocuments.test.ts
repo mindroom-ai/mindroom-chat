@@ -220,31 +220,23 @@ describe('buildEventSourceBundle', () => {
     const newContent = { body: 'After', [key]: 'edited marker' };
     await decryptWith(edit, { 'm.new_content': newContent });
     let reads = 0;
-    const withGetter = {
-      get unreadable() {
-        reads += 1;
-        throw new Error('not JSON data');
-      },
+    const unreadable = () => {
+      reads += 1;
+      throw new Error('not JSON data');
     };
+    const withGetter = Object.defineProperty({}, 'unreadable', {
+      enumerable: true,
+      configurable: true,
+      get: unreadable,
+    });
     Object.assign(event.event, { unsigned: { [key]: 'wire marker' } });
     const originalBundle = buildEventSourceBundle(event);
     expect(originalBundle.docs.map(({ kind }) => kind)).toEqual(['decrypted', 'encrypted']);
     expect(originalBundle.rawAll).not.toContain(key);
     event.makeReplaced(edit);
-    Object.defineProperty(original.nested[0], key, {
-      enumerable: true,
-      get: () => {
-        reads += 1;
-        throw new Error('not JSON data');
-      },
-    });
+    Object.defineProperty(original.nested[0], key, { enumerable: true, get: unreadable });
     nested.push(withGetter);
-    Object.defineProperty(nested, '2', {
-      get: () => {
-        reads += 1;
-        throw new Error('not JSON data');
-      },
-    });
+    Object.defineProperty(nested, '2', { get: unreadable });
     const bundle = buildEventSourceBundle(event);
     expect(bundle.docs.map(({ kind }) => kind)).toEqual(['original', 'latestEdit', 'encrypted']);
     expect(JSON.stringify(bundle)).not.toContain(key);

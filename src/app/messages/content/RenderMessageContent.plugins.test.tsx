@@ -304,15 +304,16 @@ describe('RenderMessageContent with client plugins', () => {
     expect(renderer!.root.findAllByType('button')).not.toHaveLength(0);
   });
 
-  it('keeps a native checklist even when the decorator replaces prose', () => {
-    const shown = render(
+  const renderAlternateHtml = (formatted_body: string) =>
+    render(
       AGENT,
-      text({
-        decoration: 'alternate',
-        format: 'org.matrix.custom.html',
-        formatted_body: '<ul><li>[x] Done</li><li>[ ] Next</li></ul><p>Checklist complete.</p>',
-      }),
+      text({ decoration: 'alternate', format: 'org.matrix.custom.html', formatted_body }),
       { timelineAnswer: true }
+    );
+
+  it('keeps a native checklist even when the decorator replaces prose', () => {
+    const shown = renderAlternateHtml(
+      '<ul><li>[x] Done</li><li>[ ] Next</li></ul><p>Checklist complete.</p>'
     );
     expect(shown).toContain('Done');
     expect(shown).toContain('Next');
@@ -334,14 +335,8 @@ describe('RenderMessageContent with client plugins', () => {
 
   it('keeps a link the native renderer makes from a bare URL while replacing trailing prose', () => {
     const url = 'https://example.org/field-guide';
-    const shown = render(
-      AGENT,
-      text({
-        decoration: 'alternate',
-        format: 'org.matrix.custom.html',
-        formatted_body: `<p>Read the <strong>guide at ${url}</strong></p><p>Native answer</p>`,
-      }),
-      { timelineAnswer: true }
+    const shown = renderAlternateHtml(
+      `<p>Read the <strong>guide at ${url}</strong></p><p>Native answer</p>`
     );
     expect(shown).toContain('Alternate prose');
     expect(shown).not.toContain('Native answer');
@@ -355,15 +350,7 @@ describe('RenderMessageContent with client plugins', () => {
     ['<code>the index</code>', ''],
     ['<a href="https://example.org">the guide</a>', '<p>Separate answer.</p>'],
   ])('keeps an inline run containing %s intact before %j', (control, trailing) => {
-    const shown = render(
-      AGENT,
-      text({
-        decoration: 'alternate',
-        format: 'org.matrix.custom.html',
-        formatted_body: `See ${control} for details.${trailing}`,
-      }),
-      { timelineAnswer: true }
-    );
+    const shown = renderAlternateHtml(`See ${control} for details.${trailing}`);
     expect(shown).toContain(' for details.');
     expect(shown).not.toContain('Separate answer.');
     if (trailing) expect(shown).toContain('Alternate prose');

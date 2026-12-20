@@ -27,6 +27,9 @@ vi.mock('../../plugins/pluginEntries', () => ({
 const USER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
 
+const makeRoom = () =>
+  new Room('!room:example.org', createClient({ baseUrl: 'https://example.org' }), USER);
+
 const message = (
   id: string,
   rel_type?: string,
@@ -49,23 +52,35 @@ const message = (
     },
   });
 
-it('tracks a restored root through reply arrival and older linked thread history', async () => {
+const withThreadRoom = async (run: (room: Room) => Promise<void>) => {
   const previousSupport = Thread.hasServerSideSupport;
   Thread.hasServerSideSupport = FeatureSupport.Stable;
-  const userId = '@reader:example.org';
-  const fetchFn = vi.fn<typeof fetch>();
-  const mx = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
-  mx.store.storeRoom(room);
-  const root = message('$root');
-  const historyTimelines = [room.getLiveTimeline()];
-  const latest = () =>
-    indexMessageConversations(room.getLiveTimeline().getEvents(), room.getUnfilteredTimelineSet(), {
-      room,
-      historyTimelines,
-    })(root, '$root');
   try {
+    const fetchFn = vi.fn<typeof fetch>();
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER, fetchFn });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const room = new Room('!room:example.org', mx, USER, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    await run(room);
+    expect(fetchFn).not.toHaveBeenCalled();
+  } finally {
+    Thread.hasServerSideSupport = previousSupport;
+  }
+};
+
+it('tracks a restored root through reply arrival and older linked thread history', () =>
+  withThreadRoom(async (room) => {
+    const root = message('$root');
+    const historyTimelines = [room.getLiveTimeline()];
+    const latest = () =>
+      indexMessageConversations(
+        room.getLiveTimeline().getEvents(),
+        room.getUnfilteredTimelineSet(),
+        {
+          room,
+          historyTimelines,
+        }
+      )(root, '$root');
     await room.addLiveEvents([root], { fromCache: true, addToState: false });
     expect(latest()).toEqual({
       threadId: undefined,
@@ -154,31 +169,20 @@ it('tracks a restored root through reply arrival and older linked thread history
         unmount();
       }
     }
-    expect(fetchFn).not.toHaveBeenCalled();
-  } finally {
-    Thread.hasServerSideSupport = previousSupport;
-  }
-});
+  }));
 
-it('ignores a bundled replyToEvent until the reply is loaded in the timeline', async () => {
-  const previousSupport = Thread.hasServerSideSupport;
-  Thread.hasServerSideSupport = FeatureSupport.Stable;
-  const fetchFn = vi.fn<typeof fetch>();
-  const mx = createClient({ baseUrl: 'https://example.org', userId: USER, fetchFn });
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const room = new Room('!room:example.org', mx, USER, { timelineSupport: true });
-  mx.store.storeRoom(room);
-  const root = message('$root');
-  const reply = message('$reply', 'm.thread');
-  root.setUnsigned({
-    'm.relations': {
-      'm.thread': { count: 1, current_user_participated: false, latest_event: reply.event },
-    },
-  });
-  const load = (event: MatrixEvent) =>
-    room.addLiveEvents([event], { fromCache: true, addToState: false });
-  const latest = () => indexMessageConversations([root], undefined, { room })(root, '$root');
-  try {
+it('ignores a bundled replyToEvent until the reply is loaded in the timeline', () =>
+  withThreadRoom(async (room) => {
+    const root = message('$root');
+    const reply = message('$reply', 'm.thread');
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 1, current_user_participated: false, latest_event: reply.event },
+      },
+    });
+    const load = (event: MatrixEvent) =>
+      room.addLiveEvents([event], { fromCache: true, addToState: false });
+    const latest = () => indexMessageConversations([root], undefined, { room })(root, '$root');
     await load(root);
     const thread = room.createThread('$root', root, [], false, true);
     expect(thread.replyToEvent?.getId()).toBe('$reply');
@@ -194,11 +198,7 @@ it('ignores a bundled replyToEvent until the reply is loaded in the timeline', a
       latestEventId: '$reply',
       isLatestInConversation: false,
     });
-    expect(fetchFn).not.toHaveBeenCalled();
-  } finally {
-    Thread.hasServerSideSupport = previousSupport;
-  }
-});
+  }));
 
 it('advances only for a later real message in the same loaded conversation', () => {
   const root = message('$root');
@@ -371,11 +371,7 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
 });
 
 it('uses confirmed notice prose but not streaming placeholders as conversation rows', async () => {
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    USER
-  );
+  const room = makeRoom();
   const root = message('$root');
   const warmup = 'Starting the worker';
   for (const [body, status, canonical, counts] of [
@@ -455,11 +451,7 @@ it('uses confirmed notice prose but not streaming placeholders as conversation r
 });
 
 it('distinguishes ancillary trusted cards from independent questions and ordinary notices', () => {
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    USER
-  );
+  const room = makeRoom();
   const root = message('$root');
   const request = {
     request_id: 'example',
@@ -541,11 +533,7 @@ it('distinguishes ancillary trusted cards from independent questions and ordinar
 });
 
 it('counts typed commands and unpaired model receipts, but not proven picker traffic', () => {
-  const room = new Room(
-    '!room:example.org',
-    createClient({ baseUrl: 'https://example.org' }),
-    USER
-  );
+  const room = makeRoom();
   const router = '@mindroom_router:example.org';
   const helper = '@helper:example.org';
   const state = (type: string, state_key: string, content: Record<string, unknown>) =>

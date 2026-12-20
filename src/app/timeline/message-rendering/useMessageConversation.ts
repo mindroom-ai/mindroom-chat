@@ -17,9 +17,10 @@ import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { collectMessageEdits, resolveMessageEdits } from '../../matrix/room';
 import { isModelPickerCommand, readModelChangePair } from '../../messages/modelChanges';
 import { MODEL_RESULT } from '../../models/modelProtocol';
-import type { MessageConversation } from '../../plugins/messageDecoration';
-import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
-import { registeredPlugins } from '../../plugins/registry';
+import {
+  useMessageDecorationSlots,
+  type MessageConversation,
+} from '../../plugins/messageDecoration';
 
 type ConversationSource = {
   threadId?: string;
@@ -178,10 +179,7 @@ export function useMessageConversation(
   rowDataRevision: unknown,
   { threadId, room, includeSdkThreads, historyTimelines, ignoredUsersSet }: ConversationSource
 ) {
-  const config = usePluginClientConfig();
-  const enabled = registeredPlugins.some(
-    ({ id, messageDecoration }) => messageDecoration?.length && isPluginEnabled(config, id)
-  );
+  const enabled = useMessageDecorationSlots().length > 0;
   return useMemo(() => {
     // The SDK can apply a replacement or decrypt a row without changing the window array.
     void rowDataRevision;

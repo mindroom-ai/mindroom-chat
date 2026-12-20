@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import type { PluginEvent } from './messageRenderers';
+import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
+import { registeredPlugins } from './registry';
 
 export type MessageConversation = {
   /** The root of this thread, or undefined for room-level conversation. */
@@ -25,3 +27,14 @@ export type MessageDecorationProps = {
   /** Replaceable native prose, if it can be separated from controls. Render it to keep it. */
   children: ReactNode;
 };
+
+/** Enabled slots in registration order, skipped when the answer is covered. */
+export function useMessageDecorationSlots(active = true) {
+  const config = usePluginClientConfig();
+  if (!active) return [];
+  return registeredPlugins.flatMap(({ id, tag, messageDecoration }) =>
+    messageDecoration?.length && isPluginEnabled(config, id)
+      ? messageDecoration.map((Component, index) => ({ Component, tag, index }))
+      : []
+  );
+}

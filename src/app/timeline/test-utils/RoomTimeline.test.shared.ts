@@ -728,48 +728,47 @@ vi.mock('../../matrix/matrix', () => ({
   getMxIdServer: (userId: string) => userId.match(/^@[^:]+:(.+)$/)?.[1],
 }));
 
-vi.mock('../../matrix/room', async (importOriginal) => ({
-  findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
-  getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
-    .getReadableContent,
-  splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,
-  getStateEvent: () => undefined,
-  canEditEvent: () => false,
-  decryptAllTimelineEvent: vi.fn(),
-  getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
-  collectMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
-    .collectMessageEdits,
-  resolveMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
-    .resolveMessageEdits,
-  getUnresolvedMessageEdit: (await importOriginal<typeof import('../../matrix/room')>())
-    .getUnresolvedMessageEdit,
-  getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
-  getEventReactions: (
-    timelineSet?: {
-      relations?: {
-        getChildEventsForEvent?: (eventId: string, relType: string, eventType: string) => unknown;
-      };
-    },
-    eventId?: string
-  ) =>
-    eventId
-      ? timelineSet?.relations?.getChildEventsForEvent?.(eventId, 'm.annotation', 'm.reaction')
-      : undefined,
-  getLatestMessageContent: (
-    event?: { getContent?: () => Record<string, unknown> | undefined },
-    editedEvent?: { getContent?: () => Record<string, unknown> | undefined }
-  ) => editedEvent?.getContent?.() ?? event?.getContent?.(),
-  getLatestEdit: (_target: unknown, edits: Array<{ getTs: () => number }>) =>
-    edits.reduce((latest, edit) => (edit.getTs() >= latest!.getTs() ? edit : latest), edits[0]),
-  getMemberDisplayName: () => 'Alice',
-  hasUndecryptedNewerEdit: () => false,
-  getPendingEdits: (_eventId: string, event: { __pendingEdits?: unknown[] }) =>
-    event.__pendingEdits ?? [],
-  isHiddenReferenceEvent: () => false,
-  isMembershipChanged: isMembershipChangedMock,
-  reactionOrEditEvent: reactionOrEditEventMock,
-  trimReplyFromBody: (body: string) => body,
-}));
+vi.mock('../../matrix/room', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../matrix/room')>();
+  return {
+    findPlacedEvent: actual.findPlacedEvent,
+    getReadableContent: actual.getReadableContent,
+    splitUserIdSuffix: actual.splitUserIdSuffix,
+    getStateEvent: () => undefined,
+    canEditEvent: () => false,
+    decryptAllTimelineEvent: vi.fn(),
+    getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
+    collectMessageEdits: actual.collectMessageEdits,
+    resolveMessageEdits: actual.resolveMessageEdits,
+    getUnresolvedMessageEdit: actual.getUnresolvedMessageEdit,
+    getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
+    getEventReactions: (
+      timelineSet?: {
+        relations?: {
+          getChildEventsForEvent?: (eventId: string, relType: string, eventType: string) => unknown;
+        };
+      },
+      eventId?: string
+    ) =>
+      eventId
+        ? timelineSet?.relations?.getChildEventsForEvent?.(eventId, 'm.annotation', 'm.reaction')
+        : undefined,
+    getLatestMessageContent: (
+      event?: { getContent?: () => Record<string, unknown> | undefined },
+      editedEvent?: { getContent?: () => Record<string, unknown> | undefined }
+    ) => editedEvent?.getContent?.() ?? event?.getContent?.(),
+    getLatestEdit: (_target: unknown, edits: Array<{ getTs: () => number }>) =>
+      edits.reduce((latest, edit) => (edit.getTs() >= latest!.getTs() ? edit : latest), edits[0]),
+    getMemberDisplayName: () => 'Alice',
+    hasUndecryptedNewerEdit: () => false,
+    getPendingEdits: (_eventId: string, event: { __pendingEdits?: unknown[] }) =>
+      event.__pendingEdits ?? [],
+    isHiddenReferenceEvent: () => false,
+    isMembershipChanged: isMembershipChangedMock,
+    reactionOrEditEvent: reactionOrEditEventMock,
+    trimReplyFromBody: (body: string) => body,
+  };
+});
 
 vi.mock('../../messages/content/MsgTypeRenderers', () => ({
   MSticker: passthrough,
