@@ -6,7 +6,7 @@ import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
 import type { RoomOrder } from '../room-nav/roomOrder';
-import { ListHeaderAction } from '../ListNavigation.css';
+import { HomeOptionsAction } from './HomeSections.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
 
@@ -30,7 +30,7 @@ export function HomeHeader({ roomIds, activityTimes }: HomeHeaderProps) {
           label={t('featureUi.homeNav.options')}
           width={220}
           menuRole="menu"
-          buttonClassName={ListHeaderAction}
+          buttonClassName={HomeOptionsAction}
         >
           {(close) => (
             <>

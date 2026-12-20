@@ -6,7 +6,12 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { bounds, expectNoCompetingHits } from '../helpers/hitAreas';
+import {
+  bounds,
+  expectNoCompetingHits,
+  measureHitAreas,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -632,7 +637,22 @@ test.describe('phone Home', () => {
         })
       );
     };
-    await checkRows(nav.getByRole('link', { name: 'All threads', exact: true }));
+    const allThreads = nav.getByRole('link', { name: 'All threads', exact: true });
+    const options = nav.getByRole('button', { name: 'Home Options', exact: true });
+    const headerTargets = options.or(allThreads);
+    await checkRows(allThreads);
+    expect(await measureHitAreas(page, headerTargets)).toEqual({ checked: 2, misses: [] });
+    for (const zoom of [100, 90, 50]) {
+      // eslint-disable-next-line no-await-in-loop
+      await test.step(`Home shortcut hit boundaries at ${zoom}% Page Zoom`, async () => {
+        await setInlinePageZoom(page, zoom);
+        const expectedHeight = Math.max(24, (36 * zoom) / 100);
+        expect.soft((await bounds(allThreads)).height).toBeCloseTo(expectedHeight, 0);
+        // The scan includes tabs as competing controls on the shortcut's other side.
+        await expectNoCompetingHits(headerTargets);
+      });
+    }
+    await setInlinePageZoom(page, 100);
     await nav.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
     await checkRows(
       roomLink(nav.getByTestId('home-direct-section'), humanDm),
