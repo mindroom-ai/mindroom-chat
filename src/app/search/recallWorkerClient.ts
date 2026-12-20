@@ -1,6 +1,5 @@
-import type { RecallWork, RecallWorkResult } from './recall.worker';
+import type { RecallWorkInput, RecallWorkResult } from './recall.worker';
 
-type WorkWithoutId<T> = T extends RecallWork ? Omit<T, 'id'> : never;
 export function createRecallWorker() {
   const worker = new Worker(new URL('./recall.worker.ts', import.meta.url), { type: 'module' });
   const tasks = new Map<number, (result: RecallWorkResult | undefined) => void>();
@@ -19,7 +18,7 @@ export function createRecallWorker() {
   };
   return {
     stop,
-    send: (work: WorkWithoutId<RecallWork>) =>
+    send: (work: RecallWorkInput) =>
       new Promise<RecallWorkResult | undefined>((resolve) => {
         if (!running) {
           resolve(undefined);

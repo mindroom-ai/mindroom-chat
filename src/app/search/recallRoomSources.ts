@@ -17,7 +17,7 @@ import {
 import { isUndecrypted } from '../matrix/protocol/threadSummary';
 
 /** Own only private wrappers awaiting a key, or awaiting reprojection after a key arrives. */
-const watchRecallDecryptions = (mx: MatrixClient, changed: (id: string) => void) => {
+function watchDecryptions(mx: MatrixClient, current: () => boolean, changed: (id: string) => void) {
   const pending = new Map<string, { copy: MatrixEvent; release: () => void }>();
   const forget = (id: string) => {
     const watched = pending.get(id);
@@ -25,10 +25,10 @@ const watchRecallDecryptions = (mx: MatrixClient, changed: (id: string) => void)
     watched?.release();
   };
   return {
-    pending,
+    missingKeys: () => pending.size > 0,
     forget,
     stop: () => pending.forEach((_entry, id) => forget(id)),
-    read: async (id: string, copy: MatrixEvent, current: () => boolean) => {
+    read: async (id: string, copy: MatrixEvent) => {
       const previous = pending.get(id)?.copy;
       if (previous && arePlainValuesEqual(previous.event, copy.event)) {
         if (!isUndecrypted(previous)) forget(id);
@@ -56,7 +56,7 @@ const watchRecallDecryptions = (mx: MatrixClient, changed: (id: string) => void)
       return copy;
     },
   };
-};
+}
 
 /** One admission path for both paged sources and their root, edit and title dependencies. */
 export const createRecallRoomSources = (
@@ -69,7 +69,7 @@ export const createRecallRoomSources = (
 ) => {
   const { roomId } = room;
   const memberId = recallMembership(mx, room)?.getId();
-  const decryptions = watchRecallDecryptions(mx, onDecrypted);
+  const decryptions = watchDecryptions(mx, current, onDecrypted);
   let generation: string | null | undefined;
   const admit = (ids: readonly string[]) =>
     filterRecallObservations(sessionId, roomId, generation ?? null, ids);
@@ -97,14 +97,14 @@ export const createRecallRoomSources = (
             events.set(id, live);
           } else if (durable) {
             const copy = new MatrixEvent({ ...durable, room_id: durable.room_id ?? roomId });
-            events.set(id, copy.isEncrypted() ? await decryptions.read(id, copy, current) : copy);
+            events.set(id, copy.isEncrypted() ? await decryptions.read(id, copy) : copy);
           }
         })
       );
       return events;
     },
     forget: decryptions.forget,
-    missingKeys: () => decryptions.pending.size > 0,
+    missingKeys: decryptions.missingKeys,
     stop: decryptions.stop,
   };
 };

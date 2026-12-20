@@ -11,6 +11,7 @@ import { isTag, type ChildNode } from 'domhandler';
 import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
 import {
   CALL_TRANSCRIPT_KEY,
+  EXTERNAL_CALL_TRANSCRIPT_HEADING,
   hasCallTranscriptNotes,
   readCallTranscript,
 } from '../matrix/protocol/callTranscript';
@@ -42,7 +43,7 @@ import { isJoined } from '../matrix/state/roomList';
 import { isRoomArchived } from '../matrix/state/archivedRooms';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
-import { getSerializedRelationEvent } from '../matrix/editEvent';
+import { getSerializedReplacementEvent } from '../matrix/editEvent';
 import { getLatestMessageContent, trimReplyFromBody, resolveMessageEdits } from '../matrix/room';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
@@ -52,6 +53,7 @@ import {
 import { isAiRunStreaming } from '../matrix/protocol/aiRun';
 import { readAgentNotice } from '../matrix/protocol/agentNotices';
 import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
+import { TEXT_MSGTYPES } from '../event-store/timeline/timelineRowTypes';
 
 export type RecallDocument = {
   kind: 'message' | 'title';
@@ -69,6 +71,14 @@ export const recallTargetKey = (kind: RecallDocument['kind'], roomId: string, ev
   JSON.stringify([kind, roomId, eventId]);
 export const documentKey = (doc: RecallDocument) =>
   recallTargetKey(doc.kind, doc.roomId, doc.eventId);
+
+export const recallThreadRootId = (event?: MatrixEvent) => {
+  const relation = event?.getRelation();
+  return (
+    event?.threadRootId ??
+    (relation?.rel_type === RelationType.Thread ? relation.event_id : undefined)
+  );
+};
 
 export const recallRoomVisible = (mx: MatrixClient, room: Room) =>
   !isClientDeactivated(mx) &&
@@ -165,9 +175,7 @@ const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAge
     if (!dom.some(isTag)) return undefined;
     const text = clean(visibleHtml(dom, fromAgent));
     // A formatted copy of the external-call wire fallback is not formatted notes.
-    return text.includes('Transcript (Others are unidentified, not the recorder):')
-      ? undefined
-      : text;
+    return text.includes(EXTERNAL_CALL_TRANSCRIPT_HEADING) ? undefined : text;
   }
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const display = fromAgent ? withTextBodyHtmlFallback({ ...content, body }, true) : content;
@@ -177,7 +185,7 @@ const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAge
 const eligibleText = (content: Record<string, unknown>, ts: number) =>
   !isThreadSummaryContent(content) && !isAiRunStreaming(content) && !readAgentNotice(content, ts);
 const textType = (content: Record<string, unknown>) =>
-  [MsgType.Text, MsgType.Emote, MsgType.Notice].some((type) => type === content.msgtype);
+  typeof content.msgtype === 'string' && TEXT_MSGTYPES.has(content.msgtype);
 const mediaCaption = (content: Record<string, unknown>) =>
   [MsgType.File, MsgType.Image, MsgType.Audio, MsgType.Video].some(
     (type) => type === content.msgtype
@@ -189,7 +197,7 @@ const replacements = (room: Room, event: MatrixEvent, edits: MatrixEvent[], mx?:
   [
     ...edits,
     event.replacingEvent(),
-    getSerializedRelationEvent(event, RelationType.Replace),
+    getSerializedReplacementEvent(event),
     mx ? getSyncedEdit(event.getId()!, mx) : undefined,
   ].filter((edit): edit is MatrixEvent => {
     const id = edit?.getId();
@@ -201,6 +209,10 @@ const replacements = (room: Room, event: MatrixEvent, edits: MatrixEvent[], mx?:
       edit.getRoomId() === room.roomId
     );
   });
+
+export type RecallSidecarReader = (
+  source: LongTextSource
+) => Promise<Record<string, unknown> | undefined>;
 
 export function projectRecallMessage(
   room: Room,
@@ -217,7 +229,7 @@ export function projectRecallMessage(
   root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx: MatrixClient | undefined,
-  readSidecar: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
+  readSidecar?: RecallSidecarReader
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined;
 export function projectRecallMessage(
   room: Room,
@@ -226,14 +238,11 @@ export function projectRecallMessage(
   root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx?: MatrixClient,
-  readSidecar?: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
+  readSidecar?: RecallSidecarReader
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined {
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
-  const relation = event.getRelation();
-  const threadRootId =
-    event.threadRootId ??
-    (relation?.rel_type === RelationType.Thread ? relation.event_id : undefined);
+  const threadRootId = recallThreadRootId(event);
   if (
     threadRootId &&
     threadRootId !== eventId &&
@@ -300,7 +309,7 @@ export function projectRecallMessage(
   const cached = mx && getCachedLongTextContent(sidecar, mx);
   if (cached) return build(cached);
   const owner = getEventAttachmentOwnerForEdit(event, shown);
-  return readSidecar && owner ? readSidecar({ ...sidecar, owner }).then(build) : build();
+  return readSidecar && owner ? readSidecar({ ...sidecar, owner }).then(build) : undefined;
 }
 
 /** Rehydrate title evidence, rather than embedding the summary snapshot's potentially old text. */

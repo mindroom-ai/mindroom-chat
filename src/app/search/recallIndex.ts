@@ -19,7 +19,9 @@ export const recallTerms = (text: string) =>
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
-type Part = RecallRank & { length: number; textBytes: number; termCounts: Map<string, number> };
+type Part = RecallRank & { length: number; textBytes: number; terms: string[] };
+const partCost = (part: Part) =>
+  64 + part.textBytes + part.terms.reduce((bytes, term) => bytes + 64 + term.length * 2, 0);
 
 /** The worker keeps postings and lengths, not a second copy of the body. */
 export class RecallIndex {
@@ -33,15 +35,14 @@ export class RecallIndex {
 
   remove(key: string) {
     for (const part of this.docs.get(key) ?? []) {
-      for (const term of part.termCounts.keys()) {
+      for (const term of part.terms) {
         const posting = this.terms.get(term)!;
         posting.delete(part);
         if (!posting.size) this.terms.delete(term);
-        this.bytes -= 64 + term.length * 2;
       }
       this.length -= part.length;
       this.partCount--;
-      this.bytes -= 64 + part.textBytes;
+      this.bytes -= partCost(part);
     }
     this.docs.delete(key);
   }
@@ -49,26 +50,21 @@ export class RecallIndex {
   put(key: string, parts: RecallIndexPart[]) {
     this.remove(key);
     const next = parts.map(({ start, text }) => {
-      const terms = recallTerms(text);
-      const termCounts = new Map<string, number>();
-      for (const term of terms) termCounts.set(term, (termCounts.get(term) ?? 0) + 1);
-      return { key, start, length: terms.length, textBytes: text.length * 2, termCounts };
+      const tokens = recallTerms(text);
+      const counts = new Map<string, number>();
+      for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
+      const terms = [...counts.keys()];
+      const part = { key, start, length: tokens.length, textBytes: text.length * 2, terms };
+      return { part, counts };
     });
-    const size = next.reduce(
-      (sum, part) =>
-        sum +
-        64 +
-        part.textBytes +
-        [...part.termCounts.keys()].reduce((bytes, term) => bytes + 64 + term.length * 2, 0),
-      0
-    );
+    const size = next.reduce((sum, { part }) => sum + partCost(part), 0);
     if (this.bytes + size > this.budget) return false;
     this.bytes += size;
-    this.docs.set(key, next);
-    for (const part of next) {
+    this.docs.set(key, next.map(({ part }) => part));
+    for (const { part, counts } of next) {
       this.length += part.length;
       this.partCount++;
-      for (const [term, count] of part.termCounts) {
+      for (const [term, count] of counts) {
         const postings = this.terms.get(term) ?? new Map();
         this.terms.set(term, postings);
         postings.set(part, count);
@@ -92,8 +88,8 @@ export class RecallIndex {
       }
     }
     const winners = new Map<string, RecallRank & { score: number }>();
+    const exact = terms.length === 1;
     for (const [part, score] of scores) {
-      const exact = terms.length === 1 && part.termCounts.has(terms[0]!);
       if (score > (winners.get(part.key)?.score ?? 0))
         winners.set(part.key, { key: part.key, start: part.start, score, exact });
     }

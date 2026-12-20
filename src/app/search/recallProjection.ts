@@ -5,16 +5,14 @@ import {
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
-import type { LongTextSource } from '../matrix/protocol/longText';
-import { projectRecallMessage, projectRecallTitle, type RecallDocument } from './recallSources';
+import {
+  projectRecallMessage,
+  projectRecallTitle,
+  recallThreadRootId,
+  type RecallDocument,
+  type RecallSidecarReader,
+} from './recallSources';
 
-const threadRoot = (event?: MatrixEvent) => {
-  const relation = event?.getRelation();
-  return (
-    event?.threadRootId ??
-    (relation?.rel_type === RelationType.Thread ? relation.event_id : undefined)
-  );
-};
 export const editTarget = (event: MatrixEvent) => {
   const relation = event.getRelation();
   return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
@@ -38,17 +36,17 @@ export async function projectRecallBatch(
   projection: ReturnType<typeof createRecallProjection>,
   room: Room,
   ids: string[],
-  initial: Map<string, MatrixEvent>,
+  events: Map<string, MatrixEvent>,
   winners: ReadonlyMap<string, ThreadSummaryInfo>,
   removed: ReadonlySet<string>,
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
-  readSidecar?: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
+  readSidecar?: RecallSidecarReader
 ) {
   const dirty = new Set(ids);
   for (const id of ids) {
-    const event = initial.get(id);
+    const event = events.get(id);
     const previousOwner = projection.editOwners.get(id);
     if (previousOwner) dirty.add(previousOwner);
     const owner = event && editTarget(event);
@@ -65,16 +63,15 @@ export async function projectRecallBatch(
     projection.deferred.get(id)?.forEach((reply) => dirty.add(reply));
     projection.deferred.delete(id);
   }
-  const collect = async (known: Map<string, MatrixEvent>, needed: Iterable<string>) => {
-    const unread = [...new Set(needed)].filter((id) => !known.has(id) && !ids.includes(id));
-    if (unread.length) (await load(unread)).forEach((event, id) => known.set(id, event));
+  const collect = async (needed: Iterable<string>) => {
+    const unread = [...new Set(needed)].filter((id) => !events.has(id) && !ids.includes(id));
+    if (unread.length) (await load(unread)).forEach((event, id) => events.set(id, event));
   };
-  const all = initial;
-  await collect(all, dirty);
+  await collect(dirty);
   // An edit or title can be the only new row. Resolve its owning root first.
   for (const id of dirty) {
-    const event = all.get(id);
-    const root = threadRoot(event);
+    const event = events.get(id);
+    const root = recallThreadRootId(event);
     if (root && root !== id && event && isThreadSummaryContent(event.getOriginalContent())) {
       addTo(projection.notices, root, id);
       projection.noticeRoots.set(id, root);
@@ -88,7 +85,7 @@ export async function projectRecallBatch(
     return known;
   };
   const needed = [...dirty].flatMap((id) => {
-    const root = threadRoot(all.get(id));
+    const root = recallThreadRootId(events.get(id));
     const notices = [...noticesFor(id)];
     const winnerEdit = winners.get(id)?.replacingEventId;
     return [
@@ -98,14 +95,14 @@ export async function projectRecallBatch(
       ...[id, ...notices].flatMap((target) => [...(projection.edits.get(target) ?? [])]),
     ];
   });
-  await collect(all, needed);
+  await collect(needed);
   const candidates: RecallDocument[] = [];
   const editsFor = (id: string) =>
-    [...(projection.edits.get(id) ?? [])].flatMap((editId) => all.get(editId) ?? []);
+    [...(projection.edits.get(id) ?? [])].flatMap((editId) => events.get(editId) ?? []);
   for (const id of dirty) {
-    const event = all.get(id);
-    const root = threadRoot(event);
-    const rootEvent = root ? all.get(root) : undefined;
+    const event = events.get(id);
+    const root = recallThreadRootId(event);
+    const rootEvent = root ? events.get(root) : undefined;
     if (
       event &&
       root &&
@@ -115,21 +112,18 @@ export async function projectRecallBatch(
     )
       addTo(projection.deferred, root, id);
     const message =
-      event &&
-      (readSidecar
-        ? projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx, readSidecar)
-        : projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx));
+      event && projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx, readSidecar);
     // A page can contain many large downloaded sidecars. Read them one at a time.
     // eslint-disable-next-line no-await-in-loop
     const document = message instanceof Promise ? await message : message;
     if (document) candidates.push(document);
     if (!event) continue;
     const titles = [...noticesFor(id)].flatMap((noticeId) => {
-      const notice = all.get(noticeId);
-      if (!notice || threadRoot(notice) !== id) return [];
+      const notice = events.get(noticeId);
+      if (!notice || recallThreadRootId(notice) !== id) return [];
       const winnerEdit = winners.get(id)?.replacingEventId;
       const edits = editsFor(noticeId);
-      if (winnerEdit && all.has(winnerEdit)) edits.push(all.get(winnerEdit)!);
+      if (winnerEdit && events.has(winnerEdit)) edits.push(events.get(winnerEdit)!);
       const title = projectRecallTitle(room, event, notice, edits, ignored, mx);
       return title ? [title] : [];
     });

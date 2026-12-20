@@ -49,6 +49,21 @@ it('keeps title-only matches and accounts for excerpts retained outside the work
   expect(index.search('space', true).map(({ key }) => key)).toEqual(['["title","room","root"]']);
 });
 
+it('charges once per distinct term, scores repetitions, and releases postings and their charge', () => {
+  const index = new RecallIndex(394); // Two 86-byte parts plus three 74-byte postings.
+  const repeated = [{ start: 0, text: 'alpha alpha' }];
+  expect(index.put('single', [{ start: 0, text: 'alpha bravo' }])).toBe(true);
+  expect(index.put('repeated', repeated)).toBe(true);
+  expect(index.put('over budget', repeated)).toBe(false);
+  expect(index.search('alpha').map(({ key, exact }) => [key, exact])).toEqual([
+    ['repeated', true],
+    ['single', true],
+  ]);
+  index.remove('repeated');
+  expect(index.search('alpha').map(({ key }) => key)).toEqual(['single']);
+  expect(index.put('new', repeated)).toBe(true);
+});
+
 it('finds words within unspaced Chinese and Japanese passages', () => {
   const index = new RecallIndex();
   index.put('chinese', [{ start: 0, text: '请检查数据库备份是否成功' }]);

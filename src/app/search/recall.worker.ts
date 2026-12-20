@@ -6,7 +6,7 @@ import {
   type RecallVectorPart,
 } from './recallIndex';
 
-type Work =
+export type RecallWorkInput =
   | { action: 'update'; removes: string[]; puts: { key: string; parts: RecallIndexPart[] }[] }
   | { action: 'search'; query: string; titlesOnly: boolean }
   | {
@@ -15,7 +15,7 @@ type Work =
       block: RecallVectorPart[];
       previous: (RecallRank & { score: number })[];
     };
-export type RecallWork = Work & { id: number };
+export type RecallWork = RecallWorkInput & { id: number };
 export type RecallWorkResult = {
   id: number;
   admitted?: string[];
