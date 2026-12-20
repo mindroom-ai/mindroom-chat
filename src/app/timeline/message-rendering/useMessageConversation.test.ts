@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
@@ -5,7 +7,11 @@ import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryRep
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
-import { indexMessageConversations } from './useMessageConversation';
+import { indexMessageConversations, useMessageConversation } from './useMessageConversation';
+
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [{ id: 'example', version: '1.0.0', plugin: { messageDecoration: [() => null] } }],
+}));
 
 const USER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -103,21 +109,34 @@ it('tracks a restored root through reply arrival and older linked thread history
     const tail = thread.events.find((event) => event.getId() === '$tail')!;
     keepHistoryReplies(room, room.getLiveTimeline(), [tail, muted]);
     await room.addLiveEvents([muted], { fromCache: true, addToState: false });
-    for (const [ignoredUsersSet, expected] of [
-      [new Set([ignored]), '$tail'],
-      [new Set<string>(), '$zulu-ignored'],
+    for (const [source, events, options] of [
+      ['SDK', [root], { room }],
+      ['retained', [root], { room, historyTimelines, includeSdkThreads: false }],
+      ['Classic', [root, ...thread.events], { room, includeSdkThreads: false }],
+      [
+        'open thread',
+        [root, ...thread.events],
+        { room, threadId: '$root', includeSdkThreads: false },
+      ],
     ] as const) {
-      for (const [events, options] of [
-        [[root], { room }],
-        [[root], { room, historyTimelines, includeSdkThreads: false }],
-        [[root, ...thread.events], { room, includeSdkThreads: false }],
-        [[root, ...thread.events], { room, threadId: '$root', includeSdkThreads: false }],
-      ] as const) {
-        const lookup = indexMessageConversations(events, undefined, {
-          ...options,
-          ignoredUsersSet,
-        });
-        expect(lookup(root, '$root')?.latestEventId).toBe(expected);
+      const initialProps = new Set<string>();
+      const { result, rerender, unmount } = renderHook(
+        (ignoredUsersSet) =>
+          useMessageConversation(events, threadSet, 0, {
+            ...options,
+            ignoredUsersSet,
+          }),
+        { initialProps }
+      );
+      const latestId = () => result.current?.(root, '$root')?.latestEventId;
+      try {
+        expect(latestId(), source).toBe('$zulu-ignored');
+        rerender(new Set([ignored]));
+        expect(latestId(), source).toBe('$tail');
+        rerender(initialProps);
+        expect(latestId(), source).toBe('$zulu-ignored');
+      } finally {
+        unmount();
       }
     }
     expect(fetchFn).not.toHaveBeenCalled();

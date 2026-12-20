@@ -40,6 +40,7 @@ import { MessageEvent } from '../../matrix/types/room';
 import * as roomEdits from '../../matrix/room';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import { StreamingIndicator } from '../../messages/agent-run/StreamingIndicator';
 import { buildCanvasResponseContent } from '../../messages/canvas/canvasMessages';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -407,7 +408,13 @@ it('decorates only the settled encrypted answer with a verified revision', async
   };
   const restoreRoomEdits = await mockRealRoomEdits();
   matrixClientMock.getUserId.mockReturnValue('@viewer:example.org');
-  vi.stubGlobal('crypto', webcrypto);
+  const pendingProofs: Promise<ArrayBuffer>[] = [];
+  const digest: typeof webcrypto.subtle.digest = (...args) => {
+    const proof = webcrypto.subtle.digest(...args);
+    pendingProofs.push(proof);
+    return proof;
+  };
+  vi.stubGlobal('crypto', { subtle: { digest } });
   messageContentMock.render = renderRealReply;
   const event = () => decorateAnswer.mock.lastCall?.[0].event;
   try {
@@ -416,7 +423,12 @@ it('decorates only the settled encrypted answer with a verified revision', async
     data.messageConversation = indexMessageConversations([original], row.timelineSet);
     update();
     const nativeBody = () => renderedContent(renderer)[0]?.props.getContent().body;
+    const spinner = () => renderer.root.findAllByType(StreamingIndicator);
+    await act(async () => {
+      await Promise.all(pendingProofs);
+    });
     expect(nativeBody()).toBe('First answer');
+    expect(spinner()).toHaveLength(1);
     expect(decorateAnswer).not.toHaveBeenCalled();
 
     const newest = encryptedEvent('$edit-b', { 'm.relates_to': relation }, sender);
@@ -436,6 +448,7 @@ it('decorates only the settled encrypted answer with a verified revision', async
         revisionProof: '2EOAXatw7hkCx7emD4OsF63TEWDb_CYVhRNLA8EmhyE',
       });
     });
+    expect(spinner()).toHaveLength(0);
     expect(event()?.content.body).toBe('Updated answer');
     expect(event()?.content).not.toHaveProperty([key]);
 

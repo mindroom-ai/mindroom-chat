@@ -299,12 +299,18 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   });
 
   it('keeps a Classic history-only reply latest across pagination and a switch to Threads', async () => {
+    const sender = '@mindroom_sample:example.org';
     const root = makeEvent('$root', {
-      sender: '@mindroom_sample:example.org',
+      sender,
       ts: 2,
       content: { msgtype: 'm.text', body: 'Reading notes' },
     });
-    const roomRows = [makeEvent('$preceding', { ts: 1 }), root];
+    const preceding = makeEvent('$preceding', {
+      sender,
+      ts: 1,
+      content: { msgtype: 'm.text', body: 'Previous answer' },
+    });
+    const roomRows = [preceding, root];
     const live = makeTimeline(roomRows, { backwardToken: 'before-root' });
     const room = makeRoom({ liveTimeline: live });
     Object.assign(room.relations, { aggregateParentEvent: vi.fn() });
