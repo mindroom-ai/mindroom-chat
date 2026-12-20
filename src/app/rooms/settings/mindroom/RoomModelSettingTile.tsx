@@ -4,7 +4,7 @@ import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../../../ui/kit/Button';
 import { ModelIcon } from '../../../models/ModelIcon';
-import { TrappedModelPickerPanel } from '../../../models/ModelPicker';
+import { TrappedModelPickerPanel } from '../../../models/ModelPickerPanel';
 import {
   findCatalogModelEntry,
   splitModelReference,

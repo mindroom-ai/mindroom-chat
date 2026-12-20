@@ -12,7 +12,7 @@ const filledEffortBars = (page: Page) =>
 async function chooseMaxEffort(page: Page) {
   await model(page).click();
   const picker = modelPicker(page);
-  await picker.getByRole('option', { name: /^Sketch/ }).click();
+  await picker.getByRole('button', { name: 'Effort for Sketch' }).click();
   await picker.getByRole('radio', { name: 'Max', exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(filledEffortBars(page)).toHaveCount(6);
@@ -114,17 +114,17 @@ test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable'
   await frame(page).screenshot({ path: testInfo.outputPath('desktop-narrow-pane.png') });
 
   const picker = modelPicker(page);
-  const max = picker.getByRole('radio', { name: 'Max', exact: true });
-  const high = picker.getByRole('radio', { name: 'High', exact: true });
+  const max = picker.getByRole('button', { name: 'Max', exact: true });
+  const high = picker.getByRole('button', { name: 'High', exact: true });
   await model(page).click();
-  await expect(max).toBeChecked();
+  await expect(max).toHaveAttribute('aria-pressed', 'true');
   await high.click();
   await expect(picker).toBeHidden();
   await expect(model(page)).toHaveAccessibleName(/Sketch · High$/);
 
   await control(page, 'Hide formatting').click();
   await model(page).click();
-  await expect(high).toBeChecked();
+  await expect(high).toHaveAttribute('aria-pressed', 'true');
   await max.click();
   await expect(picker).toBeHidden();
   await expect(model(page)).toHaveAccessibleName(/Sketch · Max$/);
