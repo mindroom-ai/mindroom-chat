@@ -80,6 +80,7 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
   ConversationViewContext,
   useAppThreadDraftView,
+  useConversationDraftView,
   useConversationHidden,
 } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
@@ -361,7 +362,7 @@ export function RoomInput({
   const appDraftView = useAppThreadDraftView();
   const dictationSendKey =
     appDraftView === undefined ? textKey : appThreadDictationSendKey(textKey);
-  const view = appDraftView ?? paneView;
+  const view = useConversationDraftView();
   const replyAtom = composerReplyDraftAtom(roomId, view);
   const viewReplyDraft = useAtomValue(replyAtom);
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;

@@ -21,10 +21,17 @@ export const createComposerWorkSignal = () => {
   );
 };
 
+/** A plugin's Reply belongs to the logical thread within its mounted pane; files stay with the pane. */
+export type PluginThreadDraftView = Readonly<{ pane: string; rootId: string }>;
+export type ConversationDraftView = string | PluginThreadDraftView;
+export const composerFileView = (view: ConversationDraftView | undefined): string | undefined =>
+  typeof view === 'object' ? view.pane : view;
+
 /** App-owned drafts have a stable view key; the composer work signal belongs to the mounted slot. */
 export const ConversationDraftViewContext = createContext<
   | {
       view?: string;
+      pluginThread?: PluginThreadDraftView;
       /** The current text draft of this handle, including a pending root's promotion. */
       getDraftKey?: () => string | undefined;
       composerWork: ReturnType<typeof createComposerWorkSignal>;
@@ -33,16 +40,19 @@ export const ConversationDraftViewContext = createContext<
 >(undefined);
 export const useAppThreadDraftView = (): string | undefined =>
   useContext(ConversationDraftViewContext)?.view;
-export const useConversationDraftView = (): string | undefined => {
+export const useConversationDraftView = (): ConversationDraftView | undefined => {
   const view = useContext(ConversationViewContext);
-  return useAppThreadDraftView() ?? view;
+  const draft = useContext(ConversationDraftViewContext);
+  return draft?.view ?? draft?.pluginThread ?? view;
 };
 export const useComposerWork = () =>
   useContext(ConversationDraftViewContext)?.composerWork ?? noComposerWork;
 
-/** The key of a composer's reply and staged files in `roomId`: the room ID on the room's page. */
-export const composerStateKey = (roomId: string, view: string | undefined): string =>
-  view === undefined ? roomId : JSON.stringify([roomId, view]);
+/** The key of a composer's local state in `roomId`: the room ID on the room's page. */
+export const composerStateKey = (
+  roomId: string,
+  view: ConversationDraftView | undefined
+): string => (view === undefined ? roomId : JSON.stringify([roomId, view]));
 
 /** Whether this timeline or composer is in another view than the room page's. */
 export const useInConversationView = (): boolean =>

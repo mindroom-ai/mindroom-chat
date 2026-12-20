@@ -37,10 +37,12 @@ import {
   ConversationDraftViewContext,
   createComposerWorkSignal,
   useShownConversationView,
+  type PluginThreadDraftView,
 } from '../navigation/conversationView';
 import {
   composerReplyDraftAtom,
   forgetConversationComposerDraft,
+  forgetConversationReply,
 } from '../composer/roomInputDrafts';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
@@ -97,6 +99,7 @@ export function ThreadView({
   onPollOpenerChange,
   fileDropContainerRef,
   appOwned = false,
+  pluginView = false,
   findEnabled = true,
   findPanePriority,
   roomHeader,
@@ -130,6 +133,8 @@ export function ThreadView({
   fileDropContainerRef?: RefObject<HTMLElement | null>;
   /** Only the app's main and kept slots share handoff state. Plugin views keep their own drafts. */
   appOwned?: boolean;
+  /** The SDK keeps its own Reply for each thread it shows without changing panes. */
+  pluginView?: boolean;
   findEnabled?: boolean;
   findPanePriority?: number;
   /** The room's header, over the thread as over the room's messages, given its element. */
@@ -175,6 +180,25 @@ export function ThreadView({
   const outOfSight = folded || hidden || loadingRoot;
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
+  const roomsShown = useRef(new Map<string, Map<string, PluginThreadDraftView>>()).current;
+  const threadsShown = roomsShown.get(roomId) ?? new Map<string, PluginThreadDraftView>();
+  roomsShown.set(roomId, threadsShown);
+  let pluginThread: PluginThreadDraftView | undefined;
+  if (pluginView) {
+    const rootId = isLocalEchoEventId(threadId)
+      ? (resolveCanonicalThreadRootId(room, threadId) ?? threadId)
+      : threadId;
+    // Keep the same owner across a local echo's promotion, even if it confirmed while offscreen.
+    pluginThread = threadsShown.get(threadId) ??
+      threadsShown.get(rootId) ??
+      [...threadsShown.values()].find(
+        (seen) =>
+          isLocalEchoEventId(seen.rootId) &&
+          resolveCanonicalThreadRootId(room, seen.rootId) === rootId
+      ) ?? { pane: view, rootId };
+    threadsShown.set(threadId, pluginThread);
+    threadsShown.set(rootId, pluginThread);
+  }
   const draft = useAppThreadDraft(
     client,
     room,
@@ -183,8 +207,8 @@ export function ThreadView({
   );
   const [composerWork] = useState(createComposerWorkSignal);
   const draftView = useMemo(
-    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, composerWork }),
-    [draft?.view, draft?.getDraftKey, composerWork]
+    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, pluginThread, composerWork }),
+    [draft?.view, draft?.getDraftKey, pluginThread, composerWork]
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
@@ -200,8 +224,6 @@ export function ThreadView({
   // Its composer's reply and staged files, in each room it showed, go with it as it unmounts: no
   // later view finds them. Until then they stay, as a send under way may still use them.
   const store = useStore();
-  const roomsShown = useRef(new Set<string>()).current;
-  roomsShown.add(roomId);
   const last = useLatestRef({ threadId, onUnmount });
   const lifetime = useRef<{ store: typeof store; view: string }>(undefined);
   // Insertion effects stay connected across Activity hides. Wait until after the commit so a
@@ -214,9 +236,10 @@ export function ThreadView({
         const current = lifetime.current;
         if (current !== lease && current?.store === store && current.view === view) return;
         last.current.onUnmount?.(last.current.threadId);
-        roomsShown.forEach((shownRoomId) =>
-          forgetConversationComposerDraft(store, shownRoomId, view)
-        );
+        roomsShown.forEach((threads, shownRoomId) => {
+          forgetConversationComposerDraft(store, shownRoomId, view);
+          new Set(threads.values()).forEach((owner) => forgetConversationReply(shownRoomId, owner));
+        });
       });
   }, [last, roomsShown, store, view]);
 
