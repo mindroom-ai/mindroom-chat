@@ -50,6 +50,8 @@ vi.mock('focus-trap-react', async (original) => {
   };
 });
 
+const saveReadingNote = vi.hoisted(() => vi.fn<() => Promise<void> | undefined>());
+
 vi.mock('../../plugins/pluginEntries', () => {
   const pending = new Promise<never>(() => undefined);
   return {
@@ -63,7 +65,14 @@ vi.mock('../../plugins/pluginEntries', () => {
             ({ closeMenu }: { closeMenu: () => void }) => (
               <form>
                 <input aria-label="Reading note" />
-                <button type="button" onClick={closeMenu}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pending = saveReadingNote();
+                    if (pending) void pending.then(closeMenu);
+                    else closeMenu();
+                  }}
+                >
                   Done
                 </button>
               </form>
@@ -98,6 +107,7 @@ const CAROL: AccountMenuAccount = {
 };
 
 const READING_AID_OFF = { plugins: { 'reading-aid': { enabled: false } } } as ClientConfig;
+const READING_AID_ON = { plugins: { 'reading-aid': { enabled: true } } } as ClientConfig;
 
 const open = (
   others: AccountMenuAccount[],
@@ -182,6 +192,7 @@ const heightCap = () =>
   screen.getByRole('menu').closest<HTMLElement>(`.${MenuSurface}`)?.style.maxBlockSize;
 
 afterEach(() => {
+  saveReadingNote.mockReset();
   cleanup();
   document.body.innerHTML = '';
   if (viewportHeight) {
@@ -264,6 +275,78 @@ describe('AccountMenu', () => {
         uninstall();
         visible.mockRestore();
       }
+    }
+  );
+
+  it.each(['Escape and reopening', 'an account session change'])(
+    'keeps the new draft open when an old save finishes after %s',
+    async (change) => {
+      let finishSave!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      saveReadingNote.mockReturnValueOnce(pending);
+      const noop = () => undefined;
+      function MenuHost({ sessionId }: { sessionId: string }) {
+        const [anchor, setAnchor] = React.useState<HTMLElement>();
+        const closeMenu = React.useCallback(() => setAnchor(undefined), []);
+        return (
+          <>
+            <button type="button" onClick={(event) => setAnchor(event.currentTarget)}>
+              Open account
+            </button>
+            {anchor && (
+              <AccountMenu
+                anchor={anchor}
+                active={{ sessionId, userId: '@alice:example.org', displayName: 'Alice' }}
+                others={[]}
+                onOpenSettings={noop}
+                onSwitchAccount={noop}
+                onAddAccount={noop}
+                onSignOut={noop}
+                onClose={closeMenu}
+              />
+            )}
+          </>
+        );
+      }
+      const menuHost = (sessionId: string) => (
+        <ClientConfigProvider value={READING_AID_ON}>
+          <MenuHost sessionId={sessionId} />
+        </ClientConfigProvider>
+      );
+      const { rerender } = render(menuHost('first'));
+      const openMenu = () =>
+        act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Open account' }));
+        });
+      const note = () => screen.getByRole('textbox', { name: 'Reading note' });
+      const queryNote = () => screen.queryByRole('textbox', { name: 'Reading note' });
+      const done = () => fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      await openMenu();
+      const oldNote = note();
+      fireEvent.change(oldNote, { target: { value: 'Old note' } });
+      done();
+      expect(queryNote()).toBe(oldNote);
+
+      if (change === 'Escape and reopening') {
+        oldNote.focus();
+        await act(async () => {
+          fireEvent.keyDown(oldNote, { key: 'Escape' });
+        });
+        expect(queryNote()).toBeNull();
+        await openMenu();
+      } else {
+        await act(async () => rerender(menuHost('second')));
+      }
+      const newNote = note();
+      expect(newNote).not.toBe(oldNote);
+      fireEvent.change(newNote, { target: { value: 'New draft' } });
+      await act(async () => finishSave());
+      expect(queryNote()).toBe(newNote);
+      expect(newNote).toHaveProperty('value', 'New draft');
+      done();
+      expect(queryNote()).toBeNull();
     }
   );
 

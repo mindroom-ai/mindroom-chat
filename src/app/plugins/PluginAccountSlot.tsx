@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { useCallback, useLayoutEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
 import { PluginSlotBoundary, type ReportFailure } from './PluginSlotBoundary';
 import {
@@ -12,7 +12,8 @@ import { AvatarBadge } from './PluginAccountSlot.css';
 function useAccountContributions<P extends object>(
   select: (plugin: RegisteredPlugin) => readonly ComponentType<P>[] | undefined,
   props: P,
-  reportFailure: ReportFailure
+  reportFailure: ReportFailure,
+  render?: (Component: ComponentType<P>, props: P) => ReactNode
 ) {
   const config = usePluginClientConfig();
   return registeredPlugins.flatMap((plugin) =>
@@ -23,7 +24,7 @@ function useAccountContributions<P extends object>(
             tag={plugin.tag}
             reportFailure={reportFailure}
           >
-            <Component {...props} />
+            {render ? render(Component, props) : <Component {...props} />}
           </PluginSlotBoundary>
         ))
       : []
@@ -55,6 +56,24 @@ export function PluginAccountAvatarBadge({
   );
 }
 
+function LiveAccountMenuContribution({
+  Control,
+  closeMenu,
+  ...account
+}: AccountMenuSlotProps & { Control: ComponentType<AccountMenuSlotProps> }) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const closeIfMounted = useCallback(() => {
+    if (mounted.current) closeMenu();
+  }, [closeMenu]);
+  return <Control {...account} closeMenu={closeIfMounted} />;
+}
+
 export function PluginAccountMenuSlot({
   reportFailure,
   className,
@@ -66,7 +85,8 @@ export function PluginAccountMenuSlot({
   const controls = useAccountContributions(
     (plugin) => plugin.accountMenuSlot,
     props,
-    reportFailure
+    reportFailure,
+    (Control, account) => <LiveAccountMenuContribution Control={Control} {...account} />
   );
   return controls.length > 0 && <div className={className}>{controls}</div>;
 }
