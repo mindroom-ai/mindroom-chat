@@ -323,6 +323,8 @@ export const readKeyboardTraceSnapshot = (doc: Document) => ({
 });
 
 const STATIC_EVENT_NAMES = new Set([
+  'calls.agent_camera.interrupted',
+  'calls.agent_camera.recovered',
   'calls.meeting.manual_verification_failed',
   ...Object.values(THREAD_TRACE_PHASES).map(([name]) => name),
   'dictation.start.browser.mic_settled',
@@ -393,6 +395,7 @@ const SURFACE_HIT_TEST_SELECTOR = Array.from(
 const liveElement = (selector: string): Element | null => document.querySelector(selector);
 
 const SAFE_EVENT_PATTERNS = [
+  /^calls\.agent_camera\.stopped\.(binding_or_publication|ended|hidden|input_error|muted|peer_refusal|stop|timeout)$/,
   /^calls\.ring\.join\.(none|ring|notification)$/,
   /^calls\.ring\.local_echo\.(encrypting|queued|sending|sent|not_sent|cancelled|unknown)$/,
   /^calls\.ring\.sent\.(ring|notification)$/,
