@@ -2389,7 +2389,7 @@ describe('RoomInput', () => {
   it.each(['close', 'replace'] as const)(
     'keeps a recovered file on its SDK thread after discarding captionless dictation (%s)',
     async (transition) => {
-      const { store, board, owner, mount, close, sdk, draft, send, second } = await recoveredCompact({
+      const { store, board, owner, source, mount, close, sdk, draft, send, second } = await recoveredCompact({
         sdkOwns: true,
       });
       const edit = async (renderer: ReactTestRenderer, text: string) => {
@@ -2417,6 +2417,8 @@ describe('RoomInput', () => {
       dictationState.getLiveStatus.mockReturnValue('idle');
       const [failed] = store.get(detachedDictationSendsAtom).values();
       expect(failed?.status).toBe('failed');
+      close(source);
+      if (transition === 'close') close(owner);
       const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
         '../dictation/useRoomInputDictation'
       );
@@ -2427,16 +2429,13 @@ describe('RoomInput', () => {
       const surface = {
         ...sdk,
         view: 'replacement-sdk',
+        keyedRoomSubtree: true,
         room: createRoom(ROOM_ID),
         editor: createEditor(),
       };
       let replacement = owner;
-      if (transition === 'close') {
-        close(owner);
-        replacement = await mount(surface);
-      } else {
-        await updateRoomInput(owner, store, surface);
-      }
+      if (transition === 'close') replacement = await mount(surface);
+      else await updateRoomInput(owner, store, surface);
       expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
       expect.soft(cards(replacement)).toEqual([]);
       await act(async () => failed!.discard());
