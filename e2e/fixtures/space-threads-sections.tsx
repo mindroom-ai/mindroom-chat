@@ -97,6 +97,8 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
           : undefined;
       },
       findEventById: (id: string) => rootEventsByRoom.get(roomId)?.get(id),
+      getOldestThreadedReceiptTs: () => Infinity,
+      getThreadUnreadNotificationCount: () => 0,
       getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
       getLiveTimeline: () => ({ getState: () => roomState }),
       currentState: roomState,

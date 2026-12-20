@@ -535,8 +535,11 @@ export const WaitingBadge = style([
     backgroundColor: color.Warning.Container,
     color: color.Warning.OnContainer,
     fontWeight: 500,
+    minInlineSize: 0,
+    maxInlineSize: '100%',
   },
 ]);
+globalStyle(`${WaitingBadge} > svg`, { flexShrink: 0 });
 
 export const TitleRow = style({
   display: 'flex',
@@ -621,9 +624,8 @@ export const MetadataRow = style({
 // The row's marks after the writers (the resolver's byline, a plugin's badges, the tags): one line
 // of them, and a second, hidden one for those that do not fit, so a mark shows whole or not at
 // all. They take only the room the writers and the stats leave (a zero basis), so they give way
-// first. A mark wider than the whole line is hidden too, but for the resolver's byline, which is
-// capped at the line's width and ends in an ellipsis. A badge must fit the row's height: one taller
-// loses its bottom.
+// first. A mark wider than the whole line is hidden too, except for waiting badges and resolver
+// bylines: they fit the line and truncate their text. A badge taller than the row loses its bottom.
 export const Chips = style({
   display: 'flex',
   flex: '1 1 0',
@@ -689,8 +691,8 @@ export const ResolutionByline = style({
   fontWeight: 500,
 });
 
-export const ResolutionBylineLabel = style({
-  minWidth: 0,
+export const ChipLabel = style({
+  minInlineSize: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',

@@ -42,7 +42,7 @@ import type {
 // Query parameters: `lang` (default en), `theme` (a theme name such as dark or green; default
 // light) and `crowded` (any value: busy placeholder cards instead, each with three
 // writers, tags and a client plugin's pull request chips in its last row), and `columns` (the
-// zoomed-out Columns board).
+// zoomed-out Columns board), or `waitingColumn` (a crowded waiting card in Working).
 
 const params = new URLSearchParams(window.location.search);
 const spaceColumns = params.has('spaceColumns');
@@ -92,6 +92,7 @@ type Sample = {
   tags?: string[];
   isUnread?: boolean;
   isStreaming?: boolean;
+  waitingKind?: CompactThreadCardViewModel['waitingKind'];
   isResolved?: boolean;
   scheduled?: string;
   isPlainHookAlert?: true;
@@ -322,6 +323,7 @@ const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel 
     isUnread: sample.isUnread === true,
     isPlainHookAlert: sample.isResolved ? undefined : sample.isPlainHookAlert,
     isStreaming: sample.isStreaming === true,
+    waitingKind: sample.waitingKind,
     scheduledDisplayText: sample.scheduled,
     snoozedUntilTs: sample.snoozedUntilTs,
     scheduledTaskLabel: sample.scheduled ? `Next task ${sample.scheduled}` : undefined,
@@ -442,6 +444,14 @@ const boardSections: CompactThreadSection[] = columnArrivals
       ]
     : columnSections;
 const columnSample = laterSample({ title: 'Example discussion' });
+const waitingColumn = params.has('waitingColumn');
+const waitingColumnSample = laterSample({
+  title: 'Approval requested during a run',
+  participants: crowd,
+  messageCount: 124,
+  isStreaming: true,
+  waitingKind: 'approval',
+});
 
 function ColumnsFixture() {
   const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
@@ -498,7 +508,10 @@ function ColumnsFixture() {
                       ),
                   }
                 : columnSample;
-            const viewModel = toViewModel({ ...sample, isResolved }, index);
+            const viewModel = toViewModel(
+              { ...(waitingColumn && id === '24' ? waitingColumnSample : sample), isResolved },
+              index
+            );
             return (
               <div className={css.CardShell} data-scroll-anchor={viewModel.id.threadRootId}>
                 <CompactCardSwipe
@@ -578,7 +591,11 @@ function ColumnsFixture() {
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
   createRoot(document.getElementById('root')!).render(
-    params.has('columns') || longColumn || shortColumn ? <ColumnsFixture /> : <Fixture />
+    params.has('columns') || longColumn || shortColumn || waitingColumn ? (
+      <ColumnsFixture />
+    ) : (
+      <Fixture />
+    )
   );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';
