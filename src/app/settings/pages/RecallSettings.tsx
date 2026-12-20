@@ -125,6 +125,7 @@ export function RecallSettings({ className }: { className?: string }) {
         title={t('recall.download')}
         description={t('recall.downloadDescription')}
         after={<SelectPrefetchScope />}
+        wrapAfter
       />
     </SequenceCard>
   );

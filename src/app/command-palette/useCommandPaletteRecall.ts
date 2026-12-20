@@ -28,6 +28,8 @@ export type UseCommandPaletteRecall = (
   titlesOnly: boolean
 ) => CommandPaletteRecall | undefined;
 
+const SNIPPET_CHARS = 240;
+
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled, titlesOnly) => {
   const mx = useMatrixClient();
@@ -127,17 +129,28 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
       const room = mx.getRoom(entry.roomId);
       if (!room) return [];
-      const title = entry.threadRootId
-        ? history.entries.get(recallTargetKey('title', entry.roomId, entry.threadRootId))
-        : undefined;
-      const threadName =
-        title && history.current(title) ? title.text : entry.threadRootId ? '' : undefined;
+      let threadName: string | undefined;
+      if (entry.kind === 'message' && entry.threadRootId) {
+        const title = history.entries.get(
+          recallTargetKey('title', entry.roomId, entry.threadRootId)
+        );
+        if (title && history.current(title)) threadName = title.text;
+        else {
+          const root = history.entries.get(
+            recallTargetKey('message', entry.roomId, entry.threadRootId)
+          );
+          threadName =
+            root && history.current(root)
+              ? getSearchResultBodySnippet(root.text, [], SNIPPET_CHARS)
+              : '';
+        }
+      }
       const range = splitRecallText(entry.text).find((part) => part.start === start);
       const highlights = byMeaning ? [] : recallTerms(text);
       const snippet = getSearchResultBodySnippet(
         entry.text.slice(start, range?.end),
         highlights,
-        240
+        SNIPPET_CHARS
       );
       const select = async () => {
         const opened = await open(

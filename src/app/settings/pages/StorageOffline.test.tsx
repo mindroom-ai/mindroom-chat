@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   clearAllCacheAndReload,
@@ -13,13 +13,16 @@ vi.mock('../../account/lifecycle/sessionLifecycle', async (original) => ({
   ...(await original<typeof import('../../account/lifecycle/sessionLifecycle')>()),
   clearAllCacheAndReload: vi.fn(),
 }));
-vi.mock('./PrefetchSettings', () => ({ PrefetchSettings: () => null }));
+vi.mock('./PrefetchSettings', () => ({
+  PrefetchSettings: () => null,
+  SelectPrefetchScope: () => null,
+}));
 vi.mock('./StorageStatusCard', () => ({ StorageStatusCard: () => null }));
 
 afterEach(cleanup);
 
 it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
-  const client = {} as MatrixClient;
+  const client = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
   render(
     <MatrixClientProvider value={client}>
       <StorageOffline requestClose={vi.fn()} />

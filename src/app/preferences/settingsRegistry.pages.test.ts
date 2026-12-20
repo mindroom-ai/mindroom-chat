@@ -55,7 +55,11 @@ const PAGE_FILES: Record<SettingsPageId, string[]> = {
   'mindroom.local-mindroom': ['local-mindroom/LocalMindroom.tsx'],
   'archived-rooms': ['rooms/archive/ArchivedRoomsPage.tsx'],
   'server-accounts': ['server-admin/ServerAccounts.tsx', 'server-admin/ServerAccountDetail.tsx'],
-  storage: ['settings/pages/StorageOffline.tsx', 'settings/pages/PrefetchSettings.tsx'],
+  storage: [
+    'settings/pages/StorageOffline.tsx',
+    'settings/pages/PrefetchSettings.tsx',
+    'settings/pages/RecallSettings.tsx',
+  ],
   'developer-tools': ['settings/pages/DeveloperTools.tsx'],
   about: ['settings/pages/About.tsx'],
 };
