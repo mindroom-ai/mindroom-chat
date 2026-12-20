@@ -675,6 +675,36 @@ describe('CommandPalette', () => {
     ]);
   });
 
+  it('keeps independent local replies and only removes displayed server duplicates', async () => {
+    const reply = { ...messageHit(1), recallKey: 'reply-1' };
+    const other = { ...messageHit(2), recallKey: 'reply-2' };
+    const openRecall = vi.fn(async () => false);
+    const requestClose = vi.fn();
+    setMessages({ status: 'done', items: [reply, other] });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      requestClose,
+      useRecall: (query) =>
+        query
+          ? {
+              items: [{ ...reply, id: 'history:reply-1', openRecall }],
+              notes: [],
+              actions: [],
+            }
+          : undefined,
+    });
+    await type(renderer, 'walrus');
+    expect(optionIds(renderer)).toEqual(['history:reply-1', other.id, 'search-page']);
+    await press(renderer, 'Enter');
+    expect(openRecall).toHaveBeenCalledOnce();
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(selectedId(renderer)).toBe('history:reply-1');
+    await press(renderer, 'ArrowDown');
+    await press(renderer, 'Enter');
+    expect(other.onSelect).toHaveBeenCalledOnce();
+    expect(requestClose).toHaveBeenCalledOnce();
+  });
+
   it('ends the messages with See all results, which opens the search page', async () => {
     const requestClose = vi.fn();
     const renderer = renderPalette({ initialTab: 'messages', requestClose });

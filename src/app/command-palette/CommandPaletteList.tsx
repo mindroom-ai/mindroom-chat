@@ -36,7 +36,7 @@ export type CommandPaletteListNote = {
 };
 
 export type CommandPaletteListSection = {
-  id: CommandPaletteSectionId;
+  id: CommandPaletteSectionId | 'history';
   title: string;
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */
@@ -279,6 +279,7 @@ function MessageRowText({ item }: { item: CommandPaletteMessageItem }) {
             </>
           )}
         </span>
+        {item.related && <span className={css.RowPlace}>{t('recall.related')}</span>}
         <MessageTime timestamp={item.timestamp} />
       </span>
       <span className={css.RowDescription} {...ownDirectionLine}>

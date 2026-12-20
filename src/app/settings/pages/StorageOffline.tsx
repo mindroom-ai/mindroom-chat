@@ -9,6 +9,7 @@ import {
   MeetingCaptureInProgress,
 } from '../../account/lifecycle/sessionLifecycle';
 import { PrefetchSettings } from './PrefetchSettings';
+import { RecallSettings } from './RecallSettings';
 import { StorageStatusCard } from './StorageStatusCard';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
@@ -26,6 +27,7 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
       requestClose={requestClose}
     >
       <StorageStatusCard />
+      <RecallSettings className={SequenceCardStyle} />
       <PrefetchSettings className={SequenceCardStyle} />
       <SettingsSection>
         <SettingTile

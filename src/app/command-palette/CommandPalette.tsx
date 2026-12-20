@@ -1,3 +1,5 @@
+import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
+import { recallTargetKey } from '../search/recallSources';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
@@ -59,6 +61,7 @@ type CommandPaletteProps = {
   source: CommandPaletteSource;
   /** Server message search: a hook, called on every render with the typed text. */
   useMessages: UseCommandPaletteMessages;
+  useRecall?: UseCommandPaletteRecall;
   /** The server's user directory: a hook, called on every render with the typed text. */
   usePeople: UseCommandPalettePeople;
   /** The tab it opens on; it remembers no tab between openings. */
@@ -94,12 +97,15 @@ const buildMessageSection = (
   searchText: string,
   tab: CommandPaletteTab,
   t: TFunction,
-  listedIds: ReadonlySet<string>
+  listedIds: ReadonlySet<string>,
+  localTargets: ReadonlySet<string>
 ): CommandPaletteListSection => {
   const notes: CommandPaletteListNote[] = [];
   // A thread's title adds nothing beside that thread's own row.
   const hits = messages.items.filter(
-    (item) => !item.titleOfThreadId || !listedIds.has(item.titleOfThreadId)
+    (item) =>
+      (!item.recallKey || !localTargets.has(item.recallKey)) &&
+      (!item.titleOfThreadId || !listedIds.has(item.titleOfThreadId))
   );
   const settled = messages.status === 'done' || messages.status === 'error';
   if (!searchText) {
@@ -293,10 +299,13 @@ function PaletteTabs({ listRef, tab, tabId, panelId, onChoose }: PaletteTabsProp
   );
 }
 
+const noRecall: UseCommandPaletteRecall = () => undefined;
+
 export function CommandPalette({
   requestClose,
   source,
   useMessages,
+  useRecall = noRecall,
   usePeople,
   initialTab = 'all',
   mobileSheet = false,
@@ -324,6 +333,11 @@ export function CommandPalette({
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(query, !page && (tab === 'all' || tab === 'messages'));
+  const recall = useRecall(
+    query,
+    !page && !chatStart && (tab === 'all' || tab === 'messages' || tab === 'threads'),
+    tab === 'threads'
+  );
   const people = usePeople(query, !page && (tab === 'all' || tab === 'users'));
   const resultSections = useMemo((): CommandPaletteListSection[] => {
     if (pageId) {
@@ -360,11 +374,29 @@ export function CommandPalette({
       }
     );
     const listed = new Set(sections.flatMap((section) => section.items.map((item) => item.id)));
-    // The server's messages go below everything the client found itself.
+    const found = new Set(
+      sections.flatMap((section) =>
+        section.items.flatMap((item) =>
+          item.kind === 'thread' ? [recallTargetKey('title', item.roomId, item.threadId)] : []
+        )
+      )
+    );
+    const local = (recall?.items ?? [])
+      .filter((item) => !item.recallKey || !found.has(item.recallKey))
+      .slice(0, tab === 'all' ? 3 : 20);
+    if (recall && (tab !== 'threads' || local.length))
+      sections.push({
+        id: 'history',
+        title: t('recall.section'),
+        items: [...local, ...recall.actions],
+        notes: recall.notes,
+      });
+    const displayed = new Set(local.flatMap((item) => item.recallKey ?? []));
+    // The independent server search follows the downloaded history.
     return getCommandPaletteSectionOrder(tab, searchText.length > 0).includes('messages')
-      ? [...sections, buildMessageSection(messages, searchText, tab, t, listed)]
+      ? [...sections, buildMessageSection(messages, searchText, tab, t, listed, displayed)]
       : sections;
-  }, [messages, pageId, people, searchText, source, t, tab]);
+  }, [messages, pageId, people, recall, searchText, source, t, tab]);
   const visibleSections = useMemo(
     () => (chatStart ? [buildStartChatSection(chatStart, t)] : resultSections),
     [chatStart, resultSections, t]
@@ -467,6 +499,12 @@ export function CommandPalette({
       // The palette stays open on the row, which shows its new state or check mark.
       setHighlight({ id: item.id, index: visibleItems.indexOf(item) });
       item.onSelect?.();
+      return;
+    }
+    if (item.openRecall) {
+      void item.openRecall().then((opened) => {
+        if (opened) requestClose();
+      });
       return;
     }
     item.onSelect?.();

@@ -19,6 +19,7 @@ type CommandPaletteBaseItem = {
   id: string;
   boost?: number;
   sortRank?: number;
+  recallKey?: string;
 };
 
 export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
@@ -27,7 +28,11 @@ export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
  * A row together with what choosing it does. `preview` shows what choosing it would do while the
  * row is highlighted in its page, and returns what takes that back.
  */
-export type Executable<T> = T & { onSelect?: () => void; preview?: () => () => void };
+export type Executable<T> = T & {
+  onSelect?: () => void;
+  openRecall?: () => Promise<boolean>;
+  preview?: () => () => void;
+};
 
 export type CommandPaletteActionItem = CommandPaletteBaseItem & {
   kind: 'action';
@@ -129,6 +134,7 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   /** The words the server matched, to mark in the snippet. */
   highlights: string[];
   timestamp: number;
+  related?: boolean;
 };
 
 /** The last row of the messages: opens the full message search page for the typed text. */

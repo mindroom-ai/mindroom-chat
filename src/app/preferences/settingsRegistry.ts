@@ -895,6 +895,13 @@ export const SETTINGS = [
   },
   // System
   {
+    id: 'recall',
+    page: 'storage',
+    labelKey: 'recall.title',
+    descriptionKey: 'recall.description',
+    scope: 'account',
+  },
+  {
     id: 'prefetchScope',
     page: 'storage',
     labelKey: 'settings.general.messages.prefetchScope',

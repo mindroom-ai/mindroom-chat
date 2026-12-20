@@ -1,3 +1,4 @@
+import { recallTargetKey } from '../search/recallSources';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
@@ -244,6 +245,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
       return {
         id: `message:${roomId}:${event.event_id}`,
         kind: 'message',
+        recallKey: recallTargetKey(
+          isTitle && rootId ? 'title' : 'message',
+          roomId,
+          isTitle && rootId ? rootId : id
+        ),
         senderName:
           (room && getMemberDisplayName(room, event.sender)) ??
           getMxIdLocalPart(event.sender) ??
