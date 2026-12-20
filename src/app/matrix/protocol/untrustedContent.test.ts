@@ -151,7 +151,11 @@ describe('installEventContentGuard', () => {
       'm.new_content': { body: 'detached', [EVENT_NONCE_KEY]: 'inner' },
       'm.relates_to': { rel_type: 'm.replace', event_id: 42 },
     };
-    const detached = new MatrixEvent({ type: 'm.room.message', event_id: '$detached', content });
+    const detached = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$detached',
+      content: content as unknown as IEvent['content'],
+    });
     const wire = detached.getWireContent();
     expect(wire).toEqual({
       body: '* detached',

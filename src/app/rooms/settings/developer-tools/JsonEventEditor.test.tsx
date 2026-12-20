@@ -3,7 +3,7 @@ import { fireEvent } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixError, MatrixEvent } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { EVENT_NONCE_KEY } from '../../../matrix/protocol/eventNonce';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { JsonEventEditor } from './JsonEventEditor';
@@ -42,10 +42,11 @@ describe('JsonEventEditor', () => {
         custom: [{ [EVENT_NONCE_KEY]: 'nested' }],
       };
       const stateKey = '';
+      const initialContent = repairRelation ? { ...content, 'm.relates_to': 'invalid' } : content;
       const event = new MatrixEvent({
         type,
         ...(kind === 'state' && { state_key: stateKey, event_id: '$setting' }),
-        content: repairRelation ? { ...content, 'm.relates_to': 'invalid' } : content,
+        content: initialContent as unknown as IContent,
       });
       const onSubmit = vi.fn(async () => undefined);
       act(() =>
