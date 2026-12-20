@@ -151,11 +151,13 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
     if (!quickFinal || !footer) return undefined;
     // Use the container query's result so DOM and keyboard order match the visual rows.
     const isStacked = () => getComputedStyle(footer).display === 'grid';
-    setStackedFooter(isStacked());
+    let current = isStacked();
+    setStackedFooter(current);
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
       const next = isStacked();
-      if (next === stackedFooter) return;
+      if (next === current) return;
+      current = next;
       if (moreRef.current !== footer.ownerDocument.activeElement) {
         setStackedFooter(next);
         return;
@@ -166,7 +168,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
     });
     observer.observe(footer);
     return () => observer.disconnect();
-  }, [quickFinal, stackedFooter]);
+  }, [quickFinal]);
 
   // The dialog's focus trap also asks to close as the dialog is taken off the page: after Done,
   // or when a tour opened anew takes its place. Only the first way of closing counts, and being

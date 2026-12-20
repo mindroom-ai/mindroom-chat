@@ -11,6 +11,7 @@ import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../../src/app/matrix/hooks/useRoom';
 import { parsePowerLevels } from '../../src/app/matrix/protocol/powerLevels';
+import { RoomAddresses } from '../../src/app/rooms/settings/general/RoomAddresses';
 import { PowersEditor } from '../../src/app/rooms/settings/permissions/PowersEditor';
 import links from '../../src/app/matrix/protocol/__fixtures__/thread-links-v2.json';
 import { CaptureInput } from '../../src/app/quick-capture/CaptureInput';
@@ -112,65 +113,84 @@ function CaptureExample({ initialText }: { initialText: string }) {
 export function ConsumerLayout() {
   const size = useScreenSize();
   usePageZoom();
-  if (new URLSearchParams(location.search).has('powerDraft')) {
-    return (
-      <ScreenSizeProvider value={size}>
-        <MatrixClientProvider value={client}>
-          <RoomProvider value={planning}>
-            <PowersEditor requestClose={noop} powerLevels={parsePowerLevels()} />
-          </RoomProvider>
-        </MatrixClientProvider>
-      </ScreenSizeProvider>
-    );
-  }
+  const powerDraft = new URLSearchParams(location.search).has('powerDraft');
   return (
     <ScreenSizeProvider value={size}>
       <MatrixClientProvider value={client}>
-        <BrowserRouter>
-          <Box
-            as="main"
-            direction="Column"
-            gap="300"
-            style={{ margin: '1rem', inlineSize: 'min(34rem, calc(100% - 2rem))' }}
-          >
-            <div>
-              <LinkedThreadsChip
-                room={planning}
-                threadId={source.content['m.relates_to'].event_id}
-              />
-            </div>
-            <MacAccessChoices
-              label="Access level"
-              value="view"
-              options={[
-                { value: 'view', label: 'View' },
-                { value: 'control', label: 'Control' },
-              ]}
-              onChange={noop}
-            />
-            <DesktopAccessAgentPicker
-              agents={[{ userId: '@fern:example.invalid', agentName: 'fern', displayName: 'Fern' }]}
-              snapshot={null}
-              onRetry={noop}
-              onChoose={noop}
-              onClose={noop}
-            />
-            <UploadCard
-              name="trail-map.zip"
-              mimeType="application/zip"
-              after={<UploadCardCancel label="Cancel upload" onClick={noop} />}
+        {powerDraft ? (
+          <RoomProvider value={planning}>
+            <PowersEditor requestClose={noop} powerLevels={parsePowerLevels()} />
+          </RoomProvider>
+        ) : (
+          <BrowserRouter>
+            <Box
+              as="main"
+              direction="Column"
+              gap="300"
+              style={{ margin: '1rem', inlineSize: 'min(34rem, calc(100% - 2rem))' }}
             >
-              Uploading
-            </UploadCard>
-            <section aria-label="Idle Quick Capture">
-              <CaptureExample initialText="" />
-            </section>
-            <section aria-label="Ready Quick Capture">
-              <CaptureExample initialText="Check the trail map" />
-            </section>
-          </Box>
-        </BrowserRouter>
+              <div>
+                <LinkedThreadsChip
+                  room={planning}
+                  threadId={source.content['m.relates_to'].event_id}
+                />
+              </div>
+              <MacAccessChoices
+                label="Access level"
+                value="view"
+                options={[
+                  { value: 'view', label: 'View' },
+                  { value: 'control', label: 'Control' },
+                ]}
+                onChange={noop}
+              />
+              <DesktopAccessAgentPicker
+                agents={[
+                  { userId: '@fern:example.invalid', agentName: 'fern', displayName: 'Fern' },
+                ]}
+                snapshot={null}
+                onRetry={noop}
+                onChoose={noop}
+                onClose={noop}
+              />
+              <UploadCard
+                name="trail-map.zip"
+                mimeType="application/zip"
+                after={<UploadCardCancel label="Cancel upload" onClick={noop} />}
+              >
+                Uploading
+              </UploadCard>
+              <section aria-label="Idle Quick Capture">
+                <CaptureExample initialText="" />
+              </section>
+              <section aria-label="Ready Quick Capture">
+                <CaptureExample initialText="Check the trail map" />
+              </section>
+            </Box>
+          </BrowserRouter>
+        )}
       </MatrixClientProvider>
     </ScreenSizeProvider>
+  );
+}
+
+export function RoomAddressesLayout() {
+  const [{ aliasClient, room }] = useState(() => {
+    const server = 'workspace-archive.matrix.example.test:8448';
+    const userId = `@admin:${server}`;
+    const aliasClient = createClient({
+      baseUrl: location.origin,
+      userId,
+      fetchFn: () => Promise.resolve(Response.json({ aliases: [] })),
+    });
+    const room = new Room(`!addresses:${server}`, aliasClient, userId);
+    return { aliasClient, room };
+  });
+  return (
+    <MatrixClientProvider value={aliasClient}>
+      <main style={{ margin: '1rem', maxInlineSize: '34rem' }}>
+        <RoomAddresses room={room} />
+      </main>
+    </MatrixClientProvider>
   );
 }

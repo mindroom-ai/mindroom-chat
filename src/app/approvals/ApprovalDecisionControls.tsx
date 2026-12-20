@@ -114,7 +114,7 @@ export function ApprovalDecisionControls({
             )}
           </div>
           {scheduledScopes.includes('any_arguments') && (
-            <div className={css.BroadApproval}>
+            <div className={css.DenyRow}>
               <Text id={broadWarningId} size="T200" className={css.BroadWarning}>
                 {t('mindroomUi.messages.approvalDecisionControls.anyArgumentsWarning', {
                   tool: record.approval.toolName,
@@ -123,7 +123,6 @@ export function ApprovalDecisionControls({
               </Text>
               <KitButton
                 tone="warning"
-                fill="Solid"
                 className={css.BroadAction}
                 aria-describedby={broadWarningId}
                 disabled={disabled}

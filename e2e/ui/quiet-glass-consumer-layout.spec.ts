@@ -166,3 +166,45 @@ for (const [width, hasTouch, zoom] of [
     });
   });
 }
+
+for (const width of [800, 390, 320]) {
+  const narrow = width <= 390;
+  test.describe(`Room addresses at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: narrow, locale: 'en-US' });
+
+    test('shows the full server suffix while leaving space to edit the address @webkit', async ({
+      page,
+    }) => {
+      await page.goto(`${path}?roomAddresses${width === 320 ? '&dir=rtl' : ''}`);
+      await page.getByRole('button', { name: 'Expand', exact: true }).click();
+      const field = page.getByRole('textbox', { name: 'Local Addresses' });
+      const row = field.locator('..');
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      const server = ':workspace-archive.matrix.example.test:8448';
+      const suffix = page.getByText(server, { exact: true }).filter({ visible: true });
+      await expect(suffix).toBeVisible();
+      await expect(suffix).toHaveAttribute('dir', 'ltr');
+      await expect(suffix).toHaveJSProperty('tagName', 'BDI');
+      expect((await page.locator('form').ariaSnapshot()).split(server)).toHaveLength(2);
+      expect(await suffix.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(
+        await suffix.evaluate((node) => node.clientWidth)
+      );
+
+      await field.fill('project-notes');
+      await field.press('End');
+      await expect(field).toHaveValue('project-notes');
+      await expect(field).toHaveJSProperty('scrollLeft', 0);
+      await expect(save).toBeEnabled();
+      const [input, chrome, action, hint] = await Promise.all([
+        bounds(field),
+        bounds(row),
+        bounds(narrow ? face(save) : save),
+        bounds(suffix),
+      ]);
+      expect(input.width).toBeGreaterThanOrEqual(144);
+      expect(chrome.top + chrome.height / 2).toBeCloseTo(action.top + action.height / 2, 0);
+      if (narrow) expect(hint.top).toBeGreaterThanOrEqual(chrome.bottom);
+      else await expect(row.locator('bdi')).toBeVisible();
+    });
+  });
+}

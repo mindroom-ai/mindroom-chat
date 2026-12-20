@@ -412,7 +412,6 @@ export const Actions = style([
     '@media': { [coarse]: { gap: `max(${space.S100}, 12px)` } },
   },
 ]);
-export const ConfirmActions = style([Row, { gap: space.S200 }]);
 export const ActionButton = style({
   minInlineSize: 0,
   maxInlineSize: '100%',

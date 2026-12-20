@@ -40,7 +40,7 @@ const coarseControlMinimum = createVar();
 export const TouchControl = style({
   '@media': {
     '(pointer: coarse)': {
-      vars: { [coarseControlMinimum]: 'max(44px, 2.5rem)' },
+      vars: { [coarseControlMinimum]: `max(${MIN_TARGET}, 2.5rem)` },
       selectors: { '&&': { minBlockSize: coarseControlMinimum } },
     },
   },

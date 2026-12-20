@@ -7,7 +7,6 @@ import { LightTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { IconButton } from '../../src/app/ui/glass/GlassPrimitives';
-import { glassExpanded } from '../../src/app/ui/styles/Glass.css';
 import { EffortGlyph } from '../../src/app/models/EffortGlyph';
 import { ModelIcon } from '../../src/app/models/ModelIcon';
 import * as css from '../../src/app/models/ModelPicker.css';
@@ -37,7 +36,7 @@ createRoot(document.getElementById('root')!).render(
           variant="SurfaceVariant"
           radii="300"
           size="300"
-          className={`${css.Trigger} ${glassExpanded}`}
+          className={css.Trigger}
           aria-label={name}
           data-effort
         >

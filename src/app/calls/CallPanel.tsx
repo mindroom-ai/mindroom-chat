@@ -1,5 +1,5 @@
 import { KitButton } from '../ui/kit/Button';
-import { IconButton } from '../ui/glass/GlassPrimitives';
+import { SquareButton } from '../ui/kit/Button.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue, useStore } from 'jotai';
@@ -106,6 +106,29 @@ function Notice({
       </Text>
       {action && <span className={css.NoticeAction}>{action}</span>}
     </div>
+  );
+}
+
+function NoticeDismiss({
+  label,
+  onClick,
+  critical,
+}: {
+  label: string;
+  onClick: () => void;
+  critical?: boolean;
+}) {
+  return (
+    <KitButton
+      size="sm"
+      fill="None"
+      tone={critical ? 'critical' : 'warning'}
+      className={classNames(SquareButton, css.NoticeDismiss)}
+      aria-label={label}
+      onClick={onClick}
+    >
+      <Icon size="100" src={Icons.Cross} aria-hidden="true" />
+    </KitButton>
   );
 }
 
@@ -584,15 +607,11 @@ function JoinedCall({
         <Notice
           critical
           action={
-            <IconButton
-              size="300"
-              radii="300"
-              variant="Critical"
-              aria-label={t('featureUi.call.callView.dismissVoiceCallError')}
+            <NoticeDismiss
+              critical
+              label={t('featureUi.call.callView.dismissVoiceCallError')}
               onClick={dismissFailure}
-            >
-              <Icon size="100" src={Icons.Cross} />
-            </IconButton>
+            />
           }
         >
           {`${t('featureUi.call.callView.voiceCallError')}: ${withoutErrorPrefix(
@@ -628,15 +647,10 @@ function JoinedCall({
                   </Text>
                 </KitButton>
               )}
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Warning"
-                aria-label={t('mindroomUi.notices.dismiss')}
+              <NoticeDismiss
+                label={t('mindroomUi.notices.dismiss')}
                 onClick={() => call.dismissCopilotNotice()}
-              >
-                <Icon size="100" src={Icons.Cross} />
-              </IconButton>
+              />
             </Box>
           }
         >
@@ -675,15 +689,10 @@ function JoinedCall({
                     {t(`featureUi.calls.panel.${share ? 'shareAgain' : 'turnBackOn'}`)}
                   </Text>
                 </KitButton>
-                <IconButton
-                  size="300"
-                  radii="300"
-                  variant="Warning"
-                  aria-label={t('mindroomUi.notices.dismiss')}
+                <NoticeDismiss
+                  label={t('mindroomUi.notices.dismiss')}
                   onClick={() => dismiss(call)}
-                >
-                  <Icon size="100" src={Icons.Cross} />
-                </IconButton>
+                />
               </Box>
             }
           >
@@ -695,15 +704,10 @@ function JoinedCall({
         <Notice
           action={
             state.nativeScreenShareStatus === 'connecting' ? undefined : (
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Warning"
-                aria-label={t('mindroomUi.notices.dismiss')}
+              <NoticeDismiss
+                label={t('mindroomUi.notices.dismiss')}
                 onClick={() => call.dismissNativeScreenShareStatus()}
-              >
-                <Icon size="100" src={Icons.Cross} />
-              </IconButton>
+              />
             )
           }
         >

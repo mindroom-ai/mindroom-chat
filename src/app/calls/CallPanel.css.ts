@@ -218,6 +218,17 @@ export const Notice = style([
 export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
 
+// The flat kit face's hover uses the notice's own container palette.
+export const NoticeDismiss = style({
+  vars: { [color.Surface.ContainerHover]: color.Warning.ContainerHover },
+  selectors: {
+    [`${NoticeCritical} &`]: {
+      vars: { [color.Surface.ContainerHover]: color.Critical.ContainerHover },
+      color: color.Critical.OnContainer,
+    },
+  },
+});
+
 // The text keeps a readable width; an action that does not fit beside it moves under it, at the end.
 export const NoticeText = style({
   flex: `1 1 ${toRem(224)}`,

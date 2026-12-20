@@ -47,7 +47,7 @@ export const UrlPreviewHolderGradient = recipe({
 export const UrlPreviewHolderBtn = recipe({
   base: [
     DefaultReset,
-    glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
+    glassSurface({ level: 'control', variant: 'Secondary' }),
     {
       position: 'absolute',
       insetBlockStart: '50%',

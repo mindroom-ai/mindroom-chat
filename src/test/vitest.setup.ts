@@ -41,7 +41,6 @@ vi.mock('../app/ui/styles/Glass.css', () => ({
   glassOutline: 'glass-outline',
   glassDenseOverBackdrop: 'glass-dense-over-backdrop',
   glassOverFadingBackdrop: 'glass-over-fading-backdrop',
-  glassExpanded: 'glass-expanded',
   glassSurface: () => 'glass-surface',
 }));
 vi.mock('../app/ui/styles/Segmented.css', () => ({ Segments: 'segments', Segment: 'segment' }));

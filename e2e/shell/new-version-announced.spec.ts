@@ -9,6 +9,7 @@ import {
 import { previewBuildDir, serveBuild } from '../helpers/staticBuildServer';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { putPhoneDrawerAway } from '../helpers/phoneDrawer';
+import { MOBILE_MAX_WIDTH } from '../../src/app/lib/screenBreakpoints';
 
 // A deployment while the app is open (L7-F018). A page that already loaded every part it uses has
 // nothing fail to load, and said nothing until the person reloaded on their own. The page must
@@ -19,6 +20,7 @@ import { putPhoneDrawerAway } from '../helpers/phoneDrawer';
 // homeserver.
 const PASSWORD = 'new-version-announced-password';
 const RUN = Date.now().toString(36);
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) <= MOBILE_MAX_WIDTH;
 
 test.use({ viewport: { width: 1280, height: 800 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
@@ -39,16 +41,14 @@ const shot = async (page: Page, name: string) => {
 
 /** What the notice is placed against: the room list on a desktop, the top bar on a phone. */
 const anchorOf = (page: Page) =>
-  (page.viewportSize()?.width ?? 0) <= 750
-    ? page.locator('[data-phone-top-bar]')
-    : page.getByTestId('resizable-page-nav');
+  isPhone(page) ? page.locator('[data-phone-top-bar]') : page.getByTestId('resizable-page-nav');
 
 /**
  * The notice is a card floating over the page, which stays where it was: inside the room list at
  * its foot on a desktop, right below the top bar on a phone, with nothing painted over it.
  */
 const floatsInItsPlace = async (page: Page, anchorBefore: Box) => {
-  const phone = (page.viewportSize()?.width ?? 0) <= 750;
+  const phone = isPhone(page);
   const card = page.locator('[data-new-version-card]');
   await expect(card).toHaveAttribute('data-new-version-card', phone ? 'page' : 'list');
   // Measured once it has come in.
@@ -123,7 +123,7 @@ const announcesTheNewVersion = async (page: Page, browserName: string) => {
   // The person comes back to the tab.
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await published;
-  if ((page.viewportSize()?.width ?? 0) <= 750) {
+  if (isPhone(page)) {
     // A phone's drawer, out on a section's own page, covers the page: the notice found meanwhile
     // waits, and comes in once the drawer has gone.
     await page.waitForTimeout(1_000);
@@ -134,14 +134,14 @@ const announcesTheNewVersion = async (page: Page, browserName: string) => {
   const reload = page.getByRole('button', { name: 'Reload' });
   await expect(reload).toBeVisible();
   await floatsInItsPlace(page, anchorBefore);
-  if ((page.viewportSize()?.width ?? 0) <= 750) {
+  if (isPhone(page)) {
     const copy = (await notice.boundingBox())!;
     const action = (await reload.boundingBox())!;
     expect(copy.y + copy.height / 2).toBeCloseTo(action.y + action.height / 2, 0);
     expect((await page.locator('[data-new-version-card]').boundingBox())!.height).toBeLessThan(96);
   }
   await shot(page, `new-version-${browserName}`);
-  if ((page.viewportSize()?.width ?? 0) <= 750) await staysPutUnderTheSyncPill(page);
+  if (isPhone(page)) await staysPutUnderTheSyncPill(page);
 };
 
 const withDeployment = async (run: (origin: string) => Promise<void>) => {

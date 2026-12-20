@@ -4,6 +4,7 @@ import { createStore, Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApprovalDecisionControls } from './ApprovalDecisionControls';
 import { ApprovalReviewCall } from './ApprovalReviewCall';
+import { Button } from '../ui/kit/Button.css';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import { UnsavedAnswersContext, createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
@@ -164,13 +165,22 @@ it('offers exact and any-arguments approval for a scheduled call', () => {
   renderCalls([scheduled]);
   const button = (name: string) => screen.getByRole('button', { name });
   const exact = button('Approve this exact call');
-  const any = button('Approve any arguments');
-  expect(screen.getAllByRole('button')).toEqual([
-    button('Show all arguments 1'),
-    button('Deny'),
-    exact,
-    any,
-  ]);
+  const deny = button('Deny');
+  const any = screen.getByRole('button', {
+    name: 'Approve any arguments',
+    description:
+      'Any arguments lets the agent make one post_slack_message call with whatever it decides, within 15 minutes of the scheduled time.',
+  });
+  for (const [action, tone] of [
+    [exact, 'primary'],
+    [any, 'warning'],
+    [deny, 'critical'],
+  ] as const) {
+    expect(action.className.split(' ')).toEqual(
+      expect.arrayContaining(Button({ tone, size: 'md', fill: 'Soft' }).split(' '))
+    );
+  }
+  expect(screen.getAllByRole('button')).toEqual([button('Show all arguments 1'), deny, exact, any]);
   fireEvent.click(exact);
   fireEvent.click(any);
   expect(mocks.submit.mock.calls).toEqual([

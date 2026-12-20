@@ -24,6 +24,7 @@ import {
   unpublishAlias,
   unsetMainAlias,
 } from './roomAliases';
+import * as css from './RoomAddresses.css';
 
 const KEY = 'featureUi.commonSettings.general.roomAddress';
 const FAILED =
@@ -149,7 +150,7 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const server = client.getDomain();
+  const serverSuffix = `:${client.getDomain()}`;
 
   const load = useCallback(() => {
     client.getLocalAliases(room.roomId).then(
@@ -169,7 +170,7 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
     setBusy(true);
     setProblem(undefined);
     client
-      .createAlias(`#${local}:${server}`, room.roomId)
+      .createAlias(`#${local}${serverSuffix}`, room.roomId)
       .then(() => {
         if (!alive()) return;
         setDraft('');
@@ -242,33 +243,23 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
               />
             </AddressRow>
           ))}
-          <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
-            <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
-              <TextField
-                className={FieldCompanion}
-                aria-label={t(`${KEY}.localAddresses`)}
-                value={draft}
-                onChange={(event) => setDraft(event.currentTarget.value)}
-                size="sm"
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                before={<Text size="T300">#</Text>}
-                after={
-                  <Text
-                    as="bdi"
-                    dir="ltr"
-                    size="T300"
-                    priority="300"
-                    truncate
-                    title={`:${server}`}
-                    style={{ maxInlineSize: '50%' }}
-                  >
-                    {`:${server}`}
-                  </Text>
-                }
-              />
-            </Box>
+          <form className={css.AliasForm} onSubmit={add}>
+            <TextField
+              className={FieldCompanion}
+              aria-label={t(`${KEY}.localAddresses`)}
+              value={draft}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              size="sm"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              before={<Text size="T300">#</Text>}
+              after={
+                <Text as="bdi" dir="ltr" size="T300" priority="300" className={css.InlineSuffix}>
+                  {serverSuffix}
+                </Text>
+              }
+            />
             <KitButton
               className={FieldCompanionButton}
               type="submit"
@@ -279,7 +270,10 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
                 {t(`${KEY}.save`)}
               </Text>
             </KitButton>
-          </Box>
+            <Text as="bdi" dir="ltr" size="T200" priority="300" className={css.SuffixHint}>
+              {serverSuffix}
+            </Text>
+          </form>
           <Text size="T200" priority="300">
             {t(`${KEY}.publishRequiresLocalAddress`)}
           </Text>

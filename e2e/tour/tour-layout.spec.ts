@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { bounds, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import {
+  bounds,
+  expectNoCompetingHits,
+  measureHitAreas,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 
@@ -11,6 +16,7 @@ import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 // plays a scene and checks the spotlight on a part only an early phase shows.
 
 const STEP_COUNT = 12;
+const quickFinalLabels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -259,8 +265,9 @@ test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', asy
   const previous = await bounds(next);
   await next.click();
 
-  const done = dialog.getByRole('button', { name: 'Done', exact: true });
-  const more = dialog.getByRole('button', { name: 'Keep going (4 more steps)', exact: true });
+  const { back, done: doneLabel, keepGoing } = quickFinalLabels;
+  const done = dialog.getByRole('button', { name: doneLabel, exact: true });
+  const more = dialog.getByRole('button', { name: keepGoing, exact: true });
   const [end, middle] = await Promise.all([bounds(done), bounds(more)]);
   expect(end.right).toBeCloseTo(previous.right, 0);
   expect(end.top).toBeCloseTo(previous.top, 0);
@@ -273,14 +280,10 @@ test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', asy
   await expect(done).toBeFocused();
 
   const buttons = done.locator('..').getByRole('button');
-  const zoomTo = (zoom: number) =>
-    page.evaluate((value) => {
-      document.documentElement.style.fontSize = `${value}%`;
-    }, zoom);
-  const stacked = ['Back', 'Done', 'Keep going (4 more steps)'];
-  const inline = ['Back', 'Keep going (4 more steps)', 'Done'];
+  const stacked = [back, doneLabel, keepGoing];
+  const inline = [back, keepGoing, doneLabel];
   await page.setViewportSize({ width: 375, height: 667 });
-  await zoomTo(150);
+  await setInlinePageZoom(page, 150);
   await expect(buttons).toHaveText(stacked);
   await expect(done).toBeFocused();
   await pressTab(page);
@@ -289,7 +292,7 @@ test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', asy
     [100, inline],
     [150, stacked],
   ] as const) {
-    await zoomTo(zoom);
+    await setInlinePageZoom(page, zoom);
     await expect(buttons).toHaveText(order);
     await expect(more).toBeFocused();
   }
@@ -308,9 +311,8 @@ test.describe('coarse Quick tour footer', () => {
     const next = dialog.locator('[data-tour-action="next"]');
     for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
 
-    const labels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
     const roots: Box[] = [];
-    for (const [action, name] of Object.entries(labels)) {
+    for (const [action, name] of Object.entries(quickFinalLabels)) {
       const button = dialog.locator(`[data-tour-action="${action}"]`);
       await button.click({ trial: true });
       const label = button.getByText(name, { exact: true });
@@ -357,13 +359,11 @@ test.describe('zoomed coarse Quick tour', () => {
       const more = dialog.locator('[data-tour-action="keepGoing"]');
       const labels =
         lang === 'ar'
-          ? ['رجوع', 'تم', 'متابعة (4 خطوات أخرى)']
-          : ['Back', 'Done', 'Keep going (4 more steps)'];
-      for (const [button, label] of [back, done, more].map(
-        (button, i) => [button, labels[i]!] as const
-      )) {
-        await expect(button).toHaveText(label);
-      }
+          ? { back: 'رجوع', done: 'تم', keepGoing: 'متابعة (4 خطوات أخرى)' }
+          : quickFinalLabels;
+      await expect(back).toHaveText(labels.back);
+      await expect(done).toHaveText(labels.done);
+      await expect(more).toHaveText(labels.keepGoing);
       const [start, end, wide] = await Promise.all([bounds(back), bounds(done), bounds(more)]);
       expect(start.top).toBeCloseTo(end.top, 0);
       expect(wide.top).toBeGreaterThanOrEqual(Math.max(start.bottom, end.bottom));

@@ -13,6 +13,12 @@ import { bounds, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAr
 
 const THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES];
 
+const expectNoGlassDepth = async (control: Locator) => {
+  await expect(control).toHaveCSS('backdrop-filter', 'none');
+  await expect(control).toHaveCSS('box-shadow', 'none');
+  expect(await control.evaluate((node) => getComputedStyle(node, '::before').content)).toBe('none');
+};
+
 test.describe('phone approvals', () => {
   test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
 
@@ -196,11 +202,7 @@ for (const theme of ['light', 'dark']) {
       const row = page.getByTestId(id).locator('[data-message-disclosure] > button').first();
       await expect(row).toBeInViewport({ ratio: 1 });
       await expect(row).toHaveCSS('background-image', 'none');
-      await expect(row).toHaveCSS('backdrop-filter', 'none');
-      await expect(row).toHaveCSS('box-shadow', 'none');
-      expect(await row.evaluate((element) => getComputedStyle(element, '::before').content)).toBe(
-        'none'
-      );
+      await expectNoGlassDepth(row);
     }
   });
 
@@ -742,25 +744,15 @@ test('rail buttons and resting utility chips have no glass depth @webkit', async
   await page.goto('/e2e/fixtures/glass-surfaces.html?theme=dark');
   const workspace = page.getByRole('button', { name: 'Open workspace' });
   await expect(workspace).toBeVisible();
-  await expect(workspace).toHaveCSS('backdrop-filter', 'none');
-  await expect(workspace).toHaveCSS('box-shadow', 'none');
+  await expectNoGlassDepth(workspace);
   await expect(workspace).toHaveCSS('background-image', 'none');
-  expect(await workspace.evaluate((node) => getComputedStyle(node, '::before').content)).toBe(
-    'none'
-  );
 
   await page.goto('/e2e/fixtures/glass-surfaces.html?controls&theme=dark');
   const utility = page.getByRole('button', { name: 'Utility', exact: true });
   const filled = page.getByRole('button', { name: 'Filled utility', exact: true });
   const chip = page.getByRole('button', { name: 'Jump to Unread', exact: true });
   const disclosure = page.getByRole('button', { name: 'Show full message', exact: true });
-  for (const control of [utility, filled, chip, disclosure]) {
-    await expect(control).toHaveCSS('backdrop-filter', 'none');
-    await expect(control).toHaveCSS('box-shadow', 'none');
-    expect(await control.evaluate((node) => getComputedStyle(node, '::before').content)).toBe(
-      'none'
-    );
-  }
+  for (const control of [utility, filled, chip, disclosure]) await expectNoGlassDepth(control);
   await expect(utility).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(filled).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const resting = await chip.evaluate((node) => getComputedStyle(node).backgroundColor);
