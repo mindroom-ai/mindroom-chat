@@ -69,8 +69,10 @@ globalStyle(selectionMenu, {
   '@media': {
     '(pointer: coarse)': {
       // Reserve both overhangs between rows and keep the lower hit edge clear of the composer.
-      rowGap: `calc(${toRem(4)} + 2 * ${actionOverhang})`,
+      rowGap: `calc(max(4px, ${toRem(4)}) + 2 * ${actionOverhang})`,
       insetBlockEnd: `calc(100% + ${config.space.S200} + ${actionOverhang})`,
+      // Keep single-row corners when more actions wrap inside the painted shell.
+      borderRadius: toRem(18),
     },
   },
 });
