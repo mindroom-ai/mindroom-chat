@@ -976,6 +976,8 @@
         "plain": "Dit gesprek is niet end-to-end versleuteld. De gespreksserver kan zien wat je deelt en het gesprek horen.",
         "preview": "Lokaal cameravoorbeeld",
         "flip": "Wissel voor-/achtercamera",
+        "cameraPaused": "Camera gepauzeerd. Delen wordt hervat zodra de camera beschikbaar is.",
+        "iosCameraResume": "Als iOS de camera onderbreekt of je naar een andere app wisselt, wordt het delen van deze camera automatisch hervat zodra deze weer beschikbaar is in dit gesprek. Je kunt het delen altijd stoppen, ook tijdens de pauze.",
         "cameraRequires": "Voor cameradeling is een privégesprek nodig met een agent die live camerabeeld ondersteunt.",
         "cameraUnavailable": "De camera kon niet worden gebruikt. Controleer de cameratoegang en probeer het opnieuw."
       },

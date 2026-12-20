@@ -27,6 +27,7 @@ type Audience = {
   agent: string;
   pinnedDevice?: string;
   iosPublisher?: IosPublisherBinding;
+  cameraStamp?: string;
   mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
 };
 
@@ -39,6 +40,7 @@ export function agentShareBinding({
   agent,
   pinnedDevice,
   iosPublisher,
+  cameraStamp,
   mediaReadiness,
 }: Audience) {
   const me = mx.getSafeUserId();
@@ -48,6 +50,8 @@ export function agentShareBinding({
   const peer = members.find((m) => m.userId === agent);
   const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
   const call = event?.getContent();
+  const sync = mx.getSyncState();
+  const reconnecting = mediaReconnecting(media);
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
   const agentMembership = room.getMember(agent)?.membership;
   const joined = room.getJoinedMemberCount();
@@ -55,9 +59,10 @@ export function agentShareBinding({
     agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
     ((document.hidden || document.visibilityState === 'hidden') &&
-      !iosPublisher?.backgroundApproved) ||
+      !iosPublisher?.backgroundApproved &&
+      !cameraStamp) ||
     !mx.clientRunning ||
-    mx.getSyncState() !== SyncState.Syncing ||
+    (cameraStamp ? !sync || sync === SyncState.Stopped : sync !== SyncState.Syncing) ||
     mx.getRoom(room.roomId) !== room ||
     !room.isCallRoom() ||
     rules?.join_rule !== JoinRule.Invite ||
@@ -73,7 +78,7 @@ export function agentShareBinding({
     own?.screenOnly ||
     (peer && (!peer.deviceId || peer.deviceId !== pinnedDevice || peer.screenOnly)) ||
     me === agent ||
-    media.state !== ConnectionState.Connected ||
+    (media.state !== ConnectionState.Connected && !(cameraStamp && reconnecting)) ||
     media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device })
   )
     return undefined;
@@ -127,13 +132,22 @@ export function agentShareBinding({
   }
   const readiness = mediaReadiness(remote);
   if (!readiness) return undefined;
-  if (awaitingInvite || readiness === 'waiting' || !own || !peer || !remote) return 'waiting';
-  return {
-    device,
-    peer,
-    stamp: JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]),
-  };
+  const stamp =
+    own && peer && JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]);
+  if (cameraStamp) {
+    if (awaitingInvite || stamp !== cameraStamp || !peer?.nativeVideo || !peer.nativeCamera)
+      return undefined;
+    const data = mx.getSyncStateData?.();
+    if (reconnecting || sync !== SyncState.Syncing || data?.catchingUp || data?.fromCache)
+      return 'waiting';
+  }
+  if (awaitingInvite || readiness === 'waiting' || !stamp || !peer || !remote) return 'waiting';
+  return { device, peer, stamp };
 }
+
+export const mediaReconnecting = (media: MediaRoom): boolean =>
+  media.state === ConnectionState.Reconnecting ||
+  media.state === ConnectionState.SignalReconnecting;
 
 export const admitsAgentVisual = (
   binding: ReturnType<typeof agentShareBinding>,

@@ -14,24 +14,27 @@ export function useVisualShareStatus(state: CallState) {
   const { copilotStatus, copilotShare, visualMode, visualSource } = state;
   const selecting = copilotStatus === 'selecting';
   const connecting = copilotStatus === 'publishing' || selecting;
-  if (!connecting && !copilotShare) return undefined;
+  const paused = copilotStatus === 'camera-paused';
+  if (!paused && !connecting && !copilotShare) return undefined;
   const source = visualSource ? t(sources[visualSource]) : undefined;
-  const text = source
-    ? t(
-        connecting
-          ? 'featureUi.calls.visual.connecting'
-          : visualMode === 'openai_live_video'
-            ? 'featureUi.calls.visual.live'
-            : 'featureUi.calls.visual.stills',
-        { source }
-      )
-    : t(
-        selecting
-          ? 'featureUi.calls.panel.shareSelecting'
-          : connecting
-            ? 'featureUi.calls.panel.nativeScreenShareConnecting'
-            : 'featureUi.calls.visual.screen'
-      );
+  const text = paused
+    ? t('featureUi.calls.visual.cameraPaused')
+    : source
+      ? t(
+          connecting
+            ? 'featureUi.calls.visual.connecting'
+            : visualMode === 'openai_live_video'
+              ? 'featureUi.calls.visual.live'
+              : 'featureUi.calls.visual.stills',
+          { source }
+        )
+      : t(
+          selecting
+            ? 'featureUi.calls.panel.shareSelecting'
+            : connecting
+              ? 'featureUi.calls.panel.nativeScreenShareConnecting'
+              : 'featureUi.calls.visual.screen'
+        );
   const stopLabel = t(
     visualSource === 'camera'
       ? 'featureUi.call.controls.stopCamera'

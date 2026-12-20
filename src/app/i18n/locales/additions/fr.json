@@ -992,6 +992,8 @@
         "plain": "Cet appel n’est pas chiffré de bout en bout. Le serveur d’appel peut voir ce que vous partagez et entendre l’appel.",
         "preview": "Aperçu local de la caméra",
         "flip": "Basculer entre les caméras avant et arrière",
+        "cameraPaused": "Caméra en pause. Le partage reprendra quand elle sera disponible.",
+        "iosCameraResume": "Si iOS interrompt la caméra ou si vous changez d’application, le partage de cette caméra reprendra automatiquement dès qu’elle sera disponible dans cet appel. Vous pouvez arrêter le partage à tout moment, même pendant la pause.",
         "cameraRequires": "Le partage de la caméra nécessite un appel privé avec un agent compatible avec la vue en direct.",
         "cameraUnavailable": "Impossible d’utiliser la caméra. Vérifiez son autorisation et réessayez."
       },

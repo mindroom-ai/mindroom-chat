@@ -992,6 +992,8 @@
         "plain": "Esta chamada não tem encriptação ponta a ponta. O servidor pode ver o que partilhas e ouvir a chamada.",
         "preview": "Pré-visualização local da câmara",
         "flip": "Alternar entre câmara frontal e traseira",
+        "cameraPaused": "Câmera pausada. O compartilhamento será retomado quando estiver disponível.",
+        "iosCameraResume": "Se o iOS interromper a câmera ou você mudar de aplicativo, o compartilhamento desta câmera será retomado automaticamente quando ela estiver disponível nesta chamada. Você pode parar de compartilhar a qualquer momento, mesmo durante a pausa.",
         "cameraRequires": "A partilha da câmara requer uma chamada privada com um agente que suporte a vista em direto.",
         "cameraUnavailable": "Não foi possível usar a câmara. Verifica as permissões e tenta novamente."
       },

@@ -976,6 +976,8 @@
         "plain": "This call isn’t end-to-end encrypted. The call server can see what you share and hear call audio.",
         "preview": "Local camera preview",
         "flip": "Switch front/back camera",
+        "cameraPaused": "Camera paused. It will resume when available.",
+        "iosCameraResume": "If iOS interrupts the camera or you switch apps, this camera will automatically resume when available in this call. You can stop sharing at any time, even while paused.",
         "cameraRequires": "Camera sharing needs a private call with an agent that supports live camera viewing.",
         "cameraUnavailable": "Could not use the camera. Check camera access and try again."
       },

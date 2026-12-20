@@ -960,6 +960,8 @@
         "plain": "Panggilan ini tidak menggunakan enkripsi ujung ke ujung. Server panggilan dapat melihat apa yang Anda bagikan dan mendengar audio panggilan.",
         "preview": "Pratinjau kamera lokal",
         "flip": "Ganti kamera depan/belakang",
+        "cameraPaused": "Kamera dijeda. Berbagi akan dilanjutkan saat kamera tersedia.",
+        "iosCameraResume": "Jika iOS menginterupsi kamera atau Anda beralih aplikasi, berbagi dari kamera ini akan dilanjutkan otomatis saat tersedia dalam panggilan ini. Anda bisa berhenti berbagi kapan saja, bahkan saat dijeda.",
         "cameraRequires": "Berbagi kamera memerlukan panggilan pribadi dengan agen yang mendukung tayangan kamera langsung.",
         "cameraUnavailable": "Kamera tidak dapat digunakan. Periksa izin kamera dan coba lagi."
       },
