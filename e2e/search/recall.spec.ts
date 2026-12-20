@@ -76,7 +76,9 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
 }) => {
   const fixture = await setupRecallFixture(page);
   try {
-    await enableKeywords(page, false, fixture.seedLegacyDownload);
+    await enableKeywords(page, false, () =>
+      fixture.seedLegacyDownload('/src/app/event-store/cache/db/')
+    );
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');
     await expect(palette.getByText('Older messages may not be downloaded yet.')).toBeVisible();

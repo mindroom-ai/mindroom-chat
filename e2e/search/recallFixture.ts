@@ -176,10 +176,9 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
     sent,
     calls,
     historyRequests,
-    seedLegacyDownload: () =>
+    seedLegacyDownload: (path: string) =>
       page.evaluate(
-        async ({ sessionId, roomId, events }) => {
-          const path = '/src/app/event-store/cache/db/';
+        async ({ sessionId, roomId, events, path }) => {
           const { saveRoomEventsToCacheCommitted } = (await import(
             /* @vite-ignore */ `${path}cacheStoreEvents.ts`
           )) as typeof import('../../src/app/event-store/cache/db/cacheStoreEvents');
@@ -205,7 +204,7 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
             transaction.onabort = () => reject(new Error('Legacy fixture setup failed'));
           });
         },
-        { sessionId, roomId: RECALL_ROOM, events: old }
+        { sessionId, roomId: RECALL_ROOM, events: old, path }
       ),
     madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
     rejectEmbeddings: (reject: boolean) => {
