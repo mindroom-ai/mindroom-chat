@@ -219,10 +219,9 @@ describe('buildHtmlAttachmentDocument', () => {
     ['UTF-16 with a BOM', 'utf16le', '\uFEFF'],
   ] as const)('decodes %s with a conflicting MIME charset', async (_, encoding, bom) => {
     const html = '<p>Café 水</p>';
-    const { promise, resolve } = Promise.withResolvers<boolean>();
     const port1 = {
       onmessage: null as ((event: { data: Blob }) => void) | null,
-      postMessage: resolve,
+      postMessage: vi.fn<(ok: boolean) => void>(),
       close() {},
     };
     const { window } = new JSDOM(buildHtmlAttachmentDocument('Preview'), {
@@ -242,8 +241,11 @@ describe('buildHtmlAttachmentDocument', () => {
       const blob = new window.Blob([Buffer.from(bom + html, encoding)], {
         type: 'text/html; charset=windows-1252',
       });
-      port1.onmessage!({ data: blob });
-      expect(await promise).toBe(true);
+      const ok = await new Promise<boolean>((resolve) => {
+        port1.postMessage.mockImplementation(resolve);
+        port1.onmessage!({ data: blob });
+      });
+      expect(ok).toBe(true);
       expect(read).toHaveBeenCalledExactlyOnceWith(blob, 'utf-8');
       expect(window.document.querySelector('iframe')?.srcdoc).toContain(html);
     } finally {
