@@ -34,6 +34,7 @@ import * as repository from '../event-store/cache/eventRepository';
 import { startRecallHistory } from './recallHistory';
 import { createRecallMeaning } from './recallMeaning';
 import type { RecallWork } from './recall.worker';
+import type { RecallProvider } from './recallProvider';
 
 vi.mock('./recallWorkerClient', () => ({
   createRecallWorker: () => ({
@@ -74,6 +75,38 @@ const setup = (...roomIds: string[]) => {
   );
   return { mx, rooms };
 };
+
+const coldRoom = (roomId: string) => {
+  const {
+    mx,
+    rooms: [room],
+  } = setup(roomId);
+  vi.mocked(repository.bindRecallAccess).mockRestore();
+  vi.mocked(recallRepository.filterRecallObservations).mockRestore();
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+  room!.currentState.setStateEvents([
+    new MatrixEvent({
+      ...raw(roomId, '$joined', ''),
+      sender: viewer,
+      state_key: viewer,
+      type: 'm.room.member',
+      content: { membership: 'join' },
+    }),
+  ]);
+  return { mx, room: room! };
+};
+
+const fixtureProvider = (signature = 'fixture') => ({
+  destination: 'https://example.test',
+  provider: 'fixture',
+  model: 'fixture',
+  tags: [],
+  signature,
+  dimensions: 2,
+  maxBatch: 16,
+  embed: vi.fn<RecallProvider['embed']>(async () => [Float32Array.of(1, 0)]),
+});
 
 it.each(['bundled', 'standalone', 'changed after projection'] as const)(
   'uses the committed root revision for excerpts and document dispatch (%s)',
@@ -185,6 +218,115 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
       expect(evidence).toHaveBeenCalledWith(entry);
     } finally {
       meaning.stop();
+      history.stop();
+    }
+  }
+);
+
+it.each(['message', 'reply'] as const)(
+  'never publishes an obsolete %s while a committed standalone edit is on a held later page',
+  async (kind) => {
+    const roomId = '!revision:example.test';
+    const session = `recall-later-page-${kind}`;
+    const { mx, room } = coldRoom(roomId);
+    const threadId = '$thread';
+    const old = raw(roomId, '$a-original', 'Obsolete excerpt');
+    const original =
+      kind === 'reply'
+        ? {
+            ...old,
+            content: {
+              ...old.content,
+              'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+            },
+          }
+        : old;
+    const next = 'Usable replacement excerpt';
+    const edit = {
+      ...raw(roomId, '$z-edit', `* ${next}`),
+      origin_server_ts: 2,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${next}`,
+        'm.new_content': { msgtype: 'm.text', body: next },
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+      },
+    };
+    const filler = Array.from({ length: 199 }, (_, i) => ({
+      ...raw(roomId, `$page-${i}`, ''),
+      type: 'm.reaction',
+    }));
+    const lease = repository.captureCacheStoreWriteLease(session, roomId);
+    const observation = await captureRecallObservation(session, mx, room);
+    expect(
+      await saveRoomChunkToCacheCommitted({
+        sessionId: session,
+        roomId,
+        writeLease: lease,
+        roomSave: { rawEvents: kind === 'message' ? [original, ...filler] : filler },
+        threadSaves: [{ threadId, rawEvents: kind === 'reply' ? [original, edit] : [edit] }],
+        recallObservation: observation.forEvents([original, edit]),
+      })
+    ).toBe(true);
+    const read = repository.loadRoomOfflineEventBatch;
+    let releasePage!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    const later = vi.fn();
+    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(async (...args) => {
+      const page = await read(...args);
+      if (args[2]) {
+        later(page.events.map(({ event_id }) => event_id));
+        await held;
+      }
+      return page;
+    });
+    let meaning: ReturnType<typeof createRecallMeaning> | undefined;
+    const history = startRecallHistory(
+      mx,
+      session,
+      vi.fn(),
+      (entry) => meaning?.put(entry),
+      (key) => meaning?.remove(key)
+    );
+    const start = (provider: ReturnType<typeof fixtureProvider>) => {
+      meaning?.stop();
+      meaning = createRecallMeaning(mx, session, history, () => true, vi.fn(), vi.fn());
+      // The meaning feature replays existing entries when the provider is re-enabled.
+      history.entries.forEach((entry) => meaning?.put(entry));
+      meaning.ready(provider);
+    };
+    const first = fixtureProvider();
+    const replay = fixtureProvider('re-enabled');
+    const waitForBatch = () => new Promise((resolve) => window.setTimeout(resolve, 850));
+    start(first);
+    try {
+      await vi.waitFor(() => expect(later).toHaveBeenCalledWith([edit.event_id]));
+      const visibleWhileHeld = [...history.entries.values()].filter(history.current);
+      await waitForBatch();
+      start(replay);
+      await waitForBatch();
+      releasePage();
+      await vi.waitFor(() => expect(replay.embed.mock.calls.length).toBeGreaterThan(0), {
+        timeout: 2000,
+      });
+      expect([
+        first.embed.mock.calls,
+        replay.embed.mock.calls.map((call) => call.slice(0, 2)),
+      ]).toEqual([[], [['document', [next]]]]);
+      expect(visibleWhileHeld).toEqual([]);
+      expect(history.coverage().partial).toBe(true);
+      expect([...history.entries.values()].filter(history.current)).toEqual([
+        expect.objectContaining({
+          eventId: original.event_id,
+          revision: edit.event_id,
+          text: next,
+        }),
+      ]);
+    } finally {
+      releasePage();
+      meaning?.stop();
       history.stop();
     }
   }

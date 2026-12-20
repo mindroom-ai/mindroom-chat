@@ -5,7 +5,6 @@ import {
   MatrixEventEvent,
   RoomEvent,
   RoomStateEvent,
-  type IEvent,
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
@@ -18,7 +17,6 @@ import {
   subscribeHistoryCacheChanges,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
-import { recallRawEvidence } from '../event-store/cache/recallRepository';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -27,8 +25,6 @@ import {
 import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
-import { sha256 } from '../lib/sha256';
-import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import {
@@ -42,36 +38,15 @@ import { addTo, createRecallProjection, editTarget, projectRecallBatch } from '.
 import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
 import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
+import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
 export type RecallEntry = RecallDocument & { key: string; stamp: string; evidenceStamp?: string };
-const stamp = async (value: unknown) => {
-  const hash = await sha256(new TextEncoder().encode(JSON.stringify(value)));
-  return btoa(String.fromCharCode(...hash));
-};
-const revisionProof = (doc: RecallDocument, get: (id: string) => Partial<IEvent> | undefined) => {
-  const proof = new Map<string, string>();
-  for (const id of doc.sourceIds) {
-    const raw = get(id);
-    const evidence = recallRawEvidence(raw);
-    if (evidence) proof.set(id, evidence);
-    // The edit can be included in its owner's committed bundle rather than its own row.
-    else if (
-      raw ||
-      id !== doc.revision ||
-      !doc.sourceIds.some((owner) => {
-        const parent = get(owner);
-        return parent && getSameSenderBundledEdit(parent)?.event_id === id;
-      })
-    )
-      return undefined;
-  }
-  return proof;
-};
 type RoomScan = {
   room: Room;
   lease: CacheStoreWriteLease;
   encrypted: boolean;
   cursor?: string | null;
+  ready?: boolean;
   complete?: boolean;
   sources: ReturnType<typeof createRecallRoomSources>;
   retryAt?: number;
@@ -248,10 +223,10 @@ export function startRecallHistory(
       candidates
         .filter((doc) => doc.sourceIds.every((id) => sources.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
-          const proof = !doc.encrypted && revisionProof(doc, (id) => initial.get(id)?.event);
+          const proof = !doc.encrypted && recallRevisionProof(doc, (id) => initial.get(id)?.event);
           const [textStamp, evidenceStamp] = await Promise.all([
-            stamp([1, doc.sourceIds, doc.revision, doc.text]),
-            proof ? stamp([...proof]) : undefined,
+            recallStamp([1, doc.sourceIds, doc.revision, doc.text]),
+            proof ? recallStamp([...proof]) : undefined,
           ]);
           return {
             ...doc,
@@ -290,7 +265,7 @@ export function startRecallHistory(
         scan.entries.add(entry.key);
         if (entry.kind === 'title') titles++;
         entry.sourceIds.forEach((id) => addTo(scan.dependents, id, entry.key));
-        if (!entry.encrypted) onEntry(entry);
+        if (scan.ready && !entry.encrypted) onEntry(entry);
       }
     }
     return true;
@@ -345,6 +320,15 @@ export function startRecallHistory(
             ))
           ) {
             scan.cursor = page.nextEventId ?? null;
+          }
+        }
+        // A standalone edit can sort after its original. Publish once the local
+        // cursor and queued changes drain, independently of server coverage.
+        if (!scan.ready && scan.cursor === null && !scan.pending.size && roomCurrent(scan)) {
+          scan.ready = true;
+          for (const key of scan.entries) {
+            const entry = entries.get(key);
+            if (entry && !entry.encrypted) onEntry(entry);
           }
         }
         if (scan.cursor === null && scan.complete === undefined && roomCurrent(scan)) {
@@ -439,6 +423,16 @@ export function startRecallHistory(
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(ClientEvent.Event, onEvent);
   mx.on(MatrixEventEvent.Decrypted, onEvent);
+  const current = (entry: RecallEntry) => {
+    const scan = rooms.get(entry.roomId);
+    return (
+      entries.get(entry.key) === entry &&
+      scan?.ready === true &&
+      roomCurrent(scan) &&
+      !ignored.has(entry.sender) &&
+      entry.sourceIds.every((id) => !scan.removed.has(id) && !isKnownRedactedEventId(scan.room, id))
+    );
+  };
   const stop = () => {
     if (signal.aborted) return;
     controller.abort();
@@ -461,16 +455,6 @@ export function startRecallHistory(
   let unregisterClient = () => {};
   unregisterClient = onClientDeactivate(mx, stop);
   refreshRooms();
-  const current = (entry: RecallEntry) => {
-    const scan = rooms.get(entry.roomId);
-    return (
-      entries.get(entry.key) === entry &&
-      !!scan &&
-      roomCurrent(scan) &&
-      !ignored.has(entry.sender) &&
-      entry.sourceIds.every((id) => !scan.removed.has(id) && !isKnownRedactedEventId(scan.room, id))
-    );
-  };
   return {
     stop,
     worker,
@@ -493,10 +477,10 @@ export function startRecallHistory(
         scan.sources.admit(entry.sourceIds),
       ]);
       if (!current(entry) || entry.sourceIds.some((id) => !sources.has(id))) return undefined;
-      const proof = revisionProof(entry, (id) => raw.get(id));
+      const proof = recallRevisionProof(entry, (id) => raw.get(id));
       // The post-write guard compares this read to the eventual commit; compare it
       // to the displayed sources first, before any document can leave the device.
-      if (!proof || (await stamp([...proof])) !== entry.evidenceStamp || !current(entry))
+      if (!proof || (await recallStamp([...proof])) !== entry.evidenceStamp || !current(entry))
         return undefined;
       return { lease: scan.lease, proof };
     },
