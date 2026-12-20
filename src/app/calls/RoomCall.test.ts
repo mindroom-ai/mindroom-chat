@@ -3310,6 +3310,7 @@ describe('opt-in live desktop relay', () => {
 
 describe('agent-only screen publishing', () => {
   const shareId = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
+  const encryptionEvent = 'ParticipantEncryptionStatusChanged';
   const mode = 'openai_live_video' as const;
   const hint = { 'io.mindroom.native_video': true };
   afterEach(() => {
@@ -3538,6 +3539,7 @@ describe('agent-only screen publishing', () => {
     async (source) => {
       const { call, confirm, plugin, published, event, liveReply, addSender, session, media } =
         await iosFixture(false);
+      const before = media.listenerCount(encryptionEvent);
       expect(call.getState().agentScreenAvailable).toBe(true);
       const sharing = call.startAgentScreenShare(source, confirm);
       await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
@@ -3594,6 +3596,7 @@ describe('agent-only screen publishing', () => {
           event('stopped');
         }
         expect(call.getState().screenShare).toBe(false);
+        expect(media.listenerCount(encryptionEvent)).toBe(before);
         expect(call.getState().microphone).toBe(true);
         expect(media.localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
         expect(media.disconnect).not.toHaveBeenCalled();
@@ -3615,6 +3618,7 @@ describe('agent-only screen publishing', () => {
     async (reason) => {
       const { call, confirm, plugin, published, event, liveReply, media, addSender } =
         await iosFixture(false);
+      const before = media.listenerCount(encryptionEvent);
       const sharing = call.startAgentScreenShare('ios_screen', confirm);
       await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
       if (reason === 'cancel') call.stopAgentVisualShare();
@@ -3643,12 +3647,27 @@ describe('agent-only screen publishing', () => {
         expect(sendScreenConsent).not.toHaveBeenCalled();
         expect(plugin.ready).not.toHaveBeenCalled();
         expect(call.getState().screenShare).toBe(false);
+        expect(media.listenerCount(encryptionEvent)).toBe(before);
       } finally {
         setVisibility('visible');
         await call.leave();
       }
     }
   );
+
+  it('removes the grant encryption listener when the native sender fails to start', async () => {
+    const { call, confirm, plugin, published, media } = await iosFixture(true);
+    const before = media.listenerCount(encryptionEvent);
+    const sharing = call.startAgentScreenShare('ios_app', confirm);
+    try {
+      await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
+      published.reject(new Error('synthetic native start failure'));
+      await sharing;
+      expect(media.listenerCount(encryptionEvent)).toBe(before);
+    } finally {
+      await call.leave();
+    }
+  });
 
   it('does not let a retired bridge callback or reply affect a fresh iOS grant', async () => {
     const { call, confirm, plugin, published, liveReply, session } = await iosFixture(false);

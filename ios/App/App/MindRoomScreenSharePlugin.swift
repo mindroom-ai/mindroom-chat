@@ -46,6 +46,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     @MainActor private var session: Session?
     @MainActor private var humanStarting: Int?
     @MainActor private var agentPublisher: AgentScreenPublisher?
+    @MainActor private var agentApproval = AgentBroadcastApproval()
     @MainActor private weak var pickerSheet: BroadcastPickerSheetController?
 
     override public func load() {
@@ -57,13 +58,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] isBroadcasting in
-                MainActor.assumeIsolated {
-                    if let sender = self?.agentPublisher {
-                        sender.broadcastChanged(isBroadcasting)
-                    } else {
-                        Task { @MainActor [weak self] in await self?.handleBroadcast(isBroadcasting) }
-                    }
-                }
+                MainActor.assumeIsolated { self?.routeBroadcast(isBroadcasting) }
             }
     }
 
@@ -133,7 +128,10 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
                 }
                 return call.reject("Unable to present screen share picker", "UNAVAILABLE")
             }
-            let sheet = BroadcastPickerSheetController(strings: strings) { [weak self] in
+            let sheet = BroadcastPickerSheetController(strings: strings, preparePicker: { [weak self] in
+                guard let self, self.session?.generation == gen else { return false }
+                return self.preparePicker(agent: nil)
+            }) { [weak self] in
                 guard let plugin = self else { return }
                 Task { @MainActor [weak plugin] in
                     guard let plugin, let active = plugin.session,
@@ -210,6 +208,22 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             self.generation += 1
             await self.teardown(expectedGeneration: nil, reason: "user")
             call.resolve()
+        }
+    }
+
+    @MainActor
+    private func preparePicker(agent: String?) -> Bool {
+        agentApproval.prepare(agent: agent, broadcasting: BroadcastManager.shared.isBroadcasting)
+    }
+
+    @MainActor
+    private func routeBroadcast(_ broadcasting: Bool) {
+        guard !broadcasting || BroadcastManager.shared.isBroadcasting else { return }
+        switch agentApproval.route(broadcasting: broadcasting, sender: agentPublisher?.id) {
+        case .agent: agentPublisher?.broadcastChanged(broadcasting)
+        case .stop: BroadcastManager.shared.requestStop()
+        case .human: Task { @MainActor [weak self] in await self?.handleBroadcast(broadcasting) }
+        case .ignore: break
         }
     }
 
@@ -304,7 +318,8 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
                 return call.reject("Screen share unavailable", "UNAVAILABLE")
             }
             let id = config.id
-            let sender = AgentScreenPublisher(config, webView: webView, presenter: presenter, start: call) { [weak self] state, reason in
+            let sender = AgentScreenPublisher(config, webView: webView, presenter: presenter, start: call,
+                preparePicker: { [weak self] in self?.preparePicker(agent: id) == true }) { [weak self] state, reason in
                 self?.notifyListeners("agentStateChange", data: [
                     "shareId": id, "state": state, "reason": reason
                 ])

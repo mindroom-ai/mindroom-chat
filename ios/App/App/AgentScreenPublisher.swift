@@ -70,6 +70,7 @@ final class AgentScreenPublisher: NSObject {
     private let agent: String
     private let wholeScreen: Bool
     private let encrypted: Bool
+    private let preparePicker: @MainActor () -> Bool
     private let notify: @MainActor (String, String) -> Void
     private let released: @MainActor () -> Void
     private weak var presenter: UIViewController?
@@ -78,7 +79,6 @@ final class AgentScreenPublisher: NSObject {
     private var track: LocalVideoTrack?
     private var sid: String?
     private var picker: BroadcastPickerSheetController?
-    private var armed = false
     private var approved = false
     private var closed = false
     private var readyRequested = false
@@ -91,6 +91,7 @@ final class AgentScreenPublisher: NSObject {
     private static var processorAssociation: UInt8 = 0
 
     init(_ config: Configuration, webView: WKWebView, presenter: UIViewController, start: CAPPluginCall,
+         preparePicker: @escaping @MainActor () -> Bool,
          notify: @escaping @MainActor (String, String) -> Void,
          released: @escaping @MainActor () -> Void) {
         id = config.id
@@ -100,6 +101,7 @@ final class AgentScreenPublisher: NSObject {
         encrypted = config.key != nil
         processor = AgentVideoProcessor(appOnly: !config.wholeScreen)
         self.presenter = presenter
+        self.preparePicker = preparePicker
         self.notify = notify
         self.released = released
         startCall = start
@@ -169,8 +171,9 @@ final class AgentScreenPublisher: NSObject {
     private func showPicker(_ strings: SheetStrings) {
         guard let presenter, UIApplication.shared.applicationState != .background,
               !BroadcastManager.shared.isBroadcasting else { return stop("unavailable") }
-        let sheet = BroadcastPickerSheetController(strings: strings, onPickerTap: { [weak self] in
-            self?.armed = true
+        let sheet = BroadcastPickerSheetController(strings: strings, opensAutomatically: false, preparePicker: { [weak self] in
+            guard let self, !self.closed else { return false }
+            return self.preparePicker()
         }) { [weak self] in self?.stop("cancelled") }
         picker = sheet
         presenter.present(sheet, animated: true)
@@ -180,8 +183,7 @@ final class AgentScreenPublisher: NSObject {
         guard wholeScreen else { return }
         if broadcasting {
             guard BroadcastManager.shared.isBroadcasting else { return }
-            guard !closed, armed, let room else {
-                // Do not adopt a late confirmation from a cancelled picker.
+            guard !closed, processor.gate.valid, let room else {
                 BroadcastManager.shared.requestStop()
                 return
             }
@@ -317,12 +319,12 @@ final class AgentScreenPublisher: NSObject {
         lifecycle = nil
         watchdog?.cancel()
         NotificationCenter.default.removeObserver(self)
-        if wholeScreen && armed { BroadcastManager.shared.requestStop() }
+        if approved { BroadcastManager.shared.requestStop() }
         dismissPicker()
         startCall?.reject("Private screen share ended", "CANCELLED")
         startCall = nil
         notify("stopped", reason)
-        // Keep ownership until the socket and recorder are retired, including late approval.
+        // Keep ownership of the socket and recorder until teardown finishes.
         Task {
             async let disconnect: Void = room?.disconnect() ?? ()
             await capture?.value

@@ -239,7 +239,6 @@ export class CopilotShare {
       this.stamp = pair.stamp;
       this.watchAudience('on');
       if (ios) window.addEventListener('pagehide', this.lost);
-      media.on(RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
         if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.stop();
       });

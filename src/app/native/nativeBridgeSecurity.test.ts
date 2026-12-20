@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { runInContext } from 'node:vm';
+import { JSDOM } from 'jsdom';
+import { describe, expect, it, vi } from 'vitest';
 
 import capacitorConfig from '../../../capacitor.config';
 
@@ -7,6 +9,41 @@ const nativeSource = (path: string) =>
   readFileSync(new URL(`../../../node_modules/@capacitor/${path}`, import.meta.url), 'utf8');
 
 describe('installed native bridge security contract', () => {
+  it('dispatches private screen grants without logging their arguments in iOS debug builds', () => {
+    const options = {
+      token: 'synthetic-sfu-grant',
+      keyBase64: Buffer.alloc(32, 7).toString('base64'),
+    };
+    const postMessage = vi.fn();
+    const dir = vi.fn();
+    const bridge = nativeSource('ios/Sources/Capacitor/assets/native-bridge.js');
+    const logging = capacitorConfig.ios?.loggingBehavior ?? capacitorConfig.loggingBehavior;
+    const dom = new JSDOM('', { runScripts: 'outside-only' });
+    try {
+      Object.assign(dom.window, {
+        Capacitor: { DEBUG: true, isLoggingEnabled: logging !== 'none', Plugins: {} },
+        CapacitorNativeConfig: { cookiesEnabled: false, httpEnabled: false },
+        options,
+        webkit: { messageHandlers: { bridge: { postMessage } } },
+      });
+      dom.window.console.dir = dir;
+      runInContext(
+        `${bridge}\nCapacitor.nativePromise('MindRoomScreenShare', 'startAgent', options);`,
+        dom.getInternalVMContext()
+      );
+    } finally {
+      dom.window.close();
+    }
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pluginId: 'MindRoomScreenShare',
+        methodName: 'startAgent',
+        options,
+      })
+    );
+    expect(dir).not.toHaveBeenCalled();
+  });
+
   it('keeps the DisplayFeatures polyfill disabled in the shipping config', () => {
     expect(capacitorConfig.displayFeatures?.polyfill).toBe(false);
   });

@@ -10,7 +10,33 @@ struct AgentScreenFrameGateTests {
         }
         testLeaseAndRotation()
         testWebViewLoss()
+        testRetiredPickerApproval()
         try testBroadcastPause()
+    }
+
+    private static func testRetiredPickerApproval() {
+        var approval = AgentBroadcastApproval()
+        var sender: String? = "retired"
+        precondition(approval.prepare(agent: sender, broadcasting: false))
+
+        // Stop ran before ReplayKit started. Room teardown then released the publisher.
+        sender = nil
+        precondition(approval.route(broadcasting: true, sender: sender) == .stop)
+        // No new human picker can claim the cancelled broadcast while it is stopping.
+        precondition(!approval.prepare(agent: nil, broadcasting: true))
+        precondition(approval.route(broadcasting: true, sender: "new-unarmed") == .stop)
+        precondition(approval.route(broadcasting: false, sender: sender) == .ignore)
+
+        sender = "fresh"
+        precondition(approval.prepare(agent: sender, broadcasting: false))
+        precondition(approval.route(broadcasting: true, sender: sender) == .agent)
+        precondition(approval.route(broadcasting: false, sender: sender) == .agent)
+
+        // Cancelling the Apple dialog need not yield any broadcast event.
+        // A new picker launch, rather than a new room connection, replaces that request.
+        precondition(approval.prepare(agent: "dismissed", broadcasting: false))
+        precondition(approval.prepare(agent: nil, broadcasting: false))
+        precondition(approval.route(broadcasting: true, sender: nil) == .human)
     }
 
     private static func testLeaseAndRotation() {

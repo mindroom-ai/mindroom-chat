@@ -21,15 +21,18 @@ struct SheetStrings: Sendable {
 final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     private let strings: SheetStrings
     private let onCancel: @MainActor () -> Void
-    private let onPickerTap: (@MainActor () -> Void)?
+    private let opensAutomatically: Bool
+    private let preparePicker: @MainActor () -> Bool
     private let pickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 72, height: 72))
     private var didAutoTrigger = false
     private var didReportCancel = false
 
-    init(strings: SheetStrings, onPickerTap: (@MainActor () -> Void)? = nil, onCancel: @escaping @MainActor () -> Void) {
+    init(strings: SheetStrings, opensAutomatically: Bool = true, preparePicker: @escaping @MainActor () -> Bool,
+         onCancel: @escaping @MainActor () -> Void) {
         self.strings = strings
         self.onCancel = onCancel
-        self.onPickerTap = onPickerTap
+        self.opensAutomatically = opensAutomatically
+        self.preparePicker = preparePicker
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
         sheetPresentationController?.detents = [.medium()]
@@ -114,11 +117,15 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
         super.viewDidAppear(animated)
         guard !didAutoTrigger else { return }
         didAutoTrigger = true
-        let button = pickerView.subviews.compactMap { $0 as? UIButton }.first
-        if let onPickerTap {
-            button?.addAction(UIAction { _ in onPickerTap() }, for: .touchUpInside)
+        guard let button = pickerView.subviews.compactMap({ $0 as? UIButton }).first else { return }
+        if opensAutomatically {
+            if preparePicker() { button.sendActions(for: .touchUpInside) }
+            else { handleCancel() }
         } else {
-            button?.sendActions(for: .touchUpInside)
+            button.addAction(UIAction { [weak self] _ in
+                guard let self, !self.preparePicker() else { return }
+                self.handleCancel()
+            }, for: .touchUpInside)
         }
     }
 

@@ -88,7 +88,7 @@ describe('MindRoomNotificationsPlugin and NotificationService native contract', 
       expect(source).not.toMatch(/URLSession|URLRequest|import Security|SecItem|kSec|Keychain/);
       expect(source).not.toMatch(/accessToken|access_token|homeserverUrl|Bearer/);
     });
-    // No token crosses the bridge, so its log keeps Capacitor's default.
+    // The notification plugin does not need a separate logging override in the Swift bridge.
     expect(bridgeSource).not.toContain('loggingBehavior');
     expect(pluginSource).not.toMatch(/\b(print|NSLog|CAPLog\.print)\(/);
   });
