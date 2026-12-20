@@ -104,18 +104,18 @@ type Layer = (content: Record<string, unknown>) => Record<string, unknown>;
 /** `content` in the shapes the app reads, `read` applied to it and to its `m.new_content`. */
 const sanitizeLayers = (content: unknown, read: Layer): IContent => {
   if (!isRecord(content)) return {};
-  let result = withoutEventNonce(content);
+  let result = content;
   const edit = (key: string, value: unknown) => {
     if (result === content) result = { ...content };
     if (value === undefined) delete result[key];
     else result[key] = value;
   };
-  if ('m.relates_to' in result) {
-    const relation = sanitizeRelation(result['m.relates_to']);
-    if (relation !== result['m.relates_to']) edit('m.relates_to', relation);
+  if ('m.relates_to' in content) {
+    const relation = sanitizeRelation(content['m.relates_to']);
+    if (relation !== content['m.relates_to']) edit('m.relates_to', relation);
   }
-  if ('m.new_content' in result) {
-    const newContent = result['m.new_content'];
+  if ('m.new_content' in content) {
+    const newContent = content['m.new_content'];
     if (!isRecord(newContent)) edit('m.new_content', undefined);
     else {
       const readContent = read(newContent);
@@ -135,16 +135,27 @@ const sanitizeLayers = (content: unknown, read: Layer): IContent => {
  * localpart on any homeserver), so the text of one whose keys do not count gets them back before
  * its keys go: a guest on another homeserver reads the text that was written.
  */
-export const sanitizeContent = (
+const sanitizeReadableContent = (
   content: unknown,
   fromAgent: boolean,
-  namedAsAgent = fromAgent
+  namedAsAgent: boolean
 ): IContent => {
   if (!namedAsAgent)
     return sanitizeLayers(content, fromAgent ? (layer) => layer : withoutAgentKeys);
   const restored = withToolMarkersRestored(sanitizeLayers(content, (layer) => layer));
   return fromAgent ? restored : sanitizeLayers(restored, withoutAgentKeys);
 };
+
+export const sanitizeContent = (
+  content: unknown,
+  fromAgent: boolean,
+  namedAsAgent = fromAgent
+): IContent =>
+  sanitizeReadableContent(
+    isRecord(content) ? withoutEventNonce(content) : content,
+    fromAgent,
+    namedAsAgent
+  );
 
 export const sanitizeContentForSender = (
   content: unknown,
@@ -153,14 +164,14 @@ export const sanitizeContentForSender = (
 ): IContent => sanitizeContent(content, trusted, isMindroomAgentUserId(sender));
 
 /** Whether the content needs no change, checked without copying: the common case. */
-const isClean = (content: unknown, event: MatrixEvent): boolean => {
-  if (!isRecord(content) || Object.hasOwn(content, EVENT_NONCE_KEY)) return false;
+const isClean = (content: unknown, event: MatrixEvent, stripNonce: boolean): boolean => {
+  if (!isRecord(content) || (stripNonce && Object.hasOwn(content, EVENT_NONCE_KEY))) return false;
   const relation = content['m.relates_to'];
   if (relation !== undefined && sanitizeRelation(relation) !== relation) return false;
   const newContent = content['m.new_content'];
   if (
     newContent !== undefined &&
-    (!isRecord(newContent) || Object.hasOwn(newContent, EVENT_NONCE_KEY))
+    (!isRecord(newContent) || (stripNonce && Object.hasOwn(newContent, EVENT_NONCE_KEY)))
   )
     return false;
   if (!hasAgentKeys(content) && !(isRecord(newContent) && hasAgentKeys(newContent))) return true;
@@ -283,13 +294,18 @@ export const installEventContentGuard = (): void => {
 
   proto.getOriginalContent = function getOriginalContent<T = IContent>(this: MatrixEvent): T {
     const content: unknown = sdkGetOriginalContent.call(this);
-    if (isClean(content, this)) return content as T;
+    // Account data has no timeline event ID, even if its type matches a message.
+    const stripNonce =
+      !this.isState() &&
+      typeof this.getId() === 'string' &&
+      (this.isEncrypted() || this.getType() === 'm.room.message');
+    if (isClean(content, this, stripNonce)) return content as T;
     const sender = this.getSender();
     return memo(originalCache, this, content, () =>
-      sanitizeContentForSender(
-        content,
-        sender,
-        isTrustedAgentSender(sender, getEventTrustRoomId(this))
+      sanitizeReadableContent(
+        stripNonce && isRecord(content) ? withoutEventNonce(content) : content,
+        isTrustedAgentSender(sender, getEventTrustRoomId(this)),
+        isMindroomAgentUserId(sender)
       )
     ) as T;
   };

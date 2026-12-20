@@ -2,13 +2,17 @@
 import { fireEvent } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixError } from 'matrix-js-sdk';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatrixError, MatrixEvent } from 'matrix-js-sdk';
+import { EVENT_NONCE_KEY } from '../../../matrix/protocol/eventNonce';
+import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { JsonEventEditor } from './JsonEventEditor';
 
 describe('JsonEventEditor', () => {
   let host: HTMLDivElement;
   let root: Root;
+
+  beforeAll(() => installEventContentGuard());
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,19 +26,33 @@ describe('JsonEventEditor', () => {
     host.remove();
   });
 
-  it.each(['state', 'accountData'] as const)(
-    'preserves arbitrary %s fields when saving an unrelated edit',
-    async (kind) => {
-      const key = 'io.mindroom.event_nonce';
-      const content = { title: 'Before', [key]: 'top level', custom: [{ [key]: 'nested' }] };
-      const type = 'com.example.setting';
-      const stateKey = kind === 'state' ? 'profile' : '';
+  it.each([
+    ['state', 'com.example.setting', false],
+    ['accountData', 'com.example.setting', false],
+    ['state', 'm.room.message', true],
+    ['accountData', 'm.room.message', true],
+    ['accountData', 'm.room.encrypted', true],
+  ] as const)(
+    'preserves arbitrary %s fields for %s when saving an unrelated edit (shape repair: %s)',
+    async (kind, type, repairRelation) => {
+      const content = {
+        title: 'Before',
+        [EVENT_NONCE_KEY]: { value: 'top level' },
+        'm.new_content': { [EVENT_NONCE_KEY]: 'inner' },
+        custom: [{ [EVENT_NONCE_KEY]: 'nested' }],
+      };
+      const stateKey = '';
+      const event = new MatrixEvent({
+        type,
+        ...(kind === 'state' && { state_key: stateKey, event_id: '$setting' }),
+        content: repairRelation ? { ...content, 'm.relates_to': 'invalid' } : content,
+      });
       const onSubmit = vi.fn(async () => undefined);
       act(() =>
         root.render(
           <JsonEventEditor
             kind={kind}
-            initial={{ type, stateKey, content }}
+            initial={{ type, stateKey, content: event.getContent() }}
             onSubmit={onSubmit}
             onDone={vi.fn()}
           />
@@ -54,6 +72,8 @@ describe('JsonEventEditor', () => {
         stateKey,
         content: { ...content, title: 'After' },
       });
+      expect(event.getContent()).toBe(event.getOriginalContent());
+      if (!repairRelation) expect(event.getContent()).toBe(content);
     }
   );
 

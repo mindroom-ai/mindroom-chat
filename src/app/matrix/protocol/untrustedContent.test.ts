@@ -8,6 +8,7 @@ import {
   setKnownMindroomAgents,
 } from './agentTrustStore';
 import { isRoomOwnerUserId } from './roomAgentTrust';
+import { EVENT_NONCE_KEY } from './eventNonce';
 import {
   getAppliedEdit,
   installEventContentGuard,
@@ -101,6 +102,21 @@ describe('sanitizeContent', () => {
     expect(sanitizeContent({ body: '* x', 'm.new_content': null }, true)).toEqual({ body: '* x' });
   });
 
+  it.each([false, true])(
+    'strips both nonce layers from message content (trusted: %s)',
+    (trusted) => {
+      expect(
+        sanitizeContent(
+          {
+            [EVENT_NONCE_KEY]: 'outer',
+            'm.new_content': { body: 'edit', [EVENT_NONCE_KEY]: 'inner' },
+          },
+          trusted
+        )
+      ).toEqual({ 'm.new_content': { body: 'edit' } });
+    }
+  );
+
   it('strips agent keys from a person, also inside m.new_content, and keeps them from an agent', () => {
     const content = {
       body: 'hello',
@@ -128,6 +144,81 @@ describe('isTrustedAgentSender', () => {
 });
 
 describe('installEventContentGuard', () => {
+  it('keeps repaired wire content separate from a detached message read', () => {
+    const content = {
+      body: '* detached',
+      [EVENT_NONCE_KEY]: 'outer',
+      'm.new_content': { body: 'detached', [EVENT_NONCE_KEY]: 'inner' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: 42 },
+    };
+    const detached = new MatrixEvent({ type: 'm.room.message', event_id: '$detached', content });
+    const wire = detached.getWireContent();
+    expect(wire).toEqual({
+      body: '* detached',
+      [EVENT_NONCE_KEY]: 'outer',
+      'm.new_content': content['m.new_content'],
+    });
+    expect(detached.getWireContent()).toBe(wire);
+    expect(detached.getContent()).toEqual({
+      body: '* detached',
+      'm.new_content': { body: 'detached' },
+    });
+    expect(detached.getContent()).toBe(detached.getOriginalContent());
+    expect(content['m.relates_to'].event_id).toBe(42);
+  });
+
+  it('leaves decrypted originals and mixed replacements intact for raw SDK readers', async () => {
+    const createEncrypted = (id: string) =>
+      new MatrixEvent({
+        type: 'm.room.encrypted',
+        event_id: id,
+        sender: PERSON,
+        content: { ciphertext: 'opaque', [EVENT_NONCE_KEY]: 'wire' },
+      });
+    const decrypt = (encrypted: MatrixEvent, content: IEvent['content']) =>
+      encrypted.attemptDecryption({
+        decryptEvent: () => Promise.resolve({ clearEvent: { type: 'm.room.message', content } }),
+      } as never);
+
+    const original = createEncrypted('$original');
+    expect(original.getContent()).toEqual({ ciphertext: 'opaque' });
+    const plaintext = { body: 'original', [EVENT_NONCE_KEY]: 'original' };
+    await decrypt(original, plaintext);
+    expect(original.getContent()).toEqual({ body: 'original' });
+    expect(original.getContent()).toBe(original.getOriginalContent());
+    expect(original.getClearContent()).toBe(plaintext);
+
+    const encryptedEdit = createEncrypted('$encrypted-edit');
+    const replacement = {
+      body: '* updated',
+      [EVENT_NONCE_KEY]: 'outer',
+      'm.new_content': { body: 'updated', [EVENT_NONCE_KEY]: 'inner' },
+    };
+    await decrypt(encryptedEdit, replacement);
+    original.makeReplaced(encryptedEdit);
+    expect(original.getContent()).toEqual({ body: 'updated' });
+    expect(encryptedEdit.getOriginalContent()).toEqual({
+      body: '* updated',
+      'm.new_content': { body: 'updated' },
+    });
+    expect(encryptedEdit.getClearContent()).toBe(replacement);
+    expect(encryptedEdit.getWireContent()[EVENT_NONCE_KEY]).toBe('wire');
+
+    const decodedEdit = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$decoded-edit',
+      sender: PERSON,
+      content: { ...replacement, 'm.new_content': { body: 'again', [EVENT_NONCE_KEY]: 'decoded' } },
+    });
+    original.makeReplaced(decodedEdit);
+    expect(original.getContent()).toEqual({ body: 'again' });
+    expect(original.getOriginalContent()).toEqual({ body: 'original' });
+    expect(decodedEdit.getWireContent()['m.new_content']).toEqual({
+      body: 'again',
+      [EVENT_NONCE_KEY]: 'decoded',
+    });
+  });
+
   it('ignores an edit whose m.new_content is not an object', () => {
     for (const newContent of ['not an object', 42, ['a'], null, true]) {
       const target = event(PERSON, { msgtype: 'm.text', body: 'original' }, '$target');
