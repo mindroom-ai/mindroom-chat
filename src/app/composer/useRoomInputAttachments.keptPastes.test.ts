@@ -216,7 +216,7 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(kept).toBe(LOG);
   });
 
-  it.each(['in memory', 'before remount', 'during preparation'])(
+  it.each(['in memory', 'before remount', 'during preparation', 'consumed during preparation'])(
     'recovers exact paste bytes without overwriting a newer draft (%s)',
     async (scenario) => {
       shareLocalStorage();
@@ -247,16 +247,18 @@ describe('large pastes in a draft restored after a reload', () => {
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
       const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
-      const saveNewer = () => createStore().set(draft, newer);
+      const other = createStore();
       if (scenario !== 'in memory') {
+        const consumed = scenario === 'consumed during preparation';
         const readOriginal = keptPastes.readKeptPasteTexts;
         const read = vi.spyOn(keptPastes, 'readKeptPasteTexts');
         onTestFinished(() => read.mockRestore());
-        if (scenario === 'before remount') saveNewer();
+        if (scenario === 'before remount') other.set(draft, newer);
         else {
           read.mockImplementationOnce(async (...args) => {
             const kept = await readOriginal(...args);
-            saveNewer();
+            if (consumed) other.set(blocked, []);
+            else other.set(draft, newer);
             return kept;
           });
         }
@@ -264,13 +266,14 @@ describe('large pastes in a draft restored after a reload', () => {
         await act(async () => {
           await readOriginal(USER, [marker.fileName], threadKey);
         });
-        expect(readStoredMsgDraft(threadKey)).toEqual(newer);
+        expect(readStoredMsgDraft(threadKey)).toEqual(consumed ? [] : newer);
         expect(store.get(draft)).toEqual([]);
         expect(stale.feature.access.snapshot().staged).toEqual([]);
-        expect(store.get(blocked)).toEqual(draftWithPaste());
+        expect(store.get(blocked)).toEqual(consumed ? [] : draftWithPaste());
         expect(read).toHaveBeenCalledTimes(scenario === 'before remount' ? 0 : 1);
         read.mockRestore();
         act(() => renderers.pop()!.unmount());
+        if (consumed) return;
       }
       const reloaded = createStore();
       const reopened = await openRestoredDraft(
@@ -290,6 +293,70 @@ describe('large pastes in a draft restored after a reload', () => {
       );
       expect(JSON.stringify(reopened.editor.children)).not.toContain(LOG.slice(0, 200));
       expect(createStore().get(blocked)).toEqual([]);
+      if (scenario === 'before remount') {
+        // The other tab accepted the paste and its caption, then closed the thread.
+        await act(async () => {
+          reopened.feature.access.release(
+            ROOM_ID,
+            reopened.feature.access.snapshot().staged.map(({ file }) => file)
+          );
+          reloaded.set(draft, []);
+          renderers.pop()!.unmount();
+        });
+        const stale = await openRestoredDraft(null, store, threadId);
+        expect.soft(readStoredMsgDraft(threadKey)).toEqual([]);
+        expect.soft(store.get(blocked)).toEqual([]);
+        expect(stale.feature.access.snapshot().staged).toEqual([]);
+      }
+    }
+  );
+
+  it.each(['newer', 'consumed', 'memory only'])(
+    'appends to the current blocked offer (%s)',
+    (scenario) => {
+      shareLocalStorage();
+      const store = createStore();
+      const other = createStore();
+      const originKey = getRoomInputDraftKey(USER, ROOM_ID);
+      const key = getRoomInputDraftKey(USER, ROOM_ID, '$thread');
+      const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+      const recovery = captureUploadRecovery(
+        store,
+        { getUserId: () => USER } as MatrixClient,
+        originKey,
+        ROOM_ID
+      );
+      const doc = (text: string): Descendant[] => [{ type: 'paragraph', children: [{ text }] }];
+      const settle = (text: string) =>
+        settleUploadDraft(
+          { fragment: doc(text), recovery },
+          'dispose',
+          {
+            origin: {
+              snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
+              release: () => undefined,
+            },
+            files: [],
+          },
+          { key, confirmed: true }
+        );
+      const write = vi.spyOn(localStorage, 'setItem');
+      onTestFinished(() => write.mockRestore());
+      if (scenario === 'memory only')
+        write.mockImplementationOnce(() => {
+          throw new Error('Storage full');
+        });
+      settle('Old offer');
+      expect(store.get(blocked)).toEqual(doc('Old offer'));
+      other.set(blocked, scenario === 'newer' ? doc('Newer offer') : []);
+      settle('Late offer');
+      const previous =
+        scenario === 'newer'
+          ? doc('Newer offer')
+          : scenario === 'memory only'
+            ? doc('Old offer')
+            : [];
+      expect(createStore().get(blocked)).toEqual([...previous, ...doc('Late offer')]);
     }
   );
 

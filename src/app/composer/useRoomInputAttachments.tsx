@@ -31,6 +31,7 @@ import {
   composerOfferAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
+  readBlockedCaption,
   readStoredMsgDraft,
   discardStagedUpload,
   roomIdToMsgDraftAtomFamily,
@@ -738,8 +739,9 @@ export const useRoomInputAttachments = ({
     let disposed = false;
     const sameGeneration = captureDraftGeneration(userId);
     const adopt = async () => {
-      if (disposed || !active() || !store.get(ready)) return;
-      const caption = store.get(blockedCaption);
+      if (disposed || !sameGeneration() || !active()) return;
+      const caption = readBlockedCaption(store, draftKey);
+      if (!store.get(ready)) return;
       // Another tab can fill the normal draft without changing this store's eligibility.
       if (caption.length && readStoredMsgDraft(draftKey).length) return;
       const parkedPastes = new Set(
@@ -749,15 +751,14 @@ export const useRoomInputAttachments = ({
         (name) => !parkedPastes.has(name)
       );
       const restored = missing.length ? await prepareKeptPastes(missing, draftKey) : [];
-      if (
-        disposed ||
-        !sameGeneration() ||
-        !active() ||
-        !store.get(ready) ||
-        (missing.length > 0 &&
-          (store.get(blockedCaption) !== caption || readStoredMsgDraft(draftKey).length > 0))
-      )
-        return;
+      if (disposed || !sameGeneration() || !active()) return;
+      if (missing.length) {
+        if (readBlockedCaption(store, draftKey) !== caption) {
+          scheduleAdoption();
+          return;
+        }
+        if (!store.get(ready) || readStoredMsgDraft(draftKey).length) return;
+      }
       const staged = new Set(store.get(itemsAtom).map((item) => item.file));
       const items = [...store.get(parked), ...restored.filter((item) => !item.prepError)].filter(
         (item) => !staged.has(item.file)
@@ -781,7 +782,7 @@ export const useRoomInputAttachments = ({
       if (store.get(ready)) queueMicrotask(() => void adopt().catch(() => undefined));
     };
     const unsubscribe = store.sub(ready, scheduleAdoption);
-    scheduleAdoption();
+    queueMicrotask(() => void adopt().catch(() => undefined));
     return () => {
       disposed = true;
       unsubscribe();

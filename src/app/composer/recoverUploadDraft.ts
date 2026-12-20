@@ -24,6 +24,7 @@ import {
   isDraftSessionRetained,
   getBlockedCaptionDraftKey,
   parkedUploadReplies,
+  readBlockedCaption,
   readStoredMsgDraft,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
@@ -119,30 +120,31 @@ export const settleUploadDraft = (
   const wasStaged = new Set(board && store.get(board).map(({ file }) => file));
   const publish = () => {
     if (!mayRecover()) return;
-    if (stop === 'restore' && sameAccount() && !isClientDeactivated(mx)) {
+    const live = stop === 'restore' && sameAccount() && !isClientDeactivated(mx);
+    const donation =
+      adopted && fragment && reply && live
+        ? () => {
+            if (!sameAccount() || !mayRecover()) return undefined;
+            if (recovery.replyTaken) return reply.value;
+            // A reply left on a live source still belongs to that composer.
+            if (
+              store.get(reply.atom) === reply.value &&
+              !Array.from(
+                roomIdToReplyDraftAtomFamily.getParams(),
+                roomIdToReplyDraftAtomFamily
+              ).includes(reply.atom)
+            )
+              return reply.value;
+            return undefined;
+          }
+        : undefined;
+    if (live) {
       const onBoard = new Map(board && store.get(board).map((item) => [item.file, item]));
       const remaining = items.flatMap((item) => {
         const live = onBoard.get(item.file);
         return live ? [live] : !wasStaged.has(item.file) ? [item] : [];
       });
       const files = new Set(remaining.map(({ file }) => file));
-      const donation =
-        adopted && fragment && reply
-          ? () => {
-              if (!sameAccount() || !mayRecover()) return undefined;
-              if (recovery.replyTaken) return reply.value;
-              // A reply left on a live source still belongs to that composer.
-              if (
-                store.get(reply.atom) === reply.value &&
-                !Array.from(
-                  roomIdToReplyDraftAtomFamily.getParams(),
-                  roomIdToReplyDraftAtomFamily
-                ).includes(reply.atom)
-              )
-                return reply.value;
-              return undefined;
-            }
-          : undefined;
       if (
         adopted &&
         board &&
@@ -167,19 +169,16 @@ export const settleUploadDraft = (
         source.origin.release(roomId, [...files]);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: remaining });
       }
-      if (fragment && donation?.()) {
-        const parked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
-        if (!store.get(parked).length) {
-          parkedUploadReplies.set(fragment, donation);
-          store.set(parked, fragment);
-          return;
-        }
-      }
     }
-    if (fragment) {
-      const blocked = adopted || destination?.confirmed || items.length > 0;
-      restoreTextToDraft(store, blocked ? getBlockedCaptionDraftKey(key) : key, fragment);
-    }
+    if (!fragment) return;
+    if (adopted || destination?.confirmed || items.length > 0) {
+      const parked = readBlockedCaption(store, key);
+      if (!parked.length && donation) parkedUploadReplies.set(fragment, donation);
+      store.set(
+        roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)),
+        parked.length ? [...parked, ...fragment] : fragment
+      );
+    } else restoreTextToDraft(store, key, fragment);
   };
   const names = fragment && getRoomInputPasteMarkerFileNames(fragment);
   // Only prepared, undelivered pastes with a surviving marker may be kept.

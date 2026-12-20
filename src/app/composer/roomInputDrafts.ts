@@ -254,9 +254,56 @@ const writtenMsgDraftAtomFamily = atomFamily((_draftKey: string) =>
   atom<Descendant[] | undefined>(undefined)
 );
 
-const createMsgDraftAtom = (draftKey: string): WritableAtom<Descendant[], [Descendant[]], void> => {
+const refreshBlockedCaption = Symbol();
+type MsgDraftUpdate = Descendant[] | typeof refreshBlockedCaption;
+
+// Only the blocked offer is consumed across tabs. Keep the local object while its stored value
+// matches, so an exact in-memory caption can still carry its reply.
+const createBlockedCaptionAtom = (
+  storageKey: string,
+  currentGeneration: () => boolean
+): WritableAtom<Descendant[], [MsgDraftUpdate], void> => {
+  const cached = atom<{ draft: Descendant[]; raw?: string | null }>();
+  const read = () => {
+    try {
+      const raw = getSafeLocalStorage()?.getItem(storageKey);
+      if (raw !== undefined) return { raw, draft: raw === null ? [] : asDraft(JSON.parse(raw)) };
+    } catch {
+      // A failed read does not prove another tab consumed the offer.
+    }
+    return undefined;
+  };
+  return atom(
+    (get) => (get(cached) ?? read())?.draft ?? [],
+    (get, set, update) => {
+      if (update === refreshBlockedCaption) {
+        const previous = get(cached);
+        if (previous && previous.raw === undefined) return; // An unsaved local offer.
+        const stored = read();
+        if (stored && stored.raw !== previous?.raw) set(cached, stored);
+        return;
+      }
+      const raw = update.length ? JSON.stringify(update) : null;
+      const storage = getSafeLocalStorage();
+      const saved =
+        currentGeneration() &&
+        (raw === null
+          ? removeStorageItemSafe(storage, storageKey)
+          : setStorageItemSafe(storage, storageKey, raw));
+      set(cached, { draft: update, raw: saved ? raw : undefined });
+    }
+  );
+};
+
+const createMsgDraftAtom = (
+  draftKey: string
+): WritableAtom<Descendant[], [MsgDraftUpdate], void> => {
   const storageKey = `${DRAFT_STORAGE_PREFIX}${draftKey}`;
   const userId = getDraftUserId(draftKey);
+  const generation = getDraftGeneration(userId);
+  const [, roomId, kind] = parseDraftKey(draftKey);
+  if (roomId === null && kind === 'blocked-caption')
+    return createBlockedCaptionAtom(storageKey, () => getDraftGeneration(userId) === generation);
   const entryAtom:
     WritableAtom<{ draft: Descendant[] }, [{ draft: Descendant[] }], void> | undefined =
     userId !== undefined && draftKey === getHomeAskDraftKey(userId)
@@ -267,16 +314,18 @@ const createMsgDraftAtom = (draftKey: string): WritableAtom<Descendant[], [Desce
   if (entryAtom) {
     return atom(
       (get) => get(entryAtom).draft,
-      (_get, set, draft) => set(entryAtom, { draft })
+      (_get, set, draft) => {
+        if (draft !== refreshBlockedCaption) set(entryAtom, { draft });
+      }
     );
   }
-  const generation = getDraftGeneration(userId);
   const valueAtom = atom<Descendant[] | undefined>(undefined);
   const writtenAtom = writtenMsgDraftAtomFamily(draftKey);
 
-  return atom<Descendant[], [Descendant[]], void>(
+  return atom<Descendant[], [MsgDraftUpdate], void>(
     (get) => get(valueAtom) ?? asDraft(readStoredJson(storageKey)),
     (_get, set, draft) => {
+      if (draft === refreshBlockedCaption) return;
       if (draft.length === 0) set(adoptedCaptionBoardAtomFamily(draftKey), undefined);
       set(valueAtom, draft);
       set(writtenAtom, draft);
@@ -297,6 +346,12 @@ export const roomIdToMsgDraftAtomFamily = atomFamily(createMsgDraftAtom);
 /** A failed batch caption blocked by another draft, under the same account and cleanup. */
 export const getBlockedCaptionDraftKey = (draftKey: string): string =>
   JSON.stringify([getDraftUserId(draftKey), null, 'blocked-caption', draftKey]);
+
+export const readBlockedCaption = (store: JotaiStore, draftKey: string): Descendant[] => {
+  const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
+  store.set(blocked, refreshBlockedCaption);
+  return store.get(blocked);
+};
 
 /**
  * In-memory draft updates written in the current store (`undefined` until this store writes the
