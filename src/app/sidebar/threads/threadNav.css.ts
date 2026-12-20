@@ -3,6 +3,7 @@ import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { listInset, quietNavInk } from '../ListNavigation.css';
+import { Panel as PhoneNavDrawer } from '../PhoneNavDrawer.css';
 import { StackedCategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 
 export const CategoryHeader = style({
@@ -28,6 +29,7 @@ export const HeaderControls = style({
   flexWrap: 'wrap',
   gap: toRem(4),
   maxInlineSize: '100%',
+  selectors: { [`${PhoneNavDrawer} &`]: { paddingInlineEnd: config.space.S200 } },
 });
 
 export const HeaderToggle = style([

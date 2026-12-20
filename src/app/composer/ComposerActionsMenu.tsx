@@ -22,6 +22,7 @@ type ConversationActions = {
   attachOnly?: false;
   editorOnTriggerDismiss?: Editor;
   triggerButtonRef?: RefObject<HTMLButtonElement | null>;
+  placeAnchor?: (trigger: RectCords, clearance: number) => RectCords;
   formattingOpen?: boolean;
   onToggleFormatting?: () => void;
   /** Opens the emoji board at the given place, the "More actions" button. */
@@ -56,6 +57,7 @@ export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
   const {
     editorOnTriggerDismiss,
     triggerButtonRef,
+    placeAnchor,
     formattingOpen,
     onToggleFormatting,
     onEmoji,
@@ -70,6 +72,7 @@ export function ComposerActionsMenu(props: ComposerActionsMenuProps) {
       icon={attachOnly ? Icons.PlusCircle : Icons.Plus}
       editorOnTriggerDismiss={editorOnTriggerDismiss}
       triggerButtonRef={triggerButtonRef}
+      placeAnchor={placeAnchor}
     >
       {({ choose, chooseAt }) => (
         <>

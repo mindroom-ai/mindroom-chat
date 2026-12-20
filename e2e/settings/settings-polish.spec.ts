@@ -324,6 +324,29 @@ test.beforeEach(async () => {
   );
 });
 
+test('media compression stacks on a narrow phone and keeps the chosen preset', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await signIn(page, 'settings_compression');
+  const dialog = await openSettings(page);
+  await chats(dialog);
+  const tile = setting(dialog, 'mediaCompression');
+  const copy = tile.getByText(/^Compress attached photos/);
+  const choice = tile.getByRole('button');
+  await expect(choice).toHaveText('Balanced');
+  const textBox = (await copy.boundingBox())!;
+  expect.soft((await choice.boundingBox())!.y).toBeGreaterThanOrEqual(textBox.y + textBox.height);
+  await choice.click();
+  await page.getByRole('menuitemradio', { name: 'Small', exact: true }).click();
+  await expect(choice).toHaveText('Small');
+  await page.reload();
+  await chats(await openSettings(page));
+  await expect(choice).toHaveText('Small');
+
+  await page.setViewportSize(DESKTOP);
+  const desktopCopy = (await copy.boundingBox())!;
+  expect((await choice.boundingBox())!.y).toBeLessThan(desktopCopy.y + desktopCopy.height);
+});
+
 test('/ moves focus to the search field unless a text field has it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, 'settings_slash');

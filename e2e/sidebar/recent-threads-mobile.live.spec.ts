@@ -662,6 +662,21 @@ test.describe('persistent thread navigation', () => {
             ).toBeLessThanOrEqual(1);
           })
         );
+      } else if (viewport.label.startsWith('mobile')) {
+        const drawer = page.locator('#phone-nav-drawer');
+        const label = dock(page).getByText('For me', { exact: true });
+        const tabs = drawer.getByRole('tablist', { name: 'Home lists' });
+        await expect(label).toBeVisible();
+        const [drawerBox, tabsBox, labelBox] = await Promise.all([
+          drawer.boundingBox(),
+          tabs.boundingBox(),
+          label.boundingBox(),
+        ]);
+        const tabInset = drawerBox!.x + drawerBox!.width - tabsBox!.x - tabsBox!.width;
+        const labelInset = drawerBox!.x + drawerBox!.width - labelBox!.x - labelBox!.width;
+        expect
+          .soft(labelInset, 'For me respects the tab strip end inset')
+          .toBeGreaterThanOrEqual(tabInset - 1);
       }
       await waitForThreadEntries(page, fixtures);
       expect(

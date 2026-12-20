@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -32,6 +33,8 @@ export type ComposerMenuControls = {
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
 
+const MENU_OFFSET = 8;
+
 type ComposerMenuButtonProps = {
   /** The button's tooltip and aria-label, and the menu's name. */
   label: string;
@@ -47,6 +50,8 @@ type ComposerMenuButtonProps = {
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
   /** Resume typing when the pointer dismisses the menu at its covered opener. */
   editorOnTriggerDismiss?: Editor;
+  /** Adjust the anchor using the rendered menu's height plus its gap. */
+  placeAnchor?: (trigger: RectCords, clearance: number) => RectCords;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
   children(controls: ComposerMenuControls): ReactNode;
 };
@@ -66,10 +71,14 @@ export function ComposerMenuButton({
   phoneSheetCloseLabel,
   triggerButtonRef,
   editorOnTriggerDismiss,
+  placeAnchor,
   children,
 }: ComposerMenuButtonProps) {
-  const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
-  const anchor = open && !('closeLabel' in open) ? open : undefined;
+  const [open, setOpen] = useState<
+    { anchor: RectCords; measured?: true } | { closeLabel: string }
+  >();
+  const anchored = open && 'anchor' in open ? open : undefined;
+  const anchor = anchored?.anchor;
   const sheet = open && 'closeLabel' in open ? open : undefined;
   const conversationHidden = useConversationHidden();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -79,6 +88,13 @@ export function ComposerMenuButton({
   // Only the conversation's inline More actions uses the editor dismissal behavior.
   const inlineKeyDown = editorOnTriggerDismiss ? preventRepeatedEnterActivation : undefined;
   if (open && conversationHidden) setOpen(undefined);
+
+  // Measure once before paint and let PopOut place the menu at the updated anchor.
+  useLayoutEffect(() => {
+    if (!anchored || anchored.measured || !placeAnchor || !menuRef.current) return;
+    const { height } = menuRef.current.getBoundingClientRect();
+    setOpen({ anchor: placeAnchor(anchored.anchor, height + MENU_OFFSET), measured: true });
+  }, [anchored, placeAnchor]);
 
   useEffect(() => {
     if (open) return;
@@ -121,7 +137,7 @@ export function ComposerMenuButton({
       anchor={anchor}
       position="Top"
       align="Start"
-      offset={8}
+      offset={MENU_OFFSET}
       content={
         anchor ? (
           <FocusTrap
@@ -199,7 +215,7 @@ export function ComposerMenuButton({
                 // Safari doesn't focus a button on tap. Give the sheet's FocusScope its opener.
                 event.currentTarget.focus();
                 setOpen({ closeLabel: phoneSheetCloseLabel });
-              } else setOpen(event.currentTarget.getBoundingClientRect());
+              } else setOpen({ anchor: event.currentTarget.getBoundingClientRect() });
             }}
             aria-label={face?.label ?? label}
             aria-haspopup={sheet || (!open && phoneSheetCloseLabel) ? 'dialog' : 'menu'}
