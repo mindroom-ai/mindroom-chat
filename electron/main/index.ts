@@ -33,6 +33,7 @@ import {
   showMainWindow,
   updateWindowTitle,
 } from './mainWindow';
+import { resolveControlHudIconPath } from './nativeControlHud';
 import { createMeetingOwner } from './meetingOwner';
 import { buildMenuTemplate, toggleWindowDevTools } from './menu';
 import {
@@ -457,7 +458,12 @@ const initializeApp = (): void => {
   const activeDesktopAccess = primaryServices?.desktopAccess;
   const meetingCapture = meeting.initialize(
     app.isPackaged ? process.resourcesPath : __dirname,
-    systemVersion
+    systemVersion,
+    resolveControlHudIconPath({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      unpackagedDir: __dirname,
+    })
   );
   configureMainWindow({
     screenShare,

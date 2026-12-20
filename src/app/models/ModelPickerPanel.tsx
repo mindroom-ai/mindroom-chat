@@ -460,14 +460,14 @@ function ModelPickerPanel({
                     aria-label={provider}
                     aria-describedby={quotaId}
                   >
-                    {quotaId && account && (
-                      <div role="row">
-                        <div role="gridcell" aria-colspan={2} className={css.GroupHeader}>
-                          <span>{provider}</span>
+                    <div role="row">
+                      <div role="gridcell" aria-colspan={2} className={css.GroupHeader}>
+                        <bdi className={css.GroupTitle}>{provider}</bdi>
+                        {quotaId && account && (
                           <InlineQuotaSummary id={quotaId} account={account} />
-                        </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                     {alternatives.map((model) => row(model))}
                   </div>
                 );

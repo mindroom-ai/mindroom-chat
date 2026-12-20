@@ -28,6 +28,16 @@ export const Header = style({
 // keeps neighbours disjoint while reaching 44 px tall.
 globalTouchTarget(`${Header} > button`, space.S100);
 
+// The in-flow switch already reserves a full touch target for this row.
+export const HeaderWithUnread = style({
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
+});
+
+// At reduced zoom, keep the sheet's Close target out of the controls directly below it.
+export const SheetTitleBar = style({
+  '@media': { '(pointer: coarse)': { minBlockSize: MIN_TARGET } },
+});
+
 /** The Unread label beside its switch; a press on either toggles it. */
 export const Toggle = style({ ...strip, columnGap: space.S100, cursor: 'pointer' });
 

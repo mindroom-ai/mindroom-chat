@@ -89,6 +89,9 @@ export const StackedPhoneTitleRow = style({});
 // The buttons keep the row's end, also while the title takes the row under them.
 export const RowActions = style({
   gridColumn: 3,
+  gap: config.space.S100,
+  // Coarse pointers need the full gap for the banner buttons' extra hit reach.
+  '@media': { '(pointer: fine)': { columnGap: toRem(2) } },
   selectors: {
     // A compact banner's buttons stay on the first line whatever their order in the DOM.
     [`${PhoneTitleRow} > &`]: { gridRow: 1 },

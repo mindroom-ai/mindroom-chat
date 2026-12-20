@@ -168,6 +168,7 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
       aria-controls={phone ? undefined : triggerProps['aria-controls']}
       size="sm"
       fill="None"
+      className={css.Trigger}
       aria-label={label}
       title={label}
       data-linked-threads

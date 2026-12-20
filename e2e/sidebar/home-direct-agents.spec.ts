@@ -7,6 +7,13 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  bounds,
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureHitAreas,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
+import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
@@ -555,4 +562,129 @@ test('browses and filters Home lists without losing conversations or Direct Mess
       expect(shown.hit, JSON.stringify(shown)).toBe(true);
     });
   }
+});
+
+test.describe('phone Home', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('full-width Home rows stay compact on touch', async ({ page }) => {
+    const [viewer, peer, agent, unstarted] = await Promise.all([
+      registerDisposableUser(`hda_phone_${RUN}`, PASSWORD),
+      registerDisposableUser(`hda_phone_peer_${RUN}`, PASSWORD),
+      registerAgentAccount(HOMESERVER, `phone_dm_${RUN}`),
+      registerAgentAccount(HOMESERVER, `phone_unstarted_${RUN}`),
+    ]);
+    const createChat = (name: string, userId: string, isDirect = true) =>
+      createPrivateRoom(HOMESERVER, viewer.accessToken, {
+        name,
+        preset: 'trusted_private_chat',
+        invite: [userId],
+        isDirect,
+      });
+    const [humanDm, agentDm, shared] = await Promise.all([
+      createChat('Peer DM', peer.userId),
+      createChat('Agent DM', agent.userId),
+      createChat('Project room', unstarted.userId, false),
+    ]);
+    await Promise.all([
+      joinRoom(HOMESERVER, peer.accessToken, humanDm),
+      joinRoom(HOMESERVER, agent.accessToken, agentDm),
+      joinRoom(HOMESERVER, unstarted.accessToken, shared),
+      setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
+        [peer.userId]: [humanDm],
+        [agent.userId]: [agentDm],
+      }),
+    ]);
+    await Promise.all([
+      sendRoomMessage(HOMESERVER, peer.accessToken, humanDm, {
+        msgtype: 'm.text',
+        body: 'Hello from the project.',
+      }),
+      sendRoomMessage(HOMESERVER, agent.accessToken, agentDm, {
+        msgtype: 'm.text',
+        body: 'The project notes are ready.',
+      }),
+      sendStateEvent(
+        HOMESERVER,
+        unstarted.accessToken,
+        shared,
+        'io.mindroom.server',
+        unstarted.userId,
+        { role: 'Answers project questions' }
+      ),
+      sendRoomMessage(HOMESERVER, unstarted.accessToken, shared, {
+        msgtype: 'm.text',
+        body: 'I can answer project questions here.',
+      }),
+    ]);
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+    await page.goto('/home/');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const nav = homeNav(page);
+    const checkRows = async (...rows: Locator[]) => {
+      await Promise.all(
+        rows.map(async (row) => {
+          await expect(row).toBeInViewport({ ratio: 0.9 });
+          const { height, width } = await bounds(row);
+          expect.soft(height, `${row}: compact row`).toBeCloseTo(36, 0);
+          expect.soft(width, `${row}: inline reach`).toBeGreaterThanOrEqual(44);
+          await expectNoCompetingHits(row);
+        })
+      );
+    };
+    const allThreads = nav.getByRole('link', { name: 'All threads', exact: true });
+    const options = nav.getByRole('button', { name: 'Home Options', exact: true });
+    const zoomHome = async (zoom: number) => {
+      await setInlinePageZoom(page, zoom);
+      await expectPageZoom(page, zoom);
+      const expectedHeight = Math.max(24, (36 * zoom) / 100);
+      await expect
+        .poll(async () => (await bounds(allThreads)).height)
+        .toBeCloseTo(expectedHeight, 0);
+    };
+    await checkRows(allThreads);
+    const defaultHits = await measureHitAreas(page, options.or(allThreads));
+    expect(defaultHits).toEqual({ checked: 2, misses: [] });
+    for (const zoom of [100, 90, 50]) {
+      // eslint-disable-next-line no-await-in-loop
+      await test.step(`Home shortcut hit boundaries at ${zoom}% Page Zoom`, async () => {
+        await zoomHome(zoom);
+        const optionsHit = await options.evaluate((button) => {
+          const { insetBlockStart, insetBlockEnd } = getComputedStyle(button, '::after');
+          const { height, bottom } = button.getBoundingClientRect();
+          return {
+            height: height - parseFloat(insetBlockStart) - parseFloat(insetBlockEnd),
+            bottom: bottom - parseFloat(insetBlockEnd),
+          };
+        });
+        const threadsHitTop = await allThreads.evaluate(
+          (link) =>
+            link.getBoundingClientRect().top +
+            parseFloat(getComputedStyle(link, '::after').insetBlockStart)
+        );
+        expect.soft(optionsHit.height).toBeGreaterThanOrEqual(zoom === 100 ? 44 : 24);
+        expect.soft(optionsHit.bottom).toBeLessThanOrEqual(threadsHitTop + 0.1);
+        await expectNoCompetingHits(allThreads);
+      });
+    }
+    await zoomHome(100);
+    await nav.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
+    await checkRows(
+      roomLink(nav.getByTestId('home-direct-section'), humanDm),
+      nav.getByRole('link', { name: 'New direct message', exact: true })
+    );
+    await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).tap();
+    const agents = nav.getByTestId('home-agents-section');
+    // The shared room's agent can appear before its display name has hydrated.
+    await checkRows(
+      roomLink(agents, agentDm),
+      agents.locator(`button[data-home-agent-id="${unstarted.userId}"]`)
+    );
+  });
 });

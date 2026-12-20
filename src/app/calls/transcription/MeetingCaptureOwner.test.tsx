@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMeetingCapture, useMeetingWatcher } from '../../../client-sdk/desktop';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type {
@@ -40,7 +40,11 @@ import MeetingCaptureOwner from './MeetingCaptureOwner';
 import { MeetingCaptureStatus as CaptureStrip } from './MeetingCaptureStatus';
 import { MeetingDetectionSettings } from './MeetingDetectionSettings';
 
-const navigation = vi.hoisted(() => ({ room: '', navigateRoom: vi.fn() }));
+const navigation = vi.hoisted(() => ({
+  room: '',
+  navigateRoom: vi.fn(),
+  navigateRoomThread: vi.fn(),
+}));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => navigation.room }));
 vi.mock('../../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
 vi.mock('../window/callWindowState', () => ({ useCallViewFloats: () => false }));
@@ -146,6 +150,7 @@ function rig(
     pause: vi.fn(async () => undefined),
     resume: vi.fn(async () => undefined),
     openPermissionSettings: vi.fn(async () => undefined),
+    updateCompletion: vi.fn(async () => undefined),
     notifySaved: vi.fn(async () => undefined),
   } satisfies MeetingCaptureHost;
   vi.stubGlobal('mindroomDesktop', { meetingCapture: host });
@@ -283,9 +288,7 @@ it.each(['while finishing', 'after confirmation fails'] as const)(
     if (finishing) {
       encrypt();
       act(publishEncryption);
-      expect(strip.getByRole('status').textContent).toBe(
-        'Recording stopped. Finishing transcript…'
-      );
+      expect(strip.getByRole('status').textContent).toBe('Preparing transcript…');
     }
     await act(async () => finish());
     const sdkIssue = screen.getByText('deliveryUnconfirmed');
@@ -301,10 +304,66 @@ it.each(['while finishing', 'after confirmation fails'] as const)(
       act(publishEncryption);
     }
     expect(strip.getByRole('status').textContent).toBe('Couldn’t confirm the transcript.');
-    expect(strip.queryByRole('button')).toBeNull();
+    expect(strip.queryByRole('button', { name: 'Open Room' })).toBeNull();
+    expect(strip.getByRole('button', { name: 'Dismiss meeting status' })).toBeTruthy();
+    expect(t.host.updateCompletion).toHaveBeenLastCalledWith('native-1', 'unconfirmed');
     expect(other.firstChild).toBeNull();
     expect(sdkIssue.hasAttribute('data-room-id')).toBe(false);
     expect(t.host.notifySaved).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['Open transcript', 'Dismiss meeting status', 'native Open'])(
+  'keeps the confirmed transcript but clears the room strip after %s',
+  async (action) => {
+    function Layout() {
+      const [roomVisible, setRoomVisible] = useState(true);
+      const { state } = useMeetingCapture();
+      return (
+        <>
+          <button type="button" onClick={() => setRoomVisible(!roomVisible)}>
+            Switch room
+          </button>
+          {roomVisible && <CaptureStrip roomId={roomId} />}
+          <output data-testid="sdk-result">{state?.result?.eventId}</output>
+        </>
+      );
+    }
+    navigation.navigateRoomThread.mockClear();
+    let complete!: (eventId: string) => void;
+    vi.mocked(awaitTranscript).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        })
+    );
+    const t = rig(undefined, false, <Layout />);
+    await t.start();
+    act(t.consent);
+    await screen.findByText('Recording');
+    act(t.speech);
+    act(t.stop);
+    await screen.findByText('Preparing transcript…');
+    expect(screen.queryByRole('button', { name: 'Open transcript' })).toBeNull();
+    await act(async () => complete('$synthetic-meeting'));
+    const nativeOpen = () =>
+      act(() => t.emit({ type: 'open-destination', roomId, threadId: '$synthetic-meeting' }));
+    if (action === 'native Open') nativeOpen();
+    else fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(screen.queryByText('Transcript saved')).toBeNull();
+    const switchRoom = screen.getByRole('button', { name: 'Switch room' });
+    fireEvent.click(switchRoom);
+    fireEvent.click(switchRoom);
+    expect(screen.queryByText('Transcript saved')).toBeNull();
+    expect(screen.getByTestId('sdk-result').textContent).toBe('$synthetic-meeting');
+    if (action === 'Dismiss meeting status') {
+      expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
+      nativeOpen();
+    }
+    expect(navigation.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      '$synthetic-meeting'
+    );
   }
 );
 
@@ -520,7 +579,7 @@ it('takes an automatic Mac meeting offer through save and opt-out', async () => 
     expect.objectContaining({ enabled: false })
   );
   await act(async () => t.consent(lateOfferId, 'native-late'));
-  expect(t.host.stop).toHaveBeenCalledWith('native-late');
+  expect(t.host.stop).toHaveBeenCalledWith('native-late', true);
   expect(writes()).toEqual([
     ['POST', startPath],
     ['POST', `${API}/calls/meeting-1/speech`],
@@ -1048,7 +1107,7 @@ it('does not arm an opted-in watcher on an independent room route', async () => 
   expect(t.hellos).toHaveLength(0);
   expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
   act(t.consent);
-  await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+  await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1', true));
   expect(t.requests).toHaveLength(0);
 });
 

@@ -621,12 +621,14 @@ final class MeetingAudio {
         try mic?.drain { emit("self", $0) }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
+    func close(final: ((String, MeetingStretch) -> Void)? = nil, afterSealing: () -> Void = {}) -> Bool {
         mic?.inbox.seal(discard: final == nil)
         remote?.inbox.seal(discard: final == nil)
         // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
         let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
         if final != nil { pollBleedRoute() }
+        // Synchronous Stop feedback may redraw the panel. Both inboxes must already be sealed.
+        afterSealing()
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         if installedMic, let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
         engine = nil

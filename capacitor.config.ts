@@ -11,6 +11,8 @@ const capacitorConfig: CapacitorConfig = {
     polyfill: false,
   },
   ios: {
+    // Capacitor logs complete bridge arguments, including media credentials, in debug builds.
+    loggingBehavior: 'none',
     // iPhone and iPad get the mobile layout.
     preferredContentMode: 'mobile',
   },

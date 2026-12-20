@@ -155,7 +155,7 @@ enum MeetingBleedTests {
             let meters = audio.takeMeters(now: Double(i - start) / rate)
             micLevels.append(meters.mic.level)
         }
-        _ = audio.close { stopped[$0, default: []].append($1) }
+        _ = audio.close(final: { stopped[$0, default: []].append($1) })
         return (drained, stopped, micLevels, worstMs)
     }
 
@@ -210,7 +210,12 @@ enum MeetingBleedTests {
                 precondition(abs(remote[0].startedAtMs - baseline.startedAtMs) <= 1)
             }
         }
-        for pollHAL in [false, true] {
+        #if MEETING_TEST_NO_HAL
+        let routes = [false]
+        #else
+        let routes = [false, true]
+        #endif
+        for pollHAL in routes {
             let timing = try runPCM(mic, reference: reference, pollHAL: pollHAL)
             precondition(timing.drained["self"] == nil && timing.stopped["self"] == nil)
             let mode = pollHAL ? "HAL polling" : "injected route"
@@ -498,7 +503,7 @@ enum MeetingBleedTests {
         }
         finishing = true
         let audio = MeetingAudio(mic: source, bleedEnabled: false)
-        _ = audio.close { _, stretch in precondition(stretch.samples.count == assembled) }
+        _ = audio.close(final: { _, stretch in precondition(stretch.samples.count == assembled) })
         precondition(tail > 0 && assembled == converted / 320 * 320, "Flush the converter tail on its sample clock")
 
         var stretcher = MeetingStretcher(), frameTimes = [Double?]()

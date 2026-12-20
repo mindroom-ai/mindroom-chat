@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { MeetingCaptureErrorCode, MeetingCaptureStatus } from '../../lib/meetingCaptureTypes';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -31,6 +31,13 @@ export type CaptureView = {
   finishing: boolean;
   gap: boolean;
 };
+// Presentation-only state. The desktop SDK continues to observe the capture, not the strip.
+export type RoomCaptureView = CaptureView & {
+  progress?: { stage: 'stopping' | 'sending' | 'preparing'; since: number };
+  empty?: true;
+  dismissed?: true;
+};
+
 export type MeetingWatcherOptions = {
   enabled: boolean;
   roomIds: readonly string[];
@@ -102,19 +109,26 @@ export const useRoomMeetingCapture = () => {
     state?.issue === 'deliveryUnconfirmed' &&
     !!state.roomId &&
     !!current?.owner.eligible(state.roomId);
-  return { state, controller: current?.controls, canRecover };
+  return {
+    state,
+    controller: current?.controls,
+    dismiss: current?.owner.dismiss,
+    openResult: current?.owner.openResult,
+    canRecover,
+  };
 };
 
 /** Observes already-owned capture; never starts native detection or subscribes to native audio. */
 export const useMeetingCapture = () => {
   const { state, controller, canRecover } = useRoomMeetingCapture();
-  return {
-    state:
-      state?.issue === 'deliveryUnconfirmed' && !canRecover
-        ? { ...state, roomId: undefined }
-        : state,
-    controller,
-  };
+  const publicState: CaptureView | undefined = useMemo(() => {
+    if (!state) return undefined;
+    const { progress: _progress, empty: _empty, dismissed: _dismissed, ...capture } = state;
+    return capture.issue === 'deliveryUnconfirmed' && !canRecover
+      ? { ...capture, roomId: undefined }
+      : capture;
+  }, [state, canRecover]);
+  return { state: publicState, controller };
 };
 
 /** Register one optional provider of room hints. Chat checks them with the core service. */

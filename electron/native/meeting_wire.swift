@@ -45,11 +45,16 @@ struct MeetingConfig: Equatable {
     func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
 }
 
+enum MeetingCompletionStage: String, Decodable {
+    case preparing, empty, failed, unconfirmed
+}
+
 enum MeetingCommand {
     static let maxBytes = 65_536
-    case configure(MeetingConfig), pause(String), resume(String), stop(String), prompt(Int32?)
+    case configure(MeetingConfig), pause(String), resume(String), stop(String, silentEnd: Bool), prompt(Int32?)
     case setInputDevice(session: String, revision: Int, device: String)
-    case saved(session: String, room: String, event: String?), quit
+    case completion(session: String, stage: MeetingCompletionStage)
+    case saved(session: String, room: String, event: String, partial: Bool), quit
 
     private struct Message: Decodable {
         let type: String
@@ -65,6 +70,9 @@ enum MeetingCommand {
         let pid: Int32?
         let roomId: String?
         let eventId: String?
+        let silentEnd: Bool?
+        let stage: MeetingCompletionStage?
+        let partial: Bool?
     }
 
     static func decode(_ data: Data) -> Self? {
@@ -78,7 +86,7 @@ enum MeetingCommand {
                                             observeOnly: message.observeOnly ?? false, offerID: offerID))
         case "pause": return message.sessionId.map(Self.pause)
         case "resume": return message.sessionId.map(Self.resume)
-        case "stop": return message.sessionId.map(Self.stop)
+        case "stop": return message.sessionId.map { .stop($0, silentEnd: message.silentEnd == true) }
         case "prompt-manual":
             guard message.pid.map({ $0 > 0 }) ?? true else { return nil }
             return .prompt(message.pid)
@@ -87,9 +95,14 @@ enum MeetingCommand {
                   let revision = message.revision, (1...9_007_199_254_740_991).contains(revision),
                   let device = message.deviceId, UUID(uuidString: device) != nil else { return nil }
             return .setInputDevice(session: session, revision: revision, device: device)
+        case "update-completion":
+            guard let session = message.sessionId, UUID(uuidString: session) != nil,
+                  let stage = message.stage else { return nil }
+            return .completion(session: session, stage: stage)
         case "notify-saved":
-            guard let session = message.sessionId, let room = message.roomId else { return nil }
-            return .saved(session: session, room: room, event: message.eventId)
+            guard let session = message.sessionId, let room = message.roomId,
+                  let event = message.eventId, !event.isEmpty else { return nil }
+            return .saved(session: session, room: room, event: event, partial: message.partial == true)
         case "quit": return .quit
         default: return nil
         }

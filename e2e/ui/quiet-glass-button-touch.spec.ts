@@ -568,6 +568,58 @@ for (const phone of [false, true]) {
         await expectNoCompetingHits(buttons);
       });
 
+      test('keeps the AI selection shell compact without shrinking its touch targets @webkit', async ({
+        page,
+      }) => {
+        for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN, PAGE_ZOOM_MAX]) {
+          await test.step(`selection at ${zoom}% Page Zoom`, async () => {
+            await page.goto(`${path}?touchFamilies&selection`);
+            if (zoom !== PAGE_ZOOM_DEFAULT) await setInlinePageZoom(page, zoom);
+            const draft = page.locator('[contenteditable]');
+            await draft.evaluate((node) => {
+              node.focus();
+              window.getSelection()?.selectAllChildren(node);
+            });
+            const selection = page.getByRole('group', { name: 'Selection', exact: true });
+            const actions = selection.getByRole('button');
+            await expect(actions).toHaveCount(3);
+            await page.evaluate(() => document.fonts.ready.then(() => undefined));
+            if (zoom === PAGE_ZOOM_DEFAULT) {
+              expect((await bounds(selection)).height).toBe(36);
+              expect((await buttonFace(actions.first())).height).toBe(28);
+              await expect(selection).toHaveCSS('border-start-start-radius', '18px');
+              await expectFullBlockHits(actions);
+            }
+
+            await selection.evaluate(
+              async (node, width) => {
+                node.style.maxInlineSize = width;
+                // Give the resized flex lines a paint before probing the compositor's hit data.
+                const nextFrame = () =>
+                  new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+                await nextFrame();
+                await nextFrame();
+              },
+              zoom === PAGE_ZOOM_MAX ? '160px' : '120px'
+            );
+            const rowGap = await actions.evaluateAll((buttons) => {
+              const first = buttons.at(0)?.getBoundingClientRect();
+              const last = buttons.at(-1)?.getBoundingClientRect();
+              return first && last ? last.top - first.bottom : 0;
+            });
+            expect(rowGap).toBeGreaterThan(0);
+            expect(
+              await draft.evaluate((node) => {
+                const range = window.getSelection();
+                return range !== null && !range.isCollapsed && node.contains(range.anchorNode);
+              })
+            ).toBe(true);
+            for (const action of await actions.all()) await expectBoxedHits(action);
+            await expectNoCompetingHits(actions);
+          });
+        }
+      });
+
       test('keeps stacked keep-duration options full-height without overlapping @webkit', async ({
         page,
       }) => {

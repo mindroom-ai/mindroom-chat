@@ -108,3 +108,12 @@ export const HiddenStatus = style({
   whiteSpace: 'nowrap',
   border: 0,
 });
+
+// The row already reserves its full touch height; keep padding at visible text edges only.
+const activeCapsule = `${ConversationTools} ${CapsuleStacked}`;
+globalStyle(`${activeCapsule}:has(> ${ControlsRow}:first-child)`, {
+  '@media': { '(pointer: coarse)': { paddingBlockStart: 0 } },
+});
+globalStyle(`${activeCapsule}:has(> ${ControlsRow} + ${HiddenStatus})`, {
+  '@media': { '(pointer: coarse)': { paddingBlockEnd: 0 } },
+});

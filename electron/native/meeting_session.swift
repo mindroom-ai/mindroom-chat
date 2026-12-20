@@ -156,10 +156,14 @@ final class MeetingSession {
 
     @discardableResult
     func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
+                    final: ((String, MeetingStretch) -> Void)? = nil, afterSealing: () -> Void = {}) -> Bool {
         clock.setRecording(false, now: now)
-        let discardedSpeech = audio?.close(final: paused ? nil : final) ?? false
-        audio = nil
+        guard let audio else {
+            afterSealing()
+            return false
+        }
+        let discardedSpeech = audio.close(final: paused ? nil : final, afterSealing: afterSealing)
+        self.audio = nil
         return discardedSpeech
     }
 

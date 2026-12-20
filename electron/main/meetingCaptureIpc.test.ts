@@ -66,6 +66,7 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
       'set-input-device',
       'prompt',
       'settings',
+      'update-completion',
       'saved',
       'release',
     ].map((method) => `desktop:meeting:${method}`)
@@ -106,6 +107,17 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     ok: false,
     code: 'FORBIDDEN',
   });
+  const completion = handlers.get('desktop:meeting:update-completion');
+  await expect(completion?.(context, 'id', 'preparing')).resolves.toMatchObject({ ok: true });
+  await expect(completion?.(context, 'id', 'saved')).resolves.toMatchObject({
+    code: 'BAD_ARGUMENTS',
+  });
+  await expect(completion?.(context, 'id', 'empty', 'extra')).resolves.toMatchObject({
+    code: 'BAD_ARGUMENTS',
+  });
+  await expect(
+    completion?.({ ...context, senderFrame: { ...frame } }, 'id', 'preparing')
+  ).resolves.toMatchObject({ code: 'FORBIDDEN' });
   const configure = handlers.get('desktop:meeting:configure');
   const manual = {
     offerId: '10000000-0000-4000-8000-000000000001',

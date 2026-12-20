@@ -20,6 +20,7 @@ struct MeetingHelperTests {
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()
+        try stopSealsBothInboxesBeforePresenting()
         sealedInboxesDropLateCallbacks()
         print("Meeting helper synthetic tests passed")
     }
@@ -541,12 +542,47 @@ struct MeetingHelperTests {
                 try audio.drain { _, _ in preconditionFailure("Not enough quiet to emit a stretch") }
             }
             active.paused = true
-            let discardedSpeech = active.closeAudio { _, _ in preconditionFailure("Pause must never emit audio") }
+            let discardedSpeech = active.closeAudio(final: { _, _ in preconditionFailure("Pause must never emit audio") })
             precondition(discardedSpeech == expected, "Report only speech long enough for Stop")
             precondition(active.audio == nil)
-            let afterStop = active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
+            let afterStop = active.closeAudio(final: { _, _ in preconditionFailure("Stop while paused must never emit audio") })
             precondition(!afterStop)
         }
+    }
+
+    static func stopSealsBothInboxesBeforePresenting() throws {
+        let active = MeetingSession(app: .init(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example"),
+                                    destination: .init(id: "!test:example", label: "Test"), manual: true, usingMic: false)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let mic = try MeetingSource(format), remote = try MeetingSource(format)
+        active.audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: false)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 7_680)!
+        buffer.frameLength = 7_680 // 480 ms of voiced synthetic PCM.
+        for i in 0..<7_680 { buffer.floatChannelData![0][i] = 0.125 }
+        let late = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 0.48)
+        let first = late - AVAudioTime.hostTime(forSeconds: 0.48)
+        for inbox in [mic.inbox, remote.inbox] { inbox.push(buffer.audioBufferList, hostTime: first) }
+
+        var presented = false
+        var durations = [String: [Int]]()
+        active.closeAudio(final: { source, stretch in
+            precondition(presented, "Stopping feedback must precede the final stretches")
+            durations[source, default: []].append(stretch.durationMs)
+        }, afterSealing: {
+            precondition(!presented)
+            presented = true
+            // Device callbacks may still fire while the stopping UI is being redrawn.
+            for inbox in [mic.inbox, remote.inbox] { inbox.push(buffer.audioBufferList, hostTime: late) }
+        })
+        guard presented, durations == ["self": [480], "remote": [480]] else {
+            FileHandle.standardError.write(Data("FAIL: Stop flushed PCM accepted during feedback: \(durations)\n".utf8))
+            exit(1)
+        }
+
+        // A paused or reconnecting session with no audio still shows stopping.
+        presented = false
+        active.closeAudio(afterSealing: { presented = true })
+        precondition(presented)
     }
 
     static func stopFlushesConverterTail() throws {
@@ -566,7 +602,7 @@ struct MeetingHelperTests {
 
             // The inbox is empty. Only the converter can still be holding the end of the speech.
             var durations = [Int]()
-            _ = audio.close { _, stretch in durations.append(stretch.durationMs) }
+            _ = audio.close(final: { _, stretch in durations.append(stretch.durationMs) })
             precondition(durations == [1_000] || durations == [980], "\(rate) Hz Stop lost converter tail: \(durations)")
         }
     }

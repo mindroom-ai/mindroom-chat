@@ -84,19 +84,24 @@ export function createMeetingOwner(options: Options) {
   };
 
   return {
-    initialize(directory: string, systemVersion: string): boolean {
+    initialize(directory: string, systemVersion: string, iconPath: string): boolean {
       // Only the primary profile owns the system-wide watcher. Creating the manager is passive.
       if (!options.isPrimaryProfile || options.isTest) return false;
-      capture = createMeetingCapture(directory, systemVersion, {
-        openSettings: options.openSettings,
-        focus: options.focus,
-        emit: (event) => {
-          if (event.type === 'session-started') revision += 1;
-          const owner = mainOwners().find((candidate) => !blocked.has(candidate));
-          if (owner && event.type === 'session-ended') history.add(owner);
-          sendMeetingCaptureEvent(owner, event);
+      capture = createMeetingCapture(
+        directory,
+        systemVersion,
+        {
+          openSettings: options.openSettings,
+          focus: options.focus,
+          emit: (event) => {
+            if (event.type === 'session-started') revision += 1;
+            const owner = mainOwners().find((candidate) => !blocked.has(candidate));
+            if (owner && event.type === 'session-ended') history.add(owner);
+            sendMeetingCaptureEvent(owner, event);
+          },
         },
-      });
+        iconPath
+      );
       registerMeetingCaptureHandlers(mainOwners, capture, releaseOwner, releaseIdle, blocked);
       return true;
     },

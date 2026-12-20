@@ -173,7 +173,9 @@ describe('RoomModelSettingTile', () => {
     renderTile(MODEL_DEF, catalog);
 
     open();
-    fireEvent.click(screen.getByRole('button', { name: /^Deep/ }));
+    const group = within(screen.getByRole('rowgroup', { name: 'acme' }));
+    expect(group.getByRole('gridcell', { name: 'acme' })).toBeTruthy();
+    fireEvent.click(group.getByRole('button', { name: /^Deep/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({ value: 'deep' }));
     expect(catalog.selectModel).not.toHaveBeenCalled();

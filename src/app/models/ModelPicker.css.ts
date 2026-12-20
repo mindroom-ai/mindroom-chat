@@ -165,7 +165,16 @@ export const GroupHeader = style([
     flexWrap: 'wrap',
     paddingInline: config.space.S200,
     paddingBlockStart: config.space.S200,
-    fontSize: config.fontSize.T200,
+  },
+]);
+export const GroupTitle = style([
+  wrapText,
+  {
+    fontSize: config.fontSize.O400,
+    lineHeight: toRem(16),
+    fontWeight: config.fontWeight.W500,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
   },
 ]);
 
@@ -337,8 +346,7 @@ export const TriggerDivider = style({
   backgroundColor: color.SurfaceVariant.ContainerLine,
 });
 
-// The model's name in the button, for screen readers and the text a test reads; the tooltip
-// shows it.
+// Keep the model button name and grouped provider prefixes available to assistive technology.
 export const VisuallyHidden = style({
   position: 'absolute',
   width: 1,

@@ -5,6 +5,8 @@ const sources = {
   window: 'featureUi.calls.visual.window',
   display: 'featureUi.calls.visual.display',
   camera: 'featureUi.calls.visual.camera',
+  ios_app: 'featureUi.calls.visual.iosApp',
+  ios_screen: 'featureUi.calls.visual.iosScreen',
 } as const;
 
 export function useVisualShareStatus(state: CallState) {
@@ -33,9 +35,13 @@ export function useVisualShareStatus(state: CallState) {
   const stopLabel = t(
     visualSource === 'camera'
       ? 'featureUi.call.controls.stopCamera'
-      : selecting
-        ? 'featureUi.calls.panel.shareCancel'
-        : 'featureUi.call.controls.stopScreenshare'
+      : visualSource === 'ios_app'
+        ? 'featureUi.call.controls.stopAppShare'
+        : visualSource === 'ios_screen'
+          ? 'featureUi.call.controls.stopEntireScreenShare'
+          : selecting
+            ? 'featureUi.calls.panel.shareCancel'
+            : 'featureUi.call.controls.stopScreenshare'
   );
   return { source, text, stopLabel };
 }
