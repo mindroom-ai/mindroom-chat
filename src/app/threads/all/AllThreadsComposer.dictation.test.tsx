@@ -327,8 +327,9 @@ it.each([
       keepStagedFileNames(draftKey, [item], store);
     });
 
+    let sentItems: TUploadItem[] | undefined;
     const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
-      expect(options?.batch?.items).toEqual([item]);
+      sentItems = options?.batch?.items.slice();
       // A lifecycle-complete send consumes its staged file without notifying an unmounted dock.
       store.set(uploads, { type: 'DELETE', item });
       options?.batch?.settle();
@@ -343,6 +344,7 @@ it.each([
     }
     view.unmount();
     await act(async () => finish('Dictated note'));
+    expect(sentItems).toEqual([item]);
     expect(startSendSession).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         completeWithinCall: true,

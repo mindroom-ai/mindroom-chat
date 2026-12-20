@@ -23,12 +23,14 @@ import {
   clearRoomInputDrafts,
   forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
+  roomIdToReplyDraftAtomFamily,
   parkUploadDraft,
   parkedUploadAtomFamily,
 } from './roomInputDrafts';
 import {
   ConversationDraftViewContext,
   createComposerWorkSignal,
+  composerStateKey,
   ConversationViewContext,
   HOME_ASK_VIEW,
 } from '../navigation/conversationView';
@@ -793,6 +795,9 @@ describe('attachment staging ownership', () => {
     expect(harness.feature.access.snapshot().staged).toEqual([file, laterFile]);
     expect(toPlainText(editor.children)).toBe(caption);
     expect(store.get(receivingReply)).toBe(reply);
+    expect([...roomIdToReplyDraftAtomFamily.getParams()]).not.toContain(
+      composerStateKey(ROOM_ID, 'retiring-board')
+    );
 
     act(() => harness.renderer.update(React.createElement(React.Fragment)));
     harness.changeThread(threadId);
@@ -1344,6 +1349,22 @@ describe('attachment staging ownership', () => {
       });
       voice.settle();
     });
+  });
+
+  it('does not expose or prune an unthreaded paste when the same board shows a thread draft', () => {
+    const harness = renderHarness();
+    const { access } = harness.feature;
+    const paste = createPasteItem();
+    const picked = createUploadItem('shared.txt');
+    act(() => access.append(ROOM_ID, [paste, picked]));
+    harness.changeThread('$thread');
+    act(() => {
+      Transforms.insertText(harness.editor, 'Thread text');
+      harness.onEditorChange();
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([picked]);
+    harness.rerender();
+    expect(harness.feature.access.snapshot().staged).toEqual([paste, picked]);
   });
 
   it('protects paste companions across editor reset but permits explicit removal', () => {

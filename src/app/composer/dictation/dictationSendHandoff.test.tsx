@@ -2221,9 +2221,11 @@ describe('dictationSendHandoff', () => {
   it('cleans up the detached send and notice when restoring the draft throws', async () => {
     const store = createStore();
     const send = makeMockSession();
+    const item = makeFileItem('restore.txt');
     const input = makeStartInput({
       store,
       session: send.session,
+      stagedSnapshot: [item],
       docSnapshot: makeDoc('Typed before dictating'),
       sessions: {
         startSendSession: vi.fn(async () => undefined),
@@ -2239,6 +2241,7 @@ describe('dictationSendHandoff', () => {
     await expect(getDetached(store, input.ownerKey)!.discard()).rejects.toThrow(
       'Could not restore draft'
     );
+    expect(isAttachmentClaimed(item)).toBe(false);
     expect(send.session.discard).toHaveBeenCalledOnce();
     expect(getDetached(store, input.ownerKey)).toBeUndefined();
     expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
@@ -3501,6 +3504,48 @@ describe('dictationSendHandoff', () => {
     expect(sendMessage).not.toHaveBeenCalled();
     expect(speech.session.completeVoiceFallback).not.toHaveBeenCalled();
     expect(speech.session.reset).not.toHaveBeenCalled();
+  });
+
+  it('uploads only live encrypted companions and keeps edited metadata', async () => {
+    const store = createStore();
+    const room = makeRoom('!late-preparation:example.org', 'Late preparation', true);
+    const first = makeFileItem('first.txt');
+    const withdrawn = makeFileItem('withdrawn.txt');
+    const last = makeFileItem('last.txt');
+    const items = [first, withdrawn, last];
+    const { access, replace } = makeAttachmentAccess(items, store);
+    const prepared = items.map((item) => ({
+      ...item,
+      file: new File(['prepared'], item.file.name),
+      encInfo: { v: 'v2' } as TUploadItem['encInfo'],
+    }));
+    const gate = deferred<void>();
+    const prepareAttachmentsForSend = vi.fn(async () => {
+      replace(first, prepared[0]!);
+      replace(withdrawn, prepared[1]!);
+      await gate.promise;
+      replace(last, prepared[2]!);
+      return prepared;
+    });
+    const uploadItem = vi.fn(async (_item: TUploadItem) => 'mxc://example.org/file');
+    const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+      options?.batch?.settle();
+    });
+    const speech = makeMockSession();
+    startDetachedDictationSend(makeStartInput({
+      store, room, session: speech.session, stagedSnapshot: items, attachments: access,
+      prepareAttachmentsForSend, uploadItem, sessions: { startSendSession, restoreText: vi.fn() },
+    }));
+    await act(async () => speech.resolveFinish({ status: 'completed', text: 'Send files' }));
+    expect(prepareAttachmentsForSend).toHaveBeenCalledOnce();
+    const spoiler = { ...prepared[0]!, metadata: { markedAsSpoiler: true } };
+    await act(async () => {
+      replace(prepared[0]!, spoiler);
+      access.remove(room.roomId, [prepared[1]!.file]);
+      gate.resolve();
+    });
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([spoiler, prepared[2]]);
+    expect(uploadItem.mock.calls).toEqual([[spoiler], [prepared[2]]]);
   });
 
   it.each(['Home', 'encrypted room'] as const)(

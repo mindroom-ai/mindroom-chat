@@ -32,7 +32,7 @@ import {
   getRoomInputPasteMarkerFileNames,
 } from '../RoomInputExtensions';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
-import { createDictationSession } from '../dictation/dictationSession';
+import { createDictationSession, type DictationFinishResult } from '../dictation/dictationSession';
 import * as dictationHooks from '../dictation/useRoomInputDictation';
 import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { claimAttachmentBatch } from '../roomInputAttachmentAccess';
@@ -68,6 +68,7 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   composerOfferAtom,
+  captionBoardAtomFamily,
   appThreadDictationSendKey,
   appThreadDraftsAtom,
   detachedDictationSendsAtom,
@@ -1978,6 +1979,86 @@ describe('RoomInput', () => {
     }
   );
 
+  it('keeps an adopted dictation WAV on its original SDK thread even without a caption in the send', async () => {
+    const { store, owner, sdk, send, retarget, second } = await recoveredCompact({ sdkOwns: true });
+    const file = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
+    const session = createDictationSession({});
+    vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file, duration: 900, waveform: [] });
+    vi.spyOn(session, 'finish').mockResolvedValue({
+      status: 'failed', failedSegments: 1, completedSegments: 0,
+    });
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    await act(async () => send(owner));
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    const [failed] = store.get(detachedDictationSendsAtom).values();
+    expect(failed?.status).toBe('failed');
+    await act(async () => {
+      owner.root.findByType(UploadCardRenderer).props.onRemove(second.file);
+      stageComposerText('');
+    });
+    const upload = createDeferred<{ content_uri: string }>();
+    mxState.uploadContent.mockReturnValueOnce(upload.promise);
+    mxState.sendMessage.mockRejectedValueOnce(new Error('WAV refused'));
+    await act(async () => failed!.sendAsVoice());
+    expect(mxState.uploadContent).toHaveBeenCalledOnce();
+    await retarget('$other-thread');
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/dictation' }));
+    expect(sentBodies()).toEqual(['first.txt', 'second.txt', file.name]);
+    expect(mxState.sendMessage.mock.calls.at(-1)?.[1]).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+    expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
+    await retarget(sdk.threadId);
+    expect(owner.root.findByType(UploadCardRenderer).props.fileItem.file).toBe(file);
+  });
+
+  it.each(['finish', 'retry', 'voice'] as const)(
+    'excludes an initially unready adopted companion from dictation delivery (%s)',
+    async (action) => {
+      const { store, board, owner, second, send } = await recoveredCompact({ sdkOwns: true });
+      const wav = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
+      const voice = action === 'voice';
+      const unready: TUploadItem = voice
+        ? { ...second, compression: { status: 'compressing', progressAtom: atom(0), cancel: vi.fn(), useOriginal: vi.fn() } }
+        : { ...second, prepError: toMatrixUploadError(new Error('Preparation refused'), 'upload') };
+      await act(async () => store.set(board, { type: 'REPLACE', item: second, replacement: unready }));
+      const session = createDictationSession({});
+      const finish = createDeferred<DictationFinishResult>();
+      vi.spyOn(session, 'finish').mockReturnValue(finish.promise);
+      const spoken = { status: 'completed', text: 'Spoken words' } as const;
+      const retry = vi.spyOn(session, 'retryFailed').mockResolvedValue(spoken);
+      vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file: wav, duration: 900, waveform: [] });
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      await act(async () => send(owner));
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      await act(async () => finish.resolve(action === 'finish' ? spoken : {
+        status: 'failed', failedSegments: 1, completedSegments: 0,
+      }));
+      if (action !== 'finish') {
+        const [failed] = store.get(detachedDictationSendsAtom).values();
+        expect(failed?.status).toBe('failed');
+        if (voice) {
+          const upload = createDeferred<{ content_uri: string }>();
+          mxState.uploadContent.mockReturnValueOnce(upload.promise);
+          await act(async () => failed!.sendAsVoice());
+          expect(mxState.uploadContent).toHaveBeenCalledWith(wav, expect.anything());
+          await act(async () => {
+            store.set(board, { type: 'REPLACE', item: unready, replacement: second });
+            upload.resolve({ content_uri: 'mxc://mindroom/dictation' });
+          });
+        } else {
+          await act(async () => failed!.retryAndSend());
+          expect(retry).toHaveBeenCalledOnce();
+        }
+      }
+      const attempts = sentBodies().slice(2);
+      expect(attempts).toHaveLength(voice ? 2 : 1);
+      expect(attempts).not.toContain(second.file.name);
+      if (voice) expect(attempts[0]).toBe(wav.name);
+      expect(store.get(board)).toEqual([voice ? second : unready]);
+    }
+  );
+
   it('keeps the SDK voice send companions when its view closes during upload', async () => {
     const { close, send, owner, caption } = await recoveredCompact({ sdkOwns: true });
     const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
@@ -2065,7 +2146,7 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['replace', 'retarget', 'remove last file', 'close Y with newer reply'])(
+  it.each(['replace', 'retarget', 'remove last file', 'remove last file then replace', 'close Y with newer reply'])(
     'returns a discarded dictation batch to its SDK thread (%s)',
     async (action) => {
       const {
@@ -2079,6 +2160,7 @@ describe('RoomInput', () => {
         second,
         draft,
         doc,
+        key,
         retarget,
         caption,
       } = await recoveredCompact({ sdkOwns: true });
@@ -2104,8 +2186,8 @@ describe('RoomInput', () => {
       });
       const [failed] = store.get(detachedDictationSendsAtom).values();
       expect(failed?.status).toBe('failed');
-      const replace = action === 'replace' || action === 'close Y with newer reply';
-      const removeFile = action === 'remove last file';
+      const replace = action.endsWith('replace') || action === 'close Y with newer reply';
+      const removeFile = action.startsWith('remove last file');
       const view = replace ? 'replacement-sdk' : sdk.view;
       const otherThread = '$other-thread';
       const yReply = createReplyDraft('$y-reply', {
@@ -2127,11 +2209,13 @@ describe('RoomInput', () => {
           .soft(mxState.sendMessage.mock.calls.at(-1)?.[1])
           .toHaveProperty(['m.relates_to', 'event_id'], otherThread);
         editorOutputState.emptyEditor = true;
-      } else if (removeFile) {
+      }
+      if (removeFile) {
         const card = owner.root.findByType(UploadCardRenderer);
         await act(async () => card.props.onRemove(second.file));
         expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
-      } else if (replace) {
+      }
+      if (replace) {
         if (action === 'close Y with newer reply') {
           await retarget(otherThread);
           expect(store.get(sourceReply)).toBeUndefined();
@@ -2159,6 +2243,7 @@ describe('RoomInput', () => {
         .soft(store.get(board).map(({ file }) => file))
         .toEqual(removeFile ? [] : [second.file]);
       expect.soft(store.get(draft)).toEqual(doc);
+      if (removeFile) expect.soft(store.get(captionBoardAtomFamily(key))).toBeUndefined();
       expect.soft(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
       if (action === 'close Y with newer reply') expect(store.get(sourceReply)).toBe(yReply);
       await act(async () => {
