@@ -383,10 +383,26 @@ describe('large pastes in a draft restored after a reload', () => {
       await keepPasteText(USER, key, marker.fileName, text);
       recoveredTab.set(roomIdToMsgDraftAtomFamily(destination), draftWithPaste());
       await keepPasteText(USER, key, orphan, LOG);
-      const { editor } = await openRestoredDraft(null, staleTab, threadId);
-      expect(isEmptyEditor(editor)).toBe(true);
-      expect(staleTab.get(roomIdToMsgDraftAtomFamily(destination))).toEqual([]);
-      expect(readStoredMsgDraft(destination)).toEqual(draftWithPaste());
+      const { editor, feature } = await openRestoredDraft(null, staleTab, threadId);
+      if (location === 'blocked') {
+        // Opening an eligible view refreshes and takes the blocked offer.
+        await act(async () => {
+          await vi.waitFor(() => expect(readStoredMsgDraft(key)).toEqual(draftWithPaste()));
+        });
+        expect(getRoomInputPasteMarkerFileNames(editor.children)).toEqual(
+          new Set([marker.fileName])
+        );
+        expect(staleTab.get(roomIdToMsgDraftAtomFamily(blocked))).toEqual([]);
+        expect(readStoredMsgDraft(blocked)).toEqual([]);
+        const staged = feature.access.snapshot().staged;
+        expect(staged.map(({ file }) => file.name)).toEqual([marker.fileName]);
+        const bytes = Buffer.from(await staged[0]!.file.arrayBuffer());
+        expect(bytes.equals(Buffer.from(text, 'utf8'))).toBe(true);
+      } else {
+        expect(isEmptyEditor(editor)).toBe(true);
+        expect(staleTab.get(roomIdToMsgDraftAtomFamily(key))).toEqual([]);
+        expect(readStoredMsgDraft(key)).toEqual(draftWithPaste());
+      }
       await expect.poll(() => readPaste(orphan)).toBeUndefined();
       expect(await readPaste(marker.fileName)).toBe(text);
     }
