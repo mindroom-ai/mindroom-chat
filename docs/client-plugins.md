@@ -611,6 +611,7 @@ A completed streaming reply counts at its original row, and loading older pages 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.
 `children` holds only complete trailing prose blocks the app can safely separate, and may be absent if none is separable.
 Native work, links, approvals, and other controls stay in the host, outside the decoration.
+Plain answers with native links stay together in the host.
 If a component throws or suspends, its children render instead.
 Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
 A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.

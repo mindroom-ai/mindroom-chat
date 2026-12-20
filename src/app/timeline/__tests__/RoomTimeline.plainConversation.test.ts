@@ -208,6 +208,38 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   );
 
+  it('updates the latest event for a visible thread root when its hidden reply loads', async () => {
+    const root = makeEvent('$root', {
+      sender: '@mindroom_sample:example.org',
+      isThreadRoot: true,
+      ts: 1,
+    });
+    const room = makeRoom({ liveEvents: [root] });
+    const thread = room.createThread('$root', root) as { events: ReturnType<typeof makeEvent>[] };
+    const reply = makeEvent('$reply', {
+      ts: 2,
+      threadRootId: '$root',
+      relation: { rel_type: 'm.thread', event_id: '$root' },
+    });
+    messageContentMock.render = (_id, { messageConversation }) =>
+      React.createElement('span', {
+        'data-latest-thread-event': messageConversation?.latestEventId,
+      });
+    const renderer = await renderThreadedView(true, undefined, { room });
+    try {
+      expect(renderer.root.findByProps({ 'data-latest-thread-event': '$root' })).toBeTruthy();
+      await act(async () => {
+        thread.events.push(reply);
+        room.__listeners.get(RoomEvent.Timeline)?.(reply, room, false, false, { liveEvent: true });
+        await flushAsyncWork(2);
+      });
+      expect(getRenderedEventIds(renderer)).toEqual(['$root']);
+      expect(renderer.root.findByProps({ 'data-latest-thread-event': '$reply' })).toBeTruthy();
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
   it('keeps a room without agents in the order it was sent, without the toolbar', async () => {
     const renderer = await renderThreadedView(false);
 

@@ -17,11 +17,14 @@ const PROSE = new Set(
 
 export type AnswerDecoration = Omit<MessageDecorationProps, 'children'>;
 
+export const isPlainAnswerProse = (text: string, linkifyOpts: LinkifyOpts): boolean =>
+  !text.includes(MINDROOM_TOOL_REF_ICON) &&
+  // The native renderer linkifies text nodes as well as rendering explicit anchors.
+  findLinks(revealDirectionControls(text), linkifyOpts).length === 0;
+
 const isProse = (node: ChildNode, linkifyOpts: LinkifyOpts): boolean =>
   isText(node)
-    ? !node.data.includes(MINDROOM_TOOL_REF_ICON) &&
-      // The native renderer linkifies text nodes as well as rendering explicit anchors.
-      findLinks(revealDirectionControls(node.data), linkifyOpts).length === 0
+    ? isPlainAnswerProse(node.data, linkifyOpts)
     : isDomElementNode(node) &&
       PROSE.has(node.name) &&
       !getReplySlot(node) &&
