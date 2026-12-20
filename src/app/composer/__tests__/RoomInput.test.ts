@@ -40,6 +40,7 @@ import { claimPendingUpload, pendingUploadSendsAtom } from '../pendingUploadSend
 import { ComposerAiEdit } from '../aiEdit/ComposerAiEdit';
 import { UploadBoard, UploadBoardHeader } from '../upload/UploadBoard';
 import * as uploadCss from '../upload/UploadBoard.css';
+import { UploadCardProgress } from '../upload/UploadCard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
 import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
 import { useCommands } from '../commands/useCommands';
@@ -55,7 +56,7 @@ import {
   forgetConversationComposerDraft,
   getBlockedCaptionDraftKey,
   parkUploadDraft,
-  uploadRecoveryAtomFamily,
+  parkedUploadAtomFamily,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   getSpaceThreadsDraftKey,
@@ -1562,9 +1563,10 @@ describe('RoomInput', () => {
       });
       const { second, caption } = await stageCompactBatch(store);
       const delivery = createDeferred<{ event_id: string }>();
+      const secondDelivery = createDeferred<{ event_id: string }>();
       mxState.sendMessage
         .mockReturnValueOnce(delivery.promise)
-        .mockRejectedValueOnce(new Error('Delivery failed'));
+        .mockReturnValueOnce(secondDelivery.promise);
 
       let sending!: Promise<void>;
       await act(async () => {
@@ -1577,6 +1579,11 @@ describe('RoomInput', () => {
       await act(async () => pane.findByType('button').props.onClick());
       expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
       const threadId = '$file1';
+      onTestFinished(async () => {
+        delivery.resolve({ event_id: threadId });
+        secondDelivery.resolve({ event_id: '$unused' });
+        await sending;
+      });
       const draft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID, threadId));
       const openAdopter = async (view: string, appDraftView?: string) => {
         const next = await renderRoomInput(store, { threadId, view, appDraftView });
@@ -1590,11 +1597,17 @@ describe('RoomInput', () => {
       const sdk = adopter === 'SDK already open';
       const view = sdk ? 'sdk-after-back' : appThreadProps.appDraftView;
       if (sdk) await openAdopter(view);
+      await act(async () => delivery.resolve({ event_id: threadId }));
+      expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+      const pendingCards = renderer.root
+        .findByType(PendingSubmissionPane)
+        .findAllByType(UploadCardProgress);
+      expect(pendingCards.map((card) => card.props.label)).toEqual(['first.txt', 'second.txt']);
+      expect(pendingCards[0]?.props.value).toBeGreaterThan(0);
       await act(async () => {
-        delivery.resolve({ event_id: threadId });
+        secondDelivery.reject(new Error('Delivery failed'));
         await sending;
       });
-      expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
       expect(onRoomMessageSent).not.toHaveBeenCalled();
       if (!sdk) {
         expect(store.get(draft)).toEqual([]);
@@ -1785,9 +1798,9 @@ describe('RoomInput', () => {
       close(owner);
       if (disabled) markClientDeactivated(mx);
       await rejectRetry('Retry refused');
-      expect(
-        (store.get(uploadRecoveryAtomFamily(key)).parked?.batch.items ?? []).map(({ file }) => file)
-      ).toEqual(disabled ? [] : [second.file]);
+      expect((store.get(parkedUploadAtomFamily(key))?.items ?? []).map(({ file }) => file)).toEqual(
+        disabled ? [] : [second.file]
+      );
       expect(store.get(composerUploadItemsAtom(ROOM_ID, sdk.view))).toEqual([]);
       client.mockReturnValue({ ...mxState } as unknown as MatrixClient);
       await mount(app);
@@ -2575,9 +2588,7 @@ describe('RoomInput', () => {
       if (detached) {
         expect(store.get(draft)).toEqual([]);
         expect(
-          (store.get(uploadRecoveryAtomFamily(key)).parked?.batch.items ?? []).map(
-            ({ file }) => file
-          )
+          (store.get(parkedUploadAtomFamily(key))?.items ?? []).map(({ file }) => file)
         ).toEqual([second.file]);
       } else {
         expect(store.get(draft)).toEqual(doc);
@@ -2822,10 +2833,10 @@ describe('RoomInput', () => {
         await sending;
       });
 
-      const parked = uploadRecoveryAtomFamily(key);
+      const parked = parkedUploadAtomFamily(key);
       expect(store.get(board)).toEqual([own]);
       expect(store.get(text)).toEqual(ownDraft);
-      expect(store.get(parked).parked?.batch.items).toMatchObject([
+      expect(store.get(parked)?.items).toMatchObject([
         { file: second.file, deliveryError: 'Delivery failed' },
       ]);
       if (returning !== 'same page') {
@@ -2834,9 +2845,7 @@ describe('RoomInput', () => {
         const returnedStore = returning === 'reload' ? createStore() : store;
         const returned = await renderRoomInput(returnedStore, threadProps);
         expect(returnedStore.get(text)).toEqual(ownDraft);
-        expect(returnedStore.get(uploadRecoveryAtomFamily(key)).parked?.batch.items ?? []).toEqual(
-          []
-        );
+        expect(returnedStore.get(parkedUploadAtomFamily(key))?.items ?? []).toEqual([]);
         await act(async () => returnedStore.set(text, []));
         const recovered = [{ type: 'paragraph', children: [{ text: caption }] }];
         expect(returnedStore.get(text)).toEqual(recovered);
@@ -2864,7 +2873,7 @@ describe('RoomInput', () => {
       ).toEqual(['first.txt', 'second.txt', 'unrelated.txt']);
       expect(store.get(board).map((item) => item.file)).toEqual([second.file]);
       expect(store.get(text)).toEqual([{ type: 'paragraph', children: [{ text: caption }] }]);
-      expect(store.get(parked).parked).toBeUndefined();
+      expect(store.get(parked)).toBeUndefined();
       act(() => reopened.renderer.unmount());
     }
   );
@@ -2979,7 +2988,7 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual(attempted);
     if (outcome === 'switch then reject' || outcome === 'late success') {
       expect(store.get(blocked)).not.toEqual([]);
-      expect(store.get(uploadRecoveryAtomFamily(key)).parked).toBeUndefined();
+      expect(store.get(parkedUploadAtomFamily(key))).toBeUndefined();
     }
     if (logout) {
       for (const draft of [
@@ -3656,9 +3665,7 @@ describe('RoomInput', () => {
       { type: 'paragraph', children: [{ text: 'Failed file caption' }] },
     ];
     const file = createUploadItem(new File(['failed'], 'failed.txt'));
-    const batch = claimAttachmentBatch(store, [file]);
-    batch.settle();
-    parkUploadDraft(store, { key, fragment: caption, batch });
+    parkUploadDraft(store, { key, fragment: caption, items: [file] });
     const sdkView = 'sdk-thread';
     const sdk = await renderRoomInput(store, { room, threadId, view: sdkView });
     onTestFinished(() => {
@@ -3731,7 +3738,7 @@ describe('RoomInput', () => {
 
     const key = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
     const failed = [{ ...item, deliveryError: 'Delivery refused' }];
-    expect(store.get(uploadRecoveryAtomFamily(key)).parked?.batch.items ?? []).toEqual(failed);
+    expect(store.get(parkedUploadAtomFamily(key))?.items ?? []).toEqual(failed);
     const draft = roomIdToMsgDraftAtomFamily(key);
     expect.soft(store.get(draft)).toEqual([]);
     const { renderer: app } = await renderRoomInput(store, appThreadProps);
@@ -9589,7 +9596,7 @@ describe("RoomInput as Home's ask field", () => {
         expect(store.get(homeDraft())).toEqual([]);
         expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([]);
         expect(store.get(blocked)).toEqual(restored);
-        expect(store.get(uploadRecoveryAtomFamily(key)).parked?.batch.items ?? []).toEqual(tail);
+        expect(store.get(parkedUploadAtomFamily(key))?.items ?? []).toEqual(tail);
       } else {
         expect(onRoomMessageSent).not.toHaveBeenCalled();
         expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(

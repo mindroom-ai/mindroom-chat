@@ -1,8 +1,10 @@
-import { atom, type createStore, type PrimitiveAtom } from 'jotai';
+import { atom, type createStore, type Getter } from 'jotai';
 import type { IContent, MatrixError } from 'matrix-js-sdk';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
+  createUploadAtom,
   isUploadItemReady,
+  type TUploadAtom,
   UploadStatus,
   type TUploadItem,
   type Upload,
@@ -38,16 +40,89 @@ export type AttachmentSnapshot = {
 
 export type AttachmentBatch = ReturnType<typeof claimAttachmentBatch>;
 
+const createFileState = () => {
+  const reservation = atom(0);
+  const listeners = new Set<(status: number) => void>();
+  const file = { upload: undefined as TUploadAtom | undefined, claims: 0, pastes: 0, reservation };
+  const status = () => Number(file.claims > 0) + 2 * Number(file.pastes > 0);
+  reservation.onMount = (set) => {
+    listeners.add(set);
+    set(status());
+    return () => {
+      listeners.delete(set);
+    };
+  };
+  return Object.assign(file, { notify: () => listeners.forEach((set) => set(status())) });
+};
+
 // Withdrawal can reach a detached send, including across Fast Refresh or another store.
 const hot = import.meta.hot?.data as
-  { claims?: Set<AttachmentBatch>; revision?: PrimitiveAtom<number> } | undefined;
+  | {
+      claims?: Set<AttachmentBatch>;
+      files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>>;
+    }
+  | undefined;
 const claims = hot?.claims ?? new Set<AttachmentBatch>();
-export const attachmentClaimRevision = hot?.revision ?? atom(0);
-if (hot) Object.assign(hot, { claims, revision: attachmentClaimRevision });
+const files = hot?.files ?? new WeakMap<TUploadContent, ReturnType<typeof createFileState>>();
+if (hot) Object.assign(hot, { claims, files });
 
-export const isAttachmentClaimed = (file: TUploadContent): boolean => {
-  for (const batch of claims) if (batch.items.some((item) => item.file === file)) return true;
-  return false;
+const fileState = (file: TUploadContent) => {
+  const existing = files.get(file);
+  if (existing) return existing;
+  const state = createFileState();
+  files.set(file, state);
+  return state;
+};
+
+export const roomUploadAtomFamily = Object.assign(
+  (file: TUploadContent) => (fileState(file).upload ??= createUploadAtom(file)),
+  // Transport eviction must not evict a reservation on those same bytes.
+  {
+    remove: (file: TUploadContent) => {
+      const state = files.get(file);
+      if (state) state.upload = undefined;
+    },
+  }
+);
+
+export const isAttachmentClaimed = ({ file, originalFile }: TUploadItem, get?: Getter): boolean => {
+  const upload = fileState(file);
+  const original = fileState(originalFile);
+  // Read the count directly even before the observer has mounted, including in another store.
+  get?.(upload.reservation);
+  get?.(original.reservation);
+  return upload.claims > 0 || original.pastes > 0;
+};
+
+const changeReservation = (file: TUploadContent, kind: 'claims' | 'pastes', delta: 1 | -1) => {
+  const state = fileState(file);
+  state[kind] += delta;
+  if (state[kind] === 0 || (state[kind] === 1 && delta === 1)) state.notify();
+};
+
+/** The recorder protects original paste bytes, independently of a delivery's upload file. */
+export const protectPasteItems = (items: TUploadItem[]) => {
+  const originals = items.flatMap(({ originalFile, metadata }) =>
+    metadata.mindroomPasteAttachment ? [originalFile] : []
+  );
+  originals.forEach((file) => changeReservation(file, 'pastes', 1));
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    originals.forEach((file) => changeReservation(file, 'pastes', -1));
+  };
+};
+
+const reserveFiles = (before: TUploadItem[], after: TUploadItem[]) => {
+  const oldFiles = new Set(before.map(({ file }) => file));
+  const newFiles = new Set(after.map(({ file }) => file));
+  oldFiles.forEach((file) => {
+    if (!newFiles.has(file)) changeReservation(file, 'claims', -1);
+  });
+  newFiles.forEach((file) => {
+    if (!oldFiles.has(file)) changeReservation(file, 'claims', 1);
+  });
 };
 
 export const claimAttachmentBatch = (
@@ -56,7 +131,6 @@ export const claimAttachmentBatch = (
   origin?: RoomInputAttachmentAccess
 ) => {
   const members = atom(items);
-  const changed = () => store.set(attachmentClaimRevision, (revision) => revision + 1);
   let active = true;
   const batch = {
     members,
@@ -67,21 +141,23 @@ export const claimAttachmentBatch = (
       return store.get(members);
     },
     update: (next: TUploadItem[]) => {
+      if (!active) return;
+      const before = store.get(members);
       store.set(members, next);
-      if (active) {
-        if (next.length) claims.add(batch);
-        else claims.delete(batch);
-        changed();
-      }
+      if (next.length) claims.add(batch);
+      else claims.delete(batch);
+      reserveFiles(before, next);
     },
     settle: () => {
+      if (!active) return;
       active = false;
-      if (claims.delete(batch)) changed();
+      claims.delete(batch);
+      reserveFiles(store.get(members), []);
     },
   };
   if (items.length) {
     claims.add(batch);
-    changed();
+    reserveFiles([], items);
   }
   return batch;
 };
@@ -116,7 +192,7 @@ export type RoomInputAttachmentAccess = {
   /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
   snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   upload: (file: TUploadContent) => Upload | undefined;
-  append: (roomId: string, items: TUploadItem[]) => void;
+  append: (roomId: string, items: TUploadItem[], from?: StagedList) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;

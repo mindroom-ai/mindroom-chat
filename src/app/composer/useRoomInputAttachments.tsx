@@ -23,9 +23,10 @@ import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
-  uploadRecoveryAtomFamily,
+  captionBoardAtomFamily,
+  parkedUploadAtomFamily,
   adoptUploadDraft,
-  filesHeldForOtherDrafts,
+  uploadRowsForDraft,
   captureDraftGeneration,
   composerOfferAtom,
   getBlockedCaptionDraftKey,
@@ -71,9 +72,9 @@ import {
   getTooLargeError,
   hasSendableStagedFiles,
   MEDIA_UPLOAD_SIZE_KEY,
-  attachmentClaimRevision,
   claimAttachmentBatch,
   isAttachmentClaimed,
+  protectPasteItems,
   type AttachmentSnapshot,
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
@@ -166,12 +167,6 @@ type RoomInputAttachments = {
   settlePastes: () => true | Promise<boolean>;
 };
 
-// The recorder's lease follows the original paste bytes before a send exists.
-const hotData = import.meta.hot?.data as
-  { pasteLeases?: WeakMap<TUploadContent, number> } | undefined;
-const pasteLeases = hotData?.pasteLeases ?? new WeakMap<TUploadContent, number>();
-if (hotData) hotData.pasteLeases = pasteLeases;
-
 const isPasteItem = (item: TUploadItem): boolean => !!item.metadata.mindroomPasteAttachment;
 
 const pasteFileNameOf = (item: TUploadItem): string | undefined =>
@@ -243,13 +238,8 @@ export const useRoomInputAttachments = ({
   const otherCaptionBoard = useMemo(
     () =>
       atom((get) => {
-        const owner = draftKey && get(uploadRecoveryAtomFamily(draftKey)).held;
-        return !!(
-          owner &&
-          owner.fragment.length &&
-          owner.board !== itemsAtom &&
-          get(owner.batch.members).length
-        );
+        const owner = draftKey && get(captionBoardAtomFamily(draftKey));
+        return !!owner && owner !== itemsAtom;
       }),
     [draftKey, itemsAtom]
   );
@@ -267,13 +257,11 @@ export const useRoomInputAttachments = ({
     },
     [boardKey, durableList, itemsAtom, listKey, roomId, view]
   );
-  const roomItems = useAtomValue(itemsAtom);
   const [boardOpen, setBoardOpen] = useState(true);
   useEffect(() => {
     if (pendingUpload) setBoardOpen(true);
   }, [pendingUpload]);
 
-  // Which draft owns a staged paste file.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -281,13 +269,6 @@ export const useRoomInputAttachments = ({
       mounted.current = false;
     };
   }, []);
-
-  const owners = useRef(new WeakMap<TUploadContent, string | undefined>());
-  useAtomValue(attachmentClaimRevision);
-  const isClaimed = useCallback(
-    (item: TUploadItem) => pasteLeases.has(item.originalFile) || isAttachmentClaimed(item.file),
-    []
-  );
 
   // The names of a composer's staged files follow every change, so a reload can say what it lost.
   const keepNames = useCallback(
@@ -303,22 +284,10 @@ export const useRoomInputAttachments = ({
     [active, listKey, stagedListKey, store, userId, view]
   );
 
-  // Paste files belong to the draft they were pasted into; other files to the room's composer,
-  // whichever conversation it shows.
   const visibleOnBoard = useCallback(
-    (board: StagedList, items: TUploadItem[]) => {
-      const key = current.current.draftKey;
-      const elsewhere = filesHeldForOtherDrafts(store.get, board, key);
-      return items.filter(
-        (item) =>
-          !elsewhere.has(item.file) &&
-          (durable ||
-            !isPasteItem(item) ||
-            !owners.current.has(item.file) ||
-            owners.current.get(item.file) === key)
-      );
-    },
-    [durable, store]
+    (board: StagedList) =>
+      uploadRowsForDraft(store.get, board, current.current.draftKey).map(({ item }) => item),
+    [store]
   );
 
   const access = useMemo<RoomInputAttachmentAccess>(() => {
@@ -329,19 +298,16 @@ export const useRoomInputAttachments = ({
       unclaimedOnly = targetRoomId === undefined
     ): AttachmentSnapshot => {
       const board = getTargetAtom(targetRoomId);
-      const all = store.get(board);
       const visible =
-        targetRoomId === undefined || unclaimedOnly ? visibleOnBoard(board, all) : all;
-      const staged = unclaimedOnly ? visible.filter((item) => !isClaimed(item)) : visible;
+        targetRoomId === undefined || unclaimedOnly ? visibleOnBoard(board) : store.get(board);
+      const staged = unclaimedOnly ? visible.filter((item) => !isAttachmentClaimed(item)) : visible;
       return { staged, uploads: staged.map(({ file }) => upload(file)) };
     };
 
-    const append = (targetRoomId: string, items: TUploadItem[]) => {
+    const append = (targetRoomId: string, items: TUploadItem[], from?: StagedList) => {
       if (!active() || items.length === 0) return;
       const key = listKey(targetRoomId);
-      const owner = key === listKey() ? current.current.draftKey : undefined;
       items.forEach((item) => {
-        if (!owners.current.has(item.file)) owners.current.set(item.file, owner);
         // A file that could not be prepared shows its error on its card instead of uploading.
         if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
       });
@@ -349,6 +315,8 @@ export const useRoomInputAttachments = ({
       store.set(board, {
         type: 'PUT',
         item: items,
+        from: from?.rows,
+        pasteKey: !durable && key === listKey() ? current.current.draftKey : undefined,
       });
       keepNames(targetRoomId);
     };
@@ -362,7 +330,6 @@ export const useRoomInputAttachments = ({
           if (removed.has(item.file)) discardStagedUpload(store, mx, item);
         });
       store.set(list, { type: withdraw ? 'WITHDRAW' : 'DETACH', files });
-      files.forEach((file) => owners.current.delete(file));
       keepNames(target);
     };
 
@@ -378,20 +345,7 @@ export const useRoomInputAttachments = ({
         store.set(getTargetAtom(target), { type: 'REPLACE', item, replacement: next });
       },
       claim: (items) => claimAttachmentBatch(store, items, boardAccess),
-      protectPasteItems: (items) => {
-        const files = items.filter(isPasteItem).map((item) => item.originalFile);
-        files.forEach((file) => pasteLeases.set(file, (pasteLeases.get(file) ?? 0) + 1));
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          files.forEach((file) => {
-            const count = (pasteLeases.get(file) ?? 1) - 1;
-            if (count > 0) pasteLeases.set(file, count);
-            else pasteLeases.delete(file);
-          });
-        };
-      },
+      protectPasteItems,
       subscribe: (listener) => {
         let subscribed = true;
         const unsubscribe = store.sub(itemsAtom, () =>
@@ -406,7 +360,7 @@ export const useRoomInputAttachments = ({
       },
     };
     return boardAccess;
-  }, [active, getTargetAtom, isClaimed, itemsAtom, keepNames, listKey, mx, store, visibleOnBoard]);
+  }, [active, durable, getTargetAtom, itemsAtom, keepNames, listKey, mx, store, visibleOnBoard]);
 
   const onEditorChange = useCallback(
     (draftBefore?: Descendant[]) => {
@@ -512,16 +466,13 @@ export const useRoomInputAttachments = ({
       const usable = items.filter(
         (item) => !item.prepError && stillMissing.has(pasteFileNameOf(item) ?? '')
       );
-      const held = restoreDraftKey && store.get(uploadRecoveryAtomFamily(restoreDraftKey)).held;
       if (
-        held &&
-        held.fragment.length &&
-        held.board === itemsAtom &&
-        held.batch.items.length &&
-        usable.length
+        restoreDraftKey &&
+        usable.length &&
+        store.get(captionBoardAtomFamily(restoreDraftKey)) === itemsAtom
       )
-        held.batch.update([...held.batch.items, ...usable]);
-      access.append(activeRoomId, usable);
+        store.set(itemsAtom, { type: 'ADOPT', items: usable, key: restoreDraftKey, caption: true });
+      else access.append(activeRoomId, usable);
       usable.forEach((item) => stillMissing.delete(pasteFileNameOf(item) ?? ''));
       if (stillMissing.size === 0) return missingPastes().length === 0;
       Transforms.removeNodes(activeEditor, {
@@ -562,7 +513,7 @@ export const useRoomInputAttachments = ({
   const isPreparingNow = useCallback((): boolean => {
     const target = getTargetAtom(current.current.roomId);
     if (store.get(target.pendingStaging) > 0) return true;
-    const items = visibleOnBoard(target, store.get(target));
+    const items = visibleOnBoard(target);
     return items.some((item) => item.compression?.status === 'compressing');
   }, [getTargetAtom, store, visibleOnBoard]);
 
@@ -579,8 +530,7 @@ export const useRoomInputAttachments = ({
     deferUpload,
     sendingDeferred: deferUpload && !!pendingUpload,
     maxUploadSize,
-    owners,
-    isClaimed,
+    isClaimed: isAttachmentClaimed,
     getTargetAtom,
     keepNames,
   });
@@ -588,7 +538,7 @@ export const useRoomInputAttachments = ({
   // The first eligible view adopts the parked batch before publishing its shared caption.
   useLayoutEffect(() => {
     if (passive || stagedListKey || !draftKey || !view) return undefined;
-    const recovery = uploadRecoveryAtomFamily(draftKey);
+    const parked = parkedUploadAtomFamily(draftKey);
     const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
     const eligibility = composerOfferAtom(
       draftKey,
@@ -599,10 +549,8 @@ export const useRoomInputAttachments = ({
     );
     const ready = atom((get) => {
       if (get(pendingUploadRecoveryWritesAtom).some(({ key }) => key === draftKey)) return false;
-      const { held, parked } = get(recovery);
-      if (held && get(held.batch.members).length) return false;
       if (get(blockedCaption).length) return get(eligibility) === 'empty';
-      return !!parked?.batch.items.length && (!durable || get(eligibility) === 'empty');
+      return !!get(parked) && (!durable || get(eligibility) === 'empty');
     });
     let disposed = false;
     const sameGeneration = captureDraftGeneration(userId);
@@ -612,7 +560,7 @@ export const useRoomInputAttachments = ({
       if (!store.get(ready)) return;
       // Another tab can fill the normal draft without changing this store's eligibility.
       if (caption.length && readStoredMsgDraft(draftKey).length) return;
-      const parkedPastes = new Set(store.get(recovery).parked?.batch.items.map(pasteFileNameOf));
+      const parkedPastes = new Set(store.get(parked)?.items.map(pasteFileNameOf));
       const missing = [...getRoomInputPasteMarkerFileNames(caption)].filter(
         (name) => !parkedPastes.has(name)
       );
@@ -625,24 +573,16 @@ export const useRoomInputAttachments = ({
         }
         if (!store.get(ready) || readStoredMsgDraft(draftKey).length) return;
       }
-      const staged = new Set(store.get(itemsAtom).map((item) => item.file));
-      const offer = store.get(recovery).parked;
-      const items = [...(offer?.batch.items ?? []), ...restored.filter((item) => !item.prepError)];
-      const batch = offer?.batch ?? access.claim([]);
-      batch.update(items);
-      batch.settle();
-      store.set(recovery, (state) => ({ ...state, parked: undefined }));
-      access.append(
-        roomId,
-        items.filter((item) => !staged.has(item.file))
-      );
+      const offer = store.get(parked);
+      const items = [...(offer?.items ?? []), ...restored.filter((item) => !item.prepError)];
+      store.set(parked, undefined);
       adoptUploadDraft(
         store,
         itemsAtom,
         {
           key: draftKey,
           fragment: caption,
-          batch,
+          items,
           reply: offer?.fragment === caption ? offer.reply : undefined,
         },
         view
@@ -669,14 +609,12 @@ export const useRoomInputAttachments = ({
       unsubscribe();
     };
   }, [
-    access,
     active,
     draftKey,
     durable,
     itemsAtom,
     passive,
     prepareKeptPastes,
-    roomId,
     stagedListKey,
     store,
     userId,
@@ -696,7 +634,7 @@ export const useRoomInputAttachments = ({
         (options?.batch
           ? options.batch.active() &&
             options.batch.items.some((member) => member.file === item.file)
-          : (options?.retry && item.prepError) || !isClaimed(item)) &&
+          : (options?.retry && item.prepError) || !isAttachmentClaimed(item)) &&
         isUploadItemReady(options?.retry ? { ...item, prepError: undefined } : item);
       const candidates = (explicitItems ?? access.snapshot().staged).filter(readyForPrep);
       if (options?.allOrNothing && candidates.length !== explicitItems?.length) return [];
@@ -728,8 +666,6 @@ export const useRoomInputAttachments = ({
           mx.cancelUpload(upload.promise);
           store.set(roomUploadAtomFamily(liveBefore.file), { status: UploadStatus.Idle });
         }
-        const hasOwner = owners.current.has(liveBefore.file);
-        const owner = owners.current.get(liveBefore.file);
         // eslint-disable-next-line no-await-in-loop
         const [prepared] = await createRoomUploadItems(
           [liveBefore.originalFile],
@@ -746,10 +682,6 @@ export const useRoomInputAttachments = ({
             ? { compression: liveAfter.compression }
             : {}),
         };
-        if (replacement.file !== liveAfter.file) {
-          owners.current.delete(liveAfter.file);
-          if (hasOwner) owners.current.set(replacement.file, owner);
-        }
         if (replacement.prepError) {
           store.set(roomUploadAtomFamily(replacement.file), { error: replacement.prepError });
         } else if (
@@ -771,7 +703,7 @@ export const useRoomInputAttachments = ({
       }
       return ready;
     },
-    [access, active, getTargetAtom, isClaimed, maxUploadSize, mx, store]
+    [access, active, getTargetAtom, maxUploadSize, mx, store]
   );
 
   // A preview can display the text, but must not recover or clean up another board's pastes.
@@ -954,16 +886,13 @@ export const useRoomInputAttachments = ({
           return;
         }
         // The composer moved to another conversation meanwhile; the paste goes back to its own draft.
-        owners.current.set(
-          item.file,
-          pasteRoomId === current.current.roomId ? pasteDraftKey : undefined
-        );
         if (item.prepError) {
           store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
         }
         store.set(getTargetAtom(pasteRoomId), {
           type: 'PUT',
           item: items,
+          pasteKey: !durable && pasteRoomId === current.current.roomId ? pasteDraftKey : undefined,
         });
         keepNames(pasteRoomId);
         if (destination) {
@@ -1091,8 +1020,20 @@ export const useRoomInputAttachments = ({
   );
   const dropZoneVisible = dropZoneActive && !covered;
 
-  // Rendering reads the owner map, so a staged list change re-renders through `roomItems`.
-  const visibleItems = useStableList(visibleOnBoard(itemsAtom, roomItems));
+  const visibleItems = useStableList(
+    useAtomValue(
+      useMemo(
+        () => atom((get) => uploadRowsForDraft(get, itemsAtom, draftKey).map(({ item }) => item)),
+        [draftKey, itemsAtom]
+      )
+    )
+  );
+  const reservations = useAtomValue(
+    useMemo(
+      () => atom((get) => new Set(visibleItems.filter((item) => isAttachmentClaimed(item, get)))),
+      [visibleItems]
+    )
+  );
   const claimed = useAtomValue(claimedUploadFilesAtom);
   // A claimed file can still be visible after its pending row finishes.
   const boardItems = useStableList(visibleItems.filter(({ file }) => !claimed.has(file)));
@@ -1195,7 +1136,7 @@ export const useRoomInputAttachments = ({
     if (passive) return undefined;
     const pasteName = deferUpload ? undefined : pasteFileNameOf(item);
     const canRetry = deferUpload
-      ? !!uploadItem && (!!item.prepError || !isClaimed(item))
+      ? !!uploadItem && (!!item.prepError || !reservations.has(item))
       : pasteName === undefined
         ? needsUploadEncryption(room, item)
         : !!item.prepError && failedPasteChips?.has(pasteName);
@@ -1243,7 +1184,7 @@ export const useRoomInputAttachments = ({
                 onRemove={(file) => access.remove(current.current.roomId, [file])}
                 onUseOriginal={(fileItem) => void restoreOriginal(fileItem)}
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
-                canUseOriginal={!isClaimed(item)}
+                canUseOriginal={!reservations.has(item)}
                 onPrepareRetry={retryPreparation(item)}
               />
             ))}
@@ -1258,7 +1199,7 @@ export const useRoomInputAttachments = ({
     board,
     hasVisibleFiles: (predicate) => {
       const pendingClaims = store.get(claimedUploadFilesAtom);
-      return visibleOnBoard(itemsAtom, store.get(itemsAtom)).some(
+      return visibleOnBoard(itemsAtom).some(
         (item) => !pendingClaims.has(item.file) && (!predicate || predicate(item))
       );
     },

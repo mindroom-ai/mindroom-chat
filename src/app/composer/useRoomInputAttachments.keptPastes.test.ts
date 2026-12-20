@@ -18,7 +18,7 @@ import {
   parkUploadDraft,
   readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
-  uploadRecoveryAtomFamily,
+  parkedUploadAtomFamily,
 } from './roomInputDrafts';
 import * as keptPastes from './keptPastes';
 import {
@@ -255,12 +255,10 @@ describe('large pastes in a draft restored after a reload', () => {
       const pastesClient = { getUserId: () => USER } as MatrixClient;
       const independentlyParked =
         scenario === 'beside parked files'
-          ? claimAttachmentBatch(store, await prepare([new File(['other'], 'other.txt')]))
+          ? await prepare([new File(['other'], 'other.txt')])
           : undefined;
-      if (independentlyParked) {
-        independentlyParked.settle();
-        parkUploadDraft(store, { key: threadKey, batch: independentlyParked, fragment: [] });
-      }
+      if (independentlyParked)
+        parkUploadDraft(store, { key: threadKey, items: independentlyParked, fragment: [] });
       settleUploadDraft(
         {
           fragment: draftWithPaste(),
@@ -272,9 +270,7 @@ describe('large pastes in a draft restored after a reload', () => {
         { key: threadKey, confirmed: true }
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
-      expect(store.get(uploadRecoveryAtomFamily(threadKey)).parked?.batch).toBe(
-        independentlyParked
-      );
+      expect(store.get(parkedUploadAtomFamily(threadKey))?.items).toBe(independentlyParked);
       const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
       const other = createStore();
       const inMemory = scenario === 'in memory' || scenario === 'beside parked files';

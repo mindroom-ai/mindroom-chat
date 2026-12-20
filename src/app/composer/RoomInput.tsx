@@ -716,9 +716,9 @@ export function RoomInput({
         mx,
         textKey,
         roomId,
-        replyDraft && { atom: replyAtom, value: replyDraft }
+        replyDraft && { atom: replyAtom, value: replyDraft, view }
       ),
-    [store, mx, textKey, roomId, replyAtom, replyDraft]
+    [store, mx, textKey, roomId, replyAtom, replyDraft, view]
   );
   const composer = useMemo(
     () => ({

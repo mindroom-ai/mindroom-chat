@@ -16,14 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { ComposerActionsMenu } from '../composer/ComposerActionsMenu';
 import type { RoomInputProps } from '../composer/RoomInput';
-import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   getRoomInputDraftKey,
   adoptUploadDraft,
   roomIdToMsgDraftAtomFamily,
-  uploadRecoveryAtomFamily,
+  captionBoardAtomFamily,
 } from '../composer/roomInputDrafts';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
@@ -414,28 +413,25 @@ it.each(['visible', 'hidden'] as const)(
     };
     const key = getRoomInputDraftKey(mx.getSafeUserId(), room.roomId, THREAD);
     const board = composerUploadItemsAtom(room.roomId, first);
-    const binding = uploadRecoveryAtomFamily(key);
+    const binding = captionBoardAtomFamily(key);
     const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'With notes' }] }];
     act(() => {
       store.set(composerReplyDraftAtom(room.roomId, first), reply);
-      store.set(board, { type: 'PUT', item });
-      const batch = claimAttachmentBatch(store, [item]);
-      batch.settle();
-      adoptUploadDraft(store, board, { key, batch, fragment: caption });
+      adoptUploadDraft(store, board, { key, items: [item], fragment: caption }, first!);
     });
-    const claimed = store.get(binding).held;
-    expect(claimed?.board).toBe(board);
+    const claimed = store.get(binding);
+    expect(claimed).toBe(board);
     rerender(views('hidden'));
     expect.soft(onUnmount).not.toHaveBeenCalled();
-    expect.soft(store.get(binding).held).toBe(claimed);
+    expect.soft(store.get(binding)).toBe(claimed);
     rerender(views('visible'));
     expect.soft(composerUploadItemsAtom(room.roomId, first)).toBe(board);
     expect.soft(store.get(board)).toEqual([item]);
-    expect.soft(store.get(binding).held).toBe(claimed);
+    expect.soft(store.get(binding)).toBe(claimed);
     if (closing === 'hidden') rerender(views('hidden'));
     await act(async () => unmount());
     expect(onUnmount).toHaveBeenCalledExactlyOnceWith(THREAD);
-    expect(store.get(binding).held).toBeUndefined();
+    expect(store.get(binding)).toBeUndefined();
     expect(store.get(composerReplyDraftAtom(room.roomId, first))).toBeUndefined();
     expect(store.get(composerUploadItemsAtom(room.roomId, first))).toEqual([]);
     expect(store.get(board)).toEqual([item]); // A send can still hold the retired board.

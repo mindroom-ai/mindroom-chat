@@ -13,13 +13,10 @@ import {
   type PendingUploadStop,
   type SendDraftSnapshot,
 } from './pendingUploadSend';
+import type { AttachmentBatch, RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import {
-  claimAttachmentBatch,
-  type AttachmentBatch,
-  type RoomInputAttachmentAccess,
-} from './roomInputAttachmentAccess';
-import {
-  uploadRecoveryAtomFamily,
+  captionBoardAtomFamily,
+  registeredBoardView,
   parkUploadDraft,
   adoptUploadDraft,
   captureDraftGeneration,
@@ -53,8 +50,7 @@ export const captureAdoptedUploadRecovery = (
   origin: RoomInputAttachmentAccess
 ): UploadDraftRecovery | undefined => {
   const { store, key } = recovery;
-  const { held } = store.get(uploadRecoveryAtomFamily(key));
-  return held?.fragment.length && held.board === origin.board && held.batch.items.length
+  return origin.board && store.get(captionBoardAtomFamily(key)) === origin.board
     ? { ...recovery, adopted: true }
     : undefined;
 };
@@ -85,52 +81,42 @@ export const settleUploadDraft = (
       (item) => item.originalFile !== draft?.externalVoice && item.file !== draft?.externalVoice
     );
   const publish = () => {
-    try {
-      if (!mayRecover()) return;
-      const items = survivors();
-      const live = stop === 'restore' && sameAccount() && !isClientDeactivated(mx);
-      const board = origin.board;
-      const files = new Set(items.map(({ file }) => file));
-      const offer = {
-        key,
-        fragment,
-        reply: adopted && live ? reply : undefined,
-        batch: live ? batch : undefined,
-      };
-      offer.batch?.update(items);
-      offer.batch?.settle();
-      if (
-        live &&
-        adopted &&
-        board &&
-        items.every((item) => store.get(board).includes(item)) &&
-        store.get(
-          composerOfferAtom(key, [], resolveCanonicalThreadRootId, {
-            board,
-            files,
-            voice: draft?.externalVoice,
-            reply,
-          })
-        ) === 'empty' &&
-        (!fragment.length || !readStoredMsgDraft(key).length)
-      ) {
-        if (fragment.length)
-          adoptUploadDraft(store, board, {
-            ...offer,
-            batch: offer.batch ?? claimAttachmentBatch(store, []),
-          });
-        return;
-      }
-      if (live) origin.release(roomId, [...files]);
-      if (
-        (live && items.length) ||
-        (fragment.length && (adopted || destination?.confirmed || items.length))
-      )
-        parkUploadDraft(store, offer);
-      else if (fragment.length) restoreTextToDraft(store, key, fragment);
-    } finally {
-      batch?.settle();
+    if (!mayRecover()) return;
+    const items = survivors();
+    const live = stop === 'restore' && sameAccount() && !isClientDeactivated(mx);
+    const board = origin.board;
+    const view = live && adopted && board ? registeredBoardView(store.get, key, board) : undefined;
+    const files = new Set(items.map(({ file }) => file));
+    const offer = {
+      key,
+      fragment,
+      reply: adopted && live && fragment.length ? reply : undefined,
+      items: live ? items : [],
+    };
+    if (
+      view !== undefined &&
+      board &&
+      items.every((item) => store.get(board).includes(item)) &&
+      store.get(
+        composerOfferAtom(key, [], resolveCanonicalThreadRootId, {
+          board,
+          files,
+          voice: draft?.externalVoice,
+          reply,
+        })
+      ) === 'empty' &&
+      (!fragment.length || !readStoredMsgDraft(key).length)
+    ) {
+      if (fragment.length) adoptUploadDraft(store, board, offer, view);
+      return;
     }
+    if (live) origin.release(roomId, [...files]);
+    if (
+      (live && items.length) ||
+      (fragment.length && (adopted || destination?.confirmed || items.length))
+    )
+      parkUploadDraft(store, offer);
+    else if (fragment.length) restoreTextToDraft(store, key, fragment);
   };
   const names = getRoomInputPasteMarkerFileNames(fragment);
   // Only prepared, undelivered pastes with a surviving marker may be kept.
@@ -140,8 +126,13 @@ export const settleUploadDraft = (
       ? [{ name, originalFile }]
       : [];
   });
-  if (!batch || !pastes.length) publish();
-  else {
+  if (!batch || !pastes.length) {
+    try {
+      publish();
+    } finally {
+      batch?.settle();
+    }
+  } else {
     const userId = mx.getUserId() ?? '';
     const write = { key, batch };
     store.set(pendingUploadRecoveryWritesAtom, (writes) => [...writes, write]);

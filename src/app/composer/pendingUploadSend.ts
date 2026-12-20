@@ -4,6 +4,7 @@ import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { AttachmentBatch } from './roomInputAttachmentAccess';
 import type { TUploadContent } from '../matrix/matrix';
+import type { TUploadItem } from '../matrix/state/upload';
 import type { UploadDraftRecovery } from './recoverUploadDraft';
 
 export type PendingUploadStop = 'restore' | 'dispose';
@@ -32,6 +33,8 @@ export type PendingUploadSend = {
   rollback?: (stop: PendingUploadStop) => void;
   batch: AttachmentBatch;
   expectedCount: number;
+  /** Keep the admitted preview stable while individual events acknowledge. */
+  admittedPreview?: readonly TUploadItem[];
   cancellable: boolean;
   active: () => boolean;
   admit: () => boolean;
@@ -84,6 +87,7 @@ export const claimPendingUpload = (
     admit: () => {
       if (pending.cancellable && pending.active()) {
         pending.cancellable = false;
+        pending.admittedPreview = pending.batch.items;
         publish(pending);
       }
       return pending.active();

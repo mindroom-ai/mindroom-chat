@@ -74,7 +74,7 @@ type HarnessApi = {
 const createFile = (name: string) => new File(['content'], name, { type: 'text/plain' });
 
 const enrolledFiles = ({ selectedFilesRef }: HarnessApi) =>
-  selectedFilesRef.current.map(({ file }) => file).filter(isAttachmentClaimed);
+  selectedFilesRef.current.filter((item) => isAttachmentClaimed(item)).map(({ file }) => file);
 
 const createUploadItem = (file: File, prepError?: MatrixError): TUploadItem => ({
   file,
@@ -198,7 +198,7 @@ const TestHarness = ({
     const access: RoomInputAttachmentAccess = {
       snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
         staged: unclaimedOnly
-          ? selectedFilesRef.current.filter((item) => !isAttachmentClaimed(item.file))
+          ? selectedFilesRef.current.filter((item) => !isAttachmentClaimed(item))
           : selectedFilesRef.current,
         uploads: uploadsRef.current,
       }),
@@ -1302,7 +1302,7 @@ describe('useRoomInputSendSessionController active session query', () => {
       expect(mx.sendMessage).toHaveBeenCalledTimes(expectedBodies.length);
       expect(sentBodies(mx)).toEqual([...expectedBodies]);
       expect(api.hasActiveSendSession()).toBe(false);
-      expect(fileItems.some((item) => isAttachmentClaimed(item.file))).toBe(false);
+      expect(fileItems.some((item) => isAttachmentClaimed(item))).toBe(false);
     }
   );
 
@@ -2921,7 +2921,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     await act(async () => {
       await api.processSendSession();
     });
-    expect(isAttachmentClaimed(second)).toBe(false);
+    expect(isAttachmentClaimed(createUploadItem(second))).toBe(false);
     if (all) {
       expect(sentBodies(mx)).toEqual(['Caption']);
       expect(markerOf(mx, 0)).toBeUndefined();

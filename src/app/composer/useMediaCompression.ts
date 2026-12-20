@@ -1,7 +1,7 @@
 import { useMemo, useRef, type RefObject } from 'react';
 import { atom, type createStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
+import { toMatrixUploadError } from '../matrix/matrix';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import {
   isUploadItemReady,
@@ -46,7 +46,6 @@ export type UseMediaCompressionOptions = {
   deferUpload: boolean;
   sendingDeferred?: boolean;
   maxUploadSize: number | undefined;
-  owners: RefObject<WeakMap<TUploadContent, string | undefined>>;
   isClaimed: (item: TUploadItem) => boolean;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;
@@ -78,11 +77,7 @@ const replaceStagedItem = (
   liveItem: TUploadItem,
   replacement: TUploadItem
 ): void => {
-  const { store, owners } = opts;
-  if (replacement.file !== liveItem.file) {
-    const owner = owners.current.get(liveItem.file);
-    if (owners.current.delete(liveItem.file)) owners.current.set(replacement.file, owner);
-  }
+  const { store } = opts;
   const nextUploadAtom = roomUploadAtomFamily(replacement.file);
   const { status } = store.get(nextUploadAtom);
   if (replacement.prepError) {

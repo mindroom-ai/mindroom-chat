@@ -7,7 +7,11 @@ import type { TUploadContent } from '../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { abortAllMediaCompressions } from './mediaCompressionJobs';
-import { composerUploadItemsAtom, roomUploadAtomFamily } from './roomInputDrafts';
+import {
+  composerUploadItemsAtom,
+  roomUploadAtomFamily,
+  uploadRowsForDraft,
+} from './roomInputDrafts';
 import { useMediaCompression, type UseMediaCompressionOptions } from './useMediaCompression';
 
 const mockCompressImage = vi.hoisted(() => vi.fn());
@@ -100,7 +104,6 @@ const renderHook = (
       getRoom: (id: string) => (id === room.roomId ? room : undefined),
     } as unknown as MatrixClient);
   const keepNames = vi.fn();
-  const ownersRef = { current: new Map<TUploadContent, string | undefined>() };
   const enrolled = new Set<TUploadContent>();
   const getTargetAtom = (targetRoomId: string) => composerUploadItemsAtom(targetRoomId, view);
   let api!: ReturnType<typeof useMediaCompression>;
@@ -123,7 +126,6 @@ const renderHook = (
       deferUpload: deferred,
       sendingDeferred,
       maxUploadSize: limit,
-      owners: ownersRef,
       isClaimed: (item) => enrolled.has(item.file),
       getTargetAtom,
       keepNames,
@@ -150,7 +152,6 @@ const renderHook = (
   return {
     store,
     mx: matrixClient,
-    ownersRef,
     enrolled,
     getTargetAtom,
     keepNames,
@@ -279,8 +280,12 @@ describe('useMediaCompression', () => {
     const { placeholder, start } = job!;
     expect(placeholder.compression?.status).toBe('compressing');
 
-    harness.ownersRef.current.set(placeholder.file, 'draft-key-1');
-    harness.store.set(targetAtom, { type: 'PUT', item: placeholder });
+    harness.store.set(targetAtom, {
+      type: 'ADOPT',
+      items: [placeholder],
+      key: 'draft-key-1',
+      caption: false,
+    });
     // Create an upload atom entry for the raw placeholder so we can assert it gets removed.
     harness.store.set(roomUploadAtomFamily(rawVideo), { status: UploadStatus.Idle });
     const removeSpy = vi.spyOn(roomUploadAtomFamily, 'remove');
@@ -331,8 +336,10 @@ describe('useMediaCompression', () => {
       },
     });
     expect(harness.store.get(targetAtom)).toEqual([replacement]);
-    expect(harness.ownersRef.current.has(rawVideo)).toBe(false);
-    expect(harness.ownersRef.current.get(encryptedBlob)).toBe('draft-key-1');
+    expect(
+      uploadRowsForDraft(harness.store.get, targetAtom, 'draft-key-1').map(({ item }) => item.file)
+    ).toEqual([encryptedBlob]);
+    expect(uploadRowsForDraft(harness.store.get, targetAtom, 'draft-key-2')).toEqual([]);
     expect(removeSpy).toHaveBeenCalledWith(rawVideo);
   });
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -55,7 +55,8 @@ export function usePendingThread(context: string | undefined, open: (id: string)
 }
 
 function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
-  const upload = useAtomValue(roomUploadAtomFamily(file));
+  const uploadAtom = useMemo(() => roomUploadAtomFamily(file), [file]);
+  const upload = useAtomValue(uploadAtom);
   const mimeType = originalFile.type || file.type;
   const previewUrl = useObjectURL(
     mimeType.startsWith('image/') && originalFile instanceof Blob ? originalFile : undefined
@@ -98,7 +99,8 @@ export function PendingSubmissionPane({
   inline?: boolean;
 }) {
   const { t } = useTranslation();
-  const items = useAtomValue(pending.batch.members);
+  const liveItems = useAtomValue(pending.batch.members);
+  const items = pending.admittedPreview ?? liveItems;
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const status = (
     <>

@@ -24,7 +24,7 @@ import {
   forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
   parkUploadDraft,
-  uploadRecoveryAtomFamily,
+  parkedUploadAtomFamily,
 } from './roomInputDrafts';
 import {
   ConversationDraftViewContext,
@@ -767,7 +767,7 @@ describe('attachment staging ownership', () => {
     const caption = 'Caption for the undelivered file';
     await act(async () => Transforms.insertText(editor, caption));
     const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, threadId);
-    const recovery = uploadRecoveryAtomFamily(key);
+    const recovery = parkedUploadAtomFamily(key);
     const file = createUploadItem('undelivered.txt');
     const laterFile = createUploadItem('also-undelivered.txt');
     const sourceReply = composerReplyDraftAtom(ROOM_ID, 'retiring-board');
@@ -775,18 +775,14 @@ describe('attachment staging ownership', () => {
     const reply = { userId: '@other:example.org', eventId: '$reply', body: 'Question' };
     act(() => {
       store.set(sourceReply, reply);
-      const batch = harness.feature.access.claim([file]);
-      batch.settle();
       parkUploadDraft(store, {
         key,
-        batch,
+        items: [file],
         fragment: [{ type: 'paragraph', children: [{ text: caption }] }],
-        reply: { atom: sourceReply, value: reply },
+        reply: { atom: sourceReply, value: reply, view: 'retiring-board' },
       });
       // Adding files without text must not break the earlier caption's Reply selection.
-      const filesOnly = harness.feature.access.claim([laterFile]);
-      filesOnly.settle();
-      parkUploadDraft(store, { key, batch: filesOnly, fragment: [] });
+      parkUploadDraft(store, { key, items: [laterFile], fragment: [] });
     });
     expect(harness.feature.access.snapshot().staged).toEqual([]);
     expect(toPlainText(editor.children)).toBe(caption);
@@ -802,7 +798,7 @@ describe('attachment staging ownership', () => {
     harness.changeThread(threadId);
     expect(toPlainText(editor.children)).toBe(caption);
     expect(harness.feature.access.snapshot().staged).toEqual([file, laterFile]);
-    expect(store.get(recovery).parked).toBeUndefined();
+    expect(store.get(recovery)).toBeUndefined();
   });
 
   it.each(['unmount', 'session ends'] as const)(

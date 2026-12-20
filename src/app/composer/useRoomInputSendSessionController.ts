@@ -572,11 +572,11 @@ const moveBatch = (
   items: TUploadItem[]
 ) => {
   if (!batch || batch.origin === target) return;
+  target.append(roomId, items, batch.origin?.board);
   batch.origin?.release(
     roomId,
     items.map(({ file }) => file)
   );
-  target.append(roomId, items);
   batch.origin = target;
 };
 
@@ -596,9 +596,15 @@ const pendingBatchStatus = (session: SendSession) => {
   const items = session.batch?.items ?? [];
   if (items.length !== session.pending?.expectedCount) return 'failed';
   const status = items.map((item) => {
-    if (!isUploadItemReady(item) || needsUploadEncryption(session.room, item))
+    if (
+      item.prepError ||
+      item.compression?.status === 'zipFailed' ||
+      needsUploadEncryption(session.room, item)
+    )
       return UploadStatus.Error;
-    return session.composer.attachments.upload(item.file)?.status;
+    return item.compression?.status === 'compressing'
+      ? UploadStatus.Idle
+      : session.composer.attachments.upload(item.file)?.status;
   });
   if (status.includes(UploadStatus.Error)) return 'failed';
   return status.every((entry) => entry === UploadStatus.Success) ? 'ready' : 'wait';

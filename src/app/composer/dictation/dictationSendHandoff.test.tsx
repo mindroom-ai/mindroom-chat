@@ -330,7 +330,7 @@ const makeAttachmentAccess = (
   const batches: ReturnType<typeof claimAttachmentBatch>[] = [];
   const access: RoomInputAttachmentAccess = {
     snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
-      staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item.file)),
+      staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
       uploads: store.get(board).flatMap(({ file }) => upload(file) ?? []),
     }),
     upload,
@@ -2684,9 +2684,7 @@ describe('dictationSendHandoff', () => {
         await act(async () => captionDelivery.resolve({ event_id: '$sent' }));
       }
       expect(sessions.hasActiveSendSession()).toBe(false);
-      expect(access.snapshot(roomId).staged.some(({ file }) => isAttachmentClaimed(file))).toBe(
-        false
-      );
+      expect(access.snapshot(roomId).staged.some((item) => isAttachmentClaimed(item))).toBe(false);
       expect(unwatch).toHaveBeenCalledOnce();
       const journalEnd = captionSent ? mocks.deleteCapture : mocks.releaseCapture;
       expect(journalEnd).toHaveBeenCalledExactlyOnceWith(journalId);
@@ -3738,7 +3736,7 @@ describe('dictationSendHandoff', () => {
 
     await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
     expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([voiceItem]);
-    expect(isAttachmentClaimed(withdrawnItem.file)).toBe(false);
+    expect(isAttachmentClaimed(withdrawnItem)).toBe(false);
     expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-withdrawn');
   });
 });
