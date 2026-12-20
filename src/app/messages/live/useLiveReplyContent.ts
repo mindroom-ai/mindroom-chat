@@ -9,6 +9,8 @@ import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import {
   isThinkingPlaceholderBody,
   MINDROOM_THINKING_PLACEHOLDER_BODY,
+  splitWarmupSuffix,
+  WARMUP_SUFFIX_KEY,
 } from '../../matrix/protocol/thinkingPlaceholder';
 import {
   getContentToolTraceEvents,
@@ -37,8 +39,6 @@ export const LIVE_REASONING_SEGMENTS_KEY = 'io.mindroom.live_reasoning_segments'
 /** Live content only: the reply's compactions so far, as `LiveDocs.compactions`. */
 export const LIVE_COMPACTIONS_KEY = 'io.mindroom.live_compactions';
 
-/** On durable progress edits: the warm-up lines after the body, one `<p>` each in the HTML. */
-const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
 
 const getLiveCheckpoint = (content: IContent): LiveOrder | undefined => {
@@ -153,14 +153,10 @@ export const liveDocsContent = (
  * Content whose body and HTML do not both end in those lines stays as it is.
  */
 export const withWarmupActivity = (content: IContent): IContent => {
-  const suffix = content[WARMUP_SUFFIX_KEY];
-  const { body } = content;
-  if (typeof suffix !== 'string' || !suffix || typeof body !== 'string') return content;
-  const separated = `\n\n${suffix}`;
+  const warmup = splitWarmupSuffix(content.body, content[WARMUP_SUFFIX_KEY]);
   const html = content.formatted_body;
-  if (!body.endsWith(separated) || typeof html !== 'string' || !html.endsWith('</p>')) {
-    return content;
-  }
+  if (!warmup || typeof html !== 'string' || !html.endsWith('</p>')) return content;
+  const { body, suffix } = warmup;
   // One `<p>` per line, with the line's text; tool names lose their backticks to `<code>`.
   const start = suffix
     .split('\n')
@@ -170,7 +166,7 @@ export const withWarmupActivity = (content: IContent): IContent => {
   if (text?.replace(/`/g, '') !== suffix.replace(/[`\n]/g, '')) return content;
   const shown: IContent = {
     ...content,
-    body: body.slice(0, -separated.length),
+    body,
     formatted_body: html.slice(0, start),
     [LIVE_ACTIVITY_KEY]: suffix,
   };

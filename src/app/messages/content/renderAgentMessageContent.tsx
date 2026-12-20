@@ -74,16 +74,11 @@ import {
   parseToolApprovalContent,
 } from '../../matrix/protocol/toolApproval';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import { parseSecretRequestContent } from '../../matrix/protocol/secretRequest';
-import {
-  parseWorkflowRunCard,
-  parseWorkflowRunQuestion,
-} from '../../matrix/protocol/workflowRunContent';
 import { WorkflowQuestionCard } from '../workflow-run/WorkflowQuestionCard';
 import { WorkflowRunCard } from '../workflow-run/WorkflowRunCard';
 import { workflowRunCardUpdatedAt } from '../workflow-run/workflowRunLabels';
 import { readAgentNoticeMarker } from '../agentNoticeMarker';
-import { readResolvedAgentNotice } from '../../matrix/protocol/agentNotices';
+import { readAgentCard, readResolvedAgentNotice } from '../../matrix/protocol/agentNotices';
 import { TriggerHealthNotice } from '../TriggerHealthNotice';
 import { TriggerWakeMarker } from '../TriggerWakeMarker';
 import { TodoPokeMarker } from '../TodoPokeMarker';
@@ -860,11 +855,11 @@ export const renderAgentMessageContent = (
       eventId: options.eventId ?? mEvent?.getId(),
       readOnly: options.readOnly,
     };
-    const runCard = parseWorkflowRunCard(content);
-    if (runCard) {
+    const card = readAgentCard(content);
+    if (card?.kind === 'workflow-run') {
       return (
         <WorkflowRunCard
-          card={runCard}
+          card={card.run}
           sender={mEvent?.getSender()}
           updatedAt={
             options.contentRevisionTs ??
@@ -874,22 +869,21 @@ export const renderAgentMessageContent = (
         />
       );
     }
-    const workflowQuestion = parseWorkflowRunQuestion(content);
-    if (workflowQuestion) return <WorkflowQuestionCard question={workflowQuestion} {...common} />;
-  }
-
-  const secretRequest = richActions ? parseSecretRequestContent(content) : null;
-  const secretRequestSender = mEvent?.getSender();
-  if (secretRequest && roomId && secretRequestSender) {
-    return (
-      <SecretRequestCard
-        request={secretRequest}
-        roomId={roomId}
-        agentUserId={secretRequestSender}
-        eventId={options.eventId ?? mEvent?.getId()}
-        readOnly={options.readOnly}
-      />
-    );
+    if (card?.kind === 'workflow-question') {
+      return <WorkflowQuestionCard question={card.question} {...common} />;
+    }
+    const sender = mEvent?.getSender();
+    if (card?.kind === 'secret-request' && sender) {
+      return (
+        <SecretRequestCard
+          request={card.request}
+          roomId={roomId}
+          agentUserId={sender}
+          eventId={common.eventId}
+          readOnly={options.readOnly}
+        />
+      );
+    }
   }
 
   if (!passive && options.eventType === MINDROOM_TOOL_APPROVAL_EVENT) {

@@ -594,6 +594,7 @@ It is never mounted on another stored account's avatar.
 `accountMenuSlot` is a list of components with the same identity props and `closeMenu()` (`AccountMenuSlotProps`).
 It renders directly below the signed-in identity and before Settings in the account popout, outside `role="menu"`, so fields and buttons use ordinary Tab navigation and editing keys.
 Opening the popout by keyboard still focuses Settings.
+The footer stays pinned when the identity and controls have room to scroll above it, and the popout itself can scroll inside its glass surface in very short windows.
 Use `closeMenu()` to dismiss the popout explicitly, for example after saving an inline form.
 Each contribution mounts afresh for a different account, and a throwing or loading contribution leaves the other controls alone.
 Keep account-wide effects in `accountSlot` instead.
@@ -622,7 +623,10 @@ Room and open-thread views agree for the same loaded history, but a supplemental
 An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
-Ordinary notices can advance it, but agent progress notices, native streaming thinking placeholders, thread titles, silent scheduled wakes, and thread link markers do not.
+Ordinary notices and confirmed substantive agent reply text can advance it, including partial replies delivered as notices while streaming or paused, without mounting a decoration on an unsettled reply.
+Trusted thinking and transcription placeholders, thread titles, silent scheduled wakes, and thread link markers do not advance it.
+Trusted workflow-run status cards and secret requests are ancillary controls, not decoration targets or conversation advances, whether a request is pending or done and whether it is inline or standalone.
+A workflow question is an independent message that asks a participant for an answer and can advance the conversation.
 Structured model-picker commands whose effective body still expresses the selection, and applied receipts from trusted agents paired to a loaded command in the same thread, are neither decoration targets nor conversation advances.
 Typed `!model` and `/model` commands still count at their own event, even when the timeline folds them into a marker.
 A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.

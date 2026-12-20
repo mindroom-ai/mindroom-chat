@@ -11,6 +11,11 @@ import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
+import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
+import {
+  WORKFLOW_QUESTION_CONTENT_KEY,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../../matrix/protocol/workflowRunContent';
 import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../../matrix/protocol/transcribingPlaceholder';
 import { MODEL_RESULT, MODEL_SELECTION } from '../../models/modelProtocol';
 import { indexMessageConversations, useMessageConversation } from './useMessageConversation';
@@ -299,7 +304,7 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
     const notice = (id: string, content: Record<string, unknown>, sender = AGENT) =>
       message(id, undefined, undefined, undefined, { msgtype: 'm.notice', ...content }, sender);
     const ordinary = notice('$notice', { body: 'Heads up' }, USER);
-    const progress = { 'io.mindroom.stream_status': 'streaming' };
+    const progress = { body: 'Thinking...', 'io.mindroom.stream_status': 'streaming' };
     const rows = [
       answer,
       ordinary,
@@ -349,9 +354,12 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
       expect(index(event, '$status')).toBeUndefined();
       expect(latest([...rows, notice('$lookalike', status, USER)])).toBe('$lookalike');
     }
-    expect(latest([...rows, notice('$legacy', { 'io.mindroom.ai_run': { version: 1 } })])).toBe(
-      '$notice'
-    );
+    expect(
+      latest([
+        ...rows,
+        notice('$legacy', { body: 'Thinking...', 'io.mindroom.ai_run': { version: 1 } }),
+      ])
+    ).toBe('$notice');
     expect(latest(rows)).toBe('$notice');
     expect(latest([...rows, notice('$human', progress, USER)])).toBe('$human');
     expect(latest([...rows, notice('$agent-notice', { body: 'A visible note' })])).toBe(
@@ -359,6 +367,161 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
     );
   } finally {
     setKnownMindroomAgents(USER, new Set());
+  }
+});
+
+it('uses confirmed notice prose but not streaming placeholders as conversation rows', async () => {
+  const room = new Room(
+    '!room:example.org',
+    createClient({ baseUrl: 'https://example.org' }),
+    USER
+  );
+  const root = message('$root');
+  const warmup = 'Starting the worker';
+  for (const [body, status, canonical, counts] of [
+    ['The first result is ready.', 'streaming', undefined, true],
+    ['The first result is ready.', 'approval_pending', undefined, true],
+    ['Thinking...', 'streaming', undefined, false],
+    ['🤝 Team Response: Thinking...', 'streaming', undefined, false],
+    [
+      `🤝 Team Response: Thinking...\n\n${warmup}`,
+      'streaming',
+      '🤝 Team Response: Thinking...',
+      false,
+    ],
+    ['Thinking...\n\nAn older warm-up line', 'streaming', 'Thinking...', false],
+    [`Thinking...\n\n${warmup}`, 'streaming', undefined, false],
+    ['Thinking...', 'approval_pending', undefined, false],
+    ['Thinking...', 'completed', undefined, true],
+    ['Thinking... about the data, here is a first result.', 'streaming', undefined, true],
+  ] as const) {
+    const event = message(
+      '$notice',
+      'm.thread',
+      '$root',
+      undefined,
+      {
+        msgtype: 'm.notice',
+        body,
+        'io.mindroom.stream_status': status,
+        'io.mindroom.visible_body': canonical,
+        'io.mindroom.warmup_suffix': warmup,
+      },
+      AGENT
+    );
+    const lookup = indexMessageConversations([root, event], undefined, { room });
+    expect(lookup(root, '$root')?.latestEventId, body).toBe(counts ? '$notice' : '$root');
+    expect(!!lookup(event, '$notice'), body).toBe(counts);
+  }
+
+  const initial = {
+    msgtype: 'm.notice',
+    body: 'Thinking...',
+    'io.mindroom.stream_status': 'streaming',
+  };
+  const reply = message('$reply', 'm.thread', '$root', undefined, initial, AGENT);
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const replace = async (id: string, ts: number, content: Record<string, unknown>) => {
+    const edit = message(id, 'm.replace', '$reply', undefined, { 'm.new_content': content }, AGENT);
+    edit.event.origin_server_ts = ts;
+    await timelineSet.relations.aggregateChildEvent(edit, timelineSet, reply);
+  };
+  const latest = () =>
+    indexMessageConversations([root, reply], timelineSet, { room })(root, '$root')?.latestEventId;
+  await replace('$warming', 2, {
+    ...initial,
+    body: `Thinking...\n\n${warmup}`,
+    'io.mindroom.visible_body': initial.body,
+    'io.mindroom.warmup_suffix': warmup,
+  });
+  expect(latest()).toBe('$root');
+  await replace('$partial', 3, { ...initial, body: 'The first result is ready.' });
+  expect(latest()).toBe('$reply');
+});
+
+it('distinguishes ancillary trusted cards from independent questions and ordinary notices', () => {
+  const room = new Room(
+    '!room:example.org',
+    createClient({ baseUrl: 'https://example.org' }),
+    USER
+  );
+  const root = message('$root');
+  const request = {
+    request_id: 'example',
+    requester_id: USER,
+    service: 'example',
+    display_name: 'Example',
+    hosts: ['example.org'],
+    reason: 'To connect',
+    expires_at: 1000,
+  };
+  const run = 'wf-0123456789abcdef0123456789abcdef';
+  const runCounts = {
+    queued: 0,
+    running: 1,
+    waiting: 0,
+    completed: 0,
+    failed: 0,
+    indeterminate: 0,
+    cached: 0,
+  };
+  const usage = { input_tokens: 0, output_tokens: 0, tool_calls: 0 };
+  for (const [fields, sender, counts] of [
+    [{ [MINDROOM_SECRET_REQUEST_KEY]: { ...request, status: 'pending' } }, AGENT, false],
+    [
+      {
+        [MINDROOM_SECRET_REQUEST_KEY]: {
+          ...request,
+          status: 'saved',
+          response_event_id: '$unloaded',
+          tool_call_id: 'tool',
+        },
+      },
+      AGENT,
+      false,
+    ],
+    [{ [MINDROOM_SECRET_REQUEST_KEY]: { ...request, status: 'pending' } }, USER, true],
+    [{ [MINDROOM_SECRET_REQUEST_KEY]: { ...request, status: 'unknown' } }, AGENT, true],
+    [
+      {
+        [WORKFLOW_RUN_CONTENT_KEY]: {
+          run,
+          status: 'running',
+          attempt: 1,
+          counts: runCounts,
+          usage,
+        },
+      },
+      AGENT,
+      false,
+    ],
+    [
+      {
+        [WORKFLOW_QUESTION_CONTENT_KEY]: {
+          run,
+          node: 'step',
+          question_id: 'ask',
+          text: 'Which date?',
+          status: 'open',
+        },
+      },
+      AGENT,
+      true,
+    ],
+    [{ 'io.mindroom.unknown': { status: 'pending' } }, AGENT, true],
+  ] as const) {
+    const event = message(
+      '$card',
+      'm.thread',
+      '$root',
+      undefined,
+      { msgtype: 'm.notice', body: 'Notice', ...fields },
+      sender
+    );
+    const lookup = indexMessageConversations([root, event], undefined, { room });
+    const entry = `${Object.keys(fields).join()} ${sender}`;
+    expect(lookup(root, '$root')?.latestEventId, entry).toBe(counts ? '$card' : '$root');
+    expect(!!lookup(event, '$card'), entry).toBe(counts);
   }
 });
 

@@ -29,6 +29,7 @@ import {
 import { buildLoginPath } from '../env';
 import { png } from '../helpers/busyThreadRoom';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   contrastRatio,
   pixelDifference,
@@ -1183,17 +1184,18 @@ test('an encrypted answer stays native until its finishing edit can be verified'
     }
   }));
 
-test('the short account popout keeps both native footer controls clickable with a tall plugin', async ({
+test('the short account popout keeps controls reachable with or without a tall plugin', async ({
   browser,
 }) => {
-  for (const enabled of [true, false]) {
+  for (const enabled of [false, true]) {
     await onBuild(
       browser,
       { example: { enabled } },
       async (page, data) => {
         await signIn(page, data);
         await page.goto(threadPath(data));
-        await activeAccountButton(page).click();
+        const account = activeAccountButton(page);
+        await account.click();
         const menu = page
           .getByRole('menu')
           .filter({ has: page.getByRole('menuitem', { name: 'Settings', exact: true }) });
@@ -1210,23 +1212,57 @@ test('the short account popout keeps both native footer controls clickable with 
         } else {
           await expect(note).toHaveCount(0);
         }
-        for (const name of ['Add account', 'Log out']) {
-          const item = menu.getByRole('menuitem', { name, exact: true });
+        const hitTarget = (item: Locator, full = false) =>
+          item.evaluate((element, requireFullHeight) => {
+            const box = element.getBoundingClientRect();
+            return (
+              (!requireFullHeight || (box.top >= 0 && box.bottom <= window.innerHeight)) &&
+              element.contains(
+                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+              )
+            );
+          }, full);
+        for (const name of ['Add account', 'Log out'])
           await expect
-            .poll(() =>
-              item.evaluate((element) => {
-                const box = element.getBoundingClientRect();
-                return (
-                  box.top >= 0 &&
-                  box.bottom <= window.innerHeight &&
-                  element.contains(
-                    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-                  )
-                );
-              })
-            )
+            .poll(() => hitTarget(menu.getByRole('menuitem', { name, exact: true }), true))
             .toBe(true);
+
+        await seedSettings(page, { pageZoom: 150 });
+        await page.setViewportSize({ width: 427, height: 213 });
+        await page.reload();
+        await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+        await account.focus();
+        await page.keyboard.press('Enter');
+        const settings = menu.getByRole('menuitem', { name: 'Settings', exact: true });
+        await expect(settings).toBeFocused();
+        if (enabled) {
+          await note.evaluate((input) => {
+            const form = input.closest('form')!;
+            form.style.minBlockSize = '560px';
+            form.querySelector('button')!.disabled = true;
+          });
         }
+        await expect.poll(() => hitTarget(settings)).toBe(true);
+        for (const name of ['Add account', 'Log out']) {
+          await page.keyboard.press('ArrowDown');
+          const item = menu.getByRole('menuitem', { name, exact: true });
+          await expect(item).toBeFocused();
+          await expect.poll(() => hitTarget(item)).toBe(true);
+        }
+        await page.keyboard.press('Home');
+        await expect(settings).toBeFocused();
+        await expect.poll(() => hitTarget(settings)).toBe(true);
+        if (enabled) {
+          await page.keyboard.press('Shift+Tab');
+          await expect(note).toBeFocused();
+          await expect.poll(() => hitTarget(note)).toBe(true);
+          await expect(menu.getByRole('textbox')).toHaveCount(0);
+        } else {
+          await expect(note).toHaveCount(0);
+        }
+        const identity = page.getByText(data.person.userId, { exact: true });
+        await identity.evaluate((item) => item.scrollIntoView({ block: 'nearest' }));
+        await expect.poll(() => hitTarget(identity)).toBe(true);
       },
       { viewport: { width: 640, height: 280 } }
     );

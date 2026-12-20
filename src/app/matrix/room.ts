@@ -38,6 +38,7 @@ import {
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
+import { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY } from './protocol/thinkingPlaceholder';
 import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -453,6 +454,9 @@ const getBorrowableMetadata = (
   const borrowable: Record<string, unknown> = {};
   copyResolvedEditMetadata(borrowable, contents);
   delete borrowable[COMPACTIONS_CONTENT_KEY];
+  // Canonical body and warm-up lines describe only the prose of the revision that sent them.
+  delete borrowable[VISIBLE_BODY_KEY];
+  delete borrowable[WARMUP_SUFFIX_KEY];
   // A revision may keep the older question and its choices, but not its suggested action.
   const question = borrowable[INTERACTIVE_QUESTION_KEY];
   if (isRecord(question) && Object.hasOwn(question, 'recommended_key')) {

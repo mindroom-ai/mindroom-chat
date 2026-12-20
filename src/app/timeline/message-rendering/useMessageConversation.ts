@@ -10,12 +10,9 @@ import { getHistoryReplies } from '../../event-store/timeline/classicHistoryRepl
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
-import { readAgentNotice, readResolvedAgentNotice } from '../../matrix/protocol/agentNotices';
+import { isAncillaryAgentMessage } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent, roomTrustContextFor } from '../../matrix/protocol/agentTrustStore';
-import { isAiRunStreaming, readReplyPhase } from '../../matrix/protocol/aiRun';
-import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
-import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isModelPickerCommand, readModelChangePair } from '../../messages/modelChanges';
 import { MODEL_RESULT } from '../../models/modelProtocol';
@@ -91,15 +88,8 @@ export function indexMessageConversations(
     const content = getContent(event);
     if (isThreadSummaryContent(content) || isModelPickerCommand(event, content)) return false;
     if (!fromAgent(event.getSender(), event.getRoomId())) return true;
-    const phase = readReplyPhase(content);
     return !(
-      readAgentNotice(content, event.getTs()) ||
-      readResolvedAgentNotice(content) ||
-      (content.msgtype === 'm.notice' &&
-        (phase === 'live' || phase === 'paused' || isAiRunStreaming(content))) ||
-      (content.msgtype === 'm.text' &&
-        (isTranscribingPlaceholder(content) ||
-          (isAiRunStreaming(content) && isThinkingPlaceholderBody(content)))) ||
+      isAncillaryAgentMessage(content, event.getTs()) ||
       (findCommand &&
         MODEL_RESULT in content &&
         readModelChangePair(event, findCommand, getContent, ignoredUsersSet, fromAgent)?.result

@@ -12,18 +12,25 @@ export const MenuSurface = style({
   overflow: 'hidden',
 });
 
-// The native menu owns both its scrolling items and the non-scrolling footer.
+// Keep the glass rim still; only this inner viewport scrolls when both regions cannot fit.
+export const MenuViewport = style({
+  display: 'grid',
+  // Keep both scrollports useful, and size the footer to its actual contents before either grows.
+  gridTemplateRows: `repeat(2, minmax(${toRem(44)}, max-content)) max-content`,
+  minBlockSize: 0,
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
+});
+
 export const NativeMenu = style({
-  display: 'flex',
-  flexDirection: 'column',
-  // Reserve space for a native row and the footer even when a plugin is very tall.
-  minBlockSize: toRem(96),
+  display: 'grid',
+  gridRow: '2 / 4',
+  gridTemplateRows: 'subgrid',
 });
 
 export const MenuScrollBody = style({
   minBlockSize: 0,
   overflowY: 'auto',
-  overscrollBehavior: 'contain',
   // An item scrolled into view keeps room for its focus ring.
   scrollPaddingBlock: toRem(6),
 });
@@ -131,8 +138,6 @@ export const AccountRow = style({
 export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
 export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
 export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
-export const Footer = style({ flexShrink: 0 });
-
 export const Divider = style({ opacity: config.opacity.P300 });
 
 export const SplitFooter = style({

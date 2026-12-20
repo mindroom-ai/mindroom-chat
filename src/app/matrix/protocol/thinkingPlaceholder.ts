@@ -1,4 +1,9 @@
+import { isRecord } from '../../lib/isRecord';
+
 export const MINDROOM_THINKING_PLACEHOLDER_BODY = 'Thinking...';
+const TEAM_THINKING_PLACEHOLDER_BODY = '🤝 Team Response: Thinking...';
+export const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
+export const VISIBLE_BODY_KEY = 'io.mindroom.visible_body';
 
 export const DEFAULT_MINDROOM_THINKING_PLACEHOLDER_MESSAGES = [
   'Making progress',
@@ -7,9 +12,6 @@ export const DEFAULT_MINDROOM_THINKING_PLACEHOLDER_MESSAGES = [
   'Checking the thread',
   'Composing the reply',
 ];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 export const getThinkingPlaceholderBody = (
   content: Record<string, unknown>
@@ -21,6 +23,28 @@ export const getThinkingPlaceholderBody = (
 
 export const isThinkingPlaceholderBody = (content: Record<string, unknown>): boolean =>
   getThinkingPlaceholderBody(content) === MINDROOM_THINKING_PLACEHOLDER_BODY;
+
+export const splitWarmupSuffix = (body: unknown, suffix: unknown) => {
+  if (typeof body !== 'string' || typeof suffix !== 'string' || !suffix) return undefined;
+  const separated = `\n\n${suffix}`;
+  return body.endsWith(separated) ? { body: body.slice(0, -separated.length), suffix } : undefined;
+};
+
+/** The normal and team wire placeholders, for a trusted agent's durable progress edit. */
+export const isProgressPlaceholderBody = (content: Record<string, unknown>): boolean => {
+  const nested = content['m.new_content'];
+  const source = isRecord(nested) ? nested : content;
+  const canonical = source[VISIBLE_BODY_KEY] ?? content[VISIBLE_BODY_KEY];
+  const body = getThinkingPlaceholderBody(content);
+  const visible =
+    typeof canonical === 'string' && canonical
+      ? canonical
+      : (splitWarmupSuffix(body, source[WARMUP_SUFFIX_KEY] ?? content[WARMUP_SUFFIX_KEY])?.body ??
+        body);
+  return (
+    visible === MINDROOM_THINKING_PLACEHOLDER_BODY || visible === TEAM_THINKING_PLACEHOLDER_BODY
+  );
+};
 
 export const resolveThinkingPlaceholderMessages = (
   configuredMessages: unknown
