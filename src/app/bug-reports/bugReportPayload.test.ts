@@ -26,7 +26,11 @@ const fakeEvent = (
     status?: string | null;
     body?: string;
     encrypted?: boolean;
-    edit?: { event_id: string; content: Record<string, unknown> };
+    edit?: {
+      event_id: string;
+      content: Record<string, unknown>;
+      unsigned?: Record<string, unknown>;
+    };
   } = {}
 ) => {
   const relation = () => {
@@ -232,11 +236,18 @@ describe('buildBugReport', () => {
   };
 
   it('captures identifiers, events with latest edits, client state, and diagnostics', async () => {
+    const key = 'io.mindroom.event_nonce';
     const root = fakeEvent('$root', 1, { threadRootId: '$root' });
     const reply = fakeEvent('$reply', 2, {
       threadRootId: '$root',
-      edit: { event_id: '$edit', content: { 'm.new_content': { body: 'final' } } },
+      edit: {
+        event_id: '$edit',
+        unsigned: { [key]: 'envelope marker', keep: true },
+        content: { 'm.new_content': { body: 'final', [key]: 'edit marker' } },
+      },
     });
+    const custom = [{ label: 'keep', [key]: 'original marker' }] as const;
+    Object.assign(reply.getOriginalContent(), { custom });
     const room = fakeRoom({ live: [root, reply], thread: { id: '$root', root, events: [reply] } });
     const report = await buildBugReport(
       mx as never,
@@ -262,8 +273,12 @@ describe('buildBugReport', () => {
     expect(report.omittedEventCount).toBe(0);
     expect(report.events[1]!.latestEdit).toEqual({
       event_id: '$edit',
+      unsigned: { keep: true },
       content: { 'm.new_content': { body: 'final' } },
     });
+    expect(report.events[1]!.event.content).toMatchObject({ custom: [{ label: 'keep' }] });
+    expect(JSON.stringify(report)).not.toContain(key);
+    expect(custom[0][key]).toBe('original marker');
     expect(report.client.syncState).toBe('SYNCING');
     expect(report.client.platform).toBe('web');
     expect(report.diagnostics).toEqual({

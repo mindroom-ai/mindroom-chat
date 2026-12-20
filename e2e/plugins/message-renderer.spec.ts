@@ -29,7 +29,6 @@ import {
 import { buildLoginPath } from '../env';
 import { png } from '../helpers/busyThreadRoom';
 import { createRoom } from '../helpers/createRoom';
-import { seedSettings } from '../helpers/designChoices';
 import {
   contrastRatio,
   pixelDifference,
@@ -1215,11 +1214,11 @@ test('the short account popout keeps controls reachable with or without a tall p
         const hitTarget = (item: Locator, full = false) =>
           item.evaluate((element, requireFullHeight) => {
             const box = element.getBoundingClientRect();
+            const at = (y: number) =>
+              element.contains(document.elementFromPoint(box.x + box.width / 2, y));
             return (
-              (!requireFullHeight || (box.top >= 0 && box.bottom <= window.innerHeight)) &&
-              element.contains(
-                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-              )
+              at(box.y + box.height / 2) &&
+              (!requireFullHeight || (at(box.top + 1) && at(box.bottom - 1)))
             );
           }, full);
         for (const name of ['Add account', 'Log out'])
@@ -1227,10 +1226,27 @@ test('the short account popout keeps controls reachable with or without a tall p
             .poll(() => hitTarget(menu.getByRole('menuitem', { name, exact: true }), true))
             .toBe(true);
 
-        await seedSettings(page, { pageZoom: 150 });
+        const footer = menu.getByRole('menuitem', { name: 'Log out', exact: true });
+        await footer.focus();
+        const pageScroll = () => page.evaluate(() => [window.scrollX, window.scrollY]);
+        const before = await pageScroll();
         await page.setViewportSize({ width: 427, height: 213 });
-        await page.reload();
+        await expect(footer).toBeFocused();
+        await expect.poll(() => hitTarget(footer, true)).toBe(true);
+        expect(await pageScroll()).toEqual(before);
+        await page.evaluate(() => {
+          const key = 'settings';
+          const data = JSON.parse(localStorage.getItem(key) ?? '{}') as object;
+          // Deliver the same settings update the app receives from another window.
+          localStorage.setItem(key, JSON.stringify({ ...data, pageZoom: 150 }));
+          window.dispatchEvent(new StorageEvent('storage', { key }));
+        });
         await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+        await expect(footer).toBeFocused();
+        await expect.poll(() => hitTarget(footer, true)).toBe(true);
+        expect(await pageScroll()).toEqual(before);
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
         await account.focus();
         await page.keyboard.press('Enter');
         const settings = menu.getByRole('menuitem', { name: 'Settings', exact: true });
@@ -1263,6 +1279,7 @@ test('the short account popout keeps controls reachable with or without a tall p
         const identity = page.getByText(data.person.userId, { exact: true });
         await identity.evaluate((item) => item.scrollIntoView({ block: 'nearest' }));
         await expect.poll(() => hitTarget(identity)).toBe(true);
+        expect(await pageScroll()).toEqual(before);
       },
       { viewport: { width: 640, height: 280 } }
     );

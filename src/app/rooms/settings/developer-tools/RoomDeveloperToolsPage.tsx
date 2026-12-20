@@ -8,6 +8,7 @@ import { SettingTile } from '../../../ui/SettingTile';
 import { useStateEventCallback } from '../../../matrix/hooks/useStateEventCallback';
 import { useForceUpdate } from '../../../lib/hooks/useForceUpdate';
 import { copyToClipboard } from '../../../lib/dom';
+import { snapshotEventSource } from '../../../matrix/protocol/eventSourceSnapshot';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { type JsonEventDraft, JsonEventEditor, type JsonEventKind } from './JsonEventEditor';
 import { SettingsCard } from '../../../ui/settings/SettingsCard';
@@ -84,7 +85,7 @@ function JsonChips({
       </Box>
       {shown && (
         <Text as="pre" size="T200" style={JSON_STYLE}>
-          {JSON.stringify(shown.content, null, 2)}
+          {JSON.stringify(snapshotEventSource(shown.content), null, 2)}
         </Text>
       )}
       {shown && onEdit && (

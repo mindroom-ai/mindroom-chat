@@ -2,7 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import { isDesktopApp } from '../lib/nativeShell';
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { APP_BUILD_VERSION } from '../config/appVersion';
-import { withoutEventNonce } from '../matrix/protocol/eventNonce';
+import { isRecord } from '../lib/isRecord';
+import { snapshotEventSource } from '../matrix/protocol/eventSourceSnapshot';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
 import { getDebugModeEnabled } from '../diagnostics/debugMode';
@@ -15,6 +16,11 @@ const MAIN_TIMELINE_EVENT_LIMIT = 50;
 const THREAD_REPLY_LIMIT = 200;
 
 type RawEvent = Record<string, unknown>;
+
+const snapshotRecord = (raw: unknown): RawEvent => {
+  const snapshot = snapshotEventSource(raw);
+  return isRecord(snapshot) ? snapshot : {};
+};
 
 export type BugReportEvent = {
   eventId: string | null;
@@ -59,23 +65,27 @@ export type BugReport = {
  * edit's m.new_content (which has no m.relates_to) instead of the original content.
  */
 const getOriginalEvent = (event: MatrixEvent): RawEvent => {
-  const content: RawEvent = { ...withoutEventNonce(event.getOriginalContent()) };
+  const content = snapshotRecord(event.getOriginalContent());
   // Encrypted events keep m.relates_to in the wire content, outside the ciphertext.
-  const wireRelation = event.getWireContent()['m.relates_to'];
-  if (content['m.relates_to'] === undefined && wireRelation !== undefined) {
-    content['m.relates_to'] = wireRelation;
+  if (content['m.relates_to'] === undefined) {
+    const wireRelation = snapshotRecord(event.getWireContent())['m.relates_to'];
+    if (wireRelation !== undefined) content['m.relates_to'] = wireRelation;
   }
-  return { ...(event.getEffectiveEvent() as unknown as RawEvent), content };
+  const original = snapshotRecord(event.getEffectiveEvent());
+  original.content = content;
+  return original;
 };
 
 const serializeEvent = (event: MatrixEvent): BugReportEvent => {
-  const edit = event.replacingEvent()?.getEffectiveEvent();
+  const rawEdit = event.replacingEvent()?.getEffectiveEvent();
+  const edit = rawEdit ? snapshotRecord(rawEdit) : null;
+  if (edit) edit.content ??= {};
   return {
     eventId: event.getId() ?? null,
     status: event.status ?? null,
     decryptionFailure: event.isDecryptionFailure(),
     event: getOriginalEvent(event),
-    latestEdit: edit ? { ...edit, content: withoutEventNonce(edit.content ?? {}) } : null,
+    latestEdit: edit,
   };
 };
 

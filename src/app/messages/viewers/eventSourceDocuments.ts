@@ -1,4 +1,6 @@
-import { EVENT_NONCE_KEY } from '../../matrix/protocol/eventNonce';
+import { isRecord } from '../../lib/isRecord';
+import { stringifyJsonSnapshot } from '../../lib/jsonSnapshot';
+import { snapshotEventSource } from '../../matrix/protocol/eventSourceSnapshot';
 import type { MatrixEvent } from 'matrix-js-sdk';
 
 export type EventSourceDocKind =
@@ -22,58 +24,10 @@ export const isValidTimestampMs = (value: unknown): value is number =>
   value >= MIN_TIMESTAMP_MS &&
   value <= MAX_TIMESTAMP_MS;
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
 const nullProto = (): Record<string, unknown> => Object.create(null) as Record<string, unknown>;
-const isDropped = (v: unknown): boolean =>
-  v === undefined || typeof v === 'function' || typeof v === 'symbol';
-
-/** Produces a cycle-free, BigInt-free, `__proto__`-safe JSON snapshot using null-prototype objects. */
-export const sanitizeJsonValue = (value: unknown, ancestors: Set<object> = new Set()): unknown => {
-  if (typeof value === 'bigint') return value.toString();
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (value === null || typeof value !== 'object') return value;
-  if (ancestors.has(value)) return '[Circular]';
-
-  ancestors.add(value);
-  try {
-    if (Array.isArray(value)) {
-      const items: unknown[] = [];
-      for (let i = 0; i < value.length; i += 1) {
-        items.push(isDropped(value[i]) ? null : sanitizeJsonValue(value[i], ancestors));
-      }
-      return items;
-    }
-    const out = nullProto();
-    for (const key of Object.keys(value)) {
-      if (key === EVENT_NONCE_KEY) continue;
-      let entry: unknown;
-      try {
-        entry = (value as Record<string, unknown>)[key];
-      } catch {
-        entry = '[Unreadable]';
-      }
-      if (!isDropped(entry)) out[key] = sanitizeJsonValue(entry, ancestors);
-    }
-    return out;
-  } finally {
-    ancestors.delete(value);
-  }
-};
-
-const stringify = (sanitized: unknown): string => {
-  try {
-    return JSON.stringify(sanitized, null, 2) ?? 'null';
-  } catch {
-    return JSON.stringify(String(sanitized));
-  }
-};
-
-export const safeStringifyJson = (value: unknown): string => stringify(sanitizeJsonValue(value));
-
 const makeDoc = (kind: EventSourceDocKind, raw: unknown): EventSourceDoc => {
-  const data = sanitizeJsonValue(raw);
-  return { kind, data, rawJson: stringify(data) };
+  const data = snapshotEventSource(raw);
+  return { kind, data, rawJson: stringifyJsonSnapshot(data) };
 };
 
 const readEffective = (mEvent: MatrixEvent): unknown => {
@@ -92,20 +46,17 @@ const ENCRYPTION_WIRE_KEYS = new Set([
   'session_id',
 ]);
 
-/** Reconstructs the pre-edit decrypted event, merging `getOriginalContent()` with non-encryption wire keys. */
-const readOriginalEffective = (mEvent: MatrixEvent): unknown => {
-  const effective = readEffective(mEvent);
-  if (!isRecord(effective) || typeof mEvent.getOriginalContent !== 'function') return effective;
-  const content = nullProto();
-  const orig: unknown = mEvent.getOriginalContent();
-  if (isRecord(orig)) Object.assign(content, orig);
-  const wire: unknown = mEvent.event.content;
-  if (isRecord(wire)) {
-    for (const key of Object.keys(wire)) {
-      if (!ENCRYPTION_WIRE_KEYS.has(key) && content[key] === undefined) content[key] = wire[key];
+/** Restore pre-edit content using only detached event snapshots. */
+const restoreOriginalContent = (mEvent: MatrixEvent, effective: unknown, wire: unknown) => {
+  if (!isRecord(effective) || typeof mEvent.getOriginalContent !== 'function') return;
+  const original = snapshotEventSource(mEvent.getOriginalContent());
+  const content = isRecord(original) ? original : nullProto();
+  if (isRecord(wire) && isRecord(wire.content)) {
+    for (const [key, value] of Object.entries(wire.content)) {
+      if (!ENCRYPTION_WIRE_KEYS.has(key) && content[key] === undefined) content[key] = value;
     }
   }
-  return Object.assign(nullProto(), effective, { content });
+  effective.content = content;
 };
 
 /** Extracts structured source documents and `rawAll` (preserving `{ encrypted, decrypted }` parity). */
@@ -129,16 +80,16 @@ export const buildEventSourceBundle = (mEvent: MatrixEvent): EventSourceBundle =
 
   const failed = Boolean(mEvent.isDecryptionFailure?.());
   const encryptedDoc = makeDoc('encrypted', mEvent.event);
-  const effective = edit ? readOriginalEffective(mEvent) : readEffective(mEvent);
-  const effectiveData = sanitizeJsonValue(effective);
-  const effectiveRaw = stringify(effectiveData);
-  const differs = effective !== undefined && effectiveRaw !== encryptedDoc.rawJson;
+  const effectiveData = snapshotEventSource(readEffective(mEvent));
+  if (edit) restoreOriginalContent(mEvent, effectiveData, encryptedDoc.data);
+  const effectiveRaw = stringifyJsonSnapshot(effectiveData);
+  const differs = effectiveData !== undefined && effectiveRaw !== encryptedDoc.rawJson;
   const hasClear =
     !failed &&
     differs &&
     (typeof mEvent.getClearContent !== 'function' || Boolean(mEvent.getClearContent()));
   const rawAll = withEditRaw(
-    stringify(
+    stringifyJsonSnapshot(
       Object.assign(nullProto(), { encrypted: encryptedDoc.data, decrypted: effectiveData })
     )
   );

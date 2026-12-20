@@ -7,10 +7,13 @@ import {
   phoneLayerOpenAtom,
   phoneNavDrawerOpenAtom,
   phoneSheetOpenAtom,
+  phoneSheetSlotAtom,
 } from '../navigation/phoneNavDrawer';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { usePanelSlot } from '../ui/panels/panelPresence';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import { PhoneMembersSheet } from './PhoneMembersSheet';
+import { ResizableMembersPanel } from './ResizableMembersPanel';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./PhoneMembersSheet.css', () => ({
@@ -22,6 +25,21 @@ vi.mock('./PhoneMembersSheet.css', () => ({
 // The sheet's notice place is tested with the other places (ui/noticeSlots.test.tsx).
 vi.mock('../ui/noticeSlots', () => ({
   NoticeSlot: ({ place }: { place: string }) => <div data-notice-place={place} />,
+  DialogFrame: () => null,
+}));
+
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => ({ getSafeUserId: () => '@viewer:example.org' }),
+}));
+const mountDesktopOverlay = vi.hoisted(() => vi.fn());
+vi.mock('../ui/OverlayLayer', () => ({
+  OverlayLayer: () => (
+    <div
+      ref={(element) => {
+        if (element) mountDesktopOverlay();
+      }}
+    />
+  ),
 }));
 
 /** A room's panel slot with the members asked for or not, as Room and Lobby hold it. */
@@ -115,6 +133,41 @@ describe('PhoneMembersSheet', () => {
       vi.advanceTimersByTime(1);
     });
     expect(sheet()).toBeNull();
+  });
+
+  it('does not mount a desktop modal if the phone layout goes away during exit', () => {
+    function MembersSlot({ open }: { open: boolean }) {
+      return (
+        usePanelSlot(
+          open ? (
+            <ResizableMembersPanel key="members" onClose={vi.fn()}>
+              <button type="button">Member</button>
+            </ResizableMembersPanel>
+          ) : undefined
+        ) ?? null
+      );
+    }
+    const tree = (open: boolean, size: ScreenSize) => (
+      <Provider store={store}>
+        <ScreenSizeProvider value={size}>
+          <MembersSlot open={open} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    store.set(phoneSheetSlotAtom, slot);
+    const view = render(tree(true, ScreenSize.Mobile));
+    expect(sheet()?.hasAttribute('data-open')).toBe(true);
+    view.rerender(tree(false, ScreenSize.Mobile));
+    expect(sheet()?.inert).toBe(true);
+    expect(store.get(phoneLayerOpenAtom)).toBe(false);
+
+    act(() => {
+      slot.remove();
+      store.set(phoneSheetSlotAtom, null);
+      view.rerender(tree(false, ScreenSize.Tablet));
+    });
+    expect(sheet()).toBeNull();
+    expect(mountDesktopOverlay).not.toHaveBeenCalled();
   });
 
   it('comes back when the members are asked for again while it slides out', () => {

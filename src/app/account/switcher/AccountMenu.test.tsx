@@ -415,7 +415,7 @@ describe('AccountMenu', () => {
     ).toBe('Bottom');
   });
 
-  it('scrolls an item that takes focus into view inside the scrolling body', () => {
+  it('asks to reveal focus with nearest scrolling, including the footer', () => {
     // jsdom lays nothing out and has no scrollIntoView.
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
@@ -431,10 +431,11 @@ describe('AccountMenu', () => {
     bob.focus();
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(bob);
 
-    // The footer stays pinned below the scrolling body, always in view.
-    scrollIntoView.mockClear();
-    screen.getByRole('menuitem', { name: 'Log out' }).focus();
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    // In the shared overflow layout the footer can need revealing too.
+    const logout = screen.getByRole('menuitem', { name: 'Log out' });
+    logout.focus();
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(logout);
   });
 });
 

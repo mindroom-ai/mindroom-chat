@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { copyToClipboard } from '../../lib/dom';
+import InlineAttachmentPeek from './InlineAttachmentPeek';
 import JsonViewer from './JsonViewer';
+
+vi.mock('../../lib/dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/dom')>()),
+  copyToClipboard: vi.fn(async () => true),
+}));
 
 const client = createClient({ baseUrl: 'https://example.org' });
 const source = { url: 'mxc://example.org/json', mimeType: 'application/json' };
@@ -14,6 +21,30 @@ const open = (text: string) =>
     </MatrixClientProvider>
   );
 afterEach(cleanup);
+
+it('keeps arbitrary JSON keys in the inline preview, full tree, and copied subtree', async () => {
+  const key = 'io.mindroom.event_nonce';
+  const branch = [{ [key]: 'nested property', other: 1 }];
+  const text = JSON.stringify({ [key]: 'top-level property', branch });
+  const peek = render(
+    <InlineAttachmentPeek
+      kind="json"
+      name="sample.json"
+      text={text}
+      fallback={null}
+      onOpenFull={vi.fn()}
+    />
+  );
+  expect(peek.container.textContent).toContain('top-level property');
+  peek.unmount();
+
+  open(text);
+  expect(screen.getAllByRole('button', { name: `Copy ${key}` })).toHaveLength(2);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Copy branch' }));
+  });
+  expect(vi.mocked(copyToClipboard).mock.lastCall?.[0]).toBe(JSON.stringify(branch, null, 2));
+});
 
 it('shares filtering, folding and per-field copy controls without Matrix-specific timestamps', () => {
   const { container } = open(

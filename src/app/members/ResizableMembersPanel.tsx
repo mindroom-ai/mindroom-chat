@@ -24,16 +24,17 @@ export function ResizableMembersPanel({
   const userId = useMatrixClient().getSafeUserId();
   // A room too narrow for the panel beside it shows it over the room, as a phone does.
   const overlay = useMembersOverlay();
-  // A closing panel keeps its form: one that closes as the window narrows never opens over the room.
-  const mobile = usePanelForm(useScreenSizeContext() === ScreenSize.Mobile || overlay);
+  const overPage = useScreenSizeContext() === ScreenSize.Mobile || overlay;
   const phoneSheetSlot = usePhoneSheetSlot();
+  // Retain the actual outlet during exit so removing the phone layout cannot mount a desktop modal.
+  const form = usePanelForm(overPage ? (phoneSheetSlot ?? 'overlay') : 'beside');
   const overlayRef = useRef<HTMLDivElement>(null);
   const panel = (
     <ResizablePanel
       side="end"
       storageKey={membersWidthStorageKey(userId)}
       defaultWidth={266}
-      minContentWidth={mobile ? 0 : 200}
+      minContentWidth={form === 'beside' ? 200 : 0}
       resizeLabel={t('mindroomUi.sidebar.resizeMemberPanel')}
       collapseLabel={t('mindroomUi.threads.mindroomRoomViewHeader.hideMembers')}
       onCollapse={onClose}
@@ -43,11 +44,11 @@ export function ResizableMembersPanel({
     </ResizablePanel>
   );
 
-  if (!mobile) return panel;
+  if (form === 'beside') return panel;
   // A phone slides the members in below its top bar, as its navigation drawer.
-  if (phoneSheetSlot) {
+  if (form !== 'overlay') {
     return (
-      <PhoneMembersSheet slot={phoneSheetSlot} onClose={onClose}>
+      <PhoneMembersSheet slot={form} onClose={onClose}>
         {children}
       </PhoneMembersSheet>
     );

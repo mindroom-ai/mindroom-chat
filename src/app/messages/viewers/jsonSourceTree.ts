@@ -1,6 +1,7 @@
 import { dateTimeFormat } from '../../lib/time';
 import { revealDirectionControls } from '../../ui/directional';
-import { isValidTimestampMs, safeStringifyJson } from './eventSourceDocuments';
+import { safeStringifyJson } from '../../lib/jsonSnapshot';
+import { isValidTimestampMs } from './eventSourceDocuments';
 
 export const LONG_STRING_THRESHOLD = 120;
 const LONG_STRING_SNIPPET_LENGTH = 48;

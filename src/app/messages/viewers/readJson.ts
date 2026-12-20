@@ -1,4 +1,4 @@
-import { sanitizeJsonValue } from './eventSourceDocuments';
+import { sanitizeJsonValue } from '../../lib/jsonSnapshot';
 import { exceedsTreeNodeLimit } from './jsonSourceTree';
 
 const MAX_JSON_CHARS = 2_000_000;

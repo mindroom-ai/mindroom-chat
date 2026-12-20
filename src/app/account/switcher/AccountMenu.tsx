@@ -1,4 +1,4 @@
-import { useId, type FocusEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type FocusEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
@@ -42,6 +42,12 @@ type AccountMenuProps = {
   onClose: () => void;
   /** Where the menu opens: beside the rail (default) or below a phone's top bar. */
   below?: boolean;
+};
+
+const revealFocus = (viewport: HTMLElement, focused: Element | null) => {
+  if (focused && viewport.contains(focused)) {
+    focused.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
 };
 
 function AccountAvatar({
@@ -108,11 +114,23 @@ export function AccountMenu({
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
-  // The overlay's initial Settings focus prevents scrolling; reveal focus through both scroll areas.
-  const showFocusedItem = ({ target, currentTarget }: FocusEvent<HTMLDivElement>) => {
-    if (currentTarget.contains(target))
-      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  };
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  // Reveal focus through both scroll areas, including when resize or zoom moves a focused row.
+  const showFocusedItem = ({ target, currentTarget }: FocusEvent<HTMLDivElement>) =>
+    revealFocus(currentTarget, target);
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const footer = footerRef.current;
+    if (!viewport || !footer || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() =>
+      revealFocus(viewport, viewport.ownerDocument.activeElement)
+    );
+    observer.observe(viewport);
+    // At a capped height, zoom can grow the footer without resizing the viewport.
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, []);
   const onAnchor = (target: EventTarget | null) =>
     target instanceof Node && anchor.contains(target);
   const closeThen = (action: () => void) => () => {
@@ -135,7 +153,7 @@ export function AccountMenu({
       }}
     >
       <Menu role="none" className={css.MenuSurface} style={{ maxBlockSize }}>
-        <div className={css.MenuViewport} onFocus={showFocusedItem}>
+        <div ref={viewportRef} className={css.MenuViewport} onFocus={showFocusedItem}>
           <div className={css.MenuScrollBody}>
             <div className={css.Identity}>
               <AccountAvatar
@@ -300,7 +318,7 @@ export function AccountMenu({
             </div>
             <div>
               <Line variant="Surface" size="300" role="separator" className={css.Divider} />
-              <div className={css.SplitFooter}>
+              <div ref={footerRef} className={css.SplitFooter}>
                 {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
                 <button
                   type="button"

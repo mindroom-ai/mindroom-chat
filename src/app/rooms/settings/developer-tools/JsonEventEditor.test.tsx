@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
 import { JsonEventEditor } from './JsonEventEditor';
 
-describe('JsonEventEditor failures', () => {
+describe('JsonEventEditor', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -19,6 +19,25 @@ describe('JsonEventEditor failures', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it('hides the reserved nonce from JSON loaded from an existing event', () => {
+    const key = 'io.mindroom.event_nonce';
+    const custom = { label: 'keep', [key]: 'marker' };
+    act(() =>
+      root.render(
+        <JsonEventEditor
+          kind="state"
+          initial={{ type: 'custom.state', content: { custom } }}
+          onSubmit={vi.fn()}
+          onDone={vi.fn()}
+        />
+      )
+    );
+    expect(JSON.parse(host.querySelector('textarea')!.value)).toEqual({
+      custom: { label: 'keep' },
+    });
+    expect(custom[key]).toBe('marker');
   });
 
   const submitRejectedWith = async (error: unknown) => {

@@ -1,11 +1,10 @@
+import { safeStringifyJson, sanitizeJsonValue } from '../../lib/jsonSnapshot';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   buildEventSourceBundle,
   extractEventSummary,
   isValidTimestampMs,
-  safeStringifyJson,
-  sanitizeJsonValue,
 } from './eventSourceDocuments';
 
 const ROOM = '!greenhouse:example.org';
@@ -209,6 +208,52 @@ describe('buildEventSourceBundle', () => {
     expect(content['__proto__']).toEqual({ hidden: 'payload' });
     expect(doc.rawJson).toContain('"__proto__": {\n      "hidden": "payload"\n    }');
     expect(bundle.rawAll).toBe(doc.rawJson);
+  });
+
+  it('redacts every event-source projection without touching the original or invoking accessors', async () => {
+    const key = 'io.mindroom.event_nonce';
+    const nested: Record<string, unknown>[] = [{ [key]: 'nested marker' }];
+    const original = { body: 'Before', [key]: 'original marker', nested };
+    const event = makeEvent('$event', 'm.room.encrypted', { ciphertext: 'cipher' });
+    await decryptWith(event, original);
+    const edit = makeEvent('$edit', 'm.room.encrypted', { ciphertext: 'edit cipher' });
+    const newContent = { body: 'After', [key]: 'edited marker' };
+    await decryptWith(edit, { 'm.new_content': newContent });
+    let reads = 0;
+    const withGetter = {
+      get unreadable() {
+        reads += 1;
+        throw new Error('not JSON data');
+      },
+    };
+    Object.assign(event.event, { unsigned: { [key]: 'wire marker' } });
+    const originalBundle = buildEventSourceBundle(event);
+    expect(originalBundle.docs.map(({ kind }) => kind)).toEqual(['decrypted', 'encrypted']);
+    expect(originalBundle.rawAll).not.toContain(key);
+    event.makeReplaced(edit);
+    Object.defineProperty(original.nested[0], key, {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        throw new Error('not JSON data');
+      },
+    });
+    nested.push(withGetter);
+    Object.defineProperty(nested, '2', {
+      get: () => {
+        reads += 1;
+        throw new Error('not JSON data');
+      },
+    });
+    const bundle = buildEventSourceBundle(event);
+    expect(bundle.docs.map(({ kind }) => kind)).toEqual(['original', 'latestEdit', 'encrypted']);
+    expect(JSON.stringify(bundle)).not.toContain(key);
+    expect(bundle.docs[0].data).toMatchObject({
+      content: { body: 'Before', nested: [{}, { unreadable: '[Unreadable]' }, '[Unreadable]'] },
+    });
+    expect(reads).toBe(0);
+    expect(event.getClearContent()?.[key]).toBe('original marker');
+    expect(newContent[key]).toBe('edited marker');
   });
 });
 
