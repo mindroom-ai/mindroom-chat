@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../../cache/recallRepository';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
@@ -22,7 +23,6 @@ import {
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import {
   bindRecallAccess,
-  filterRecallObservations,
   readRecallVerification,
   revokeRecallAccess,
 } from '../../cache/db/cacheStoreRecallAccess';

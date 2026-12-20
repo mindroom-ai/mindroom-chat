@@ -6,10 +6,10 @@ import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   bindRecallAccess,
   isCacheStoreWriteLeaseCurrent,
-  readExactRecallEvidence,
   recallMembership,
   type CacheStoreWriteLease,
 } from './eventRepository';
+import { readExactRecallEvidence } from './recallRepository';
 import { decryptLoadedEvent, hydrateLoadedEvent } from './useRoomEvent';
 
 const permitsAppliedEdit = (event: MatrixEvent, permits: (id: string) => boolean) => {

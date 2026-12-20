@@ -11,7 +11,7 @@ import {
   readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
-} from '../../recallVectorRepository';
+} from '../../recallRepository';
 import { purgeRecallVectors } from '../cacheStoreRecall';
 import { beginEvictionProof, getEvictionProof } from '../cacheEvictionProof';
 import { updateMetaRecord } from '../cacheStoreMeta';

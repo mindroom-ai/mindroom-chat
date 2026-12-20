@@ -18,7 +18,7 @@ import {
   subscribeHistoryCacheChanges,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
-import { recallRawEvidence } from '../event-store/cache/recallVectorRepository';
+import { recallRawEvidence } from '../event-store/cache/recallRepository';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,

@@ -8,14 +8,15 @@ import {
   SyncState,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { bindRecallAccess, filterRecallObservations } from '../../cache/db/cacheStoreRecallAccess';
+import { bindRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
+import { filterRecallObservations } from '../../cache/recallRepository';
 import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreEvents';
 import {
   readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
-} from '../../cache/recallVectorRepository';
+} from '../../cache/recallRepository';
 import { createSyncEngine } from '../syncEngine';
 
 const reader = '@reader:example.test';

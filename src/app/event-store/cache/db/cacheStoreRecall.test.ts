@@ -9,11 +9,7 @@ import {
 import { loadCachedRoomEvent, saveRoomEventsToCacheCommitted } from './cacheStoreEvents';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { clearRoomCachedContent } from './cacheEviction';
-import {
-  readRecallVectorBlock,
-  recallRawEvidence,
-  writeRecallVectors,
-} from '../recallVectorRepository';
+import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';
 
 it('charges one copy and rejects a revoked, changed or encrypted source without disturbing history', async () => {
   const session = 'recall-vector-test';

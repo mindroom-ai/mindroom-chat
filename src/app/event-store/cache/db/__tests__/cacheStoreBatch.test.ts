@@ -28,7 +28,7 @@ import {
 } from '../index';
 import { PAGE_SIZE } from '../cacheStoreEvents';
 import { OFFLINE_SCOPE, readRoomOfflineProgress } from '../cacheStoreMeta';
-import { readRecallVectorBlock } from '../../recallVectorRepository';
+import { readRecallVectorBlock } from '../../recallRepository';
 import { RECALL_VECTORS_STORE } from '../cacheStoreSchema';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 

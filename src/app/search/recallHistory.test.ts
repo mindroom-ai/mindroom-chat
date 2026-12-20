@@ -27,6 +27,7 @@ import {
   revokeRecallAccess,
 } from '../event-store/cache/db/cacheStoreRecallAccess';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
+import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
 import { startRecallHistory } from './recallHistory';
 import type { RecallWork } from './recall.worker';
@@ -65,7 +66,7 @@ const setup = (...roomIds: string[]) => {
   );
   vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
   vi.spyOn(repository, 'bindRecallAccess').mockResolvedValue('fixture-grant');
-  vi.spyOn(repository, 'filterRecallObservations').mockImplementation(
+  vi.spyOn(recallRepository, 'filterRecallObservations').mockImplementation(
     async (_session, _room, _generation, ids) => new Set(ids)
   );
   return { mx, rooms };

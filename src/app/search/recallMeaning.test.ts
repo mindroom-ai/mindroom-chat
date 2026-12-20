@@ -11,10 +11,7 @@ import {
   resetCacheHealthForTesting,
 } from '../event-store/cache/cacheHealth';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import {
-  readRecallVectorBlock,
-  writeRecallVectors,
-} from '../event-store/cache/recallVectorRepository';
+import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/recallRepository';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
@@ -50,12 +47,12 @@ const testProvider = (embed: RecallProvider['embed']): RecallProvider => ({
 });
 const { recallRuntime } = vi.hoisted(() => ({ recallRuntime: vi.fn() }));
 vi.mock('./RecallFeature', () => ({ useRecallRuntime: recallRuntime }));
-vi.mock('../event-store/cache/recallVectorRepository', () => ({
+vi.mock('../event-store/cache/recallRepository', () => ({
   readRecallVectorBlock: vi.fn(),
   writeRecallVectors: vi.fn(),
 }));
-const disk = await vi.importActual<typeof import('../event-store/cache/recallVectorRepository')>(
-  '../event-store/cache/recallVectorRepository'
+const disk = await vi.importActual<typeof import('../event-store/cache/recallRepository')>(
+  '../event-store/cache/recallRepository'
 );
 afterEach(() => {
   vi.useRealTimers();

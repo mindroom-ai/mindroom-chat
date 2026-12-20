@@ -20,7 +20,6 @@ import { isCacheWritable } from '../cacheHealth';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { loadKnownRedactedRelationEventIds } from './cacheStoreRedactions';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import {
@@ -32,8 +31,8 @@ import {
   type CachedMetaRecord,
 } from './cacheStoreSchema';
 
-const ACCESS = '__recall_access';
-const receiptScope = (id: string) => `${ACCESS}|${id}`;
+export const RECALL_ACCESS_SCOPE = '__recall_access';
+export const recallReceiptScope = (id: string) => `${RECALL_ACCESS_SCOPE}|${id}`;
 const receiptEncoder = new TextEncoder();
 // Absent means the ordinary cursor already started under this access grant.
 // An empty checkpoint means verification must start at the head.
@@ -50,7 +49,7 @@ export type RecallAccessRecord = {
   verification?: RecallVerification;
 };
 
-const open = async (sessionId: string) => {
+export const openRecallAccessStore = async (sessionId: string) => {
   const db = await openCacheStore(sessionId, false);
   if (!db) throw new Error('History cache unavailable');
   return db;
@@ -121,13 +120,13 @@ async function updateAccess(
   write = true
 ) {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  const db = await open(sessionId);
+  const db = await openRecallAccessStore(sessionId);
   const txn = write
     ? db.transaction([META_STORE, ROOM_LEDGER_STORE], 'readwrite')
     : db.transaction(META_STORE);
   const done = transactionComplete(txn);
   const meta = txn.objectStore(META_STORE);
-  const metaKey = buildMetaKey(roomId, ACCESS);
+  const metaKey = buildMetaKey(roomId, RECALL_ACCESS_SCOPE);
   let next: RecallAccessRecord | undefined;
   let changed = false;
   const request = meta.get(metaKey);
@@ -139,15 +138,17 @@ async function updateAccess(
     const record = { ...next, receiptBytes: changed ? undefined : previous?.receiptBytes };
     if (changed && previous?.generation) {
       // Delete the receipt prefix without touching the grant or ordinary offline metadata.
-      const start = buildMetaKey(roomId, receiptScope(''));
-      meta.delete(IDBKeyRange.bound(start, buildMetaKey(roomId, `${ACCESS}}`), false, true));
+      const start = buildMetaKey(roomId, recallReceiptScope(''));
+      meta.delete(
+        IDBKeyRange.bound(start, buildMetaKey(roomId, `${RECALL_ACCESS_SCOPE}}`), false, true)
+      );
       adjustRecallBytes(txn, roomId, -(previous.receiptBytes ?? 0));
     }
     const save = () =>
       meta.put({
         metaKey,
         roomId,
-        scope: ACCESS,
+        scope: RECALL_ACCESS_SCOPE,
         recallAccess: record,
         updatedAt: Date.now(),
       } satisfies CachedMetaRecord);
@@ -170,7 +171,10 @@ async function updateAccess(
   return next;
 }
 
-const accessForGeneration = (row: CachedMetaRecord | undefined, generation?: string | null) => {
+export const accessForGeneration = (
+  row: CachedMetaRecord | undefined,
+  generation?: string | null
+) => {
   const access = row?.recallAccess;
   return generation && access?.generation === generation ? access : undefined;
 };
@@ -189,7 +193,7 @@ export const scheduleRecallReceipts = (
   { generation, ids, current, verification }: RecallObservation,
   complete: (ids?: string[], addedBytes?: number) => void
 ) => {
-  const request = meta.get(buildMetaKey(roomId, ACCESS));
+  const request = meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE));
   request.onsuccess = () => {
     const row = request.result as CachedMetaRecord | undefined;
     const access = accessForGeneration(row, generation);
@@ -216,7 +220,7 @@ export const scheduleRecallReceipts = (
     };
     if (!pending) finish();
     for (const id of ids) {
-      const scope = receiptScope(id);
+      const scope = recallReceiptScope(id);
       const metaKey = buildMetaKey(roomId, scope);
       const lookup = meta.getKey(metaKey);
       lookup.onsuccess = () => {
@@ -243,7 +247,7 @@ export const scheduleUnverifiedHistory = (
   roomId: string,
   changed: () => void
 ) => {
-  const request = meta.get(buildMetaKey(roomId, ACCESS));
+  const request = meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE));
   request.onsuccess = () => {
     const row = request.result as CachedMetaRecord | undefined;
     if (!row?.recallAccess?.memberId || row.recallAccess.verification) return;
@@ -259,7 +263,7 @@ export async function recordRecallSync(
   observation: RecallObservation | undefined
 ) {
   if (!isCacheWritable() || !observation?.ids.length || !observation.current()) return;
-  const db = await open(sessionId);
+  const db = await openRecallAccessStore(sessionId);
   if (!isCacheWritable()) return;
   const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE], 'readwrite');
   const done = transactionComplete(txn);
@@ -272,58 +276,6 @@ export async function recordRecallSync(
   await done;
   if (bytes) maybeScheduleEvictionCheck(sessionId);
   if (admitted?.length) notifyHistoryCacheChange(sessionId, { roomId, ids: admitted });
-}
-
-/** Admit only IDs verified for the current generation, including across tabs. */
-export async function filterRecallObservations(
-  sessionId: string,
-  roomId: string,
-  generation: string | null,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  if (!generation || !ids.length) return new Set();
-  const meta = (await open(sessionId)).transaction(META_STORE).objectStore(META_STORE);
-  return readRecallReceipts(meta, roomId, generation, ids);
-}
-
-async function readRecallReceipts(
-  meta: IDBObjectStore,
-  roomId: string,
-  generation: string,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  const [access, observed] = await Promise.all([
-    requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, ACCESS))),
-    Promise.all(
-      [...new Set(ids)].map(async (id) => {
-        const row = await requestResult<CachedMetaRecord | undefined>(
-          meta.get(buildMetaKey(roomId, receiptScope(id)))
-        );
-        return row?.recallGeneration === generation ? id : undefined;
-      })
-    ),
-  ]);
-  if (!accessForGeneration(access, generation)) return new Set();
-  return new Set(observed.filter((id): id is string => id !== undefined));
-}
-
-/** Read independent tombstones and any required receipts in the same snapshot. */
-export async function readExactRecallEvidence(
-  sessionId: string,
-  roomId: string,
-  ids: readonly string[],
-  generation?: string
-) {
-  const db = await openCacheStore(sessionId, false);
-  if (!db) return;
-  const meta = db.transaction(META_STORE).objectStore(META_STORE);
-  const [admitted, redacted] = await Promise.all([
-    generation ? readRecallReceipts(meta, roomId, generation, ids) : new Set<string>(),
-    new Promise<ReadonlySet<string>>((resolve, reject) =>
-      loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
-    ),
-  ]);
-  return { admitted, redacted };
 }
 
 /** Pin the membership before starting an authenticated request, not after it returns. */
@@ -374,10 +326,10 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
 
 const readRecallAccess = async (sessionId: string, roomId: string, generation: string | null) => {
   if (!generation) return undefined;
-  const db = await open(sessionId);
+  const db = await openRecallAccessStore(sessionId);
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
   const row = await requestResult<CachedMetaRecord | undefined>(
-    meta.get(buildMetaKey(roomId, ACCESS))
+    meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE))
   );
   return accessForGeneration(row, generation);
 };
@@ -397,14 +349,14 @@ export async function readRoomHistoryCoverage(
   roomId: string,
   generation?: string | null
 ) {
-  const db = await open(sessionId);
+  const db = await openRecallAccessStore(sessionId);
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
   const read = (scope: string) =>
     requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, scope)));
   const [room, offline, grant] = await Promise.all([
     read(ROOM_SCOPE),
     read(OFFLINE_SCOPE),
-    generation ? read(ACCESS) : undefined,
+    generation ? read(RECALL_ACCESS_SCOPE) : undefined,
   ]);
   const progress = offline?.offline ?? {};
   const hasGap = !!room?.tailDiscontinuity;

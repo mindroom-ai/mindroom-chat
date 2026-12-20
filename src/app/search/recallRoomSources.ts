@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../event-store/cache/recallRepository';
 import {
   MatrixEvent,
   MatrixEventEvent,
@@ -10,7 +11,6 @@ import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
 import {
   bindRecallAccess,
   decryptDetachedEvents,
-  filterRecallObservations,
   loadCachedEventsAcrossRoomScopes,
   recallMembership,
   readRoomHistoryCoverage,

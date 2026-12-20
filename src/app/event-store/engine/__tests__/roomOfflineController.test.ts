@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../../cache/recallRepository';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { EventEmitter } from 'node:events';
@@ -47,11 +48,7 @@ import {
   persistThreadEventCacheSnapshotCommitted,
 } from '../../cache/eventRepository';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
-import {
-  bindRecallAccess,
-  filterRecallObservations,
-  readRecallVerification,
-} from '../../cache/db/cacheStoreRecallAccess';
+import { bindRecallAccess, readRecallVerification } from '../../cache/db/cacheStoreRecallAccess';
 
 const roomId = '!opened:test';
 const raw = (id: string) => ({

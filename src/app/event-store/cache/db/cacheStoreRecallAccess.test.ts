@@ -16,16 +16,16 @@ import {
   updateRoomOfflineProgress,
 } from './cacheStoreMeta';
 import {
+  filterRecallObservations,
   readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
-} from '../recallVectorRepository';
+} from '../recallRepository';
 import { purgeRecallVectors } from './cacheStoreRecall';
 import { __setCacheStoreByteBudgetForTests } from './cacheStoreSchema';
 import {
   bindRecallAccess,
   captureRecallObservation,
-  filterRecallObservations,
   revokeRecallAccess,
   recordRecallSync,
   readRecallVerification,

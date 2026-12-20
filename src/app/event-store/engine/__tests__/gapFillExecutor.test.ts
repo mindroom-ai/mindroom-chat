@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../../cache/recallRepository';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBDatabase } from 'fake-indexeddb';
@@ -16,11 +17,7 @@ import {
   resetCacheStoreForTesting,
   type CachedRoomEventPage,
 } from '../../cache/db';
-import {
-  bindRecallAccess,
-  filterRecallObservations,
-  revokeRecallAccess,
-} from '../../cache/db/cacheStoreRecallAccess';
+import { bindRecallAccess, revokeRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
 import { revokeRoomCacheStoreWrites } from '../../cache/db/cacheStoreDb';
 import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';

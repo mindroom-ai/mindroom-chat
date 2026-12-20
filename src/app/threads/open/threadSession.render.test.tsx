@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../../event-store/cache/recallRepository';
 import 'fake-indexeddb/auto';
 import { useLayoutEffect, useMemo } from 'react';
 import {
@@ -45,7 +46,6 @@ import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   captureRecallObservation,
-  filterRecallObservations,
   recordRecallSync,
   revokeRecallAccess,
 } from '../../event-store/cache/db/cacheStoreRecallAccess';

@@ -98,8 +98,8 @@ describe('CacheStore boundary architecture (ISSUE-207 P2.3)', () => {
     const ALLOWED_CONSUMERS = new Set(
       [
         path.resolve(APP_ROOT, 'event-store/cache/eventRepository.ts'),
-        // Recall's vector reads and writes live behind the signed-in shell, not the startup repository.
-        path.resolve(APP_ROOT, 'event-store/cache/recallVectorRepository.ts'),
+        // Recall reads and vector writes live behind the signed-in shell, not the startup repository.
+        path.resolve(APP_ROOT, 'event-store/cache/recallRepository.ts'),
         // Compact's read-only cursor lives behind the lazy Room route, not the startup repository.
         path.resolve(APP_ROOT, 'event-store/threads/roomStandaloneRoots.ts'),
         path.resolve(APP_ROOT, 'event-store/threads/threadSummaryState.ts'),

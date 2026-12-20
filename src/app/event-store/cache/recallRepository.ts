@@ -1,7 +1,19 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { isCacheWritable } from './cacheHealth';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
-import { isCacheStoreWriteLeaseCurrent, type CacheStoreWriteLease } from './db/cacheStoreDb';
+import {
+  isCacheStoreWriteLeaseCurrent,
+  openCacheStore,
+  type CacheStoreWriteLease,
+} from './db/cacheStoreDb';
+import {
+  accessForGeneration,
+  openRecallAccessStore,
+  RECALL_ACCESS_SCOPE,
+  recallReceiptScope,
+} from './db/cacheStoreRecallAccess';
+import { requestResult } from './db/cacheStorePages';
+import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
@@ -26,6 +38,62 @@ import {
 } from './db/cacheStoreRecall';
 
 export type { CachedRecallVector };
+
+/** Admit only IDs verified for the current generation, including across tabs. */
+export async function filterRecallObservations(
+  sessionId: string,
+  roomId: string,
+  generation: string | null,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (!generation || !ids.length) return new Set();
+  const meta = (await openRecallAccessStore(sessionId))
+    .transaction(META_STORE)
+    .objectStore(META_STORE);
+  return readRecallReceipts(meta, roomId, generation, ids);
+}
+
+async function readRecallReceipts(
+  meta: IDBObjectStore,
+  roomId: string,
+  generation: string,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const [access, observed] = await Promise.all([
+    requestResult<CachedMetaRecord | undefined>(
+      meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE))
+    ),
+    Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const row = await requestResult<CachedMetaRecord | undefined>(
+          meta.get(buildMetaKey(roomId, recallReceiptScope(id)))
+        );
+        return row?.recallGeneration === generation ? id : undefined;
+      })
+    ),
+  ]);
+  if (!accessForGeneration(access, generation)) return new Set();
+  return new Set(observed.filter((id): id is string => id !== undefined));
+}
+
+/** Read independent tombstones and any required receipts in the same snapshot. */
+export async function readExactRecallEvidence(
+  sessionId: string,
+  roomId: string,
+  ids: readonly string[],
+  generation?: string
+) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const [admitted, redacted] = await Promise.all([
+    generation ? readRecallReceipts(meta, roomId, generation, ids) : new Set<string>(),
+    new Promise<ReadonlySet<string>>((resolve, reject) =>
+      loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
+    ),
+  ]);
+  return { admitted, redacted };
+}
 
 /** Transient proof of an input's committed revision. Never written to the vector store. */
 export const recallRawEvidence = (raw: Partial<IEvent> | undefined) => {
