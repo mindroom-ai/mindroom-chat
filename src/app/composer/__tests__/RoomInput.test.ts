@@ -68,6 +68,8 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   composerOfferAtom,
+  composersHoldUnsavedWork,
+  readStoredMsgDraft,
   captionBoardAtomFamily,
   appThreadDictationSendKey,
   appThreadDraftsAtom,
@@ -1625,6 +1627,23 @@ describe('RoomInput', () => {
     }
   );
 
+  const stubDraftStorage = () => {
+    const saved = new Map<string, string>();
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+        removeItem: (key: string) => saved.delete(key),
+      },
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    });
+  };
+
   const recoveredCompact = async ({
     sdkOwns = false,
     hold = false,
@@ -2007,16 +2026,15 @@ describe('RoomInput', () => {
   });
 
   it.each(['finish', 'retry', 'voice'] as const)(
-    'excludes an initially unready adopted companion from dictation delivery (%s)',
+    'holds a recovered caption when its bound card is unready at dictation send (%s)',
     async (action) => {
-      const { store, board, owner, second, send, caption } = await recoveredCompact({
+      const { store, board, owner, second, send, caption, draft } = await recoveredCompact({
         sdkOwns: true,
       });
       const [companion] = store.get(board);
       expect(companion?.file).toBe(second.file);
       const wav = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
       const voice = action === 'voice';
-      const compressed = createUploadItem(new File(['prepared'], 'compressed.txt'));
       const unready = {
         ...companion!,
         prepError: toMatrixUploadError(new Error('Preparation refused'), 'create'),
@@ -2059,21 +2077,17 @@ describe('RoomInput', () => {
           mxState.uploadContent.mockReturnValueOnce(upload.promise);
           await act(async () => failed!.sendAsVoice());
           expect(mxState.uploadContent).toHaveBeenCalledWith(wav, expect.anything());
-          await act(async () => {
-            store.set(board, { type: 'REPLACE', item: unready, replacement: compressed });
-            store.set(roomUploadAtomFamily(compressed.file), { mxc: 'mxc://mindroom/compressed' });
-            upload.resolve({ content_uri: 'mxc://mindroom/dictation' });
-          });
+          await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/dictation' }));
         } else {
           await act(async () => failed!.retryAndSend());
           expect(retry).toHaveBeenCalledOnce();
         }
       }
-      const attempts = sentBodies().slice(2);
-      expect(attempts).toHaveLength(voice ? 2 : 1);
-      expect(attempts).not.toContain(voice ? compressed.file.name : second.file.name);
-      if (voice) expect(attempts[0]).toBe(wav.name);
-      expect(store.get(board)).toEqual([voice ? compressed : unready]);
+      expect.soft(sentBodies().slice(2)).toEqual(voice ? [wav.name] : []);
+      expect.soft(store.get(draft)).toMatchObject([
+        { children: [{ text: voice ? caption : expect.stringContaining(caption) }] },
+      ]);
+      expect(store.get(board)).toEqual([unready]);
     }
   );
 
@@ -2097,6 +2111,75 @@ describe('RoomInput', () => {
       await sending;
     });
     expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'second.txt', 'voice.m4a', caption]);
+  });
+
+  it.each(['repaired during upload', 'failed during upload'] as const)(
+    'keeps an unrelated picked file separate from the recovered primary recorder caption (%s)',
+    async (scenario) => {
+      const { store, board, owner, send, caption, second } = await recoveredCompact({ sdkOwns: true });
+      const voice = new File(['voice'], 'voice.wav', { type: 'audio/wav' });
+      const own = createUploadItem(new File(['picked'], 'picked.txt'));
+      const repair = scenario === 'repaired during upload';
+      const picked = repair
+        ? { ...own, prepError: toMatrixUploadError(new Error('Preparation refused'), 'create') }
+        : own;
+      await act(async () => store.set(board, { type: 'PUT', item: picked }));
+      await openVoiceRecorder(owner);
+      queuePrimaryVoiceSend(voice, 900);
+      const upload = createDeferred<{ content_uri: string }>();
+      const companion = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockImplementation((file) => (file === voice ? upload.promise : companion.promise));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = send(owner);
+        await vi.waitFor(() => expect(mxState.uploadContent.mock.calls.some(([file]) => file === voice)).toBe(true));
+      });
+      await act(async () => {
+        if (repair) {
+          store.set(board, { type: 'REPLACE', item: picked, replacement: own });
+          store.set(roomUploadAtomFamily(own.file), { mxc: 'mxc://mindroom/picked' });
+        } else {
+          expect(mxState.uploadContent).toHaveBeenCalledWith(own.file, expect.anything());
+          companion.reject(new Error('Companion upload refused'));
+        }
+        upload.resolve({ content_uri: 'mxc://mindroom/voice' });
+        await sending;
+      });
+      expect.soft(sentBodies().slice(2)).toEqual([second.file.name, voice.name, caption]);
+      expect(store.get(board)).toEqual([own]);
+    }
+  );
+
+  it('does not keep a caption-only recovery busy after another tab consumes it', async () => {
+    stubDraftStorage();
+    const { store, owner, sdk, source, close, send, key, doc, second } = await recoveredCompact({ sdkOwns: true });
+    await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), createReplyDraft('$reply-target')));
+    const session = createDictationSession({});
+    vi.spyOn(session, 'finish').mockResolvedValue({
+      status: 'failed', failedSegments: 1, completedSegments: 0, errorMessage: 'Transcription failed',
+    });
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    await act(async () => {
+      await send(owner);
+      owner.root.findByType(UploadCardRenderer).props.onRemove(second.file);
+    });
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    close(owner);
+    close(source);
+    const [failed] = store.get(detachedDictationSendsAtom).values();
+    expect(failed?.status).toBe('failed');
+    await act(async () => failed!.discard());
+    const blocked = getBlockedCaptionDraftKey(key);
+    expect(readStoredMsgDraft(blocked)).toEqual(doc);
+    const another = createStore();
+    const mounted = await renderRoomInput(another, sdk);
+    onTestFinished(() => act(() => mounted.renderer.unmount()));
+    expect(another.get(roomIdToMsgDraftAtomFamily(key))).toEqual(doc);
+    expect(another.get(composerReplyDraftAtom(ROOM_ID, sdk.view))).toBeUndefined();
+    expect(readStoredMsgDraft(blocked)).toEqual([]);
+    expect.soft(composersHoldUnsavedWork(store)).toBe(false);
+    expect(store.get(composerOfferAtom(key, [], (_room, thread) => thread))).toBe('empty');
   });
 
   it.each(['switch account', 'keep reply', 'replace reply'])(
