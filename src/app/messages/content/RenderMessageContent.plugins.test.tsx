@@ -131,8 +131,32 @@ describe('RenderMessageContent with client plugins', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     mocks.reportBoundaryError.mockReset();
   });
+
+  const encrypted = async (eventId: string, content: IContent, edited = false) => {
+    const event = new MatrixEvent({
+      event_id: eventId,
+      room_id: '!room:example.org',
+      sender: AGENT,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
+    await event.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: {
+          type: 'm.room.message',
+          content: {
+            ...content,
+            'io.mindroom.event_nonce': Buffer.alloc(32, edited ? 1 : 0).toString('base64url'),
+            ...(edited && { 'm.new_content': content }),
+          },
+        },
+      }),
+    } as CryptoBackend);
+    return event;
+  };
 
   /** The message's body: `content` is what the app shows, `original` the event's own. */
   const message = (
@@ -349,53 +373,70 @@ describe('RenderMessageContent with client plugins', () => {
     }
   });
 
-  it('withdraws the whole decoration while an edit still shows the previous full sidecar', async () => {
-    const preview = (revision: string) => ({
-      msgtype: 'm.file',
-      body: `Preview ${revision}`,
-      url: `mxc://example.org/reading-${revision}`,
-      info: { mimetype: 'application/json' },
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-    });
-    const first = preview('first');
-    const second = { ...preview('second'), body: '' };
-    const fullFirst = text({
-      body: 'First full response',
-      format: 'org.matrix.custom.html',
-      formatted_body: '<p>First full response</p>',
-    });
-    await hydrateLongTextSource(
-      getLongTextSource(first)!,
-      async () => JSON.stringify(fullFirst),
-      mx
-    );
-    let finish!: (content: IContent) => void;
-    const pending = new Promise<IContent>((resolve) => {
-      finish = resolve;
-    });
-    vi.spyOn(attachmentRepository, 'hydrateCachedLongText').mockImplementation((_mx, source) =>
-      source.mxcUri === second.url ? pending : Promise.resolve(fullFirst)
-    );
+  it.each([false, true])(
+    'withdraws decoration during sidecar replacement (encrypted: %s)',
+    async (sealed) => {
+      const preview = (revision: string) => ({
+        msgtype: 'm.file',
+        body: `Preview ${revision}`,
+        url: `mxc://example.org/reading-${revision}`,
+        info: { mimetype: 'application/json' },
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      const first = preview('first');
+      const second = { ...preview('second'), body: '' };
+      const fullFirst = text({
+        body: 'First full response',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>First full response</p>',
+      });
+      await hydrateLongTextSource(
+        getLongTextSource(first)!,
+        async () => JSON.stringify(fullFirst),
+        mx
+      );
+      let finish!: (content: IContent) => void;
+      const pending = new Promise<IContent>((resolve) => {
+        finish = resolve;
+      });
+      vi.spyOn(attachmentRepository, 'hydrateCachedLongText').mockImplementation((_mx, source) =>
+        source.mxcUri === second.url ? pending : Promise.resolve(fullFirst)
+      );
 
-    const shown = render(AGENT, first, { timelineAnswer: true, effectiveEventId: '$message' });
-    expect(shown).toContain('First full response');
-    expect(shown).toContain('Reading detail');
+      const event = sealed ? await encrypted('$message', first) : undefined;
+      const editedEvent = sealed ? await encrypted('$edit', second, true) : undefined;
+      const digest = vi.fn(async () => new ArrayBuffer(32));
+      vi.stubGlobal('crypto', { subtle: { digest } });
+      const shown = render(AGENT, first, {
+        timelineAnswer: true,
+        event,
+        effectiveEventId: '$message',
+      });
+      await act(async () => {});
+      expect(digest).toHaveBeenCalledTimes(sealed ? 1 : 0);
+      expect(shown).toContain('First full response');
+      expect(shown).toContain('Reading detail');
 
-    const waiting = update(AGENT, second, {
-      timelineAnswer: true,
-      original: first,
-      effectiveEventId: '$edit',
-    });
-    expect(waiting).toContain('First full response');
-    expect(waiting).not.toContain('Reading detail');
+      const waiting = update(AGENT, second, {
+        timelineAnswer: true,
+        original: first,
+        event,
+        editedEvent,
+        effectiveEventId: '$edit',
+      });
+      expect(waiting).toContain('First full response');
+      expect(waiting).not.toContain('Reading detail');
+      expect(digest).toHaveBeenCalledTimes(sealed ? 1 : 0);
 
-    await act(async () => finish(text({ body: 'Second full response' })));
-    const updated = JSON.stringify(renderer!.toJSON());
-    expect(updated).toContain('Second full response');
-    expect(updated).not.toContain('First full response');
-    expect(updated).toContain('Reading detail');
-    expect(renderer!.root.findByProps({ 'data-effective-event-id': '$edit' })).toBeTruthy();
-  });
+      await act(async () => finish(text({ body: 'Second full response' })));
+      const updated = JSON.stringify(renderer!.toJSON());
+      expect(updated).toContain('Second full response');
+      expect(updated).not.toContain('First full response');
+      expect(updated).toContain('Reading detail');
+      expect(renderer!.root.findByProps({ 'data-effective-event-id': '$edit' })).toBeTruthy();
+      expect(digest).toHaveBeenCalledTimes(sealed ? 2 : 0);
+    }
+  );
 
   it('withdraws a proof before repainting an edit or another account or scope, retaining native focus', async () => {
     const content = text({
@@ -403,30 +444,8 @@ describe('RenderMessageContent with client plugins', () => {
       formatted_body:
         '<details open><summary>Source notes</summary>Native notes</details><p>Answer.</p>',
     });
-    const encrypted = async (eventId: string, edited = false) => {
-      const event = new MatrixEvent({
-        event_id: eventId,
-        room_id: '!room:example.org',
-        sender: AGENT,
-        type: 'm.room.encrypted',
-        content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
-      });
-      await event.attemptDecryption({
-        decryptEvent: async () => ({
-          clearEvent: {
-            type: 'm.room.message',
-            content: {
-              ...content,
-              'io.mindroom.event_nonce': Buffer.alloc(32, +edited).toString('base64url'),
-              ...(edited && { 'm.new_content': content }),
-            },
-          },
-        }),
-      } as CryptoBackend);
-      return event;
-    };
-    const event = await encrypted('$message');
-    const edit = await encrypted('$edit', true);
+    const event = await encrypted('$message', content);
+    const edit = await encrypted('$edit', content, true);
     const finishes: Array<(data: ArrayBuffer) => void> = [];
     const digest = vi.fn(() => new Promise<ArrayBuffer>((resolve) => finishes.push(resolve)));
     vi.stubGlobal('crypto', { subtle: { digest } });
@@ -451,6 +470,17 @@ describe('RenderMessageContent with client plugins', () => {
       });
     const proof = () => container.querySelector<HTMLElement>('[data-proof]')?.dataset.proof;
     try {
+      domAct(() => {
+        root.render(
+          message(AGENT, content, {
+            timelineAnswer: true,
+            event,
+            effectiveEventId: '$message',
+            config: { plugins: { example: { enabled: false } } },
+          })
+        );
+      });
+      expect(digest).not.toHaveBeenCalled();
       render();
       const summary = container.querySelector('summary')!;
       summary.tabIndex = 0;

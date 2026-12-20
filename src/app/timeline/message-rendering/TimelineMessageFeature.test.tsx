@@ -1575,99 +1575,138 @@ describe('timeline message feature', () => {
     }
   );
 
-  it('decorates the grouped caption revision, not the file anchor', async () => {
-    const room = new Room(
-      '!room:example.org',
-      createClient({ baseUrl: 'https://example.org' }),
-      '@viewer:example.org'
-    );
-    const sender = '@mindroom_agent:example.org';
-    const message = (id: string, content: Record<string, unknown>, ts = 1) =>
-      new MatrixEvent({
-        event_id: id,
-        type: MessageEvent.RoomMessage,
-        room_id: room.roomId,
-        sender,
-        origin_server_ts: ts,
-        content,
-      });
-    const file = message('$file', {
-      msgtype: 'm.file',
-      body: 'guide.pdf',
-      url: 'mxc://example.org/guide',
-    });
-    const caption = message('$caption', { msgtype: 'm.text', body: 'Reading guide' });
-    const replacement = (id: string, body: string) =>
-      message(
-        id,
-        {
-          msgtype: 'm.text',
-          body: `* ${body}`,
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
-          'm.new_content': { msgtype: 'm.text', body },
-        },
-        2
+  it.each([false, true])(
+    'decorates the grouped caption, not its file anchor (encrypted: %s)',
+    async (sealed) => {
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
       );
-    const memberEdits: MatrixEvent[] = [];
-    const relations = vi
-      .spyOn(room.getUnfilteredTimelineSet().relations, 'getChildEventsForEvent')
-      .mockImplementation((id, relType) =>
-        id === '$caption' && relType === 'm.replace'
-          ? ({ getRelations: () => memberEdits } as unknown as Relations)
-          : undefined
-      );
-    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-    const resolveEdit = vi
-      .spyOn(roomEdits, 'getEditedEvent')
-      .mockImplementation(actual.getEditedEvent);
-    const resolveContent = vi
-      .spyOn(roomEdits, 'getLatestMessageContent')
-      .mockImplementation(actual.getLatestMessageContent);
-    messageContentMock.render = (id, props) =>
-      id === '$caption' ? (
-        <ClientConfigProvider value={{}}>
-          <ReplyBody {...props} />
-        </ClientConfigProvider>
-      ) : null;
-    decorateAnswer.mockClear();
-    const conversation = { latestEventId: '$file', isLatestInConversation: false };
-    const lookup = vi.fn(() => conversation);
-    const expectCaption = (body: string, effectiveEventId: string) => {
-      const props = decorateAnswer.mock.lastCall?.[0];
-      expect(props?.event.content.body).toBe(body);
-      expect(props?.event.eventId).toBe('$caption');
-      expect(props?.event.effectiveEventId).toBe(effectiveEventId);
-      expect(props?.conversation).toEqual(conversation);
-    };
-    try {
-      const { renderer, update } = await mountFeature([rowFor(file)], undefined, undefined, {
-        room,
-        messageConversation: lookup,
-        attachmentSends: {
-          byAnchor: new Map([['$file', { anchor: file, caption, members: [file, caption] }]]),
-          hiddenEventIds: new Set(['$caption']),
-          anchorByTail: new Map([['$caption', '$file']]),
-        },
+      const sender = '@mindroom_agent:example.org';
+      const message = async (id: string, content: Record<string, unknown>, ts = 1) => {
+        if (sealed) {
+          const event = encryptedEvent(id, { 'm.relates_to': content['m.relates_to'] }, sender);
+          event.event.origin_server_ts = ts;
+          await event.attemptDecryption({
+            decryptEvent: async () => ({
+              clearEvent: {
+                type: 'm.room.message',
+                content: {
+                  ...content,
+                  'io.mindroom.event_nonce': Buffer.alloc(32, id === '$file' ? 9 : ts).toString(
+                    'base64url'
+                  ),
+                },
+              },
+            }),
+          } as CryptoBackend);
+          return event;
+        }
+        return new MatrixEvent({
+          event_id: id,
+          type: MessageEvent.RoomMessage,
+          room_id: room.roomId,
+          sender,
+          origin_server_ts: ts,
+          content,
+        });
+      };
+      const file = await message('$file', {
+        msgtype: 'm.file',
+        body: 'guide.pdf',
+        url: 'mxc://example.org/guide',
       });
-      expect(lookup).toHaveBeenCalledWith(caption, '$caption');
-      expectCaption('Reading guide', '$caption');
+      const caption = await message('$caption', { msgtype: 'm.text', body: 'Reading guide' });
+      const replacement = (id: string, body: string) =>
+        message(
+          id,
+          {
+            msgtype: 'm.text',
+            body: `* ${body}`,
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+            'm.new_content': { msgtype: 'm.text', body },
+          },
+          2
+        );
+      const memberEdits: MatrixEvent[] = [];
+      const relations = vi
+        .spyOn(room.getUnfilteredTimelineSet().relations, 'getChildEventsForEvent')
+        .mockImplementation((id, relType) =>
+          id === '$caption' && relType === 'm.replace'
+            ? ({ getRelations: () => memberEdits } as unknown as Relations)
+            : undefined
+        );
+      const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+      const resolveEdit = vi
+        .spyOn(roomEdits, 'getEditedEvent')
+        .mockImplementation(actual.getEditedEvent);
+      const resolveContent = vi
+        .spyOn(roomEdits, 'getLatestMessageContent')
+        .mockImplementation(actual.getLatestMessageContent);
+      messageContentMock.render = (id, props) =>
+        id === '$caption' ? (
+          <ClientConfigProvider value={{}}>
+            <ReplyBody {...props} />
+          </ClientConfigProvider>
+        ) : null;
+      decorateAnswer.mockClear();
+      const conversation = { latestEventId: '$file', isLatestInConversation: false };
+      const lookup = vi.fn(() => conversation);
+      const expectCaption = async (body: string, effectiveEventId: string, proof: string) => {
+        if (sealed)
+          await vi.waitFor(async () => {
+            await act(async () => {});
+            expect(decorateAnswer.mock.lastCall?.[0].event.revisionProof).toBe(proof);
+          });
+        const props = decorateAnswer.mock.lastCall?.[0];
+        expect(props?.event.content.body).toBe(body);
+        expect(props?.event.eventId).toBe('$caption');
+        expect(props?.event.effectiveEventId).toBe(effectiveEventId);
+        expect(props?.conversation).toEqual(conversation);
+      };
+      vi.stubGlobal('crypto', webcrypto);
+      try {
+        const { renderer, update } = await mountFeature([rowFor(file)], undefined, undefined, {
+          room,
+          messageConversation: lookup,
+          attachmentSends: {
+            byAnchor: new Map([['$file', { anchor: file, caption, members: [file, caption] }]]),
+            hiddenEventIds: new Set(['$caption']),
+            anchorByTail: new Map([['$caption', '$file']]),
+          },
+        });
+        expect(lookup).toHaveBeenCalledWith(caption, '$caption');
+        await expectCaption(
+          'Reading guide',
+          '$caption',
+          'rP7BJMMTk83nbE8laOTnD1Z3QtdHB26-juph0mqjVE0'
+        );
 
-      caption.setUnsigned({
-        'm.relations': { 'm.replace': replacement('$edit-a', 'Earlier caption').event },
-      });
-      memberEdits.push(replacement('$edit-b', 'Updated caption'));
-      update();
-      expectCaption('Updated caption', '$edit-b');
+        const earlier = await replacement('$edit-a', 'Earlier caption');
+        caption.setUnsigned({ 'm.relations': { 'm.replace': earlier.event } });
+        if (sealed) caption.makeReplaced(earlier);
+        memberEdits.push(await replacement('$edit-b', 'Updated caption'));
+        update();
+        await expectCaption(
+          'Updated caption',
+          '$edit-b',
+          'XKb19ZSfGnvaps13GozmBvaPT5vz-WpcBFRGScZ3aUE'
+        );
 
-      const fileContent = renderedContent(renderer).find(({ props }) => props.eventId === '$file');
-      expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
-      expect(fileContent?.props.messageConversation).toBeUndefined();
-    } finally {
-      resolveEdit.mockRestore();
-      resolveContent.mockRestore();
-      relations.mockRestore();
+        const fileContent = renderedContent(renderer).find(
+          ({ props }) => props.eventId === '$file'
+        );
+        expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
+        expect(fileContent?.props.messageConversation).toBeUndefined();
+      } finally {
+        vi.unstubAllGlobals();
+        resolveEdit.mockRestore();
+        resolveContent.mockRestore();
+        relations.mockRestore();
+      }
     }
-  });
+  );
 
   it('uses a block fold for text-anchored related attachments', async () => {
     const room = new Room(

@@ -72,9 +72,9 @@ export function useRevisionProof(
     void client;
     void scope;
     void revision.threadId;
-    return subtle && input ? { subtle, input } : undefined;
+    return subtle && input ? { subtle, input, token: Symbol() } : undefined;
   }, [client, scope, revision.threadId, subtle, input]);
-  const [result, setResult] = useState<{ request: NonNullable<typeof request>; proof: string }>();
+  const [result, setResult] = useState<{ token: symbol; proof: string }>();
   useEffect(() => {
     if (!request) return;
     let current = true;
@@ -88,7 +88,7 @@ export function useRevisionProof(
           .replaceAll('+', '-')
           .replaceAll('/', '_')
           .replace(/=+$/, '');
-        if (current) setResult({ request, proof });
+        if (current) setResult({ token: request.token, proof });
       } catch {
         // A missing or failed WebCrypto operation makes the revision unprovable.
       }
@@ -98,5 +98,5 @@ export function useRevisionProof(
       current = false;
     };
   }, [request]);
-  return result && result.request === request ? result.proof : undefined;
+  return result && result.token === request?.token ? result.proof : undefined;
 }

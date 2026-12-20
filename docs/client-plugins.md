@@ -611,7 +611,7 @@ The proof is unpadded base64url of WebCrypto SHA-256 over the UTF-8 encoding of 
 Each nonce is a 43-character ASCII base64url string in the top-level decrypted event content, not in `m.new_content` or the attachment body.
 An unedited message uses its nonce twice.
 The nonces are not passed to plugins, and this proof neither replaces Matrix end-to-end encryption nor exports keys.
-If the proof is unavailable, including when WebCrypto is unavailable, both identifiers for the revision are withheld and the native answer remains available.
+If the proof is unavailable, including when WebCrypto is unavailable, both `effectiveEventId` and `revisionProof` are withheld and the native answer remains available.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
