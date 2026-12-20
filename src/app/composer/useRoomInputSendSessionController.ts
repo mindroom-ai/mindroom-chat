@@ -28,7 +28,6 @@ import {
   voiceComposerKey,
 } from './roomInputDrafts';
 import {
-  takeSendDraftSnapshot,
   type SendDraftSnapshot,
   type PendingUploadSend,
   type PendingUploadStop,
@@ -82,7 +81,7 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import { companionRemainder, settleUploadDraft } from './recoverUploadDraft';
+import { companionRemainder, settleUploadDraft, takeSendDraftSnapshot } from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';

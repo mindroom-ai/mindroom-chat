@@ -16,7 +16,8 @@ import {
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
 } from './roomInputDrafts';
-import { claimPendingUpload } from './pendingUploadSend';
+import { claimPendingUpload, type PendingUploadSend } from './pendingUploadSend';
+import { settleUploadDraft } from './recoverUploadDraft';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
 import {
   ConversationDraftViewContext,
@@ -289,7 +290,7 @@ const claimTestUpload = (
   mx: Parameters<typeof TestHarness>[0]['mx'],
   items: TUploadItem[],
   onFinish: Parameters<typeof claimPendingUpload>[4],
-  captionDraft?: Descendant[]
+  recovery?: Pick<PendingUploadSend, 'captionDraft' | 'rollback'>
 ) =>
   claimPendingUpload(
     getDefaultStore(),
@@ -298,7 +299,7 @@ const claimTestUpload = (
     {
       room: { roomId: '!room:example.org' } as never,
       batch: claimAttachmentBatch(getDefaultStore(), items),
-      captionDraft: captionDraft && { fragment: captionDraft },
+      ...recovery,
     },
     onFinish
   );
@@ -857,6 +858,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     const slow = createFile('slow.txt');
     const first = createUploadItem(slow);
     const finished = vi.fn();
+    const restoreCaption = vi.fn();
     api.selectedFilesRef.current = [first];
     api.uploadsRef.current = [loadingUpload(slow)];
     await act(async () => {
@@ -864,14 +866,24 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
       for (const key of ['cancelled-first', 'cancelled-second']) {
         const items = [createUploadItem(createFile(`${key}.txt`))];
         const captionDraft: Descendant[] = [{ type: 'paragraph', children: [{ text: key }] }];
-        const pending = claimTestUpload(key, mx, items, finished, captionDraft)!;
+        const draft = { fragment: captionDraft };
+        const pending = claimTestUpload(key, mx, items, finished, {
+          captionDraft: draft,
+          rollback: (stop) => {
+            const { caption } = settleUploadDraft(draft, stop, { release: vi.fn() }, pending.batch);
+            if (caption) restoreCaption(caption);
+          },
+        })!;
         await api.startSendSession({
           pending,
           textContent: { msgtype: 'm.text', body: key },
         });
         expect(pending.active()).toBe(true);
         pending.cancel();
-        expect(finished).toHaveBeenLastCalledWith('restore', captionDraft);
+        expect(finished).toHaveBeenLastCalledWith('restore');
+        expect(restoreCaption).toHaveBeenLastCalledWith(captionDraft);
+        expect(draft.fragment).toBeUndefined();
+        expect(pending.batch.active()).toBe(false);
       }
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
     });

@@ -1,5 +1,7 @@
 import type { createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
+import { isEmptyEditor } from '../editor/utils';
 import type { TUploadContent } from '../matrix/matrix';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getActiveSession } from '../matrix/session/sessions';
@@ -9,8 +11,6 @@ import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
 import {
   pendingUploadRecoveryWritesAtom,
-  projectDraft,
-  takeSendDraftSnapshot,
   type PendingUploadStop,
   type SendDraftSnapshot,
 } from './pendingUploadSend';
@@ -27,6 +27,23 @@ import {
   restoreTextToDraft,
   type RecoverableReply,
 } from './roomInputDrafts';
+
+/** Project the recoverable draft, not the press-time caption and its attachment expectations. */
+export const projectDraft = (fragment?: Descendant[], batch?: AttachmentBatch) => {
+  batch?.pruneWithdrawnPastes(fragment);
+  return fragment && !isEmptyEditor({ children: fragment }) ? fragment : undefined;
+};
+
+export const takeSendDraftSnapshot = (
+  draft?: SendDraftSnapshot,
+  stop?: PendingUploadStop,
+  batch?: AttachmentBatch
+) => {
+  if (!draft) return undefined;
+  const fragment = (stop === 'dispose' ? draft.fragmentOnDispose : undefined) ?? draft.fragment;
+  draft.fragment = draft.fragmentOnDispose = undefined;
+  return projectDraft(fragment, batch);
+};
 
 export const captureUploadRecovery = (
   store: ReturnType<typeof createStore>,

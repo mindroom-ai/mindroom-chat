@@ -42,8 +42,7 @@ import {
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
-import { projectDraft } from '../pendingUploadSend';
-import { settleUploadDraft, type UploadDraftRecovery } from '../recoverUploadDraft';
+import { projectDraft, settleUploadDraft, type UploadDraftRecovery } from '../recoverUploadDraft';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';
 import {

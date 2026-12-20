@@ -38,7 +38,8 @@ import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/room
 import { deferred } from '../../threads/open/test-utils/deferred';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
-import { pendingUploadSendsAtom, takeSendDraftSnapshot } from '../pendingUploadSend';
+import { pendingUploadSendsAtom } from '../pendingUploadSend';
+import { takeSendDraftSnapshot } from '../recoverUploadDraft';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   useRoomInputSendSessionController,

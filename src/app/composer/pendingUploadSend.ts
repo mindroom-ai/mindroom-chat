@@ -1,7 +1,6 @@
 import { atom, type createStore } from 'jotai';
 import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
-import { isEmptyEditor } from '../editor/utils';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { AttachmentBatch } from './roomInputAttachmentAccess';
 import type { TUploadContent } from '../matrix/matrix';
@@ -19,22 +18,6 @@ export type SendDraftSnapshot = {
   externalVoice?: TUploadContent;
 };
 
-/** Project the recoverable draft, not the press-time caption and its attachment expectations. */
-export const projectDraft = (fragment?: Descendant[], batch?: AttachmentBatch) => {
-  batch?.pruneWithdrawnPastes(fragment);
-  return fragment && !isEmptyEditor({ children: fragment }) ? fragment : undefined;
-};
-
-export const takeSendDraftSnapshot = (
-  draft?: SendDraftSnapshot,
-  stop?: PendingUploadStop,
-  batch?: AttachmentBatch
-) => {
-  if (!draft) return undefined;
-  const fragment = (stop === 'dispose' ? draft.fragmentOnDispose : undefined) ?? draft.fragment;
-  draft.fragment = draft.fragmentOnDispose = undefined;
-  return projectDraft(fragment, batch);
-};
 export type PendingUploadSend = {
   room: Room;
   fromCompact?: boolean;
@@ -81,7 +64,7 @@ export const claimPendingUpload = (
     PendingUploadSend,
     'room' | 'caption' | 'batch' | 'fromCompact' | 'rollback' | 'captionDraft'
   >,
-  onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
+  onFinish: (stop?: PendingUploadStop) => void
 ): PendingUploadSend | undefined => {
   if (store.get(pendingUploadSendsAtom).has(key) || isClientClosed(mx)) return undefined;
   const publish = (value?: PendingUploadSend) => {
@@ -114,12 +97,7 @@ export const claimPendingUpload = (
       if (stop) pending.abortSession?.(stop);
       if (restore && pending.rollback) pending.rollback(stop);
       else if (!pending.abortSession) pending.batch.settle();
-      const fragment =
-        restore && !pending.rollback
-          ? takeSendDraftSnapshot(pending.captionDraft, stop, pending.batch)
-          : undefined;
-      if (fragment) onFinish(stop, fragment);
-      else onFinish(stop);
+      onFinish(stop);
     },
   };
   const unhook = onClientClose(mx, () => pending.finish('dispose'));
