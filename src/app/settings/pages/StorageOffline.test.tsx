@@ -13,21 +13,40 @@ vi.mock('../../account/lifecycle/sessionLifecycle', async (original) => ({
   ...(await original<typeof import('../../account/lifecycle/sessionLifecycle')>()),
   clearAllCacheAndReload: vi.fn(),
 }));
-vi.mock('./PrefetchSettings', () => ({
-  PrefetchSettings: () => null,
-  SelectPrefetchScope: () => null,
-}));
 vi.mock('./StorageStatusCard', () => ({ StorageStatusCard: () => null }));
 
 afterEach(cleanup);
 
-it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
+const renderStorage = () => {
   const client = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
   render(
     <MatrixClientProvider value={client}>
       <StorageOffline requestClose={vi.fn()} />
     </MatrixClientProvider>
   );
+  return client;
+};
+
+it('places one prefetch picker below its description, next to the history guidance', () => {
+  renderStorage();
+  const pickers = screen
+    .getAllByRole('button')
+    .filter((button) => button.getAttribute('aria-description') === 'Prefetch scope');
+  expect(pickers).toHaveLength(1);
+  const picker = pickers[0]!;
+  const guidance = screen.getByText('Include more history');
+  const description = screen.getByText('Which rooms are kept ready in the background');
+
+  const tile = picker.closest('[data-setting-id]');
+  expect(tile?.getAttribute('data-setting-id')).toBe('prefetchScope');
+  expect(guidance.closest('[data-sequence-card]')?.nextElementSibling).toBe(
+    picker.closest('[data-sequence-card]')
+  );
+  expect(description.parentElement?.nextElementSibling).toBe(picker.parentElement);
+});
+
+it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
+  const client = renderStorage();
   const clear = screen.getByRole('button', { name: 'Clear Cache' });
   vi.mocked(clearAllCacheAndReload)
     .mockRejectedValueOnce(new MeetingCaptureInProgress())

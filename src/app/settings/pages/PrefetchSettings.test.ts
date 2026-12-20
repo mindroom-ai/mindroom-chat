@@ -73,11 +73,13 @@ vi.mock('../../ui/SettingTile', () => ({
     focusId,
     title,
     description,
+    children,
     after,
   }: {
     focusId?: string;
     title: string;
     description?: string;
+    children?: React.ReactNode;
     after?: React.ReactNode;
   }) =>
     React.createElement(
@@ -87,6 +89,7 @@ vi.mock('../../ui/SettingTile', () => ({
         'data-title': title,
         'data-description': description,
       },
+      children,
       after
     ),
 }));

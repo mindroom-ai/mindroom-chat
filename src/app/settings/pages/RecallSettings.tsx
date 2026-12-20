@@ -27,7 +27,6 @@ import {
   type RecallSettingsValue,
 } from '../../search/recallSettings';
 import type { RecallProvider } from '../../search/recallProvider';
-import { SelectPrefetchScope } from './PrefetchSettings';
 
 const MODE_LABELS = {
   off: 'recall.off',
@@ -121,12 +120,7 @@ export function RecallSettings({ className }: { className?: string }) {
           }}
         />
       )}
-      <SettingTile
-        title={t('recall.download')}
-        description={t('recall.downloadDescription')}
-        after={<SelectPrefetchScope />}
-        wrapAfter
-      />
+      <SettingTile title={t('recall.download')} description={t('recall.downloadDescription')} />
     </SequenceCard>
   );
 }
