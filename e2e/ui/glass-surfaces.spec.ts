@@ -740,18 +740,29 @@ test('real controls keep focus, editing, playback, and narrow layout', async ({ 
 });
 
 // A backdrop layer here paints over sibling unread badges in the clipped phone drawer in WebKit.
-test('rail buttons and resting utility chips have no glass depth @webkit', async ({ page }) => {
+test('outlined rail buttons drop backdrop-filter while keeping their glass rim @webkit', async ({
+  page,
+}) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html?theme=dark');
   const workspace = page.getByRole('button', { name: 'Open workspace' });
   await expect(workspace).toBeVisible();
-  await expectNoGlassDepth(workspace);
+  await expect(workspace).toHaveCSS('backdrop-filter', 'none');
   expect(
-    await workspace.evaluate((node) =>
-      getComputedStyle(node).getPropertyValue('-webkit-backdrop-filter')
-    )
-  ).toMatch(/^(none|)$/);
+    await workspace.evaluate((node) => {
+      const webkitFilter = getComputedStyle(node).getPropertyValue('-webkit-backdrop-filter');
+      const rim = getComputedStyle(node, '::before');
+      return { webkitFilter, rim: rim.backgroundImage, display: rim.display, content: rim.content };
+    })
+  ).toEqual({
+    webkitFilter: expect.stringMatching(/^(none|)$/),
+    rim: expect.stringContaining('linear-gradient('),
+    display: expect.not.stringMatching(/^none$/),
+    content: expect.not.stringMatching(/^none$/),
+  });
   await expect(workspace).toHaveCSS('background-image', 'none');
+});
 
+test('resting utility chips have no glass depth @webkit', async ({ page }) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html?controls&theme=dark');
   const utility = page.getByRole('button', { name: 'Utility', exact: true });
   const filled = page.getByRole('button', { name: 'Filled utility', exact: true });

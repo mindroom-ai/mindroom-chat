@@ -173,7 +173,7 @@ export function ThreadBannerActions({
   const resolveAriaLabel = t(isResolved ? 'thread.resolved' : 'thread.resolve');
   const resolveLabel = isResolved ? (resolvedByLabel ?? resolveAriaLabel) : resolveAriaLabel;
   return (
-    <Box className={css.RowActions} alignItems="Center" gap="100" shrink="No">
+    <Box className={css.RowActions} alignItems="Center" shrink="No">
       {before}
       <IconTooltip label={moreLabel}>
         {(triggerRef) => (
