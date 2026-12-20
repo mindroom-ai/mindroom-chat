@@ -381,10 +381,22 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
       return now;
     };
 
+    const focusOutsideAndExpectCollapsed = async () => {
+      const navigation = page
+        .locator('[data-phone-top-bar]')
+        .getByRole('button', { name: 'Navigation', exact: true });
+      // Blurring to the body lets the overlay restore focus to More actions.
+      await navigation.focus();
+      await expect(composer(page), 'closed and unfocused, it folds').toHaveAttribute(
+        'data-composer-expanded',
+        'false'
+      );
+      await expect(navigation).toBeFocused();
+    };
+    await focusOutsideAndExpectCollapsed();
+
     // An empty composer whose menu is open stays expanded under it, past the press's hold,
     // although iOS took focus from the text and the menu opened without focus.
-    await more.blur();
-    await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'false');
     await tap(more);
     await expect(menu).toBeVisible();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -396,11 +408,7 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(more).toBeFocused();
-    await more.blur();
-    await expect(composer(page), 'closed and unfocused, it folds').toHaveAttribute(
-      'data-composer-expanded',
-      'false'
-    );
+    await focusOutsideAndExpectCollapsed();
 
     await tap(textBox(page));
     await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'true');

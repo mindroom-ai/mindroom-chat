@@ -432,11 +432,21 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
     const name = chats.locator('> :last-child');
     expect(await name.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
     const zoom = setting(dialog, 'pageZoom').getByRole('button');
+    const focusShadow = /0px 0px 0px 4px/;
+    await expect(zoom).not.toHaveCSS('box-shadow', focusShadow);
     await zoom.focus();
-    await expect(zoom).toHaveCSS('outline-style', 'solid');
+    await expect(zoom).toBeFocused();
+    await expect(zoom).toHaveCSS('box-shadow', focusShadow);
+    await expect(zoom).toHaveCSS('outline-style', 'none');
     expect(await zoom.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(
       'none'
     );
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(zoom).toHaveCSS('outline-style', 'solid');
+    await expect(zoom).toHaveCSS('outline-width', '2px');
+    await page.emulateMedia({ forcedColors: 'none' });
+    await expect(zoom).toHaveCSS('outline-style', 'none');
+    await expect(zoom).toHaveCSS('box-shadow', focusShadow);
   }
 
   const lines = await pageLines(dialog);
