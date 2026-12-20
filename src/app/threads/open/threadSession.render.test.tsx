@@ -24,11 +24,18 @@ import {
   loadCachedThreadEvent,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
+import {
+  loadCachedThreadEvent as readCachedThreadEvent,
+  saveThreadEventsToCache,
+} from '../../event-store/cache/db/cacheStoreEvents';
+import * as detachedCache from '../../event-store/cache/detachedCachedEvent';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   captureRecallObservation,
+  filterRecallObservations,
   recordRecallSync,
+  revokeRecallAccess,
 } from '../../event-store/cache/db/cacheStoreRecallAccess';
 import {
   getThreadOpenSeedSnapshot,
@@ -283,12 +290,11 @@ const makeReaderRoom = (timelineSupport = false) => {
   return { mx, room };
 };
 
-const savedReplyFixture = async () => {
-  const { mx, room } = makeReaderRoom();
+const joinReaderRoom = (mx: ThreadOpenRuntime['mx'], room: Room, memberId: string) => {
   const user = mx.getSafeUserId();
   room.currentState.setStateEvents([
     new MatrixEvent({
-      event_id: '$first-join',
+      event_id: memberId,
       room_id: room.roomId,
       origin_server_ts: 1,
       state_key: user,
@@ -298,6 +304,11 @@ const savedReplyFixture = async () => {
     }),
   ]);
   room.updateMyMembership(KnownMembership.Join);
+};
+
+const savedReplyFixture = async () => {
+  const { mx, room } = makeReaderRoom();
+  joinReaderRoom(mx, room, '$first-join');
   const event = threadMessage(room.roomId, '$saved', 2, { threadId: '$root', body: 'Saved reply' });
   const reply = { ...event.event, event_id: '$saved', origin_server_ts: 2 };
   const grant = await captureRecallObservation(sessionFor(mx), mx, room);
@@ -737,129 +748,228 @@ it.each([true, false])(
   }
 );
 
-it.each(['current', 'denied', 'reset', 'gesture'] as const)(
-  'only highlights an authorized unlinked SDK context in the current open (%s)',
-  async (mode) => {
-    const { mx, room } = makeReaderRoom(true);
-    const support = Thread.hasServerSideSupport;
-    const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
-    Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
-    let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
-    try {
-      const root = placeholderRoot(room, 2);
-      const thread = room.createThread('$root', root, [], false);
-      thread.initialEventsFetched = true;
-      thread.replayEvents = null;
-      const timelines = thread.getUnfilteredTimelineSet();
-      const live = timelines.getLiveTimeline();
-      const newer = threadMessage(room.roomId, '$newer', 3, {
-        threadId: '$root',
-        body: 'Live reply',
-      });
-      const older: IEvent = {
+it.each([
+  'current',
+  'denied',
+  'reset',
+  'gesture',
+  'saved reopen',
+  'edited reopen',
+  'unobserved edit reopen',
+  'withdrawn reopen',
+  'linked reopen',
+] as const)('only highlights an authorized SDK context target (%s)', async (mode) => {
+  const { mx, room } = makeReaderRoom(true);
+  const connectivity = { onLine: true };
+  vi.stubGlobal('navigator', connectivity);
+  const reopen = mode.endsWith(' reopen');
+  const support = Thread.hasServerSideSupport;
+  const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+  let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
+  try {
+    const root = placeholderRoot(room, 2);
+    const thread = room.createThread('$root', root, [], false);
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    const timelines = thread.getUnfilteredTimelineSet();
+    const live = timelines.getLiveTimeline();
+    const newer = threadMessage(room.roomId, '$newer', 3, {
+      threadId: '$root',
+      body: 'Live reply',
+    });
+    const older: IEvent = {
+      event_id: '$older',
+      room_id: room.roomId,
+      sender: room.myUserId,
+      type: 'm.room.message',
+      origin_server_ts: 2,
+      unsigned: {},
+      content: {
+        body: 'Context reply',
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    const edit: IEvent = {
+      ...older,
+      event_id: '$edit',
+      origin_server_ts: 4,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
+        'm.new_content': { ...older.content, body: 'Edited context reply' },
+      },
+    };
+    const sessionId = sessionFor(mx);
+    if (reopen) {
+      joinReaderRoom(mx, room, `$join-${mode.replaceAll(' ', '-')}`);
+      const grant = await captureRecallObservation(sessionId, mx, room);
+      const observed = mode === 'edited reopen' ? [older, edit] : [older];
+      await saveThreadEventsToCache(sessionId, room.roomId, '$root', [older]);
+      await recordRecallSync(sessionId, room.roomId, grant.forEvents(observed));
+      const ids = observed.map((event) => event.event_id);
+      expect(await filterRecallObservations(sessionId, room.roomId, grant.generation, ids)).toEqual(
+        new Set(ids)
+      );
+      expect(await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older')).toMatchObject({
         event_id: '$older',
-        room_id: room.roomId,
-        sender: room.myUserId,
-        type: 'm.room.message',
-        origin_server_ts: 2,
-        unsigned: {},
-        content: {
-          body: 'Context reply',
-          msgtype: 'm.text',
-          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-        },
+        content: { body: 'Context reply' },
+      });
+      vi.mocked(loadCachedThreadEvent).mockImplementation(readCachedThreadEvent);
+    }
+    timelines.addEventsToTimeline([newer, root], true, false, live, 'live-back');
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async () => {
+      if (!connectivity.onLine) throw new ConnectionError('Offline');
+      return { chunk: [], next_batch: 'context-gap' };
+    });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    const fetch = vi
+      .spyOn(mx, 'fetchRoomEvent')
+      .mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+    const context = deferred<void>();
+    let gesture = 0;
+    const response = context.promise.then(() => {
+      if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+      return {
+        event: older,
+        events_before: [],
+        events_after: [],
+        state: [],
+        start: 'before',
+        end: 'after',
       };
-      timelines.addEventsToTimeline([newer, root], true, false, live, 'live-back');
-      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [], next_batch: 'context-gap' });
-      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
-      const fetch = vi
-        .spyOn(mx, 'fetchRoomEvent')
-        .mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
-      const context = deferred<void>();
-      let gesture = 0;
-      const response = context.promise.then(() => {
-        if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
-        return {
-          event: older,
-          events_before: [],
-          events_after: [],
-          state: [],
-          start: 'before',
-          end: 'after',
-        };
-      });
-      const request = vi.spyOn(mx, 'getEventContext').mockReturnValue(response);
-      const sdk = mx.getEventTimeline.bind(mx);
-      vi.spyOn(mx, 'getEventTimeline').mockImplementation(async (set, id) => {
-        const resolved = await sdk(set, id);
-        if (mode === 'reset') {
-          timelines.resetLiveTimeline('live-back');
-          timelines.addEventsToTimeline(
-            [newer, root],
-            true,
-            false,
-            timelines.getLiveTimeline(),
-            'live-back'
-          );
-        }
-        return resolved;
-      });
-      view = await mountThreadSession({
-        mx,
-        room,
-        eventId: '$older',
-        readGestureGeneration: () => gesture,
-      });
-      expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
-      expect(view.highlight()).toBeFalsy();
-      const history = view.history();
-      const backward = view.backwardToken();
-      const targetRevision = view.targetRevision();
-      if (mode === 'gesture') gesture += 1;
-      await act(async () => context.resolve());
-      expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
-      if (mode === 'reset') expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
-      else expect(fetch).not.toHaveBeenCalled();
-      expect(loadCachedThreadEvent).not.toHaveBeenCalled();
-      expect(view.history()).toBe(history);
-      expect(view.backwardToken()).toBe(backward);
-      if (mode === 'current' || mode === 'gesture') {
-        const indexed = timelines.getTimelineForEvent('$older');
-        expect(indexed).toBeDefined();
-        expect(indexed).not.toBe(live);
-        expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
-        expect(live.getEvents()).not.toContain(timelines.findEventById('$older'));
-        expect(room.getKnownEvent('$older')).toBeUndefined();
+    });
+    const request = vi.spyOn(mx, 'getEventContext').mockReturnValue(response);
+    const sdk = mx.getEventTimeline.bind(mx);
+    const timelineRequest = vi.spyOn(mx, 'getEventTimeline').mockImplementation(async (set, id) => {
+      const resolved = await sdk(set, id);
+      if (mode === 'reset') {
+        timelines.resetLiveTimeline('live-back');
+        timelines.addEventsToTimeline(
+          [newer, root],
+          true,
+          false,
+          timelines.getLiveTimeline(),
+          'live-back'
+        );
       }
-      if (mode === 'current') {
-        expect(view.bodies()).toEqual(['Placeholder root', 'Context reply', 'Live reply']);
-        expect(view.highlight()).toBe('$older');
-        expect(view.targetRevision()).toBe(targetRevision + 1);
-        const displayed = timelines.findEventById('$older');
-        const redact = new MatrixEvent({
-          event_id: '$redaction',
-          room_id: room.roomId,
-          sender: older.sender,
-          type: 'm.room.redaction',
-          content: {},
-          origin_server_ts: 4,
-          redacts: '$older',
-        });
-        await act(async () => room.addLiveEvents([redact], { addToState: false }));
-        expect(displayed?.isRedacted()).toBe(true);
-        expect(view.bodies()).not.toContain('Context reply');
-      } else {
+      return resolved;
+    });
+    view = await mountThreadSession({
+      mx,
+      room,
+      eventId: '$older',
+      readGestureGeneration: () => gesture,
+    });
+    expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
+    expect(view.highlight()).toBeFalsy();
+    const history = view.history();
+    const backward = view.backwardToken();
+    const targetRevision = view.targetRevision();
+    if (mode === 'gesture') gesture += 1;
+    await act(async () => context.resolve());
+    expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+    if (mode === 'reset') expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+    else expect(fetch).not.toHaveBeenCalled();
+    expect(loadCachedThreadEvent).not.toHaveBeenCalled();
+    expect(view.history()).toBe(history);
+    expect(view.backwardToken()).toBe(backward);
+    const indexed = timelines.getTimelineForEvent('$older');
+    const displayed = timelines.findEventById('$older');
+    if (mode === 'current' || mode === 'gesture' || reopen) {
+      expect(indexed).toBeDefined();
+      expect(indexed).not.toBe(live);
+      expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+      expect(live.getEvents()).not.toContain(displayed);
+      expect(room.getKnownEvent('$older')).toBeUndefined();
+    }
+    if (mode === 'current' || reopen) {
+      expect(view.bodies()).toEqual(['Placeholder root', 'Context reply', 'Live reply']);
+      expect(view.highlight()).toBe('$older');
+      expect(view.targetRevision()).toBe(targetRevision + 1);
+    }
+    if (reopen) {
+      if (!indexed || !displayed) throw new Error('Expected the SDK to index the context reply');
+      expect(history.split(' ')).not.toContain('$older');
+      const attempts = timelineRequest.mock.calls.length;
+      const savedRead = vi.spyOn(detachedCache, 'readDetachedCachedEvent');
+      // Back disposes the rendered row, but not this tab's room, thread or SDK index.
+      await view.unmount();
+      connectivity.onLine = false;
+      expect(room.findTimelineEventById('$older')).toBe(displayed);
+      if (mode === 'withdrawn reopen' || mode === 'linked reopen') {
+        await revokeRecallAccess(sessionId, room.roomId);
+      }
+      if (mode === 'edited reopen' || mode === 'unobserved edit reopen') {
+        displayed.makeReplaced(new MatrixEvent(edit));
+      }
+      if (mode === 'linked reopen') {
+        indexed.setNeighbouringTimeline(live, Direction.Forward);
+        live.setNeighbouringTimeline(indexed, Direction.Backward);
+        indexed.setPaginationToken('linked-back', Direction.Backward);
+      }
+      view = await mountThreadSession({ mx, room, eventId: '$older' });
+      await waitForView(() => expect(view?.openSettled()).toBe(true));
+      if (mode !== 'linked reopen') {
+        // Wait for the access check before asserting that an unauthorized row stayed hidden.
+        await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
+      }
+      const body = mode === 'edited reopen' ? 'Edited context reply' : 'Context reply';
+      if (mode === 'withdrawn reopen' || mode === 'unobserved edit reopen') {
         expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
         expect(view.highlight()).toBeFalsy();
+      } else {
+        await waitForView(() => expect(view?.highlight()).toBe('$older'));
+        expect(view.bodies()).toEqual(['Placeholder root', body, 'Live reply']);
+        if (mode !== 'linked reopen') {
+          expect(loadCachedThreadEvent).toHaveBeenCalledExactlyOnceWith(
+            sessionId,
+            room.roomId,
+            '$root',
+            '$older'
+          );
+        }
       }
-    } finally {
-      view?.unmount();
-      Thread.hasServerSideSupport = support;
-      Thread.hasServerSideFwdPaginationSupport = forwardSupport;
+      if (mode === 'linked reopen') {
+        expect(view.history().split(' ')).toContain('$older');
+        expect(view.backwardToken()).toBe('linked-back');
+        expect(loadCachedThreadEvent).not.toHaveBeenCalled();
+      } else {
+        expect(view.history()).toBe(history);
+        expect(view.backwardToken()).toBe(backward);
+        expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+      }
+      expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+      expect(timelineRequest).toHaveBeenCalledTimes(attempts);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(room.getKnownEvent('$older')).toBeUndefined();
+      expect(room.findTimelineEventById('$older')).toBe(displayed);
+      return;
     }
+    if (mode === 'current') {
+      const redact = new MatrixEvent({
+        event_id: '$redaction',
+        room_id: room.roomId,
+        sender: older.sender,
+        type: 'm.room.redaction',
+        content: {},
+        origin_server_ts: 4,
+        redacts: '$older',
+      });
+      await act(async () => room.addLiveEvents([redact], { addToState: false }));
+      expect(displayed?.isRedacted()).toBe(true);
+      expect(view.bodies()).not.toContain('Context reply');
+    } else {
+      expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
+      expect(view.highlight()).toBeFalsy();
+    }
+  } finally {
+    view?.unmount();
+    Thread.hasServerSideSupport = support;
+    Thread.hasServerSideFwdPaginationSupport = forwardSupport;
   }
-);
+});
 
 const hiddenRootCases = [
   ['no model', 404],

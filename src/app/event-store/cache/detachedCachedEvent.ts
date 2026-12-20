@@ -18,7 +18,8 @@ export const readDetachedCachedEvent = async (
   lease: CacheStoreWriteLease,
   id: string,
   routeCurrent: () => boolean,
-  read: () => Promise<Partial<IEvent> | undefined>
+  read: () => Promise<Partial<IEvent> | undefined>,
+  indexed?: MatrixEvent
 ) => {
   const member = recallMembership(mx, room);
   const current = () =>
@@ -52,7 +53,8 @@ export const readDetachedCachedEvent = async (
     const admit = (ids: string[]) =>
       filterRecallObservations(sessionId, room.roomId, generation, ids);
     if ((await admit(initial)).size !== initial.length || !current()) return;
-    const event = await hydrateLoadedEvent(mx, { ...raw, room_id: room.roomId });
+    // Keep the current SDK projection intact; disk authorizes its display, not its content.
+    const event = indexed ?? (await hydrateLoadedEvent(mx, { ...raw, room_id: room.roomId }));
     const edits = [
       event.replacingEvent()?.getId(),
       room.getKnownEvent(id)?.replacingEvent()?.getId(),
