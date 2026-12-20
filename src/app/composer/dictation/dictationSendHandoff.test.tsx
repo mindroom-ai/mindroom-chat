@@ -328,11 +328,9 @@ const makeAttachmentAccess = (
       staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
     }),
     upload: (file) => store.get(roomUploadAtomFamily(file)),
-    append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) => {
-      const accepted: TUploadItem['file'][] = [];
-      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted });
-      return accepted;
-    }),
+    append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) =>
+      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted: scope?.accepted })
+    ),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
     claim: (selection) => {

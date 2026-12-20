@@ -31,7 +31,6 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { prepareNativeIOSSpeech, shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
-import type { TUploadItem } from '../../matrix/state/upload';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { openOverlay } from '../../shortcuts/shortcutDom';

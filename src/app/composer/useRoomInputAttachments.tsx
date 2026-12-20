@@ -314,17 +314,15 @@ export const useRoomInputAttachments = ({
           if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
         });
       const board = getTargetAtom(key);
-      const transferred: TUploadContent[] | undefined = scope?.from ? [] : undefined;
       store.set(board, {
         type: 'PUT',
         item: items,
         from: scope?.from?.rows,
-        accepted: transferred,
+        accepted: scope?.accepted,
         key: scope?.draftKey,
         pasteKey: !durable && key === listKey() ? (current.current.draftKey ?? null) : undefined,
       });
       keepNames(targetRoomId);
-      return transferred;
     };
 
     const detach = (target: string, files: TUploadContent[], withdraw: boolean) => {

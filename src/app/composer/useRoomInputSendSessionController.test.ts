@@ -221,11 +221,8 @@ const TestHarness = ({
           : selectedFilesRef.current,
       }),
       upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
-      append: (_roomId, items, scope) => {
-        const accepted: TUploadContent[] = [];
-        store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted });
-        return accepted;
-      },
+      append: (_roomId, items, scope) =>
+        store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted: scope?.accepted }),
       claim: (items) => claimAttachmentBatch(getDefaultStore(), items, access),
       protectPasteItems: () => () => {},
       subscribe: () => () => {},
@@ -919,7 +916,9 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await api.startSendSession();
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'queued text' } });
-      await api.startSendSession({ batch: api.claim([createUploadItem(queued)]) });
+      const item = createUploadItem(queued);
+      api.selectedFilesRef.current = [...api.selectedFilesRef.current, item];
+      await api.startSendSession({ batch: api.claim([item]) });
     });
     unmount();
     const again = mountAgain();

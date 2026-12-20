@@ -282,8 +282,8 @@ export type RoomInputAttachmentAccess = {
   append: (
     roomId: string,
     items: TUploadItem[],
-    scope?: { from?: StagedList; draftKey?: string }
-  ) => TUploadContent[] | void;
+    scope?: { from?: StagedList; draftKey?: string; accepted?: TUploadContent[] }
+  ) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
@@ -302,11 +302,13 @@ export const transferAttachmentBatch = (
 ) => {
   const origin = batch?.origin;
   if (!batch?.active() || !origin?.board || origin.board === target.board) return;
-  const moved = target.append(roomId, include ? batch.items.filter(include) : batch.items, {
+  const accepted: TUploadContent[] = [];
+  target.append(roomId, include ? batch.items.filter(include) : batch.items, {
     from: origin.board,
+    accepted,
   });
-  if (!moved?.length) return;
-  origin.release(roomId, moved);
+  if (!accepted.length) return;
+  origin.release(roomId, accepted);
   batch.origin = target;
 };
 

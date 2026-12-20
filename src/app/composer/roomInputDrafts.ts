@@ -686,7 +686,9 @@ const createUploadListAtom = (): StagedList => {
               key: source
                 ? source.key
                 : (action.key ??
-                  (item.metadata.mindroomPasteAttachment ? action.pasteKey : undefined)),
+                  (action.pasteKey !== undefined && item.metadata.mindroomPasteAttachment
+                    ? action.pasteKey
+                    : undefined)),
             },
           ];
         });

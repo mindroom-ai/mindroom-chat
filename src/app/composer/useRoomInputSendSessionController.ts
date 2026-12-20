@@ -1559,9 +1559,10 @@ export const useRoomInputSendSessionController = ({
     const parked = offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    const staged = draftView !== undefined && session.batch?.items.length
-      ? new Set(attachments.snapshot(session.roomId).staged.map(({ file }) => file))
-      : undefined;
+    const staged =
+      draftView !== undefined && session.batch?.items.length
+        ? new Set(attachments.snapshot(session.roomId).staged.map(({ file }) => file))
+        : undefined;
     if (
       staged &&
       session.batch?.items.some(({ file }) => !staged.has(file)) &&
