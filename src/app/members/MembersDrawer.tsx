@@ -565,6 +565,7 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
             size="300"
             radii="Pill"
             variant="Surface"
+            fill="Soft"
             outlined
             aria-label={t('featureUi.room.membersDrawer.scrollToTop')}
             onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}

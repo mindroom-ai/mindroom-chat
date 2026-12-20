@@ -527,6 +527,7 @@ export function MessageSearch({
           size="300"
           radii="Pill"
           variant="Surface"
+          fill="Soft"
           outlined
           aria-label={t('mindroomUi.message-search.messageSearch.scrollToTop')}
           onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}

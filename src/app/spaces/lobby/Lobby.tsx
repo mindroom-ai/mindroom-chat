@@ -337,6 +337,7 @@ function LobbyContent() {
             size="300"
             radii="Pill"
             variant="Surface"
+            fill="Soft"
             outlined
             aria-label={t('featureUi.lobby.scrollToTop')}
             onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}

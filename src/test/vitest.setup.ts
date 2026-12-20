@@ -153,6 +153,7 @@ vi.mock('../app/ui/glass/Surface.css', () => ({
   overlaySurface: 'overlay-surface',
   dialogSurface: 'dialog-surface',
   chipSurface: ({ size = '400' }: { size?: '400' | '500' } = {}) => `chip-surface-${size}`,
+  floatingChipSurface: () => 'floating-chip-surface',
   menuSurface: 'menu-surface',
   menuItemSurface: 'menu-item-surface',
   menuDividerSurface: 'surface-menu-divider',

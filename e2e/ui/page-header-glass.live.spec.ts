@@ -190,6 +190,7 @@ for (const [themeId, width] of [
       await expect(main.getByText('24 · Garden plans', { exact: true })).toBeVisible();
       const toTop = page.getByRole('button', { name: 'Scroll to Top', exact: true });
       await expect(toTop).toBeVisible();
+      await expect(toTop).toHaveCSS('background-color', /^rgb\(/);
       expect((await toTop.boundingBox())!.y).toBeGreaterThanOrEqual(
         (await lobbyHeader.boundingBox())!.y + (await lobbyHeader.boundingBox())!.height
       );
