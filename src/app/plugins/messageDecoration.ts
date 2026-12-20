@@ -11,7 +11,12 @@ export type MessageConversation = {
 
 export type MessageDecorationProps = {
   /** The original row's identity, with the content the timeline is currently rendering. */
-  event: PluginEvent & { roomId: string; eventId: string };
+  event: PluginEvent & {
+    roomId: string;
+    eventId: string;
+    /** The confirmed revision shown, or undefined when it has no provable Matrix event ID. */
+    effectiveEventId: string | undefined;
+  };
   conversation: MessageConversation;
   /** Replaceable native prose, if it can be separated from controls. Render it to keep it. */
   children: ReactNode;

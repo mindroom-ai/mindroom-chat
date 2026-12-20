@@ -601,6 +601,9 @@ Keep account-wide effects in `accountSlot` instead.
 `messageDecoration` is a list of components with `MessageDecorationProps` for trusted agent text rendered as a native answer in the full room or thread timeline.
 Quotes, previews, pinned cards, read-only fork history, and answers taken by a `messageRenderer` do not run these components.
 `event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
+`event.effectiveEventId` identifies the confirmed Matrix event whose revision is shown, which is `eventId` for an unedited message.
+It follows the displayed revision even when a newer edit has identical text or is still held back during a scroll.
+The field is always present and is `undefined` for ephemeral frames and provisional or otherwise unprovable revisions.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.

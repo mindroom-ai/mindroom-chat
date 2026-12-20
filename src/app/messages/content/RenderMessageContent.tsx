@@ -127,6 +127,7 @@ type RenderMessageContentProps = BodyOptions & {
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   messageConversation?: MessageConversation;
+  effectiveEventId?: string;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
@@ -186,6 +187,7 @@ function CoreMessageContent({
   passiveApprovals,
   disableRunErrorUi,
   messageConversation,
+  effectiveEventId,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
   content: Content;
@@ -300,7 +302,12 @@ function CoreMessageContent({
       pluginEvent.type === 'm.room.message' &&
       (type === MsgType.Text || type === MsgType.File)
         ? {
-            event: { ...pluginEvent, eventId: pluginEvent.eventId, roomId: pluginEvent.roomId },
+            event: {
+              ...pluginEvent,
+              eventId: pluginEvent.eventId,
+              roomId: pluginEvent.roomId,
+              effectiveEventId,
+            },
             conversation: messageConversation,
           }
         : undefined,
