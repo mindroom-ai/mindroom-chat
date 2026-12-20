@@ -3,6 +3,7 @@ export {
   bindRecallAccess,
   filterRecallObservations,
   recallMembership,
+  readExactRecallEvidence,
   readRecallVerification,
   readRoomHistoryCoverage,
 } from './db/cacheStoreRecallAccess';

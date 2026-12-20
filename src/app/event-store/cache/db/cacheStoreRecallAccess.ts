@@ -20,6 +20,7 @@ import { isCacheWritable } from '../cacheHealth';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
+import { loadKnownRedactedRelationEventIds } from './cacheStoreRedactions';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import {
@@ -278,11 +279,19 @@ export async function filterRecallObservations(
   sessionId: string,
   roomId: string,
   generation: string | null,
-  ids: readonly string[],
-  store?: IDBObjectStore
+  ids: readonly string[]
 ): Promise<ReadonlySet<string>> {
   if (!generation || !ids.length) return new Set();
-  const meta = store ?? (await open(sessionId)).transaction(META_STORE).objectStore(META_STORE);
+  const meta = (await open(sessionId)).transaction(META_STORE).objectStore(META_STORE);
+  return readRecallReceipts(meta, roomId, generation, ids);
+}
+
+async function readRecallReceipts(
+  meta: IDBObjectStore,
+  roomId: string,
+  generation: string,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
   const [access, observed] = await Promise.all([
     requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, ACCESS))),
     Promise.all(
@@ -296,6 +305,25 @@ export async function filterRecallObservations(
   ]);
   if (!accessForGeneration(access, generation)) return new Set();
   return new Set(observed.filter((id): id is string => id !== undefined));
+}
+
+/** Read independent tombstones and any required receipts in the same snapshot. */
+export async function readExactRecallEvidence(
+  sessionId: string,
+  roomId: string,
+  ids: readonly string[],
+  generation?: string
+) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const [admitted, redacted] = await Promise.all([
+    generation ? readRecallReceipts(meta, roomId, generation, ids) : new Set<string>(),
+    new Promise<ReadonlySet<string>>((resolve, reject) =>
+      loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
+    ),
+  ]);
+  return { admitted, redacted };
 }
 
 /** Pin the membership before starting an authenticated request, not after it returns. */

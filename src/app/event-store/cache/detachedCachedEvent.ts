@@ -3,34 +3,14 @@ import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import { openCacheStore } from './db/cacheStoreDb';
-import { requestResult } from './db/cacheStorePages';
-import { buildRedactedRelationMetaKey, META_STORE } from './db/cacheStoreSchema';
 import {
   bindRecallAccess,
-  filterRecallObservations,
   isCacheStoreWriteLeaseCurrent,
+  readExactRecallEvidence,
   recallMembership,
   type CacheStoreWriteLease,
 } from './eventRepository';
 import { decryptLoadedEvent, hydrateLoadedEvent } from './useRoomEvent';
-
-const readMeta = async (sessionId: string) =>
-  (await openCacheStore(sessionId, false))?.transaction(META_STORE).objectStore(META_STORE);
-
-// A tombstone is authoritative even when there is no receipt for the redacted event.
-const readRedactions = async (meta: IDBObjectStore, roomId: string, ids: string[]) => {
-  const redacted = new Set<string>();
-  await Promise.all(
-    [...new Set(ids)].map(async (id) => {
-      if (
-        (await requestResult(meta.getKey(buildRedactedRelationMetaKey(roomId, id)))) !== undefined
-      )
-        redacted.add(id);
-    })
-  );
-  return redacted;
-};
 
 const permitsAppliedEdit = (event: MatrixEvent, permits: (id: string) => boolean) => {
   const edit = getAppliedEdit(event);
@@ -96,18 +76,17 @@ export const readDetachedCachedEvent = async (
     const editId = bundle?.event_id;
     if (bundle && !editId) return;
     const initial = editId ? [id, editId] : [id];
-    const observe = async (ids: string[]) => {
-      const meta = await readMeta(sessionId);
-      if (!meta) throw new Error('History cache unavailable');
-      const [admitted, redacted] = await Promise.all([
-        filterRecallObservations(sessionId, room.roomId, generation, ids, meta),
-        readRedactions(meta, room.roomId, ids),
-      ]);
-      return { admitted, redacted };
-    };
+    const observe = (ids: string[]) =>
+      readExactRecallEvidence(sessionId, room.roomId, ids, generation);
     if (!indexed) {
-      const { admitted, redacted } = await observe(initial);
-      if (admitted.size !== initial.length || redacted.size || !current()) return;
+      const evidence = await observe(initial);
+      if (
+        !evidence ||
+        evidence.admitted.size !== initial.length ||
+        evidence.redacted.size ||
+        !current()
+      )
+        return;
     }
     const savedRaw = { ...raw, room_id: room.roomId };
     const event = indexed ?? (await hydrateLoadedEvent(mx, savedRaw));
@@ -115,10 +94,9 @@ export const readDetachedCachedEvent = async (
     const indexedEditId = indexedEdit?.getId();
     const known = room.getKnownEvent(id);
     const edits = [getAppliedEdit(event)?.getId(), known && getAppliedEdit(known)?.getId()];
-    const { admitted, redacted } = await observe([
-      ...initial,
-      ...edits.flatMap((edit) => edit ?? []),
-    ]);
+    const evidence = await observe([...initial, ...edits.flatMap((edit) => edit ?? [])]);
+    if (!evidence) return;
+    const { admitted, redacted } = evidence;
     const permitsSource = (source: string) =>
       admitted.has(source) && !redacted.has(source) && !isKnownRedactedEventId(room, source);
     const permitsSaved = () => current() && initial.every(permitsSource);
@@ -155,11 +133,11 @@ export const resolveIndexedServerRevision = async (
     if (!id || raw.sender !== event.getSender() || raw.type !== event.getWireType()) return;
     const previous = getAppliedEdit(event);
     const editId = getSameSenderBundledEdit(raw)?.event_id;
-    const meta = lease && (await readMeta(lease.sessionId));
-    const redacted =
-      meta && (await readRedactions(meta, room.roomId, editId ? [id, editId] : [id]));
+    const evidence =
+      lease &&
+      (await readExactRecallEvidence(lease.sessionId, room.roomId, editId ? [id, editId] : [id]));
     const isReadable = (source: string) =>
-      !redacted?.has(source) && !isKnownRedactedEventId(room, source);
+      !evidence?.redacted.has(source) && !isKnownRedactedEventId(room, source);
     const permits = () =>
       current() &&
       isReadable(id) &&
