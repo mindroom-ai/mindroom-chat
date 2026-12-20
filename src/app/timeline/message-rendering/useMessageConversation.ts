@@ -25,7 +25,7 @@ export function indexMessageConversations(
     threadId ??
     event.threadRootId ??
     (event.isThreadRoot || roots.has(eventId) ? eventId : undefined);
-  const index = (event: MatrixEvent, relations?: EditRelations, thread?: string) => {
+  const confirmedMessageId = (event: MatrixEvent, relations?: EditRelations) => {
     const id = event.getId();
     const kind = getTimelineMessageKind(event.getType());
     if (
@@ -43,25 +43,38 @@ export function indexMessageConversations(
       getLatestMessageContent(event, getEditedEvent(id, event, relations)).msgtype === 'm.notice'
     )
       return;
-    latest.set(thread ?? scope(event, id), id);
+    return id;
   };
-  for (const event of events) index(event, timelineSet);
-  if (room) {
-    // Threads view omits replies from its room rows, but the known roots still own those replies.
-    for (const root of latest.keys()) {
-      const thread = root && room.getThread(root);
-      if (!thread) continue;
-      const relations = thread.getUnfilteredTimelineSet();
-      for (const reply of getThreadTimelineEvents(thread)) {
-        if (reply.getId() === root || isThreadRowSideband(reply, thread.room)) continue;
-        index(reply, relations, root);
-      }
-    }
+  for (const event of events) {
+    const id = confirmedMessageId(event, timelineSet);
+    if (id) latest.set(scope(event, id), id);
   }
+  // Threads can show a listed root outside the room history, so resolve only requested threads.
+  const sdkThreads = new Map<string, { latestReplyId?: string } | undefined>();
   return (event: MatrixEvent, eventId: string): MessageConversation => {
     const root = scope(event, eventId);
-    const latestEventId = latest.get(root) ?? eventId;
-    return { threadId: root, latestEventId, isLatestInConversation: eventId === latestEventId };
+    const target = root ?? eventId;
+    if (room && !sdkThreads.has(target)) {
+      const thread = room.getThread(target);
+      const relations = thread?.getUnfilteredTimelineSet();
+      const reply =
+        thread &&
+        getThreadTimelineEvents(thread).findLast(
+          (candidate) =>
+            candidate.getId() !== target &&
+            !isThreadRowSideband(candidate, thread.room) &&
+            confirmedMessageId(candidate, relations) !== undefined
+        );
+      sdkThreads.set(target, thread ? { latestReplyId: reply?.getId() } : undefined);
+    }
+    const sdkThread = sdkThreads.get(target);
+    const conversationRoot = root ?? (sdkThread ? target : undefined);
+    const latestEventId = sdkThread?.latestReplyId ?? latest.get(conversationRoot) ?? eventId;
+    return {
+      threadId: conversationRoot,
+      latestEventId,
+      isLatestInConversation: eventId === latestEventId,
+    };
   };
 }
 

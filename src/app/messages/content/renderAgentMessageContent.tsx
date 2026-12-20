@@ -676,7 +676,7 @@ function AgentTextMessage({
             customBody={props.customBody}
             canFold={resolved.canFold}
             foldCompactions={foldCompactions}
-            decoration={options.decoration}
+            decoration={resolved.isCompleteContent ? options.decoration : undefined}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
             canvasBody={

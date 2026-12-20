@@ -45,6 +45,7 @@ import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
   conversationUnderThreadAtom,
+  ParkedConversationContext,
 } from '../navigation/conversationCover';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useInert } from '../lib/hooks/useInert';
@@ -334,6 +335,7 @@ export function RoomView(props: RoomViewProps) {
   // Under a plugin's cover, behind a side panel or under the thread column filling the page, the
   // composer takes no keys.
   const covered = useAtomValue(conversationCoveredAtom);
+  const parked = useContext(ParkedConversationContext);
   // A side panel in the page's place hides the thread column too; a plugin's cover leaves it.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   // A Compact send whose root opens its thread: the focus, in the room's composer as it went, goes
@@ -786,7 +788,11 @@ export function RoomView(props: RoomViewProps) {
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>
         )}
-        timeline={<RoomTimeline {...timelineProps} />}
+        timeline={
+          <ParkedConversationContext value={parked || covered}>
+            <RoomTimeline {...timelineProps} />
+          </ParkedConversationContext>
+        }
         focusConversation={focusConversation}
         canCancelJobs={canCancelJobs}
         notice={<ComposerNotice room={room} tombstone={tombstone} canMessage={canMessage} />}

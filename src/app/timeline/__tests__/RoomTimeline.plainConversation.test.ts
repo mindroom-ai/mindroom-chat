@@ -23,6 +23,7 @@ import {
   makeTimeline,
   messageContentMock,
   reactionOrEditEventMock,
+  roomThreadListThreadsMock,
   roomThreadOverviewType,
   settingsState,
   stateEventsByTypeMock,
@@ -252,6 +253,48 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     } finally {
       act(() => renderer?.unmount());
       setKnownMindroomAgents(viewer, new Set());
+    }
+  });
+
+  it('uses a listed-only root’s loaded reply in the sorted Threads view', async () => {
+    const root = makeEvent('$listed-root', {
+      sender: '@mindroom_sample:example.org',
+      isThreadRoot: true,
+      content: { msgtype: 'm.text', body: 'Field guide' },
+    });
+    const reply = makeEvent('$listed-reply', {
+      threadRootId: '$listed-root',
+      relation: { rel_type: 'm.thread', event_id: '$listed-root' },
+      ts: 2,
+    });
+    const room = makeRoom({ liveEvents: [makeEvent('$unrelated', { ts: 3 })] });
+    const thread = room.createThread('$listed-root', root, [reply]);
+    Object.assign(thread, {
+      findEventById: (id: string) => (id === root.getId() ? root : undefined),
+    });
+    roomThreadListThreadsMock.push(thread);
+    messageContentMock.render = (id, { messageConversation }) =>
+      React.createElement('span', {
+        'data-conversation-row': id,
+        'data-latest-thread-event': messageConversation?.latestEventId,
+      });
+    const renderer = await renderThreadedView(
+      true,
+      { ...createDefaultThreadFilterState(), sortBy: 'lastReply', freeText: 'Field guide' },
+      { room }
+    );
+    try {
+      expect(
+        room
+          .getLiveTimeline()
+          .getEvents()
+          .map((event) => event.getId())
+      ).toEqual(['$unrelated']);
+      expect(getRenderedEventIds(renderer)).toEqual(['$listed-root']);
+      const shown = renderer.root.findByProps({ 'data-conversation-row': '$listed-root' });
+      expect(shown.props['data-latest-thread-event']).toBe('$listed-reply');
+    } finally {
+      act(() => renderer.unmount());
     }
   });
 

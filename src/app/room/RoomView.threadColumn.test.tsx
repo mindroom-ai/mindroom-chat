@@ -41,6 +41,8 @@ import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayer
 import { PanelRow } from '../members/PanelRow';
 import type { RoomInputProps } from '../composer/RoomInput';
 import type { RoomHeaderSlotComponent } from '../plugins/registry';
+import type { MessageDecorationProps } from '../plugins/messageDecoration';
+import { DecoratedAnswer } from '../messages/content/DecoratedAnswer';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { RoomView, type RoomViewProps } from './RoomView';
 import type { RoomViewHeaderProps } from './RoomViewHeader';
@@ -76,6 +78,9 @@ const state = vi.hoisted(() => ({
   // How often the thread's view and the plugin cover mounted.
   viewMounts: 0,
   viewRenders: 0,
+  coverTest: false,
+  covered: false,
+  coverChange: undefined as (() => void) | undefined,
   pollTarget: vi.fn<(target: string) => void>(),
   coverMounts: 0,
   // The room composer's report of a sent room message.
@@ -187,25 +192,59 @@ vi.mock('./RoomViewHeader', () => ({
 }));
 // A plugin of the build whose header slot shows a marker.
 vi.mock('../plugins/pluginEntries', async () => {
-  const { useEffect } = await import('react');
+  const { useEffect, useState } = await import('react');
   function Marker({ headerRef }: ComponentProps<RoomHeaderSlotComponent>) {
     useEffect(() => {
       state.slotHeader = headerRef.current;
     }, [headerRef]);
     return <div data-testid="header-slot" />;
   }
+  function Detail({ event, children }: MessageDecorationProps) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        {children}
+        <button type="button" onClick={() => setOpen(true)}>
+          Open {event.eventId}
+        </button>
+        {open && createPortal(<div role="dialog">{event.eventId} detail</div>, document.body)}
+      </>
+    );
+  }
   return {
-    pluginEntries: [{ id: 'example', version: '1.0.0', plugin: { roomHeaderSlot: [Marker] } }],
+    pluginEntries: [
+      {
+        id: 'example',
+        version: '1.0.0',
+        plugin: {
+          roomHeaderSlot: [Marker],
+          messageDecoration: [Detail],
+          conversationCovers: [
+            {
+              covers: () => state.covered,
+              subscribe: (_room: Room, onChange: () => void) => {
+                state.coverChange = onChange;
+                return () => {
+                  state.coverChange = undefined;
+                };
+              },
+              Component: () => <button type="button">Cover action</button>,
+            },
+          ],
+        },
+      },
+    ],
   };
 });
-vi.mock('./ConversationCover', async () => {
+vi.mock('./ConversationCover', async (importOriginal) => {
   const { useEffect } = await import('react');
+  const { ConversationCover } = await importOriginal<typeof import('./ConversationCover')>();
   return {
-    ConversationCover: () => {
+    ConversationCover: (props: ComponentProps<typeof ConversationCover>) => {
       useEffect(() => {
         state.coverMounts += 1;
       }, []);
-      return null;
+      return state.coverTest ? <ConversationCover {...props} /> : null;
     },
   };
 });
@@ -242,6 +281,12 @@ vi.mock('../timeline/RoomTimeline', async () => {
       return (
         <div data-testid="messages">
           {props.threadHeader}
+          {state.coverTest && (
+            <>
+              <button type="button">Native control</button>
+              {answer('$room-answer')}
+            </>
+          )}
           {!state.thread && state.cards && <Cards ids={state.cards} />}
         </div>
       );
@@ -357,6 +402,7 @@ vi.mock('./ThreadView', async () => {
           )}
           {header}
           <div ref={reply} contentEditable suppressContentEditableWarning aria-label="Reply" />
+          {state.coverTest && answer('$column-answer')}
           {/* A menu it opens renders outside it, as the app's menus and dialogs do. */}
           {createPortal(<button type="button">Column menu item</button>, document.body)}
         </div>
@@ -419,6 +465,9 @@ beforeEach(() => {
   state.dropped = [];
   state.viewMounts = 0;
   state.coverMounts = 0;
+  state.coverTest = false;
+  state.covered = false;
+  state.coverChange = undefined;
   state.openFocus = [];
   state.cards = undefined;
   state.enterLiveRoomPeek = undefined;
@@ -539,6 +588,50 @@ it("shows the plugins' header slot once, under the header people see, as the col
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(screen.getByTestId('thread-column').dataset.filled).toBeUndefined();
   expect(slotInColumn()).toBe(false);
+});
+
+const answer = (eventId: string) => (
+  <DecoratedAnswer
+    event={{
+      eventId,
+      effectiveEventId: eventId,
+      roomId: room.roomId,
+      sender: '@agent:example.org',
+      type: 'm.room.message',
+      content: {},
+    }}
+    conversation={{ latestEventId: eventId, isLatestInConversation: true }}
+  >
+    Native prose
+  </DecoratedAnswer>
+);
+
+it('withdraws only the room answer portal under a subscribed cover', () => {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
+  state.coverTest = true;
+  renderView();
+  const timeline = screen.getByTestId('messages');
+  const native = screen.getByRole('button', { name: 'Native control' });
+  native.focus();
+  fireEvent.click(screen.getByRole('button', { name: 'Open $room-answer' }));
+  const portal = screen.getByRole('dialog');
+  expect(portal.parentElement).toBe(document.body);
+  const setCover = (covered: boolean) =>
+    act(() => {
+      state.covered = covered;
+      state.coverChange!();
+    });
+  setCover(true);
+  expect(screen.getByRole('button', { name: 'Cover action' })).toBeDefined();
+  expect(document.activeElement?.hasAttribute('data-conversation-cover')).toBe(true);
+  expect(portal.isConnected).toBe(false);
+  expect(screen.getByRole('button', { name: 'Open $column-answer' })).toBeDefined();
+  expect(within(timeline).getByText('Native control')).toBe(native);
+  setCover(false);
+  expect(screen.getByTestId('messages')).toBe(timeline);
+  expect(screen.getByRole('button', { name: 'Open $room-answer' })).toBeDefined();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(native);
 });
 
 it('offers the poll action for only the visible foreground composer', () => {

@@ -1,4 +1,4 @@
-import { use, type ContextType, type ReactNode } from 'react';
+import { use, type ContextType } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type { PluginEvent } from '../../plugins/messageRenderers';
+import type { MessageDecorationProps } from '../../plugins/messageDecoration';
+import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
 import { RenderMessageContent } from './RenderMessageContent';
 import { FileDownloadButton } from './FileHeader';
 import { PasteAttachmentsContext } from '../pasteAttachments';
@@ -21,13 +23,15 @@ vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOrigina
 // on a chart until the chart has its series, as a reply that streams in does.
 vi.mock('../../plugins/pluginEntries', () => {
   const pending = new Promise<never>(() => undefined);
-  const Decorate = ({ event, children }: { event: PluginEvent; children?: ReactNode }) => {
+  const Decorate = ({ event, children }: MessageDecorationProps) => {
     if (event.content.decoration === 'throw') throw new Error('Failed decoration');
     if (event.content.decoration === 'wait') return use(pending);
     return (
       <>
         {event.content.decoration === 'alternate' && children ? 'Alternate prose' : children}
-        <span>Reading detail for {event.eventId}</span>
+        <span data-effective-event-id={event.effectiveEventId}>
+          Reading detail for {event.eventId}
+        </span>
       </>
     );
   };
@@ -138,6 +142,7 @@ describe('RenderMessageContent with client plugins', () => {
       pasteContext,
       timelineAnswer = false,
       passive = false,
+      effectiveEventId,
     }: {
       config?: ClientConfig;
       original?: IContent;
@@ -146,6 +151,7 @@ describe('RenderMessageContent with client plugins', () => {
       pasteContext?: ContextType<typeof PasteAttachmentsContext>;
       timelineAnswer?: boolean;
       passive?: boolean;
+      effectiveEventId?: string;
     } = {}
   ) => {
     const mEvent = new MatrixEvent({
@@ -165,6 +171,7 @@ describe('RenderMessageContent with client plugins', () => {
                 messageConversation: { latestEventId: '$message', isLatestInConversation: true },
               })}
               passive={passive}
+              effectiveEventId={effectiveEventId}
               mEvent={mEvent}
               displayName="Sender"
               msgType={String(content.msgtype)}
@@ -321,6 +328,54 @@ describe('RenderMessageContent with client plugins', () => {
         renderer!.root.findAllByType('a').map((item) => (item.props as { href: string }).href)
       ).toContain('https://example.org/guide');
     }
+  });
+
+  it('withdraws the whole decoration while an edit still shows the previous full sidecar', async () => {
+    const preview = (revision: string) => ({
+      msgtype: 'm.file',
+      body: `Preview ${revision}`,
+      url: `mxc://example.org/reading-${revision}`,
+      info: { mimetype: 'application/json' },
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    const first = preview('first');
+    const second = { ...preview('second'), body: '' };
+    const fullFirst = text({
+      body: 'First full response',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>First full response</p>',
+    });
+    await hydrateLongTextSource(
+      getLongTextSource(first)!,
+      async () => JSON.stringify(fullFirst),
+      mx
+    );
+    let finish!: (content: IContent) => void;
+    const pending = new Promise<IContent>((resolve) => {
+      finish = resolve;
+    });
+    vi.spyOn(attachmentRepository, 'hydrateCachedLongText').mockImplementation((_mx, source) =>
+      source.mxcUri === second.url ? pending : Promise.resolve(fullFirst)
+    );
+
+    const shown = render(AGENT, first, { timelineAnswer: true, effectiveEventId: '$message' });
+    expect(shown).toContain('First full response');
+    expect(shown).toContain('Reading detail');
+
+    const waiting = update(AGENT, second, {
+      timelineAnswer: true,
+      original: first,
+      effectiveEventId: '$edit',
+    });
+    expect(waiting).toContain('First full response');
+    expect(waiting).not.toContain('Reading detail');
+
+    await act(async () => finish(text({ body: 'Second full response' })));
+    const updated = JSON.stringify(renderer!.toJSON());
+    expect(updated).toContain('Second full response');
+    expect(updated).not.toContain('First full response');
+    expect(updated).toContain('Reading detail');
+    expect(renderer!.root.findByProps({ 'data-effective-event-id': '$edit' })).toBeTruthy();
   });
 
   it('keeps the native disclosure mounted when a streaming notice becomes a decorated answer', () => {
