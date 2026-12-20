@@ -9,7 +9,7 @@ import {
   type RecallSettingsValue,
   type RecallApproval,
 } from './recallSettings';
-import { clearRecallSettings } from './recallSettingsStorage';
+import { clearRecallSettings, subscribeRecallSettings } from './recallSettingsStorage';
 
 it('isolates approval per account, validates reloaded destinations, and resets on logout', () => {
   const destination = 'https://embeddings.example/v1/embeddings';
@@ -88,5 +88,81 @@ it('notifies live subscribers on clear and never reuses consent after an identic
     unmount();
     clearRecallSettings(session);
     clearRecallSettings(otherSession);
+  }
+});
+
+it('retires a suspended tab’s approval even when another tab restores identical settings', () => {
+  const session = 'recall-suspended';
+  const other = 'recall-independent';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const consent: RecallSettingsValue = {
+    mode: 'meaning',
+    approval: {
+      kind: 'custom',
+      destination: 'https://embeddings.example/v1',
+      signature: 'fixture',
+      dimensions: 2,
+      model: 'fixture',
+      provider: 'fixture',
+      tags: [],
+      settings: {
+        endpoint: 'https://embeddings.example/v1',
+        model: 'fixture',
+        queryPrefix: '',
+        documentPrefix: '',
+        needsKey: true,
+      },
+    },
+  };
+  setRecallSettings(session, consent);
+  setRecallSettings(other, consent);
+  const raw = localStorage.getItem(key)!;
+  const { result, unmount } = renderHook(
+    () =>
+      [useRecallSettings(session), useRecallSettings(session), useRecallSettings(other)] as const
+  );
+  const reads: RecallSettingsValue[] = [];
+  const observe = () => reads.push(getRecallSettings(session));
+  const unsubscribe = [
+    subscribeRecallSettings(session, () => observe()),
+    subscribeRecallSettings(session, () => observe()),
+  ];
+  try {
+    expect(result.current.every((snapshot) => snapshot === consent)).toBe(true);
+    act(() => {
+      // The suspended tab reads only the final value when the first event is delivered.
+      localStorage.removeItem(key);
+      localStorage.setItem(key, raw);
+      window.dispatchEvent(
+        new StorageEvent('storage', { key, oldValue: raw, storageArea: localStorage })
+      );
+    });
+    const [first, second, independent] = result.current;
+    expect(first).toEqual(consent);
+    expect(first.mode === 'meaning' && first.approval).not.toBe(consent.approval);
+    expect(first).toBe(second);
+    expect(reads).toHaveLength(2);
+    expect(reads[0]).toBe(first);
+    expect(reads[1]).toBe(first);
+    expect(first).toBe(getRecallSettings(session));
+    expect(independent).toBe(consent);
+    expect(localStorage.getItem(key)).toBe(raw);
+
+    act(() => {
+      localStorage.removeItem(key);
+      // The other account was restored before this tab handled the clear.
+      const otherKey = getSessionScopedStorageKey(other, 'history-search-v1');
+      localStorage.removeItem(otherKey);
+      localStorage.setItem(otherKey, raw);
+      window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    });
+    expect(result.current.slice(0, 2)).toEqual([{ mode: 'off' }, { mode: 'off' }]);
+    expect(result.current[2]).toEqual(consent);
+    expect(result.current[2]).not.toBe(consent);
+  } finally {
+    unsubscribe.forEach((stop) => stop());
+    unmount();
+    clearRecallSettings(session);
+    clearRecallSettings(other);
   }
 });
