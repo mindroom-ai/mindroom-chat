@@ -2,7 +2,6 @@
 import {
   claimAttachmentBatch,
   isAttachmentClaimed,
-  updateBatchItem,
 } from '../roomInputAttachmentAccess';
 import { composerUploadItemsAtom } from '../roomInputDrafts';
 import type { Upload } from '../../matrix/state/upload';
@@ -337,8 +336,8 @@ const makeAttachmentAccess = (
     append: vi.fn((_roomId, items) => store.set(board, { type: 'PUT', item: items })),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
-    claim: (items) => {
-      const batch = claimAttachmentBatch(store, items, access);
+    claim: (items, mode) => {
+      const batch = claimAttachmentBatch(store, items, access, mode);
       batches.push(batch);
       if (detachOnClaim)
         access.release(
@@ -3644,7 +3643,7 @@ describe('dictationSendHandoff', () => {
           // Even if a local echo (~room:txn) fires first, createdThreadId must record ONLY the
           // real server rootEventId from onUploadSent.
           opts?.onLocalEchoCreated?.('~home-partial:txn-1', room);
-          if (opts?.batch) updateBatchItem(opts.batch, photoItem.file);
+          opts?.batch?.replace(photoItem.file);
           opts?.onUploadSent?.(photoItem, '$root-home-photo');
           throw new Error('Voice send 503');
         }

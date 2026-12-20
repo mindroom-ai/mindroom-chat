@@ -40,6 +40,8 @@ export type AttachmentSnapshot = {
 
 export type AttachmentBatch = ReturnType<typeof claimAttachmentBatch>;
 
+type BatchMember = { item: TUploadItem; rollbackOnly: boolean };
+
 const createFileState = () => {
   const reservation = atom(0);
   const listeners = new Set<(status: number) => void>();
@@ -128,31 +130,49 @@ const reserveFiles = (before: TUploadItem[], after: TUploadItem[]) => {
 export const claimAttachmentBatch = (
   store: ReturnType<typeof createStore>,
   items: TUploadItem[],
-  origin?: RoomInputAttachmentAccess
+  origin?: RoomInputAttachmentAccess,
+  mode?: 'retain-unready'
 ) => {
-  const members = atom(items);
+  const member = (item: TUploadItem, rollbackOnly = false): BatchMember => ({ item, rollbackOnly });
+  const initial = items.map((item) => member(item, mode === 'retain-unready' && !isUploadItemReady(item)));
+  const entries = atom(initial);
+  const members = atom((get) => get(entries).map(({ item }) => item));
   let active = true;
+  const update = (next: BatchMember[]) => {
+    if (!active) return;
+    const before = batch.items;
+    store.set(entries, next);
+    if (next.length) claims.add(batch);
+    else claims.delete(batch);
+    reserveFiles(before, batch.items);
+  };
   const batch = {
     members,
     origin,
     active: () => active,
-    pastes: items.filter((item) => item.metadata.mindroomPasteAttachment),
+    pastes: initial.flatMap(({ item, rollbackOnly }) =>
+      !rollbackOnly && item.metadata.mindroomPasteAttachment ? [item] : []
+    ),
     get items() {
       return store.get(members);
     },
+    get sendItems() {
+      return store.get(entries).flatMap(({ item, rollbackOnly }) => rollbackOnly ? [] : [item]);
+    },
     update: (next: TUploadItem[]) => {
-      if (!active) return;
-      const before = store.get(members);
-      store.set(members, next);
-      if (next.length) claims.add(batch);
-      else claims.delete(batch);
-      reserveFiles(before, next);
+      const excluded = new Set(store.get(entries).filter(({ rollbackOnly }) => rollbackOnly).map(({ item }) => item.file));
+      update(next.map((item) => member(item, excluded.has(item.file))));
+    },
+    replace: (file: TUploadContent, replacement?: TUploadItem) => {
+      const current = store.get(entries);
+      if (current.some(({ item }) => item.file === file))
+        update(current.flatMap((entry) => entry.item.file !== file ? entry : replacement ? member(replacement, entry.rollbackOnly) : []));
     },
     settle: () => {
       if (!active) return;
       active = false;
       claims.delete(batch);
-      reserveFiles(store.get(members), []);
+      reserveFiles(batch.items, []);
     },
   };
   if (items.length) {
@@ -162,17 +182,8 @@ export const claimAttachmentBatch = (
   return batch;
 };
 
-export const updateBatchItem = (
-  batch: AttachmentBatch,
-  file: TUploadContent,
-  replacement?: TUploadItem
-) => {
-  if (batch.items.some((item) => item.file === file))
-    batch.update(batch.items.flatMap((item) => (item.file === file ? (replacement ?? []) : item)));
-};
-
 export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadItem) =>
-  claims.forEach((batch) => updateBatchItem(batch, file, replacement));
+  claims.forEach((batch) => batch.replace(file, replacement));
 
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
 export const hasSendableStagedFiles = ({
@@ -197,7 +208,7 @@ export type RoomInputAttachmentAccess = {
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, item: TUploadItem, error: unknown) => void;
-  claim: (items: TUploadItem[]) => AttachmentBatch;
+  claim: (items: TUploadItem[], mode?: 'retain-unready') => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
 };

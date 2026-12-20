@@ -247,11 +247,10 @@ export const handoffComposerDictationSend = (
   const pendingMarks = editor.marks ? { ...editor.marks } : null;
   const savedSelection =
     params.savedSelection ?? (editor.selection ? structuredClone(editor.selection) : null);
-  const batch = attachments.claim(
-    attachments
-      .snapshot()
-      .staged.filter((item) => params.recovery?.adopted || isUploadItemReady(item))
-  );
+  const staged = attachments.snapshot().staged;
+  const batch = params.recovery?.adopted
+    ? attachments.claim(staged, 'retain-unready')
+    : attachments.claim(staged.filter(isUploadItemReady));
   const rootModel =
     !ask &&
     !params.forkFrom &&
@@ -262,9 +261,8 @@ export const handoffComposerDictationSend = (
       ? params.takeRootModelDraft(room)
       : undefined;
   if (!params.deferredDraft && !ask) {
-    batch.items.forEach((item) => {
+    batch.sendItems.forEach((item) => {
       if (
-        isUploadItemReady(item) &&
         !needsUploadEncryption(room, item) &&
         store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle
       )
@@ -554,7 +552,7 @@ export const startDetachedDictationSend = (
     requireAll = false
   ) => {
     const { prepareAttachmentsForSend, uploadItem } = input;
-    const candidates = batch.items;
+    const candidates = batch.sendItems;
     if (!isDeferredSend && candidates.some((item) => item.prepError))
       return { status: 'failedUpload' } as const;
     const toPrepare = isDeferredSend
@@ -575,7 +573,7 @@ export const startDetachedDictationSend = (
       } else {
         const changed = new Set(toPrepare.map(({ originalFile }) => originalFile));
         const preparedFiles = new Set(prepared.map(({ file }) => file));
-        const current = batch.items;
+        const current = batch.sendItems;
         if (current.some(({ originalFile, file }) => changed.has(originalFile) && !preparedFiles.has(file)))
           return { status: 'failedUpload' } as const;
         for (const item of current) {
@@ -587,10 +585,10 @@ export const startDetachedDictationSend = (
     }
     if (!isLive()) return { status: 'aborted' } as const;
     const files = new Set(ready.map(({ file }) => file));
-    const items = batch.items.filter(({ file }) => files.has(file));
+    const items = batch.sendItems.filter(({ file }) => files.has(file));
     if (hasMissingPasteAttachmentForText(textContent, batch.pastes, items))
       return { status: 'missingPaste' } as const;
-    if (requireAll && items.length !== batch.items.length)
+    if (requireAll && items.length !== batch.sendItems.length)
       return { status: 'failedUpload' } as const;
     return { status: 'ready', items } as const;
   };
@@ -631,7 +629,7 @@ export const startDetachedDictationSend = (
     }
 
     const textContent = composeDetachedTextContent(scratch);
-    if (!textContent && batch.items.length === 0) {
+    if (!textContent && batch.sendItems.length === 0) {
       restoreAndSettle(input.docSnapshot);
       const mountedOwner = getMountedOwner(store, ownerKey);
       if (mountedOwner) {
@@ -677,10 +675,13 @@ export const startDetachedDictationSend = (
       restoreAndSettle(preparedStaged.status === 'ready' ? input.docSnapshot : mergedFallback);
       return;
     }
-    if (isDeferredSend) batch.update(preparedStaged.items);
+    if (isDeferredSend) {
+      const rejected = batch.sendItems.filter((item) => !preparedStaged.items.includes(item));
+      batch.update(batch.items.filter((item) => !rejected.includes(item)));
+    }
 
     const effectiveRootModel =
-      skipsRootModel(textContent) && batch.items.length === 0 ? undefined : input.rootModel;
+      skipsRootModel(textContent) && preparedStaged.items.length === 0 ? undefined : input.rootModel;
     if (input.rootModel && !effectiveRootModel) {
       input.restoreRootModelDraft?.(liveRoom, input.rootModel);
     }
@@ -738,7 +739,7 @@ export const startDetachedDictationSend = (
         rootModel: effectiveRootModel ?? null,
         batch,
         completeWithinCall:
-          isDeferredSend && Boolean(input.prepareAttachmentsForSend && batch.items.length),
+          isDeferredSend && Boolean(input.prepareAttachmentsForSend && preparedStaged.items.length),
         capturedDraft: {
           fragment: mergedFallback,
           fragmentOnDispose: input.recovery && journalId ? input.docSnapshot : undefined,
@@ -764,7 +765,7 @@ export const startDetachedDictationSend = (
 
   function retryAndSend() {
     if (!isLive() || currentEntry.status !== 'failed') return;
-    if (!isDeferredSend && batch.items.some((item) => item.prepError))
+    if (!isDeferredSend && batch.sendItems.some((item) => item.prepError))
       return markFailed('Could not upload attachment.');
     clearMatchingError();
     setEntryStatus('sending');
@@ -857,7 +858,7 @@ export const startDetachedDictationSend = (
         settleJournal(session.completeVoiceFallback().journalId ?? journalId, isDeferredSend);
       };
 
-      if (hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.items))
+      if (hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.sendItems.filter(isUploadItemReady)))
         return markFailed('Could not upload pasted attachment.');
       if (!isDeferredSend) {
         if (isClientDeactivated(mx)) {

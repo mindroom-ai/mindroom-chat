@@ -47,7 +47,6 @@ import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/
 import {
   hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
-  updateBatchItem,
   type AttachmentBatch,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
@@ -619,7 +618,7 @@ const isReleasableTooLargeItem = (item: TUploadItem, upload: Upload | undefined)
 const releaseTooLargeUploads = (session: SendSession) => {
   const { batch, composer, failedFiles } = session;
   if (!batch) return;
-  const dropped = batch.items.filter((item) =>
+  const dropped = batch.sendItems.filter((item) =>
     isReleasableTooLargeItem(item, composer.attachments.upload(item.file))
   );
   if (!dropped.length) return;
@@ -971,7 +970,7 @@ export const useRoomInputSendSessionController = ({
             : response.event_id;
       }
       const remaining = sessionItem(session, file);
-      if (remaining && session.batch) updateBatchItem(session.batch, remaining.file);
+      if (remaining && session.batch) session.batch.replace(remaining.file);
       session.onUploadSent?.(fileItem, session.rootEventId);
       if (!canSendSession(session)) return;
       clearReplyDraftForSession(session);
@@ -1044,7 +1043,7 @@ export const useRoomInputSendSessionController = ({
               const batch = session.batch;
               if (
                 batch &&
-                ((recovery?.adopted && batch.items.length > 0) ||
+                ((recovery?.adopted && batch.sendItems.length > 0) ||
                   hasMissingPasteAttachmentForText(
                     session.textContent,
                     batch.pastes,
@@ -1378,7 +1377,7 @@ export const useRoomInputSendSessionController = ({
           !isReleasableTooLargeItem(item, composer.attachments.upload(item.file))
       );
       if (batch && items.length !== batch.items.length) batch.update(items);
-      const sendItems = items.filter(
+      const sendItems = (batch?.sendItems ?? items).filter(
         (item) =>
           pending ||
           (isUploadItemReady(item) &&

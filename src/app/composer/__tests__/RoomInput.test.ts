@@ -1980,7 +1980,6 @@ describe('RoomInput', () => {
   );
 
   it('keeps an adopted dictation WAV on its original SDK thread even without a caption in the send', async () => {
-    onTestFinished(() => stageComposerText('Please review both files'));
     const { store, owner, sdk, send, retarget, second } = await recoveredCompact({ sdkOwns: true });
     const file = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
     const session = createDictationSession({});
@@ -2010,6 +2009,7 @@ describe('RoomInput', () => {
     expect(owner.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
     await retarget(sdk.threadId);
     expect(owner.root.findByType(UploadCardRenderer).props.fileItem.file).toBe(file);
+    stageComposerText('Please review both files');
   });
 
   it.each(['finish', 'retry', 'voice'] as const)(
@@ -2021,9 +2021,7 @@ describe('RoomInput', () => {
       const wav = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
       const voice = action === 'voice';
       const compressed = createUploadItem(new File(['prepared'], 'compressed.txt'));
-      const unready: TUploadItem = voice
-        ? { ...second, compression: { status: 'compressing', progressAtom: atom(0), cancel: vi.fn(), useOriginal: vi.fn() } }
-        : { ...second, prepError: toMatrixUploadError(new Error('Preparation refused'), 'upload') };
+      const unready = { ...companion!, prepError: toMatrixUploadError(new Error('Preparation refused'), 'create') };
       await act(async () => store.set(board, { type: 'REPLACE', item: companion!, replacement: unready }));
       stageComposerText(caption);
       const session = createDictationSession({});
