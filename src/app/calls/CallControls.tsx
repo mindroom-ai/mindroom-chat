@@ -2,6 +2,7 @@ import { type Ref, useCallback, useEffect, useRef, useState, type MouseEvent } f
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { Box, Icon, Icons, Text, Tooltip, toRem, type IconSrc, type RectCords } from 'folds';
+import { stopPropagation } from '../lib/keyboard';
 import { PopOut, TooltipProvider } from '../ui/directional';
 import { Line, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import type { CallDeviceKind, CallDevices } from './RoomCall';
@@ -247,7 +248,8 @@ export function DeviceControl(selection: DeviceSelectionProps) {
                 close();
                 return true;
               },
-              escapeDeactivates: () => {
+              escapeDeactivates: (event) => {
+                if (!stopPropagation(event)) return false;
                 close();
                 return true;
               },
@@ -305,7 +307,8 @@ export function ScreenShareControl({
                 close();
                 return true;
               },
-              escapeDeactivates: () => {
+              escapeDeactivates: (event) => {
+                if (!stopPropagation(event)) return false;
                 close();
                 return true;
               },

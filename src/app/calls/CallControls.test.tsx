@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import type { FocusTrap } from 'focus-trap-react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DeviceControl } from './CallControls';
+import { DeviceControl, ScreenShareControl } from './CallControls';
 
-// jsdom does not lay out the actual focus trap.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: ReactNode }) => children,
-}));
+// jsdom needs the layout check disabled, but the real trap must handle Escape.
+vi.mock('focus-trap-react', async (original) => {
+  const { FocusTrap: RealTrap } = await original<{ FocusTrap: typeof FocusTrap }>();
+  return {
+    FocusTrap: ({ focusTrapOptions, ...props }: ComponentProps<typeof FocusTrap>) => (
+      <RealTrap
+        {...props}
+        focusTrapOptions={{ ...focusTrapOptions, tabbableOptions: { displayCheck: 'none' } }}
+      />
+    ),
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -42,3 +51,45 @@ it('skips only the default camera checkmark when an exact facing has no matching
   fireEvent.click(front);
   expect(onChoose).toHaveBeenCalledExactlyOnceWith('videoinput', 'front');
 });
+
+it.each([
+  ['Settings', () => <DeviceControl chosen={{}} onChoose={vi.fn()} />],
+  [
+    'Share',
+    () => (
+      <ScreenShareControl
+        label="Share"
+        entireScreenLabel="Entire Screen"
+        appShareLabel="App Only"
+        onShareEntireScreen={vi.fn()}
+        onShareApp={vi.fn()}
+      />
+    ),
+  ],
+] as const)(
+  '%s keeps dismissal Escape from the window and restores the opener',
+  async (label, control) => {
+    const onKey = vi.fn();
+    window.addEventListener('keydown', onKey);
+    try {
+      render(control());
+      const opener = screen.getByRole('button', { name: label });
+      act(() => opener.focus());
+      fireEvent.click(opener);
+      const menu = screen.getByRole('menu');
+      act(() => menu.focus());
+      fireEvent.keyDown(menu, { key: 'Escape', isComposing: true });
+      expect(screen.getByRole('menu')).toBe(menu);
+      onKey.mockClear();
+
+      fireEvent.keyDown(menu, { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(onKey).not.toHaveBeenCalled();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      fireEvent.keyDown(opener, { key: 'Escape' });
+      expect(onKey).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', onKey);
+    }
+  }
+);

@@ -21,6 +21,7 @@ import { useFocusWithin, useHover } from 'react-aria';
 import { FocusTrap } from 'focus-trap-react';
 import type { MatrixEvent, Relations, Room } from 'matrix-js-sdk';
 import { Avatar, Box, Icon, Icons, Text, config, toRem, type IconSrc, type RectCords } from 'folds';
+import { stopPropagation } from '../lib/keyboard';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { useRowInteraction } from '../ui/rowInteraction';
@@ -646,6 +647,7 @@ function MessageMenu(props: MessageMenuProps) {
                 return true;
               },
               escapeDeactivates: (event) => {
+                if (!stopPropagation(event)) return false;
                 if (event.target instanceof Element && event.target.closest('[role="menu"]')) {
                   props.keepOpenerMounted();
                 }
