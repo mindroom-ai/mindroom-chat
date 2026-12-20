@@ -2391,13 +2391,51 @@ describe('RoomInput', () => {
     expect(content).toHaveProperty(['m.relates_to', 'm.in_reply_to', 'event_id'], selected.eventId);
   });
 
-  it.each(['close', 'replace'] as const)(
-    'keeps a recovered file on its SDK thread after discarding captionless dictation (%s)',
-    async (transition) => {
-      const { store, board, owner, source, mount, close, sdk, draft, send, second } =
+  const stageOnlyPasteChip = (renderer: ReactTestRenderer, paste: TUploadItem) => {
+    const metadata = paste.metadata.mindroomPasteAttachment!;
+    const marker = createRoomInputPasteMarkerElement({
+      ...metadata,
+      raw: createPasteMarker(metadata),
+    });
+    const { editor, onChange } = renderer.root.findByType(CustomEditor).props;
+    Object.assign(editorOutputState, {
+      plainText: marker.marker,
+      customHtml: marker.marker,
+      htmlEqualsPlainText: true,
+      emptyEditor: false,
+    });
+    editor.children = [{ type: 'paragraph', children: [{ text: '' }, marker, { text: '' }] }];
+    onChange();
+  };
+
+  it.each([
+    ['close', false],
+    ['replace', false],
+    ['close', true],
+    ['replace', true],
+  ] as const)(
+    'keeps a recovered file on its SDK thread after discarding captionless dictation (%s; withdraw only chip: %s)',
+    async (transition, withdrawOnlyChip) => {
+      const cleanup: Promise<void>[] = [];
+      const forget = keptPastes.forgetPastesOutsideDraft;
+      const spy = vi.spyOn(keptPastes, 'forgetPastesOutsideDraft').mockImplementation((...args) => {
+        const pending = forget(...args);
+        cleanup.push(pending);
+        return pending;
+      });
+      onTestFinished(() => spy.mockRestore());
+      const third = new File(['surviving payload'], 'survives.txt');
+      const { store, board, owner, source, mount, close, sdk, key, draft, send, second } =
         await recoveredCompact({
           sdkOwns: true,
+          paste: withdrawOnlyChip,
+          third: withdrawOnlyChip ? third : undefined,
         });
+      const survivor = withdrawOnlyChip ? third : second.file;
+      const pasteName = second.originalFile.name;
+      const bytesAreKept = async () =>
+        (await keptPastes.readKeptPasteTexts(USER_ID, [pasteName], key)).get(pasteName) ===
+        '\uFEFFpaste';
       const edit = async (renderer: ReactTestRenderer, text: string) => {
         await act(async () => {
           stageComposerText(text);
@@ -2407,9 +2445,23 @@ describe('RoomInput', () => {
       };
       const cards = (renderer: ReactTestRenderer) =>
         renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file);
-      await edit(owner, '');
-      expect(store.get(draft)).toEqual([]);
-      expect(cards(owner)).toEqual([second.file]);
+      if (withdrawOnlyChip) {
+        await vi.waitFor(() => expect(cards(owner)).toEqual([second.file, survivor]));
+        expect(store.get(captionBoardAtomFamily(key))).toBe(board);
+        expect(await bytesAreKept()).toBe(true);
+        await act(async () => stageOnlyPasteChip(owner, second));
+        expect(getRoomInputPasteMarkerFileNames(store.get(draft))).toEqual(new Set([pasteName]));
+        await act(async () => {
+          store.set(
+            composerReplyDraftAtom(ROOM_ID, sdk.view),
+            createReplyDraft('$discarded-chip-reply')
+          );
+        });
+      } else {
+        await edit(owner, '');
+        expect(store.get(draft)).toEqual([]);
+        expect(cards(owner)).toEqual([survivor]);
+      }
       const session = createDictationSession({});
       vi.spyOn(session, 'finish').mockResolvedValue({
         status: 'failed',
@@ -2423,6 +2475,16 @@ describe('RoomInput', () => {
       dictationState.getLiveStatus.mockReturnValue('idle');
       const [failed] = store.get(detachedDictationSendsAtom).values();
       expect(failed?.status).toBe('failed');
+      expect(sentBodies()).toEqual(['first.txt', withdrawOnlyChip ? pasteName : 'second.txt']);
+      if (withdrawOnlyChip) {
+        const remove = owner.root.findByProps({ 'aria-label': `Remove upload ${pasteName}` });
+        expect(cards(owner)).toEqual([second.file, survivor]);
+        await act(async () => remove.props.onClick());
+        expect(cards(owner)).toEqual([survivor]);
+        expect(store.get(board).map(({ file }) => file)).toEqual([survivor]);
+        expect(await bytesAreKept()).toBe(true);
+      }
+      const beforeUploads = mxState.uploadContent.mock.calls.length;
       close(source);
       if (transition === 'close') close(owner);
       const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
@@ -2442,27 +2504,44 @@ describe('RoomInput', () => {
       let replacement = owner;
       if (transition === 'close') replacement = await mount(surface);
       else await updateRoomInput(owner, store, surface);
-      expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+      expect.soft(store.get(board).map(({ file }) => file)).toEqual([survivor]);
       expect.soft(cards(replacement)).toEqual([]);
       await act(async () => failed!.discard());
-      expect.soft(cards(replacement)).toEqual([second.file]);
+      expect.soft(cards(replacement)).toEqual([survivor]);
+      expect.soft(getRoomInputPasteMarkerFileNames(store.get(draft))).toEqual(new Set());
       expect.soft(store.get(draft)).toEqual([]);
+      expect.soft(store.get(captionBoardAtomFamily(key))).toBeUndefined();
+      expect.soft(store.get(composerReplyDraftAtom(ROOM_ID, surface.view))).toBeUndefined();
       const otherThread = '$other-thread';
       await updateRoomInput(replacement, store, { ...surface, threadId: otherThread });
       expect.soft(cards(replacement)).toEqual([]);
       await edit(replacement, 'Independent Y');
       await act(async () => send(replacement));
       expect.soft(sentBodies().slice(2)).toEqual(['Independent Y']);
+      expect(mxState.sendMessage.mock.calls[2]?.[1]).toHaveProperty(
+        ['m.relates_to', 'event_id'],
+        otherThread
+      );
       await updateRoomInput(replacement, store, surface);
-      expect.soft(cards(replacement)).toEqual([second.file]);
+      expect.soft(cards(replacement)).toEqual([survivor]);
       await edit(replacement, '');
       const beforeRetry = sentBodies().length;
-      await act(async () => send(replacement));
-      expect.soft(sentBodies().slice(beforeRetry)).toEqual([second.file.name]);
-      expect(mxState.sendMessage.mock.calls[beforeRetry]?.[1]).toHaveProperty(
-        ['m.relates_to', 'event_id'],
-        sdk.threadId
+      const button = replacement.root.findAll(
+        (node) => node.type === 'button' && node.props['aria-label'] === 'Send message'
+      )[0];
+      if (button && !button.props.disabled) await act(async () => button.props.onClick());
+      expect.soft(sentBodies().slice(beforeRetry)).toEqual([survivor.name]);
+      expect.soft(mxState.uploadContent.mock.calls.slice(beforeUploads)).toEqual([]);
+      expect
+        .soft(mxState.sendMessage.mock.calls[beforeRetry]?.[1] ?? {})
+        .toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+      expect(mxState.sendMessage.mock.calls[beforeRetry]?.[1] ?? {}).not.toHaveProperty(
+        ['m.relates_to', 'm.in_reply_to', 'event_id'],
+        '$discarded-chip-reply'
       );
+      expect(cards(replacement)).toEqual([]);
+      close(replacement);
+      await Promise.all(cleanup);
     }
   );
 
@@ -2582,15 +2661,35 @@ describe('RoomInput', () => {
     expect(getRoomInputPasteMarkerFileNames(reloaded.get(draft))).toEqual(new Set([name]));
   });
 
-  it.each(['Send', 'Enter'])(
-    'keeps a recovered paste with its caption during a retry write (%s)',
+  it.each(['Send', 'Enter', 'Withdraw'])(
+    'settles a recovered paste and caption after a retry write (%s)',
     async (via) => {
-      const { store, key, second, draft, owner, send, deferRetry } = await recoveredCompact({
-        paste: true,
-      });
+      const withdraw = via === 'Withdraw';
+      const third = withdraw ? new File(['surviving payload'], 'survives.txt') : undefined;
+      const { store, key, second, draft, owner, board, sdk, send, deferRetry } =
+        await recoveredCompact({
+          paste: true,
+          sdkOwns: withdraw,
+          third,
+        });
+      const replacement = {
+        ...sdk,
+        view: 'async-replacement-sdk',
+        room: createRoom(ROOM_ID),
+        editor: createEditor(),
+      };
       const name = second.file.name;
       const markers = () => getRoomInputPasteMarkerFileNames(store.get(draft));
       await act(async () => vi.waitFor(() => expect(markers()).toEqual(new Set([name]))));
+      if (withdraw) {
+        await act(async () => {
+          store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), createReplyDraft('$write-reply'));
+        });
+        await act(async () => stageOnlyPasteChip(owner, second));
+        expect(store.get(draft)[0]).toMatchObject({
+          children: [{ text: '' }, { fileName: name }, { text: '' }],
+        });
+      }
       const output = { ...editorOutputState };
       const rejectRetry = await deferRetry();
       const requests = ['first.txt', name, name];
@@ -2610,7 +2709,12 @@ describe('RoomInput', () => {
         expect(store.get(draft)).toEqual([]);
         // Slate already reset the editor. Keep the synthetic serializer in sync with that reset.
         Object.assign(editorOutputState, { plainText: '', customHtml: '', emptyEditor: true });
-        if (via === 'Enter') {
+        if (withdraw) {
+          // A withdrawal can reach this claim after the recovery write has started.
+          expect(store.get(board).map(({ file }) => file)).toContain(second.file);
+          await act(async () => store.set(board, { type: 'WITHDRAW', files: [second.file] }));
+          await updateRoomInput(owner, store, replacement);
+        } else if (via === 'Enter') {
           const preventDefault = vi.fn();
           await act(async () => {
             owner.root.findByType(CustomEditor).props.onKeyDown({ key: 'Enter', preventDefault });
@@ -2628,10 +2732,21 @@ describe('RoomInput', () => {
         write.mockRestore();
       }
 
-      await act(async () => vi.waitFor(() => expect(markers()).toEqual(new Set([name]))));
-      Object.assign(editorOutputState, output);
+      if (withdraw) {
+        const target = composerUploadItemsAtom(ROOM_ID, replacement.view);
+        await vi.waitFor(() => expect(store.get(target).map(({ file }) => file)).toEqual([third]));
+        expect(store.get(draft)).toEqual([]);
+        expect(store.get(captionBoardAtomFamily(key))).toBeUndefined();
+        expect(store.get(composerReplyDraftAtom(ROOM_ID, replacement.view))).toBeUndefined();
+      } else {
+        await act(async () => vi.waitFor(() => expect(markers()).toEqual(new Set([name]))));
+        Object.assign(editorOutputState, output);
+      }
       await act(async () => send(owner));
-      expect(sentBodies()).toEqual([...requests, name, output.plainText]);
+      expect(sentBodies()).toEqual([
+        ...requests,
+        ...(third ? [third.name] : [name, output.plainText]),
+      ]);
     }
   );
 

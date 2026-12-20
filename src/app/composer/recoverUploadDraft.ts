@@ -4,12 +4,12 @@ import type { TUploadContent } from '../matrix/matrix';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getActiveSession } from '../matrix/session/sessions';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
-import { isEmptyEditor } from '../editor/utils';
 import { captureAccountGuard } from './capture/liveCapture';
 import { keepPasteTexts, readKeptPasteTexts } from './keptPastes';
 import { getRoomInputPasteMarkerFileNames } from './RoomInputExtensions';
 import {
   pendingUploadRecoveryWritesAtom,
+  projectDraft,
   takeSendDraftSnapshot,
   type PendingUploadStop,
   type SendDraftSnapshot,
@@ -71,36 +71,32 @@ export const settleUploadDraft = (
   origin: Pick<RoomInputAttachmentAccess, 'board' | 'release'>,
   batch?: AttachmentBatch,
   destination?: { key: string; confirmed?: boolean },
-  sent = false,
-  endBatch = true
+  sent = false
 ) => {
   const caption = takeSendDraftSnapshot(draft, stop, batch);
   const recovery = draft?.recovery;
   const moved = !!(recovery && (recovery.adopted || destination));
-  if (!recovery || !moved || !recovery.mayRecover()) {
-    if (endBatch) batch?.settle();
-    return { caption: recovery && !recovery.mayRecover() ? undefined : caption, moved };
+  const denied = recovery && !recovery.mayRecover();
+  if (!recovery || !moved || denied) {
+    batch?.settle();
+    return { caption: denied ? undefined : caption, moved };
   }
 
   const { store, mx, roomId, sameAccount, mayRecover, adopted } = recovery;
   const key = destination?.key ?? recovery.key;
-  const fragment = caption && !isEmptyEditor({ children: caption }) ? caption : [];
-  const reply = key === recovery.key && !sent ? recovery.reply : undefined;
   const survivors = () => companionRemainder(batch, draft?.externalVoice);
-  const publish = () => {
+  const publish = (fragment: NonNullable<typeof caption> = []) => {
     if (!mayRecover()) return;
-    batch?.pruneWithdrawnPastes(fragment);
     const items = survivors();
     const live = stop === 'restore' && sameAccount() && !isClientDeactivated(mx);
+    const reply =
+      fragment.length && adopted && live && key === recovery.key && !sent
+        ? recovery.reply
+        : undefined;
     const board = origin.board;
     const view = live && adopted && board ? registeredBoardView(store.get, key, board) : undefined;
     const files = new Set(items.map(({ file }) => file));
-    const offer = {
-      key,
-      fragment,
-      reply: adopted && live && fragment.length ? reply : undefined,
-      items: live ? items : [],
-    };
+    const offer = { key, fragment, reply, items: live ? items : [] };
     if (
       view !== undefined &&
       board &&
@@ -126,7 +122,7 @@ export const settleUploadDraft = (
       parkUploadDraft(store, offer);
     else if (fragment.length) restoreTextToDraft(store, key, fragment);
   };
-  const names = getRoomInputPasteMarkerFileNames(fragment);
+  const names = getRoomInputPasteMarkerFileNames(caption ?? []);
   // Only prepared, undelivered pastes with a surviving marker may be kept.
   const pastes = survivors().flatMap(({ metadata, originalFile, prepError }) => {
     const name = metadata.mindroomPasteAttachment?.fileName;
@@ -136,7 +132,7 @@ export const settleUploadDraft = (
   });
   if (!batch || !pastes.length) {
     try {
-      publish();
+      publish(caption);
     } finally {
       batch?.settle();
     }
@@ -159,7 +155,7 @@ export const settleUploadDraft = (
         })
       );
       if (mayRecover()) await keepPasteTexts(userId, key, texts, mayRecover);
-      publish();
+      publish(projectDraft(caption, batch));
     };
     void movePastes().finally(() => {
       batch.settle();

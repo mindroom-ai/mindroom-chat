@@ -42,6 +42,7 @@ import {
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { projectDraft } from '../pendingUploadSend';
 import { settleUploadDraft, type UploadDraftRecovery } from '../recoverUploadDraft';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';
@@ -378,38 +379,32 @@ export const startDetachedDictationSend = (
     if (accountRestored || sendSessionOwnsDraft) return;
     const eligibility =
       input.ownUserId && draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
-    const fragment = (eligibility === 'sole-owner' && lateCaption) || input.docSnapshot;
-    batch.pruneWithdrawnPastes(fragment);
-    if (!discarded && eligibility && hasDocContent(fragment)) {
+    if (!discarded && eligibility) {
       accountRestored = true;
-      if (destinationAtom) store.set(destinationAtom, roomId);
-      if (input.recovery) {
-        restoreAdopted(fragment, 'dispose');
-        return;
+      const fragment = (eligibility === 'sole-owner' && lateCaption) || input.docSnapshot;
+      if (input.recovery) return void restoreAdopted(fragment, 'dispose');
+      const caption = projectDraft(fragment, batch);
+      if (caption) {
+        if (destinationAtom) store.set(destinationAtom, roomId);
+        restoreTextToDraft(store, input.draftKey, caption);
       }
-      restoreTextToDraft(store, input.draftKey, fragment);
     }
     batch.settle();
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
-    batch.pruneWithdrawnPastes(fragment);
-    if (!hasDocContent(fragment)) return false;
+    const caption = projectDraft(fragment, batch);
+    if (!caption) return;
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
-    if (input.recovery) {
-      restoreAdopted(fragment, 'restore');
-      return true;
-    }
-    if (owner) owner.restoreText(fragment);
-    else input.sessions.restoreText(composerContext, fragment);
-    return false;
+    if (owner) owner.restoreText(caption);
+    else input.sessions.restoreText(composerContext, caption);
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
-    let recoveryOwnsBatch = false;
     try {
-      recoveryOwnsBatch = restoreTextFragment(fragment);
+      if (input.recovery) restoreAdopted(fragment, 'restore');
+      else restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
       if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);
@@ -423,7 +418,7 @@ export const startDetachedDictationSend = (
         transferAttachmentBatch(batch, owner.attachments, roomId, isUploadItemReady);
       }
     } finally {
-      if (!recoveryOwnsBatch) batch.settle();
+      if (!input.recovery) batch.settle();
       removeEntry();
       clearMatchingError();
       ask?.onSendingChange?.(false);

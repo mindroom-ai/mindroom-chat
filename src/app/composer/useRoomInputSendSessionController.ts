@@ -488,8 +488,7 @@ const rollbackCaption = (
   onTextConsumed: StartRoomInputSendSessionOptions['onTextConsumed'],
   batch?: AttachmentBatch,
   destination?: { key: string; confirmed?: boolean },
-  sent?: boolean,
-  endBatch?: boolean
+  sent?: boolean
 ) => {
   const { caption, moved } = settleUploadDraft(
     draft,
@@ -497,8 +496,7 @@ const rollbackCaption = (
     composer.attachments,
     batch,
     destination,
-    sent,
-    endBatch
+    sent
   );
   if (stop === 'dispose') {
     if (onTextConsumed) onTextConsumed(moved ? undefined : caption, stop);
@@ -509,14 +507,8 @@ const rollbackCaption = (
   }
 };
 
-const rollbackSession = (
-  mx: MatrixClient,
-  session: SendSession,
-  stop: PendingUploadStop,
-  ending = false
-) => {
-  const { composer, composerContext } = session;
-  const pending = ending && session.pending;
+const rollbackSession = (mx: MatrixClient, session: SendSession, stop: PendingUploadStop) => {
+  const { composer, composerContext, pending } = session;
   const root = pending ? confirmedUploadRoot(session) : undefined;
   const live = stop === 'restore';
   const thread = root ?? (live && pending ? session.rootEventId : undefined);
@@ -542,9 +534,7 @@ const rollbackSession = (
           confirmed: !!root,
         }
       : undefined,
-    session.sentFiles.size > 0,
-    // Caption-only rollback leaves the retry with its session unless it owns an adopted caption.
-    ending || session.draft?.recovery?.adopted === true
+    session.sentFiles.size > 0
   );
 };
 
@@ -640,7 +630,7 @@ const clearSendSession = (mx: MatrixClient, sendSlot: SendSlot, stop?: PendingUp
   sendSlot.stopWatching = undefined;
   sendSlot.adopted = false;
   if (session) {
-    if (stop) rollbackSession(mx, session, stop, true);
+    if (stop) rollbackSession(mx, session, stop);
     else {
       if (!session.textPending) consumeSessionText(session);
       session.batch?.settle();
@@ -785,7 +775,7 @@ export const useRoomInputSendSessionController = ({
       ) {
         if (session.pending) session.pending.finish('restore');
         else if (sendSlot) clearSendSession(mx, sendSlot, 'restore');
-        else rollbackSession(mx, session, 'restore', true);
+        else rollbackSession(mx, session, 'restore');
         return;
       }
 
@@ -1058,7 +1048,17 @@ export const useRoomInputSendSessionController = ({
                 (session.failFast || recovery?.adopted || confirmedUploadRoot(session))
               )
                 return pending.finish('restore');
-              rollbackSession(mx, session, 'restore');
+              if (recovery?.adopted) clearSendSession(mx, sendSlot, 'restore');
+              else {
+                // Return only the caption; any remaining attachment retry stays in this session.
+                const caption = takeSendDraftSnapshot(session.draft, 'restore', session.batch);
+                const notify = session.onTextConsumed;
+                session.onTextConsumed = undefined;
+                session.textPending = false;
+                const restored = !recovery || recovery.mayRecover() ? caption : undefined;
+                if (restored) session.composer.restoreText(session.composerContext, restored);
+                notify?.(restored);
+              }
               if (session.failFast) throw error;
               continue;
             }
@@ -1306,7 +1306,7 @@ export const useRoomInputSendSessionController = ({
           });
           const sending = activeSlot.textsBeside.then(() =>
             sendSessionText(session).catch(() => {
-              rollbackSession(mx, session, canSendSession(session) ? 'restore' : 'dispose', true);
+              rollbackSession(mx, session, canSendSession(session) ? 'restore' : 'dispose');
             })
           );
           activeSlot.textsBeside = sending;

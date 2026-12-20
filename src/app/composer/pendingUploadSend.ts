@@ -1,6 +1,7 @@
 import { atom, type createStore } from 'jotai';
 import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
+import { isEmptyEditor } from '../editor/utils';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import type { AttachmentBatch } from './roomInputAttachmentAccess';
 import type { TUploadContent } from '../matrix/matrix';
@@ -18,6 +19,12 @@ export type SendDraftSnapshot = {
   externalVoice?: TUploadContent;
 };
 
+/** Project the recoverable draft, not the press-time caption and its attachment expectations. */
+export const projectDraft = (fragment?: Descendant[], batch?: AttachmentBatch) => {
+  batch?.pruneWithdrawnPastes(fragment);
+  return fragment && !isEmptyEditor({ children: fragment }) ? fragment : undefined;
+};
+
 export const takeSendDraftSnapshot = (
   draft?: SendDraftSnapshot,
   stop?: PendingUploadStop,
@@ -26,8 +33,7 @@ export const takeSendDraftSnapshot = (
   if (!draft) return undefined;
   const fragment = (stop === 'dispose' ? draft.fragmentOnDispose : undefined) ?? draft.fragment;
   draft.fragment = draft.fragmentOnDispose = undefined;
-  batch?.pruneWithdrawnPastes(fragment);
-  return fragment;
+  return projectDraft(fragment, batch);
 };
 export type PendingUploadSend = {
   room: Room;
