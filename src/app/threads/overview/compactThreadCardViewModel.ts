@@ -520,7 +520,7 @@ export const useCompactThreadCardViewModels = ({
       let signals: ThreadSignals | undefined;
       if (reader && currentUserId) {
         const indexedEntry = entries.get(threadRootId);
-        if (!indexedEntry && record.status.isResolved && room.getLiveTimeline)
+        if (!indexedEntry && record.status.isResolved && typeof room.getLiveTimeline === 'function')
           tagSnapshots ??= getRoomThreadTagSnapshotMap(room);
         const signalsEntry =
           indexedEntry ??
