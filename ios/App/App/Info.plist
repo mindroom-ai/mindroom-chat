@@ -101,9 +101,9 @@
 	<!-- Microphone access for voice messages and voice calls -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>MindRoom needs microphone access to record voice messages and talk in voice calls.</string>
-	<!-- Camera access for capturing attachments -->
+	<!-- Camera access for capturing attachments and sharing live video in calls -->
 	<key>NSCameraUsageDescription</key>
-	<string>MindRoom needs camera access to capture photos and videos to send in chats.</string>
+	<string>MindRoom needs camera access to capture photos and videos to send in chats. You can also choose to share live video in calls.</string>
 	<!-- Photo Library access for sending media attachments -->
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>MindRoom needs photo library access so you can share photos and videos in chats.</string>

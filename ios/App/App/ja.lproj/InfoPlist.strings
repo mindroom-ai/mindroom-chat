@@ -1,5 +1,5 @@
 "NSLocalNetworkUsageDescription" = "MindRoom がローカルの Matrix ホームサーバーに接続するために必要です。";
 "NSMicrophoneUsageDescription" = "音声メッセージの録音と音声通話のために、MindRoom がマイクへのアクセスを必要とします。";
-"NSCameraUsageDescription" = "チャットで送信する写真や動画を撮影するために、MindRoom がカメラへのアクセスを必要とします。";
+"NSCameraUsageDescription" = "チャットで送信する写真や動画を撮影するために、MindRoom がカメラへのアクセスを必要とします。通話中に、必要に応じてライブ映像を共有できます。";
 "NSPhotoLibraryUsageDescription" = "チャットで写真や動画を共有するために、MindRoom が写真ライブラリへのアクセスを必要とします。";
 "NSPhotoLibraryAddUsageDescription" = "チャットの画像や動画を写真ライブラリに保存するために、MindRoom が許可を必要とします。";

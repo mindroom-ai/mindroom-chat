@@ -942,7 +942,7 @@
         "confirmTitle": "Bagikan kamera dengan OpenAI?",
         "confirm": "Bagikan kamera",
         "disclosure": "OpenAI dapat melihat kamera secara langsung, bahkan saat hening. Berhenti mengakhiri tayangan, bukan panggilan. OpenAI masih dapat memakai apa yang sudah dilihatnya dalam percakapan ini.",
-        "plain": "Panggilan ini tidak dienkripsi secara menyeluruh. Server panggilan dapat melihat yang dibagikan dan mendengar panggilan.",
+        "plain": "Panggilan ini tidak menggunakan enkripsi ujung ke ujung. Server panggilan dapat melihat apa yang Anda bagikan dan mendengar audio panggilan.",
         "preview": "Pratinjau kamera lokal",
         "flip": "Ganti kamera depan/belakang",
         "cameraRequires": "Berbagi kamera memerlukan panggilan pribadi dengan agen yang mendukung tayangan kamera langsung.",

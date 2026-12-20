@@ -2257,7 +2257,7 @@
         "triggered": "تم التشغيل",
         "webhook": "Webhook",
         "triggerLabel": "المشغّل ⁨{{id}}⁩",
-        "sourceLabel": "المصدر ⁨⁨{{source}}⁩⁩",
+        "sourceLabel": "المصدر ⁨{{source}}⁩",
         "triageLabel": "الفرز: ⁨{{reason}}⁩",
         "payloadLabel": "حمولة الحدث JSON",
         "openTriggerLabel": "عرض المشغّل ⁨{{id}}⁩"

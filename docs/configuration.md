@@ -271,7 +271,9 @@ Confirmation does not mean the model has seen the sample or answered.
 Without end-to-end encryption, the call server can see or alter what you share and hear or alter the call audio.
 Both confirmation dialogs warn you before you share in such a call.
 A window includes content behind other windows, while a whole display can show notifications, menus, and newly opened windows.
-Chat excludes known credential apps and windows it detects as protected from display capture, and withholds frames if it cannot verify the exclusions.
+Chat filters known credential apps and windows it detects as protected, and withholds frames if its capture checks flag uncertainty.
+These filters are precautions, not a guarantee that private content is masked.
+Content that appears and disappears between checks may not be detected.
 **Check for secrets before sharing:** even ordinary windows and the camera view can expose sensitive information.
 Secure Keyboard Entry does not keep visible content in ordinary app windows out of a share.
 Loss of the private call stops sharing.

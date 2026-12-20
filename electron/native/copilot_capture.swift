@@ -755,7 +755,7 @@ private final class Share: NSObject {
             subject = "this window"
         case .display:
             title = "Share this whole display?"
-            detail = "Everything visible on this display, including the menu bar, notifications and newly opened windows. Known credential apps are excluded."
+            detail = "The whole display: menu bar, notifications and newly opened windows. Sensitive content can still appear. Close private apps or share one window instead."
             subject = "this whole display"
         }
         let warning: CGFloat = mediaE2EE ? 0 : 40
