@@ -55,6 +55,12 @@ const expand = (label: string) => {
   return screen.getByText(/^\{/, { selector: 'pre' });
 };
 
+const readPreview = (preview: HTMLElement): unknown => {
+  const text = preview.textContent;
+  if (!text) throw new Error('Expected JSON text in the event preview');
+  return JSON.parse(text);
+};
+
 const openDraft = () => {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'JSON Content' });
@@ -67,9 +73,8 @@ it.each(['state', 'account data'] as const)('round-trips the room %s JSON', asyn
   const event = state ? stateEvent() : new MatrixEvent({ type: TYPE, content: documentContent() });
   const { fetchFn } = setup(event);
   const preview = expand(state ? STATE_KEY : TYPE);
-  expect
-    .soft(JSON.parse(preview.textContent))
-    .toEqual(state ? { ...event.event, content: DOCUMENT } : DOCUMENT);
+  const expectedPreview = state ? { ...event.event, content: DOCUMENT } : DOCUMENT;
+  expect.soft(readPreview(preview)).toEqual(expectedPreview);
   expect(preview.querySelector('em')).toBeNull();
 
   const draft = openDraft();
@@ -108,34 +113,64 @@ it('rejects non-object drafts and sends intentional deletions as written', async
   expect(JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body))).toEqual({ title: 'Before' });
 });
 
-it.each(['local', 'actual'] as const)('does not recover %s redacted content', (kind) => {
-  const event = stateEvent();
+it.each([
+  ['local', {}],
+  ['actual', { membership: 'join' }],
+] as const)('shows only the content the SDK exposes after %s redaction', (kind, content) => {
+  const event = new MatrixEvent({
+    ...stateEvent().event,
+    type: 'm.room.member',
+    state_key: USER,
+    content: { ...documentContent(), membership: 'join', displayname: 'Pruned name' },
+  });
   const { room } = setup(event);
   const redaction = new MatrixEvent({ type: 'm.room.redaction', content: {} });
   if (kind === 'local') event.markLocallyRedacted(redaction);
   else event.makeRedacted(redaction, room);
 
-  expect(JSON.parse(expand(STATE_KEY).textContent)).toHaveProperty('content', {});
-  expect(openDraft().value).toBe('{}');
+  expect.soft(readPreview(expand(USER))).toHaveProperty('content', content);
+  expect(JSON.parse(openDraft().value)).toEqual(content);
 });
 
 const WIRE = { ciphertext: 'opaque payload', 'org.example.wire_only': true };
-
-it('does not draft ciphertext when clear content is unavailable', () => {
-  setup(
-    new MatrixEvent({
-      room_id: ROOM,
-      type: 'm.room.encrypted',
-      state_key: `${TYPE}:${STATE_KEY}`,
-      content: WIRE,
-    })
-  );
-  expect(JSON.parse(expand(`${TYPE}:${STATE_KEY}`).textContent)).toEqual({
+const WIRE_STATE_KEY = `${TYPE}:${STATE_KEY}`;
+const encryptedStateEvent = () =>
+  new MatrixEvent({
     room_id: ROOM,
     type: 'm.room.encrypted',
-    state_key: `${TYPE}:${STATE_KEY}`,
+    state_key: WIRE_STATE_KEY,
+    content: WIRE,
+  });
+
+it('previews the encrypted envelope without allowing edits before decryption', () => {
+  const { fetchFn } = setup(encryptedStateEvent());
+  expect(readPreview(expand(WIRE_STATE_KEY))).toEqual({
+    room_id: ROOM,
+    type: 'm.room.encrypted',
+    state_key: WIRE_STATE_KEY,
     content: {},
   });
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  expect(fetchFn).not.toHaveBeenCalled();
+});
+
+it('does not offer to edit the SDK placeholder after decryption fails', async () => {
+  const event = encryptedStateEvent();
+  setup(event);
+  await event.attemptDecryption({
+    decryptEvent: () => Promise.reject(new Error('No key')),
+  } as never);
+  expect(event.isDecryptionFailure()).toBe(true);
+  expect(readPreview(expand(WIRE_STATE_KEY))).toEqual({ ...event.event, content: {} });
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+});
+
+it('still lets developers edit a genuinely empty decrypted document', () => {
+  const event = new MatrixEvent({ ...stateEvent().event, content: {} });
+  event.makeEncrypted('m.room.encrypted', WIRE, '', '');
+  setup(event);
+  expect(readPreview(expand(STATE_KEY))).toHaveProperty('content', {});
   expect(openDraft().value).toBe('{}');
 });
 
@@ -158,7 +193,7 @@ it('edits clear state content but sends the post-encryption wire event', async (
   });
 
   const preview = expand(STATE_KEY);
-  expect(JSON.parse(preview.textContent)).toEqual({
+  expect(readPreview(preview)).toEqual({
     ...event.event,
     type: TYPE,
     state_key: STATE_KEY,

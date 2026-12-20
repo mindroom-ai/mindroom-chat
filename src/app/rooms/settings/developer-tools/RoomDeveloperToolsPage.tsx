@@ -66,7 +66,14 @@ function JsonChips({
   const [open, setOpen] = useState<string>();
   const shown = entries.find((entry) => entry.id === open);
   const content = shown && readRoomDocumentContent(shown.event);
-  const preview = shown && state ? { ...shown.event.getEffectiveEvent(), content } : content;
+  const previewContent = content ?? {};
+  const preview =
+    shown && state
+      ? {
+          ...(content === undefined ? shown.event.event : shown.event.getEffectiveEvent()),
+          content: previewContent,
+        }
+      : previewContent;
   return (
     <>
       <Box gap="200" wrap="Wrap">
@@ -92,9 +99,15 @@ function JsonChips({
           {JSON.stringify(preview, null, 2)}
         </Text>
       )}
-      {shown && (
+      {shown && content !== undefined && (
         <Box>
-          <KitButton onClick={() => onEdit(shown.id, readRoomDocumentContent(shown.event))}>
+          <KitButton
+            onClick={() => {
+              // SDK events can be redacted in place after the preview renders.
+              const current = readRoomDocumentContent(shown.event);
+              if (current !== undefined) onEdit(shown.id, current);
+            }}
+          >
             <Text as="span" size="B300">
               {t(`${EDITOR}.edit`)}
             </Text>
@@ -105,7 +118,7 @@ function JsonChips({
   );
 }
 
-/** One state event type: its count, and its events by state key, each editable. */
+/** One state event type: its count and its events by state key. */
 function StateTypeTile({
   type,
   events,
@@ -160,7 +173,7 @@ function SideButton({ label, onClick }: { label: string; onClick: () => void }) 
 
 /**
  * Room internals for developers: the room ID; a raw message event to compose and send; the room
- * state, each event editable and new ones addable; and this account's room data, editable too.
+ * state, with previews, edits and new events; and this account's editable room data.
  * The server checks power levels, and its refusals show in the editor.
  */
 export function RoomDeveloperToolsPage({

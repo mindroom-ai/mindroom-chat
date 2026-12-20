@@ -202,13 +202,17 @@ let installed = false;
 let sdkReplacingEvent: ((this: MatrixEvent) => MatrixEvent | null) | undefined;
 let sdkOriginalContent: typeof MatrixEvent.prototype.getOriginalContent | undefined;
 
-/** Reads an original state or room account document for Developer Tools' JSON preview and draft. */
-export const readRoomDocumentContent = (event: MatrixEvent): Record<string, unknown> => {
-  // Never recover redacted JSON or substitute ciphertext for missing clear content.
-  if (event.isRedacted()) return {};
-  const content: unknown = event.isEncrypted()
-    ? event.getClearContent()
-    : (sdkOriginalContent ?? event.getOriginalContent).call(event);
+/** Reads original room document JSON for Developer Tools, or undefined without clear content. */
+export const readRoomDocumentContent = (
+  event: MatrixEvent
+): Record<string, unknown> | undefined => {
+  if (event.isEncrypted()) {
+    if (event.isRedacted() || event.isDecryptionFailure()) return undefined;
+    const clear: unknown = event.getClearContent();
+    return isRecord(clear) ? clear : undefined;
+  }
+  // The SDK hides locally redacted content but keeps fields that survive server redaction.
+  const content: unknown = (sdkOriginalContent ?? event.getOriginalContent).call(event);
   return isRecord(content) ? content : {};
 };
 
