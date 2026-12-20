@@ -1,4 +1,4 @@
-import { clearRecallSettings } from '../../search/recallSettings';
+import { clearRecallSettings } from '../../search/recallSettingsStorage';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
 import { clearCanvasPageCache } from '../../messages/canvas/canvasPageCache';
 import { clearInlineCanvasHeightCache } from '../../messages/canvas/inlineCanvasHeightCache';

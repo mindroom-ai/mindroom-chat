@@ -10,13 +10,13 @@ import { purgeRecallVectors } from '../event-store/cache/eventRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
-  clearRecallSettings,
   getRecallSettings,
   recallSessionId,
   setRecallSettings,
   useRecallSettings,
   type RecallApproval,
 } from './recallSettings';
+import { clearRecallSettings } from './recallSettingsStorage';
 import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
 import { inspectRecallServer, recallRoomAdmission } from './recallServer';

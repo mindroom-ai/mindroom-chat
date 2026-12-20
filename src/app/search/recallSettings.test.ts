@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
-  clearRecallSettings,
   getRecallSettings,
   setRecallSettings,
+  useRecallSettings,
+  type RecallSettingsValue,
   type RecallApproval,
 } from './recallSettings';
+import { clearRecallSettings } from './recallSettingsStorage';
 
 it('isolates approval per account, validates reloaded destinations, and resets on logout', () => {
   const destination = 'https://embeddings.example/v1/embeddings';
@@ -46,4 +49,44 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   clearRecallSettings(session);
   expect(localStorage.getItem(storageKey)).toBeNull();
   expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+});
+
+it('notifies live subscribers on clear and never reuses consent after an identical cross-tab save', () => {
+  const session = 'recall-live-settings';
+  const otherSession = 'recall-live-other-settings';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const consent: RecallSettingsValue = {
+    mode: 'meaning',
+    approval: {
+      kind: 'mindroom',
+      signature: 'fixture',
+      dimensions: 2,
+      destination: 'https://chat.example',
+      model: 'fixture',
+      provider: 'fixture',
+      tags: [],
+    },
+  };
+  setRecallSettings(session, consent);
+  setRecallSettings(otherSession, consent);
+  const stored = localStorage.getItem(key)!;
+  const { result, unmount } = renderHook(() => useRecallSettings(session));
+  try {
+    expect(result.current).toBe(consent);
+    act(() => clearRecallSettings(session));
+    expect(result.current).toEqual({ mode: 'off' });
+    expect(getRecallSettings(otherSession)).toBe(consent);
+    act(() => {
+      localStorage.setItem(key, stored);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: stored }));
+    });
+    expect(result.current).toEqual(expect.objectContaining({ mode: 'meaning' }));
+    expect(result.current).not.toBe(consent);
+    expect(result.current.mode === 'meaning' && result.current.approval).not.toBe(consent.approval);
+    expect(result.current).toBe(getRecallSettings(session));
+  } finally {
+    unmount();
+    clearRecallSettings(session);
+    clearRecallSettings(otherSession);
+  }
 });
