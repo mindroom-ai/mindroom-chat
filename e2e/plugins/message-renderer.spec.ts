@@ -13,6 +13,7 @@ import {
 } from '@playwright/test';
 import {
   activeAccountButton,
+  activeAccountButtonNamePattern,
   chooseFromAccountMenu,
   loginWithPassword,
   waitForLoggedInShell,
@@ -24,7 +25,14 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { buildLoginPath } from '../env';
+import { png } from '../helpers/busyThreadRoom';
 import { createRoom } from '../helpers/createRoom';
+import {
+  contrastRatio,
+  pixelDifference,
+  sampleScreenshot,
+  type Rgba,
+} from '../helpers/glassVisual';
 import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
 import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
@@ -189,10 +197,10 @@ test.beforeEach(async () => {
  * Serves the build, with `plugins` as config.json's plugin sections, on a new origin, and runs
  * `check` in a page of a new browser context there.
  */
-const onBuild = async (
+const onBuild = async <T>(
   browser: Browser,
   plugins: Record<string, unknown>,
-  check: (page: Page, data: Seed) => Promise<void>,
+  check: (page: Page, data: Seed) => Promise<T>,
   options: BrowserContextOptions = {}
 ) => {
   writeFileSync(join(build!, 'config.json'), JSON.stringify({ ...shippedConfig, plugins }));
@@ -200,7 +208,7 @@ const onBuild = async (
   const context = await browser.newContext({ ...options, baseURL: server.origin });
   const page = await context.newPage();
   try {
-    await check(page, seeded!);
+    return await check(page, seeded!);
   } finally {
     await context.close();
     await server.close();
@@ -1133,4 +1141,120 @@ for (const phone of [false, true]) {
       },
       layout
     ));
+}
+
+const badgeAvatarInk: Rgba = [240, 0, 160, 1];
+
+async function setBadgeTestAvatar({ userId, accessToken }: DisposableUser) {
+  const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=avatar.png`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'image/png' },
+    body: new Uint8Array(png(1, 1, badgeAvatarInk[0])),
+  });
+  expect(upload.ok).toBe(true);
+  const { content_uri } = (await upload.json()) as { content_uri: string };
+  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(userId)}/avatar_url`, {
+    method: 'PUT',
+    accessToken,
+    body: JSON.stringify({ avatar_url: content_uri }),
+  });
+}
+
+async function checkAccountAvatar(surface: Locator, enabled: boolean) {
+  const picture = surface.locator('img');
+  await expect(picture).toBeVisible();
+  await expect
+    .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  const { x, y, width, height } = (await picture.boundingBox())!;
+  const page = surface.page();
+  const decoration = surface.locator('[aria-hidden="true"][inert]');
+  await expect(decoration).toHaveCount(enabled ? 1 : 0);
+  const points = [
+    { x: x + width / 2, y: y + height / 2 },
+    { x: x + 1, y: y + 1 },
+  ];
+  if (enabled) {
+    const icon = decoration.locator('svg');
+    await expect(icon).toBeVisible();
+    await expect(decoration).toHaveCSS('pointer-events', 'none');
+    const face = (await decoration.boundingBox())!;
+    const glyph = (await icon.boundingBox())!;
+    expect.soft(face.y + face.height, 'badge clears the avatar bottom').toBeGreaterThan(y + height);
+    expect.soft(face.x + face.width, 'badge clears the avatar end').toBeGreaterThan(x + width);
+    // Sample the visible face near its bottom and the upper strokes of the bookmark.
+    points.push({ x: face.x + face.width / 2, y: face.y + face.height - 2 });
+    for (const inline of [0.3, 0.5, 0.7]) {
+      for (const block of [0.22, 0.32, 0.42]) {
+        points.push({ x: glyph.x + inline * glyph.width, y: glyph.y + block * glyph.height });
+      }
+    }
+  }
+  const [center, corner, face, ...glyph] = await sampleScreenshot(page, points);
+  expect(pixelDifference(center!, badgeAvatarInk), 'avatar artwork is still visible').toBeLessThan(
+    5
+  );
+  expect(
+    pixelDifference(corner!, badgeAvatarInk),
+    'avatar artwork is still rounded'
+  ).toBeGreaterThan(50);
+  if (face) {
+    expect
+      .soft(pixelDifference(face, badgeAvatarInk), 'a backing separates the mark from artwork')
+      .toBeGreaterThan(50);
+    expect
+      .soft(
+        Math.max(...glyph.map((ink) => contrastRatio(ink, face))),
+        'bookmark against its backing'
+      )
+      .toBeGreaterThanOrEqual(3);
+  }
+  return { width, height };
+}
+
+for (const phone of [false, true]) {
+  const device = phone ? 'phone' : 'desktop';
+  const layout = phone
+    ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1280, height: 800 } };
+  test(`reading aid avatar badges stay legible on ${device}`, async ({ browser }) => {
+    await setBadgeTestAvatar(seeded!.person);
+    const check = (enabled: boolean) =>
+      onBuild(
+        browser,
+        { example: { enabled } },
+        async (page, data) => {
+          await signIn(page, data);
+          await page.goto(threadPath(data));
+          const checkScheme = (colorScheme: 'light' | 'dark') =>
+            test.step(`${colorScheme} with the reading aid ${enabled ? 'on' : 'off'}`, async () => {
+              await page.emulateMedia({ colorScheme });
+              await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+              const account = activeAccountButton(page);
+              const trigger = await checkAccountAvatar(account, enabled);
+              if (phone) await account.tap();
+              else await account.press('Enter');
+              const id = page.getByText(data.person.userId, { exact: true });
+              const identity = await checkAccountAvatar(id.locator('..'), enabled);
+              await expect(readingNote(page)).toHaveCount(enabled ? 1 : 0);
+              await page.keyboard.press('Escape');
+              await expect(id).toHaveCount(0);
+              if (!phone) return { trigger, identity };
+              const navigation = page.getByRole('button', { name: 'Navigation', exact: true });
+              await navigation.tap();
+              const rail = page
+                .locator('#phone-nav-drawer')
+                .getByRole('button', { name: activeAccountButtonNamePattern });
+              await expect(navigation).toHaveAttribute('aria-expanded', 'true');
+              await expect(rail).toBeInViewport({ ratio: 1 });
+              const drawer = await checkAccountAvatar(rail, enabled);
+              await navigation.tap();
+              return { trigger, identity, drawer };
+            });
+          return [await checkScheme('light'), await checkScheme('dark')];
+        },
+        { ...layout, reducedMotion: 'reduce' }
+      );
+    expect(await check(true)).toEqual(await check(false));
+  });
 }
