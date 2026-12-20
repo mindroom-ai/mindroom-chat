@@ -41,11 +41,12 @@ const invoke = (name: string, ...args: unknown[]): Promise<DesktopResult<string>
   return handler({ sender, senderFrame: sender.mainFrame }, ...args);
 };
 const source = { kind: 'window', windowId: 5, appId: 'com.apple.TextEdit', pid: 42 };
-const selected = JSON.stringify({ type: 'selected', source, windowIds: [9] });
+const selected = JSON.stringify({ type: 'selected', source, windowIds: [9], mode: 'stills' });
 const agent = '@agent:example.org:8448';
 const picking = { agentId: agent, mediaE2EE: true };
-const start = async () => {
-  const result = await invoke('start', picking);
+const withOffer = { ...picking, nativeVideo: true };
+const start = async (request = picking) => {
+  const result = await invoke('start', request);
   if (!result.ok) throw new Error('no picker');
   return result.value;
 };
@@ -78,6 +79,35 @@ describe('native copilot session', () => {
         '--agent',
         agent,
         ...(mediaE2EE ? [] : ['--no-media-e2ee']),
+      ]);
+    }
+  );
+
+  it.each([true, false])(
+    'launches a native-video offer only for an exact positive: %s',
+    async (mediaE2EE) => {
+      for (const value of [false, 'true', 1, null, undefined])
+        expect(await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: value })).toEqual({
+          ok: false,
+          code: 'BAD_ARGUMENTS',
+        });
+      expect(
+        await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: true, extra: true })
+      ).toEqual({
+        ok: false,
+        code: 'BAD_ARGUMENTS',
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(await invoke('start', { agentId: agent, mediaE2EE, nativeVideo: true })).toMatchObject(
+        { ok: true }
+      );
+      expect(spawn.mock.calls[0]?.[1]).toEqual([
+        '--parent-pid',
+        String(process.pid),
+        '--agent',
+        agent,
+        ...(mediaE2EE ? [] : ['--no-media-e2ee']),
+        '--native-video',
       ]);
     }
   );
@@ -139,42 +169,101 @@ describe('native copilot session', () => {
     expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, false);
   });
 
-  it('pins one native source, rejects renderer selection, fences Stop and drops late frames', async () => {
-    expect(await invoke('start', { ...picking, source })).toMatchObject({ ok: false });
-    expect(await invoke('start', { ...picking, agentId: '@agent:host\n' })).toMatchObject({
-      ok: false,
-    });
-    expect(spawn).not.toHaveBeenCalled();
-    const shareId = await start();
-    expect(shareId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await invoke('start', picking)).toMatchObject({ ok: false });
-    const ready = invoke('ready', shareId);
-    child.stdout.write(selected.slice(0, 4));
-    child.stdout.write(`${selected.slice(4)}\n`);
-    expect(await ready).toEqual({ ok: true, value: true });
-    expect(windows).toHaveBeenCalledWith(child, [9]);
-    expect(getCopilotCapture(owner)).toBeUndefined();
-    expect(await invoke('frame', 'wrong')).toMatchObject({ ok: false });
-    const reply = invoke('frame', shareId);
-    expect(child.stdin.read().toString()).toBe('frame\n');
-    expect(await invoke('frame', shareId)).toMatchObject({ ok: false });
-    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
-    expect(await reply).toEqual({ ok: true, value: '/9j/2Q==' });
-    expect(getCopilotCapture(owner)).toEqual({ source, shareId });
-    expect(getCopilotCapture({} as Electron.WebContents)).toBeUndefined();
-    const invalidated = vi.fn(() => getCopilotCapture(owner));
-    const off = onCopilotCaptureChange(invalidated);
-    vi.advanceTimersByTime(250);
-    const pending = invoke('frame', shareId);
-    child.stdout.write('{"type":"stop"}\n');
-    expect(invalidated).toHaveReturnedWith(undefined);
-    off();
-    expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', shareId, false);
-    expect(windows).toHaveBeenLastCalledWith(child, []);
-    child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
-    expect(await pending).toMatchObject({ ok: false });
-    expect(getCopilotCapture(owner)).toBeUndefined();
+  it.each(['stills', 'openai_live_video'])(
+    'pins the native %s selection and fences Stop and late frames',
+    async (mode) => {
+      expect(await invoke('start', { ...picking, source })).toMatchObject({ ok: false });
+      expect(await invoke('start', { ...picking, mode })).toMatchObject({ ok: false });
+      expect(await invoke('start', { ...picking, agentId: '@agent:host\n' })).toMatchObject({
+        ok: false,
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      const shareId = await start(mode === 'openai_live_video' ? withOffer : picking);
+      expect(shareId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await invoke('start', picking)).toMatchObject({ ok: false });
+      const ready = invoke('ready', shareId);
+      const selection = JSON.stringify({ type: 'selected', source, windowIds: [9], mode });
+      child.stdout.write(selection.slice(0, 4));
+      child.stdout.write(`${selection.slice(4)}\n`);
+      expect(await ready).toEqual({ ok: true, value: mode });
+      expect(windows).toHaveBeenCalledWith(child, [9]);
+      expect(getCopilotCapture(owner)).toBeUndefined();
+      expect(child.stdin.read()).toBeNull();
+      expect(await invoke('frame', 'wrong')).toMatchObject({ ok: false });
+      const reply = invoke('frame', shareId);
+      expect(child.stdin.read().toString()).toBe('frame\n');
+      expect(await invoke('frame', shareId)).toMatchObject({ ok: false });
+      child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+      expect(await reply).toEqual({ ok: true, value: '/9j/2Q==' });
+      expect(getCopilotCapture(owner)).toEqual({ source, shareId });
+      expect(getCopilotCapture({} as Electron.WebContents)).toBeUndefined();
+      const invalidated = vi.fn(() => getCopilotCapture(owner));
+      const off = onCopilotCaptureChange(invalidated);
+      vi.advanceTimersByTime(250);
+      const pending = invoke('frame', shareId);
+      child.stdout.write('{"type":"stop"}\n');
+      expect(invalidated).toHaveReturnedWith(undefined);
+      off();
+      expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', shareId, false);
+      expect(windows).toHaveBeenLastCalledWith(child, []);
+      child.stdout.write('{"type":"frame","jpeg":"/9j/2Q=="}\n');
+      expect(await pending).toMatchObject({ ok: false });
+      expect(getCopilotCapture(owner)).toBeUndefined();
+    }
+  );
+
+  it.each([true, 'unknown', undefined])(
+    'rejects an invalid helper viewing mode: %s',
+    async (mode) => {
+      const id = await start();
+      const ready = invoke('ready', id);
+      child.stdout.write(`${JSON.stringify({ type: 'selected', source, windowIds: [9], mode })}\n`);
+      expect(await ready).toEqual({ ok: false, code: 'NOT_READY' });
+      expect(await invoke('frame', id)).toMatchObject({ ok: false });
+    }
+  );
+
+  it('rejects native video from a picker launched without the offer', async () => {
+    const id = await start();
+    const ready = invoke('ready', id);
+    const reply = { type: 'selected', source, windowIds: [9], mode: 'openai_live_video' };
+    child.stdout.write(`${JSON.stringify(reply)}\n`);
+    expect(await ready).toEqual({ ok: false, code: 'NOT_READY' });
+    expect(await invoke('frame', id)).toMatchObject({ ok: false });
+    expect(child.stdin.read()).toBeNull();
+    expect(child.kill).toHaveBeenCalledOnce();
   });
+
+  it('never turns a display selection into OpenAI live view even when offered', async () => {
+    const id = await start(withOffer);
+    const ready = invoke('ready', id);
+    const display = { kind: 'display', displayId: '8' };
+    const reply = { type: 'selected', source: display, windowIds: [9], mode: 'openai_live_video' };
+    child.stdout.write(`${JSON.stringify(reply)}\n`);
+    expect(await ready).toEqual({ ok: false, code: 'NOT_READY' });
+    expect(await invoke('frame', id)).toMatchObject({ ok: false });
+  });
+
+  it.each([
+    ['stills', true],
+    ['openai_live_video', 'live-timeout'],
+  ] as const)(
+    'expires an idle %s selection without capturing or leaving the Stop HUD',
+    async (mode, reason) => {
+      const id = await start(mode === 'openai_live_video' ? withOffer : picking);
+      child.stdout.write(`${JSON.stringify({ type: 'selected', source, windowIds: [9], mode })}\n`);
+      expect(await invoke('ready', id)).toEqual({ ok: true, value: mode });
+      vi.advanceTimersByTime(14_999);
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.stdin.read()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(windows).toHaveBeenLastCalledWith(child, []);
+      expect(sender.mainFrame.send).toHaveBeenCalledWith('desktop:copilot-stopped', id, reason);
+      expect(await invoke('frame', id)).toMatchObject({ ok: false });
+      expect(getCopilotCapture(owner)).toBeUndefined();
+    }
+  );
 
   it('does not let a stalled next frame renew a prior source lease', async () => {
     const id = await start();

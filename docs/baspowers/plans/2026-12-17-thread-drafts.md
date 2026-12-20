@@ -53,9 +53,9 @@ Paths below are relative to `src/app/` unless prefixed with `e2e/` or `docs/`.
 
 ## 3. Deferred: recover a late failed Compact caption and its paste
 
-Task 3 is not shipping with the thread draft ownership changes.
+Task 3 was deferred from the thread draft ownership changes and is tracked by the [Compact recovery plan](2026-12-19-compact-recovery.md).
 The existing active-account retry still keeps the file and its offered caption on the canonical thread key and lets an eligible SDK or app composer adopt them together.
-The steps below describe future work, including the unverified case where a second tab prunes a paste while the original account is away and a Compact root has already been accepted.
+The steps below record the original handoff, including the case where a second tab prunes a paste while the original account is away and a Compact root has already been accepted.
 
 - [ ] In `composer/__tests__/RoomInput.test.ts`, accept a root, remove the unsent paste row independently, reject the next event and assert the original bytes after reload behind a newer draft.
 - [ ] In `composer/keptPastes.test.ts`, interrupt recovery with sign-out and require no recreated row.

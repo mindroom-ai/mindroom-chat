@@ -843,6 +843,38 @@
         "restartToUpdate": "Riavvia per aggiornare",
         "updateInstallFailed": "Impossibile riavviare per installare l’aggiornamento. Riprova."
       },
+      "meetingDetection": {
+        "section": "Rilevamento delle riunioni",
+        "title": "Proponi di trascrivere le riunioni",
+        "description": "Mostra un avviso flottante quando un’altra app inizia a usare il microfono su questo Mac. La registrazione inizia solo se scegli di trascrivere.",
+        "keywords": "microfono, mic, riunione, trascrizione, automatico, rilevamento, chiamata, registrazione, macOS",
+        "destination": "Destinazione della trascrizione",
+        "private": "Privata: salva in {{name}}.",
+        "shared": "Condivisa: le persone in {{name}} possono leggere la trascrizione. Conferma la conversazione nell’avviso flottante prima che inizi la registrazione.",
+        "unlisted": "La conversazione salvata non è nell’elenco. Puoi mantenerla, rimuoverla o sceglierne un’altra.",
+        "phase": {
+          "off": "Disattivato",
+          "noRoom": "Scegli una conversazione",
+          "checking": "Verifica in corso…",
+          "ready": "Destinazione pronta",
+          "unavailable": "Non disponibile"
+        },
+        "reason": {
+          "roomMissing": "Questa conversazione non è ancora disponibile.",
+          "encrypted": "Le conversazioni crittografate non possono ricevere trascrizioni di riunioni.",
+          "notJoined": "Non fai più parte di questa conversazione.",
+          "verificationFailed": "MindRoom non ha potuto verificare questa conversazione per la trascrizione.",
+          "unsupported": "Questo Mac non supporta il rilevamento delle riunioni."
+        },
+        "retry": "Riprova",
+        "systemAudio": "Audio di sistema",
+        "permission": {
+          "granted": "Consentito",
+          "denied": "Negato",
+          "restricted": "Limitato",
+          "unknown": "Non confermato"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Preferisci il microfono integrato",
         "description": "Usa il microfono di questo dispositivo al posto di quello delle cuffie per la dettatura e i messaggi vocali (non per le chiamate)."
@@ -961,6 +993,7 @@
         "shareSelecting": "Quando richiesto, scegli cosa condividere con il mouse o il trackpad di questo Mac.",
         "shareCancel": "Annulla richiesta di condivisione",
         "shareAgentError": "Condivisione dello schermo interrotta. Impossibile verificare la connessione per la condivisione con l’agente. Attendi che si unisca e riprova.",
+        "shareLiveUnconfirmed": "L’agente non ha confermato la visualizzazione in diretta. Usa un profilo GPT-Live 1.2 con video nativo attivo o scegli «Share stills» per condividere immagini statiche.",
         "shareWithAgent": "Condividi con {{agent}}",
         "shareWaitingForMedia": "In attesa dell’audio dell’agente e dei controlli di sicurezza dei contenuti multimediali della chiamata.",
         "shareUnavailable": "Per condividere lo schermo servono l’app Mac su macOS 15.2 o successivo, una chiamata privata con l’agente e una finestra supportata.",

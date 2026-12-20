@@ -370,6 +370,7 @@ const renderRealSendControllerHarness = (opts: {
     currentState: { getStateEvents: () => [] },
   } as unknown as Room;
   const mx = {
+    getUserId: () => '@alice:example.org',
     getRoom: (id: string) => (id === opts.roomId ? room : null),
     makeTxnId: () => `txn-${(txnCounter += 1)}`,
     sendMessage,
@@ -1399,7 +1400,7 @@ describe('dictationSendHandoff', () => {
           options?.onTextConsumed?.();
           return;
         }
-        options?.onTextConsumed?.(options.composerFallback, 'dispose');
+        options?.onTextConsumed?.(options.capturedDraft?.fragment, 'dispose');
         if (mode === 'voice') throw new Error('Account left before the send was complete');
       });
       startDetachedDictationSend(
@@ -2901,7 +2902,7 @@ describe('dictationSendHandoff', () => {
       body: 'Prefix: Earlier pruned words.',
       [MID_TURN_MODE_KEY]: 'steer',
     });
-    expect(capturedOpts?.composerFallback).toEqual(makeDoc('Prefix: Earlier pruned words.'));
+    expect(capturedOpts?.capturedDraft?.fragment).toEqual(makeDoc('Prefix: Earlier pruned words.'));
     expect(capturedOpts?.context?.roomId).toBe(room.roomId);
     expect(capturedOpts?.batch?.fileItems).toEqual([companionItem, voiceItem]);
 
@@ -3709,7 +3710,7 @@ describe('dictationSendHandoff', () => {
     }
   );
 
-  it('passes composerFallback: [] on Home to prevent live draft duplication and maps internal busy controller errors cleanly', async () => {
+  it('passes an empty fallback on Home to prevent live draft duplication and maps internal busy controller errors cleanly', async () => {
     const store = createStore();
     const room = makeRoom('!busy-voice:example.org', 'Busy Room');
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
@@ -3743,7 +3744,7 @@ describe('dictationSendHandoff', () => {
 
     getDetached(store, key)!.sendAsVoice();
     await expectFailed(store, key, 'Could not send voice message.');
-    expect(capturedOpts?.composerFallback).toEqual([]);
+    expect(capturedOpts?.capturedDraft?.fragment).toEqual([]);
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
     expect(s.session.completeVoiceFallback).not.toHaveBeenCalled();
   });

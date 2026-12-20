@@ -221,7 +221,12 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       const frame = { v: 2, account_key: accountKey };
       host.send({ ...frame, type: 'foreground_yield', yielding: true });
       expect(control.sent.at(-1)).toMatchObject({ label: 'Paused: you have control' });
-      const started = await screen.start({ agentId: agentUserId, mediaE2EE: false });
+      expect(screen.nativeVideo).toBe(true);
+      const started = await screen.start({
+        agentId: agentUserId,
+        mediaE2EE: false,
+        ...(loss === 'button' && { nativeVideo: true }),
+      });
       if (!started.ok) throw new Error(started.code);
       const shareId = started.value;
       const open = {
@@ -236,8 +241,9 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
         shareId,
       } as const;
       const exclusions = () => host.sent.filter((m) => m.action === 'set_excluded_windows').at(-1);
-      capture.send({ type: 'selected', source, windowIds: [9] });
-      expect((await screen.ready(shareId)).ok).toBe(true);
+      const mode = loss === 'button' ? 'openai_live_video' : 'stills';
+      capture.send({ type: 'selected', source, windowIds: [9], mode });
+      expect(await screen.ready(shareId)).toEqual({ ok: true, value: mode });
       access.noteGesture();
       expect((await live.request(open)).ok).toBe(false);
       const first = screen.frame(shareId);

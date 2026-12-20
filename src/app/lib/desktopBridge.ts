@@ -443,13 +443,21 @@ export type DesktopPasteSource = 'none' | 'code' | 'vscode';
 
 export type DesktopProvisioningResponse = { status: number; text: string };
 
-/** False is a normal stop, true an unspecified failure. Only initial inspection can be more specific. */
-export type CopilotStop = boolean | 'no-windows' | 'unverified';
+/** False is a normal stop; true is an unspecified failure. */
+export type CopilotStop = boolean | 'no-windows' | 'unverified' | 'live-timeout';
+export type CopilotCaptureMode = 'stills' | 'openai_live_video';
 
 /** No source IDs or pixels flow into main from the page. Empty JPEG means privacy pause. */
 export type CopilotCaptureBridge = {
-  start(request: { agentId: string; mediaE2EE: boolean }): Promise<DesktopResult<string>>;
-  ready(shareId: string): Promise<DesktopResult<boolean>>;
+  /** This shell understands the optional native video offer on start. */
+  nativeVideo?: true;
+  start(request: {
+    agentId: string;
+    mediaE2EE: boolean;
+    nativeVideo?: true;
+  }): Promise<DesktopResult<string>>;
+  // False means cancelled; legacy true only ever grants still assistance.
+  ready(shareId: string): Promise<DesktopResult<CopilotCaptureMode | boolean>>;
   frame(shareId: string): Promise<DesktopResult<string>>;
   stop(shareId: string): Promise<DesktopResult<void>>;
   openSettings(): Promise<DesktopResult<void>>;

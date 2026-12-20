@@ -240,6 +240,8 @@ vi.mock('../useRoomInputAttachments', () => ({
     settlePastes: () => true,
     isPreparing: layoutState.isPreparing,
     isPreparingNow: () => layoutState.isPreparing,
+    captionOnAnotherBoard: false,
+    captionOnAnotherBoardNow: () => false,
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));

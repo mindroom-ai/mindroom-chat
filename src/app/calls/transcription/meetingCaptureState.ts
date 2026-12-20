@@ -23,7 +23,7 @@ export type CaptureView = {
     destination: Destination;
     phase: 'checking' | 'starting' | 'live' | 'paused';
   };
-  pending: boolean;
+  pending: boolean; // Explicit start, not background watcher verification.
   prompting?: boolean;
   stopping?: boolean;
   issue?: CaptureProblem;
@@ -36,6 +36,13 @@ export type MeetingWatcherOptions = {
   roomIds: readonly string[];
   preferred: string | null;
   ignored: readonly string[];
+};
+
+export type LocalWatcherStatus = {
+  phase: 'off' | 'noRoom' | 'checking' | 'ready' | 'unavailable';
+  roomId: string | null;
+  destination?: Destination;
+  reason?: 'roomMissing' | 'encrypted' | 'notJoined' | 'verificationFailed' | 'unsupported';
 };
 
 type Owner = ReturnType<typeof createMeetingController>;
@@ -118,4 +125,18 @@ export const useMeetingWatcher = (options?: MeetingWatcherOptions) => {
     owner.setWatcher(options);
     return () => owner.setWatcher();
   }, [options, owner]);
+};
+
+/** Settings reads the local choice, not the SDK's combined native watcher flag. */
+export const useLocalMeetingWatcherStatus = () => {
+  const owner = useAccount()?.owner;
+  return useSyncExternalStore(
+    owner?.subscribe ?? subscribe,
+    owner?.getLocalWatcherStatus ?? empty,
+    empty
+  );
+};
+
+export const recheckLocalWatcher = (client: MatrixClient) => {
+  if (account?.client === client) account.owner.recheckLocalWatcher();
 };

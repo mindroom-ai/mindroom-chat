@@ -827,6 +827,38 @@
         "restartToUpdate": "Güncellemek için yeniden başlat",
         "updateInstallFailed": "Güncellemeyi yüklemek için yeniden başlatılamadı. Tekrar deneyin."
       },
+      "meetingDetection": {
+        "section": "Toplantı algılama",
+        "title": "Toplantıları yazıya dökmeyi öner",
+        "description": "Bu Mac’te başka bir uygulama mikrofonu kullanmaya başladığında yüzen bir bildirim göster. Kayıt yalnızca yazıya dökmeyi seçtiğinde başlar.",
+        "keywords": "mikrofon, toplantı, yazıya dök, transkripsiyon, otomatik, algıla, arama, kayıt, macOS",
+        "destination": "Dökümün kaydedileceği sohbet",
+        "private": "Özel: {{name}} sohbetine kaydet.",
+        "shared": "Paylaşılan: {{name}} sohbetindekiler dökümü okuyabilir. Kayıt başlamadan önce yüzen bildirimde sohbeti onayla.",
+        "unlisted": "Kayıtlı sohbet listede yok. Sohbeti tutabilir, seçimi temizleyebilir veya başka bir sohbet seçebilirsin.",
+        "phase": {
+          "off": "Kapalı",
+          "noRoom": "Bir sohbet seç",
+          "checking": "Kontrol ediliyor…",
+          "ready": "Kayıt hedefi hazır",
+          "unavailable": "Kullanılamıyor"
+        },
+        "reason": {
+          "roomMissing": "Bu sohbet henüz kullanılamıyor.",
+          "encrypted": "Şifrelenmiş sohbetlere toplantı dökümü gönderilemez.",
+          "notJoined": "Artık bu sohbetin üyesi değilsin.",
+          "verificationFailed": "MindRoom bu sohbeti döküm için doğrulayamadı.",
+          "unsupported": "Bu Mac’te toplantı algılama desteklenmiyor."
+        },
+        "retry": "Yeniden dene",
+        "systemAudio": "Sistem Sesi",
+        "permission": {
+          "granted": "İzin verildi",
+          "denied": "Reddedildi",
+          "restricted": "Kısıtlı",
+          "unknown": "Doğrulanmadı"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "Yerleşik mikrofonu tercih et",
         "description": "Dikte ve sesli mesaj kaydı için kulaklık mikrofonu yerine bu cihazın mikrofonunu kullanın (aramalar hariç)."
@@ -944,6 +976,7 @@
         "shareSelecting": "İstendiğinde bu Mac’in faresini veya izleme dörtgenini kullanarak ne paylaşacağını seç.",
         "shareCancel": "Paylaşım isteğini iptal et",
         "shareAgentError": "Ekran paylaşımı durduruldu. Aracıyla ekran bağlantısı doğrulanamadı. Aracının katılmasını bekleyip tekrar deneyin.",
+        "shareLiveUnconfirmed": "Aracı canlı görüntülemeyi onaylamadı. Yerel videosu etkin bir GPT-Live 1.2 profili kullanın veya sabit görüntü paylaşmak için “Share stills”i seçin.",
         "shareWithAgent": "{{agent}} ile paylaş",
         "shareWaitingForMedia": "Aracının arama sesi ve medya güvenlik kontrolleri bekleniyor.",
         "shareUnavailable": "Ekran paylaşımı için macOS 15.2 veya sonraki bir sürümde Mac uygulaması, aracıyla özel görüşme ve desteklenen bir pencere gerekir.",

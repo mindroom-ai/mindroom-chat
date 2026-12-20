@@ -8,6 +8,7 @@ import {
   isSettingsPageShown,
   resolveSettingsPageId,
   type SettingsGroupId,
+  type SettingsPageContext,
   type SettingsPageId,
 } from '../preferences/settingsRegistry';
 import type { SettingsPage } from '../navigation/settingsPages';
@@ -39,27 +40,12 @@ const PAGE_ICONS: Record<SettingsPageId, IconSrc> = {
   about: Icons.Info,
 };
 
-/**
- * The menu entries in display order, grouped by `group`; `native` is the iOS or Android app,
- * `serverAdmin` an administrator of the homeserver and `nativeIOS` the iOS app.
- */
+/** The menu entries in display order, grouped by `group`. */
 export const getSettingsMenuItems = (
-  showLocalMindroom: boolean,
-  t: TFunction,
-  native = false,
-  serverAdmin = false,
-  nativeIOS = false,
-  hasPlugins = false,
-  desktopAccess = false
+  context: SettingsPageContext,
+  t: TFunction
 ): SettingsMenuItem[] =>
-  getShownSettingsPages({
-    native,
-    nativeIOS,
-    localMindroom: showLocalMindroom,
-    serverAdmin,
-    hasPlugins,
-    desktopAccess,
-  }).map((page) => ({
+  getShownSettingsPages(context).map((page) => ({
     page: page.id,
     group: page.group,
     name: t(page.labelKey),
@@ -74,26 +60,11 @@ export const getSettingsMenuItems = (
 export const resolveSettingsInitialPage = (
   initialPage: SettingsPage | undefined,
   screenSize: ScreenSize,
-  showLocalMindroom: boolean,
-  native = false,
-  serverAdmin = false,
-  nativeIOS = false,
-  hasPlugins = false,
-  desktopAccess = false,
+  context: SettingsPageContext,
   recoveredPage?: SettingsPageId
 ): SettingsPageId | undefined => {
   const page = initialPage === undefined ? recoveredPage : resolveSettingsPageId(initialPage);
-  const shown =
-    page !== undefined &&
-    isSettingsPageShown(page, {
-      native,
-      nativeIOS,
-      localMindroom: showLocalMindroom,
-      serverAdmin,
-      hasPlugins,
-      desktopAccess,
-    });
-  if (shown) return page;
+  if (page !== undefined && isSettingsPageShown(page, context)) return page;
   return initialPage === undefined && screenSize === ScreenSize.Mobile
     ? undefined
     : DEFAULT_SETTINGS_PAGE;

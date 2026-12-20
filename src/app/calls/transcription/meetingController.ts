@@ -130,8 +130,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         }
       }
       // Native has consumed its prompt even if Chat rejects the session before admission.
-      if (!stale && !occupied()) offers.invalidate('watching');
-      void offers.refresh();
+      void offers.refresh(!stale && !occupied());
       return;
     }
     const { destination, dispatch } = choice;
@@ -194,11 +193,12 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
   const end = async (item: Session, event: End) => {
     if (active !== item || scope.signal.aborted) return;
     item.stoppedAt ??= Date.now();
+    const helperCrashed = event.reason === 'helper-crashed';
     const error =
       event.reason === 'app-exited' && event.errorCode === 'APP_EXITED'
         ? undefined
         : (event.errorCode ??
-          (event.reason === 'helper-crashed'
+          (helperCrashed
             ? 'HELPER_CRASHED'
             : event.reason === 'permission-revoked' || event.reason === 'error'
               ? 'CAPTURE_FAILED'
@@ -228,6 +228,8 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       recording: undefined,
       stopping: false,
       finishing: !!draining,
+      // The native crash end precedes its status event; refresh must not reuse an armed offer.
+      ...(helperCrashed && view.status && { status: { ...view.status, watcherEnabled: false } }),
       ...(error && { issue: error }),
     });
     try {
@@ -257,7 +259,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         draining = undefined;
         update({ finishing: false });
       }
-      if (!scope.signal.aborted) void offers.refresh(event.reason !== 'helper-crashed');
+      if (!scope.signal.aborted) void offers.refresh(!helperCrashed);
     }
   };
 
@@ -338,6 +340,10 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       };
     },
     setWatcher: offers.setWatcher,
+    setLocalWatcher: offers.setLocalWatcher,
+    getLocalWatcherStatus: offers.getLocalWatcherStatus,
+    recheckLocalWatcher: offers.recheckLocalWatcher,
+    recheckWatchedRooms: offers.recheckWatchedRooms,
     recheckRoom: (id: string) => {
       if (scope.signal.aborted) return;
       const item = active ?? draining;

@@ -10,6 +10,7 @@ private enum CopilotCaptureTests {
     static let picked = ShareSource.window(editor)
 
     static func main() async throws {
+        testLaunchFlags()
         testChoices()
         testRequests()
         testConsent()
@@ -18,6 +19,26 @@ private enum CopilotCaptureTests {
         try testWire()
         await testFrames()
         print("Copilot capture tests passed: explicit clicks, identity, CG/SCK visibility, privacy, positive selection, bounded drift, Stop, bounds, wire")
+    }
+
+    static func testLaunchFlags() {
+        let accepted: [([String], Bool, Bool)] = [
+            ([], true, false),
+            (["--no-media-e2ee"], false, false),
+            (["--native-video"], true, true),
+            (["--no-media-e2ee", "--native-video"], false, true),
+        ]
+        for (args, encrypted, nativeVideo) in accepted {
+            let flags = shareLaunchFlags(args)
+            precondition(flags?.mediaE2EE == encrypted && flags?.nativeVideo == nativeVideo)
+        }
+        for args in [
+            ["--native-video", "--no-media-e2ee"], ["--native-video", "--native-video"],
+            ["--no-media-e2ee", "--no-media-e2ee"], ["--native-video=true"],
+            ["--no-media-e2ee", "--native-video", "extra"], ["--unknown"],
+        ] {
+            precondition(shareLaunchFlags(args) == nil)
+        }
     }
 
     static func testChoices() {
@@ -279,14 +300,17 @@ private enum CopilotCaptureTests {
         }
         precondition(Reply.unavailable.line == Data("{\"type\":\"unavailable\"}\n".utf8))
         precondition(Reply.stop.line == Data("{\"type\":\"stop\"}\n".utf8))
-        let object = try JSONSerialization.jsonObject(with: Reply.selected(picked, 87).line) as! [String: Any]
-        precondition(object["type"] as? String == "selected")
-        precondition(object["windowIds"] as? [Int] == [87])
-        let window = object["source"] as! [String: Any]
-        precondition(window.count == 4 && window["kind"] as? String == "window")
-        precondition(window["windowId"] as? Int == 5 && window["pid"] as? Int == 42)
-        precondition(window["appId"] as? String == editor.appId)
-        let display = try JSONSerialization.jsonObject(with: Reply.selected(.display(screen), 87).line) as! [String: Any]
+        let modes: [(ShareMode, String)] = [(.stills, "stills"), (.openAILiveVideo, "openai_live_video")]
+        for (mode, name) in modes {
+            let object = try JSONSerialization.jsonObject(with: Reply.selected(picked, 87, mode).line) as! [String: Any]
+            precondition(object.count == 4 && object["type"] as? String == "selected")
+            precondition(object["mode"] as? String == name && object["windowIds"] as? [Int] == [87])
+            let window = object["source"] as! [String: Any]
+            precondition(window.count == 4 && window["kind"] as? String == "window")
+            precondition(window["windowId"] as? Int == 5 && window["pid"] as? Int == 42)
+            precondition(window["appId"] as? String == editor.appId)
+        }
+        let display = try JSONSerialization.jsonObject(with: Reply.selected(.display(screen), 87, .stills).line) as! [String: Any]
         precondition(display["source"] as? [String: String] == ["kind": "display", "displayId": "8"])
         let maximum = Data(repeating: 255, count: 1_400_000)
         let ceiling = Reply.frame(maximum).line

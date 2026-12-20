@@ -100,10 +100,14 @@ export const EditorOptions = style({
 
 // One row: the controls beside the text box, the bottom row under all three.
 const rowAreas = '"before text after" "bottom bottom bottom"';
+export const editorRowMinHeight = createVar();
+const rowMinHeight = fallbackVar(editorRowMinHeight, '0px');
+// If the controls need a taller row, its padding belongs to the editable and centers the text.
+const rowTextPadding = `max(${textPaddingBlock}, (${rowMinHeight} - ${config.lineHeight.T400}) / 2)`;
 const rowLayout = {
   vars: {
-    [textPaddingTop]: textPaddingBlock,
-    [textPaddingBottom]: textPaddingBlock,
+    [textPaddingTop]: rowTextPadding,
+    [textPaddingBottom]: rowTextPadding,
     [textPaddingInline]: '0px',
     [textMinHeight]: '0px',
     [bottomPadding]: `0 ${config.space.S200} ${config.space.S200}`,

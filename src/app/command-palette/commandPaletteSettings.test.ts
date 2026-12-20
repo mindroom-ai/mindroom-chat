@@ -27,6 +27,7 @@ const CONTEXT: SettingsContext = {
   macApp: false,
   hasPlugins: false,
   desktopAccess: false,
+  meetingCapture: false,
 };
 
 const rows = (stored: Partial<Settings> = {}, context: SettingsContext = CONTEXT) =>
@@ -84,6 +85,22 @@ describe('getCommandPaletteSettingRows', () => {
     expect(zoom.item).not.toHaveProperty('state');
     expect(zoom.item).not.toHaveProperty('keepOpen');
     expect(zoom).not.toHaveProperty('switch');
+  });
+
+  it('offers meeting detection on This Mac as an action without offering Computer Access', () => {
+    const meetingOnly = rows({}, { ...CONTEXT, meetingCapture: true });
+    const detection = meetingOnly.find(({ setting }) => setting.id === 'meetingDetection');
+    expect(detection).toMatchObject({
+      setting: { page: 'thisMac' },
+      item: { id: 'setting:meetingDetection', kind: 'action' },
+    });
+    expect(detection?.switch).toBeUndefined();
+    expect(meetingOnly.filter(({ setting }) => setting.page === 'thisMac')).toEqual([detection]);
+    expect(
+      rows({}, { ...CONTEXT, desktopAccess: true }).some(
+        ({ setting }) => setting.id === 'meetingDetection'
+      )
+    ).toBe(false);
   });
 
   it('leaves out the settings the pages and the tour offer, with the system theme on or off', () => {

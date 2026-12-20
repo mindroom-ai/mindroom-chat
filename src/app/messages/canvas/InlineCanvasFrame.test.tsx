@@ -824,14 +824,21 @@ describe('InlineCanvasFrame as a host', () => {
     renderRow(true);
     return { request, evict, renderRow, location: () => slots.locationOf(eventId) };
   };
-  const startLongAnswer = async (label = 'Draft') => {
-    let finishUpload: (() => void) | undefined;
+  const holdUpload = () => {
+    let finishUpload: ((error?: Error) => void) | undefined;
     const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementationOnce(
       () =>
-        new Promise((resolve) => {
-          finishUpload = () => resolve({ content_uri: 'mxc://example.org/answer' });
+        new Promise((resolve, reject) => {
+          finishUpload = (error) => {
+            if (error) reject(error);
+            else resolve({ content_uri: 'mxc://example.org/answer' });
+          };
         }) as never
     );
+    return { upload, finish: (error?: Error) => act(async () => finishUpload!(error)) };
+  };
+  const startLongAnswer = async (label = 'Draft') => {
+    const { upload, finish } = holdUpload();
     const previousUploads = upload.mock.calls.length;
     post(submit(true, label, { text: 'A long paragraph. '.repeat(4000) }));
     await later(CANVAS_SEND_ARM_DELAY_MS + CANVAS_UNDO_DELAY_MS);
@@ -840,7 +847,7 @@ describe('InlineCanvasFrame as a host', () => {
     expect(upload).toHaveBeenCalledTimes(previousUploads + 1);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(status()).not.toMatch(/^Sent to /);
-    return () => act(async () => finishUpload!());
+    return finish;
   };
   const edit = (request: MatrixEvent, html: string, width?: number) =>
     new MatrixEvent({
@@ -1330,6 +1337,68 @@ describe('InlineCanvasFrame as a host', () => {
     }
   );
 
+  it('retries a bound upload refused in the panel against the original revision', async () => {
+    const { request, renderRow } = boundCanvas();
+    const finish = await startLongAnswer();
+    renderRow(true, true, { panel: true });
+    await finish(new Error('File too large'));
+    expect(frame()).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+    act(() => request.makeReplaced(edit(request, '<p>New revision</p>')));
+    renderRow(true);
+    expect(pageSource()).toContain('New revision');
+    expect(status()).toBe('Could not send your response. Try again.');
+    vi.spyOn(fixture.mx, 'uploadContent').mockResolvedValueOnce({
+      content_uri: 'mxc://example.org/retried',
+    });
+    await act(async () => sendButton()!.click());
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      fixture.room.roomId,
+      expect.objectContaining({
+        url: 'mxc://example.org/retried',
+        [CANVAS_RESPONSE_KEY]: {
+          version: 1,
+          canvas_event_id: '$request',
+          canvas_revision_event_id: '$request',
+          agent_user_id: agentId,
+          label: 'Draft',
+        },
+      }),
+      expect.any(String)
+    );
+  });
+
+  it('recovers offscreen refusals without releasing work in the new page', async () => {
+    const { request, evict, renderRow } = boundCanvas();
+    const finish = await startLongAnswer();
+    evict();
+    await finish(new Error('File too large'));
+    expect(frame()).toBeNull();
+    renderRow(true);
+    expect(status()).toBe('Could not send your response. Try again.');
+    evict();
+    renderRow(true);
+    expect(status()).toBe('Could not send your response. Try again.');
+
+    // Work in a custom control that does not save or submit anything to the host.
+    const fresh = frame();
+    const send = sendButton()!;
+    act(() => {
+      fresh.focus();
+      window.dispatchEvent(new Event('blur'));
+      send.focus();
+    });
+    expect(document.activeElement).toBe(send);
+    vi.spyOn(fixture.mx, 'uploadContent').mockResolvedValueOnce({
+      content_uri: 'mxc://example.org/retried',
+    });
+    await act(async () => send.click());
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    act(() => request.makeReplaced(edit(request, '<p>New revision</p>')));
+    expect(buttonNamed('Load update')).toBeDefined();
+    expect(frame()).toBe(fresh);
+  });
+
   it('lets thread shortcuts step while a removed placement waits for its offscreen notice', async () => {
     const { renderRow } = boundCanvas();
     const next = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
@@ -1416,6 +1485,50 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a newer staged answer when the detached upload is refused', async () => {
+    const { renderRow } = boundCanvas();
+    const finish = await startLongAnswer('First');
+    renderRow(true, true, { panel: true });
+    renderRow(true);
+    post(submit(true, 'Second'));
+    await finish(new Error('File too large'));
+    expect(status()).toBe('');
+    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain('Second');
+    act(() => discardButton()!.click());
+    expect(status()).toBe('Could not send your response. Try again.');
+    expect(container.querySelector('[data-canvas-staged-headline]')?.textContent).toContain('First');
+    act(() => discardButton()!.click());
+    renderRow(true, true, { panel: true });
+    renderRow(true);
+    expect(sendButton()).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('rechecks standalone retry authority before upload and before SDK send', async () => {
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    const request = event();
+    render(request);
+    const fail = await startLongAnswer();
+    render(request, true, false, { openCanvasId: '$request' });
+    await fail(new Error('File too large'));
+    render(request);
+    expect(status()).toBe('Could not send your response. Try again.');
+
+    const { upload, finish } = holdUpload();
+    fixture.room.updateMyMembership(KnownMembership.Leave);
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(1);
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(2);
+
+    const redaction = makeUiEvent({}, { type: 'm.room.redaction', event_id: '$redact' });
+    await act(async () => request.makeRedacted(redaction, fixture.room));
+    expect(frame()).toBeNull();
+    await finish();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
   it('keeps an answer still uploading, and its Discard, when the page starts again', async () => {
     let failUpload: () => void = () => undefined;
     vi.spyOn(fixture.mx, 'uploadContent').mockImplementation(
@@ -1424,7 +1537,8 @@ describe('InlineCanvasFrame as a host', () => {
           failUpload = () => reject(new Error('offline'));
         }) as never
     );
-    render();
+    const request = event();
+    render(request);
     post(submit(true, 'Draft', { text: 'A long paragraph. '.repeat(4000) }));
     await later(CANVAS_SEND_ARM_DELAY_MS);
     await act(async () => sendButton()!.click());
@@ -1443,6 +1557,10 @@ describe('InlineCanvasFrame as a host', () => {
     expect(container.textContent).toContain('Draft');
     // The upload fails: the answer is still there to send again.
     await act(async () => failUpload());
+    expect(status()).toBe('Could not send your response. Try again.');
+    expect(sendButton()!.disabled).toBe(false);
+    render(request, true, false, { openCanvasId: '$request' });
+    render(request);
     expect(status()).toBe('Could not send your response. Try again.');
     expect(sendButton()!.disabled).toBe(false);
   });
