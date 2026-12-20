@@ -90,7 +90,7 @@ export class CopilotShare {
   check = (): boolean => {
     if (this.closed) return false;
     if (performance.now() >= this.deadline) {
-      this.stop(this.startupFailure);
+      this.stop(this.startupFailure, 'timeout');
       return false;
     }
     const pub = this.publication;
@@ -127,7 +127,7 @@ export class CopilotShare {
     } catch {
       /* A torn-down Matrix session is not an audience. */
     }
-    this.stop('unavailable', 'binding_or_publication');
+    this.stop('unavailable');
     return false;
   };
 
@@ -229,7 +229,7 @@ export class CopilotShare {
     const { mx, room, media, agent, capture, encrypted, ios, nativeIosCamera } = this.options;
     try {
       const pair = agentShareBinding(this.options);
-      if (pair === 'waiting') return this.stop();
+      if (pair === 'waiting') return this.stop(undefined, 'binding_or_publication');
       if (
         !pair ||
         media.localParticipant.isScreenShareEnabled ||
@@ -333,7 +333,7 @@ export class CopilotShare {
   private setDeadline(ms: number) {
     window.clearTimeout(this.timeout);
     this.deadline = performance.now() + ms;
-    this.timeout = window.setTimeout(() => this.stop(this.startupFailure), ms);
+    this.timeout = window.setTimeout(() => this.stop(this.startupFailure, 'timeout'), ms);
   }
 
   private async publishCanvas() {
@@ -529,12 +529,17 @@ export class CopilotShare {
 
   stop(
     reason?: CopilotStatus,
-    cameraCause: CameraLoss | 'binding_or_publication' | 'peer_refusal' | 'stop' = 'stop'
+    cameraCause?: CameraLoss | 'binding_or_publication' | 'peer_refusal' | 'stop'
   ) {
     if (this.closed) return;
     this.closed = true;
-    if (this.options.nativeIosCamera)
-      recordDeepTraceEvent(`calls.agent_camera.stopped.${cameraCause}`);
+    if (this.options.nativeIosCamera) {
+      const defaultCause =
+        reason === 'unavailable' || reason === 'agent' || reason === 'camera-unavailable'
+          ? 'binding_or_publication'
+          : 'stop';
+      recordDeepTraceEvent(`calls.agent_camera.stopped.${cameraCause ?? defaultCause}`);
+    }
     this.sender?.stop();
     const { mx, capture, ended } = this.options;
     window.clearTimeout(this.timer);

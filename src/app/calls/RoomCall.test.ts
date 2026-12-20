@@ -22,6 +22,7 @@ import {
 } from './callResume';
 import { sendCallKey, sendScreenConsent } from './callKeyProvider';
 import { defined } from '../../test/utils/defined';
+import * as deepTrace from '../diagnostics/deepTrace';
 
 /** What the fake LiveKit modules and the device lock record, shared with the module mocks. */
 const fakes = vi.hoisted(() => ({
@@ -4214,9 +4215,46 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it.each(['timeout', 'late frame', 'hidden', 'Stop'])(
+  it('times out an already-muted flipped camera that emits no mute or unmute event', async () => {
+    const { call, camera, open, publishTrack, track } = await acknowledgedNativeCamera();
+    const binding = call.getState().copilotShare;
+    const next = syntheticCamera('user');
+    next.track.muted = true;
+    open.mockResolvedValueOnce(next.stream);
+
+    await call.flipAgentCamera();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    expect(call.getState().cameraPreview).toBe(next.stream);
+    expect(call.getState().copilotShare).toBe(binding);
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+
+    next.track.muted = false;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1750);
+    expect(next.track.stop).toHaveBeenCalledOnce();
+    expect(call.getState().copilotShare).toBeUndefined();
+    expect(call.getState().cameraPreview).toBeUndefined();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(publishTrack).toHaveBeenCalledOnce();
+    await call.leave();
+  });
+
+  it('traces a native camera encryption failure separately from Stop', async () => {
+    const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
+    const { call, media } = await acknowledgedNativeCamera();
+    media.emit('EncryptionError');
+    expect(call.getState().copilotShare).toBeUndefined();
+    expect(trace).toHaveBeenCalledWith('calls.agent_camera.stopped.binding_or_publication');
+    await call.leave();
+  });
+
+  it.each(['timeout', 'late frame', 'hidden', 'pagehide', 'Stop'])(
     'ends an interrupted native camera share without resurrection on %s',
     async (reason) => {
+      const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
       const { call, camera, open, publishTrack, unpublishTrack, track, pendingFrame, mute } =
         await acknowledgedNativeCamera();
       const interruptedAt = performance.now();
@@ -4236,6 +4274,7 @@ describe('agent-only screen publishing', () => {
         vi.spyOn(performance, 'now').mockReturnValue(interruptedAt + 2000);
         lateFrame(); // The frame callback runs before the overdue timeout task.
       } else if (reason === 'hidden') setVisibility('hidden');
+      else if (reason === 'pagehide') window.dispatchEvent(new Event('pagehide'));
       else call.stopAgentVisualShare();
       expect(camera.track.stop).toHaveBeenCalledOnce();
       expect(unpublishTrack).toHaveBeenCalledOnce();
@@ -4245,9 +4284,11 @@ describe('agent-only screen publishing', () => {
       );
 
       setVisibility('visible');
+      await vi.advanceTimersByTimeAsync(100);
       mute(false);
       lateFrame();
       await vi.advanceTimersByTimeAsync(2000);
+      expect(trace).not.toHaveBeenCalledWith('calls.agent_camera.recovered');
       expect(call.getState().copilotShare).toBeUndefined();
       expect(call.getState().cameraPreview).toBeUndefined();
       expect(track.requestFrame).toHaveBeenCalledOnce();

@@ -145,14 +145,22 @@ export class AgentCameraCapture {
 
   /** Called only after verified Ready. Bounds both landscape and portrait without cropping. */
   draw(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D): boolean {
-    const { video, interruption } = this;
+    const { video, interruption, stream } = this;
     if (interruption) {
       this.checkInterruption();
       return false;
     }
-    if (this.mayInterrupt() && this.stream?.getVideoTracks()[0]?.muted) return false;
-    if (this.opening || !this.stream || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
-      return false;
+    if (this.opening || !stream) return false;
+    if (this.mayInterrupt()) {
+      const [track] = stream.getVideoTracks();
+      if (track?.muted) {
+        // A replacement track can arrive muted before its listeners are attached.
+        if (track.readyState === 'live') this.mute();
+        else this.ended();
+        return false;
+      }
+    }
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return false;
     const { videoWidth, videoHeight } = video;
     if (!videoWidth || !videoHeight) return false;
     const scale = Math.min(1, 1280 / videoWidth, 720 / videoHeight);

@@ -882,6 +882,7 @@ export class RoomCall {
     const nativeShare = this.nativeScreenShare;
     this.nativeScreenShare = undefined;
     void nativeShare?.stop().catch(() => undefined);
+    this.copilot?.stop(undefined, 'binding_or_publication');
     const retired = this.detachMedia();
     void retired?.dispose().catch(() => undefined);
     this.worker?.terminate();
