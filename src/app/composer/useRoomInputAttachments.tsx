@@ -306,7 +306,7 @@ export const useRoomInputAttachments = ({
       return { staged, uploads: staged.map(({ file }) => upload(file)) };
     };
 
-    const append = (targetRoomId: string, items: TUploadItem[], from?: StagedList) => {
+    const append: RoomInputAttachmentAccess['append'] = (targetRoomId, items, scope) => {
       if (!active() || items.length === 0) return;
       const key = listKey(targetRoomId);
       items.forEach((item) => {
@@ -317,8 +317,9 @@ export const useRoomInputAttachments = ({
       store.set(board, {
         type: 'PUT',
         item: items,
-        from: from?.rows,
-        pasteKey: !durable && key === listKey() ? current.current.draftKey : undefined,
+        from: scope?.from?.rows,
+        key: scope?.draftKey,
+        pasteKey: !durable && key === listKey() ? (current.current.draftKey ?? null) : undefined,
       });
       keepNames(targetRoomId);
     };
@@ -894,7 +895,7 @@ export const useRoomInputAttachments = ({
         store.set(getTargetAtom(pasteRoomId), {
           type: 'PUT',
           item: items,
-          pasteKey: !durable && pasteRoomId === current.current.roomId ? pasteDraftKey : undefined,
+          pasteKey: !durable && pasteRoomId === current.current.roomId ? (pasteDraftKey ?? null) : undefined,
         });
         keepNames(pasteRoomId);
         if (destination) {

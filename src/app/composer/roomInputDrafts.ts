@@ -631,9 +631,16 @@ export const restoreKeptReplyDraft = (store: JotaiStore, userId: string, roomId:
 
 // The board keeps target affinity through card edits and replacements, without indexing files
 // by thread. Ordinary picked files stay unscoped; a caption binds only its own companions.
-type UploadRow = { item: TUploadItem; key?: string; caption?: boolean };
+// A null key belongs to the unthreaded room draft. An absent key is unrestricted.
+type UploadRow = { item: TUploadItem; key?: string | null; caption?: boolean };
 type TUploadListAction =
-  | { type: 'PUT'; item: TUploadItem | TUploadItem[]; pasteKey?: string; from?: Atom<UploadRow[]> }
+  | {
+      type: 'PUT';
+      item: TUploadItem | TUploadItem[];
+      key?: string;
+      pasteKey?: string | null;
+      from?: Atom<UploadRow[]>;
+    }
   | { type: 'ADOPT'; items: TUploadItem[]; key: string; caption: boolean }
   | { type: 'CLEAR_CAPTION'; key: string }
   | { type: 'DELETE'; item: TUploadItem | TUploadItem[] }
@@ -664,14 +671,15 @@ const createUploadListAtom = (): StagedList => {
         const from = action.from && get(action.from);
         const added = toItems(action.item)
           .filter((item) => !current.some((row) => row.item === item))
-          .map((item) => ({
-            item,
-            key:
-              from?.find((row) => row.item === item)?.key ??
-              (action.pasteKey && item.metadata.mindroomPasteAttachment
-                ? action.pasteKey
-                : undefined),
-          }));
+          .map((item) => {
+            const source = from?.find((row) => row.item === item);
+            return {
+              item,
+              key: source
+                ? source.key
+                : (action.key ?? (item.metadata.mindroomPasteAttachment ? action.pasteKey : undefined)),
+            };
+          });
         if (added.length) set(rows, [...current, ...added]);
         return;
       }
@@ -742,7 +750,7 @@ export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftV
   roomIdToUploadItemsAtomFamily(composerStateKey(roomId, composerFileView(view)));
 
 export const uploadRowsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
-  get(board.rows).filter((row) => row.key === undefined || row.key === key);
+  get(board.rows).filter((row) => row.key === undefined || row.key === (key ?? null));
 
 export type RecoverableReply = ReplySelection & { view?: ConversationDraftView; taken?: true };
 
@@ -768,18 +776,23 @@ export const parkUploadDraft = (
     : !fragment.length
       ? earlierCaption
       : [...earlierCaption, ...fragment];
-  if (items.length || previous)
-    store.set(parked, {
-      items: previous && items.length ? [...previous.items, ...items] : (previous?.items ?? items),
-      fragment: merged,
-      reply: !earlierCaption.length
-        ? reply
-        : !fragment.length && previous?.fragment === earlierCaption
-          ? previous.reply
-          : undefined,
-    });
+  const nextItems = previous && items.length ? [...previous.items, ...items] : (previous?.items ?? items);
+  const nextReply = !earlierCaption.length
+    ? (fragment.length ? reply : undefined)
+    : !fragment.length && previous?.fragment === earlierCaption
+      ? previous.reply
+      : undefined;
+  if (nextItems.length || nextReply) store.set(parked, { items: nextItems, fragment: merged, reply: nextReply });
+  else if (previous) store.set(parked, undefined);
   if (fragment.length)
     store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
+};
+
+// Reading a retired slot by key would recreate it in the atom family.
+const isRetiredReplySlot = (roomId: string, reply: RecoverableReply): boolean => {
+  const sourceKey = composerStateKey(roomId, reply.view);
+  return ![...roomIdToReplyDraftAtomFamily.getParams()].includes(sourceKey) ||
+    roomIdToReplyDraftAtomFamily(sourceKey) !== reply.atom;
 };
 
 /** Bind the cards before publishing their shared caption. */
@@ -800,7 +813,7 @@ export const adoptUploadDraft = (
     reply &&
     (reply.taken ||
       (store.get(reply.atom) === reply.value &&
-        composerReplyDraftAtom(roomId, reply.view) !== reply.atom))
+        isRetiredReplySlot(roomId, reply)))
   ) {
     // A reply left on a live source still belongs to that composer.
     store.set(composerReplyDraftAtom(roomId, view), (current) => current ?? reply.value);
@@ -1036,7 +1049,7 @@ export const composerOfferAtom = (
         const ownReply =
           items === board && replyAtom === ignore?.reply?.atom && reply === ignore.reply.value;
         return (
-          uploadRowsForDraft(get, items, draftKey).some(
+          uploadRowsForDraft(get, items, threadId === undefined ? undefined : draftKey).some(
             ({ item }) => items !== board || !ignore?.files?.has(item.file)
           ) ||
           get(items.pendingStaging) ||

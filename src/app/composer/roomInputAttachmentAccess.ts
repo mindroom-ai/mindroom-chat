@@ -192,7 +192,7 @@ export type RoomInputAttachmentAccess = {
   /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
   snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   upload: (file: TUploadContent) => Upload | undefined;
-  append: (roomId: string, items: TUploadItem[], from?: StagedList) => void;
+  append: (roomId: string, items: TUploadItem[], scope?: { from?: StagedList; draftKey?: string }) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;

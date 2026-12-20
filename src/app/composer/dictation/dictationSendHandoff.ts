@@ -861,7 +861,11 @@ export const startDetachedDictationSend = (
           return;
         }
         // The ordinary board handles failed voice cards after this handoff, not the journal.
-        attachments.append(roomId, [readyVoiceItem]);
+        attachments.append(
+          roomId,
+          [readyVoiceItem],
+          input.recovery?.adopted ? { draftKey: input.recovery.key } : undefined
+        );
         commitVoice();
       }
       batch.update([...batch.items, readyVoiceItem]);

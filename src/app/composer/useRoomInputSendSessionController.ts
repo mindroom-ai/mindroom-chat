@@ -572,7 +572,7 @@ const moveBatch = (
   items: TUploadItem[]
 ) => {
   if (!batch || batch.origin === target) return;
-  target.append(roomId, items, batch.origin?.board);
+  target.append(roomId, items, { from: batch.origin?.board });
   batch.origin?.release(
     roomId,
     items.map(({ file }) => file)

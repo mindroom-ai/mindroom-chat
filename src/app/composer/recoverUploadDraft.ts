@@ -107,7 +107,7 @@ export const settleUploadDraft = (
       ) === 'empty' &&
       (!fragment.length || !readStoredMsgDraft(key).length)
     ) {
-      if (fragment.length) adoptUploadDraft(store, board, offer, view);
+      if (fragment.length || items.length) adoptUploadDraft(store, board, offer, view);
       return;
     }
     if (live) origin.release(roomId, [...files]);
