@@ -98,6 +98,28 @@ it('tracks a restored root through reply arrival and older linked thread history
       addToState: false,
     });
     expect(latest()?.latestEventId).toBe('$tail');
+    const ignored = '@ignored:example.org';
+    const muted = message('$zulu-ignored', 'm.thread', '$root', undefined, {}, ignored);
+    const tail = thread.events.find((event) => event.getId() === '$tail')!;
+    keepHistoryReplies(room, room.getLiveTimeline(), [tail, muted]);
+    await room.addLiveEvents([muted], { fromCache: true, addToState: false });
+    for (const [ignoredUsersSet, expected] of [
+      [new Set([ignored]), '$tail'],
+      [new Set<string>(), '$zulu-ignored'],
+    ] as const) {
+      for (const [events, options] of [
+        [[root], { room }],
+        [[root], { room, historyTimelines, includeSdkThreads: false }],
+        [[root, ...thread.events], { room, includeSdkThreads: false }],
+        [[root, ...thread.events], { room, threadId: '$root', includeSdkThreads: false }],
+      ] as const) {
+        const lookup = indexMessageConversations(events, undefined, {
+          ...options,
+          ignoredUsersSet,
+        });
+        expect(lookup(root, '$root')?.latestEventId).toBe(expected);
+      }
+    }
     expect(fetchFn).not.toHaveBeenCalled();
   } finally {
     Thread.hasServerSideSupport = previousSupport;
@@ -266,6 +288,9 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
       expect(latest([...rows, notice('$wake', wake)])).toBe('$notice');
       expect(latest([...rows, notice('$lookalike', wake, USER)])).toBe('$lookalike');
     }
+    expect(latest([...rows, notice('$legacy', { 'io.mindroom.ai_run': { version: 1 } })])).toBe(
+      '$notice'
+    );
     expect(latest(rows)).toBe('$notice');
     expect(latest([...rows, notice('$human', progress, USER)])).toBe('$human');
     expect(latest([...rows, notice('$agent-notice', { body: 'A visible note' })])).toBe(

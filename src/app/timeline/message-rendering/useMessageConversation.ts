@@ -8,13 +8,14 @@ import {
 import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
+import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { readAgentNotice } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isAiRunStreaming, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
-import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
@@ -24,24 +25,43 @@ type ConversationSource = {
   room?: Room;
   includeSdkThreads?: boolean;
   historyTimelines?: EventTimeline[];
+  ignoredUsersSet?: ReadonlySet<string>;
 };
 type EditRelations = Pick<EventTimelineSet, 'relations'>;
+const NO_IGNORED_USERS: ReadonlySet<string> = new Set();
 
 /** Index once in loaded timeline order, independent of folds, viewport and display order. */
 export function indexMessageConversations(
   events: readonly MatrixEvent[],
   timelineSet?: EditRelations,
-  { threadId, room, includeSdkThreads = true, historyTimelines }: ConversationSource = {}
+  {
+    threadId,
+    room,
+    includeSdkThreads = true,
+    historyTimelines,
+    ignoredUsersSet = NO_IGNORED_USERS,
+  }: ConversationSource = {}
 ) {
   const byRoot = new Map<string | undefined, MatrixEvent[]>();
   // A detached thread permalink can render a row without adding it to the loaded thread history.
   const loadedThreadIds = threadId ? new Set(events.map((event) => event.getId())) : undefined;
   // Seed thread roots so a root also belongs to its thread when the SDK hasn't attached it yet.
   const roots = new Set(events.flatMap((event) => event.threadRootId ?? []));
+  const historyByRoot = new Map<string, MatrixEvent[]>();
+  for (const reply of getHistoryReplies(historyTimelines ?? [])) {
+    const root = reply.threadRootId;
+    if (!root) continue;
+    const retained = historyByRoot.get(root);
+    if (retained) retained.push(reply);
+    else historyByRoot.set(root, [reply]);
+  }
+  const sdkThread = (id: string) => (includeSdkThreads ? room?.getThread(id) : undefined);
   const scope = (event: MatrixEvent, eventId: string) =>
     threadId ??
     event.threadRootId ??
-    (event.isThreadRoot || roots.has(eventId) ? eventId : undefined);
+    (event.isThreadRoot || roots.has(eventId) || historyByRoot.has(eventId) || sdkThread(eventId)
+      ? eventId
+      : undefined);
   const confirmedMessageId = (event: MatrixEvent, relations?: EditRelations, owner?: Room) => {
     const id = confirmedEventId(event);
     const kind = getTimelineMessageKind(event.getType());
@@ -49,7 +69,7 @@ export function indexMessageConversations(
       !id ||
       !kind ||
       kind === 'approval' ||
-      reactionOrEditEvent(event) ||
+      !isRenderableEvent(event, owner, undefined, ignoredUsersSet, false, false, false, true) ||
       isThreadRowSideband(event, owner)
     )
       return;
@@ -61,7 +81,8 @@ export function indexMessageConversations(
         const phase = readReplyPhase(content);
         if (
           readAgentNotice(content, event.getTs()) ||
-          (content.msgtype === 'm.notice' && (phase === 'live' || phase === 'paused')) ||
+          (content.msgtype === 'm.notice' &&
+            (phase === 'live' || phase === 'paused' || isAiRunStreaming(content))) ||
           (content.msgtype === 'm.text' &&
             isAiRunStreaming(content) &&
             isThinkingPlaceholderBody(content))
@@ -84,31 +105,16 @@ export function indexMessageConversations(
     ?.findLast((event) => confirmedMessageId(event, timelineSet, room))
     ?.getId();
   // Resolve only requested roots, including listed roots outside the room's own timeline.
-  const threads = new Map<string, { latestId?: string } | undefined>();
-  let historyByRoot: Map<string | undefined, MatrixEvent[]> | undefined;
-  const historyFor = (rootId: string) => {
-    if (!historyTimelines) return undefined;
-    if (!historyByRoot) {
-      historyByRoot = new Map();
-      for (const reply of getHistoryReplies(historyTimelines)) {
-        const root = reply.threadRootId;
-        const replies = historyByRoot.get(root);
-        if (replies) replies.push(reply);
-        else historyByRoot.set(root, [reply]);
-      }
-    }
-    return historyByRoot.get(rootId);
-  };
+  const threads = new Map<string, string | undefined>();
   return (event: MatrixEvent, eventId: string): MessageConversation | undefined => {
     if (loadedThreadIds && !loadedThreadIds.has(eventId)) return undefined;
     const root = scope(event, eventId);
-    const target = root ?? eventId;
-    if (!threads.has(target)) {
-      const thread = includeSdkThreads ? room?.getThread(target) : undefined;
+    if (root && !threads.has(root)) {
+      const thread = sdkThread(root);
       const relations = thread?.getUnfilteredTimelineSet();
       const sdkEvents = new Set(thread ? getThreadTimelineEvents(thread) : []);
-      const retained = historyFor(target);
-      const loaded = byRoot.get(target);
+      const retained = historyByRoot.get(root);
+      const loaded = byRoot.get(root);
       const byId = new Map<string, MatrixEvent>();
       for (const source of [sdkEvents, loaded, retained]) {
         for (const candidate of source ?? []) {
@@ -121,18 +127,16 @@ export function indexMessageConversations(
       let last: MatrixEvent | undefined;
       for (const candidate of byId.values()) {
         if (
-          (!last || compareThreadRenderOrder(last, candidate, target) < 0) &&
+          (!last || compareThreadRenderOrder(last, candidate, root) < 0) &&
           confirmedMessageId(candidate, sdkEvents.has(candidate) ? relations : timelineSet, room)
         )
           last = candidate;
       }
-      threads.set(target, thread || loaded || retained ? { latestId: last?.getId() } : undefined);
+      threads.set(root, last?.getId());
     }
-    const conversation = threads.get(target);
-    const conversationRoot = root ?? (conversation ? target : undefined);
-    const latestEventId = (conversationRoot ? conversation?.latestId : latestRoomId) ?? eventId;
+    const latestEventId = (root ? threads.get(root) : latestRoomId) ?? eventId;
     return {
-      threadId: conversationRoot,
+      threadId: root,
       latestEventId,
       isLatestInConversation: eventId === latestEventId,
     };
@@ -143,7 +147,7 @@ export function useMessageConversation(
   events: readonly MatrixEvent[],
   timelineSet: EventTimelineSet,
   rowDataRevision: unknown,
-  { threadId, room, includeSdkThreads, historyTimelines }: ConversationSource
+  { threadId, room, includeSdkThreads, historyTimelines, ignoredUsersSet }: ConversationSource
 ) {
   const config = usePluginClientConfig();
   const enabled = registeredPlugins.some(
@@ -158,6 +162,7 @@ export function useMessageConversation(
       room,
       includeSdkThreads,
       historyTimelines,
+      ignoredUsersSet,
     });
   }, [
     enabled,
@@ -168,5 +173,6 @@ export function useMessageConversation(
     room,
     includeSdkThreads,
     historyTimelines,
+    ignoredUsersSet,
   ]);
 }

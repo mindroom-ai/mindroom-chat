@@ -1,6 +1,5 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
@@ -275,7 +274,6 @@ function CoreMessageContent({
 
   const revisionUnresolved =
     unresolvedEdit && (!editedEvent || isEventOrderedAfter(unresolvedEdit, editedEvent));
-  const phase = messageConversation && readReplyPhase(content);
   const originalEventId = messageConversation && confirmedEventId(mEvent);
   const effectiveEventId =
     originalEventId && (editedEvent ? confirmedEventId(editedEvent) : originalEventId);
@@ -315,8 +313,6 @@ function CoreMessageContent({
       !pendingSend &&
       !failedSend &&
       !revisionUnresolved &&
-      phase !== 'live' &&
-      phase !== 'paused' &&
       effectiveEventId &&
       fromMindroomAgent &&
       messageConversation &&

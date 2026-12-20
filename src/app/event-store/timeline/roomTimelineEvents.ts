@@ -41,9 +41,9 @@ const KNOWN_EVENT_TYPES = new Set<string>([
 
 export const isRenderableEvent = (
   mEvent: MatrixEvent,
-  room: Room,
+  room: Room | undefined,
   threadId: string | undefined,
-  ignoredUsersSet: Set<string>,
+  ignoredUsersSet: ReadonlySet<string>,
   showHiddenEvents: boolean,
   hideMembershipEvents: boolean,
   hideNickAvatarEvents: boolean,

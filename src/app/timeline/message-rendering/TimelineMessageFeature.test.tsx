@@ -390,9 +390,10 @@ it('decorates only the settled encrypted answer with a verified revision', async
       decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
     } as Pick<CryptoBackend, 'decryptEvent'> as CryptoBackend);
   await decrypt(original, {
-    ...reply('First answer'),
+    msgtype: 'm.text',
+    body: 'First answer',
     [key]: nonce(0),
-    'io.mindroom.stream_status': 'streaming',
+    'io.mindroom.ai_run': { version: 1 },
   });
   const edits: MatrixEvent[] = [];
   const row = {

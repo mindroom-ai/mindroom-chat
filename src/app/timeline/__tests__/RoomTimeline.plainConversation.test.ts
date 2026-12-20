@@ -304,7 +304,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       ts: 2,
       content: { msgtype: 'm.text', body: 'Reading notes' },
     });
-    const roomRows = [root];
+    const roomRows = [makeEvent('$preceding', { ts: 1 }), root];
     const live = makeTimeline(roomRows, { backwardToken: 'before-root' });
     const room = makeRoom({ liveTimeline: live });
     Object.assign(room.relations, { aggregateParentEvent: vi.fn() });
@@ -337,6 +337,10 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           await flushAsyncWork();
         });
       };
+      const expectRoomLatest = () => {
+        const shown = renderer.root.findByProps({ 'data-conversation-row': '$preceding' });
+        expect(shown.props['data-latest-thread-event']).toBe('$preceding');
+      };
       const expectContinued = () => {
         expect(room.getThread('$root')).toBeNull();
         expect(getRenderedEventIds(renderer)).toEqual(
@@ -345,14 +349,15 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const shown = renderer.root.findByProps({ 'data-conversation-row': '$root' });
         expect(shown.props['data-latest-thread-event']).toBe('$loaded-reply');
       };
-      await showLoadedWindow(2);
+      await showLoadedWindow(3);
+      expectRoomLatest();
       expectContinued();
       await act(async () => {
         await virtualPaginatorState.lastOptions?.onEnd?.(true);
         await flushAsyncWork();
       });
       expect(paginate).toHaveBeenCalled();
-      await showLoadedWindow(4);
+      await showLoadedWindow(5);
       expect(getRenderedEventIds(renderer)).toContain('$older-reply');
       expectContinued();
 
@@ -366,6 +371,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         await flushAsyncWork();
       });
       expect(getRenderedEventIds(renderer)).not.toContain('$loaded-reply');
+      expectRoomLatest();
       const shown = renderer.root.findByProps({ 'data-conversation-row': '$root' });
       expect(shown.props['data-latest-thread-event']).toBe('$loaded-reply');
     } finally {

@@ -1068,7 +1068,7 @@ export function RoomRowsTimeline({
     renderableEvents,
     rowTimelineSet,
     rowDataRevision,
-    { room, historyTimelines: linkedTimelines }
+    { room, historyTimelines: linkedTimelines, ignoredUsersSet }
   );
   const messageData = useMemo(
     () => ({

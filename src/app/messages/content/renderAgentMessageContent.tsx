@@ -576,7 +576,8 @@ function AgentTextMessage({
   const trackInteraction = fromMindroomAgent && !options.passive && !options.highlightRegex;
   const readyToFoldCompactions =
     trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
-  const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
+  const outerPhase = readReplyPhase(outerContent);
+  const ended = trackInteraction && outerPhase === 'ended';
   const bodyRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Element | 'scroll' | null>(null);
   const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
@@ -654,7 +655,13 @@ function AgentTextMessage({
 
   const resolvedPhase = longTextSource && readReplyPhase(resolved.content);
   let decoration =
-    resolved.isCompleteContent && resolvedPhase !== 'live' && resolvedPhase !== 'paused'
+    !isStreaming &&
+    outerPhase !== 'live' &&
+    outerPhase !== 'paused' &&
+    resolved.isCompleteContent &&
+    resolvedPhase !== 'live' &&
+    resolvedPhase !== 'paused' &&
+    !(longTextSource && isAiRunStreaming(resolved.content))
       ? options.decoration
       : undefined;
   if (decoration && longTextSource) {
