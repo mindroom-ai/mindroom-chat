@@ -201,6 +201,8 @@ export async function inspectRecallServer(
     dimensions: width,
     signature,
     maxBatch: maxTextsPerRequest,
+    // MindRoom admits 600 document texts per rolling minute, separately from queries.
+    documentIntervalMs: Math.ceil(60_000 / Math.floor(600 / maxTextsPerRequest)),
     embed: (purpose, texts, signal, authorize) => embed(purpose, texts, signal, authorize, width),
   });
   return {

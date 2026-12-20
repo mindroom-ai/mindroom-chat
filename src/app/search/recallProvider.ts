@@ -15,6 +15,7 @@ export type RecallProvider = RecallProviderInfo & {
   signature: string;
   dimensions: number;
   maxBatch: number;
+  documentIntervalMs?: number;
   embed: (
     purpose: RecallPurpose,
     texts: string[],
@@ -37,7 +38,8 @@ export const MAX_RECALL_RESPONSE = 262144;
 export class RecallProviderError extends Error {
   constructor(
     readonly state: RecallProviderState = 'unavailable',
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: number,
+    readonly httpStatus?: number
   ) {
     super(`Recall provider ${state}`);
   }
@@ -48,7 +50,8 @@ export const recallHttpError = (response: Response): RecallProviderError => {
   if (response.status === 429 || response.status === 503)
     return new RecallProviderError(
       'paused',
-      readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
+      readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000,
+      response.status
     );
   return new RecallProviderError();
 };

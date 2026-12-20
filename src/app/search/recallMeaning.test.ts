@@ -21,7 +21,7 @@ import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
 import { projectRecallMessage } from './recallSources';
 import { createRecallMeaning } from './recallMeaning';
-import { RecallProviderError, type RecallProvider } from './recallProvider';
+import { recallHttpError, RecallProviderError, type RecallProvider } from './recallProvider';
 
 const createRuntime = (allowed: () => boolean, drift = vi.fn()) => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
@@ -196,6 +196,87 @@ const documentRuntime = (session = 'fixture', durable = false) => {
   runtime.ready(testProvider(embed));
   return { runtime, entry, changed, embed, history, raw };
 };
+
+it.each([429, 503])(
+  'handles a document HTTP %s while a live question is in flight',
+  async (status) => {
+    const { runtime, entry, embed, history } = documentRuntime();
+    const previous = { ...entry, key: 'previous', eventId: '$previous' };
+    history.entries.set(previous.key, previous);
+    const score = { key: previous.key, start: 0, score: 1 };
+    history.worker.send.mockResolvedValue({ scores: [score] });
+    vi.mocked(readRecallVectorBlock).mockImplementation(async (_session, request) => ({
+      rows:
+        typeof request === 'string'
+          ? [
+              {
+                roomId: entry.roomId,
+                key: JSON.stringify([previous.key, 0]),
+                revision: previous.stamp,
+                signature: 'fixture',
+                sourceIds: previous.sourceIds,
+                vector: Int8Array.of(127, 0),
+                scale: 1 / 127,
+              },
+            ]
+          : [],
+    }));
+    const document = Promise.withResolvers<Float32Array[]>();
+    const question = Promise.withResolvers<Float32Array[]>();
+    embed
+      .mockImplementationOnce(() => document.promise)
+      .mockImplementationOnce(() => question.promise);
+    const signal = new AbortController().signal;
+    try {
+      runtime.put(entry);
+      await vi.advanceTimersByTimeAsync(700);
+      const query = runtime.query('Where did we discuss this?', signal);
+      document.reject(
+        recallHttpError(new Response(null, { status, headers: { 'Retry-After': '5' } }))
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      question.resolve([Float32Array.of(1, 0)]);
+      const vector = await query;
+      expect(embed).toHaveBeenCalledTimes(2);
+      if (status === 503) {
+        expect(vector).toBeUndefined();
+        expect(runtime.status()).toMatchObject({ ready: false, state: 'paused' });
+        return;
+      }
+      expect(vector).toEqual(Float32Array.of(1, 0));
+      expect(runtime.status()).toMatchObject({ ready: true, state: undefined });
+      const publish = vi.fn();
+      await runtime.rank(vector!, signal, publish);
+      expect(publish).toHaveBeenLastCalledWith([score]);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(embed).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(embed).toHaveBeenCalledTimes(3);
+      expect(embed).toHaveBeenLastCalledWith(
+        'document',
+        [entry.text],
+        expect.anything(),
+        expect.any(Function)
+      );
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
+it('uses shared backoff when the question itself receives HTTP 429', async () => {
+  const { runtime, embed } = documentRuntime();
+  embed.mockRejectedValueOnce(recallHttpError(new Response(null, { status: 429 })));
+  try {
+    await expect(
+      runtime.query('A question', new AbortController().signal)
+    ).resolves.toBeUndefined();
+    expect(runtime.status()).toMatchObject({ ready: false, state: 'paused' });
+    expect(embed).toHaveBeenCalledTimes(1);
+  } finally {
+    runtime.stop();
+  }
+});
 
 it.each(['read', 'quota'])(
   'stops document dispatch when vector storage fails (%s)',

@@ -51,6 +51,7 @@ export function createRecallMeaning(
   let indexing: { controller: AbortController; keys: Set<string> } | undefined;
   let queryCount = 0;
   let timer: number | undefined;
+  let documentRetryAt = 0;
   let cacheLimited = false;
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
@@ -227,7 +228,11 @@ export function createRecallMeaning(
         })
       );
     } catch (error) {
-      if (isCurrent()) failed(error);
+      if (isCurrent()) {
+        if (error instanceof RecallProviderError && error.httpStatus === 429)
+          documentRetryAt = Date.now() + (error.retryAfterMs ?? DELAY);
+        else failed(error);
+      }
     } finally {
       indexing = undefined;
       if (!stopped) {
@@ -238,10 +243,15 @@ export function createRecallMeaning(
   };
   const schedule = () => {
     if (timer !== undefined || !pending.size || indexing || queryCount || !background()) return;
-    timer = window.setTimeout(() => {
-      timer = undefined;
-      void fill();
-    }, DELAY);
+    const wait = Math.max(DELAY, provider?.documentIntervalMs ?? 0, documentRetryAt - Date.now());
+    timer = window.setTimeout(
+      () => {
+        timer = undefined;
+        if (Date.now() < documentRetryAt) schedule();
+        else void fill();
+      },
+      Math.min(2_147_483_647, wait)
+    );
   };
   const connectivity = () => {
     if (!background()) indexing?.controller.abort();
