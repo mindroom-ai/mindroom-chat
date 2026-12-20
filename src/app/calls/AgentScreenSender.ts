@@ -17,6 +17,13 @@ export type AgentScreenOptions = {
 
 /** The bridge owns no Matrix membership or consent. CopilotShare owns both audience and Ready. */
 export class AgentScreenSender {
+  // The native publisher slot outlives an individual RoomCall during teardown.
+  private static readonly pendingReleases = new Set<string>();
+  static readonly releaseChanges = new EventTarget();
+  static get releasing() {
+    return this.pendingReleases.size > 0;
+  }
+
   readonly binding: IosPublisherBinding;
   private listener?: Awaited<ReturnType<typeof nativeAgentScreenShare.addListener>>;
   private timer?: number;
@@ -107,11 +114,20 @@ export class AgentScreenSender {
 
   stop() {
     this.binding.backgroundApproved = false;
-    if (this.listener)
-      void nativeAgentScreenShare.stop({ shareId: this.shareId }).catch(() => undefined);
     window.clearInterval(this.timer);
     const listener = this.listener;
     this.listener = undefined;
-    void Promise.resolve(listener?.remove()).catch(() => undefined);
+    if (!listener) return;
+    const { pendingReleases, releaseChanges } = AgentScreenSender;
+    pendingReleases.add(this.shareId);
+    void nativeAgentScreenShare
+      .stop({ shareId: this.shareId })
+      .then(() => {
+        pendingReleases.delete(this.shareId);
+        releaseChanges.dispatchEvent(new Event('change'));
+      })
+      .catch(() => undefined); // A failed bridge call cannot prove the slot is free.
+    void Promise.resolve(listener.remove()).catch(() => undefined);
+    releaseChanges.dispatchEvent(new Event('change'));
   }
 }

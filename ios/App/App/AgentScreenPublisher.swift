@@ -1,6 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(LiveKit)
 import AVFoundation
 import Capacitor
+import Combine
 import LiveKit
 import ReplayKit
 import UIKit
@@ -112,6 +113,7 @@ final class AgentScreenPublisher: NSObject {
     private var work: Task<Void, Never>?
     private var capture: Task<Bool, Never>?
     private var watchdog: Task<Void, Never>?
+    private var releaseTask: Task<Void, Never>?
     private var lifecycle: AgentScreenLifecycle?
     private nonisolated let processor: AgentVideoProcessor
     private static var processorAssociation: UInt8 = 0
@@ -409,9 +411,8 @@ final class AgentScreenPublisher: NSObject {
         if case .admitting(_, let call) = previous { call.reject("Private screen share ended", "INVALID_STATE") }
         startCall?.reject("Private screen share ended", reason == "cancelled" ? "PICKER_CANCELLED" : "START_FAILED")
         startCall = nil
-        notify("stopped", reason)
         // Keep ownership of the socket and recorder until teardown finishes.
-        Task {
+        releaseTask = Task {
             async let disconnect: Void = room?.disconnect() ?? ()
             if let capture {
                 let didStart = await capture.value
@@ -426,9 +427,16 @@ final class AgentScreenPublisher: NSObject {
             await work?.value
             await disconnect
             await room?.disconnect()
+            if stopBroadcast {
+                // ReplayKit can acknowledge its Stop after the SFU room is gone.
+                _ = await BroadcastManager.shared.isBroadcastingPublisher.values.first(where: { !$0 })
+            }
             released()
         }
+        notify("stopped", reason)
     }
+
+    func waitForRelease() async { await releaseTask?.value }
 
     private nonisolated func lost(_ reason: String) {
         processor.gate.close()

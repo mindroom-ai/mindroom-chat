@@ -346,8 +346,14 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     }
     @objc func stopAgent(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
-            if let sender = self?.agentPublisher, sender.id == call.getString("shareId") { sender.stop("user") }
-            call.resolve()
+            guard let sender = self?.agentPublisher, sender.id == call.getString("shareId") else {
+                return call.resolve()
+            }
+            sender.stop("user")
+            Task { @MainActor in
+                await sender.waitForRelease()
+                call.resolve()
+            }
         }
     }
 

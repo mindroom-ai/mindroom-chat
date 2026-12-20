@@ -22,7 +22,7 @@ import { startLiveDesktop, type LiveState } from './liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
 import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
 import { CopilotShare, type CopilotStatus, type VisualSource } from './CopilotShare';
-import { type AgentScreenOptions } from './AgentScreenSender';
+import { AgentScreenSender, type AgentScreenOptions } from './AgentScreenSender';
 import { supportsManualVideo } from './AgentVideoCanvas';
 import type { CopilotCaptureMode } from '../lib/desktopBridge';
 import { StateEvent } from '../matrix/types/room';
@@ -1413,6 +1413,8 @@ export class RoomCall {
     this.mx[operation](ClientEvent.Sync, this.refreshCopilotWaiting);
     this.room[operation](RoomStateEvent.Events, this.refreshCopilotWaiting);
     this.room[operation](RoomStateEvent.Members, this.refreshCopilotWaiting);
+    const listen = operation === 'on' ? 'addEventListener' : 'removeEventListener';
+    AgentScreenSender.releaseChanges[listen]('change', this.refreshCopilotWaiting);
   }
 
   private shareOptions() {
@@ -1459,12 +1461,13 @@ export class RoomCall {
 
   private shareAvailability() {
     const binding = this.shareBinding(this.shareOptions());
+    const visualIdle = !this.copilot && !AgentScreenSender.releasing;
     return {
       copilotWaiting: !!desktopBridge()?.copilotCapture && binding === 'waiting',
       agentCameraAvailable:
-        !this.copilot && admitsAgentVisual(binding, 'nativeCamera') && this.canOpenAgentCamera(),
+        visualIdle && admitsAgentVisual(binding, 'nativeCamera') && this.canOpenAgentCamera(),
       agentScreenAvailable:
-        !this.copilot &&
+        visualIdle &&
         isNativeScreenShareAvailable() &&
         !!this.serviceUrl &&
         admitsAgentVisual(binding, 'nativeIosScreen') &&

@@ -3491,6 +3491,10 @@ describe('agent-only screen publishing', () => {
       userAgent: 'iPhone OS 18_0',
       platform: 'iPhone',
       maxTouchPoints: 5,
+      mediaDevices: {
+        getUserMedia: vi.fn(),
+        getSupportedConstraints: () => ({ facingMode: true }),
+      },
     });
     fakes.nativeScreenShareAvailable = true;
     const plugin = fakes.agentPublisher;
@@ -3502,7 +3506,11 @@ describe('agent-only screen publishing', () => {
     if (encrypted) await installShareKey(f.session);
     f.session.setMemberships([
       membership(ME, DEVICE),
-      membership(OTHER, OTHER_DEVICE, 1, { ...hint, 'io.mindroom.native_ios_screen': true }),
+      membership(OTHER, OTHER_DEVICE, 1, {
+        ...hint,
+        'io.mindroom.native_ios_screen': true,
+        'io.mindroom.native_camera': true,
+      }),
     ]);
     const event = (state: 'approved' | 'stopped', id = shareId) =>
       plugin.addListener.mock.lastCall?.[0]({ shareId: id, state });
@@ -3612,6 +3620,90 @@ describe('agent-only screen publishing', () => {
       }
     }
   );
+
+  it.each(['ios_app', 'ios_screen'] as const)(
+    'withholds fresh private visuals until the unpublished %s publisher releases',
+    async (source) => {
+      const { call, confirm, plugin, published, event } = await iosFixture(false);
+      const released = pending<undefined>();
+      plugin.stop.mockReturnValueOnce(released.promise);
+      expect(call.getState().agentCameraAvailable).toBe(true);
+      const sharing = call.startAgentScreenShare(source, confirm);
+      await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
+      const listener = await plugin.addListener.mock.results[0]?.value;
+      const freshId = '30a269e0-2eb2-4c75-8383-deb43c7d4ad7';
+      const freshConfirm = { type: 'click', isTrusted: true } as Event;
+      const nextPublished = pending<{ trackSid: string }>();
+      try {
+        if (source === 'ios_app') call.stopAgentVisualShare();
+        else {
+          event('approved');
+          event('stopped');
+        }
+        expect(plugin.stop).toHaveBeenCalledExactlyOnceWith({ shareId });
+        expect(listener?.remove).toHaveBeenCalledOnce();
+        expect(call.getState().visualSource).toBeUndefined();
+        expect(call.getState().agentScreenAvailable).toBe(false);
+        expect(call.getState().agentCameraAvailable).toBe(false);
+        await call.startAgentScreenShare(source, freshConfirm);
+        published.resolve({ trackSid: 'TR_retired' });
+        await sharing;
+        expect(sendScreenConsent).not.toHaveBeenCalled();
+        expect(plugin.start).toHaveBeenCalledOnce();
+        expect(call.getState().agentScreenAvailable).toBe(false);
+
+        released.resolve(undefined);
+        await vi.waitFor(() => expect(call.getState().agentScreenAvailable).toBe(true));
+        expect(call.getState().agentCameraAvailable).toBe(true);
+        expect(plugin.start).toHaveBeenCalledOnce();
+        vi.spyOn(crypto, 'randomUUID').mockReturnValue(freshId);
+        plugin.start.mockReturnValueOnce(nextPublished.promise);
+        const next = call.startAgentScreenShare(source, freshConfirm);
+        await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledTimes(2));
+        expect(plugin.start).toHaveBeenLastCalledWith(
+          expect.objectContaining({ shareId: freshId })
+        );
+        expect(call.getState().visualSource).toBe(source);
+        call.stopAgentVisualShare();
+        expect(plugin.stop).toHaveBeenLastCalledWith({ shareId: freshId });
+        nextPublished.resolve({ trackSid: 'TR_second' });
+        await next;
+      } finally {
+        released.resolve(undefined);
+        published.resolve({ trackSid: 'TR_retired' });
+        nextPublished.resolve({ trackSid: 'TR_second' });
+        await call.leave();
+      }
+    }
+  );
+
+  it('does not wait for private publisher release on hangup but fences a new call', async () => {
+    const first = await iosFixture(false);
+    const released = pending<undefined>();
+    first.plugin.stop.mockReturnValueOnce(released.promise);
+    const sharing = first.call.startAgentScreenShare('ios_app', first.confirm);
+    await vi.waitFor(() => expect(first.plugin.start).toHaveBeenCalledOnce());
+    const hungUp = vi.fn();
+    const leaving = first.call.leave().then(hungUp);
+    let second: Awaited<ReturnType<typeof iosFixture>> | undefined;
+    try {
+      await vi.waitFor(() => expect(hungUp).toHaveBeenCalledOnce());
+      expect(first.plugin.stop).toHaveBeenCalledExactlyOnceWith({ shareId });
+      second = await iosFixture(false);
+      expect(second.call.getState().agentScreenAvailable).toBe(false);
+      expect(second.call.getState().agentCameraAvailable).toBe(false);
+      released.resolve(undefined);
+      await vi.waitFor(() => expect(second?.call.getState().agentScreenAvailable).toBe(true));
+      expect(second.call.getState().agentCameraAvailable).toBe(true);
+      expect(second.plugin.start).not.toHaveBeenCalled();
+    } finally {
+      released.resolve(undefined);
+      first.published.resolve({ trackSid: 'TR_retired' });
+      await sharing;
+      await leaving;
+      await second?.call.leave();
+    }
+  });
 
   it.each(['cancel', 'hidden', 'participant', 'track'] as const)(
     'revokes pending iOS approval on %s without reviving it from late callbacks',
@@ -3810,6 +3902,7 @@ describe('agent-only screen publishing', () => {
     await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
     const oldCallback = defined(plugin.addListener.mock.lastCall?.[0], 'old bridge listener');
     call.stopAgentVisualShare();
+    await vi.waitFor(() => expect(call.getState().agentScreenAvailable).toBe(true));
     const id = 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285';
     vi.mocked(crypto.randomUUID).mockReturnValue(id);
     const sharing = pending<{ trackSid: string }>();
