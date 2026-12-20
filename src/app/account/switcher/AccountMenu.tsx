@@ -1,4 +1,4 @@
-import { useId, useRef, type FocusEvent, type ReactNode } from 'react';
+import { useId, type FocusEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
@@ -107,14 +107,10 @@ export function AccountMenu({
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
-  const footerRef = useRef<HTMLDivElement>(null);
-  const showFocusedItem = ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
-    const footer = footerRef.current;
-    if (!footer || !currentTarget.contains(target) || footer.contains(target)) return;
-    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    // A sticky footer can cover a control that the browser considers in view.
-    const overlap = target.getBoundingClientRect().bottom - footer.getBoundingClientRect().top;
-    if (overlap > 0) currentTarget.scrollTop += overlap;
+  // The overlay's initial Settings focus prevents scrolling; reveal it in the native body.
+  const showFocusedItem = ({ target, currentTarget }: FocusEvent<HTMLDivElement>) => {
+    if (currentTarget.contains(target))
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
   const onAnchor = (target: EventTarget | null) =>
     target instanceof Node && anchor.contains(target);
@@ -138,7 +134,7 @@ export function AccountMenu({
       }}
     >
       <Menu role="none" className={css.MenuSurface} style={{ maxBlockSize }}>
-        <div className={css.MenuScrollBody} onFocus={showFocusedItem}>
+        <div className={css.MenuScrollBody}>
           <div className={css.Identity}>
             <AccountAvatar
               userId={active.userId}
@@ -174,13 +170,16 @@ export function AccountMenu({
             className={css.PluginControls}
             reportFailure={reportBoundaryError}
           />
-          <div
-            role="menu"
-            tabIndex={-1}
-            aria-labelledby={`${nameId} ${userIdId}`}
-            ref={entries.ref}
-            onKeyDown={entries.onKeyDown}
-          >
+        </div>
+        <div
+          role="menu"
+          tabIndex={-1}
+          aria-labelledby={`${nameId} ${userIdId}`}
+          className={css.NativeMenu}
+          ref={entries.ref}
+          onKeyDown={entries.onKeyDown}
+        >
+          <div className={css.MenuScrollBody} onFocus={showFocusedItem}>
             <div className={classNames(css.Actions, onOpenProfiles && css.PairedActions)}>
               {/* eslint-disable-next-line mindroom/no-raw-button -- Settings wraps its shortcut with the label in the paired account grid. */}
               <button
@@ -291,30 +290,30 @@ export function AccountMenu({
                 ))}
               </div>
             )}
-            <div className={css.StickyFooter} ref={footerRef}>
-              <Line variant="Surface" size="300" role="separator" className={css.Divider} />
-              <div className={css.SplitFooter}>
-                {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={css.SplitFooterButton}
-                  onClick={closeThen(onAddAccount)}
-                >
-                  <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
-                  <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
-                </button>
-                {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={classNames(css.SplitFooterButton, css.SplitFooterSignOut)}
-                  onClick={closeThen(onSignOut)}
-                >
-                  <Icon size="100" src={Icons.Power} className={css.IconShrink} aria-hidden />
-                  <span className={css.ControlLabel}>{t('featureUi.accountMenu.logOut')}</span>
-                </button>
-              </div>
+          </div>
+          <div className={css.Footer}>
+            <Line variant="Surface" size="300" role="separator" className={css.Divider} />
+            <div className={css.SplitFooter}>
+              {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
+              <button
+                type="button"
+                role="menuitem"
+                className={css.SplitFooterButton}
+                onClick={closeThen(onAddAccount)}
+              >
+                <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
+                <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
+              </button>
+              {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
+              <button
+                type="button"
+                role="menuitem"
+                className={classNames(css.SplitFooterButton, css.SplitFooterSignOut)}
+                onClick={closeThen(onSignOut)}
+              >
+                <Icon size="100" src={Icons.Power} className={css.IconShrink} aria-hidden />
+                <span className={css.ControlLabel}>{t('featureUi.accountMenu.logOut')}</span>
+              </button>
             </div>
           </div>
         </div>

@@ -2,21 +2,26 @@ import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
 import { indexMessageConversations } from './useMessageConversation';
+
+const USER = '@reader:example.org';
+const AGENT = '@mindroom_helper:example.org';
 
 const message = (
   id: string,
   rel_type?: string,
   event_id = '$root',
   type = 'm.room.message',
-  content: Record<string, unknown> = {}
+  content: Record<string, unknown> = {},
+  sender = USER
 ) =>
   new MatrixEvent({
     event_id: id,
     room_id: '!room:example.org',
     type,
-    sender: '@reader:example.org',
+    sender,
     content: {
       msgtype: 'm.text',
       body: 'Example',
@@ -47,7 +52,7 @@ it('tracks a restored root through reply arrival and older linked thread history
       isLatestInConversation: true,
     });
 
-    const reply = message('$reply', 'm.thread');
+    const reply = message('$reply', 'm.thread', '$root', 'm.room.message', { msgtype: 'm.notice' });
     await room.addLiveEvents([reply], { fromCache: true, addToState: false });
     const thread = room.getThread('$root')!;
     expect(thread.events).toContain(reply);
@@ -131,27 +136,82 @@ it('does not advance a chronological conversation for a link marker shown by Sho
   });
 });
 
+it('counts visible notices and ignores protocol titles and trusted status rows', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
+  const room = new Room('!room:example.org', mx, USER);
+  setKnownMindroomAgents(USER, new Set([AGENT]));
+  try {
+    const answer = message('$answer');
+    const notice = (id: string, content: Record<string, unknown>, sender = AGENT) =>
+      message(id, undefined, undefined, undefined, { msgtype: 'm.notice', ...content }, sender);
+    const ordinary = notice('$notice', { body: 'Heads up' }, USER);
+    const progress = { 'io.mindroom.stream_status': 'streaming' };
+    const rows = [
+      answer,
+      ordinary,
+      notice('$progress', progress),
+      notice('$title', { 'io.mindroom.thread_summary': { summary: 'Title' } }),
+    ];
+    const latest = (events: MatrixEvent[]) =>
+      indexMessageConversations(events, undefined, { room })(answer, '$answer').latestEventId;
+    expect(latest(rows)).toBe('$notice');
+    expect(latest([...rows, notice('$human', progress, USER)])).toBe('$human');
+    expect(latest([...rows, notice('$agent-notice', { body: 'A visible note' })])).toBe(
+      '$agent-notice'
+    );
+  } finally {
+    setKnownMindroomAgents(USER, new Set());
+  }
+});
+
 it('counts a finished streaming answer at its original position and ID', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
+  const room = new Room('!room:example.org', mx, USER);
+  setKnownMindroomAgents(USER, new Set([AGENT]));
   const root = message('$root');
-  const answer = message('$answer', 'm.thread', '$root', 'm.room.message', { msgtype: 'm.notice' });
-  const waiting = message('$waiting', 'm.thread', '$root', 'm.room.message', {
-    msgtype: 'm.notice',
-  });
-  const edit = message('$edit', 'm.replace', '$answer', 'm.room.message', {
-    'm.new_content': { msgtype: 'm.text', body: 'Finished' },
-  });
+  const checkpoint = (id: string) =>
+    message(
+      id,
+      'm.thread',
+      '$root',
+      'm.room.message',
+      {
+        msgtype: 'm.notice',
+        'io.mindroom.stream_status': 'streaming',
+      },
+      AGENT
+    );
+  const answer = checkpoint('$answer');
+  const waiting = checkpoint('$waiting');
+  const edit = message(
+    '$edit',
+    'm.replace',
+    '$answer',
+    'm.room.message',
+    {
+      'm.new_content': { msgtype: 'm.text', body: 'Finished' },
+    },
+    AGENT
+  );
   const rows = [root, answer, waiting, edit];
-  expect(indexMessageConversations(rows)(answer, '$answer').latestEventId).toBe('$root');
-  answer.makeReplaced(edit);
-  expect(indexMessageConversations(rows)(answer, '$answer')).toEqual({
-    threadId: '$root',
-    latestEventId: '$answer',
-    isLatestInConversation: true,
-  });
-  const reply = message('$reply', 'm.thread');
-  expect(
-    indexMessageConversations([root, answer, waiting, reply, edit])(answer, '$answer').latestEventId
-  ).toBe('$reply');
+  const lookup = (events: MatrixEvent[]) =>
+    indexMessageConversations(events, undefined, { room, includeSdkThreads: false })(
+      answer,
+      '$answer'
+    );
+  try {
+    expect(lookup(rows).latestEventId).toBe('$root');
+    answer.makeReplaced(edit);
+    expect(lookup(rows)).toEqual({
+      threadId: '$root',
+      latestEventId: '$answer',
+      isLatestInConversation: true,
+    });
+    const reply = message('$reply', 'm.thread');
+    expect(lookup([root, answer, waiting, reply, edit]).latestEventId).toBe('$reply');
+  } finally {
+    setKnownMindroomAgents(USER, new Set());
+  }
 });
 
 it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(

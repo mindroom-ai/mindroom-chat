@@ -12,8 +12,15 @@ export const MenuSurface = style({
   overflow: 'hidden',
 });
 
+// The native menu owns both its scrolling items and the non-scrolling footer.
+export const NativeMenu = style({
+  display: 'flex',
+  flexDirection: 'column',
+  // Reserve space for a native row and the footer even when a plugin is very tall.
+  minBlockSize: toRem(96),
+});
+
 export const MenuScrollBody = style({
-  flex: '1 1 auto',
   minBlockSize: 0,
   overflowY: 'auto',
   overscrollBehavior: 'contain',
@@ -124,11 +131,7 @@ export const AccountRow = style({
 export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
 export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
 export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
-export const StickyFooter = style({
-  position: 'sticky',
-  insetBlockEnd: 0,
-  backgroundColor: color.Surface.Container,
-});
+export const Footer = style({ flexShrink: 0 });
 
 export const Divider = style({ opacity: config.opacity.P300 });
 

@@ -96,9 +96,7 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   // One account: the menu names it and offers Settings, Add account and Log out.
   await openAccountMenu(page);
   const menu = page.getByRole('menu');
-  // The native menu is content inside the shared scroller, not the capped popout surface.
-  const scroller = menu.locator('xpath=..');
-  const popoutSurface = scroller.locator('xpath=..');
+  const popoutSurface = menu.locator('xpath=..');
   await expect(menu).toHaveAccessibleName(`Avery Menu ${firstId}`);
   await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Add account', 'Log out']);
   await page.keyboard.press('Escape');
@@ -190,12 +188,13 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   // view inside the menu's scrolling body, so its focus ring shows.
   await page.setViewportSize({ width: 427, height: 213 });
   const focusedItemShown = () =>
-    scroller.evaluate((frame) => {
+    menu.evaluate((frame) => {
       const item = frame.querySelector('[role="menuitem"]:focus');
       if (!item) return false;
-      const itemBox = item.getBoundingClientRect();
-      const frameBox = frame.getBoundingClientRect();
-      return itemBox.top >= frameBox.top && itemBox.bottom <= frameBox.bottom;
+      const box = item.getBoundingClientRect();
+      return item.contains(
+        document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+      );
     });
   await topBarAvatar.focus();
   await page.keyboard.press('Enter');

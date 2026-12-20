@@ -600,6 +600,7 @@ Keep account-wide effects in `accountSlot` instead.
 
 `messageDecoration` is a list of components with `MessageDecorationProps` for trusted agent text rendered as a native answer in the full room or thread timeline.
 This includes answers whose full text is loaded from a long-text attachment.
+For these answers, `event.content` carries the displayed body and format fields with the original plugin metadata.
 Quotes, previews, pinned cards, and read-only fork history do not run these components.
 A successful `MessageRenderer` replaces the native answer and does not run decorations.
 If it throws, the native fallback can run decorations on an otherwise eligible answer.
@@ -618,7 +619,7 @@ If the proof is unavailable, including when WebCrypto is unavailable, both `effe
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
-Silent scheduled wakes and thread link markers do not advance it either.
+Ordinary notices can advance it, but agent progress notices, thread titles, silent scheduled wakes, and thread link markers do not.
 A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.

@@ -17,7 +17,11 @@ import { FileDownloadButton } from './FileHeader';
 import { PasteAttachmentsContext } from '../pasteAttachments';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 
-const mocks = vi.hoisted(() => ({ reportBoundaryError: vi.fn(), chartRenders: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  reportBoundaryError: vi.fn(),
+  chartRenders: vi.fn(),
+  decoratedEvent: vi.fn<(event: MessageDecorationProps['event']) => void>(),
+}));
 vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reportBoundaryError: mocks.reportBoundaryError,
@@ -28,6 +32,7 @@ vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOrigina
 vi.mock('../../plugins/pluginEntries', () => {
   const pending = new Promise<never>(() => undefined);
   const Decorate = ({ event, children }: MessageDecorationProps) => {
+    mocks.decoratedEvent(event);
     if (event.content.decoration === 'throw') throw new Error('Failed decoration');
     if (event.content.decoration === 'wait') return use(pending);
     return (
@@ -133,6 +138,7 @@ describe('RenderMessageContent with client plugins', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     mocks.reportBoundaryError.mockReset();
+    mocks.decoratedEvent.mockClear();
   });
 
   const encrypted = async (eventId: string, content: IContent, edited = false) => {
@@ -372,6 +378,55 @@ describe('RenderMessageContent with client plugins', () => {
       ).toContain('https://example.org/guide');
     }
   });
+
+  it.each([false, true])(
+    'passes the hydrated body and outer metadata to the decoration (HTML: %s)',
+    async (html) => {
+      const preview = {
+        msgtype: 'm.file',
+        body: 'Outer preview',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>Outer preview</p>',
+        url: `mxc://example.org/hydrated-answer-${html}`,
+        info: { mimetype: 'application/json' },
+        decoration: 'append',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      };
+      const full = text({
+        body: 'Full sidecar answer',
+        decoration: 'alternate',
+        'io.mindroom.event_nonce': 'sidecar value is not an event nonce',
+        ...(html && {
+          format: 'org.matrix.custom.html',
+          formatted_body: '<p>Full <b>sidecar answer</b></p>',
+        }),
+      });
+      await hydrateLongTextSource(
+        getLongTextSource(preview)!,
+        async () => JSON.stringify(full),
+        mx
+      );
+      await act(async () => {
+        renderer = create(
+          message(AGENT, preview, { timelineAnswer: true, effectiveEventId: '$message' })
+        );
+      });
+      const event = mocks.decoratedEvent.mock.lastCall?.[0];
+      expect(event).toMatchObject({
+        eventId: '$message',
+        effectiveEventId: '$message',
+        content: { body: full.body, decoration: 'append' },
+      });
+      expect(event?.content.format).toBe(full.format);
+      expect(event?.content.formatted_body).toBe(full.formatted_body);
+      if (!html) {
+        expect(event?.content).not.toHaveProperty('format');
+        expect(event?.content).not.toHaveProperty('formatted_body');
+      }
+      expect(event?.content).not.toHaveProperty('io.mindroom.event_nonce');
+      expect(JSON.stringify(renderer!.toJSON())).not.toContain('Alternate prose');
+    }
+  );
 
   it.each([false, true])(
     'withdraws decoration during sidecar replacement (encrypted: %s)',

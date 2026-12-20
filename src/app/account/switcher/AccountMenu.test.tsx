@@ -239,7 +239,13 @@ describe('AccountMenu', () => {
         expect(input.closest('[role="menu"]')).toBeNull();
         const scroller = identity.closest(`.${MenuScrollBody}`);
         expect(scroller?.contains(input)).toBe(true);
-        expect(scroller?.contains(settings)).toBe(true);
+        const menu = screen.getByRole('menu');
+        const nativeScroller = settings.closest(`.${MenuScrollBody}`);
+        expect(menu.contains(nativeScroller)).toBe(true);
+        expect(menu.contains(screen.getByRole('menuitem', { name: 'Add account' }))).toBe(true);
+        expect(nativeScroller?.contains(screen.getByRole('menuitem', { name: 'Log out' }))).toBe(
+          false
+        );
         expect(
           identity.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy();

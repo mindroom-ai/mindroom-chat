@@ -4,6 +4,10 @@ import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import { readAgentNotice } from '../../matrix/protocol/agentNotices';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { readReplyPhase } from '../../matrix/protocol/aiRun';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
@@ -37,11 +41,19 @@ export function indexMessageConversations(
     )
       return;
     // A streaming notice can become an answer through an edit, but keeps the original row's place.
-    if (
-      kind === 'message' &&
-      getLatestMessageContent(event, getEditedEvent(id, event, relations)).msgtype === 'm.notice'
-    )
-      return;
+    if (kind === 'message') {
+      const content = getLatestMessageContent(event, getEditedEvent(id, event, relations));
+      if (isThreadSummaryContent(content)) return;
+      if (
+        content.msgtype === 'm.notice' &&
+        owner &&
+        isTrustedMindroomAgent(event.getSender(), owner.myUserId, owner)
+      ) {
+        const phase = readReplyPhase(content);
+        if (phase === 'live' || phase === 'paused' || readAgentNotice(content, event.getTs()))
+          return;
+      }
+    }
     return id;
   };
   for (const event of events) {

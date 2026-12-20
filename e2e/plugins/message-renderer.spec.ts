@@ -1007,6 +1007,56 @@ const readingAidDevices = [
   },
 ];
 
+test('the short account popout keeps both native footer controls clickable with a tall plugin', async ({
+  browser,
+}) => {
+  for (const enabled of [true, false]) {
+    await onBuild(
+      browser,
+      { example: { enabled } },
+      async (page, data) => {
+        await signIn(page, data);
+        await page.goto(threadPath(data));
+        await activeAccountButton(page).click();
+        const menu = page
+          .getByRole('menu')
+          .filter({ has: page.getByRole('menuitem', { name: 'Settings', exact: true }) });
+        const note = readingNote(page);
+        if (enabled) {
+          await expect(note).toHaveCount(1);
+          await note.evaluate((input) => {
+            const form = input.closest('form')!;
+            form.style.minBlockSize = '560px';
+            form.querySelector('button')!.disabled = true;
+          });
+          await expect(page.getByRole('button', { name: 'Save note' })).toBeDisabled();
+          await expect(menu.getByRole('textbox')).toHaveCount(0);
+        } else {
+          await expect(note).toHaveCount(0);
+        }
+        for (const name of ['Add account', 'Log out']) {
+          const item = menu.getByRole('menuitem', { name, exact: true });
+          await expect
+            .poll(() =>
+              item.evaluate((element) => {
+                const box = element.getBoundingClientRect();
+                return (
+                  box.top >= 0 &&
+                  box.bottom <= window.innerHeight &&
+                  element.contains(
+                    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+                  )
+                );
+              })
+            )
+            .toBe(true);
+        }
+      },
+      { viewport: { width: 640, height: 280 } }
+    );
+  }
+});
+
 for (const { phone, device, layout } of readingAidDevices) {
   test(`the reading aid works from the ${device} account and timeline`, ({ browser }) =>
     onBuild(

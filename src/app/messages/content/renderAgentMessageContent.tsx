@@ -646,6 +646,29 @@ function AgentTextMessage({
     }
   }
 
+  let decoration = resolved.isCompleteContent ? options.decoration : undefined;
+  if (decoration && longTextSource) {
+    const {
+      body: _body,
+      format: _format,
+      formatted_body: _html,
+      ...outer
+    } = decoration.event.content;
+    const { body, format, formatted_body } = resolved.content;
+    decoration = {
+      ...decoration,
+      event: {
+        ...decoration.event,
+        content: {
+          ...outer,
+          ...(body !== undefined && { body }),
+          ...(format !== undefined && { format }),
+          ...(formatted_body !== undefined && { formatted_body }),
+        },
+      },
+    };
+  }
+
   const textProps = {
     edited: isThinkingPlaceholder ? undefined : options.edited,
     renderStateSuffix: getMessageStateSuffixRenderer({
@@ -676,7 +699,7 @@ function AgentTextMessage({
             customBody={props.customBody}
             canFold={resolved.canFold}
             foldCompactions={foldCompactions}
-            decoration={resolved.isCompleteContent ? options.decoration : undefined}
+            decoration={decoration}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
             canvasBody={
