@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Box, toRem } from 'folds';
 import { Provider, createStore } from 'jotai';
-import { createEditor } from 'slate';
 import {
   createClient,
   EventType,
@@ -14,6 +13,7 @@ import { SecretRequestCard } from '../../src/app/approvals/SecretRequestCard';
 import { AiEditSelectionPill, ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
 import { Anchor } from '../../src/app/composer/aiEdit/ComposerAiEdit.css';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
+import { createComposerEditor } from '../../src/app/editor/Editor';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { UserModeration } from '../../src/app/members/profile/UserModeration';
@@ -27,7 +27,7 @@ import { KitButton } from '../../src/app/ui/kit/Button';
 export function TouchFamilies({ selection = false }: { selection?: boolean }) {
   const userId = '@gardener:example.invalid';
   const [client] = useState(() => createClient({ baseUrl: location.origin, userId }));
-  const [editor] = useState(createEditor);
+  const [editor] = useState(createComposerEditor);
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const noop = () => undefined;
   const ai = {
