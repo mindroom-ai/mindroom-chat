@@ -104,6 +104,36 @@ it('does not dispatch once approval has been revoked', async () => {
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+it('splits by the advertised request cap before dispatch and rejects an oversized single input', async () => {
+  const { route, send, signal } = fixture();
+  const status = Response.json({ ...capability, maxRequestBytes: 160 });
+  responseTargetKeys.set(status, origin);
+  send.mockResolvedValueOnce(status);
+  const allow = () => true;
+  const candidate = await inspectRecallServer(route, origin, signal, allow);
+  const provider = await candidate.resume(capability);
+  const docs = ['文'.repeat(12), '字'.repeat(12), '句'.repeat(12)];
+  send.mockImplementation((_path, init) => {
+    const { texts } = JSON.parse(String(init.body)) as { texts: string[] };
+    const response = Response.json({
+      signature: capability.signature,
+      dimensions: 2,
+      vectors: texts.map(() => vector()),
+    });
+    responseTargetKeys.set(response, origin);
+    return response;
+  });
+  await expect(provider.embed('document', docs, signal, allow)).resolves.toHaveLength(3);
+  expect(send.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init.body)).texts)).toEqual([
+    docs.slice(0, 2),
+    docs.slice(2),
+  ]);
+  await expect(provider.embed('document', ['文'.repeat(100)], signal, allow)).rejects.toMatchObject({
+    state: 'unavailable',
+  });
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
 it('splits a rejected document batch on the same carrier, never a single query', async () => {
   const { route, send, signal } = fixture();
   const candidate = await inspectRecallServer(route, origin, signal, () => true);

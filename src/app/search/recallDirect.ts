@@ -15,6 +15,7 @@ import {
   recallInputs,
   RECALL_PROBE,
   RecallProviderError,
+  splitRecallBatch,
   validDimensions,
   type RecallCandidate,
   type RecallProvider,
@@ -62,20 +63,19 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
   };
   const maxBatch = (width: number) =>
     Math.max(1, Math.min(16, Math.floor((MAX_RECALL_RESPONSE - 1024) / (width * 26 + 64))));
-  const embed = async (
-    purpose: RecallPurpose,
-    texts: string[],
+  const embedInputs = async (
+    input: string[],
     signal: AbortSignal,
     authorize: DispatchAuthority,
     width?: number
-  ) => {
-    authorizeRecall(signal, authorize);
-    const prefix = purpose === 'query' ? queryPrefix : documentPrefix;
-    const input = recallInputs(purpose, texts, width ? maxBatch(width) : 1, MAX_RECALL_CHARS).map(
-      (text) => prefix + text
-    );
+  ): Promise<Float32Array[]> => {
     const body = JSON.stringify({ model, input, encoding_format: 'float', dimensions });
-    if (new TextEncoder().encode(body).length > MAX_RECALL_REQUEST) throw new RecallProviderError();
+    if (new TextEncoder().encode(body).length > MAX_RECALL_REQUEST) {
+      return splitRecallBatch(input, (part) => {
+        authorizeRecall(signal, authorize);
+        return embedInputs(part, signal, authorize, width);
+      });
+    }
     const headers = new Headers({ 'Content-Type': 'application/json' });
     if (key) headers.set('Authorization', `Bearer ${key}`);
     const deadline = abortDeadline(30_000, signal);
@@ -101,7 +101,7 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
       if (
         !isRecord(payload) ||
         !Array.isArray(payload.data) ||
-        payload.data.length !== texts.length
+        payload.data.length !== input.length
       )
         throw new RecallProviderError();
       const vectors = new Map<number, Float32Array>();
@@ -111,7 +111,7 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
           typeof row.index !== 'number' ||
           !Number.isInteger(row.index) ||
           row.index < 0 ||
-          row.index >= texts.length ||
+          row.index >= input.length ||
           vectors.has(row.index) ||
           !Array.isArray(row.embedding) ||
           !validDimensions(row.embedding.length) ||
@@ -122,7 +122,7 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
           throw new RecallProviderError('changed');
         vectors.set(row.index, checkedVector(Float32Array.from(row.embedding)));
       }
-      return texts.map((_, i) => vectors.get(i)!);
+      return input.map((_, i) => vectors.get(i)!);
     } catch (error) {
       if (!signal.aborted && authorize() && (error instanceof TypeError || deadline.expired()))
         throw new RecallProviderError('paused');
@@ -130,6 +130,20 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
     } finally {
       deadline.stop();
     }
+  };
+  const embed = async (
+    purpose: RecallPurpose,
+    texts: string[],
+    signal: AbortSignal,
+    authorize: DispatchAuthority,
+    width?: number
+  ) => {
+    authorizeRecall(signal, authorize);
+    const prefix = purpose === 'query' ? queryPrefix : documentPrefix;
+    const input = recallInputs(purpose, texts, width ? maxBatch(width) : 1, MAX_RECALL_CHARS).map(
+      (text) => prefix + text
+    );
+    return embedInputs(input, signal, authorize, width);
   };
   const pinned = (width: number, signature: string): RecallProvider => ({
     ...info,

@@ -21,6 +21,7 @@ import {
   recallInputs,
   RECALL_PROBE,
   RecallProviderError,
+  splitRecallBatch,
   validDimensions,
   type RecallCandidate,
   type RecallProvider,
@@ -152,13 +153,8 @@ export async function inspectRecallServer(
       new TextEncoder().encode(body).length > maxRequestBytes ||
       (width !== null &&
         1024 + inputs.length * (4 * Math.ceil((4 * width) / 3) + 3) > maxResponseBytes);
-    const split = async () => {
-      if (inputs.length < 2) throw new RecallProviderError();
-      const mid = Math.ceil(inputs.length / 2);
-      const first = await embed(purpose, inputs.slice(0, mid), signal, authorize, width);
-      const second = await embed(purpose, inputs.slice(mid), signal, authorize, width);
-      return [...first, ...second];
-    };
+    const split = () =>
+      splitRecallBatch(inputs, (part) => embed(purpose, part, signal, authorize, width));
     if (tooLarge) return split();
     let payload: unknown;
     try {

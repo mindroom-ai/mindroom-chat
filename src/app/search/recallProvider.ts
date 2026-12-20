@@ -76,6 +76,18 @@ export const recallInputs = (
   });
 };
 
+/** Embed smaller parts in order; callers decide when a batch can be split. */
+export async function splitRecallBatch(
+  inputs: string[],
+  embed: (inputs: string[]) => Promise<Float32Array[]>
+): Promise<Float32Array[]> {
+  if (inputs.length < 2) throw new RecallProviderError();
+  const mid = Math.ceil(inputs.length / 2);
+  const first = await embed(inputs.slice(0, mid));
+  const second = await embed(inputs.slice(mid));
+  return [...first, ...second];
+}
+
 export const checkedVector = (vector: Float32Array) => {
   let norm = 0;
   for (const value of vector) {
