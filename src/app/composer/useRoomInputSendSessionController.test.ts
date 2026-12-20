@@ -1,4 +1,4 @@
-import React, { MutableRefObject, useEffect, useMemo, useRef } from 'react';
+import React, { MutableRefObject, useEffect, useId, useMemo, useRef } from 'react';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -10,7 +10,12 @@ import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk'
 import { beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
-import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
+import {
+  composerUploadItemsAtom,
+  IReplyDraft,
+  roomUploadAtomFamily,
+  threadViewVoiceComposersAtom,
+} from './roomInputDrafts';
 import { claimPendingUpload } from './pendingUploadSend';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
 import {
@@ -191,36 +196,47 @@ const TestHarness = ({
   roomId?: string;
   buildUploadMessageContent?: BuildUploadMessageContent;
 }) => {
-  const selectedFilesRef = useRef<TUploadItem[]>([]);
+  const store = getDefaultStore();
+  const board = composerUploadItemsAtom('!send-harness:example.org', useId());
+  const selectedFilesRef = useMemo<MutableRefObject<TUploadItem[]>>(
+    () => ({
+      get current() {
+        return store.get(board);
+      },
+      set current(items) {
+        store.set(board, { type: 'RESET' });
+        store.set(board, { type: 'PUT', item: items });
+      },
+    }),
+    [board, store]
+  );
   const uploadsRef = useRef<Upload[]>([]);
   const mountedRef = useRef(true);
   const attachments = useMemo<RoomInputAttachmentAccess>(() => {
     const access: RoomInputAttachmentAccess = {
+      board,
       snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
         staged: unclaimedOnly
           ? selectedFilesRef.current.filter((item) => !isAttachmentClaimed(item))
           : selectedFilesRef.current,
       }),
       upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
-      append: (_roomId, items) => {
-        selectedFilesRef.current = [...selectedFilesRef.current, ...items];
+      append: (_roomId, items, scope) => {
+        const accepted: TUploadContent[] = [];
+        store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted });
+        return accepted;
       },
       claim: (items) => claimAttachmentBatch(getDefaultStore(), items, access),
       protectPasteItems: () => () => {},
       subscribe: () => () => {},
-      release: (_roomId, files) => {
-        selectedFilesRef.current = selectedFilesRef.current.filter(
-          (item) => !files.includes(item.file)
-        );
-      },
-      remove: (roomId, files) => {
-        access.release(roomId, files);
-        files.forEach((file) => updateClaimedItem(file));
+      release: (_roomId, files) => store.set(board, { type: 'DETACH', files }),
+      remove: (_roomId, files) => {
+        store.set(board, { type: 'WITHDRAW', files });
         uploadsRef.current = uploadsRef.current.filter((item) => !files.includes(item.file));
       },
     };
     return access;
-  }, []);
+  }, [board, selectedFilesRef, store]);
 
   const controller = useRoomInputSendSessionController({
     mx: mx as never,

@@ -342,7 +342,7 @@ export const useRoomInputDictation = ({
     createSession,
     onCommandProblem,
     prepareVoiceUploadItems,
-      attachments,
+    attachments,
     restoreReplyDraft,
     saveDraft,
     t,
