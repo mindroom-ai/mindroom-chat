@@ -43,6 +43,15 @@ export class NativeAgentCamera {
     if (this.closed) return Promise.resolve();
     window.addEventListener('pagehide', this.pageHidden);
     return this.run(async () => {
+      // Bind the approval now so it can wait for the app and call without accepting a new key.
+      const { mx, agent } = this.options;
+      const devices = await signedModelDevices(mx, [agent]);
+      if (this.closed) return;
+      this.runtime = devices.find((runtime) => runtime.deviceId === this.device);
+      if (!this.runtime) return this.stop('agent');
+      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
+      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
+
       const listener = await NativeApp.addListener('appStateChange', ({ isActive }) => {
         this.active = isActive;
         this.check();
@@ -71,6 +80,7 @@ export class NativeAgentCamera {
       this.stop('unavailable');
       return false;
     }
+    if (this.active === undefined) return false;
     if (
       pair === 'waiting' ||
       this.trustCheck ||
@@ -95,20 +105,10 @@ export class NativeAgentCamera {
   }
 
   private async acquire() {
+    const { runtime } = this;
+    if (this.closed || !runtime) return;
+    if (!(await isCurrentModelRuntime(this.options.mx, runtime))) return this.stop('agent');
     if (!this.check()) return;
-    const { mx, agent } = this.options;
-    if (!this.runtime) {
-      const devices = await signedModelDevices(mx, [agent]);
-      if (this.closed) return;
-      this.runtime = devices.find((runtime) => runtime.deviceId === this.device);
-      if (!this.runtime) return this.stop('agent');
-      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
-      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
-    }
-    const runtime = this.runtime;
-    const trusted = await isCurrentModelRuntime(mx, runtime);
-    if (!this.check()) return;
-    if (!trusted) return this.stop('agent');
 
     const attempt: CopilotShare = new CopilotShare({
       ...this.options,

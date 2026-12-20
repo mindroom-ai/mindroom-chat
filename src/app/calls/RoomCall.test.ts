@@ -4534,6 +4534,43 @@ describe('agent-only screen publishing', () => {
     }
   );
 
+  it.each([false, true])(
+    'keeps the initially paused camera bound to the signed runtime (changed: %s)',
+    async (changed) => {
+      const { call, confirm, mx, events, getIdentityKey, open, publishTrack, tick, acknowledge } =
+        await nativeCameraFixture();
+      let catchingUp = true;
+      Object.assign(mx, { getSyncStateData: () => ({ catchingUp }) });
+      events.emit(ClientEvent.Sync, SyncState.Syncing);
+      await call.startAgentCamera(confirm, 'environment');
+      expect(call.getState().copilotStatus).toBe('camera-paused');
+      expect(open).not.toHaveBeenCalled();
+      expect(publishTrack).not.toHaveBeenCalled();
+
+      if (changed) {
+        // The agent account, device and call membership are unchanged; only the signed key differs.
+        getIdentityKey.mockReturnValue('replacement-key');
+        events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
+        await tick();
+      }
+      const statusWhileWaiting = call.getState().copilotStatus;
+      catchingUp = false;
+      events.emit(ClientEvent.Sync, SyncState.Syncing);
+      await tick(1000);
+      if (changed) {
+        expect(open).not.toHaveBeenCalled();
+        expect(publishTrack).not.toHaveBeenCalled();
+        expect(sendScreenConsent).not.toHaveBeenCalled();
+        expect(statusWhileWaiting).toBe('agent');
+        expect(call.getState().visualSource).toBeUndefined();
+      } else {
+        expect(open).toHaveBeenCalledOnce();
+        await acknowledge();
+      }
+      await call.leave();
+    }
+  );
+
   it('waits for Matrix catchup and SFU reconnection with the same call and peer', async () => {
     const { call, mx, media, participant, events, open, tick, acknowledge } =
       await acknowledgedNativeCamera();
