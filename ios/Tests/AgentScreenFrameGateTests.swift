@@ -1,4 +1,5 @@
 #if os(macOS)
+import CoreVideo
 import Foundation
 
 @main
@@ -8,12 +9,72 @@ struct AgentScreenFrameGateTests {
             AgentScreenLifecycle.postBroadcastPause()
             return
         }
+        testScreenBufferFit()
         testFirstAcceptedSource()
         testRevokedSourceCannotOpen()
         testLeaseAndRotation()
         testWebViewLoss()
         testRetiredPickerApproval()
         try testBroadcastPause()
+    }
+
+    private static func withPixels(_ buffer: CVPixelBuffer, _ use: (UnsafeMutableRawPointer, Int, Int, Int, Int) -> Void) {
+        precondition(CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        if CVPixelBufferIsPlanar(buffer) {
+            for plane in 0..<2 {
+                use(CVPixelBufferGetBaseAddressOfPlane(buffer, plane)!, CVPixelBufferGetWidthOfPlane(buffer, plane),
+                    CVPixelBufferGetHeightOfPlane(buffer, plane), CVPixelBufferGetBytesPerRowOfPlane(buffer, plane), plane + 1)
+            }
+        } else {
+            use(CVPixelBufferGetBaseAddress(buffer)!, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer),
+                CVPixelBufferGetBytesPerRow(buffer), 4)
+        }
+    }
+
+    private static func testScreenBufferFit() {
+        let cases = [(2732, 2048, 960, 720, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+                     (2048, 2732, 720, 960, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+                     (2752, 2064, 960, 720, kCVPixelFormatType_32BGRA),
+                     (2064, 2752, 720, 960, kCVPixelFormatType_32BGRA),
+                     (2400, 1000, 1280, 532, kCVPixelFormatType_32BGRA),
+                     (640, 360, 640, 360, kCVPixelFormatType_32BGRA)]
+        for (width, height, fittedWidth, fittedHeight, format) in cases {
+            var pixels: CVPixelBuffer?
+            precondition(CVPixelBufferCreate(nil, width, height, format, nil, &pixels) == kCVReturnSuccess)
+            let input = pixels!
+            let primaries = kCVImageBufferColorPrimaries_ITU_R_709_2
+            CVBufferSetAttachment(input, kCVImageBufferColorPrimariesKey, primaries, .shouldPropagate)
+            withPixels(input) { base, w, h, stride, components in
+                for y in 0..<h {
+                    let row = base + y * stride
+                    memset(row, 128, w * components)
+                    if y < h / 8 || y >= h - h / 8 {
+                        memset(row, y < h / 8 ? 32 : 156, w / 8 * components)
+                        memset(row + (w - w / 8) * components, y < h / 8 ? 80 : 224, w / 8 * components)
+                    }
+                }
+            }
+            var now: TimeInterval = 10
+            let gate = AgentScreenFrameGate<CVPixelBuffer>(lease: 5, now: { now })
+            precondition(gate.ready())
+            let output = gate.accept(input, fit: AgentScreenFrameFitter.fit)!
+            precondition(CVPixelBufferGetWidth(output) == fittedWidth && CVPixelBufferGetHeight(output) == fittedHeight,
+                         "Oversized iPad sample must be fitted before first-source admission")
+            precondition((output === input) == (width == fittedWidth && height == fittedHeight))
+            precondition(CVPixelBufferGetPixelFormatType(output) == format)
+            precondition(CFEqual(CVBufferCopyAttachment(output, kCVImageBufferColorPrimariesKey, nil), primaries))
+            withPixels(output) { base, w, h, stride, components in
+                let markers = [(w / 16, h / 16, 32), (w - w / 16, h / 16, 80),
+                               (w / 16, h - h / 16, 156), (w - w / 16, h - h / 16, 224), (w / 2, h / 2, 128)]
+                for (x, y, value) in markers {
+                    precondition(abs(Int(base.load(fromByteOffset: y * stride + x * components, as: UInt8.self)) - value) <= 1)
+                }
+            }
+            precondition(gate.claimFirstSource())
+            now += 1
+            precondition(gate.stationaryFrame() === output)
+        }
     }
 
     private static func testRetiredPickerApproval() {
@@ -58,13 +119,15 @@ struct AgentScreenFrameGateTests {
 
     private static func testFirstAcceptedSource() {
         let gate = AgentScreenFrameGate<Int>(lease: 5, now: { 10 })
-        precondition(gate.accept(1, bootstrap: true) == 1)
-        precondition(gate.accept(2) == nil)
+        let uncalled: (Int) -> Int? = { _ in preconditionFailure("Must not fit before Ready or for bootstrap") }
+        precondition(gate.accept(1, bootstrap: true, fit: uncalled) == 1)
+        precondition(gate.accept(2, fit: uncalled) == nil)
         precondition(!gate.claimFirstSource())
         precondition(gate.ready())
         precondition(!gate.ready(), "Ready must not rearm a grant")
         precondition(gate.accept(1, bootstrap: true) == nil)
-        precondition(!gate.claimFirstSource(), "Bootstrap and denied frames cannot authorize a subscription")
+        precondition(gate.accept(2, fit: { _ in nil }) == nil)
+        precondition(!gate.claimFirstSource(), "Failed conversion cannot authorize a subscription")
         precondition(gate.accept(3) == 3)
         precondition(gate.claimFirstSource(), "The first authorized source frame authorizes one opening")
         precondition(gate.accept(4) == 4)
@@ -74,13 +137,13 @@ struct AgentScreenFrameGateTests {
     private static func testRevokedSourceCannotOpen() {
         var now: TimeInterval = 10
         let gate = AgentScreenFrameGate<Int>(lease: 5, now: { now })
-        precondition(gate.ready() && gate.accept(1) == 1)
-        now += 5
-        precondition(!gate.renew() && !gate.claimFirstSource())
+        precondition(gate.ready())
+        precondition(gate.accept(1) { frame in now += 5; return frame } == nil)
+        precondition(!gate.renew() && !gate.claimFirstSource() && gate.stationaryFrame() == nil)
 
         let stopped = AgentScreenFrameGate<Int>(lease: 5, now: { now })
-        precondition(stopped.ready() && stopped.accept(2) == 2)
-        stopped.close()
+        precondition(stopped.ready())
+        precondition(stopped.accept(2) { frame in stopped.close(); return frame } == nil)
         precondition(!stopped.claimFirstSource() && !stopped.ready())
         precondition(stopped.accept(3) == nil && stopped.stationaryFrame() == nil)
     }

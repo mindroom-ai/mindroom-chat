@@ -20,7 +20,15 @@ private final class AgentVideoProcessor: NSObject, VideoProcessor, @unchecked Se
 
     func process(frame: VideoFrame) -> VideoFrame? {
         // Only the generated app-track bootstrap can set dimensions before Ready.
-        gate.accept(frame, bootstrap: frame.timeStampNs == bootstrap)
+        gate.accept(frame, bootstrap: frame.timeStampNs == bootstrap) { source in
+            guard let pixels = (source.buffer as? CVPixelVideoBuffer)?.pixelBuffer,
+                  let fitted = AgentScreenFrameFitter.fit(pixels) else { return nil }
+            if fitted === pixels { return source }
+            return VideoFrame(dimensions: Dimensions(width: Int32(CVPixelBufferGetWidth(fitted)),
+                height: Int32(CVPixelBufferGetHeight(fitted))), rotation: source.rotation,
+                timeStampNs: source.timeStampNs, rtpTimestamp: source.rtpTimestamp,
+                buffer: CVPixelVideoBuffer(pixelBuffer: fitted))
+        }
     }
 }
 
