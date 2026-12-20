@@ -51,6 +51,8 @@ type Options = Parameters<typeof agentShareBinding>[0] & {
   ended: (reason?: CopilotStatus) => void;
 };
 
+type ManualFrames = { requestFrame?: () => void };
+
 /** One locally approved source, one existing MatrixRTC media room and one generated track. */
 export class CopilotShare {
   private closed = false;
@@ -70,8 +72,8 @@ export class CopilotShare {
   private timer?: number;
   private unsubscribe?: () => void;
   private shellOff?: () => void;
-  private track?: CanvasCaptureMediaStreamTrack;
   private readonly canvas = document.createElement('canvas');
+  private output?: { track: MediaStreamTrack; requestFrame: () => void };
   private camera?: AgentCameraCapture;
   private wholeDisplay = false;
   private lastImage?: string;
@@ -87,6 +89,7 @@ export class CopilotShare {
     }
     const pub = this.publication;
     const source = this.trackSource;
+    const track = this.output?.track;
     try {
       const pair = agentShareBinding(this.options);
       if (
@@ -100,9 +103,9 @@ export class CopilotShare {
         (!pub ||
           (pub.isEncrypted === this.options.encrypted &&
             !pub.isMuted &&
-            pub.track?.mediaStreamTrack === this.track &&
-            this.track?.readyState === 'live' &&
-            !this.track.muted &&
+            pub.track?.mediaStreamTrack === track &&
+            track?.readyState === 'live' &&
+            !track.muted &&
             visualTrackSid.test(pub.trackSid) &&
             (!this.consent || pub.trackSid === this.consent.trackSid) &&
             pub.source === source &&
@@ -192,6 +195,25 @@ export class CopilotShare {
     return undefined;
   }
 
+  private prepareCanvas() {
+    const { canvas } = this;
+    canvas.width = 1280;
+    canvas.height = 720;
+    // Create the drawing context before Chromium initializes its canvas track.
+    if (!canvas.getContext('2d', { alpha: false })) return undefined;
+    const stream: (MediaStream & ManualFrames) | undefined = canvas.captureStream?.(0);
+    const track: (MediaStreamTrack & ManualFrames) | undefined = stream?.getVideoTracks()[0];
+    if (!track) return undefined;
+    // Firefox exposes manual frame requests on the stream, not the track.
+    const receiver = typeof track.requestFrame === 'function' ? track : stream;
+    if (typeof receiver?.requestFrame !== 'function') {
+      track.stop();
+      return undefined;
+    }
+    track.addEventListener('ended', this.lost);
+    return (this.output = { track, requestFrame: receiver.requestFrame.bind(receiver) });
+  }
+
   async start(cameraSelection?: MediaTrackConstraints) {
     const { mx, room, media, agent, capture, encrypted } = this.options;
     try {
@@ -219,6 +241,7 @@ export class CopilotShare {
       let mode: CopilotCaptureMode;
       let kind: VisualSource | undefined;
       if (cameraSelection) {
+        if (!this.prepareCanvas()) return this.stop('camera-unavailable');
         this.camera = new AgentCameraCapture(() => this.stop('camera-unavailable'));
         await this.switchCamera(cameraSelection);
         if (!this.check()) return;
@@ -251,15 +274,8 @@ export class CopilotShare {
       if (!this.check()) return;
       // No capture until Olm Start is sent; live viewing also needs the agent's
       // authenticated readiness before we can request pixels from the helper.
-      this.canvas.width = 1280;
-      this.canvas.height = 720;
-      // Create the drawing context before Chromium initializes its canvas track.
-      if (!this.canvas.getContext('2d', { alpha: false })) return this.lost();
-      const [video] = this.canvas.captureStream(0).getVideoTracks();
+      const video = (this.output ?? this.prepareCanvas())?.track;
       if (!video) return this.lost();
-      this.track = video as CanvasCaptureMediaStreamTrack;
-      if (typeof this.track.requestFrame !== 'function') return this.lost();
-      video.addEventListener('ended', this.lost);
       const publication = await media.localParticipant.publishTrack(video, {
         source: this.trackSource,
         name: this.trackName,
@@ -386,12 +402,13 @@ export class CopilotShare {
 
   private async draw(start: number) {
     const { capture } = this.options;
-    const { track, consent, canvas } = this;
-    if (!track || !consent) return this.lost();
+    const { output, consent, canvas } = this;
+    if (!output || !consent) return this.lost();
+    const { requestFrame } = output;
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return this.lost();
     if (this.camera) {
-      if (this.camera.draw(canvas, ctx)) this.frameDrawn(track, consent);
+      if (this.camera.draw(canvas, ctx)) this.frameDrawn(requestFrame, consent);
       return;
     }
     if (!capture) return this.lost();
@@ -401,7 +418,7 @@ export class CopilotShare {
       if (consent.mode) return this.stop('protected');
       ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      track.requestFrame();
+      requestFrame();
       // A slate is not a fresh observation. Revoke now, not after delivery.
       return this.stop('protected');
     }
@@ -427,14 +444,14 @@ export class CopilotShare {
       }
       ctx.drawImage(image, 0, 0);
       this.lastImage = reply.value;
-      this.frameDrawn(track, consent);
+      this.frameDrawn(requestFrame, consent);
     } finally {
       image.close();
     }
   }
 
-  private frameDrawn(track: CanvasCaptureMediaStreamTrack, consent: ScreenConsent) {
-    track.requestFrame();
+  private frameDrawn(requestFrame: () => void, consent: ScreenConsent) {
+    requestFrame();
     const first = this.drawnAt === -Infinity;
     this.drawnAt = performance.now();
     if (first && this.ack === 'verified') this.activate(consent);
@@ -452,8 +469,10 @@ export class CopilotShare {
     window.clearTimeout(this.timer);
     window.clearTimeout(this.retry);
     window.clearTimeout(this.timeout);
-    this.track?.removeEventListener('ended', this.lost);
-    this.track?.stop();
+    const track = this.output?.track;
+    this.output = undefined;
+    track?.removeEventListener('ended', this.lost);
+    track?.stop();
     this.camera?.stop();
     this.lastImage = undefined;
     this.canvas.width = 0;

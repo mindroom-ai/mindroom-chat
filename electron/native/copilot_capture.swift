@@ -823,7 +823,7 @@ private final class Share: NSObject {
         case .window: target = "window"
         case .display: target = "whole display"
         }
-        let status = mode == .openAILiveVideo ? "OpenAI live view: \(target)" : "Sharing stills: \(target)"
+        let status = mode == .openAILiveVideo ? "OpenAI live view controls: \(target)" : "Stills controls: \(target)"
         label("\(status)\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
               font: .monospacedSystemFont(ofSize: 13, weight: .medium), wrap: .byCharWrapping)
         let stop = StopButton(title: "Stop", target: self, action: #selector(stop))

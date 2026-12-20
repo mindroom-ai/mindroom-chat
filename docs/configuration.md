@@ -235,6 +235,7 @@ The prompt appears once per account per app start when the account is in an encr
 | `macApp.offer` | boolean | `false` | `true` points a browser on a Mac at the Mac app (never the native app, nor an iPad, which reports a Mac): once the first sync of a start has completed, a card at the foot of the room list, or a one-line banner at the top of the page where there is no room list beside it, until the account answers it, which Download, Not now or the dismiss button does for the account on every device (`macAppOffered: true` in its `io.mindroom.settings`); it waits while the tour's offer is due. It also adds Download Mac app to the Home menu and a MindRoom for Mac row to Settings (About), with the disk image and the Homebrew command, which stay after the answer. Anything but `true` leaves all three out. |
 
 <a name="share-a-picture-with-a-voice-agent"></a>
+<a name="share-your-screen-with-a-voice-agent"></a>
 
 #### Share your camera or screen with a voice agent
 
@@ -258,8 +259,9 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   The advertisement is not approval: Chat waits for the agent's authenticated readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
 - **Share camera** requires the agent to advertise native camera support as well, and sends live camera video to OpenAI after the same readiness check.
   Camera sharing has no stills fallback and does not resume automatically.
-  Camera sharing stops when its browser tab becomes hidden or its desktop window is hidden or minimized.
+  Camera sharing stops when its browser tab becomes hidden.
 
+Hiding or minimizing the Chat desktop window stops every visual share.
 Visual sharing never shares system audio.
 Use **Cancel sharing request** while choosing a screen source, or **Stop** once Chat starts publishing, even before the agent confirms the share.
 If the agent does not confirm a sample during the 15-second startup window, Chat stops without switching modes.
@@ -271,6 +273,7 @@ Both confirmation dialogs warn you before you share in such a call.
 A window includes content behind other windows, while a whole display can show notifications, menus, and newly opened windows.
 Chat excludes known credential apps and windows it detects as protected from display capture, and withholds frames if it cannot verify the exclusions.
 **Check for secrets before sharing:** even ordinary windows and the camera view can expose sensitive information.
+Secure Keyboard Entry does not keep visible content in ordinary app windows out of a share.
 Loss of the private call stops sharing.
 If another participant or device joins, leave and rejoin the private call with just your device and the agent's device before trying again.
 

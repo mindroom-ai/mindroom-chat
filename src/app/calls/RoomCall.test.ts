@@ -3617,6 +3617,55 @@ describe('agent-only screen publishing', () => {
     return { ...f, confirm: { type: 'click', isTrusted: true } as Event };
   }
 
+  it('requests a camera frame on the capture stream when only the stream exposes requestFrame', async () => {
+    const { call, confirm, ctx, liveReply, publishTrack, track } = await cameraFixture();
+    Reflect.deleteProperty(track, 'requestFrame');
+    let freshDraw = false;
+    ctx.drawImage.mockImplementation(() => {
+      freshDraw = true;
+      queueMicrotask(() => {
+        freshDraw = false;
+      });
+    });
+    const requestFrame = vi.fn(() => freshDraw);
+    const stream = { getVideoTracks: () => [track], requestFrame };
+    const capture = vi
+      .spyOn(HTMLCanvasElement.prototype, 'captureStream')
+      .mockReturnValue(stream as unknown as MediaStream);
+    const open = vi.fn(async () => syntheticCamera('user').stream);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
+
+    const starting = call.startAgentCamera(confirm);
+    expect(open).toHaveBeenCalledOnce(); // Camera acquisition starts in the trusted gesture.
+    await starting;
+    expect(capture).toHaveBeenCalledExactlyOnceWith(0);
+    expect(capture).toHaveBeenCalledBefore(open);
+    expect(publishTrack).toHaveBeenCalledOnce();
+    expect(ctx.drawImage).not.toHaveBeenCalled();
+    expect(requestFrame).not.toHaveBeenCalled();
+    liveReply('ready', { source: 'camera' });
+    await settle();
+    expect(requestFrame).toHaveBeenCalledOnce();
+    expect(requestFrame.mock.contexts[0]).toBe(stream);
+    expect(requestFrame).toHaveReturnedWith(true);
+    await call.leave();
+  });
+
+  it('stops an unsupported canvas track before asking for physical camera access', async () => {
+    const { call, confirm, publishTrack, track } = await cameraFixture();
+    Reflect.deleteProperty(track, 'requestFrame');
+    const open = vi.fn(async () => syntheticCamera('user').stream);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
+
+    await call.startAgentCamera(confirm);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    expect(publishTrack).not.toHaveBeenCalled();
+    expect(sendScreenConsent).not.toHaveBeenCalled();
+    expect(call.getState().copilotStatus).toBe('camera-unavailable');
+    await call.leave();
+  });
+
   it.each([undefined, 'physical-camera'])(
     'reapproves the same camera preference after a canvas device notification (%s)',
     async (preference) => {
@@ -3709,7 +3758,7 @@ describe('agent-only screen publishing', () => {
   });
 
   it('releases a camera granted after Stop without publishing or sending consent', async () => {
-    const { call, session, publishTrack } = await nativeFixture();
+    const { call, session, publishTrack, track } = await nativeFixture();
     const permission = pending<ReturnType<typeof syntheticCamera>['stream']>();
     const open = vi.fn(() => permission.promise);
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
@@ -3720,6 +3769,7 @@ describe('agent-only screen publishing', () => {
     const starting = call.startAgentCamera({ type: 'click', isTrusted: true } as Event);
     expect(open).toHaveBeenCalledOnce();
     call.stopAgentVisualShare();
+    expect(track.stop).toHaveBeenCalledOnce();
     const camera = syntheticCamera('user');
     permission.resolve(camera.stream);
     await starting;
