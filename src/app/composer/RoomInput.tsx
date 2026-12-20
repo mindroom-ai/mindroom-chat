@@ -35,6 +35,7 @@ import { EmoticonAutocomplete } from '../editor/autocomplete/EmoticonAutocomplet
 import { createEmoticonElement, moveCursor } from '../editor/utils';
 import { toggleKeyboardShortcut } from '../editor/keyboard';
 import { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
+import { EMOJI_BOARD_SIZE_REM } from '../emoji/board/emojiBoardDimensions';
 import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
@@ -218,6 +219,7 @@ export type RoomInputProps = {
 
 // The composer card lines up with the approval and typing bars above it.
 const ROOM_INPUT_NAME = 'RoomInput';
+const EMOJI_BOARD_OFFSET = 16;
 
 // A keyed boundary can see which control owns focus before React removes it from the slot.
 function InlineTrailingAction({
@@ -1528,14 +1530,19 @@ export function RoomInput({
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
       else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
     });
-  // Open above the draft without changing the trigger's inline alignment or bottom fallback.
-  const placeAboveComposer = ({ x, y, width, height }: RectCords): RectCords => {
-    const top = Math.max(0, Math.min(y, rootRef.current?.getBoundingClientRect().top ?? y));
+  const placeAboveComposer = ({ x, y, width, height }: RectCords, clearance: number): RectCords => {
+    const viewport = window.visualViewport;
+    const visibleTop = Math.max(0, viewport?.offsetTop ?? 0);
+    const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
+    const composerTop = rootRef.current?.getBoundingClientRect().top ?? y;
+    // Lift only as far as the panel can fit, and keep an offscreen trigger above the keyboard.
+    const top = Math.min(y, visibleBottom, Math.max(composerTop, visibleTop + clearance));
     return { x, y: top, width, height: y + height - top };
   };
   const openBoard = (tab: EmojiBoardTab, anchor: RectCords) => {
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     setBoardTab(tab);
-    setEmojiAnchor(placeAboveComposer(anchor));
+    setEmojiAnchor(placeAboveComposer(anchor, EMOJI_BOARD_SIZE_REM * rem + EMOJI_BOARD_OFFSET));
   };
   const toggleFormatting = () => setFormattingOpen((open) => !open);
   const hasVoice = voiceActive && voice.hasVoice;
@@ -1922,7 +1929,7 @@ export function RoomInput({
               anchor={emojiAnchor}
               position="Top"
               align="Start"
-              offset={16}
+              offset={EMOJI_BOARD_OFFSET}
               content={
                 <EmojiBoard
                   imagePackRooms={imagePackRooms}

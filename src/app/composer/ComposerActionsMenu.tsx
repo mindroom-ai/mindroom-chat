@@ -22,7 +22,7 @@ type ConversationActions = {
   attachOnly?: false;
   editorOnTriggerDismiss?: Editor;
   triggerButtonRef?: RefObject<HTMLButtonElement | null>;
-  placeAnchor?: (trigger: RectCords) => RectCords;
+  placeAnchor?: (trigger: RectCords, clearance: number) => RectCords;
   formattingOpen?: boolean;
   onToggleFormatting?: () => void;
   /** Opens the emoji board at the given place, the "More actions" button. */

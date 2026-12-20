@@ -10,6 +10,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import { sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -290,7 +291,9 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 
   // Both pop-outs clear a real draft, and the emoji lands in that draft.
   const text = textBox(page);
-  const draft = 'Bring the map on Thursday.';
+  const draft = 'Can we bring the maps on Thursday? I can leave a spare set by the door. '
+    .repeat(6)
+    .trim();
   await text.fill(draft);
   await text.press('End');
   menu = await openMenu(page);
@@ -302,7 +305,8 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   await expect(menu).toBeHidden();
   const emoji = page.locator('button[data-emoji-type="emoji"]').first();
   await expect(emoji).toBeVisible();
-  const board = (await page.locator('[data-popout] > div').filter({ has: emoji }).boundingBox())!;
+  const picker = page.locator('[data-popout] > div').filter({ has: emoji });
+  const board = (await picker.boundingBox())!;
   expect
     .soft(board.y + board.height, 'Emoji clears the draft')
     .toBeLessThanOrEqual((await text.boundingBox())!.y);
@@ -312,6 +316,68 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   await expect(text).toHaveText(`${draft}${character}`);
   await page.keyboard.press('Escape');
   await expect(emoji).toBeHidden();
+
+  const appHeight = () =>
+    page.evaluate(() => document.documentElement.style.getPropertyValue('--app-height'));
+  for (const { height, keyboardOffset } of [
+    { height: 550 },
+    { height: 460 },
+    { height: 844, keyboardOffset: 0 },
+    { height: 844, keyboardOffset: 384 },
+  ]) {
+    await page.setViewportSize({ width: 390, height });
+    if (height === 550) {
+      // The picker fits above the buttons but not above this three-line draft.
+      await text.fill('Bring the maps on Thursday.');
+      await text.press('Shift+Enter');
+      await page.keyboard.insertText('The spare set is by the door.');
+      await text.press('Shift+Enter');
+      await page.keyboard.insertText('Meet by the trail at noon.');
+    } else {
+      await text.fill(draft);
+      await text.press('ControlOrMeta+End');
+    }
+    const before = await text.textContent();
+    if (keyboardOffset !== undefined) {
+      await page.evaluate(
+        (top) => window.__setKeyboardViewport?.(460, top, 'resize'),
+        keyboardOffset
+      );
+      await expect.poll(appHeight).toBe('460px');
+    }
+    const visibleTop = keyboardOffset ?? 0;
+    const visibleBottom = keyboardOffset === undefined ? height : keyboardOffset + 460;
+    menu = await openMenu(page);
+    if (keyboardOffset !== undefined) await expect.poll(appHeight).toBe('');
+    const menuBounds = (await menu.boundingBox())!;
+    expect
+      .soft(menuBounds.y, `More actions stays in view at ${height}/${visibleTop}`)
+      .toBeGreaterThanOrEqual(visibleTop);
+    expect.soft(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(visibleBottom);
+    await tap(page, menu.getByRole('menuitem', { name: 'Emoji' }));
+    await expect(emoji).toBeVisible();
+    const { y, height: pickerHeight } = (await picker.boundingBox())!;
+    const limit =
+      height === 550 || keyboardOffset === 384
+        ? Math.min((await more.boundingBox())!.y, (await send.boundingBox())!.y)
+        : visibleBottom;
+    expect
+      .soft(y + pickerHeight, `Emoji clears the available controls at ${height}/${visibleTop}`)
+      .toBeLessThanOrEqual(limit);
+    const choice = (await emoji.boundingBox())!;
+    const choiceY = choice.y + choice.height / 2;
+    expect(choiceY).toBeGreaterThanOrEqual(visibleTop);
+    expect(choiceY).toBeLessThan(visibleBottom);
+    const glyph = await emoji.getAttribute('data-emoji-data');
+    await tap(page, emoji);
+    await expect(text).toHaveText(`${before}${glyph}`);
+    await page.keyboard.press('Escape');
+    await expect(emoji).toBeHidden();
+    if (keyboardOffset !== undefined) {
+      await page.evaluate(() => window.__setKeyboardViewport?.(844, 0, 'resize'));
+      await expect.poll(appHeight).toBe('');
+    }
+  }
 
   // Attach files opens the file picker; the picked file is staged above the composer.
   menu = await openMenu(page);
@@ -368,6 +434,7 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
   const world = await seed(engine);
   const signIn = async (options: BrowserContextOptions) => {
     const { context, page } = await newPage(browser, { ...options, baseURL });
+    if (options.hasTouch) await standInVisualViewport(context);
     await loginWithPassword(page, {
       homeserver: HOMESERVER,
       username: world.reader.username,

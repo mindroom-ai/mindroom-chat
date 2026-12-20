@@ -32,6 +32,10 @@ export type ComposerMenuControls = {
   chooseAt(action: (anchor: RectCords) => void): () => void;
 };
 
+const MENU_OFFSET = 8;
+const MENU_MAX_REM = 20;
+const MENU_MAX_VH = 50;
+
 type ComposerMenuButtonProps = {
   /** The button's tooltip and aria-label, and the menu's name. */
   label: string;
@@ -47,8 +51,8 @@ type ComposerMenuButtonProps = {
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
   /** Resume typing when the pointer dismisses the menu at its covered opener. */
   editorOnTriggerDismiss?: Editor;
-  /** Adjust the anchored menu's placement without moving its opener. */
-  placeAnchor?: (trigger: RectCords) => RectCords;
+  /** Adjust the anchor using the menu's maximum height plus its gap. */
+  placeAnchor?: (trigger: RectCords, clearance: number) => RectCords;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
   children(controls: ComposerMenuControls): ReactNode;
 };
@@ -124,7 +128,7 @@ export function ComposerMenuButton({
       anchor={anchor}
       position="Top"
       align="Start"
-      offset={8}
+      offset={MENU_OFFSET}
       content={
         anchor ? (
           <FocusTrap
@@ -176,7 +180,7 @@ export function ComposerMenuButton({
                 display: 'flex',
                 flexDirection: 'column',
                 minWidth: toRem(200),
-                maxHeight: 'min(20rem, 50vh)',
+                maxHeight: `min(${MENU_MAX_REM}rem, ${MENU_MAX_VH}vh)`,
               }}
             >
               <div style={{ minHeight: 0, overflowY: 'auto' }}>
@@ -204,7 +208,16 @@ export function ComposerMenuButton({
                 setOpen({ closeLabel: phoneSheetCloseLabel });
               } else {
                 const trigger = event.currentTarget.getBoundingClientRect();
-                setOpen(placeAnchor?.(trigger) ?? trigger);
+                if (placeAnchor) {
+                  const rem = Number.parseFloat(
+                    getComputedStyle(document.documentElement).fontSize
+                  );
+                  const maxHeight = Math.min(
+                    MENU_MAX_REM * rem,
+                    (MENU_MAX_VH / 100) * window.innerHeight
+                  );
+                  setOpen(placeAnchor(trigger, maxHeight + MENU_OFFSET));
+                } else setOpen(trigger);
               }
             }}
             aria-label={face?.label ?? label}
