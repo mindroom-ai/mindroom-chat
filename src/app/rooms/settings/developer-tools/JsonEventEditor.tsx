@@ -6,7 +6,6 @@ import { Box, Spinner, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAlive } from '../../../lib/hooks/useAlive';
 import { describeError } from '../../../lib/describeError';
-import { snapshotEventSource } from '../../../matrix/protocol/eventSourceSnapshot';
 import { ErrorDetail } from '../../../ui/ErrorDetail';
 
 const SEND = 'featureUi.commonSettings.developerTools.sendRoomEvent';
@@ -52,9 +51,7 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
   const alive = useAlive();
   const [type, setType] = useState(initial?.type ?? '');
   const [stateKey, setStateKey] = useState(initial?.stateKey ?? '');
-  const [json, setJson] = useState(() =>
-    JSON.stringify(snapshotEventSource(initial?.content ?? {}), null, 2)
-  );
+  const [json, setJson] = useState(() => JSON.stringify(initial?.content ?? {}, null, 2));
   const [busy, setBusy] = useState(false);
   // Invalid JSON is caught here; anything else is what the server answered.
   const [problem, setProblem] = useState<'invalidJson' | { error: unknown }>();

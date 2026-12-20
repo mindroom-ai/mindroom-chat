@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fireEvent } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,24 +22,40 @@ describe('JsonEventEditor', () => {
     host.remove();
   });
 
-  it('hides the reserved nonce from JSON loaded from an existing event', () => {
-    const key = 'io.mindroom.event_nonce';
-    const custom = { label: 'keep', [key]: 'marker' };
-    act(() =>
-      root.render(
-        <JsonEventEditor
-          kind="state"
-          initial={{ type: 'custom.state', content: { custom } }}
-          onSubmit={vi.fn()}
-          onDone={vi.fn()}
-        />
-      )
-    );
-    expect(JSON.parse(host.querySelector('textarea')!.value)).toEqual({
-      custom: { label: 'keep' },
-    });
-    expect(custom[key]).toBe('marker');
-  });
+  it.each(['state', 'accountData'] as const)(
+    'preserves arbitrary %s fields when saving an unrelated edit',
+    async (kind) => {
+      const key = 'io.mindroom.event_nonce';
+      const content = { title: 'Before', [key]: 'top level', custom: [{ [key]: 'nested' }] };
+      const type = 'com.example.setting';
+      const stateKey = kind === 'state' ? 'profile' : '';
+      const onSubmit = vi.fn(async () => undefined);
+      act(() =>
+        root.render(
+          <JsonEventEditor
+            kind={kind}
+            initial={{ type, stateKey, content }}
+            onSubmit={onSubmit}
+            onDone={vi.fn()}
+          />
+        )
+      );
+      const textarea = host.querySelector('textarea')!;
+      const draft = JSON.parse(textarea.value) as Record<string, unknown>;
+      fireEvent.change(textarea, {
+        target: { value: JSON.stringify({ ...draft, title: 'After' }) },
+      });
+      await act(async () => {
+        host.querySelector('form')!.requestSubmit();
+      });
+      expect(onSubmit).toHaveBeenCalledOnce();
+      expect(onSubmit).toHaveBeenCalledWith({
+        type,
+        stateKey,
+        content: { ...content, title: 'After' },
+      });
+    }
+  );
 
   const submitRejectedWith = async (error: unknown) => {
     const onSubmit = vi.fn(() => Promise.reject(error));
