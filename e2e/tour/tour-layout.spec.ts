@@ -1,4 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import {
+  bounds,
+  expectNoCompetingHits,
+  measureHitAreas,
+  setInlinePageZoom,
+} from '../helpers/hitAreas';
+import { pressTab } from '../helpers/keyboard';
 import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 
 // Every step of the interface tour on its fixture page (e2e/fixtures/tour.tsx), on a wide screen,
@@ -9,6 +16,7 @@ import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 // plays a scene and checks the spotlight on a part only an early phase shows.
 
 const STEP_COUNT = 12;
+const quickFinalLabels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -247,6 +255,55 @@ SCREENS.forEach(({ name, viewport, query }) => {
   });
 });
 
+test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const dialog = await openTour(page, 'level=quick');
+  const next = dialog.locator('[data-tour-action="next"]');
+  for (let step = 1; step < QUICK_STEP_COUNT - 1; step += 1) await next.click();
+  await next.click({ trial: true });
+  const previous = await bounds(next);
+  await next.click();
+
+  const { back, done: doneLabel, keepGoing } = quickFinalLabels;
+  const done = dialog.getByRole('button', { name: doneLabel, exact: true });
+  const more = dialog.getByRole('button', { name: keepGoing, exact: true });
+  const buttons = done.locator('..').getByRole('button');
+  const stacked = [back, doneLabel, keepGoing];
+  const inline = [back, keepGoing, doneLabel];
+  await expect(buttons).toHaveText(inline);
+  const [end, middle] = await Promise.all([bounds(done), bounds(more)]);
+  expect(end.right).toBeCloseTo(previous.right, 0);
+  expect(end.top).toBeCloseTo(previous.top, 0);
+  expect(middle.top).toBeCloseTo(end.top, 0);
+  expect(middle.right).toBeLessThanOrEqual(end.left);
+  // Wait for the new action to be stable and receive events before navigating to it.
+  await more.click({ trial: true });
+  await expect(done).toBeFocused();
+  await pressTab(page, true);
+  await expect(more).toBeFocused();
+  await pressTab(page);
+  await expect(done).toBeFocused();
+
+  await page.setViewportSize({ width: 375, height: 667 });
+  await setInlinePageZoom(page, 150);
+  await expect(buttons).toHaveText(stacked);
+  await expect(done).toBeFocused();
+  await pressTab(page);
+  await expect(more).toBeFocused();
+  for (const [zoom, order] of [
+    [100, inline],
+    [150, stacked],
+  ] as const) {
+    await setInlinePageZoom(page, zoom);
+    await expect(buttons).toHaveText(order);
+    await expect(more).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveAttribute('data-tour-level', 'full');
+  await expect(dialog).toHaveAttribute('data-tour-step', 'snooze');
+});
+
 test.describe('coarse Quick tour footer', () => {
   const viewport = { width: 390, height: 844 };
   test.use({ viewport, hasTouch: true, reducedMotion: 'reduce' });
@@ -257,9 +314,8 @@ test.describe('coarse Quick tour footer', () => {
     const next = dialog.locator('[data-tour-action="next"]');
     for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
 
-    const labels = { back: 'Back', keepGoing: 'Keep going (4 more steps)', done: 'Done' };
     const roots: Box[] = [];
-    for (const [action, name] of Object.entries(labels)) {
+    for (const [action, name] of Object.entries(quickFinalLabels)) {
       const button = dialog.locator(`[data-tour-action="${action}"]`);
       await button.click({ trial: true });
       const label = button.getByText(name, { exact: true });
@@ -292,7 +348,7 @@ test.describe('zoomed coarse Quick tour', () => {
     ['en', 'ltr'],
     ['ar', 'rtl'],
   ] as const) {
-    test(`keeps the zoomed Quick tour explanation readable in ${lang} @webkit`, async ({
+    test(`groups the zoomed Quick tour footer and keeps the explanation readable in ${lang} @webkit`, async ({
       page,
     }) => {
       const dialog = await openTour(page, `level=quick&zoom=150&lang=${lang}`);
@@ -301,6 +357,33 @@ test.describe('zoomed coarse Quick tour', () => {
       for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
       const done = dialog.locator('[data-tour-action="done"]');
       await expect(done).toBeFocused();
+
+      const back = dialog.locator('[data-tour-action="back"]');
+      const more = dialog.locator('[data-tour-action="keepGoing"]');
+      const labels =
+        lang === 'ar'
+          ? { back: 'رجوع', done: 'تم', keepGoing: 'متابعة (4 خطوات أخرى)' }
+          : quickFinalLabels;
+      const actions = back.or(done).or(more);
+      await expect(actions).toHaveText([labels.back, labels.done, labels.keepGoing]);
+      // Require all three hits without scrolling the footer into view first.
+      await expect.poll(() => measureHitAreas(page, actions)).toEqual({ checked: 3, misses: [] });
+      for (const action of [back, done, more]) await expect(action).toBeInViewport({ ratio: 1 });
+      const [start, end, wide] = await Promise.all([bounds(back), bounds(done), bounds(more)]);
+      for (const { width, height } of [start, end, wide]) {
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      }
+      expect(start.top).toBeCloseTo(end.top, 0);
+      expect(wide.top).toBeGreaterThanOrEqual(Math.max(start.bottom, end.bottom));
+      expect(wide.left).toBeCloseTo(direction === 'rtl' ? end.left : start.left, 0);
+      expect(wide.right).toBeCloseTo(direction === 'rtl' ? start.right : end.right, 0);
+      await expectNoCompetingHits(actions);
+      await pressTab(page, true);
+      await expect(back).toBeFocused();
+      await pressTab(page);
+      await expect(done).toBeFocused();
+      await pressTab(page);
+      await expect(more).toBeFocused();
 
       const explanation = dialog.locator('[aria-live="polite"] h3 + span');
       const { clips, lines } = await explanation.evaluate((node) => {

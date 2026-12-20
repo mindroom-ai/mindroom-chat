@@ -1,6 +1,5 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ButtonFace } from '../ui/kit/Button.css';
 import { ACTION_TOUCH_ROW_GAP } from './approvalTouchSpacing';
 
 export const approvalArgumentsArea = createContainer();
@@ -84,15 +83,11 @@ export const Toggle = style({
   gap: config.space.S100,
   selectors: {
     '&&': {
-      paddingBlock: toRem(6),
       textAlign: 'start',
       overflowWrap: 'anywhere',
       whiteSpace: 'normal',
     },
   },
-});
-globalStyle(`.${Toggle} > .${ButtonFace}`, {
-  '@media': { '(pointer: coarse)': { paddingBlock: toRem(6) } },
 });
 
 export const Count = style({

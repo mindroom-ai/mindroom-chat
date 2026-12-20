@@ -6,6 +6,7 @@ import {
   type StyleRule,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { glassSurface } from '../ui/styles/Glass.css';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
 
 const { space, radii, borderWidth } = config;
@@ -174,11 +175,14 @@ export const ScreenVideo = style({
   objectFit: 'contain',
 });
 
-export const ScreenFullScreen = style({
-  position: 'absolute',
-  insetBlockStart: space.S100,
-  insetInlineEnd: space.S100,
-});
+export const ScreenFullScreen = style([
+  glassSurface({ level: 'control', variant: 'Surface' }),
+  {
+    position: 'absolute',
+    insetBlockStart: space.S100,
+    insetInlineEnd: space.S100,
+  },
+]);
 
 export const TileVideo = style({
   position: 'absolute',
@@ -247,6 +251,17 @@ export const Notice = style([
 
 export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
+
+// The flat kit face's hover uses the notice's own container palette.
+export const NoticeDismiss = style({
+  vars: { [color.Surface.ContainerHover]: color.Warning.ContainerHover },
+  selectors: {
+    [`${NoticeCritical} &`]: {
+      vars: { [color.Surface.ContainerHover]: color.Critical.ContainerHover },
+      color: color.Critical.OnContainer,
+    },
+  },
+});
 
 // The text keeps a readable width; an action that does not fit beside it moves under it, at the end.
 export const NoticeText = style({

@@ -97,6 +97,37 @@ test('signs in through an identity provider and returns with a login token', asy
   await expectActiveStoredUsername(page, username);
 });
 
+test.describe('coarse pointer sign-in', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  for (const mode of ['web', 'native'] as const) {
+    test(`provider and password faces match on ${mode} @webkit`, async ({ page }) => {
+      const native = mode === 'native';
+      if (native) {
+        await page.addInitScript(() => {
+          const win = window as unknown as Record<string, unknown>;
+          win.CapacitorCustomPlatform = { name: 'ios', plugins: {} };
+        });
+      }
+      await stubIdentityProvider(page, () => 'unused');
+      await page.goto(loginPath());
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+      const provider = page.getByRole(native ? 'button' : 'link', {
+        name: `Continue with ${PROVIDER.name}`,
+      });
+      const passwordFace = page.locator('form button[type=submit] > span');
+      const providerFace = native ? provider.locator(':scope > span') : provider;
+      const paint = await passwordFace.evaluate((node) => getComputedStyle(node).backgroundColor);
+      expect(paint).not.toBe('rgba(0, 0, 0, 0)');
+      await expect(providerFace).toHaveCSS('background-color', paint);
+      expect((await providerFace.boundingBox())!.height).toBeCloseTo(
+        (await passwordFace.boundingBox())!.height,
+        0
+      );
+    });
+  }
+});
+
 test('adds a second account through single sign-on', async ({ page }) => {
   test.slow();
   const first = `sso_a_${Date.now().toString(36)}`;

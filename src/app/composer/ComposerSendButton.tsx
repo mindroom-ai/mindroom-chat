@@ -1,4 +1,5 @@
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
@@ -6,6 +7,7 @@ import { Icons, toRem, type IconSrc, type RectCords } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
+import { glassSurface } from '../ui/styles/Glass.css';
 import { useConversationHidden } from '../navigation/conversationView';
 import { usePointerLongPress } from '../lib/hooks/usePointerLongPress';
 import type { MidTurnMode } from '../preferences/midTurnModes';
@@ -279,7 +281,10 @@ export function ComposerSendButton({
         label={label}
         icon={upArrow ? Icons.ArrowTop : Icons.Send}
         directional={!upArrow}
-        className={upArrow ? css.ComposerPrimarySend : undefined}
+        className={classNames(
+          glassSurface({ level: 'control', variant: 'Primary' }),
+          upArrow && css.ComposerPrimarySend
+        )}
         variant="Primary"
         onPress={(event) => {
           if (acceptClick?.(event.detail) === false) return undefined;

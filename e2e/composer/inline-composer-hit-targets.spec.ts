@@ -134,6 +134,24 @@ test('the 288px editor wraps its toolbar at 150% and keeps max effort reachable'
   await model(page).press('Enter');
   await expect(picker).toBeVisible();
   await expect(model(page)).toHaveCSS('forced-color-adjust', 'none');
+  const systemColors = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.forcedColorAdjust = 'none';
+    probe.style.backgroundColor = 'Highlight';
+    probe.style.color = 'HighlightText';
+    document.body.append(probe);
+    const { backgroundColor, color } = getComputedStyle(probe);
+    probe.remove();
+    return { backgroundColor, color };
+  });
+  await expect
+    .poll(() =>
+      model(page).evaluate((button) => {
+        const { backgroundColor, color } = getComputedStyle(button);
+        return { backgroundColor, color };
+      })
+    )
+    .toEqual(systemColors);
 });
 
 test.describe('coarse pointer', () => {

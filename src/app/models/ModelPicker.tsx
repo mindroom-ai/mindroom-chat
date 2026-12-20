@@ -4,7 +4,6 @@ import { Room } from 'matrix-js-sdk';
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../ui/glass/GlassPrimitives';
-import { glassExpanded } from '../ui/styles/Glass.css';
 import { IconTooltip } from '../ui/IconTooltip';
 import { EffortGlyph, effortBars } from './EffortGlyph';
 import type { ModelInheritedEntry } from './modelProtocol';
@@ -218,7 +217,7 @@ export function ModelPicker({
             variant="SurfaceVariant"
             radii="300"
             size="300"
-            className={`${css.Trigger} ${glassExpanded}`}
+            className={css.Trigger}
             // Named "Choose model" and then the model it stands for, as its tooltip reads.
             aria-label={chooseModel}
             aria-labelledby={label ? `${triggerId} ${triggerLabelId}` : undefined}

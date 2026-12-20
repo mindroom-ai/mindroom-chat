@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
@@ -111,6 +112,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
   const index = Math.min(position, steps.length - 1);
   const step = stepAt(level, index);
   const last = index === steps.length - 1;
+  const quickFinal = level === 'quick' && last;
 
   const { phase, settled, replay } = useScenePhase(step);
   const typedText = t('tour.sample.typed');
@@ -140,6 +142,33 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
   useEffect(() => {
     mainRef.current?.focus();
   }, [step.id]);
+
+  const footerRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [stackedFooter, setStackedFooter] = useState(false);
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    if (!quickFinal || !footer) return undefined;
+    // Use the container query's result so DOM and keyboard order match the visual rows.
+    const isStacked = () => getComputedStyle(footer).display === 'grid';
+    let current = isStacked();
+    setStackedFooter(current);
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const next = isStacked();
+      if (next === current) return;
+      current = next;
+      if (moreRef.current !== footer.ownerDocument.activeElement) {
+        setStackedFooter(next);
+        return;
+      }
+      // Keep going moves between slots. Restore its focus in the same resize callback.
+      flushSync(() => setStackedFooter(next));
+      moreRef.current?.focus({ preventScroll: true });
+    });
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [quickFinal]);
 
   // The dialog's focus trap also asks to close as the dialog is taken off the page: after Done,
   // or when a tour opened anew takes its place. Only the first way of closing counts, and being
@@ -188,6 +217,21 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
 
   // A scene that played can play again, unless nothing moves.
   const canReplay = settled && step.phases.length > 1 && !prefersReducedMotion();
+  // Only the optional action changes slots; Next/Done keeps the same button and focus.
+  const more = quickFinal && (
+    <KitButton
+      ref={moreRef}
+      size="lg"
+      tone="primary"
+      fill="Soft"
+      data-tour-action="keepGoing"
+      onClick={keepGoing}
+    >
+      <Text as="span" size="B400">
+        {t('tour.dialog.keepGoing')}
+      </Text>
+    </KitButton>
+  );
 
   return (
     <Modal500
@@ -298,7 +342,14 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
           ))}
         </div>
 
-        <div className={classNames(css.Buttons, phone && css.PhoneButtons)}>
+        <div
+          ref={footerRef}
+          className={classNames(
+            css.Buttons,
+            phone && css.PhoneButtons,
+            quickFinal && css.QuickFinalButtons
+          )}
+        >
           {index > 0 && (
             <KitButton
               className={css.BackButton}
@@ -311,19 +362,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
               </Text>
             </KitButton>
           )}
-          {level === 'quick' && last && (
-            <KitButton
-              size="lg"
-              tone="primary"
-              fill="Soft"
-              data-tour-action="keepGoing"
-              onClick={keepGoing}
-            >
-              <Text as="span" size="B400">
-                {t('tour.dialog.keepGoing')}
-              </Text>
-            </KitButton>
-          )}
+          {!stackedFooter && more}
           <KitButton
             ref={mainRef}
             size="lg"
@@ -336,6 +375,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
               {t(last ? 'tour.dialog.done' : 'tour.dialog.next')}
             </Text>
           </KitButton>
+          {stackedFooter && more}
         </div>
       </div>
     </Modal500>

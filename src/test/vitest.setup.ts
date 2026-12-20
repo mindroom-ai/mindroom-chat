@@ -33,6 +33,7 @@ vi.mock('react-test-renderer', async (importOriginal) => {
 vi.mock('../app/ui/styles/Glass.css', () => ({
   glassShadow: '--glass-shadow',
   surfaceContainer: 'var(--surface-container)',
+  glassControlMotion: 'glass-control-motion',
   glassFloating: 'glass-floating',
   glassInheritTint: 'glass-inherit-tint',
   glassScrollPanel: 'glass-scroll-panel',
@@ -41,7 +42,6 @@ vi.mock('../app/ui/styles/Glass.css', () => ({
   glassOutline: 'glass-outline',
   glassDenseOverBackdrop: 'glass-dense-over-backdrop',
   glassOverFadingBackdrop: 'glass-over-fading-backdrop',
-  glassExpanded: 'glass-expanded',
   glassSurface: () => 'glass-surface',
 }));
 vi.mock('../app/ui/styles/Segmented.css', () => ({ Segments: 'segments', Segment: 'segment' }));
@@ -153,6 +153,7 @@ vi.mock('../app/ui/glass/Surface.css', () => ({
   overlaySurface: 'overlay-surface',
   dialogSurface: 'dialog-surface',
   chipSurface: ({ size = '400' }: { size?: '400' | '500' } = {}) => `chip-surface-${size}`,
+  floatingChipSurface: () => 'floating-chip-surface',
   menuSurface: 'menu-surface',
   menuItemSurface: 'menu-item-surface',
   menuDividerSurface: 'surface-menu-divider',

@@ -325,6 +325,10 @@ const checkPaging = async (page: Page, touch: boolean, shot: string) => {
   // Every message with the word, the thread reply and the oldest one included.
   expect(hits.size).toBe(HITS);
   await expect(page.getByText(`Sighting 1: the ${word}`, { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Scroll to Top', exact: true })).toHaveCSS(
+    'background-color',
+    /^rgb\(/
+  );
   // The total the server gave.
   await expect(page.getByRole('status').filter({ hasText: `${HITS} results` })).toBeVisible();
 };
