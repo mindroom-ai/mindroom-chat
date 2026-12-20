@@ -1,11 +1,13 @@
 import {
+  ConnectionError,
+  MatrixError,
   RelationType,
-  type IEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { readDetachedCachedEvent } from '../../event-store/cache/detachedCachedEvent';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -14,10 +16,7 @@ import {
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
-import {
-  getThreadRootCandidate,
-  isVisibleThreadReplyEvent,
-} from '../../event-store/threads/threadUtils';
+import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
 import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
@@ -63,8 +62,7 @@ export const createThreadOpenTargetSession = ({
   let unwatch: (() => void) | undefined;
 
   const canShowDetached = (id: string) => {
-    if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
-      return false;
+    if (!canQueue() || !leased() || isForkDraft || room.findTimelineEventById(id)) return false;
     const thread = room.getThread(threadId);
     if (thread && getThreadTimelineEvents(thread).some((event) => event.getId() === id))
       return false;
@@ -76,34 +74,22 @@ export const createThreadOpenTargetSession = ({
     return (
       event.getId() === targetId &&
       event.getRoomId() === room.roomId &&
+      event.getStateKey?.() === undefined &&
       event.threadRootId === threadId &&
       isVisibleThreadReplyEvent(event, room) &&
       (!sender || !mx.isUserIgnored(sender))
     );
   };
-  const showVerifiedReply = async (
-    id: string,
-    raw: Partial<IEvent>,
-    stillCurrent: () => boolean
-  ) => {
-    if (!leased() || !stillCurrent() || raw.event_id !== id || raw.room_id !== room.roomId)
-      return false;
-    const relation: unknown = raw.content?.['m.relates_to'];
-    if (
-      raw.state_key !== undefined ||
-      raw.unsigned?.redacted_because ||
-      !isRecord(relation) ||
-      relation.rel_type !== RelationType.Thread ||
-      relation.event_id !== threadId
-    )
-      return false;
-    const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
-    if (hydrateError || !leased() || !stillCurrent() || !isVisibleTarget(target)) return false;
+  const showReply = (id: string, target: MatrixEvent, permits: (event: MatrixEvent) => boolean) => {
+    if (!leased() || !permits(target) || !isVisibleTarget(target)) return false;
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
     const { event: reply, release } = registerScopedKnownEvent(room, target);
+    if (!permits(reply) || !isVisibleTarget(reply)) {
+      release?.();
+      return false;
+    }
     releaseTarget = release ?? releaseTarget;
-    if (!isVisibleTarget(reply)) return false;
     showDetachedTarget(reply);
     unwatch?.();
     unwatch = watchScopedKnownEvent(room, reply, (_, placed) => {
@@ -115,49 +101,81 @@ export const createThreadOpenTargetSession = ({
     return leased() && (room.getKnownEvent(id) === reply || !!room.findTimelineEventById(id));
   };
 
-  const showVerifiedTarget = async (id: string) => {
-    if (!canShowDetached(id)) return false;
+  const showSaved = async (id: string) => {
+    if (!sessionId || !lease) return false;
+    const current = () => canShowDetached(id);
+    const saved = await readDetachedCachedEvent(mx, room, lease, id, current, () =>
+      loadCachedThreadEvent(sessionId, room.roomId, threadId, id)
+    );
+    return !!saved && showReply(id, saved.event, saved.permits);
+  };
+  const showExact = async (id: string) => {
+    const current = () => canShowDetached(id);
+    if (!current() || navigator.onLine === false) return false;
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
-    return !error && !!raw && showVerifiedReply(id, raw, () => canShowDetached(id));
+    if (!current()) return false;
+    if (error instanceof ConnectionError) return showSaved(id);
+    if (
+      error ||
+      !raw ||
+      raw.event_id !== id ||
+      raw.room_id !== room.roomId ||
+      raw.state_key !== undefined ||
+      raw.unsigned?.redacted_because
+    )
+      return false;
+    const relation: unknown = raw.content?.['m.relates_to'];
+    if (
+      !isRecord(relation) ||
+      relation.rel_type !== RelationType.Thread ||
+      relation.event_id !== threadId
+    )
+      return false;
+    const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
+    return !hydrateError && showReply(id, target, current);
+  };
+  // SDK thread context also requests the root and its relations. A denial there
+  // is not a denial of the explicit reply itself.
+  const isRootHistoryError = (error: unknown) =>
+    error instanceof MatrixError &&
+    isThreadHistoryUnavailable(error) &&
+    ['event', 'relations'].some((endpoint) =>
+      error.url
+        ?.split('?')[0]
+        ?.endsWith(
+          `/rooms/${encodeURIComponent(room.roomId)}/${endpoint}/${encodeURIComponent(threadId)}`
+        )
+    );
+  const loadOnline = async (id: string) => {
+    const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
+    if (timelineSet) {
+      const [error] = await to(mx.getEventTimeline(timelineSet, id));
+      if (!isCurrentThreadOpen()) return false;
+      if (!error) notifyEventsChanged();
+      if (readRows().some(isVisibleTarget)) return true;
+      if (error && !(error instanceof ConnectionError) && !isRootHistoryError(error)) return false;
+    } else if (readRows().some(isVisibleTarget)) return true;
+    return (await showExact(id)) || readRows().some(isVisibleTarget);
+  };
+  let online: Promise<boolean> | undefined;
+  const load = async () => {
+    if (!targetId || !isCurrentThreadOpen() || navigator.onLine === false) return false;
+    const shown = await (online ??= loadOnline(targetId));
+    if (shown) queue(targetId);
+    return shown;
   };
 
   return {
     loadCached: async () => {
       if (!targetId || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
-      const canShowSavedReply = () =>
-        canQueue() && !isForkDraft && room.getMyMembership() === 'join';
-      if (!sessionId || !canShowSavedReply()) return;
-      const raw = await loadCachedThreadEvent(sessionId, room.roomId, threadId, targetId);
-      // A saved reply outside the render window is a permalink row, not thread coverage.
-      if (
-        raw &&
-        (await showVerifiedReply(
-          targetId,
-          { ...raw, room_id: raw.room_id ?? room.roomId },
-          canShowSavedReply
-        ))
-      )
-        queue(targetId);
+      if (navigator.onLine === false && (await showSaved(targetId))) queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {
-      const shown = targetId && (await showVerifiedTarget(targetId));
-      if (!isCurrentThreadOpen()) return;
-      if (shown) queue(targetId);
-      else if (reportMissing) onThreadLoadError?.(threadId);
+      const shown = await load();
+      if (!shown && reportMissing && isCurrentThreadOpen()) onThreadLoadError?.(threadId);
     },
-    load: async () => {
-      if (!targetId) return;
-      const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-      if (timelineSet && targetId !== threadId) {
-        const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
-        if (!isCurrentThreadOpen()) return;
-        if (!error) notifyEventsChanged();
-        else if (isThreadHistoryUnavailable(error) && (await showVerifiedTarget(targetId)))
-          return queue(targetId);
-      }
-      if (readRows().some(isVisibleTarget)) queue(targetId);
-    },
+    load,
     cleanup: () => {
       unwatch?.();
       releaseTarget?.();

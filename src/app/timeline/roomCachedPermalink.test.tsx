@@ -5,6 +5,7 @@ import {
   ConnectionError,
   createClient,
   Direction,
+  KnownMembership,
   MatrixError,
   MatrixEvent,
   Room,
@@ -13,12 +14,16 @@ import {
 } from 'matrix-js-sdk';
 import { createElement, useCallback, useRef, useState, type SetStateAction } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   loadCachedRoomEvent as readSavedEvent,
   saveRoomEventsToCache,
 } from '../event-store/cache/db';
+import {
+  captureRecallObservation,
+  recordRecallSync,
+} from '../event-store/cache/db/cacheStoreRecallAccess';
 import { loadCachedRoomEvent } from '../event-store/cache/eventRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
@@ -56,6 +61,47 @@ const filters = {
 
 describe('opening a saved room permalink', () => {
   let renderer: ReactTestRenderer | undefined;
+  const reader = '@reader:example.org';
+  const clientRoom = () => {
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: reader,
+      timelineSupport: true,
+    });
+    const room = new Room(roomId, mx, reader, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    join(room, '$join', 1);
+    return { mx, room };
+  };
+  const join = (room: Room, id: string, ts: number) => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        type: 'm.room.member',
+        state_key: reader,
+        sender: reader,
+        origin_server_ts: ts,
+        content: { membership: 'join' },
+      }),
+    ]);
+    room.updateMyMembership(KnownMembership.Join);
+  };
+  const receipt = async (
+    session: string,
+    { mx, room }: ReturnType<typeof clientRoom>,
+    events = [raw]
+  ) => {
+    const observed = await captureRecallObservation(session, mx, room);
+    await recordRecallSync(session, roomId, observed.forEvents(events));
+  };
+  beforeEach(async () => {
+    const initial = clientRoom();
+    for (const session of [sessionId, createSessionId('https://example.org', reader)]) {
+      await clearRoomCachedContent(session, roomId);
+      await receipt(session, initial);
+    }
+  });
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
@@ -65,10 +111,7 @@ describe('opening a saved room permalink', () => {
 
   const mount = (online = false, hasMindroomAgents = false, cacheSessionId = sessionId) => {
     const setOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
-    const userId = '@reader:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
-    const room = new Room(roomId, mx, userId, { timelineSupport: true });
-    mx.store.storeRoom(room);
+    const { mx, room } = clientRoom();
     const engine = createSyncEngine({
       mx,
       getPrefetchConfig: () => ({ scope: 'current-room-only' }),
@@ -185,6 +228,33 @@ describe('opening a saved room permalink', () => {
       unmount,
     };
   };
+
+  it('requires renewed receipts for the saved message and its edit after rejoining', async () => {
+    const edit = {
+      ...raw,
+      event_id: '$edited',
+      origin_server_ts: 2,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        'm.new_content': { ...raw.content, body: 'Revised saved message.' },
+      },
+    };
+    vi.mocked(loadCachedRoomEvent).mockResolvedValue({
+      ...raw,
+      unsigned: { 'm.relations': { 'm.replace': edit } },
+    });
+    const view = mount();
+    join(view.room, '$next-join', 3);
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual([]);
+    await receipt(sessionId, view);
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual([]);
+    await receipt(sessionId, view, [edit]);
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual(['Revised saved message.']);
+  });
 
   it.each([false, true])(
     'focuses a single detached saved row without network context (thread count: %s)',
@@ -310,6 +380,7 @@ describe('opening a saved room permalink', () => {
       vi.mocked(loadCachedRoomEvent).mockImplementation(readSavedEvent);
       const cached = hasEdit ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } } : raw;
       await saveRoomEventsToCache(cacheSessionId, roomId, [cached]);
+      if (hasEdit) await receipt(cacheSessionId, view, [edit]);
       try {
         await view.openSaved();
         const displayed = room.getKnownEvent(eventId);
@@ -487,7 +558,7 @@ describe('opening a saved room permalink', () => {
       const view = mount();
       let current = true;
       const opening = view.open(eventId, () => current, false);
-      expect(loadCachedRoomEvent).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(loadCachedRoomEvent).toHaveBeenCalledOnce());
       if (change === 'route') current = false;
       if (change === 'membership') vi.mocked(view.room.getMyMembership).mockReturnValue('leave');
       await act(async () => {
@@ -573,7 +644,7 @@ describe('opening a saved room permalink', () => {
       await act(async () => {
         opening = view.open(eventId, () => current, false);
       });
-      expect(loadCachedRoomEvent).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(loadCachedRoomEvent).toHaveBeenCalledOnce());
       await act(async () => {
         if (change === 'route') current = false;
         if (change === 'lease') await clearRoomCachedContent(sessionId, roomId);

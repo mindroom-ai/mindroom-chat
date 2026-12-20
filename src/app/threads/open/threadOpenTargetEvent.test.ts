@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
   makeEvent,
@@ -22,8 +23,13 @@ describe('createThreadOpenTargetSession', () => {
     const room = makeRoom({ liveEvents: [root], threads: [thread] });
     const pending = vi.fn();
     const notifyEventsChanged = vi.fn();
+    const reply = threadMessage(room.roomId, '$reply', 2, { threadId: '$root' });
+    let rows: MatrixEvent[] = [];
     const mx = {
-      getEventTimeline: vi.fn(async () => threadTimeline),
+      getEventTimeline: vi.fn(async () => {
+        rows = [reply];
+        return threadTimeline;
+      }),
       isUserIgnored: vi.fn(() => false),
     };
 
@@ -32,7 +38,7 @@ describe('createThreadOpenTargetSession', () => {
       notifyEventsChanged,
       isCurrentThreadOpen: () => true,
       mx: mx as never,
-      readRows: () => [threadMessage(room.roomId, '$reply', 2, { threadId: '$root' })],
+      readRows: () => rows,
       room: room as never,
       targets: { queue: pending } as never,
       showDetachedTarget: vi.fn(),
@@ -65,7 +71,7 @@ describe('createThreadOpenTargetSession', () => {
         showDetachedTarget: vi.fn(),
         threadId: '$root',
       }).load()
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     await expect(
       createThreadOpenTargetSession({
@@ -79,7 +85,7 @@ describe('createThreadOpenTargetSession', () => {
         showDetachedTarget: vi.fn(),
         threadId: '$root',
       }).load()
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(pending).not.toHaveBeenCalled();

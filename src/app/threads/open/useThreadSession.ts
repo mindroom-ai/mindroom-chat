@@ -715,7 +715,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
-            if (!shouldContinue) return;
+            if (!shouldContinue) {
+              await targetSession.load();
+              return;
+            }
             liveProgressed = true;
             // The cache can publish rows before it settles. Only the settled page can guide pagination.
             const cachedPage =
@@ -750,7 +753,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               tailLoaded: tailReady || current.tailLoaded,
               timelineRevision: current.timelineRevision + 1,
             }));
-            if (cacheOnly) return;
+            if (cacheOnly) {
+              await targetSession.load();
+              return;
+            }
             if (shouldScrollToLatestOnOpen) {
               await refreshLatest(threadId, {
                 ...runtime,

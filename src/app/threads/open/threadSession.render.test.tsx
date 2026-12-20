@@ -1,8 +1,11 @@
+import 'fake-indexeddb/auto';
 import { useLayoutEffect, useMemo } from 'react';
 import {
+  ConnectionError,
   createClient,
   Direction,
   KnownMembership,
+  MatrixError,
   MatrixEvent,
   RelationType,
   Room,
@@ -21,7 +24,12 @@ import {
   loadCachedThreadEvent,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
-import { clearRoomCachedContent } from '../../event-store/cache/db';
+import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { createSessionId } from '../../matrix/session/sessions';
+import {
+  captureRecallObservation,
+  recordRecallSync,
+} from '../../event-store/cache/db/cacheStoreRecallAccess';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
@@ -56,6 +64,13 @@ afterEach(() => {
 });
 
 const beginUntrackedCacheWrite = () => vi.fn();
+const sessionFor = (mx: ThreadOpenRuntime['mx']) =>
+  createSessionId(mx.getHomeserverUrl(), mx.getUserId() ?? '@reader:example.org');
+const waitForView = (check: () => void) =>
+  vi.waitFor(async () => {
+    await act(async () => undefined);
+    check();
+  });
 type OpenWorkOptions = {
   deferWork?: boolean;
 };
@@ -93,7 +108,7 @@ const useRenderedThreadSession = ({
     () => ({
       mx,
       room,
-      sessionId: 'pending-storage',
+      sessionId: sessionFor(mx),
       beginCacheWrite,
       reconcile: vi.fn(async () => ({
         repaired: false,
@@ -201,6 +216,7 @@ const mountThreadSession = async ({
     });
     return (
       <div
+        data-open-settled={session.snapshot.open.settled}
         data-sdk-ready={session.snapshot.open.sdkReady}
         data-first-paint-held={session.snapshot.open.firstPaintHeld}
         data-tail-loaded={session.snapshot.history.tailLoaded}
@@ -223,6 +239,7 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => readBodies(renderer),
+    openSettled: () => renderer.root.findByType('div').props['data-open-settled'] === true,
     firstPaintHeld: () => renderer.root.findByType('div').props['data-first-paint-held'] === true,
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     history: () => renderer.root.findByType('div').props['data-history'] as string,
@@ -260,37 +277,105 @@ const makeReaderRoom = () => {
   return { mx, room };
 };
 
+const savedReplyFixture = async () => {
+  const { mx, room } = makeReaderRoom();
+  const user = mx.getSafeUserId();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      event_id: '$first-join',
+      room_id: room.roomId,
+      origin_server_ts: 1,
+      state_key: user,
+      sender: user,
+      type: 'm.room.member',
+      content: { membership: 'join' },
+    }),
+  ]);
+  room.updateMyMembership(KnownMembership.Join);
+  const event = threadMessage(room.roomId, '$saved', 2, { threadId: '$root', body: 'Saved reply' });
+  const reply = { ...event.event, event_id: '$saved', origin_server_ts: 2 };
+  const grant = await captureRecallObservation(sessionFor(mx), mx, room);
+  await recordRecallSync(sessionFor(mx), room.roomId, grant.forEvents([reply]));
+  vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+  return { mx, room, reply };
+};
+
+it.each(['denied', 'missing', 'unreachable', 'server', 'unplaced'] as const)(
+  'uses the explicit server target before disk (%s)',
+  async (outcome) => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const { mx, room, reply } = await savedReplyFixture();
+    const context = vi.spyOn(mx, 'getEventTimeline');
+    if (outcome === 'unplaced') {
+      const root = placeholderRoot(room, 0);
+      room.addKnownEvent(root);
+      const thread = room.createThread('$root', root, [], false);
+      vi.spyOn(thread, 'initialize').mockReturnValue(undefined);
+      context.mockResolvedValue(null);
+    } else context.mockRejectedValue(new ConnectionError('Root unreachable'));
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent');
+    if (outcome === 'server' || outcome === 'unplaced')
+      fetch.mockResolvedValue({ ...reply, content: { ...reply.content, body: 'Current reply' } });
+    else
+      fetch.mockRejectedValue(
+        outcome === 'unreachable'
+          ? new ConnectionError('Offline')
+          : new MatrixError(
+              { errcode: outcome === 'denied' ? 'M_FORBIDDEN' : 'M_NOT_FOUND' },
+              outcome === 'denied' ? 403 : 404
+            )
+      );
+    vi.mocked(loadCachedThreadEvent).mockResolvedValue(reply);
+    const view = await mountThreadSession({ mx, room, eventId: '$saved' });
+    await act(async () =>
+      vi.waitFor(() => expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$saved'))
+    );
+    const bodies =
+      outcome === 'unreachable'
+        ? ['Saved reply']
+        : outcome === 'server'
+          ? ['Current reply']
+          : outcome === 'unplaced'
+            ? ['Placeholder root', 'Current reply']
+            : [];
+    await waitForView(() => expect(view.openSettled()).toBe(true));
+    expect(view.bodies()).toEqual(bodies);
+    expect(loadCachedThreadEvent).toHaveBeenCalledTimes(outcome === 'unreachable' ? 1 : 0);
+    view.unmount();
+  }
+);
+
 it.each(['mounted', 'pending'] as const)(
   'withdraws a %s detached reply on cache clear',
   async (phase) => {
-    const { mx, room } = makeReaderRoom();
-    room.updateMyMembership(KnownMembership.Join);
+    vi.stubGlobal('navigator', { onLine: false });
+    const { mx, room, reply } = await savedReplyFixture();
     vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('offline'));
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
-    const reply = threadMessage(room.roomId, '$saved', 2, {
-      threadId: '$root',
-      body: 'Saved reply',
-    });
     const loading = deferred<Awaited<ReturnType<typeof loadCachedThreadEvent>>>();
     vi.mocked(loadCachedThreadEvent).mockReturnValue(loading.promise);
-    const view = await mountThreadSession({ mx, room, eventId: '$saved' });
-    expect(loadCachedThreadEvent).toHaveBeenCalled();
-    const resolve = () =>
-      act(async () => loading.resolve({ ...reply.event, event_id: '$saved', origin_server_ts: 2 }));
-    if (phase === 'mounted') {
-      await resolve();
-      expect(view.bodies()).toContain('Saved reply');
-      expect(view.highlight()).toBe('$saved');
-    }
-    await act(async () => {
-      room.clearKnownEvents();
-      await clearRoomCachedContent('pending-storage', room.roomId);
+    const engine = createSyncEngine({
+      mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
     });
-    if (phase === 'pending') await resolve();
-    expect(view.bodies()).not.toContain('Saved reply');
-    expect(view.highlight()).toBeFalsy();
-    expect(room.getKnownEvent('$saved')).toBeUndefined();
-    view.unmount();
+    engine.start();
+    const view = await mountThreadSession({ mx, room, eventId: '$saved' });
+    try {
+      await waitForView(() => expect(loadCachedThreadEvent).toHaveBeenCalled());
+      const resolve = () => act(async () => loading.resolve(reply));
+      if (phase === 'mounted') {
+        await resolve();
+        await waitForView(() => expect(view.bodies()).toContain('Saved reply'));
+        expect(view.highlight()).toBe('$saved');
+      }
+      await act(async () => engine.offline.clear(room.roomId));
+      if (phase === 'pending') await resolve();
+      expect(view.bodies()).not.toContain('Saved reply');
+      expect(view.highlight()).toBeFalsy();
+      expect(room.getKnownEvent('$saved')).toBeUndefined();
+    } finally {
+      view.unmount();
+      engine.stop();
+    }
   }
 );
 
@@ -704,10 +789,13 @@ it.each(hiddenRootCases)(
               ? { chunk: [newer, older] }
               : undefined;
         const errcode = historyStatus === 403 ? 'M_FORBIDDEN' : 'M_NOT_FOUND';
-        return new Response(JSON.stringify(body ?? { errcode }), {
+        const response = new Response(JSON.stringify(body ?? { errcode }), {
           status: body ? 200 : historyStatus,
           headers: { 'Content-Type': 'application/json' },
         });
+        // fetch() supplies the endpoint URL that the SDK keeps on MatrixError.
+        Object.defineProperty(response, 'url', { value: String(input) });
+        return response;
       },
     });
     const room = new Room(roomId, mx, '@reader:example.org', { timelineSupport: true });

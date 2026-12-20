@@ -1,12 +1,11 @@
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
+import { readDetachedCachedEvent } from '../event-store/cache/detachedCachedEvent';
 import {
   type CacheStoreWriteLease,
-  isCacheStoreWriteLeaseCurrent,
   loadCachedRoomEvent,
 } from '../event-store/cache/eventRepository';
-import { hydrateLoadedEvent } from '../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../event-store/engine';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
@@ -83,15 +82,9 @@ export const openCachedRoomPermalink = async (
   open: (target: ReturnType<typeof registerScopedKnownEvent>) => boolean
 ): Promise<boolean> => {
   const { sessionId } = lease;
-  const isCurrent = () =>
-    lease.roomId === room.roomId &&
-    isCurrentRoute() &&
-    room.getMyMembership() === 'join' &&
-    isCacheStoreWriteLeaseCurrent(lease);
   const isVisible = (event: MatrixEvent) => {
     const replacementId = event.replacingEvent()?.getId();
     return (
-      isCurrent() &&
       event.getId() === eventId &&
       event.getRoomId() === room.roomId &&
       event.getType() === 'm.room.message' &&
@@ -105,14 +98,15 @@ export const openCachedRoomPermalink = async (
   };
   let release: (() => void) | undefined;
   try {
-    if (!isCurrent()) return false;
-    const raw = await loadCachedRoomEvent(sessionId, room.roomId, eventId);
-    if (!raw || !isCurrent()) return false;
-    const event = await hydrateLoadedEvent(mx, { room_id: room.roomId, ...raw });
+    const saved = await readDetachedCachedEvent(mx, room, lease, eventId, isCurrentRoute, () =>
+      loadCachedRoomEvent(sessionId, room.roomId, eventId)
+    );
+    if (!saved) return false;
+    const { event, permits } = saved;
     if (!isVisible(event)) return false;
     const target = registerScopedKnownEvent(room, event, { displayOnly: true });
     release = target.release;
-    if (!isVisible(target.event) || !open(target)) return false;
+    if (!permits(target.event) || !isVisible(target.event) || !open(target)) return false;
     release = undefined;
     return true;
   } catch {

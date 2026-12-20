@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { EventEmitter } from 'events';
 import { StrictMode } from 'react';
 import { render } from '@testing-library/react';
@@ -35,6 +36,10 @@ import {
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
+import {
+  captureRecallObservation,
+  recordRecallSync,
+} from '../../event-store/cache/db/cacheStoreRecallAccess';
 import { hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
@@ -698,41 +703,70 @@ describe('thread session opening', () => {
       gesture += 1;
       vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
       if (mode === 'older-saved') {
-        vi.mocked(loadCachedThreadEvent).mockResolvedValue({
-          ...fixture.reply.event,
-          event_id: '$reply',
-          origin_server_ts: 2,
-        });
+        fixture.thread.events = [];
+        const { mx, sessionId = 'session' } = runtime;
+        vi.spyOn(mx, 'getUserId').mockReturnValue(room.myUserId);
+        mx.store.storeRoom(room);
+        room.currentState.setStateEvents([
+          new MatrixEvent({
+            event_id: '$join',
+            room_id: room.roomId,
+            origin_server_ts: 1,
+            type: 'm.room.member',
+            sender: room.myUserId,
+            state_key: room.myUserId,
+            content: { membership: 'join' },
+          }),
+        ]);
+        const raw = { ...fixture.reply.event, event_id: '$reply', origin_server_ts: 2 };
+        const observation = await captureRecallObservation(sessionId, mx, room);
+        await recordRecallSync(sessionId, room.roomId, observation.forEvents([raw]));
+        vi.mocked(loadCachedThreadEvent).mockResolvedValue(raw);
       }
       if (mode === 'saved') {
         fixture.getThread.mockReturnValue(null);
         vi.mocked(room.findEventById).mockReturnValue(undefined);
       }
-      fixture.context.mockClear().mockReturnValueOnce(context.promise);
-      view.rerender({ ...route, eventId: '$reply' });
-      await act(async () => undefined);
-      expect(fixture.context).toHaveBeenCalled();
-      const { targets } = view.session;
-      if (mode.startsWith('later-')) gesture += 1;
-      if (mode === 'later-sdk-gesture') {
-        fixture.rendered.set('$reply', fixture.reply);
-        await act(async () => context.resolve(fixture.timeline));
-      } else {
-        await act(async () => context.reject(new Error('offline')));
-      }
-      // An SDK lookup that had no row must not burn the single jump before storage arrives.
-      expect(targets.getPending()).toBeUndefined();
-      await act(async () =>
-        cache.resolve(mode === 'older-saved' ? cachedSnapshot(fixture.root, []) : fixture.cache())
-      );
-      if (mode.startsWith('later-')) {
-        expect(targets.getPending()).toBeUndefined();
-      } else {
-        expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
-        if (mode === 'older-saved') {
-          expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
-          expect(fixture.rendered.has('$reply')).toBe(false);
+      const offline =
+        mode === 'older-saved'
+          ? vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+          : undefined;
+      try {
+        fixture.context.mockClear().mockReturnValueOnce(context.promise);
+        view.rerender({ ...route, eventId: '$reply' });
+        await act(async () => undefined);
+        if (mode === 'older-saved') expect(fixture.context).not.toHaveBeenCalled();
+        else expect(fixture.context).toHaveBeenCalled();
+        const { targets } = view.session;
+        if (mode.startsWith('later-')) gesture += 1;
+        if (mode === 'later-sdk-gesture') {
+          fixture.rendered.set('$reply', fixture.reply);
+          await act(async () => context.resolve(fixture.timeline));
+        } else if (mode !== 'older-saved') {
+          await act(async () => context.reject(new Error('offline')));
         }
+        // An SDK lookup that had no row must not burn the single jump before storage arrives.
+        expect(targets.getPending()).toBeUndefined();
+        await act(async () =>
+          cache.resolve(mode === 'older-saved' ? cachedSnapshot(fixture.root, []) : fixture.cache())
+        );
+        if (mode === 'older-saved') {
+          await vi.waitFor(async () => {
+            await act(async () => undefined);
+            expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
+          });
+        }
+        if (mode.startsWith('later-')) {
+          expect(targets.getPending()).toBeUndefined();
+        } else {
+          expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+          if (mode === 'older-saved') {
+            expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
+            expect(fixture.rendered.has('$reply')).toBe(false);
+          }
+        }
+      } finally {
+        offline?.mockRestore();
       }
     }
   );
