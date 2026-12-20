@@ -403,8 +403,15 @@ export const Metric = style({
   ...wrappingText,
 });
 export const Muted = style(muted);
-// KitButton reserves its complete touch target in the row.
-export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
+// WebKit can retarget a tap on the disabled Stop button to a nearby Graph button.
+export const Actions = style([
+  Row,
+  {
+    marginInlineStart: 'auto',
+    gap: space.S100,
+    '@media': { [coarse]: { gap: `max(${space.S100}, 12px)` } },
+  },
+]);
 export const ConfirmActions = style([Row, { gap: space.S200 }]);
 export const ActionButton = style({
   minInlineSize: 0,
