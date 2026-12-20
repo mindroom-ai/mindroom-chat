@@ -11,7 +11,6 @@ import {
 import { isShellApprovalUrl } from './bundleProtocol';
 import type { CopilotSource } from './copilotCapture';
 import { bindingFromStatus } from './desktopAccessConsent';
-import { MINDROOM_APP_IDS } from './desktopAccessApps';
 import {
   activeControllerScope,
   hasControllerConfig,
@@ -118,24 +117,6 @@ const CONTROL_WINDOWS = new Set([
   'org.libreoffice.script',
   'com.sublimetext.4',
 ]);
-// As in the native capture helper, including credential UI hosted by the OS.
-const PRIVATE_OWNERS = [
-  'com.apple.securityagent',
-  'com.apple.localauthentication',
-  'com.apple.loginwindow',
-  'com.apple.keychainaccess',
-  'com.apple.passwords',
-  'com.1password',
-  'com.agilebits.onepassword',
-  'com.bitwarden',
-  'org.keepassxc',
-  'com.dashlane',
-  'me.proton.pass',
-  'in.sinew.enpass',
-  'com.lastpass',
-  'com.callpod.keeper',
-  'com.nordsec.nordpass',
-];
 
 // Live input currently requires PID routing. Even computer scope cannot make a display actionable.
 function selectedWindow(
@@ -146,10 +127,8 @@ function selectedWindow(
   if (!bridge.supportsLiveDesktop?.()) return undefined;
   const current = capture.getCopilotCapture(owner);
   const source = current?.source;
-  if (current?.shareId !== shareId || source?.kind !== 'window') return undefined;
-  const id = source.appId.toLowerCase();
-  return !MINDROOM_APP_IDS.has(source.appId) &&
-    !PRIVATE_OWNERS.some((prefix) => id.startsWith(prefix)) &&
+  return current?.shareId === shareId &&
+    source?.kind === 'window' &&
     CONTROL_WINDOWS.has(source.appId)
     ? source
     : undefined;
