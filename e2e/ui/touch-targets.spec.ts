@@ -10,6 +10,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { expectPageZoom } from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -230,6 +231,15 @@ const surface = (target: Locator) =>
     };
   });
 
+const setPageZoom = (page: Page, zoom: number) =>
+  page.evaluate((pageZoom) => {
+    const key = 'settings';
+    const settings = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+    const newValue = JSON.stringify({ ...settings, pageZoom });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+  }, zoom);
+
 const checkPhone = async (page: Page, world: World, engine: string) => {
   await expect
     .poll(() => page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches), {
@@ -274,6 +284,11 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   );
   await expectRow(composer.slice(0, 2), `${engine} composer start`);
   await expectRow(composer.slice(2), `${engine} composer end`);
+  await setPageZoom(page, 75);
+  await expectPageZoom(page, 75);
+  await expectRow(composer.slice(2), `${engine} composer end at 75% Page Zoom`);
+  await setPageZoom(page, 100);
+  await expect(page.locator('html')).toHaveCSS('font-size', '16px');
 
   const banner = await openThread(page, world);
   await shot(page, banner, `banner-${engine}-phone`);

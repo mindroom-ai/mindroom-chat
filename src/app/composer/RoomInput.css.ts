@@ -7,6 +7,7 @@ import {
   Editor,
   EditorFrame,
   EditorSlotAfter,
+  EditorSlotBefore,
   tinyFrame,
 } from '../editor/Editor.css';
 import {
@@ -14,7 +15,7 @@ import {
   Trigger as ModelPickerTrigger,
   TriggerDivider,
 } from '../models/ModelPicker.css';
-import { touchTarget } from '../ui/styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
   userSelect: 'none',
@@ -136,16 +137,29 @@ export const ComposerPickerButton = style([
   },
 ]);
 
-const loneReach = '6px';
 /** Send on a phone, alone beside the text box: 44 px wide to a finger too. */
-export const ComposerLoneButton = style([touchTarget(loneReach), noSelect]);
+export const ComposerLoneButton = style([
+  touchTarget('6px'),
+  touchTarget(MIN_TARGET, `${ConversationTools} `),
+  noSelect,
+]);
 
-// With 8px block padding, the 44px square reaches within 2px of the card's block edge.
-// Leave 9px beyond its inline end to clear the 16px radius without raising the control row.
-const loneInset = `calc(${loneReach} + ${toRem(9)})`;
-globalStyle(`${ConversationTools} ${EditorSlotAfter}:has(${ComposerLoneButton})`, {
+const loneReach = `calc(${MIN_TARGET} / 2 - ${toRem(16)})`;
+const loneSlot = `${EditorSlotAfter}:has(> ${ComposerLoneButton})`;
+const pairedStart = `${EditorSlotBefore}:has(~ ${EditorSlotAfter} > ${ComposerLoneButton})`;
+// Center both slots when Page Zoom shrinks the controls, keeping 2px above and below the square.
+globalStyle(`${ConversationTools} :is(${loneSlot}, ${pairedStart})`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: '48px' } },
+});
+globalStyle(`${ConversationTools} ${loneSlot}`, {
   '@media': {
-    '(pointer: coarse)': { paddingInlineEnd: `max(${config.space.S200}, ${loneInset})` },
+    '(pointer: coarse)': {
+      paddingInlineStart: `max(${config.space.S200}, ${loneReach})`,
+      // Clear the rounded card corner without changing the card's clip.
+      paddingInlineEnd: `max(${config.space.S200}, calc(${loneReach} + ${toRem(9)}))`,
+      // Make room for AI edit without moving Send; the extra pixel covers hit test rounding.
+      columnGap: `max(${config.space.S100}, calc(2 * ${loneReach} + 1px))`,
+    },
   },
 });
 
