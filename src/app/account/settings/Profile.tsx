@@ -1,4 +1,6 @@
 import { KitButton } from '../../ui/kit/Button';
+import { FieldCompanionButton } from '../../ui/kit/Button.css';
+import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEventHandler, useEffect, useState } from 'react';
 import { Avatar, Box, Spinner, Text, color } from 'folds';
@@ -210,8 +212,10 @@ function DisplayNameTile() {
   return (
     <SettingTile focusId="displayName" title={label}>
       <Box as="form" alignItems="Center" gap="200" onSubmit={handleSubmit}>
-        <Box grow="Yes" direction="Column">
+        <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
           <TextField
+            className={FieldCompanion}
+            size="sm"
             aria-label={label}
             value={draft}
             readOnly={locked}
@@ -219,14 +223,14 @@ function DisplayNameTile() {
           />
         </Box>
         <KitButton
+          className={FieldCompanionButton}
           type="submit"
           tone="primary"
           fill="Soft"
-          size="lg"
           disabled={saving || !canSave}
           before={saving ? <Spinner variant="Primary" fill="Soft" size="100" /> : undefined}
         >
-          <Text as="span" size="B400">
+          <Text as="span" size="B300">
             {t('featureUi.settings.account.profile.save')}
           </Text>
         </KitButton>

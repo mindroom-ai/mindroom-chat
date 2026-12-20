@@ -1,4 +1,5 @@
 import React from 'react';
+import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,12 @@ import type { SyncEngine } from '../../event-store/engine/types';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import * as detachedEventDecryption from '../../matrix/client/detachedEventDecryption';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import {
+  effectiveIgnoredThreadsAtom,
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../../preferences/roamingIgnoredThreads';
+import { threadIgnoreUndoAtom } from '../../threads/ignore/threadIgnoreUndo';
 import { ThreadNavItem } from './ThreadNavItem';
 
 const {
@@ -18,6 +25,7 @@ const {
   navigateRoomMock,
   navigateRoomThreadDirectMock,
   requestCachedThreadRootMock,
+  resolvePermission,
   roomViewModeState,
   saveThreadRootMock,
   setResolvedMock,
@@ -26,6 +34,7 @@ const {
   navigateRoomMock: vi.fn(),
   navigateRoomThreadDirectMock: vi.fn(),
   requestCachedThreadRootMock: vi.fn(),
+  resolvePermission: { canToggle: true },
   roomViewModeState: { value: 'compact' },
   saveThreadRootMock: vi.fn(),
   setResolvedMock: vi.fn(),
@@ -43,11 +52,11 @@ vi.mock('folds', async () => {
   return {
     Avatar: passthrough,
     Box: passthrough,
-    Icon: ({ filled, src }: { filled?: boolean; src?: string }) =>
-      reactModule.createElement('span', { 'data-icon-filled': filled, 'data-icon-src': src }),
+    Icon: ({ src }: { src?: string }) =>
+      reactModule.createElement('span', { 'data-icon-src': src }),
     IconButton: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
       reactModule.createElement('button', props, children),
-    Icons: { CheckTwice: 'CheckTwice', Pin: 'Pin', Thread: 'Thread' },
+    Icons: { CheckTwice: 'CheckTwice', EyeBlind: 'EyeBlind', Thread: 'Thread' },
     Text: ({
       as: asElement = 'span',
       children,
@@ -91,8 +100,6 @@ vi.mock('../../ui/nav/NavItem', async () => {
       radii?: string;
     }) => reactModule.createElement('div', { ...props, ref }, children),
     NavItemContent: ({ children }: { children?: React.ReactNode }) =>
-      reactModule.createElement('span', null, children),
-    NavItemOptions: ({ children }: { children?: React.ReactNode }) =>
       reactModule.createElement('span', null, children),
   };
 });
@@ -160,7 +167,7 @@ vi.mock('../../navigation/useRoomViewMode', () => ({
 }));
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
   useToggleThreadResolution: () => ({
-    canToggle: true,
+    canToggle: resolvePermission.canToggle,
     setResolved: setResolvedMock,
     updating: false,
     error: undefined,
@@ -170,7 +177,6 @@ vi.mock('./threadNav.css', () => ({
   EntryActions: 'EntryActions',
   Entry: 'Entry',
   EntryContent: 'EntryContent',
-  EntryPinButtonPinned: 'EntryPinButtonPinned',
   EntrySummary: 'EntrySummary',
   EntryTooltip: 'EntryTooltip',
   EntryTooltipDetails: 'EntryTooltipDetails',
@@ -189,7 +195,7 @@ const entry = {
   roomId: '!room:example.org',
   roomName: 'Research',
   threadRootId: '$thread',
-  threadRecord: {},
+  threadRecord: buildThreadRecord({ room, threadRootId: '$thread', evidence: { activity: 200 } }),
   lastActivityTs: 200,
   isUnread: true,
   isResolved: false,
@@ -217,8 +223,11 @@ const getText = (root: ReactTestInstance): string =>
 
 describe('ThreadNavItem', () => {
   let renderer: ReactTestRenderer | undefined;
+  let store: ReturnType<typeof createStore>;
 
   beforeEach(() => {
+    store = createStore();
+    resolvePermission.canToggle = true;
     buildViewModelMock.mockReturnValue(viewModel);
   });
 
@@ -231,24 +240,25 @@ describe('ThreadNavItem', () => {
     vi.restoreAllMocks();
   });
 
-  const renderItem = (pinned = false, shown = entry, section: 'working' | 'idle' = 'idle') => {
-    const onTogglePin = vi.fn();
+  const renderItem = (shown = entry, section: 'working' | 'idle' = 'idle') => {
     act(() => {
       renderer = create(
         React.createElement(
-          SyncEngineProvider,
-          { engine } as SyncEngineProviderProps,
-          React.createElement(ThreadNavItem, {
-            entry: shown,
-            section,
-            onTogglePin,
-            pinned,
-            selected: false,
-          })
+          Provider,
+          { store },
+          React.createElement(
+            SyncEngineProvider,
+            { engine } as SyncEngineProviderProps,
+            React.createElement(ThreadNavItem, {
+              entry: shown,
+              section,
+              focusDockHeading: vi.fn(),
+              selected: false,
+            })
+          )
         )
       );
     });
-    return onTogglePin;
   };
 
   const getOpenButton = () =>
@@ -275,7 +285,7 @@ describe('ThreadNavItem', () => {
   });
 
   it('names Working independently of streaming and keeps the unread mark', () => {
-    renderItem(false, entry, 'working');
+    renderItem(entry, 'working');
     const button = getOpenButton();
     expect(button.props['aria-label']).toContain('Working');
     expect(button.props['aria-label']).not.toContain('Needs you');
@@ -347,8 +357,7 @@ describe('ThreadNavItem', () => {
         React.createElement(ThreadNavItem, {
           entry: shown,
           section: 'idle',
-          pinned: false,
-          onTogglePin: vi.fn(),
+          focusDockHeading: vi.fn(),
           selected: false,
           rootFallback,
         })
@@ -459,45 +468,44 @@ describe('ThreadNavItem', () => {
     expect(card.indexOf(details.parent!)).toBe(card.indexOf(grid) + 1);
   });
 
-  it('pins without opening the thread', async () => {
-    const onTogglePin = renderItem(true);
-    const pinButton = renderer!.root.findByProps({ 'aria-label': 'Unpin thread' });
+  it('ignores a thread without Resolve rights or navigation and offers Undo', async () => {
+    const userId = room.myUserId;
+    store.set(ignoredThreadsAccountAtom, { userId, rooms: {} });
+    store.set(pendingIgnoredThreadsAtom, { userId, deviceId: 'device', edits: {} });
+    resolvePermission.canToggle = false;
+    const { roomId, threadRootId } = entry;
+    renderItem();
+    const root = renderer!.root;
+    expect(root.findAllByProps({ 'aria-label': 'Resolve' })).toHaveLength(0);
+    const ignore = root.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Not for me'
+    );
+    await act(() => ignore.props.onClick({ detail: 1 }));
 
-    await act(() => pinButton.props.onClick());
-
-    expect(onTogglePin).toHaveBeenCalledOnce();
+    expect(store.get(effectiveIgnoredThreadsAtom)[roomId]?.[threadRootId]?.watermark_ts).toBe(200);
+    expect(store.get(threadIgnoreUndoAtom)).toEqual({ roomId, threadRootId });
     expect(navigateRoomMock).not.toHaveBeenCalled();
     expect(navigateRoomThreadDirectMock).not.toHaveBeenCalled();
   });
 
-  it('hides Resolve for room pins while retaining personal sidebar pin controls', () => {
-    renderItem(true);
+  it('hides Resolve for room pins while retaining Ignore', () => {
+    renderItem();
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' }).length).toBeGreaterThan(0);
     act(() => syncPins(['$thread']));
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' })).toHaveLength(0);
-    expect(renderer!.root.findByProps({ 'aria-label': 'Unpin thread' })).toBeDefined();
+    expect(renderer!.root.findByProps({ 'aria-label': 'Not for me' })).toBeDefined();
     act(() => syncPins([]));
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' }).length).toBeGreaterThan(0);
   });
 
-  it('hides Resolve on resolved threads while retaining the sidebar pin', () => {
-    renderItem(true, { ...entry, isResolved: true });
-
+  it('hides Resolve on resolved threads', () => {
+    renderItem({ ...entry, isResolved: true });
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' })).toHaveLength(0);
-    expect(renderer!.root.findByProps({ 'aria-label': 'Unpin thread' })).toBeDefined();
   });
 
-  it('fills the pin while the pin button is hovered', async () => {
-    renderItem();
-    const pinButton = renderer!.root.findByProps({ 'aria-label': 'Pin thread' });
-
-    expect(pinButton.findByProps({ 'data-icon-src': 'Pin' }).props['data-icon-filled']).toBe(false);
-
-    await act(() => pinButton.props.onMouseEnter());
-    expect(pinButton.findByProps({ 'data-icon-src': 'Pin' }).props['data-icon-filled']).toBe(true);
-
-    await act(() => pinButton.props.onMouseLeave());
-    expect(pinButton.findByProps({ 'data-icon-src': 'Pin' }).props['data-icon-filled']).toBe(false);
+  it('does not offer Ignore for a pending root', () => {
+    renderItem({ ...entry, threadRootId: '~local' });
+    expect(renderer!.root.findAllByProps({ 'aria-label': 'Not for me' })).toHaveLength(0);
   });
 
   it('resolves without opening the thread', async () => {

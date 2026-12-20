@@ -347,6 +347,7 @@ export function DataTable({
                           <IconButton
                             type="button"
                             size="300"
+                            fill="Soft"
                             className={css.Copy}
                             tabIndex={-1}
                             aria-label={copyLabel}

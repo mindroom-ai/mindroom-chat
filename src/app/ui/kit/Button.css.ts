@@ -4,7 +4,13 @@ import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { BUILTIN_DARK_THEMES, inDarkTheme } from '../../preferences/themeNames';
 import { MIN_TARGET, touchTarget } from '../styles/touchTarget';
-import { ControlFocus, controlFocusForcedOutline, controlFocusRing } from './Fields.css';
+import {
+  coarseCompanionHeight,
+  companionHeight,
+  ControlFocus,
+  controlFocusForcedOutline,
+  controlFocusRing,
+} from './Fields.css';
 
 // Size-specific reach for direct recipe consumers without a separate native hit box.
 const defaultTouchBlockReach = createVar();
@@ -316,4 +322,22 @@ export const Button = recipe({
 
 globalStyle(`.${Button.classNames.variants.fullWidth.true} > ${ButtonFace}`, {
   '@media': { [coarse]: { inlineSize: '100%' } },
+});
+
+// An opt-in matching face for actions in the same row as a FieldCompanion.
+export const FieldCompanionButton = style({
+  selectors: {
+    '&&': { minBlockSize: companionHeight, whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  },
+  '@media': {
+    [coarse]: { selectors: { '&&': { vars: { [faceMinBlock]: coarseCompanionHeight } } } },
+  },
+});
+
+export const SquareButton = style({
+  flexShrink: 0,
+  selectors: { '&&': { inlineSize: faceMinBlock, paddingInline: 0 } },
+});
+globalStyle(`${SquareButton} > ${ButtonFace}`, {
+  '@media': { [coarse]: { inlineSize: faceMinBlock, paddingInline: 0 } },
 });

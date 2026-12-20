@@ -9,7 +9,8 @@ const traceState = vi.hoisted(() => ({
   recording: false,
   events: vi.fn<typeof recordDeepTraceEvent>(),
 }));
-vi.mock('../diagnostics/deepTrace', () => ({
+vi.mock('../diagnostics/deepTrace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../diagnostics/deepTrace')>()),
   isDeepTraceRecording: () => traceState.recording,
   recordDeepTraceEvent: traceState.events,
 }));
@@ -196,6 +197,8 @@ describe('playLiveSlide', () => {
   it('defers onCommit on back slide until over reaches offscreen and holds shield across async commit handoff', async () => {
     traceState.recording = true;
     const { stage, under, over } = createLiveStage(390);
+    const outsideEditor = under.appendChild(document.createElement('input'));
+    outsideEditor.focus();
     const onCommit = vi.fn();
     const exit = vi.fn();
 
@@ -208,6 +211,7 @@ describe('playLiveSlide', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
     // Handoff keeps over hidden offscreen and shield mounted while async history.back() settles.
     expect(over.style.visibility).toBe('hidden');
+    expect(document.activeElement).toBe(outsideEditor);
     expect(over.style.translate).toBe('390px');
     expect(stage.querySelector('[data-swipe-hold-shield]')).not.toBeNull();
     expect(exit).not.toHaveBeenCalled();
@@ -221,8 +225,59 @@ describe('playLiveSlide', () => {
     expect(over.style.visibility).toBe('');
     expect(traceState.events.mock.calls.map(([name]) => name)).toEqual([
       'navigation.phone_slide.back.start',
+      'navigation.phone_slide.back.handoff_start',
       'navigation.phone_slide.back.end',
     ]);
+  });
+
+  it('releases the outgoing editor before an animated Back hides its page', async () => {
+    traceState.recording = true;
+    const layers = createLiveStage();
+    const editor = layers.over.appendChild(document.createElement('textarea'));
+    editor.focus();
+    const setVisibility = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(layers.over.style),
+      'visibility'
+    )!.set!;
+    let activeAtHide: Element | null | undefined;
+    vi.spyOn(layers.over.style, 'visibility', 'set').mockImplementation((value) => {
+      if (value === 'hidden') activeAtHide = document.activeElement;
+      setVisibility.call(layers.over.style, value);
+    });
+    const onCommit = vi.fn();
+    const exit = vi.fn();
+    const handle = playLiveSlide({ direction: 'back', ...layers, onCommit, exit });
+    expect(document.activeElement).toBe(editor);
+
+    await finishAll(layers.stage);
+    expect(activeAtHide).toBe(document.body);
+    expect(traceState.events).toHaveBeenCalledWith(
+      'navigation.phone_slide.back.handoff_start',
+      expect.objectContaining({ layout_height: window.innerHeight, editor_focused: true }),
+      { flush: true }
+    );
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    completeLiveSlideHandoff();
+    await handle.finished;
+    expect(exit).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('does not resume a Back handoff that was released by a synchronous blur handler', async () => {
+    const layers = createLiveStage();
+    const editor = layers.over.appendChild(document.createElement('input'));
+    editor.focus();
+    editor.addEventListener('blur', () => skipActiveLiveSlide(), { once: true });
+    const onCommit = vi.fn();
+    const exit = vi.fn();
+    const handle = playLiveSlide({ direction: 'back', ...layers, onCommit, exit });
+
+    await finishAll(layers.stage);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(false);
+    expect(layers.over.style.visibility).toBe('');
+    expect(layers.stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
+    expect(isLiveSlideActive()).toBe(false);
+    await handle.finished;
   });
 
   it('releases back commit handoff immediately when over disconnects, and falls back on timeout if stalled', async () => {
@@ -299,7 +354,9 @@ describe('playLiveSlide', () => {
     createPhoneStage(390);
     const { stage, under, over } = createLiveStage(390);
 
-    // 1. prefers-reduced-motion skips animation immediately.
+    // 1. prefers-reduced-motion skips animation immediately and leaves focus alone.
+    const editor = over.appendChild(document.createElement('textarea'));
+    editor.focus();
     setReducedMotion(true);
     expect(canPlayLiveSlide()).toBe(false);
     const exitReduced = vi.fn();
@@ -317,6 +374,7 @@ describe('playLiveSlide', () => {
     expect(stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
     expect(commitReduced).toHaveBeenCalledTimes(1);
     expect(exitReduced).toHaveBeenCalledWith(true);
+    expect(document.activeElement).toBe(editor);
     await reducedHandle.finished;
 
     // 2. hasUAVisualTransition cancels any active slide and skips animation for that popstate.
@@ -368,6 +426,10 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
   it('tracks live 2-layer back swipe 1:1 with zero clones, handles cancel and commit handoff', async () => {
     const { stage, under, over } = createLiveStage(390);
     stage.setAttribute(PHONE_STAGE, '');
+    const editor = over.appendChild(document.createElement('textarea'));
+    editor.value = 'draft';
+    editor.focus();
+    editor.setSelectionRange(1, 4);
     const markersDuringExit: Array<{ overAttr: boolean; translate: string; hasDim: boolean }> = [];
     const exit = vi.fn(() => {
       markersDuringExit.push({
@@ -396,6 +458,9 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     await cancelScene.settle(false, 0, 195);
     cancelScene.cleanup(false);
     expect(exit).toHaveBeenCalledWith(false);
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe('draft');
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([1, 4]);
     // Markers and dim remain active during exit so synchronous flushSync teardown never flashes.
     expect(markersDuringExit[0]).toEqual({ overAttr: true, translate: '0px', hasDim: true });
     expect(onCommit).not.toHaveBeenCalled();
@@ -412,10 +477,12 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     })!;
     commitScene.update(300, 300 / 390);
     await commitScene.settle(true, 0, 300);
+    expect(document.activeElement).toBe(editor);
     commitScene.commit();
     commitScene.cleanup(true);
 
     expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(editor);
     expect(over.style.visibility).toBe('hidden');
     expect(stage.querySelector('[data-swipe-hold-shield]')).not.toBeNull();
     expect(exit).not.toHaveBeenCalled();
@@ -502,6 +569,8 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     expect(onCommit).not.toHaveBeenCalled();
 
     // Commit path keeps over visible at 0 without hiding until completeLiveSlideHandoff().
+    const incomingEditor = over.appendChild(document.createElement('textarea'));
+    incomingEditor.focus();
     exit.mockClear();
     const commitScene = createLiveForwardSwipeScene({
       enterLiveOver: () => ({ stage, under, over, exit }),
@@ -520,6 +589,7 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(over.style.visibility).toBe('');
     expect(over.style.translate).toBe('');
+    expect(document.activeElement).toBe(incomingEditor);
     expect(stage.querySelector('[data-swipe-hold-shield]')).not.toBeNull();
     expect(exit).not.toHaveBeenCalled();
 
@@ -545,7 +615,13 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     scene!.commit();
     expect(traceState.events).toHaveBeenCalledExactlyOnceWith(
       'navigation.interactive_swipe.handoff_start',
-      { is_forward: isForward, has_under: hasUnder, watch_disconnect: !isForward && hasUnder },
+      {
+        is_forward: isForward,
+        has_under: hasUnder,
+        watch_disconnect: !isForward && hasUnder,
+        layout_height: window.innerHeight,
+        editor_focused: false,
+      },
       { flush: true }
     );
     if (committed) completeLiveSlideHandoff();

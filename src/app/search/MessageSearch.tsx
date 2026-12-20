@@ -522,18 +522,11 @@ export function MessageSearch({
           <Spinner size="200" variant="Secondary" />
         </Box>
       )}
-      <ScrollTopContainer scrollRef={scrollRef} className={css.ScrollTop}>
-        <IconButton
-          size="300"
-          radii="Pill"
-          variant="Surface"
-          outlined
-          aria-label={t('mindroomUi.message-search.messageSearch.scrollToTop')}
-          onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-        >
-          <Icon size="200" src={Icons.ChevronTop} />
-        </IconButton>
-      </ScrollTopContainer>
+      <ScrollTopContainer
+        scrollRef={scrollRef}
+        className={css.ScrollTop}
+        label={t('mindroomUi.message-search.messageSearch.scrollToTop')}
+      />
     </Box>
   );
 }

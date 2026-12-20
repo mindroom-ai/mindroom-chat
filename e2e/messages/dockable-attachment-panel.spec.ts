@@ -254,8 +254,11 @@ test('previews structured files and keeps the data table usable when docked, zoo
   const xlsx = 'reports.xlsx';
   const book = fixtureZip(workbookParts, { deflate: true, descriptor: true });
   const headers = 'Reading,Speed,Temperature,Humidity,Pressure,"Observation\r\nNotes",Technician';
+  const longObservation = 'Calibration stayed stable throughout the observation window. '
+    .repeat(4)
+    .trim();
   const rows = Array.from({ length: 1200 }, (_, i) => {
-    const observation = i === 0 ? '"steady\r\n\r\nclear"' : 'steady';
+    const observation = i === 0 ? '"steady\r\n\r\nclear"' : i === 1 ? longObservation : 'steady';
     return `reading-${i + 1},${i},100,20,80,${observation},Operator`;
   });
   await uploadFiles(reader.accessToken, roomId, [
@@ -285,6 +288,15 @@ test('previews structured files and keeps the data table usable when docked, zoo
   await expect(modalTable.getByRole('cell', { name: 'reading-1', exact: true })).toBeVisible();
   await expect(modalTable.getByRole('columnheader', { name: 'Observation ↵ Notes' })).toBeVisible();
   await expect(modalTable.getByRole('cell', { name: 'steady ↵ ↵ clear' })).toBeVisible();
+  const cell = modalTable
+    .getByRole('cell')
+    .filter({ has: page.getByText(longObservation, { exact: true }) });
+  await page.mouse.move(0, 0);
+  await cell.focus();
+  await expect(cell).toBeFocused();
+  const copy = cell.getByRole('button', { name: 'Copy value', exact: true });
+  await expect(copy).toBeVisible();
+  await expect(copy).toHaveCSS('background-color', /^rgb\(/);
   const filter = csvDialog.getByRole('searchbox', { name: 'Filter rows…' });
   await filter.fill('reading-1200');
   await expect(modalTable).toHaveAttribute('aria-rowcount', '2');

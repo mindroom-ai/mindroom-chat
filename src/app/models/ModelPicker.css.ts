@@ -452,7 +452,7 @@ export const Empty = style([
 const triggerSize = toRem(32);
 export const modelTriggerReach = createVar();
 
-// The button at the start of the composer: the model's logo in the glass frame of the buttons
+// The button at the start of the composer: the model's logo beside the buttons
 // after it, the same 32 px square, 44 px tall and 40 px wide to a finger (4 px gap + 1 px
 // divider + 4 px gap = 9 px to the next button, so 4 px stays on its side of the hairline).
 export const Trigger = style([
@@ -464,6 +464,13 @@ export const Trigger = style([
     selectors: {
       // With a level, its bars follow the logo and the button grows to hold them.
       '&[data-effort="true"]': { gap: toRem(4), paddingInline: toRem(6) },
+    },
+    '@media': {
+      '(forced-colors: none)': {
+        selectors: {
+          '&&[aria-expanded=true]': { backgroundColor: color.SurfaceVariant.ContainerActive },
+        },
+      },
     },
   },
 ]);

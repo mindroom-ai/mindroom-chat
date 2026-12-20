@@ -21,6 +21,7 @@ let buttonClass: typeof import('../ui/kit/Button.css').Button;
 let choices: typeof import('../ui/kit/Choices.css');
 let usernameClass: typeof import('../messages/layout/layout.css').Username;
 let pillClass: string;
+let broadWarningClass: string;
 let tagHueVar: string;
 
 beforeAll(async () => {
@@ -34,6 +35,7 @@ beforeAll(async () => {
     ({ themeClasses, readingPalettes } = await import('./colors.css'));
     ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
     choices = await import('../ui/kit/Choices.css');
+    ({ BroadWarning: broadWarningClass } = await import('../approvals/ThreadApprovals.css'));
     ({ Username: usernameClass } = await import('../messages/layout/layout.css'));
     ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
       await import('../threads/tags/ThreadTagPill.css'));
@@ -115,6 +117,14 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
       }
     }
   );
+
+  it('keeps the broad approval warning readable on neutral surfaces', () => {
+    const ink = rules.get(broadWarningClass)?.color;
+    if (typeof ink !== 'string') throw new Error('Missing broad approval warning ink');
+    for (const { Container } of neutralGroups) {
+      contrast(resolve(ink), resolve(Container), `${name} broad approval warning on ${Container}`);
+    }
+  });
 
   it.each(['Primary', 'Critical'] as const)('keeps the %s checkbox mark legible', (tone) => {
     const variants = rules.get(choices[tone])?.vars;

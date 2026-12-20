@@ -2,13 +2,12 @@ import { createVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
-import { inDarkTheme } from '../../preferences/themeNames';
 import { motion } from '../styles/Motion.css';
 import { shortViewport } from '../styles/shortViewport';
 
 // Measured from docs/design/reference/home.png (1440x900 at 1x): the rail is 66 px wide and
 // holds 42 px avatars (folds Avatar size 400 is 2.625rem) at 12 px from the edge (S300), 12 px
-// apart (S300), starting 12 px from the top (S300). Raised rail controls use the small control
+// apart (S300), starting 12 px from the top (S300). Rail controls use the small control
 // radius; identity buttons keep the avatar shape.
 
 /** A flex column, which the rail and its stacks both are. */
@@ -133,18 +132,7 @@ export const SidebarItem = recipe({
   },
 });
 
-/** A rail button's fill: `percent` of `tone`, with the rail showing through the rest. */
-const railButtonFill = (tone: string, percent: number) =>
-  `color-mix(in srgb, ${tone} ${percent}%, transparent)`;
-
-/**
- * A pressed rail button, by the pointer or by the Space key. Inside the entry and doubled, to
- * outrank the glass material's `button&:active:not(:disabled)` press.
- */
 const pressed = `${sidebarItemRoot} &&:active`;
-
-/** A raised rail button that is hovered, focused or has its menu open. */
-const raisedEngaged = `&&&:is(:hover, :focus-visible, ${menuOpen})`;
 
 /** The 42 px rounded square that a rail entry's icon or avatar fills. */
 export const SidebarAvatar = recipe({
@@ -160,6 +148,7 @@ export const SidebarAvatar = recipe({
       color: color.Background.OnContainer,
       background: 'none',
       cursor: 'pointer',
+      transition: `scale ${motion.duration.Normal} cubic-bezier(0.2, 0.8, 0.2, 1), translate ${motion.duration.Normal} ease-out`,
       outline: 'none',
       // The slide follows the entry, not the button: the entry keeps the pointer when the button
       // has moved out from under it. Reduced motion keeps the indicator and drops the slide and
@@ -173,7 +162,7 @@ export const SidebarAvatar = recipe({
         },
         // A finger gets 44 px: a layer 1 px larger on every side. It is laid out from the
         // entry, which is the button's size, so the button's own clipping (round avatars)
-        // leaves it alone; a raised button, which is positioned, stops clipping instead.
+        // leaves it alone; a positioned button stops clipping instead.
         '(pointer: coarse)': {
           selectors: {
             '&::after': {
@@ -186,11 +175,6 @@ export const SidebarAvatar = recipe({
         },
       },
       selectors: {
-        // Doubled to outrank the glass material's `button&` transition, which only names `scale`
-        // (its hover grow); both properties ease back at the normal pace.
-        '&&': {
-          transition: `scale ${motion.duration.Normal} cubic-bezier(0.2, 0.8, 0.2, 1), translate ${motion.duration.Normal} ease-out`,
-        },
         // Keyboard focus and an open menu look like hover.
         [`${sidebarItemRoot}:hover &, &:focus-visible, &${menuOpen}`]: {
           translate: `${hoverSlide} 0`,
@@ -203,7 +187,6 @@ export const SidebarAvatar = recipe({
         },
         [`&:hover, &${menuOpen}`]: { backgroundColor: color.SurfaceVariant.ContainerHover },
         '&:active': { backgroundColor: color.SurfaceVariant.ContainerActive },
-        // An outline, not a ring shadow: the glass material of raised buttons owns box-shadow.
         '&:focus-visible': {
           outline: `${toRem(2)} solid ${color.Primary.Main}`,
           outlineOffset: toRem(2),
@@ -218,34 +201,17 @@ export const SidebarAvatar = recipe({
       '300': { width: toRem(34), height: toRem(34) },
       '200': { width: toRem(26), height: toRem(26) },
     },
-    // The raised button of a rail section. SidebarAvatar adds the glass control material for
-    // its rim and shadow; the fill is a deeper grey than the material's, as in home.png, and a
-    // hairline in the rail's line colour runs around the outside of the rim. The rail behind it
-    // is solid, so drop the backdrop filter: leaving it on creates a WebKit backdrop layer that
-    // paints over sibling unread badges while the clipped phone navigation drawer slides in.
+    // The rail owns the background. A separate backdrop layer can cover unread badges in WebKit.
     outlined: {
       true: {
         borderRadius: corner.control,
         position: 'relative',
         '@media': { '(pointer: coarse)': { overflow: 'visible' } },
-        color: color.Secondary.OnContainer,
         selectors: {
-          '&&&': {
-            backgroundColor: railButtonFill(color.Secondary.ContainerActive, 82),
-            border: `${config.borderWidth.B300} solid ${color.Background.ContainerLine}`,
-            backdropFilter: 'none',
-            WebkitBackdropFilter: 'none',
+          [`&&:is(:hover, :focus-visible, ${menuOpen}, [aria-current="page"])`]: {
+            backgroundColor: color.Background.ContainerHover,
           },
-          [raisedEngaged]: {
-            backgroundColor: railButtonFill(color.Secondary.ContainerLine, 82),
-          },
-          // room-dark.png: on dark rails the button barely lifts off the rail; its rim shows it.
-          [inDarkTheme('&&&')]: {
-            backgroundColor: railButtonFill(color.Background.ContainerHover, 10),
-          },
-          [inDarkTheme(raisedEngaged)]: {
-            backgroundColor: railButtonFill(color.Background.ContainerActive, 50),
-          },
+          '&&:active': { backgroundColor: color.Background.ContainerActive },
         },
       },
     },

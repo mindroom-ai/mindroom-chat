@@ -1,5 +1,6 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
@@ -26,8 +27,9 @@ export const FloatingPill = style([
     flexWrap: 'wrap',
     alignItems: 'center',
     columnGap: toRem(2),
-    rowGap: toRem(16),
+    rowGap: toRem(4),
     padding: 4,
+    '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
     borderRadius: config.radii.Pill,
     userSelect: 'none',
     WebkitUserSelect: 'none',
@@ -53,20 +55,15 @@ export const SparkleIcon = style({
   flexShrink: 0,
 });
 
-export const ActionButton = style({
-  flexShrink: 0,
-  '@media': {
-    '(pointer: coarse)': {
-      selectors: { [`${FloatingPill} &&&`]: { minBlockSize: toRem(28) } },
-    },
-  },
+export const ActionButton = style({ flexShrink: 0 });
+// The shell still surrounds each native 44px root; only its painted controls are compact.
+globalStyle(`${FloatingPill} ${ActionButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(28), paddingInline: toRem(10) } },
 });
 export const PresetChip = style([
   ActionButton,
   { '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(24) } } } } },
 ]);
-
-const touchRowGap = toRem(12);
 
 export const Prompt = style({
   display: 'grid',
@@ -105,7 +102,6 @@ export const Presets = style({
   alignItems: 'center',
   columnGap: toRem(6),
   rowGap: toRem(6),
-  '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
 });
 export const Scope = style({
   marginInlineStart: 'auto',
@@ -129,15 +125,6 @@ export const Actions = style({
   columnGap: toRem(4),
   rowGap: toRem(4),
   marginInlineStart: 'auto',
-  '@media': {
-    '(pointer: coarse)': {
-      rowGap: touchRowGap,
-      // Floating status actions use the same 28px height as the selection pill.
-      selectors: {
-        [`${FloatingPill} &`]: { rowGap: toRem(16) },
-      },
-    },
-  },
 });
 export const Status = style({
   display: 'inline-flex',

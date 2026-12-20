@@ -1,6 +1,7 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { config, toRem } from 'folds';
+import { glassFloating, glassOutline, glassSurface } from '../styles/Glass.css';
 import { corner } from '../styles/corners';
 
 export const menuRadius = toRem(14);
@@ -50,12 +51,34 @@ export const floatingCardSurface = style({
   },
 });
 
+// Otherwise system color mapping can make tabs and toggles look identical in both states.
+const selectedInForcedColors = style({
+  '@media': {
+    '(forced-colors: active)': {
+      selectors: {
+        '&&:is([aria-selected=true], [aria-pressed=true], [aria-expanded=true])': {
+          forcedColorAdjust: 'none',
+          color: 'HighlightText',
+          backgroundColor: 'Highlight',
+        },
+        '&&:focus-visible': { outline: '2px solid Highlight', outlineOffset: 2 },
+      },
+    },
+  },
+});
+
 // Keep icon buttons at their intrinsic size beside truncating text in flex rows.
-export const iconButtonSurface = style({ selectors: { ':where(&)': { flexShrink: 0 } } });
+export const iconButtonSurface = style([
+  selectedInForcedColors,
+  { selectors: { ':where(&)': { flexShrink: 0 } } },
+]);
 
 // Outrank the Folds reset on the chip itself, without restyling explicit Text children.
 export const chipSurface = recipe({
-  base: { selectors: { '&&': { fontWeight: config.fontWeight.W500, whiteSpace: 'nowrap' } } },
+  base: [
+    selectedInForcedColors,
+    { selectors: { '&&': { fontWeight: config.fontWeight.W500, whiteSpace: 'nowrap' } } },
+  ],
   variants: {
     size: {
       '400': {
@@ -79,6 +102,19 @@ export const chipSurface = recipe({
     },
   },
   defaultVariants: { size: '400' },
+});
+
+// Opt in at media and timeline overlays, where the pill needs separation from moving content.
+export const floatingChipSurface = recipe({
+  base: [glassFloating, glassOutline],
+  variants: {
+    variant: {
+      SurfaceVariant: glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
+      Primary: glassSurface({ level: 'control', variant: 'Primary' }),
+      Secondary: glassSurface({ level: 'control', variant: 'Secondary' }),
+    },
+  },
+  defaultVariants: { variant: 'SurfaceVariant' },
 });
 
 export const inheritSurface = style({

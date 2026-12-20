@@ -1,10 +1,14 @@
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Text } from 'folds';
 import classNames from 'classnames';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
-import { DownloadFile, ReadTextFile } from './FileContent';
-import { TextViewer } from '../viewers/TextViewer';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { DownloadFile, OpenButton } from './FileContent';
+import type { AttachmentSource } from './attachmentDownload';
+import { getFileLanguageName } from './fileTextPreview';
+import { inlineTextAttachmentKey, useInlineTextAttachment } from './useInlineTextAttachment';
 import { AttachmentCopyLink, hasAttachmentLink } from '../MessageCopyLinkItem';
 import { bytesToSize } from '../../lib/common';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
@@ -36,6 +40,37 @@ const getPasteAttachmentDetail = (
   return undefined;
 };
 
+function OpenPasteFile({
+  client,
+  name,
+  size,
+  ...source
+}: AttachmentSource & { client: ReturnType<typeof useMatrixClient>; name: string; size?: number }) {
+  const { t } = useTranslation();
+  const opener = useRef<HTMLButtonElement>(null);
+  const media = useInlineTextAttachment({
+    client,
+    ...source,
+    size,
+    autoPreview: false,
+    standalonePaste: true,
+  });
+  return (
+    <>
+      {media.renderViewer(name, getFileLanguageName(name, source.mimeType))}
+      <OpenButton
+        body={name}
+        status={media.request ? 'loading' : media.failed ? 'error' : 'idle'}
+        defaultText={t('mindroomUi.messages.mindroomPasteAttachmentContent.open')}
+        errorButtonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')}
+        buttonSize="md"
+        buttonRef={opener}
+        onOpen={() => media.open('full', opener)}
+      />
+    </>
+  );
+}
+
 export function PasteAttachmentContent({
   owner,
   attachment,
@@ -44,6 +79,7 @@ export function PasteAttachmentContent({
   const glassRef = useGlassHighlight<HTMLDivElement>();
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const client = useMatrixClient();
   const { encryptedFile, fileName, mimeType = FALLBACK_MIMETYPE, mxcUri, size } = attachment;
   const detail = getPasteAttachmentDetail(attachment, t, language);
   const fileInfo = {
@@ -68,16 +104,15 @@ export function PasteAttachmentContent({
           {fileName}
         </Text>
         <Box className={css.Actions} data-file-actions="">
-          <ReadTextFile
+          <OpenPasteFile
+            key={inlineTextAttachmentKey(client, mxcUri, mimeType, encryptedFile)}
+            client={client}
             owner={owner}
-            body={fileName}
+            name={fileName}
             mimeType={mimeType}
             url={mxcUri}
             encInfo={encryptedFile}
-            buttonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.open')}
-            errorButtonText={t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')}
-            buttonSize="md"
-            renderViewer={(props) => <TextViewer {...props} />}
+            size={size}
           />
           {hasAttachmentLink(owner) && <AttachmentCopyLink owner={owner} name={fileName} />}
           <DownloadFile

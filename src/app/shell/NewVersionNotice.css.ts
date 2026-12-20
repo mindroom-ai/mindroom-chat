@@ -31,6 +31,8 @@ export const Card = recipe({
         order: -1,
         display: 'flex',
         alignItems: 'center',
+        gap: config.space.S100,
+        padding: config.space.S200,
         maxInlineSize: toRem(480),
       },
     },
@@ -64,12 +66,13 @@ export const Text = recipe({
   variants: {
     placement: {
       list: { gridArea: 'text', alignSelf: 'center' },
-      page: { flex: '1 1 0', minInlineSize: '10em' },
+      page: { flex: '1 1 6em' },
     },
   },
 });
 
 export const Action = recipe({
+  base: { maxInlineSize: '100%' },
   variants: { placement: { list: { gridArea: 'action', justifySelf: 'start' }, page: {} } },
 });
 

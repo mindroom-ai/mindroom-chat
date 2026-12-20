@@ -104,7 +104,6 @@ function TextFilePreview({
     ...source,
     size,
     autoPreview: autoPreview && !html,
-    structured: structuredKind !== undefined,
     fallbackFocusTo: openButton,
     previewKey,
   });

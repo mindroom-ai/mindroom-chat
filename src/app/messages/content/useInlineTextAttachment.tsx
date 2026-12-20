@@ -3,14 +3,14 @@ import { Spinner } from 'folds';
 import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
 import { TextViewer } from '../viewers/TextViewer';
-import { DockAttachmentButton, ViewerOverlay, type RenderTextViewerProps } from './FileContent';
+import { DockAttachmentButton, ViewerOverlay } from './FileContent';
 import { cachedAttachmentSource, type AttachmentSource } from './attachmentDownload';
 import { describeAttachment, type DockedAttachmentKind } from '../viewers/attachmentDock';
 import * as css from './FileRow.css';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { usePersistedDisclosure } from '../../ui/manualExpansionState';
-import { decodeInlinePreviewText, MAX_STRUCTURED_TEXT_BYTES } from './fileTextPreview';
+import { decodeInlinePreviewText, MAX_TEXT_PREVIEW_BYTES } from './fileTextPreview';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
@@ -20,6 +20,14 @@ const BYTE_LIMIT = Symbol('preview byte limit');
 const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 type ManualRequest = 'preview' | 'full';
 type AttachmentOpener = RefObject<HTMLButtonElement | null>;
+
+type RenderTextViewerProps = {
+  name: string;
+  text: string;
+  langName: string;
+  requestClose: () => void;
+  headerActions?: ReactNode;
+};
 
 export const inlineTextAttachmentKey = (
   client: MatrixClient,
@@ -46,14 +54,14 @@ export function useInlineTextAttachment({
   owner,
   size,
   autoPreview,
-  structured = false,
+  standalonePaste = false,
   fallbackFocusTo,
   previewKey,
 }: AttachmentSource & {
   client: MatrixClient;
   size?: number;
   autoPreview: boolean;
-  structured?: boolean;
+  standalonePaste?: boolean;
   fallbackFocusTo?: AttachmentOpener;
   previewKey?: string;
 }) {
@@ -76,7 +84,7 @@ export function useInlineTextAttachment({
   const load = useEffectEvent(async (intent: ManualRequest | 'auto', signal: AbortSignal) => {
     const cachedSource = cachedAttachmentSource(source);
     const maxBytes = intent === 'auto' ? MAX_TEXT_HIGHLIGHT_LENGTH : MAX_FILE_PREVIEW_BYTES;
-    const fullOptions = structured ? { signal, maxBytes: MAX_STRUCTURED_TEXT_BYTES } : { signal };
+    const fullOptions = { signal, maxBytes: MAX_TEXT_PREVIEW_BYTES };
     const options = intent === 'full' ? fullOptions : { signal, maxBytes };
     try {
       const blob = await downloadCachedAttachment(client, cachedSource, options).catch(
@@ -92,16 +100,21 @@ export function useInlineTextAttachment({
         }
       );
       if (signal.aborted) return;
-      if (structured && blob.size > MAX_STRUCTURED_TEXT_BYTES)
-        throw new AttachmentByteLimitError(MAX_STRUCTURED_TEXT_BYTES);
+      if (blob.size > MAX_TEXT_PREVIEW_BYTES)
+        throw new AttachmentByteLimitError(MAX_TEXT_PREVIEW_BYTES);
       const bytes = await blob.arrayBuffer();
       if (signal.aborted) return;
-      const text = decodeInlinePreviewText(bytes);
-      const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
-      setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
-      if (intent === 'preview' && (text === undefined || !fits)) setManualPreview(false);
+      // Standalone pastes are UTF-8 text, even when they contain NULs.
+      const text = standalonePaste
+        ? new TextDecoder().decode(bytes)
+        : decodeInlinePreviewText(bytes);
+      const fitsInline = blob.size <= MAX_FILE_PREVIEW_BYTES;
+      // Keep already-bounded standalone pastes available for reopening.
+      const retainText = fitsInline || standalonePaste;
+      setLoaded(text === undefined ? 'binary' : retainText ? { text } : 'oversize');
+      if (intent === 'preview' && (text === undefined || !fitsInline)) setManualPreview(false);
       if (text !== undefined) {
-        if (intent === 'full' || !fits) setViewerText(text);
+        if (intent === 'full' || !fitsInline) setViewerText(text);
         else if (intent === 'auto') setAutoOpened(true);
         else setManualPreview(true);
       }
@@ -109,7 +122,7 @@ export function useInlineTextAttachment({
     } catch (error) {
       if (!signal.aborted && intent !== 'auto') {
         if (intent === 'preview') setManualPreview(false);
-        if (structured && error instanceof AttachmentByteLimitError) {
+        if (error instanceof AttachmentByteLimitError) {
           setLoaded('oversize');
           setViewerText(BYTE_LIMIT);
           setFailed(undefined);
@@ -137,7 +150,8 @@ export function useInlineTextAttachment({
       request === 'preview');
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
-    if (intent === 'full' && text !== undefined) setViewerText(text);
+    if (size !== undefined && size > MAX_TEXT_PREVIEW_BYTES) setViewerText(BYTE_LIMIT);
+    else if (intent === 'full' && text !== undefined) setViewerText(text);
     else setRequested(intent);
   };
   const togglePreview = (opener: AttachmentOpener) => {
@@ -169,6 +183,7 @@ export function useInlineTextAttachment({
       <ViewerOverlay
         label={name}
         onClose={closeViewer}
+        focusDialog={viewerText === BYTE_LIMIT}
         returnFocusTo={returnFocusTo}
         fallbackFocusTo={fallbackFocusTo}
       >

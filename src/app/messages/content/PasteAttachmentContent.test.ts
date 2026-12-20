@@ -1,72 +1,79 @@
-import React from 'react';
-import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import React, { type ReactNode } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createClient } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 
-vi.mock('folds', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('folds')>()),
-  Box: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
-  Text: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('span', null, children),
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
+  downloadCachedAttachment: vi.fn(),
+}));
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
 
-vi.mock('./FileContent', () => ({
-  DownloadFile: ({ buttonText = 'Download (1.2 MB)' }: { buttonText?: string }) =>
-    React.createElement('button', null, buttonText),
-  FileContent: ({
-    children,
-    renderAsTextFile,
-  }: {
-    children?: React.ReactNode;
-    renderAsTextFile: () => React.ReactNode;
-  }) => React.createElement('div', null, renderAsTextFile(), children),
-  ReadTextFile: ({ buttonText = 'Open File' }: { buttonText?: string }) =>
-    React.createElement('button', null, buttonText),
-}));
+const client = createClient({ baseUrl: 'https://example.org' });
+const download = vi.mocked(downloadCachedAttachment);
+const fileName = 'mindroom-paste-example.txt';
+const limit = 10 * 1024 * 1024;
+const show = (size: number) =>
+  render(
+    React.createElement(
+      MatrixClientProvider,
+      { value: client },
+      React.createElement(PasteAttachmentContent, {
+        attachment: {
+          id: 'paste-example',
+          chars: size,
+          fileName,
+          mxcUri: 'mxc://example.org/paste',
+          mimeType: 'text/plain',
+          size,
+        },
+      })
+    )
+  );
 
-vi.mock('../viewers/TextViewer', () => ({
-  TextViewer: () => React.createElement('div'),
-}));
+afterEach(() => {
+  cleanup();
+  download.mockReset();
+});
 
-vi.mock('./PasteAttachmentContent.css.ts', () => ({
-  Actions: 'Actions',
-  Card: 'Card',
-  Details: 'Details',
-  FileName: 'FileName',
-  Header: 'Header',
-  Meta: 'Meta',
-  Outlined: 'Outlined',
-  Title: 'Title',
-}));
-
-describe('PasteAttachmentContent', () => {
-  it('renders compact action labels for pasted text attachments', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(PasteAttachmentContent, {
-          attachment: {
-            id: 'paste-b47409',
-            chars: 1224043,
-            fileName: 'mindroom-paste-b47409.txt',
-            mxcUri: 'mxc://mindroom.chat/0cV6QwCeY0wHgfRdXhbNPPPPnofmcfe0',
-            mimeType: 'text/plain',
-            size: 1224043,
-          },
-        })
-      );
-    });
-
-    const rendered = JSON.stringify(renderer.toJSON());
-
-    expect(rendered).toContain('Pasted text');
-    expect(rendered).toContain('1,224,043 characters');
-    expect(rendered).toContain('mindroom-paste-b47409.txt');
-    expect(rendered).toContain('Open');
-    expect(rendered).toContain('Download');
-    expect(rendered).not.toContain('Open pasted text');
-    expect(rendered).not.toContain('Download (1.2 MB)');
-
-    renderer.unmount();
+it('retries on the card and reopens a paste larger than the inline cap without fetching', async () => {
+  const text = 'Paste\0source'.padEnd(1_224_043, 'x');
+  download.mockRejectedValueOnce(new Error('Offline'));
+  download.mockImplementationOnce(() => new Response(text).blob());
+  show(text.length);
+  expect(screen.getByText('Pasted text')).toBeTruthy();
+  expect(screen.getByText('1,224,043 characters')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  const dialog = await screen.findByRole('dialog', { name: fileName });
+  expect(dialog.querySelector('pre code')?.textContent).toBe(text);
+  expect(download).toHaveBeenCalledTimes(2);
+  expect(download).toHaveBeenLastCalledWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: limit,
   });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog', { name: fileName })).toBeNull();
+  download.mockRejectedValue(new Error('Offline'));
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  expect(download).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByRole('dialog', { name: fileName }).querySelector('pre code')?.textContent
+  ).toBe(text);
+});
+
+it('shows the full preview limit for an advertised oversized paste without fetching', () => {
+  show(limit + 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  const dialog = within(screen.getByRole('dialog', { name: fileName }));
+  expect(dialog.getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+  expect(dialog.getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(download).not.toHaveBeenCalled();
 });

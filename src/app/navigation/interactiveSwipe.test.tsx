@@ -18,7 +18,8 @@ import { completeLiveSlideHandoff, createLiveBackSwipeScene, PHONE_STAGE } from 
 import { useSwipeAway } from './useSwipeAway';
 import { dispatchTransitionCancel, dispatchTransitionEnd } from './__tests__/swipeTransitions';
 
-vi.mock('../diagnostics/deepTrace', () => ({
+vi.mock('../diagnostics/deepTrace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../diagnostics/deepTrace')>()),
   isDeepTraceRecording: () => true,
   recordDeepTraceEvent: vi.fn(),
 }));

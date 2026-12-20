@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Box, Icon, Icons, Text, color } from 'folds';
 import { KitButton } from '../../src/app/ui/kit/Button';
-import { Chip } from '../../src/app/ui/glass/GlassPrimitives';
+import { Chip, IconButton } from '../../src/app/ui/glass/GlassPrimitives';
 import { VoiceRecordingCapsule } from '../../src/app/composer/voice/VoiceRecordingCapsule';
+import { FloatingAction } from '../../src/app/timeline/RoomTimelineOverlays';
 import { CollapsibleMessage } from '../../src/app/timeline/CollapsibleMessage';
 import { MFile } from '../../src/app/messages/content/MsgTypeRenderers';
 import { UrlPreview } from '../../src/app/messages/url-preview/UrlPreview';
@@ -81,9 +82,19 @@ export function ChatControlsGlass() {
             </CollapsibleMessage>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <FloatingAction
+              icon={Icons.ArrowBottom}
+              label="Jump to Latest"
+              onSelect={() => setAction('Jump to Latest')}
+            />
+            <IconButton aria-label="Utility" size="300" onClick={() => setAction('Utility')}>
+              <Icon size="100" src={Icons.VerticalDots} />
+            </IconButton>
+            <IconButton aria-label="Filled utility" size="300" fill="Soft" variant="Warning">
+              <Icon size="100" src={Icons.Warning} />
+            </IconButton>
             {(
               [
-                ['Jump to Latest', Icons.ArrowBottom],
                 ['Load older messages', Icons.ArrowTop],
                 ['Load newer messages', Icons.ArrowBottom],
                 ['Jump to Unread', Icons.MessageUnread],
@@ -94,6 +105,7 @@ export function ChatControlsGlass() {
                 key={label}
                 variant={label === 'Jump to Unread' ? 'Primary' : 'SurfaceVariant'}
                 radii="Pill"
+                aria-pressed={action === label}
                 before={<Icon size="50" src={icon} />}
                 onClick={() => setAction(label)}
               >

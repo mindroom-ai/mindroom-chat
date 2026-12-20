@@ -62,6 +62,10 @@ it('opens a paste larger than the inline cap in the text viewer on demand', asyn
   fireEvent.click(opener);
   expect(await screen.findByRole('dialog', { name: fileName })).toBeDefined();
   expect(screen.getByText('Full demo log')).toBeDefined();
+  expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: 10 * 1024 * 1024,
+  });
   expect(opener.hasAttribute('data-message-disclosure-toggle')).toBe(true);
 });
 
