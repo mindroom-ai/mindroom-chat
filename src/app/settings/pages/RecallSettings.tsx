@@ -3,11 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
+import { useOpenIdBinding } from '../../computer/useAgentServers';
+import { useRoomRoutingRevision } from '../../computer/useRoomMindroomServer';
 import { directMindroomTransport } from '../../computer/mindroomTransport';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
+import { Select } from '../../ui/kit/Select';
 import { NativeSelect } from '../../ui/kit/NativeSelect';
 import * as segmented from '../../ui/styles/Segmented.css';
 import {
@@ -16,7 +19,7 @@ import {
   useRecallRuntime,
 } from '../../search/RecallFeature';
 import { customRecallCandidate, type CustomRecallSettings } from '../../search/recallDirect';
-import { inspectRecallServer } from '../../search/recallServer';
+import { inspectRecallServer, recallRoomAdmission } from '../../search/recallServer';
 import {
   recallSessionId,
   setRecallSettings,
@@ -144,6 +147,18 @@ function ProviderSetup({
   const [choice, setChoice] = useState(
     approval?.kind === 'mindroom' ? approval.destination : 'custom'
   );
+  const [roomId, setRoomId] = useState(
+    approval?.kind === 'mindroom' ? (approval.admissionRoomId ?? '') : ''
+  );
+  const mindroom = choice !== 'custom' && origins.includes(choice);
+  const bound = useOpenIdBinding(mindroom);
+  useRoomRoutingRevision(mx, mindroom);
+  const rooms =
+    mindroom && bound === true
+      ? mx.getRooms().filter((room) => recallRoomAdmission(mx, choice, room.roomId).current())
+      : [];
+  const admission = roomId ? recallRoomAdmission(mx, choice, roomId) : undefined;
+  const roomAvailable = !roomId || (bound === true && admission?.current() === true);
   const [draft, setDraft] = useState<CustomRecallSettings>(
     approval?.kind === 'custom'
       ? approval.settings
@@ -180,13 +195,12 @@ function ProviderSetup({
     setStatus('testing');
     try {
       const custom = choice === 'custom';
-      const route =
-        !custom && origins.includes(choice) ? directMindroomTransport(mx, choice) : undefined;
+      const route = mindroom && roomAvailable ? directMindroomTransport(mx, choice) : undefined;
       const settings = { ...draft, needsKey: !!key };
       const candidate = custom
         ? customRecallCandidate(settings, key)
         : route
-          ? await inspectRecallServer(route, choice, signal, authorize)
+          ? await inspectRecallServer(route, choice, signal, authorize, admission)
           : undefined;
       if (!candidate) throw new Error('Provider not available');
       const provider = await candidate.probe(signal, authorize);
@@ -198,7 +212,7 @@ function ProviderSetup({
           provider,
           approval: custom
             ? { ...info, kind: 'custom', settings: { ...settings, endpoint: destination } }
-            : { ...info, kind: 'mindroom' },
+            : { ...info, kind: 'mindroom', admissionRoomId: roomId || undefined },
         });
       }
     } catch {
@@ -219,6 +233,7 @@ function ProviderSetup({
         onChange={(event) => {
           reset();
           setKey('');
+          setRoomId('');
           setChoice(event.currentTarget.value);
         }}
       >
@@ -230,6 +245,26 @@ function ProviderSetup({
         <option value="custom">{t('recall.custom')}</option>
       </NativeSelect>
       {pending && <Text size="T200">{t('recall.looking')}</Text>}
+      {mindroom && (rooms.length > 0 || roomId) && (
+        <>
+          <Text size="T200">{t('recall.admissionDescription')}</Text>
+          <Select
+            ariaLabel={t('recall.admissionRoom')}
+            value={roomAvailable ? roomId : undefined}
+            placeholder={
+              roomAvailable ? t('recall.instanceAccess') : t('recall.admissionUnavailable')
+            }
+            options={[
+              { value: '', label: t('recall.instanceAccess') },
+              ...rooms.map(({ roomId: value, name: label }) => ({ value, label })),
+            ]}
+            onChange={(value) => {
+              reset();
+              setRoomId(value);
+            }}
+          />
+        </>
+      )}
       {choice === 'custom' && (
         <>
           {fields.map(([field, label]) => (
@@ -272,7 +307,7 @@ function ProviderSetup({
       <Text size="T200">{t('recall.disclosure')}</Text>
       <KitButton
         size="sm"
-        disabled={status === 'testing'}
+        disabled={status === 'testing' || (choice !== 'custom' && (!mindroom || !roomAvailable))}
         onClick={() => {
           void test();
         }}
@@ -284,7 +319,7 @@ function ProviderSetup({
           {t('recall.unavailable')}
         </Text>
       )}
-      {checked && (
+      {checked && (checked.approval.kind === 'custom' || (mindroom && roomAvailable)) && (
         <>
           <Text size="T200" dir="auto" role="status">
             {t('recall.review', {

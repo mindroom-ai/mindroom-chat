@@ -532,6 +532,7 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
 This setting is off by default, and existing title and server search remain available independently.
 Use the room's offline download to include older events that are not on the device yet.
+If the room already has a copy that predates verified search coverage, use **Verify history for search** in its Offline settings to check only that room again.
 
 **Keywords + meaning** requires approval for a specific provider, destination and model per account.
 The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
@@ -539,6 +540,8 @@ Encrypted room content is never sent, and a provider can charge for processing.
 
 A discovered MindRoom server must offer recall at its authenticated HTTPS origin.
 Its operator configures embedding access, the model and the provider destination; Chat pins the server's signature and vector width and does not fall back to Matrix HTTP or a different host.
+If instance-wide access is not available, choose a joined room where an agent advertises that exact origin before testing the connection.
+Chat uses the approved room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
 For a **Custom OpenAI-compatible endpoint**, enter the complete embeddings URL, model and any literal prefixes the model expects.
 The endpoint must accept `POST` with `model`, `input`, `encoding_format: "float"` and optional `dimensions`, and return an indexed float vector for each input.
 The endpoint must use browser-trusted HTTPS, except for HTTP loopback where supported by the web browser.

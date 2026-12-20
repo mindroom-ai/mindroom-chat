@@ -1,3 +1,5 @@
+import type { MatrixClient } from 'matrix-js-sdk';
+import { roomAgentServers } from '../computer/useAgentServers';
 import { isRecord } from '../lib/isRecord';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import {
@@ -26,26 +28,48 @@ import {
 
 class RecallRequestTooLarge extends RecallProviderError {}
 
+/** Only a room where the viewer and an agent publishing this exact origin are joined. */
+export const recallRoomAdmission = (mx: MatrixClient, origin: string, roomId: string) => ({
+  roomId,
+  current: () => {
+    const room = mx.getRoom(roomId);
+    const viewer = mx.getUserId();
+    return (
+      !!room &&
+      !!viewer &&
+      room.myUserId === viewer &&
+      room.getMyMembership() === 'join' &&
+      roomAgentServers(room).some(
+        ({ agentUserId, apiUrl }) =>
+          apiUrl === origin && room.getMember(agentUserId)?.membership === 'join'
+      )
+    );
+  },
+});
+
 export async function inspectRecallServer(
   route: MindroomFetch,
   origin: string,
   signal: AbortSignal,
-  authorize: DispatchAuthority
+  authorize: DispatchAuthority,
+  admission?: ReturnType<typeof recallRoomAdmission>
 ): Promise<RecallCandidate> {
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.origin !== origin) throw new RecallProviderError();
 
+  const query = admission ? `?room_id=${encodeURIComponent(admission.roomId)}` : '';
   const send = async (
     operation: 'status' | 'embed',
     init: MindroomRequestInit,
     authorize: DispatchAuthority,
     limit: number
   ) => {
-    authorizeRecall(init.signal!, authorize);
+    const current = admission ? () => authorize() && admission.current() : authorize;
+    authorizeRecall(init.signal!, current);
     const deadline = abortDeadline(operation === 'status' ? 8_000 : 30_000, init.signal);
     try {
       const response = await route.send(
-        `/api/recall/v1/${operation}`,
+        `/api/recall/v1/${operation}${query}`,
         {
           ...init,
           signal: deadline.signal,
@@ -53,9 +77,9 @@ export async function inspectRecallServer(
           targetKey: origin,
           redirect: 'error',
         },
-        authorize
+        current
       );
-      authorizeRecall(deadline.signal, authorize);
+      authorizeRecall(deadline.signal, current);
       if (response.redirected || responseTargetKeys.get(response) !== origin) {
         void response.body?.cancel().catch(() => undefined);
         throw new RecallProviderError('changed');
@@ -72,7 +96,7 @@ export async function inspectRecallServer(
         throw new RecallProviderError();
       }
       const body = await readRecallJson(response, limit);
-      authorizeRecall(deadline.signal, authorize);
+      authorizeRecall(deadline.signal, current);
       return body;
     } finally {
       deadline.stop();

@@ -1,6 +1,7 @@
+import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { responseTargetKeys } from '../lib/mindroomHttp';
-import { inspectRecallServer } from './recallServer';
+import { inspectRecallServer, recallRoomAdmission } from './recallServer';
 
 const origin = 'https://chat.example';
 const capability = {
@@ -138,4 +139,88 @@ it('splits a rejected document batch on the same carrier, never a single query',
     state: 'unavailable',
   });
   expect(send).toHaveBeenCalledTimes(5);
+});
+
+it('keeps the explicitly chosen admission room on status, probe and resumed embeds', async () => {
+  const { route, signal, send } = fixture();
+  const roomId = '!provider:example.test';
+  let joined = true;
+  const admission = { roomId, current: () => joined };
+  const embedResponse = () => {
+    const response = Response.json({
+      signature: capability.signature,
+      dimensions: 2,
+      vectors: [vector()],
+    });
+    responseTargetKeys.set(response, origin);
+    return response;
+  };
+  const candidate = await inspectRecallServer(route, origin, signal, () => true, admission);
+  send.mockResolvedValueOnce(embedResponse());
+  await candidate.probe(signal, () => true);
+  const resume = await inspectRecallServer(route, origin, signal, () => true, admission);
+  const provider = await resume.resume(capability);
+  send.mockResolvedValueOnce(embedResponse());
+  await provider.embed('document', ['Downloaded reply'], signal, () => true);
+  expect(
+    send.mock.calls.map(([path]) => new URL(String(path), origin).searchParams.get('room_id'))
+  ).toEqual([roomId, roomId, roomId, roomId]);
+  joined = false;
+  await expect(inspectRecallServer(route, origin, signal, () => true, admission)).rejects.toThrow();
+  await expect(provider.embed('query', ['Question'], signal, () => true)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(4);
+});
+
+it('rechecks the room at actual dispatch, even after the request started waiting for sign-in', async () => {
+  const { route, signal, send } = fixture();
+  let joined = true;
+  const admission = { roomId: '!provider:example.test', current: () => joined };
+  const candidate = await inspectRecallServer(route, origin, signal, () => true, admission);
+  const provider = await candidate.resume(capability);
+  send.mockImplementationOnce((_path, _init, authorize: () => boolean) => {
+    joined = false;
+    expect(authorize()).toBe(false);
+    return Promise.reject(new Error('Dispatch canceled'));
+  });
+  await expect(provider.embed('query', ['Question'], signal, () => true)).rejects.toThrow(
+    'Dispatch canceled'
+  );
+});
+
+it('only admits the exact origin from a joined agent in the selected joined room', () => {
+  const reader = '@reader:example.test';
+  const agent = '@mindroom_fixture:example.test';
+  const roomId = '!provider:example.test';
+  const mx = createClient({ baseUrl: 'https://matrix.example.test', userId: reader });
+  const room = new Room(roomId, mx, reader);
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id === roomId ? room : null));
+  room.updateMyMembership(KnownMembership.Join);
+  const member = (membership: KnownMembership) =>
+    new MatrixEvent({
+      type: 'm.room.member',
+      room_id: roomId,
+      state_key: agent,
+      sender: agent,
+      content: { membership },
+    });
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: 'io.mindroom.server',
+      room_id: roomId,
+      state_key: agent,
+      sender: agent,
+      content: { api_origin: origin },
+    }),
+  ]);
+  const choice = recallRoomAdmission(mx, origin, roomId);
+  expect(choice.current()).toBe(false);
+  room.currentState.setStateEvents([member(KnownMembership.Join)]);
+  expect(choice.current()).toBe(true);
+  expect(recallRoomAdmission(mx, 'https://different.example', roomId).current()).toBe(false);
+  expect(recallRoomAdmission(mx, origin, '!unrelated:example.test').current()).toBe(false);
+  room.currentState.setStateEvents([member(KnownMembership.Leave)]);
+  expect(choice.current()).toBe(false);
+  room.currentState.setStateEvents([member(KnownMembership.Join)]);
+  room.updateMyMembership(KnownMembership.Leave);
+  expect(choice.current()).toBe(false);
 });

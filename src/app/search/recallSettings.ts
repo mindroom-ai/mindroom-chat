@@ -7,7 +7,10 @@ import { validDimensions, type RecallPin, type RecallProviderInfo } from './reca
 
 export type RecallApproval = RecallPin &
   RecallProviderInfo &
-  ({ kind: 'mindroom' } | { kind: 'custom'; settings: CustomRecallSettings });
+  (
+    | { kind: 'mindroom'; admissionRoomId?: string }
+    | { kind: 'custom'; settings: CustomRecallSettings }
+  );
 export type RecallSettingsValue =
   | { mode: 'off' }
   | { mode: 'keywords'; review?: true }
@@ -30,8 +33,17 @@ const parse = (raw: string | null): RecallSettingsValue => {
     if (!isRecord(input)) return OFF;
     if (input.mode === 'keywords') return input.review === true ? NEEDS_REVIEW : KEYWORDS;
     if (input.mode !== 'meaning' || !isRecord(input.approval)) return OFF;
-    const { kind, signature, dimensions, destination, model, provider, tags, settings } =
-      input.approval;
+    const {
+      kind,
+      signature,
+      dimensions,
+      destination,
+      model,
+      provider,
+      tags,
+      settings,
+      admissionRoomId,
+    } = input.approval;
     if (
       typeof signature !== 'string' ||
       !validDimensions(dimensions) ||
@@ -43,7 +55,14 @@ const parse = (raw: string | null): RecallSettingsValue => {
     )
       return KEYWORDS;
     const info = { signature, dimensions, destination, model, provider, tags };
-    if (kind === 'mindroom') return { mode: 'meaning', approval: { ...info, kind } };
+    if (kind === 'mindroom') {
+      if (
+        admissionRoomId !== undefined &&
+        (typeof admissionRoomId !== 'string' || !admissionRoomId.startsWith('!'))
+      )
+        return KEYWORDS;
+      return { mode: 'meaning', approval: { ...info, kind, admissionRoomId } };
+    }
     if (
       kind !== 'custom' ||
       !isRecord(settings) ||
