@@ -922,6 +922,16 @@ export const useTimelineMessageFeature = ({
                 getReaderScrollWait,
                 editedEvent,
               })}
+            messageConversation={
+              isAgentReply &&
+              !readOnly &&
+              !shelved &&
+              isConfirmedMatrixEventId(eventId) &&
+              !event.status &&
+              !event.isRedacted()
+                ? data.messageConversation?.(event, eventId)
+                : undefined
+            }
             hydrateLongText={hydrateLongText}
           />
         </PasteAttachmentsContext>

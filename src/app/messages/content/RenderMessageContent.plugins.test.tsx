@@ -1,4 +1,4 @@
-import type { ContextType } from 'react';
+import { use, type ContextType, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,17 @@ vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOrigina
 // Plugins as a build lists them: one renders greetings, one fails on what it matches, and one fails
 // on a chart until the chart has its series, as a reply that streams in does.
 vi.mock('../../plugins/pluginEntries', () => {
+  const pending = new Promise<never>(() => undefined);
+  const Decorate = ({ event, children }: { event: PluginEvent; children?: ReactNode }) => {
+    if (event.content.decoration === 'throw') throw new Error('Failed decoration');
+    if (event.content.decoration === 'wait') return use(pending);
+    return (
+      <>
+        {event.content.decoration === 'alternate' ? 'Alternate prose' : children}
+        <span>Reading detail for {event.eventId}</span>
+      </>
+    );
+  };
   const greeting = ({ event }: { event: PluginEvent }) =>
     `plugin:${String(event.content['com.example.greeting'])} from ${event.sender} in ${String(
       event.roomId
@@ -28,6 +39,7 @@ vi.mock('../../plugins/pluginEntries', () => {
         id: 'example',
         version: '1.0.0',
         plugin: {
+          messageDecoration: [Decorate],
           messageRenderers: [
             {
               match: (event: PluginEvent) =>
@@ -117,12 +129,16 @@ describe('RenderMessageContent with client plugins', () => {
       groupedAttachment,
       attachmentEdit,
       pasteContext,
+      timelineAnswer = false,
+      passive = false,
     }: {
       config?: ClientConfig;
       original?: IContent;
       groupedAttachment?: boolean;
       attachmentEdit?: MatrixEvent;
       pasteContext?: ContextType<typeof PasteAttachmentsContext>;
+      timelineAnswer?: boolean;
+      passive?: boolean;
     } = {}
   ) => {
     const mEvent = new MatrixEvent({
@@ -139,6 +155,10 @@ describe('RenderMessageContent with client plugins', () => {
         <MatrixClientProvider value={mx}>
           <ClientConfigProvider value={config}>
             <RenderMessageContent
+              {...(timelineAnswer && {
+                messageConversation: { latestEventId: '$message', isLatestInConversation: true },
+              })}
+              passive={passive}
               mEvent={mEvent}
               displayName="Sender"
               msgType={String(content.msgtype)}
@@ -171,6 +191,49 @@ describe('RenderMessageContent with client plugins', () => {
     act(() => renderer!.update(message(...args)));
     return JSON.stringify(renderer!.toJSON());
   };
+
+  it('decorates only trusted full timeline text and preserves native prose when it fails', async () => {
+    const content = text({ decoration: 'append' });
+    const appended = render(AGENT, content, { timelineAnswer: true });
+    expect(appended).toContain('Reading detail for ');
+    expect(appended).toContain('Fallback body');
+    await act(async () => {
+      renderer!.update(message(AGENT, text({ decoration: 'wait' }), { timelineAnswer: true }));
+    });
+    expect(JSON.stringify(renderer!.toJSON())).toContain('Fallback body');
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain('Reading detail');
+    for (const output of [
+      update(AGENT, text({ decoration: 'throw' }), { timelineAnswer: true }),
+      update(AGENT, content),
+      update(AGENT, content, { timelineAnswer: true, passive: true }),
+      update(PERSON, content, { timelineAnswer: true }),
+      update(AGENT, content, {
+        timelineAnswer: true,
+        config: { plugins: { example: { enabled: false } } } as ClientConfig,
+      }),
+    ]) {
+      expect(output).toContain('Fallback body');
+      expect(output).not.toContain('Reading detail');
+    }
+  });
+
+  it('can replace trailing answer prose without replacing tool controls or native links', () => {
+    const content = text({
+      decoration: 'alternate',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<p>🔧 <code>shell</code> [1]</p><p><a href="https://example.org">Source</a></p><p>Native answer</p>',
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [{ type: 'tool_call_completed', tool_name: 'shell' }],
+      },
+    });
+    const output = render(AGENT, content, { timelineAnswer: true });
+    expect(output).toContain('Alternate prose');
+    expect(output).not.toContain('Native answer');
+    expect(output).toContain('Source');
+    expect(renderer!.root.findAllByType('button')).not.toHaveLength(0);
+  });
 
   it("renders an agent's message through the plugin that matches it", () => {
     const shown = render(AGENT, text({ 'com.example.greeting': 'Hello' }));

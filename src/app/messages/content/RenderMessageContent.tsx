@@ -58,6 +58,7 @@ import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import { useMessageLinkMatcher } from '../../plugins/messageLinks';
 import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
+import type { MessageConversation } from '../../plugins/messageDecoration';
 import { PluginMessageContent } from './PluginMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
@@ -125,6 +126,7 @@ type RenderMessageContentProps = BodyOptions & {
   recommendationShortcut?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
+  messageConversation?: MessageConversation;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
@@ -183,6 +185,7 @@ function CoreMessageContent({
   passive,
   passiveApprovals,
   disableRunErrorUi,
+  messageConversation,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
   content: Content;
@@ -287,6 +290,20 @@ function CoreMessageContent({
     recommendationShortcut,
     passive,
     disableRunErrorUi,
+    decoration:
+      !passive &&
+      !readOnly &&
+      fromMindroomAgent &&
+      messageConversation &&
+      pluginEvent?.eventId &&
+      pluginEvent.roomId &&
+      pluginEvent.type === 'm.room.message' &&
+      (type === MsgType.Text || type === MsgType.File)
+        ? {
+            event: { ...pluginEvent, eventId: pluginEvent.eventId, roomId: pluginEvent.roomId },
+            conversation: messageConversation,
+          }
+        : undefined,
   });
   // An agent reply's tool rows find the approval cards MindRoom posted for its calls by its ID.
   if (agentContent !== undefined) {

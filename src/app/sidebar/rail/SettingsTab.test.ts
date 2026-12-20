@@ -77,6 +77,11 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   }),
 }));
 
+vi.mock('../../plugins/PluginAccountSlot', () => ({ PluginAccountAvatarBadge: () => null }));
+vi.mock('../../bug-reports/error-reporting/errorReporting', () => ({
+  reportBoundaryError: vi.fn(),
+}));
+
 vi.mock('../../matrix/matrix', () => ({
   getMxIdLocalPart: (userId: string) => userId.split(':')[0]!.replace('@', ''),
   mxcUrlToHttp: (

@@ -26,6 +26,9 @@ import { nameInitials } from '../../lib/common';
 import { getLoginPath } from '../../routes/pathUtils';
 import { withAddAccountSearch } from '../../navigation/addAccount';
 import { resolveSessionRestorePath } from '../../routes/sessionRouteRestore';
+import { BadgedAvatar } from '../../plugins/PluginAccountSlot.css';
+import { PluginAccountAvatarBadge } from '../../plugins/PluginAccountSlot';
+import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { AccountMenu } from '../../account/switcher/AccountMenu';
 import { AccountSwitcher } from '../../account/switcher/AccountSwitcher';
 import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
@@ -240,17 +243,27 @@ export function SettingsTab({
   const label = t('featureUi.accountMenu.open', { name: displayName });
 
   const avatar = (
-    <UserAvatar
-      userId={userId}
-      src={avatarSrc}
-      alt={displayName}
-      renderFallback={() => <Text size="H6">{nameInitials(displayName)}</Text>}
-    />
+    <>
+      <UserAvatar
+        userId={userId}
+        src={avatarSrc}
+        alt={displayName}
+        renderFallback={() => <Text size="H6">{nameInitials(displayName)}</Text>}
+      />
+      {userId && (
+        <PluginAccountAvatarBadge
+          key={activeSession?.sessionId ?? userId}
+          userId={userId}
+          displayName={displayName}
+          reportFailure={reportBoundaryError}
+        />
+      )}
+    </>
   );
   const accountMenu = menuButton && (
     <AccountMenu
       anchor={menuButton}
-      active={{ userId, displayName, avatarUrl: avatarSrc }}
+      active={{ sessionId: activeSession?.sessionId, userId, displayName, avatarUrl: avatarSrc }}
       others={otherAccounts}
       onOpenSettings={openSettings}
       onOpenProfiles={
@@ -300,7 +313,7 @@ export function SettingsTab({
             onClick={toggleAccountMenu}
             {...holdSwitch.triggerProps}
           >
-            <Avatar size="200" radii="Pill">
+            <Avatar size="200" radii="Pill" className={BadgedAvatar}>
               {avatar}
             </Avatar>
           </IconButton>
@@ -314,7 +327,7 @@ export function SettingsTab({
               <SidebarAvatar
                 as="button"
                 ref={triggerRef}
-                className={quickSwitchCss.HoldTrigger}
+                className={classNames(quickSwitchCss.HoldTrigger, BadgedAvatar)}
                 aria-label={label}
                 aria-haspopup="menu"
                 aria-expanded={menuExpanded}

@@ -105,6 +105,7 @@ import { CallTranscriptCard } from './CallTranscriptCard';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
+import { DecoratedAnswer, type AnswerDecoration } from './DecoratedAnswer';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 const useStableJson = <T,>(value: T | undefined): T | undefined => {
@@ -149,6 +150,7 @@ export type RenderAgentMessageContentOptions = {
   contentRevisionTs?: number;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
+  decoration?: AnswerDecoration;
   pendingSend?: boolean;
   failedSend?: boolean;
   highlightRegex?: RegExp;
@@ -278,6 +280,7 @@ type AgentReplyBodyProps = {
   foldCompactions?: boolean;
   allowFallback?: boolean;
   allowRunError?: boolean;
+  decoration?: AnswerDecoration;
   canvasBody?: 'ready' | 'loading';
 };
 
@@ -296,6 +299,7 @@ function AgentReplyBody({
   foldCompactions = false,
   allowFallback = true,
   allowRunError = true,
+  decoration,
   canvasBody,
 }: AgentReplyBodyProps) {
   const {
@@ -476,6 +480,12 @@ function AgentReplyBody({
     );
   };
 
+  const renderAnswer = (nodes: readonly ChildNode[] | undefined) =>
+    decoration && !bodyEmpty ? (
+      <DecoratedAnswer {...decoration} nodes={nodes} renderBody={renderDom} />
+    ) : (
+      renderDom(nodes)
+    );
   const split = fold?.split;
   return (
     <FootnoteScopeProvider>
@@ -487,7 +497,7 @@ function AgentReplyBody({
         htmlReactParserOptions={htmlReactParserOptions}
       >
         {(wrapBody) => {
-          if (!foldsWork || foldEventId === undefined) return wrapBody(renderDom(displayDom));
+          if (!foldsWork || foldEventId === undefined) return wrapBody(renderAnswer(displayDom));
           // Work and answer share reasoning anchors. The placed answer stays in the second
           // sibling slot when the work becomes foldable, so its running iframe is not moved.
           return (
@@ -498,14 +508,19 @@ function AgentReplyBody({
                 !split && (
                   <>
                     {wrapBody(
-                      renderDom(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))
+                      canvasStart < 0
+                        ? renderAnswer(displayDom)
+                        : renderDom(displayDom?.slice(0, canvasStart))
                     )}
-                    {canvasStart >= 0 && renderDom(displayDom?.slice(canvasStart))}
+                    {canvasStart >= 0 && renderAnswer(displayDom?.slice(canvasStart))}
                   </>
                 )
               }
               folded={
-                split && { work: wrapBody(renderDom(split.work)), answer: renderDom(split.answer) }
+                split && {
+                  work: wrapBody(renderDom(split.work)),
+                  answer: renderAnswer(split.answer),
+                }
               }
             />
           );
@@ -659,6 +674,7 @@ function AgentTextMessage({
             customBody={props.customBody}
             canFold={resolved.canFold}
             foldCompactions={foldCompactions}
+            decoration={options.decoration}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
             canvasBody={

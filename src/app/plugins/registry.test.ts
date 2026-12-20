@@ -86,6 +86,9 @@ const entries = vi.hoisted(() => {
           slashCommands: 'not a list',
           roomActions: roomAction,
           messageLinks: messageLink,
+          accountAvatarBadge: banner,
+          accountMenuSlot: banner,
+          messageDecoration: banner,
           roomHeaderSlot: banner,
           threadHeaderSlot: threadButton,
           conversationCovers: cover,
@@ -102,6 +105,9 @@ const entries = vi.hoisted(() => {
           relatedAttachmentKeys: attachmentKeys,
           messageRenderers: [renderer, null, { Component }],
           messageBodyFormatters: formatters,
+          accountAvatarBadge: headerSlot,
+          accountMenuSlot: headerSlot,
+          messageDecoration: headerSlot,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
           railTabs: [
             tab,
@@ -375,5 +381,15 @@ it('registers a frozen snapshot of only valid attachment identity keys', () => {
     expect(beta?.relatedAttachmentKeys).toEqual(['org.example.source_id']);
   } finally {
     entries.attachmentKeys.pop();
+  }
+});
+
+it('registers independent, immutable account and message component lists', () => {
+  const [invalid, valid] = registeredPlugins;
+  for (const key of ['accountAvatarBadge', 'accountMenuSlot', 'messageDecoration'] as const) {
+    expect(invalid?.[key]).toEqual([]);
+    expect(valid?.[key]).toEqual(entries.headerSlot);
+    expect(valid?.[key]).not.toBe(entries.headerSlot);
+    expect(Object.isFrozen(valid?.[key])).toBe(true);
   }
 });

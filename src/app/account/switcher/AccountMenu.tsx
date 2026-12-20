@@ -1,4 +1,4 @@
-import { useId, type FocusEvent } from 'react';
+import { useId, type FocusEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
@@ -12,6 +12,9 @@ import { UserAvatar } from '../../avatars/UserAvatar';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { nameInitials } from '../../lib/common';
 import { stopPropagation } from '../../lib/keyboard';
+import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
+import { PluginAccountAvatarBadge, PluginAccountMenuSlot } from '../../plugins/PluginAccountSlot';
+import { BadgedAvatar } from '../../plugins/PluginAccountSlot.css';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -25,7 +28,7 @@ type AccountMenuProps = {
   /** The rail button the menu opens from; pressing it again closes the menu. */
   anchor: HTMLElement;
   /** The signed-in account, named in the centered card at the top. */
-  active: { userId: string; displayName: string; avatarUrl?: string };
+  active: { sessionId?: string; userId: string; displayName: string; avatarUrl?: string };
   /** The device's other accounts; choosing one switches to it. */
   others: AccountMenuAccount[];
   onOpenSettings: () => void;
@@ -46,16 +49,23 @@ function AccountAvatar({
   name,
   src,
   size,
+  badge,
 }: {
   userId: string;
   name: string;
   src?: string;
   size: '300' | '500';
+  badge?: ReactNode;
 }) {
   // Decoration: the name beside it, or the row's label, already says whose picture it is, and a
   // menu may hold nothing but its items, so the picture stays out of the accessibility tree.
   return (
-    <Avatar size={size} radii="Pill" aria-hidden="true">
+    <Avatar
+      size={size}
+      radii="Pill"
+      aria-hidden="true"
+      className={badge ? BadgedAvatar : undefined}
+    >
       <UserAvatar
         userId={userId}
         src={src}
@@ -64,6 +74,7 @@ function AccountAvatar({
           <Text size={size === '500' ? 'H4' : 'L400'}>{nameInitials(name)}</Text>
         )}
       />
+      {badge}
     </Avatar>
   );
 }
@@ -107,6 +118,8 @@ export function AccountMenu({
     action();
   };
 
+  const accountKey = active.sessionId ?? active.userId;
+  const account = { userId: active.userId, displayName: active.displayName };
   const menu = (
     <FocusTrap
       focusTrapOptions={{
@@ -135,6 +148,13 @@ export function AccountMenu({
                 name={active.displayName}
                 src={active.avatarUrl}
                 size="500"
+                badge={
+                  <PluginAccountAvatarBadge
+                    key={accountKey}
+                    {...account}
+                    reportFailure={reportBoundaryError}
+                  />
+                }
               />
               <Text id={nameId} size="H5" truncate className={css.HeaderName} {...ownDirectionLine}>
                 {active.displayName}
@@ -284,6 +304,13 @@ export function AccountMenu({
             </button>
           </div>
         </div>
+        <PluginAccountMenuSlot
+          key={accountKey}
+          {...account}
+          closeMenu={onClose}
+          className={css.PluginControls}
+          reportFailure={reportBoundaryError}
+        />
       </Menu>
     </FocusTrap>
   );

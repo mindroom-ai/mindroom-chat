@@ -7,6 +7,7 @@ import { isConversationCover, type ConversationCover } from './conversationCover
 import type { HistoricalActivityEvent, HistoricalActivityMatch } from './historicalActivity';
 import type { MessageBodyFormatter } from './messageBodyFormatters';
 import { isMessageLink, type MessageLink } from './messageLinks';
+import type { MessageDecorationProps } from './messageDecoration';
 import type { MessageRenderer } from './messageRenderers';
 import type { PluginPage } from './pluginPages';
 import { pluginEntries, type PluginEntry } from './pluginEntries';
@@ -34,6 +35,11 @@ export type RoomHeaderSlotComponent = ComponentType<{
  */
 export type ThreadHeaderSlotComponent = ComponentType<{ room: Room; threadId: string }>;
 
+/** The signed-in account's public identity, without session or device data. */
+export type AccountAvatarBadgeProps = { userId: string; displayName: string };
+
+export type AccountMenuSlotProps = AccountAvatarBadgeProps & { closeMenu: () => void };
+
 /** What the entry module of a client plugin exports by default: its contributions, by kind. */
 export type ClientPlugin = {
   conversationCovers?: readonly ConversationCover[];
@@ -49,6 +55,12 @@ export type ClientPlugin = {
   forgetAccount?: (userId: string) => void | Promise<void>;
   /** Components mounted for the signed-in account, independent of room, page and rail (SDK 89). */
   accountSlot?: readonly ComponentType[];
+  /** Noninteractive mark for the signed-in account's avatar (SDK 92). */
+  accountAvatarBadge?: readonly ComponentType<AccountAvatarBadgeProps>[];
+  /** Interactive content alongside the native account menu items (SDK 92). */
+  accountMenuSlot?: readonly ComponentType<AccountMenuSlotProps>[];
+  /** Decorations on trusted text answers in the full timeline (SDK 92). */
+  messageDecoration?: readonly ComponentType<MessageDecorationProps>[];
   roomHeaderSlot?: readonly RoomHeaderSlotComponent[];
   sidePanels?: readonly SidePanel[];
   headerActions?: readonly HeaderAction[];
@@ -78,6 +90,9 @@ export type RegisteredPlugin = {
   readonly railTabs: readonly PluginRailTab[];
   readonly forgetAccount?: ClientPlugin['forgetAccount'];
   readonly accountSlot?: readonly ComponentType[];
+  readonly accountAvatarBadge?: ClientPlugin['accountAvatarBadge'];
+  readonly accountMenuSlot?: ClientPlugin['accountMenuSlot'];
+  readonly messageDecoration?: ClientPlugin['messageDecoration'];
   readonly roomHeaderSlot: readonly RoomHeaderSlotComponent[];
   readonly sidePanels: readonly SidePanel[];
   readonly headerActions: readonly HeaderAction[];
@@ -135,6 +150,9 @@ const register = ({
   const pages = isRecord(plugin) ? plugin.pages : undefined;
   const tabs = isRecord(plugin) ? plugin.railTabs : undefined;
   const accountSlot = isRecord(plugin) ? plugin.accountSlot : undefined;
+  const accountAvatarBadge = isRecord(plugin) ? plugin.accountAvatarBadge : undefined;
+  const accountMenuSlot = isRecord(plugin) ? plugin.accountMenuSlot : undefined;
+  const messageDecoration = isRecord(plugin) ? plugin.messageDecoration : undefined;
   const headerSlot = isRecord(plugin) ? plugin.roomHeaderSlot : undefined;
   const panels = isRecord(plugin) ? plugin.sidePanels : undefined;
   const actions = isRecord(plugin) ? plugin.headerActions : undefined;
@@ -185,6 +203,13 @@ const register = ({
         : undefined,
     // Its slot renders each entry in a boundary, so one that is no component only fails there.
     accountSlot: Object.freeze(Array.isArray(accountSlot) ? [...accountSlot] : []),
+    accountAvatarBadge: Object.freeze(
+      Array.isArray(accountAvatarBadge) ? [...accountAvatarBadge] : []
+    ),
+    accountMenuSlot: Object.freeze(Array.isArray(accountMenuSlot) ? [...accountMenuSlot] : []),
+    messageDecoration: Object.freeze(
+      Array.isArray(messageDecoration) ? [...messageDecoration] : []
+    ),
     roomHeaderSlot: Object.freeze(Array.isArray(headerSlot) ? [...headerSlot] : []),
     sidePanels: Object.freeze(Array.isArray(panels) ? panels.filter(isSidePanel) : []),
     headerActions: Object.freeze(Array.isArray(actions) ? actions.filter(isHeaderAction) : []),

@@ -11,7 +11,12 @@ import {
   type Page,
   type Request,
 } from '@playwright/test';
-import { chooseFromAccountMenu, loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
+import {
+  activeAccountButton,
+  chooseFromAccountMenu,
+  loginWithPassword,
+  waitForLoggedInShell,
+} from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -978,3 +983,109 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await expect(latest).toBeVisible();
     expect((await receipt).ok()).toBe(true);
   }));
+
+const readingNote = (page: Page) => page.getByRole('textbox', { name: 'Reading note' });
+
+for (const phone of [false, true]) {
+  const device = phone ? 'phone' : 'desktop';
+  const layout = phone
+    ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1280, height: 800 } };
+  test(`the reading aid works from the ${device} account and timeline`, ({ browser }) =>
+    onBuild(
+      browser,
+      {},
+      async (page, data) => {
+        const send = sendTextIn(data.roomId);
+        const root = await send(data.person, 'Tell me about migratory birds.');
+        const answer = await send(data.agent, 'A long explanation about migration.', {
+          ...threadRelation(root),
+          'com.example.reading_aid': 'Birds migrate to find food.',
+        });
+        await signIn(page, data);
+        await page.goto(threadPath({ ...data, rootId: root }));
+        const reply = row(page, answer);
+        await expect(reply).toContainText('Birds migrate to find food.');
+        await expect(reply).not.toContainText('A long explanation');
+        await expect(reply.getByText('Latest in conversation')).toBeVisible();
+
+        const account = activeAccountButton(page);
+        if (phone) await account.tap();
+        else await account.press('Enter');
+        const menu = page
+          .getByRole('menu')
+          .filter({ has: page.getByRole('menuitem', { name: 'Settings', exact: true }) });
+        const settings = menu.getByRole('menuitem', { name: 'Settings', exact: true });
+        await expect(settings).toBeVisible();
+        await expect(menu.getByRole('textbox')).toHaveCount(0);
+        if (phone) await readingNote(page).tap();
+        else {
+          await expect(settings).toBeFocused();
+          await page.keyboard.press('End');
+          await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeFocused();
+          await page.keyboard.press('Tab');
+          await expect(readingNote(page)).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
+          await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeFocused();
+          await page.keyboard.press('Tab');
+        }
+        await readingNote(page).fill('Watch birds');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Backspace');
+        await expect(readingNote(page)).toHaveValue('Watch birs');
+        if (phone) await page.getByRole('button', { name: 'Save note' }).tap();
+        else await readingNote(page).press('Enter');
+        await expect(menu).toHaveCount(0);
+        if (!phone) await expect(account).toBeFocused();
+
+        const edit = reply.getByRole('button', { name: 'Edit reading note' });
+        if (phone) await edit.tap();
+        else await edit.press('Enter');
+        const dialog = page.getByRole('dialog', { name: 'Edit reading note' });
+        await expect(dialog).toBeVisible();
+        await expect(readingNote(page)).toHaveValue('Watch birs');
+        if (!phone) {
+          await expect(dialog).toBeFocused();
+          await page.keyboard.press('Tab');
+          await expect(readingNote(page)).toBeFocused();
+        }
+        await readingNote(page).fill('Watch sparrows');
+        await page.getByRole('button', { name: 'Save note' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(edit).toBeFocused();
+        await send(data.person, 'When do they return?', threadRelation(root));
+        await expect(reply.getByText('Conversation continued')).toBeVisible();
+      },
+      layout
+    ));
+
+  test(`disabling the reading aid leaves native account and timeline rendering on ${device}`, ({
+    browser,
+  }) =>
+    onBuild(
+      browser,
+      { example: { enabled: false } },
+      async (page, data) => {
+        const send = sendTextIn(data.roomId);
+        const root = await send(data.person, 'Show the native answer.');
+        const answer = await send(data.agent, 'The native answer.', {
+          ...threadRelation(root),
+          'com.example.reading_aid': 'Alternate answer.',
+        });
+        await signIn(page, data);
+        await page.goto(threadPath({ ...data, rootId: root }));
+        await expect(row(page, answer)).toContainText('The native answer.');
+        await expect(
+          row(page, answer).getByRole('button', { name: 'Edit reading note' })
+        ).toHaveCount(0);
+        const account = activeAccountButton(page);
+        if (phone) await account.tap();
+        else await account.press('Enter');
+        const settings = page.getByRole('menuitem', { name: 'Settings', exact: true });
+        await expect(settings).toBeVisible();
+        if (!phone) await expect(settings).toBeFocused();
+        await expect(readingNote(page)).toHaveCount(0);
+      },
+      layout
+    ));
+}

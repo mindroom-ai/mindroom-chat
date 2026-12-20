@@ -1,3 +1,4 @@
+import { useMessageConversation } from './message-rendering/useMessageConversation';
 import { useImportHistory, usePinHistoryRows, hiddenRoomHistoryIds } from './usePinHistoryRows';
 import { requestBottomPin } from './bottomFollowOwner';
 import { useHistoricalActivity } from '../plugins/historicalActivity';
@@ -1063,10 +1064,12 @@ export function RoomRowsTimeline({
     />
   );
 
+  const messageConversation = useMessageConversation(loadedWindowRows);
   const messageData = useMemo(
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
       approvalTimeline,
+      messageConversation,
       voiceTranscripts,
       pasteAttachments,
       attachmentSends,
@@ -1078,6 +1081,7 @@ export function RoomRowsTimeline({
     [
       threadIndex.threadRecordMap,
       approvalTimeline,
+      messageConversation,
       voiceTranscripts,
       pasteAttachments,
       attachmentSends,

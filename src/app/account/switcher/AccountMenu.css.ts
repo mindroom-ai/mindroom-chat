@@ -175,3 +175,11 @@ export const SplitFooterSignOut = style({
     '&:focus-visible': { outlineColor: color.Critical.Main },
   },
 });
+
+export const PluginControls = style({
+  flex: '0 1 auto',
+  maxBlockSize: 'min(30dvh, 9rem)',
+  overflowY: 'auto',
+  padding: `${config.space.S100} ${toRem(13)}`,
+  selectors: { '&:empty': { display: 'none' } },
+});
