@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   captureCacheStoreWriteLease,
   openCacheStore,
@@ -15,7 +15,14 @@ import {
 } from '../cacheStoreRecall';
 import { beginEvictionProof, getEvictionProof } from '../cacheEvictionProof';
 import { updateMetaRecord } from '../cacheStoreMeta';
-import { buildMetaKey, getCacheStoreByteBudget, ROOM_LEDGER_STORE } from '../cacheStoreSchema';
+import {
+  buildMetaKey,
+  EVENTS_STORE,
+  getCacheStoreByteBudget,
+  META_STORE,
+  RECALL_VECTORS_STORE,
+  ROOM_LEDGER_STORE,
+} from '../cacheStoreSchema';
 
 const roomId = '!room:example.test';
 const raw = {
@@ -121,6 +128,19 @@ it('still purges a changed event when earlier writes left its vector unaccounted
     txn.onabort = () => reject(txn.error);
   });
   const edited = { ...raw, content: { ...raw.content, body: 'Changed evidence' } };
-  expect(await saveRoomEventsToCacheCommitted(session, roomId, [edited])).toBe(true);
-  expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([]);
+  const transactions = vi.spyOn(db, 'transaction');
+  try {
+    expect(await saveRoomEventsToCacheCommitted(session, roomId, [edited])).toBe(true);
+    // Readers wait for cleanup, which owns only the derivative and its byte charge.
+    expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([]);
+    const writes = transactions.mock.calls
+      .filter(([, mode]) => mode === 'readwrite')
+      .map(([stores]) => stores);
+    expect(writes).toEqual([
+      expect.arrayContaining([EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE]),
+      [RECALL_VECTORS_STORE, ROOM_LEDGER_STORE],
+    ]);
+  } finally {
+    transactions.mockRestore();
+  }
 });
