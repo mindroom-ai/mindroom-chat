@@ -225,14 +225,24 @@ const watchRoomEdits = (room: Room) => {
     shown.forEach(({ edit, stop }, target) => {
       // A newer encrypted edit may have evicted this edit from replay without replacing it on screen.
       if (target.replacingEvent() === edit && isHeldReply(thread, target)) return;
-      shown.delete(target);
       stop();
     });
     targets?.forEach((target) => {
       const edit = target.replacingEvent();
       if (!edit || edit.isRedacted() || shown.has(target) || !isHeldReply(thread, target)) return;
       const stop = () => {
+        shown.delete(target);
         edit.removeListener(MatrixEventEvent.BeforeRedaction, onRedaction);
+        target.removeListener(MatrixEventEvent.Replaced, onReplaced);
+      };
+      const onReplaced = () => {
+        // A mapped copy can briefly replace this edit before the mapper restores it.
+        queueMicrotask(() => {
+          if (threads.get(thread)?.shown.get(target)?.stop !== stop) return;
+          if (target.replacingEvent() === edit) return;
+          stop();
+          if (!shown.size && !decrypting.size) threads.delete(thread);
+        });
       };
       const onRedaction = () => {
         queueMicrotask(() => {
@@ -244,6 +254,7 @@ const watchRoomEdits = (room: Room) => {
         });
       };
       edit.on(MatrixEventEvent.BeforeRedaction, onRedaction);
+      target.on(MatrixEventEvent.Replaced, onReplaced);
       shown.set(target, { edit, stop });
     });
 

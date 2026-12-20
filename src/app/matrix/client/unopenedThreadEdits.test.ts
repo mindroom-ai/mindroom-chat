@@ -730,12 +730,14 @@ describe('edits of unopened threads', () => {
     await f.deliver([edit('Shown', 150)]);
     await f.deliver([encryptedEdit(149)]);
     const room = f.room();
+    const target = defined(f.thread().findEventById('$reply'), 'the streaming reply');
     const shown = bufferedEdit(f.thread(), 150);
     const pending = bufferedEdit(f.thread(), 149);
     const counts = () => [
       room.listenerCount(ThreadEvent.Update),
       room.listenerCount(ThreadEvent.Delete),
       shown.listenerCount(MatrixEventEvent.BeforeRedaction),
+      target.listenerCount(MatrixEventEvent.Replaced),
       pending.listenerCount(MatrixEventEvent.Decrypted),
       pending.listenerCount(MatrixEventEvent.BeforeRedaction),
     ];
