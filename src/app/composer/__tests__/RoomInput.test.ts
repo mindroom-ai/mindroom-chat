@@ -1872,6 +1872,42 @@ describe('RoomInput', () => {
     }
   );
 
+  it('readopts a file-only SDK retry while the app board keeps its own recovered file', async () => {
+    const { store, mount, sdk, send, board, draft, second } = await recoveredCompact();
+    const surface = { ...sdk, room: createRoom(ROOM_ID), editor: createEditor() };
+    const renderer = await mount(surface);
+    const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdk.view);
+    const sdkItem = createUploadItem(new File(['SDK bytes'], 'sdk-only.txt'));
+    const retry = createDeferred<{ event_id: string }>();
+    let sending!: Promise<void>;
+    onTestFinished(async () => {
+      retry.resolve({ event_id: '$unused-retry' });
+      await sending;
+    });
+    await act(async () => {
+      store.set(draft, []);
+      store.set(sdkBoard, { type: 'PUT', item: sdkItem });
+      store.set(roomUploadAtomFamily(sdkItem.file), { mxc: 'mxc://mindroom/sdk-only' });
+      stageComposerText('');
+    });
+    mxState.sendMessage.mockReturnValueOnce(retry.promise);
+    await act(async () => {
+      sending = send(renderer);
+    });
+    expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'sdk-only.txt']);
+    await updateRoomInput(renderer, store, { ...surface, threadId: '$other-thread' });
+    await act(async () => {
+      retry.reject(new Error('SDK file refused'));
+      await sending;
+    });
+    expect(renderer.root.findAllByType(UploadCardRenderer)).toEqual([]);
+    await updateRoomInput(renderer, store, surface);
+    expect(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+    expect(
+      renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file)
+    ).toEqual([sdkItem.file]);
+  });
+
   it.each([false, true])(
     'settles a closed SDK dictation WAV after its companion fails (WAV rejected: %s)',
     async (wavRejected) => {
