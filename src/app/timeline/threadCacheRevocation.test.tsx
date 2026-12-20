@@ -7,6 +7,7 @@ import {
   EventType,
   type IEvent,
   MatrixEvent,
+  RelationType,
   RoomEvent,
   SyncState,
 } from 'matrix-js-sdk';
@@ -167,11 +168,10 @@ const prepare = async () => {
         showHiddenEvents: false,
         timelineAtLiveEnd: false,
       });
+      const { threadEvents } = current;
       useLayoutEffect(() => {
-        commits.push(
-          current.threadEvents.map((event) => event.getContent<{ body?: string }>().body ?? '')
-        );
-      }, [current.threadEvents]);
+        commits.push(threadEvents.map((event) => event.getContent<{ body?: string }>().body ?? ''));
+      }, [threadEvents]);
       return (
         <>
           {current.threadEvents.map((event) => (
@@ -198,6 +198,14 @@ const prepare = async () => {
       bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
       detached: () => detached,
       append: (event: MatrixEvent) => current.setSupplementalThreadEvents(threadId, [event]),
+      appendCached: (events: MatrixEvent[], liveSeedEvents?: MatrixEvent[]) =>
+        current.setSupplementalThreadEvents(
+          threadId,
+          events,
+          repository.captureCacheStoreWriteLease(sessionId, roomId),
+          liveSeedEvents
+        ),
+      getEvents: () => current.getThreadRenderEvents(threadId),
     };
   };
   return { engine, mount, mx, room, sync };
@@ -229,6 +237,92 @@ it('revokes mounted cache rows only for the cleared room, keeping the SDK root a
   await act(() => sync([reply('$fresh', 21)]));
   expect(view.bodies()).toContain('$fresh');
 });
+
+const edit = (id: string, target: string, body: string, ts: number) =>
+  new MatrixEvent({
+    ...reply(id, ts).event,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+    },
+  });
+
+const visibleRevisions = (bodies: string[]) =>
+  bodies.filter((body) => body === 'live revision' || body === 'cached revision');
+
+it('keeps the live identity from a leased batch with a richer same-ID cache variant', async () => {
+  const { engine, mount } = await prepare();
+  const view = await mount();
+  await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+  const live = reply('$shared', 20);
+  const cached = reply('$shared', 20);
+  live.makeReplaced(edit('$live-edit', '$shared', 'live revision', 21));
+  cached.makeReplaced(edit('$cached-edit', '$shared', 'cached revision', 22));
+  const shared = () => view.getEvents().filter((event) => event.getId() === '$shared');
+
+  act(() => {
+    view.appendCached([live, cached], [live]);
+    expect(shared()).toHaveLength(1);
+    expect(shared()[0]).toBe(cached);
+  });
+  expect(visibleRevisions(view.bodies())).toEqual(['cached revision']);
+
+  await act(() => engine.offline.clear(roomId));
+  expect(shared()).toHaveLength(1);
+  expect(shared()[0]).toBe(live);
+  expect(visibleRevisions(view.bodies())).toEqual(['live revision']);
+});
+
+it.each(['supplemental', 'SDK'] as const)(
+  'revokes a standalone cached edit without changing its %s target',
+  async (source) => {
+    const { engine, mount, room } = await prepare();
+    const view = await mount();
+    await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+    const live = reply('$live-only', 20);
+    const liveEdit = edit('$live-edit', '$live-only', 'live revision', 21);
+    const cachedEdit = edit('$cached-edit', '$live-only', 'cached revision', 22);
+    live.makeReplaced(liveEdit);
+    if (source === 'SDK') {
+      const thread =
+        room.getThread(threadId) ??
+        room.createThread(threadId, room.findEventById(threadId), [], false, true);
+      const set = thread.getUnfilteredTimelineSet();
+      act(() => {
+        set.addEventsToTimeline([live], true, false, set.getLiveTimeline(), null);
+      });
+    } else {
+      act(() => view.append(live));
+    }
+    const targetRows = () => view.getEvents().filter((event) => event.getId() === '$live-only');
+    expect(targetRows()).toHaveLength(1);
+    expect(targetRows()[0]).toBe(live);
+
+    act(() => {
+      view.appendCached([cachedEdit]);
+      expect(targetRows()).toHaveLength(1);
+      expect(targetRows()[0]?.replacingEvent()).toBe(cachedEdit);
+    });
+    expect(visibleRevisions(view.bodies())).toEqual(['cached revision']);
+    expect.soft(live.replacingEvent()?.getId()).toBe('$live-edit');
+
+    const atRevocation = vi.fn(() => {
+      expect(targetRows()).toHaveLength(1);
+      expect(targetRows()[0]).toBe(live);
+      expect(targetRows()[0]?.replacingEvent()).toBe(liveEdit);
+    });
+    const unsubscribe = repository.subscribeCacheStoreRevocation(engine.sessionId, atRevocation);
+    try {
+      await act(() => engine.offline.clear(roomId));
+      expect(atRevocation).toHaveBeenCalledOnce();
+      expect(visibleRevisions(view.bodies())).toEqual(['live revision']);
+    } finally {
+      unsubscribe();
+    }
+  }
+);
 
 it('does not republish an opening cache read released after clear', async () => {
   const { engine, mount, room } = await prepare();

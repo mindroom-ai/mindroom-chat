@@ -20,7 +20,6 @@ import {
 } from 'matrix-js-sdk';
 import {
   aggregateCachedRelationEvents,
-  applyCachedRedactions,
   hydrateCachedEvents,
 } from '../event-store/cache/eventCacheEditUtils';
 import {
@@ -35,6 +34,11 @@ import {
 } from '../event-store/cache/threadOpenSeedCache';
 import type { SyncEngine } from '../event-store/engine/types';
 import { findPlacedEvent } from '../matrix/room';
+import {
+  collectExplicitRedactedEventIds,
+  stripRedactedRelationsFromRawEvent,
+} from '../matrix/eventRevision';
+import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { removeAggregatedReactionByEventId } from '../event-store/engine/redactionCacheLifecycle';
 import { useThreadEventRefresh } from '../event-store/threads/useThreadEventRefresh';
 import {
@@ -78,19 +82,101 @@ type UseThreadRenderStateOpts = {
   ignoredUsersSet?: ReadonlySet<string>;
 };
 
-type ThreadRelationState = {
-  threadId?: string;
-  relationEventIds: Set<string>;
-};
-
-type ThreadFallbackState = {
-  threadId?: string;
-  events: MatrixEvent[];
-  liveEvents: MatrixEvent[];
+type SupplementalInputs = {
+  threadId: string;
+  cache: MatrixEvent[];
+  live: MatrixEvent[];
+  relationIds: Set<string>;
 };
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
 const NO_IGNORED_USERS = new Set<string>();
+
+const emptyInputs = (threadId: string): SupplementalInputs => ({
+  threadId,
+  cache: EMPTY_THREAD_EVENTS,
+  live: EMPTY_THREAD_EVENTS,
+  relationIds: new Set(),
+});
+
+const belongsInSupplement = (event: MatrixEvent, threadId: string) => {
+  if (event.getId() === threadId) return true;
+  const relation = event.getRelation();
+  return (
+    (relation?.rel_type !== RelationType.Thread ||
+      !relation.event_id ||
+      relation.event_id === threadId) &&
+    (!event.threadRootId || event.threadRootId === threadId)
+  );
+};
+
+const mergeSupplement = (
+  room: Room,
+  threadId: string,
+  current: MatrixEvent[],
+  incoming: MatrixEvent[]
+) =>
+  incoming.length
+    ? mergeThreadRenderEvents(
+        current,
+        incoming,
+        buildResolveConfirmedEventId(room, [...current, ...incoming]),
+        threadId
+      )
+    : current;
+
+// Only the projection may acquire a revision from a cache-only relation.
+const projectSupplement = (
+  room: Room,
+  { threadId, cache, live }: SupplementalInputs,
+  accepted: ReadonlyMap<string, MatrixEvent>
+) => {
+  const liveIdentities = new Set(live);
+  const cacheOnly = cache.filter((event) => !liveIdentities.has(event));
+  const editTargets = new Set(
+    cacheOnly.flatMap((event) => {
+      const relation = event.getRelation();
+      return relation?.rel_type === RelationType.Replace && relation.event_id
+        ? [relation.event_id]
+        : [];
+    })
+  );
+  const sdkTargets: MatrixEvent[] = [];
+  if (editTargets.size) {
+    const heldIds = new Set([...live, ...cache].map((event) => event.getId()));
+    for (const id of editTargets) {
+      if (heldIds.has(id)) continue;
+      const target = findPlacedEvent(room, id);
+      if (target && eventBelongsToThread(target, threadId)) sdkTargets.push(target);
+    }
+  }
+  const winners = cacheOnly.length
+    ? mergeSupplement(room, threadId, sdkTargets, [...cacheOnly, ...live])
+    : live;
+  const redacted = collectExplicitRedactedEventIds(cacheOnly.map((event) => event.event));
+  const events = winners.map((event) => {
+    const id = event.getId();
+    if (!id) return event;
+    const editId = redacted.size ? getAppliedEdit(event)?.getId() : undefined;
+    if (
+      editTargets.has(id) ||
+      (!event.isRedacted() && (redacted.has(id) || accepted.has(id))) ||
+      (editId && redacted.has(editId)) ||
+      stripRedactedRelationsFromRawEvent(event.event, redacted) !== event.event
+    ) {
+      const copy = event.toSnapshot();
+      // The SDK snapshot retains clear content but also copies the event emitter's fields.
+      copy.removeAllListeners();
+      return copy;
+    }
+    return event;
+  });
+  const redactedRelations = hydrateCachedEvents({
+    room,
+    events: accepted.size ? [...events, ...accepted.values()] : events,
+  });
+  return { events, redactedRelations };
+};
 
 // SDK timelines can seed quiet references that look like missing-key messages.
 // Keep them out of ordinary rows; the separate audit projection still adds silent runs.
@@ -264,15 +350,7 @@ export const useThreadRenderState = ({
   const threadEventIndexMapRef = useRef<Map<string, number>>(new Map());
   const ownThreadEventIndexMapRef = useRef<Map<string, number>>(new Map());
   const openThreadIdRef = useLatestRef(threadId);
-  const threadSupplementalRelationIdsRef = useRef<ThreadRelationState>({
-    threadId: undefined,
-    relationEventIds: new Set(),
-  });
-  const fallbackThreadEventsRef = useRef<ThreadFallbackState>({
-    threadId: undefined,
-    events: [],
-    liveEvents: [],
-  });
+  const inputsRef = useRef<SupplementalInputs>(emptyInputs(threadId));
   const acceptedRedactions = useRef({ room, threadId, byTarget: new Map<string, MatrixEvent>() });
   if (
     acceptedRedactions.current.room !== room ||
@@ -280,19 +358,42 @@ export const useThreadRenderState = ({
   ) {
     acceptedRedactions.current = { room, threadId, byTarget: new Map() };
   }
-  const [fallbackThreadEventsState, setFallbackThreadEventsState] = useState<ThreadFallbackState>({
-    threadId: undefined,
-    events: [],
-    liveEvents: [],
-  });
-  const publishFallback = useCallback((state: ThreadFallbackState) => {
-    fallbackThreadEventsRef.current = state;
-    setFallbackThreadEventsState(state);
-  }, []);
+  // React and the synchronous render port consume the same published projection.
+  const [supplement, setSupplement] = useState({ threadId, events: EMPTY_THREAD_EVENTS });
+  const supplementRef = useRef(supplement);
   const [threadEventRefreshTick, setThreadEventRefreshTick] = useState(0);
   const refreshThreadEvents = useCallback(() => {
     setThreadEventRefreshTick((tick) => tick + 1);
   }, []);
+
+  const publishSupplement = useCallback(
+    (inputs: SupplementalInputs, arrivals: MatrixEvent[] = []) => {
+      const accepted = acceptedRedactions.current.byTarget;
+      const { events, redactedRelations } = projectSupplement(room, inputs, accepted);
+      const timelineSets = [threadTimelineSet, roomTimelineSet];
+      aggregateCachedRelationEvents(
+        arrivals.filter((event) => !accepted.has(event.getId() ?? '')),
+        timelineSets,
+        inputs.relationIds,
+        redactedRelations
+      );
+      // The SDK can also aggregate an unpruned copy of a redacted reaction.
+      const redactedIds = new Set(accepted.keys());
+      for (const event of events) {
+        const target = event.isRedaction() && event.getAssociatedId();
+        if (target) redactedIds.add(target);
+      }
+      if (redactedIds.size) {
+        const candidateParentIds = events.flatMap((event) => event.getId() || []);
+        for (const redactedEventId of redactedIds)
+          removeAggregatedReactionByEventId({ timelineSets, candidateParentIds, redactedEventId });
+      }
+      const next = { threadId: inputs.threadId, events };
+      supplementRef.current = next;
+      setSupplement(next);
+    },
+    [room, roomTimelineSet, threadTimelineSet]
+  );
 
   const setSupplementalThreadEvents = useCallback(
     (
@@ -303,136 +404,60 @@ export const useThreadRenderState = ({
     ) => {
       if (openThreadIdRef.current !== expectedThreadId) return;
       if (cacheLease && !isCacheStoreWriteLeaseCurrent(cacheLease)) return;
-      const ownEvents = events.filter((mEvent) => {
-        if (mEvent.getId() === expectedThreadId) return true;
-        const relation = mEvent.getRelation();
-        const relationRootId =
-          relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
-        const threadRootId = mEvent.threadRootId;
-        return (
-          (!relationRootId || relationRootId === expectedThreadId) &&
-          (!threadRootId || threadRootId === expectedThreadId)
-        );
-      });
-      if (events.length && !ownEvents.length) return;
+      const own = events.filter((event) => belongsInSupplement(event, expectedThreadId));
+      if (events.length && !own.length) return;
 
-      const fallbackState = fallbackThreadEventsRef.current;
-      const currentEvents =
-        fallbackState.threadId === expectedThreadId ? fallbackState.events : EMPTY_THREAD_EVENTS;
-      const currentLive =
-        fallbackState.threadId === expectedThreadId
-          ? fallbackState.liveEvents
-          : EMPTY_THREAD_EVENTS;
-      // Confirm only held rows on a no-op pass. Update provenance, not the rendered batch.
-      if (!events.length && cacheLease && liveSeedEvents?.length) {
-        const heldIds = new Set(currentEvents.map((event) => event.getId()));
-        const confirmed = liveSeedEvents.filter(
-          (event) => !event.status && heldIds.has(event.getId())
+      const inputs =
+        inputsRef.current.threadId === expectedThreadId
+          ? inputsRef.current
+          : emptyInputs(expectedThreadId);
+      const active = (event: MatrixEvent) => event.status !== EventStatus.CANCELLED;
+      const live = (cacheLease ? (liveSeedEvents ?? []) : own).filter(
+        (event) => active(event) && belongsInSupplement(event, expectedThreadId)
+      );
+      if (!own.length && cacheLease) {
+        // A no-op reconciliation confirms ownership of held rows without repainting them.
+        const snapshot = supplementRef.current;
+        if (!live.length || snapshot.threadId !== expectedThreadId) return;
+        const heldIds = new Set(snapshot.events.map((event) => event.getId()));
+        inputs.live = mergeSupplement(
+          room,
+          expectedThreadId,
+          inputs.live,
+          live.filter((event) => !event.status && heldIds.has(event.getId()))
         );
-        if (confirmed.length) {
-          fallbackThreadEventsRef.current = {
-            ...fallbackState,
-            liveEvents: mergeThreadRenderEvents(
-              currentLive,
-              confirmed,
-              buildResolveConfirmedEventId(room, currentLive),
-              expectedThreadId
-            ),
-          };
-        }
         return;
       }
-      const cancelledEvents = ownEvents.filter((mEvent) => mEvent.status === EventStatus.CANCELLED);
-      const cancelledEventIds = new Set(
-        cancelledEvents
-          .map((mEvent) => mEvent.getId())
-          .filter((eventId): eventId is string => !!eventId)
+      // The same ID can have both a live and a cache-owned revision in this batch.
+      const liveIdentities = new Set(live);
+      const cached = cacheLease
+        ? own.filter((event) => active(event) && !liveIdentities.has(event))
+        : EMPTY_THREAD_EVENTS;
+      const cancelled = new Set(
+        own.filter((event) => !active(event)).map((event) => event.getId())
       );
-      const retained = (events: MatrixEvent[]) =>
-        events.filter(
-          (candidate) =>
-            !cancelledEvents.includes(candidate) && !cancelledEventIds.has(candidate.getId() ?? '')
-        );
-      const retainedCurrentEvents = retained(currentEvents);
-      const activeEvents = ownEvents.filter((mEvent) => mEvent.status !== EventStatus.CANCELLED);
-      const resolveConfirmedId = buildResolveConfirmedEventId(room, [
-        ...retainedCurrentEvents,
-        ...activeEvents,
+      const retain = (batch: MatrixEvent[]) =>
+        cancelled.size ? batch.filter((event) => !cancelled.has(event.getId())) : batch;
+      inputs.live = mergeSupplement(room, expectedThreadId, retain(inputs.live), live);
+      inputs.cache = mergeSupplement(room, expectedThreadId, retain(inputs.cache), cached);
+      inputsRef.current = inputs;
+      // Cache-only edits belong to this projection, not SDK Relations (which mutate their target).
+      publishSupplement(inputs, [
+        ...live,
+        ...cached.filter((event) => event.getRelation()?.rel_type !== RelationType.Replace),
       ]);
-      const mergedEvents = mergeThreadRenderEvents(
-        retainedCurrentEvents,
-        activeEvents,
-        resolveConfirmedId,
-        expectedThreadId
-      );
-      // Keep the non-cache winners separately so a richer cached variant cannot displace them on clear.
-      const liveEvents =
-        cacheLease && !liveSeedEvents?.length && !cancelledEvents.length
-          ? currentLive
-          : !cacheLease && (currentEvents === currentLive || !currentEvents.length)
-            ? mergedEvents
-            : mergeThreadRenderEvents(
-                retained(currentLive),
-                cacheLease ? (liveSeedEvents ?? []) : activeEvents,
-                resolveConfirmedId,
-                expectedThreadId
-              );
-
-      const redactedRelationTargets = hydrateCachedEvents({ room, events: mergedEvents });
-
-      const relationState = threadSupplementalRelationIdsRef.current;
-      if (relationState.threadId !== expectedThreadId) {
-        relationState.threadId = expectedThreadId;
-        relationState.relationEventIds = new Set();
-      }
-      aggregateCachedRelationEvents(
-        activeEvents,
-        [threadTimelineSet, roomTimelineSet],
-        relationState.relationEventIds,
-        redactedRelationTargets
-      );
-
-      // ISSUE-207 P1.2 (finding F6): homeservers can serve stale un-pruned
-      // copies of redacted reactions for a while after the redaction
-      // (observed on Tuwunel /relations and /messages), and the SDK's own
-      // timeline ingestion aggregates them outside our pipelines. Scrub
-      // aggregations by event id for every target our merged set knows is
-      // redacted — instance-agnostic, so both SDK copies and cache clones go.
-      const redactionTargetIds = Array.from(
-        new Set([
-          ...mergedEvents
-            .filter((mEvent) => mEvent.isRedaction())
-            .map((event) => event.getAssociatedId())
-            .filter((eventId): eventId is string => !!eventId),
-        ])
-      );
-      if (redactionTargetIds.length > 0) {
-        const candidateParentIds = mergedEvents
-          .map((mEvent) => mEvent.getId())
-          .filter((eventId): eventId is string => !!eventId);
-        redactionTargetIds.forEach((redactedEventId) => {
-          removeAggregatedReactionByEventId({
-            timelineSets: [threadTimelineSet, roomTimelineSet],
-            candidateParentIds,
-            redactedEventId,
-          });
-        });
-      }
-
-      publishFallback({ threadId: expectedThreadId, events: mergedEvents, liveEvents });
     },
-    [openThreadIdRef, publishFallback, room, roomTimelineSet, threadTimelineSet]
+    [openThreadIdRef, publishSupplement, room]
   );
 
   useLayoutEffect(() => {
     if (!engine) return undefined;
     return subscribeCacheStoreRevocation(engine.sessionId, (roomId) => {
       if (roomId !== undefined && roomId !== room.roomId) return;
-      const current = fallbackThreadEventsRef.current;
-      if (current.threadId !== threadId || current.events === current.liveEvents) return;
-      const retainedIds = new Set(current.liveEvents.map((event) => event.getId()));
-      const timelineSets = [threadTimelineSet, roomTimelineSet];
-      for (const event of current.events) {
+      const inputs = inputsRef.current;
+      if (inputs.threadId !== threadId || !inputs.cache.length) return;
+      const retainedIds = new Set(inputs.live.map((event) => event.getId()));
+      for (const event of inputs.cache) {
         const id = event.getId();
         const relation = event.getRelation();
         if (
@@ -443,7 +468,7 @@ export const useThreadRenderState = ({
           findPlacedEvent(room, id)
         )
           continue;
-        for (const set of new Set(timelineSets)) {
+        for (const set of new Set([threadTimelineSet, roomTimelineSet])) {
           const relations = set?.relations.getChildEventsForEvent(
             relation.event_id,
             relation.rel_type,
@@ -452,63 +477,45 @@ export const useThreadRenderState = ({
           const cached = relations?.getRelations().find((candidate) => candidate.getId() === id);
           if (cached) void relations?.removeEvent(cached);
         }
-        threadSupplementalRelationIdsRef.current.relationEventIds.delete(id);
+        inputs.relationIds.delete(id);
       }
-      publishFallback({ ...current, events: current.liveEvents });
+      inputs.cache = EMPTY_THREAD_EVENTS;
+      publishSupplement(inputs, inputs.live);
     });
-  }, [engine, publishFallback, room, roomTimelineSet, threadId, threadTimelineSet]);
+  }, [engine, publishSupplement, room, roomTimelineSet, threadId, threadTimelineSet]);
 
   useLayoutEffect(
     () =>
       room.observeMountedRedactionTarget?.(
         (id) => {
-          const current = fallbackThreadEventsRef.current;
-          if (current.threadId !== threadId) return undefined;
-          return current.events.find(
-            (event) => event.getId() === id && !event.status && !!event.getSender()
-          );
+          const inputs = inputsRef.current;
+          if (inputs.threadId !== threadId) return undefined;
+          const matches = (event: MatrixEvent) =>
+            event.getId() === id && !event.status && !!event.getSender();
+          return inputs.live.find(matches) ?? inputs.cache.find(matches);
         },
         (redaction) => {
           const id = redaction.getAssociatedId();
           if (!id) return;
-          const current = fallbackThreadEventsRef.current;
           acceptedRedactions.current.byTarget.set(id, redaction);
           redactThreadOpenSeed(room, threadId, redaction);
-          const copies = new Map<MatrixEvent, MatrixEvent>();
-          const redact = (event: MatrixEvent) => {
-            if (event.getId() !== id || event.isRedacted()) return event;
-            const existing = copies.get(event);
-            if (existing) return existing;
-            // A new instance invalidates memoized message content without moving SDK rows.
-            const copy = new MatrixEvent({ ...event.event });
-            aggregateCachedRelationEvents(
-              [],
-              [threadTimelineSet, roomTimelineSet],
-              undefined,
-              applyCachedRedactions(room, [copy, redaction])
-            );
-            copies.set(event, copy);
-            return copy;
-          };
-          const events = current.events.map(redact);
-          const liveEvents =
-            current.events === current.liveEvents ? events : current.liveEvents.map(redact);
-          publishFallback({ ...current, events, liveEvents });
+          publishSupplement(inputsRef.current);
         }
       ),
-    [publishFallback, room, roomTimelineSet, threadId, threadTimelineSet]
+    [publishSupplement, room, threadId]
   );
 
   const getThreadRenderEvents = useCallback(
     (expectedThreadId: string) => {
-      const fallback = fallbackThreadEventsRef.current;
       if (openThreadIdRef.current !== expectedThreadId) return EMPTY_THREAD_EVENTS;
+      const current = supplementRef.current;
       // The SDK thread as it is now: the open's bootstrap can make it between two renders.
       return buildThreadEvents({
         room,
         threadId: expectedThreadId,
         thread: room.getThread(expectedThreadId),
-        fallbackEvents: fallback.threadId === expectedThreadId ? fallback.events : [],
+        fallbackEvents:
+          current.threadId === expectedThreadId ? current.events : EMPTY_THREAD_EVENTS,
         redactions: acceptedRedactions.current.byTarget,
         prefixEvents: EMPTY_THREAD_EVENTS,
         forkAt: undefined,
@@ -521,25 +528,15 @@ export const useThreadRenderState = ({
 
   const resetThreadRenderState = useCallback(
     (nextThreadId: string) => {
-      if (
-        !fallbackThreadEventsRef.current.events.length &&
-        !threadSupplementalRelationIdsRef.current.relationEventIds.size
-      )
-        return;
+      const { cache, live, relationIds } = inputsRef.current;
+      if (!cache.length && !live.length && !relationIds.size) return;
       threadEventIndexMapRef.current = new Map();
       ownThreadEventIndexMapRef.current = new Map();
-      threadSupplementalRelationIdsRef.current = {
-        threadId: nextThreadId,
-        relationEventIds: new Set(),
-      };
-      const nextFallbackState = {
-        threadId: nextThreadId,
-        events: [],
-        liveEvents: [],
-      };
-      publishFallback(nextFallbackState);
+      const inputs = emptyInputs(nextThreadId);
+      inputsRef.current = inputs;
+      publishSupplement(inputs);
     },
-    [publishFallback]
+    [publishSupplement]
   );
 
   useEffect(() => {
@@ -564,10 +561,7 @@ export const useThreadRenderState = ({
     };
   }, [room, setSupplementalThreadEvents, threadId]);
 
-  const fallbackEvents =
-    fallbackThreadEventsState.threadId === threadId
-      ? fallbackThreadEventsState.events
-      : EMPTY_THREAD_EVENTS;
+  const fallbackEvents = supplement.threadId === threadId ? supplement.events : EMPTY_THREAD_EVENTS;
 
   const sdkEvents = useMemo(() => {
     void threadEventRefreshTick;
