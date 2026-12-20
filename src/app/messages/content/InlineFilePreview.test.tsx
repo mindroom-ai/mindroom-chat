@@ -60,6 +60,7 @@ const downloadName = `Download ${shownName}`;
 const url = 'mxc://example.org/aurora';
 const fullView = (name: string) => `Full view: ${name}`;
 const manualLimit = 1_048_576;
+const fullLimit = 10 * 1024 * 1024;
 const oversizeSource = 'x'.repeat(manualLimit + 1);
 const diff = '--- a/orbit.txt\n+++ b/orbit.txt\n@@ -1,3 +1,3 @@\n-old\n+new\u202e\n context\n';
 const brokenPeekSource = '{"station":"North","reading":42}';
@@ -140,36 +141,78 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(download).toHaveBeenCalledOnce();
 });
 
+const htmlName = 'report.html';
+const htmlCard = (size?: number) => (
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body={htmlName}
+      mimeType="text/html"
+      url={url}
+      size={size}
+      autoPreview
+      renderRow={(actions) => <div>{actions}</div>}
+    >
+      <button type="button">Download report</button>
+    </InlineFilePreview>
+  </MatrixClientProvider>
+);
+
 it('only opens HTML in the full viewer, even with auto-load enabled', async () => {
-  const name = 'quarterly-report.html';
   const text = '<style>h1 { color: navy; }</style><h1>Project metrics</h1>';
   provideFile(text);
-  const { container } = render(
-    <MatrixClientProvider value={client}>
-      <InlineFilePreview
-        client={client}
-        body={name}
-        mimeType="text/html"
-        url="mxc://example.org/report"
-        size={text.length}
-        autoPreview
-        renderRow={(actions) => <div>{actions}</div>}
-      >
-        <button type="button">Download report</button>
-      </InlineFilePreview>
-    </MatrixClientProvider>
-  );
+  const { container } = render(htmlCard(text.length));
   expect(download).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
   expect(embedded(container)).toBeNull();
 
-  click(`Open ${name}`);
-  const opened = await screen.findByRole('dialog', { name });
+  click(`Open ${htmlName}`);
+  const opened = await screen.findByRole('dialog', { name: htmlName });
   expect(within(opened).getByRole('tab', { name: 'Rendered', selected: true })).toBeTruthy();
-  expect(opened.querySelector('iframe')?.title).toBe(name);
+  expect(opened.querySelector('iframe')?.title).toBe(htmlName);
   expect(embedded(container)).toBeNull();
   expect(download).toHaveBeenCalledOnce();
 });
+
+it('offers an unrestricted download immediately on Open for advertised oversized HTML', async () => {
+  const original = new Blob(['<p>Report</p>'], { type: DOWNLOAD_MIME_TYPE });
+  download.mockResolvedValue(original);
+  render(htmlCard(fullLimit + 1));
+  click(`Open ${htmlName}`);
+  const viewer = within(screen.getByRole('dialog', { name: htmlName }));
+  expect(viewer.getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+  expect(download).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(viewer.getByRole('button', { name: 'Download' }));
+  });
+  expect(download).toHaveBeenCalledExactlyOnceWith(
+    client,
+    expect.objectContaining({ mxcUri: url, mimeType: DOWNLOAD_MIME_TYPE })
+  );
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(original, htmlName);
+  fireEvent.click(viewer.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each([undefined, 42])(
+  'checks actual HTML bytes before decoding (declared size %s)',
+  async (size) => {
+    const blob = await new Response('<p>Report</p>').blob();
+    Object.defineProperty(blob, 'size', { value: fullLimit + 1 });
+    const decode = vi.spyOn(blob, 'arrayBuffer');
+    download.mockResolvedValue(blob);
+    render(htmlCard(size));
+    await act(async () => {
+      click(`Open ${htmlName}`);
+    });
+    expect(screen.getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+    expect(decode).not.toHaveBeenCalled();
+    expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
+      signal: expect.any(AbortSignal),
+      maxBytes: fullLimit,
+    });
+  }
+);
 
 const encryption: EncryptedAttachmentInfo = {
   v: 'v2',
@@ -375,11 +418,11 @@ it('goes directly to the viewer for a known file over 1 MiB', async () => {
   expect(download).toHaveBeenCalledExactlyOnceWith(
     client,
     expect.objectContaining({ mxcUri: url }),
-    { signal: expect.any(AbortSignal) }
+    { signal: expect.any(AbortSignal), maxBytes: fullLimit }
   );
 });
 
-it('opens an unknown-size file without a bounded probe and drops oversized text on close', async () => {
+it('opens an unknown-size file with the full limit and drops non-inline text on close', async () => {
   provideFile(oversizeSource);
   provideFile(oversizeSource);
   render(card(undefined));
@@ -389,7 +432,7 @@ it('opens an unknown-size file without a bounded probe and drops oversized text 
   expect(download).toHaveBeenCalledExactlyOnceWith(
     client,
     expect.objectContaining({ mxcUri: url }),
-    { signal: expect.any(AbortSignal) }
+    { signal: expect.any(AbortSignal), maxBytes: fullLimit }
   );
   fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
@@ -416,17 +459,20 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('opens the full viewer when a fresh preview click exceeds the manual byte limit', async () => {
-  download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
-  provideFile(oversizeSource);
+it('bounds the full viewer fallback when a fresh preview exceeds the manual byte limit', async () => {
+  download
+    .mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit))
+    .mockRejectedValueOnce(new AttachmentByteLimitError(fullLimit));
   const { container } = render(card(undefined, false));
 
   click('Preview');
-  expect(await dialog()).toBeTruthy();
+  expect(within(await dialog()).getByRole('alert').textContent).toMatch(
+    /exceeds the preview limits/
+  );
   expect(embedded(container)).toBeNull();
   expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([
     manualLimit,
-    undefined,
+    fullLimit,
   ]);
 });
 
@@ -674,10 +720,8 @@ it.each(['table', 'full view', 'card', 'dialog'] as const)(
   }
 );
 
-it('drops the byte-limit result only when a filename edit crosses the structured boundary', async () => {
-  const limit = 10 * 1024 * 1024;
-  download.mockRejectedValueOnce(new AttachmentByteLimitError(limit));
-  provideFile('plain source');
+it('keeps the preview limit across filename edits, including a switch to plain text', async () => {
+  download.mockRejectedValue(new AttachmentByteLimitError(fullLimit));
   const { rerender } = render(peekCard('report.tsv', 'text/plain'));
   click('Open report.tsv');
   expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds the preview limits/);
@@ -691,12 +735,15 @@ it('drops the byte-limit result only when a filename edit crosses the structured
   expect(screen.queryByRole('dialog')).toBeNull();
   click('Open renamed.txt');
   const opened = await screen.findByRole('dialog', { name: 'renamed.txt' });
-  expect(opened.querySelector('pre code')?.textContent).toBe('plain source');
-  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([limit, undefined]);
+  expect(within(opened).getByRole('alert')).toBeTruthy();
+  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([
+    fullLimit,
+    fullLimit,
+  ]);
 });
 
 it('enforces a hard structured-text download cap and still offers an original download', async () => {
-  download.mockRejectedValueOnce(new AttachmentByteLimitError(10 * 1024 * 1024));
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(fullLimit));
   render(peekCard());
   click('Open report.csv');
   const opened = await screen.findByRole('dialog', { name: 'report.csv' });
@@ -704,6 +751,6 @@ it('enforces a hard structured-text download cap and still offers an original do
   expect(within(opened).getByRole('button', { name: 'Download' }).textContent).toBe('Download');
   expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
     signal: expect.any(AbortSignal),
-    maxBytes: 10 * 1024 * 1024,
+    maxBytes: fullLimit,
   });
 });

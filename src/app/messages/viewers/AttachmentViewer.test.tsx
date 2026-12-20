@@ -8,17 +8,23 @@ import { describeAttachment } from './attachmentDock';
 import { AttachmentViewer } from './AttachmentViewer';
 import type { WorkbookViewerProps } from './lazyAttachmentViewers';
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: vi.fn(),
 }));
 vi.mock('./lazyAttachmentViewers', () => ({
   LazyXlsxViewer: ({ blob }: WorkbookViewerProps) => <div>{blob.size} bytes</div>,
 }));
 
-afterEach(cleanup);
+const download = vi.mocked(downloadCachedAttachment);
+const client = createClient({ baseUrl: 'https://example.org' });
+
+afterEach(() => {
+  cleanup();
+  download.mockReset();
+});
 
 it('keeps a workbook preview through equivalent descriptors and reloads it for a new owner', async () => {
-  const client = createClient({ baseUrl: 'https://example.org' });
   const url = 'mxc://example.org/workbook';
   const view = (eventId: string) => (
     <MatrixClientProvider value={client}>
@@ -37,7 +43,6 @@ it('keeps a workbook preview through equivalent descriptors and reloads it for a
       />
     </MatrixClientProvider>
   );
-  const download = vi.mocked(downloadCachedAttachment);
   download.mockResolvedValueOnce(new Blob(['first'])).mockResolvedValue(new Blob(['second']));
 
   const { rerender } = render(view('$first'));
@@ -57,4 +62,34 @@ it('keeps a workbook preview through equivalent descriptors and reloads it for a
     }),
     expect.objectContaining({ signal: expect.any(AbortSignal) })
   );
+});
+
+it.each([true, false])('bounds HTML opened in Raw mode (embedded: %s)', async (embedded) => {
+  const limit = 10 * 1024 * 1024;
+  const blob = await new Response('<p>Report</p>').blob();
+  Object.defineProperty(blob, 'size', { value: limit + 1 });
+  const decode = vi.spyOn(blob, 'arrayBuffer');
+  download.mockResolvedValueOnce(blob);
+  const descriptor = describeAttachment(
+    { url: 'mxc://example.org/report', mimeType: 'text/html' },
+    'html',
+    'report.html'
+  );
+  render(
+    <MatrixClientProvider value={client}>
+      <AttachmentViewer
+        descriptor={descriptor}
+        embedded={embedded}
+        mode="raw"
+        requestClose={vi.fn()}
+      />
+    </MatrixClientProvider>
+  );
+  expect((await screen.findByRole('alert')).textContent).toMatch(/exceeds the preview limits/);
+  expect(decode).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
+    signal: expect.any(AbortSignal),
+    maxBytes: limit,
+  });
 });
