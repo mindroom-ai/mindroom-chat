@@ -1,7 +1,9 @@
 import { MatrixEvent, Room, createClient } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { buildCanvasResponseContent, buildCanvasResponsePreview } from '../messages/canvas/canvasMessages';
+import { withLongTextSidecarMetadata } from '../matrix/protocol/longText';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import { projectRecallMessage, splitRecallText } from './recallSources';
+import { projectRecallMessage, projectRecallTitle, splitRecallText } from './recallSources';
 
 const roomId = '!r:example.test';
 const sender = '@writer:example.test';
@@ -210,4 +212,40 @@ it('uses the full text of a locally available sidecar instead of duplicating its
     }
   );
   expect(result).toMatchObject({ text: 'Full downloaded prose', revision: '$long' });
+});
+
+const canvasAnswer = buildCanvasResponseContent(
+  { eventId: '$canvas', revisionEventId: '$canvas', agentUserId: '@agent:example.test', agentName: 'Agent' },
+  { data: { choice: 'Private form data' }, label: 'Form answer' }
+);
+
+it('does not project inline canvas answers or edits that replace or conceal an answer', () => {
+  const { 'm.relates_to': _reply, ...answer } = canvasAnswer;
+  const inline = event('$reply', answer.body, answer);
+  const plain = event('$reply', 'Ordinary prose');
+  const asEdit = (replacement: object) => event('$edit', '* Edit', {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+    'm.new_content': replacement,
+  }, sender, 2);
+  expect(projectRecallMessage(room, plain, [], undefined, new Set())?.text).toBe('Ordinary prose');
+  expect(projectRecallMessage(room, inline, [], undefined, new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, plain, [asEdit(answer)], undefined, new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, inline, [asEdit(plain.getContent())], undefined, new Set())).toBeUndefined();
+  const summary = event('$title', 'Form answer', {
+    msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: 'Form answer' },
+  });
+  expect(projectRecallTitle(room, inline, summary, [], new Set())).toBeUndefined();
+});
+
+it('excludes a marked canvas sidecar before reading it and also excludes a hydrated marker', async () => {
+  const { 'm.relates_to': _reply, ...preview } = buildCanvasResponsePreview(canvasAnswer);
+  const file = (fields: Record<string, unknown> & { body: string }) => event('$file', fields.body, {
+    ...withLongTextSidecarMetadata(fields, 50_000), msgtype: 'm.file', url: 'mxc://example.test/blob',
+  });
+  const read = vi.fn(async () => canvasAnswer);
+  const project = (item: MatrixEvent) => projectRecallMessage(room, item, [], undefined, new Set(), client, read);
+  expect(await project(file(preview))).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  expect(await project(file({ body: 'Unmarked preview' }))).toBeUndefined();
+  expect(read).toHaveBeenCalledOnce();
 });

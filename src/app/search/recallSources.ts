@@ -7,7 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import parseHtml from 'html-dom-parser';
-import { isTag, isText, type ChildNode } from 'domhandler';
+import type { ChildNode } from 'domhandler';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequestPreview';
 import { COMPACTION_NOTICE_CONTENT_KEY } from '../matrix/protocol/compactions';
@@ -20,8 +20,8 @@ import {
   LONG_TEXT_CONTINUATION_NOTE,
   type LongTextSource,
 } from '../matrix/protocol/longText';
-import { getReplySlot } from '../messages/agent-run/replyDom';
-import { withoutLeadingToolBlocks } from '../messages/agent-run/toolRefDom';
+import { walkMessageProse } from '../messages/agent-run/visibleMessageProse';
+import { CANVAS_RESPONSE_KEY } from '../messages/canvas/canvasMessages';
 import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
 import { getMediaCaption } from '../messages/content/bodyUrls';
 import { isRecord } from '../lib/isRecord';
@@ -66,26 +66,28 @@ export const recallRoomVisible = (mx: MatrixClient, room: Room) =>
   !isRoomArchived(room.getAccountData('io.mindroom.archived')?.getContent()) &&
   !room.currentState.getStateEvents(EventType.RoomTombstone, '');
 
-const visibleHtml = (nodes: readonly ChildNode[], tools: boolean): string =>
-  nodes
-    .map((node) => {
-      if (isText(node)) return node.data;
+const visibleHtml = (nodes: readonly ChildNode[], tools: boolean) => {
+  let text = '';
+  walkMessageProse(nodes, tools, undefined, {
+    text: (value) => {
+      text += value;
+    },
+    element: ({ name, attribs }, context, children) => {
       if (
-        !isTag(node) ||
-        ['mx-reply', 'script', 'style', 'template'].includes(node.name) ||
-        'hidden' in node.attribs ||
-        'data-mx-spoiler' in node.attribs ||
-        node.attribs['aria-hidden'] === 'true' ||
-        !!getReplySlot(node)
+        ['mx-reply', 'script', 'style', 'template'].includes(name) ||
+        'hidden' in attribs ||
+        'data-mx-spoiler' in attribs ||
+        attribs['aria-hidden'] === 'true'
       )
-        return '';
-      const text = visibleHtml(
-        tools ? withoutLeadingToolBlocks(node) : node.children,
-        tools && (node.name === 'div' || node.name === 'details')
-      );
-      return /^(p|div|li|h[1-6]|br|pre|tr|blockquote)$/.test(node.name) ? ` ${text} ` : text;
-    })
-    .join('');
+        return;
+      const block = /^(p|div|li|h[1-6]|br|pre|tr|blockquote)$/.test(name);
+      if (block) text += ' ';
+      children(context);
+      if (block) text += ' ';
+    },
+  });
+  return text;
+};
 
 const clean = (text: string) =>
   text
@@ -112,6 +114,7 @@ const hiddenKeys = [
   MINDROOM_SECRET_REQUEST_KEY,
   COMPACTION_NOTICE_CONTENT_KEY,
   CHAT_UI_ACTION_KEY,
+  CANVAS_RESPONSE_KEY,
   MINDROOM_TOOL_APPROVAL_EVENT,
   'io.mindroom.handoff',
 ];
@@ -198,6 +201,7 @@ export function projectRecallMessage(
   );
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
   const sidecar = getLongTextSource(effective);
+  if (sidecar && hidden(sidecar.previewContent)) return undefined;
   if (!sidecar && !textType(effective) && !mediaCaption(effective)) return undefined;
   const fromAgent = isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);
   const build = (hydrated?: Record<string, unknown>): RecallDocument | undefined => {
