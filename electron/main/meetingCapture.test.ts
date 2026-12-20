@@ -171,7 +171,11 @@ describe('meeting capture host', () => {
     helper.emitMessage({ type: 'prompt-dismissed', offerId: old });
     helper.emitMessage({ type: 'capture-error', offerId: old, errorCode: 'CAPTURE_FAILED' });
     helper.emitMessage({ ...session, offerId: old, manual: false });
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    expect(helper.commands.at(-1)).toEqual({
+      type: 'stop',
+      sessionId: session.sessionId,
+      silentEnd: true,
+    });
     expect(events.map(({ type }) => type)).not.toContain('prompt-dismissed');
     expect(manager.status().activeSession).toBeNull();
     helper.emitMessage({ ...session, offerId: current, manual: true });
@@ -213,7 +217,11 @@ describe('meeting capture host', () => {
       destinationId: 'not-selected',
     });
     expect(manager.status().activeSession).toBeNull();
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: 'wrong-session' });
+    expect(helper.commands.at(-1)).toEqual({
+      type: 'stop',
+      sessionId: 'wrong-session',
+      silentEnd: true,
+    });
     helper.emitMessage({ ...session, manual: true });
     helper.emitMessage(stretch);
     helper.emitMessage({ ...stretch, source: 'remote' });
@@ -299,7 +307,11 @@ describe('meeting capture host', () => {
     manager.configure({ ...config, enabled: false });
     helper.emitMessage(session);
     expect(manager.status().activeSession).toBeNull();
-    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    expect(helper.commands.at(-1)).toEqual({
+      type: 'stop',
+      sessionId: session.sessionId,
+      silentEnd: true,
+    });
   });
 
   it('keeps the consented session and its final audio when only the watcher is disabled', () => {
@@ -321,6 +333,31 @@ describe('meeting capture host', () => {
       reason: 'user-stop',
     });
     expect(events.slice(-2).map(({ type }) => type)).toEqual(['audio-stretch', 'session-ended']);
+  });
+
+  it('discards a renderer-rejected session without forwarding speech or retaining its destination', () => {
+    const { helper, manager, events, focus } = fixture();
+    manager.configure(config);
+    helper.emitMessage(session);
+
+    manager.control('stop', session.sessionId, true);
+    const stop = { type: 'stop', sessionId: session.sessionId, silentEnd: true };
+    expect(helper.commands.at(-1)).toEqual(stop);
+    helper.emitMessage(stretch);
+    helper.emitMessage({
+      type: 'session-ended',
+      sessionId: session.sessionId,
+      reason: 'user-stop',
+    });
+
+    expect(events.filter(({ type }) => type !== 'status').map(({ type }) => type)).toEqual([
+      'session-started',
+      'session-ended',
+    ]);
+    manager.updateCompletion(session.sessionId, 'preparing');
+    expect(helper.commands.at(-1)).toEqual(stop);
+    helper.emitMessage({ type: 'open-destination', roomId: destination.id });
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(
@@ -449,7 +486,7 @@ describe('meeting capture host', () => {
       expect(manager.status().activeSession).toBeNull();
       expect(events.map(({ type }) => type)).not.toContain('session-started');
       expect(helper.commands.slice(2)).toEqual([
-        { type: 'stop', sessionId: session.sessionId },
+        { type: 'stop', sessionId: session.sessionId, silentEnd: true },
         helper.commands[1],
       ]);
     }
@@ -520,12 +557,14 @@ describe('meeting capture host', () => {
       roomId: destination.id,
       destinationLabel: 'Wrong',
       eventId: '$post',
+      partial: true,
     });
     expect(helper.commands.at(-1)).toEqual({
       type: 'notify-saved',
       sessionId: session.sessionId,
       roomId: destination.id,
       eventId: '$post',
+      partial: true,
       destinationLabel: destination.label,
     });
     helper.emitMessage({ type: 'open-destination', roomId: '!other:example.test', threadId: null });
@@ -537,6 +576,39 @@ describe('meeting capture host', () => {
       roomId: destination.id,
       threadId: '$post',
     });
+  });
+
+  it('forwards only the current ended session’s completion and never restarts the helper', () => {
+    const { helper, manager, spawn } = fixture();
+    manager.configure(config);
+    helper.emitMessage(session);
+    const initial = helper.commands.length;
+    manager.updateCompletion(session.sessionId, 'preparing');
+    expect(helper.commands).toHaveLength(initial);
+    const end = { type: 'session-ended', sessionId: session.sessionId, reason: 'user-stop' };
+    helper.emitMessage(end);
+    manager.updateCompletion('stale', 'preparing');
+    manager.updateCompletion(session.sessionId, 'preparing');
+    expect(helper.commands.slice(initial)).toEqual([
+      { type: 'update-completion', sessionId: session.sessionId, stage: 'preparing' },
+    ]);
+    manager.updateCompletion(session.sessionId, 'unconfirmed');
+    expect(helper.commands.at(-1)).toMatchObject({
+      type: 'update-completion',
+      stage: 'unconfirmed',
+    });
+    const closed = helper.commands.length;
+    manager.updateCompletion(session.sessionId, 'preparing');
+    manager.notifySaved(session.sessionId, {
+      roomId: destination.id,
+      destinationLabel: '',
+      eventId: '$late',
+    });
+    expect(helper.commands).toHaveLength(closed);
+    manager.release();
+    manager.updateCompletion(session.sessionId, 'failed');
+    expect(helper.commands.at(-1)).toEqual({ type: 'quit' });
+    expect(spawn).toHaveBeenCalledOnce();
   });
 
   it('crashes fail closed and never restart; owner release drops stale helper data and kills a hung helper', () => {
@@ -682,6 +754,35 @@ it('isolates, validates and coalesces live frames without changing capture statu
   expect(manager.inputDevices(sessionId)).toMatchObject({ revision: 2, running: false });
   expect(manager.setInputDevice(sessionId, 2, micId)).toBe(false);
   expect(events).toHaveLength(eventCount);
+});
+
+it('forwards native stopping only for the live session, before final speech and end', async () => {
+  const { helper, manager, events } = fixture();
+  const telemetry = vi.fn();
+  manager.setLiveSink({ devices: vi.fn(), telemetry });
+  manager.configure(config);
+  helper.emitMessage(session);
+  helper.emitMessage(inventory);
+  const stopping = { type: 'session-stopping', sessionId };
+  helper.emitMessage({ ...stopping, sessionId: 'old-session' });
+  expect(manager.inputDevices(sessionId)).not.toBeNull();
+  helper.emitMessage(meter);
+  helper.emitMessage(stopping);
+  helper.emitMessage(stopping);
+  await Promise.resolve();
+  expect(manager.inputDevices(sessionId)).toBeNull();
+  expect(telemetry).not.toHaveBeenCalled();
+  expect(manager.status().activeSession?.sessionId).toBe(sessionId);
+  expect(events.filter(({ type }) => type === 'session-stopping')).toEqual([stopping]);
+
+  helper.emitMessage(stretch);
+  helper.emitMessage({ type: 'session-ended', sessionId, reason: 'user-stop' });
+  helper.emitMessage(stopping);
+  expect(events.slice(-3).map(({ type }) => type)).toEqual([
+    'session-stopping',
+    'audio-stretch',
+    'session-ended',
+  ]);
 });
 
 it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(

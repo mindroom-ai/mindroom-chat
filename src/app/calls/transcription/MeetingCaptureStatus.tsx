@@ -7,6 +7,7 @@ import type {
   MeetingCaptureTelemetry,
   MeetingInputDevices,
 } from '../../lib/meetingCaptureTypes';
+import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Select } from '../../ui/kit/Select';
 import { KitButton } from '../../ui/kit/Button';
 import {
@@ -24,8 +25,8 @@ const glyph = {
   consent: Icons.Info,
   saved: Icons.Check,
   checking: Icons.Clock,
-  stopping: Icons.Clock,
-  finishing: Icons.Clock,
+  savedWithGaps: Icons.Warning,
+  empty: Icons.Info,
 };
 
 const issueKind = (issue: CaptureProblem) => {
@@ -219,28 +220,63 @@ function MeetingLiveControls({
   );
 }
 
+function MeetingWaitTime({ since }: { since: number }) {
+  const { t, i18n } = useTranslation();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  const digits = new Intl.NumberFormat(i18n.language, {
+    useGrouping: false,
+    minimumIntegerDigits: 2,
+  });
+  return (
+    <time
+      dir="ltr"
+      className={css.WaitTime}
+      dateTime={`PT${seconds}S`}
+      title={t(`${copy}.elapsed`)}
+    >
+      {`${digits.format(Math.floor(seconds / 60))}:${digits.format(seconds % 60)}`}
+    </time>
+  );
+}
+
 export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const { t } = useTranslation();
-  const { state, controller, canRecover } = useRoomMeetingCapture();
-  if (!controller || state?.roomId !== roomId) return null;
-  const { recording, stopping, finishing, result, pending, prompting, issue, gap } = state;
-  const unconfirmed = issue === 'deliveryUnconfirmed';
+  const { state, controller, dismiss, openResult, canRecover } = useRoomMeetingCapture();
+  if (!controller || state?.roomId !== roomId || state.dismissed) return null;
+  const {
+    recording,
+    stopping,
+    finishing,
+    progress,
+    result,
+    pending,
+    prompting,
+    issue,
+    gap,
+    empty,
+  } = state;
   const message = result
-    ? 'saved'
-    : unconfirmed
-      ? undefined
-      : stopping
-        ? 'stopping'
-        : finishing
-          ? 'finishing'
-          : recording?.phase === 'live' || recording?.phase === 'paused'
-            ? recording.phase
-            : prompting
-              ? 'consent'
-              : pending || recording
-                ? 'checking'
-                : undefined;
-  if (!message && !issue && !gap) return null;
+    ? gap
+      ? 'savedWithGaps'
+      : 'saved'
+    : recording?.phase === 'live' || recording?.phase === 'paused'
+      ? recording.phase
+      : prompting
+        ? 'consent'
+        : pending || recording
+          ? 'checking'
+          : empty
+            ? 'empty'
+            : undefined;
+  const phase = progress?.stage;
+  const statusKey = phase ?? message;
+  const dismissible = !recording && !pending && !prompting && !progress;
+  if (!statusKey && !issue && !gap) return null;
 
   const problem = issue && t(`${copy}.issue.${issueKind(issue)}`);
   const gapNotice = gap && t(`${copy}.gap`);
@@ -252,7 +288,7 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const next = result
     ? {
         label: t(`${copy}.open`),
-        run: () => controller.open(result.destination.id, result.eventId),
+        run: () => openResult?.(result),
       }
     : permission
       ? {
@@ -266,13 +302,25 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
     <div className={css.Strip} data-meeting-capture="">
       <div className={css.Details}>
         <div className={css.State}>
-          <span aria-hidden className={css.Signal} data-phase={message}>
-            <Icon src={message ? glyph[message] : Icons.Warning} size="100" />
-          </span>
+          {phase ? (
+            <span className={css.Signal} role="progressbar" aria-label={t(`${copy}.${phase}`)}>
+              <span className={css.ProgressRing} />
+            </span>
+          ) : (
+            <span aria-hidden className={css.Signal} data-phase={message ?? 'warning'}>
+              <Icon src={message ? glyph[message] : Icons.Warning} size="100" />
+            </span>
+          )}
           <Text as="span" size="B300" role="status">
-            {message ? t(`${copy}.${message}`) : problem || gapNotice}
+            {statusKey ? t(`${copy}.${statusKey}`) : problem || gapNotice}
           </Text>
+          {progress && <MeetingWaitTime since={progress.since} />}
         </div>
+        {phase && phase !== 'stopping' && (
+          <Text as="span" size="T200" className={css.Stopped}>
+            {t(`${copy}.stopped`)}
+          </Text>
+        )}
         {destination && (
           <div className={css.Context}>
             {recording && (
@@ -285,12 +333,12 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             </Text>
           </div>
         )}
-        {message && problem && (
+        {statusKey && problem && (
           <Text as="span" size="T200" role="alert">
             {problem}
           </Text>
         )}
-        {gapNotice && (message || problem) && (
+        {gapNotice && (statusKey || problem) && (
           <Text as="span" size="T200">
             {gapNotice}
           </Text>
@@ -304,7 +352,7 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
           hasPermissionAction={Boolean(permission)}
         />
       )}
-      {(recording || next) && (
+      {(recording || next || dismissible) && (
         <div className={css.Actions}>
           {recording && (
             <>
@@ -337,6 +385,13 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             >
               {next.label}
             </KitButton>
+          )}
+          {dismissible && (
+            <DialogCloseButton
+              iconSize="100"
+              label={t(`${copy}.dismissStatus`)}
+              onClick={() => dismiss?.(state)}
+            />
           )}
         </div>
       )}

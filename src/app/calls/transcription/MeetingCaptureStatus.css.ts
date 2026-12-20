@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
@@ -9,12 +9,14 @@ const wrap = {
   flexWrap: 'wrap',
   gap: config.space.S200,
 } as const;
+const narrow = '(max-width: 25rem)';
 
 export const Strip = style([
   glassSurface({ variant: 'SurfaceVariant' }),
   glassOutline,
   wrap,
   {
+    containerType: 'inline-size',
     position: 'relative',
     flexShrink: 0,
     marginInline: config.space.S300,
@@ -24,12 +26,26 @@ export const Strip = style([
     borderRadius: corner.composer,
     overflowWrap: 'anywhere',
     color: color.SurfaceVariant.OnContainer,
+    '@media': {
+      // Keep the shared Dismiss button's extended touch target inside the strip, even at low zoom.
+      '(pointer: coarse)': { paddingInlineEnd: `max(${config.space.S200}, 15px)` },
+    },
   },
 ]);
 
 // Controls can move to their own trailing line instead of squeezing out the status.
-export const Details = style([wrap, { flex: `1 1 ${toRem(200)}`, minInlineSize: 0 }]);
-export const Actions = style([wrap, { marginInlineStart: 'auto', justifyContent: 'flex-end' }]);
+export const Details = style([
+  wrap,
+  {
+    flex: `1 1 ${toRem(200)}`,
+    minInlineSize: 0,
+    '@container': { [narrow]: { flexBasis: toRem(160), rowGap: config.space.S100 } },
+  },
+]);
+export const Actions = style([
+  wrap,
+  { marginInlineStart: 'auto', justifyContent: 'flex-end', maxInlineSize: '100%' },
+]);
 export const Action = style({ selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } });
 
 const inline = { display: 'flex', alignItems: 'center', minInlineSize: 0 } as const;
@@ -45,8 +61,30 @@ export const Signal = style({
   selectors: {
     '&[data-phase="live"]': { color: color.Critical.Main },
     '&[data-phase="saved"]': { color: color.Success.Main },
+    '&[data-phase="savedWithGaps"], &[data-phase="warning"]': { color: color.Warning.Main },
   },
 });
+
+const spin = keyframes({ to: { transform: 'rotate(1turn)' } });
+export const ProgressRing = style({
+  inlineSize: toRem(13),
+  blockSize: toRem(13),
+  border: '2px solid color-mix(in srgb, currentColor 30%, transparent)',
+  borderBlockStartColor: 'currentColor',
+  borderRadius: config.radii.Pill,
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': { animation: `${spin} 1s linear infinite` },
+  },
+});
+export const WaitTime = style({
+  flex: 'none',
+  fontVariantNumeric: 'tabular-nums',
+  fontSize: toRem(12),
+  color: color.SurfaceVariant.OnContainer,
+  minInlineSize: '5ch',
+});
+// Don't let shorter phase copy pull the context up and shift the conversation header.
+export const Stopped = style({ '@container': { [narrow]: { flexBasis: '100%' } } });
 
 export const Context = style([inline, { gap: config.space.S100 }]);
 export const App = style({

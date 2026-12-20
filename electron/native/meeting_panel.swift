@@ -1,97 +1,6 @@
 import AppKit
 import CoreFoundation
-
-@MainActor
-private final class MeetingPanelWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-}
-
-@MainActor
-private final class MeetingButton: NSButton {
-    var perform: (() -> Void)?
-    @objc func invoke() { perform?() }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var needsPanelToBecomeKey: Bool { true }
-}
-
-@MainActor
-private final class MeetingPicker: NSPopUpButton {
-    var changed: (() -> Void)?
-    private var micMenu: MeetingMicMenu?
-    var micPin: MeetingInputPin? {
-        let index = indexOfSelectedItem - 1
-        guard let inputs = micMenu?.inputs, inputs.indices.contains(index) else { return nil }
-        return inputs[index].pin
-    }
-
-    func updateMics(_ choices: MeetingMicMenu, selected: MeetingInputPin?) {
-        if choices != micMenu {
-            while numberOfItems > 1 { removeItem(at: numberOfItems - 1) }
-            for input in choices.inputs { menu?.addItem(NSMenuItem(title: choices.title(input), action: nil, keyEquivalent: "")) }
-            micMenu = choices
-        }
-        let index = choices.inputs.firstIndex { $0.pin == selected }.map { $0 + 1 } ?? 0
-        if indexOfSelectedItem != index { selectItem(at: index) }
-    }
-    @objc func invoke() { changed?() }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var needsPanelToBecomeKey: Bool { true }
-}
-
-@MainActor
-private final class MeetingGlass: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-@MainActor
-private final class MeetingSurface: NSView {
-    private var dragStart: (pointer: NSPoint, frame: NSRect)?
-    private var moved = false
-    var dragging: Bool { dragStart != nil }
-    var saveAnchor: ((CGPoint?) -> Void)?
-    var rowWidths = [NSLayoutConstraint]()
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        dragStart = window.map { (NSEvent.mouseLocation, $0.frame) }
-        moved = false
-    }
-    override func mouseDragged(with event: NSEvent) {
-        let pointer = NSEvent.mouseLocation
-        guard let dragStart, let window, pointer != dragStart.pointer || moved,
-              let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? window.screen else { return }
-        // Use the original pointer offset, not the last (possibly clamped) window frame.
-        let frame = dragStart.frame.offsetBy(dx: pointer.x - dragStart.pointer.x, dy: pointer.y - dragStart.pointer.y)
-        let anchor = CGPoint(x: frame.maxX, y: frame.maxY)
-        if let fitted = meetingPanelFrame(size: frame.size, anchor: anchor, visibleFrames: [screen.visibleFrame]) {
-            moved = moved || fitted != window.frame
-            window.setFrame(fitted, display: true)
-        }
-    }
-    override func mouseUp(with event: NSEvent) {
-        dragStart = nil
-        saveAnchor?(moved ? window.map { CGPoint(x: $0.frame.maxX, y: $0.frame.maxY) } : nil)
-        moved = false
-    }
-}
-
-@MainActor
-private final class MeetingMeterTrack: NSView {
-    var level = 0.0 { didSet { if oldValue != level { needsDisplay = true } } }
-    override var intrinsicContentSize: NSSize { NSSize(width: 46, height: 4) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let rail = NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2)
-        NSColor.tertiaryLabelColor.setFill()
-        rail.fill()
-        rail.addClip()
-        let width = reduced ? 8 : bounds.width * level
-        NSColor.secondaryLabelColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: bounds.height), xRadius: 2, yRadius: 2).fill()
-    }
-}
+import QuartzCore
 
 @MainActor
 final class MeetingPanel {
@@ -101,7 +10,19 @@ final class MeetingPanel {
 
     private let panel = MeetingPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                           backing: .buffered, defer: false)
+    private let icon: NSImage?
+    private let showsCompletionProgress: Bool
+    private let strings: [String: String]
+    // This pin belongs only to the panel, not to capture or watcher activity.
+    private var ended: (id: String, destination: MeetingDestination)?
     private var timer: Timer?
+    #if MEETING_PANEL_TEST
+    var testWindow: NSPanel { panel }
+    var testExpiration: Timer? { timer }
+    #endif
+    private weak var progressDetail: NSTextField?
+    private weak var spinner: NSProgressIndicator?
+    private weak var stillProgress: NSImageView?
     private weak var promptStatus: NSTextField?
     private static let anchorKey = "meeting.panel.topRight.v1"
     private static let bluetoothWarning = "Using this Bluetooth mic may lower headphone audio quality."
@@ -120,15 +41,24 @@ final class MeetingPanel {
     private var selectedPromptApp: (() -> MeetingApp?)?
     private var updateCapture: ((CaptureState, Int, MeetingMicMenu, MeetingInputPin?, String?, String?, Bool) -> Void)?
     private var meterUpdate: ((MeetingLane, MeetingLane, Bool) -> Void)?
-    var showingToast: Bool { timer != nil }
+    private(set) var showingToast = false
 
-    init() {
+    init(icon: NSImage? = nil, showsCompletionProgress: Bool = true, languages: [String] = Locale.preferredLanguages) {
+        self.icon = icon
+        self.showsCompletionProgress = showsCompletionProgress
+        strings = languages.lazy.compactMap { code -> [String: String]? in
+            let language = Locale.Language(identifier: code)
+            let base = language.languageCode?.identifier ?? "en"
+            let key = base == "zh" && language.maximalIdentifier.contains("-Hant") ? "zh-TW" : base
+            return meetingPanelStrings[key]
+        }.first ?? meetingPanelStrings["en", default: [:]]
         panel.title = "Meeting transcription"
         panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.becomesKeyOnlyIfNeeded = true
@@ -138,8 +68,18 @@ final class MeetingPanel {
     }
 
     func hide() {
+        ended = nil
+        clearContent()
+    }
+
+    private func clearContent() {
         timer?.invalidate()
         timer = nil
+        showingToast = false
+        progressDetail = nil
+        spinner?.stopAnimation(nil)
+        spinner = nil
+        stillProgress = nil
         promptStatus = nil
         updateCapture = nil
         meterUpdate = nil
@@ -256,16 +196,26 @@ final class MeetingPanel {
         let state = label("", size: 14, bold: true)
         let indicator = label("●", size: 12)
         indicator.setAccessibilityElement(false)
+        let brand = MeetingBrand(icon: icon)
+        state.maximumNumberOfLines = 1
+        state.lineBreakMode = .byTruncatingTail
+        state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let duration = NSTextField(labelWithString: "00:00")
         duration.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         duration.textColor = .secondaryLabelColor
+        duration.alignment = .right
+        duration.setContentCompressionResistancePriority(.required, for: .horizontal)
         duration.setAccessibilityLabel("Elapsed recording time")
         duration.widthAnchor.constraint(equalToConstant: 52).isActive = true
-        let stopButton = button("Stop", stop)
-        stopButton.bezelColor = .systemRed
-        let toggleButton = button("Pause", toggle)
+        let stopButton = capsule("Stop", symbol: "stop.fill", style: .critical, stop)
+        let toggleButton = capsule("Pause", symbol: "pause.fill", toggle)
+        let pauseIcon = toggleButton.image
+        let resumeIcon = symbol("play.fill")
+        let toggleWidth = max(toggleButton.intrinsicContentSize.width, MeetingButton.capsuleWidth("Resume", image: resumeIcon))
+        toggleButton.widthAnchor.constraint(equalToConstant: toggleWidth).isActive = true
         let appLabel = NSTextField(labelWithString: "\(personal ? "Private" : "Shared") · \(app)")
-        appLabel.font = .systemFont(ofSize: 12)
+        appLabel.font = .systemFont(ofSize: 11.5)
+        appLabel.textColor = .secondaryLabelColor
         appLabel.lineBreakMode = .byTruncatingTail
         appLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         appLabel.toolTip = app
@@ -274,6 +224,13 @@ final class MeetingPanel {
             $0.widthAnchor.constraint(equalToConstant: 46).isActive = true
             $0.heightAnchor.constraint(equalToConstant: 4).isActive = true
             $0.setAccessibilityElement(false)
+        }
+        func meterCaption(_ title: String) -> NSTextField {
+            let caption = NSTextField(labelWithString: title)
+            caption.font = .systemFont(ofSize: 11)
+            caption.textColor = .secondaryLabelColor
+            caption.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return caption
         }
         let micName = NSTextField(labelWithString: "")
         micName.font = .systemFont(ofSize: 11)
@@ -294,6 +251,7 @@ final class MeetingPanel {
                 state.stringValue = status.rawValue
                 indicator.textColor = status == .recording ? .systemRed : .secondaryLabelColor
                 toggleButton.title = status == .paused ? "Resume" : "Pause"
+                toggleButton.image = status == .paused ? resumeIcon : pauseIcon
             }
             let time = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
             if duration.stringValue != time { duration.stringValue = time }
@@ -328,10 +286,10 @@ final class MeetingPanel {
             settingsButton.isHidden = !checkSystemAudio
             self?.refit()
         }
-        show([row([indicator, state, duration, NSView(), stopButton]),
-              row([appLabel, NSView(), toggleButton, button("Open room", open)]),
-              row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack]),
-              micPicker, note, confirmation, hints], width: 332, remember: true)
+        show([row([brand, indicator, state, NSView(), duration, toggleButton, stopButton]),
+              row([appLabel, NSView(), capsule("Open room", symbol: "arrow.up.right.square", open)]),
+              row([meterCaption("Mic"), micTrack, micName, NSView(), meterCaption("App"), appTrack]),
+              micPicker, note, confirmation, hints], width: 384, remember: true)
     }
 
     func tick(state: CaptureState, elapsed: Int, menu: MeetingMicMenu, pin: MeetingInputPin?,
@@ -344,78 +302,144 @@ final class MeetingPanel {
         meterUpdate?(mic, remote, checkSystemAudio)
     }
 
+    func stopping() {
+        let title = text("stopping")
+        show([label(title, size: 14, bold: true)], width: 304, remember: true)
+        announce(title)
+        // Draw before the synchronous audio teardown can stall AppKit's run loop.
+        panel.displayIfNeeded()
+        CATransaction.flush()
+    }
+
+    func finishing(session: String, destination: MeetingDestination) {
+        hide()
+        ended = (session, destination)
+        guard showsCompletionProgress else { return }
+        let indicator = NSProgressIndicator(frame: .zero)
+        indicator.style = .spinning
+        indicator.controlSize = .small
+        indicator.setAccessibilityElement(false)
+        let still = NSImageView(image: symbol("hourglass") ?? NSImage())
+        still.setAccessibilityElement(false)
+        still.contentTintColor = .secondaryLabelColor
+        let signal = NSView()
+        signal.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        signal.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        for icon in [indicator, still] as [NSView] {
+            icon.frame = NSRect(x: 1, y: 1, width: 16, height: 16)
+            signal.addSubview(icon)
+        }
+        spinner = indicator
+        stillProgress = still
+        let detail = label(text("sending"))
+        detail.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
+        progressDetail = detail
+        refreshAppearance()
+        completionCard(title: text("stopped"), detail: detail, signal: signal)
+        announce(detail.stringValue)
+        // Existing budgets: up to 120s to drain (including early admission), 15s to leave,
+        // and 90s to confirm in Matrix. Leave margin for the pipes and scheduling.
+        expire(after: 240) { panel in
+            panel.updateCompletion(session: session, stage: .unconfirmed)
+        }
+    }
+
+    func updateCompletion(session: String, stage: MeetingCompletionStage) {
+        guard ended?.id == session else { return }
+        if stage == .preparing {
+            guard let detail = progressDetail, detail.stringValue != text("preparing") else { return }
+            detail.stringValue = text("preparing")
+            refit()
+            announce(detail.stringValue)
+            return
+        }
+        ended = nil
+        guard progressDetail != nil else { return }
+        clearContent()
+        let title = text(stage.rawValue)
+        completionCard(title: title)
+        announce(title)
+        expire(after: 6)
+    }
+
+    func saved(session: String, room: String, event: String, partial: Bool, open: @escaping (String, String) -> Void) {
+        guard let ended, ended.id == session, ended.destination.id == room, !event.isEmpty else { return }
+        hide()
+        let title = text(partial ? "savedWithGaps" : "saved")
+        let action = capsule(text("open"), symbol: "arrow.up.right.square", style: .primary) {}
+        let icon = NSImageView(image: symbol(partial ? "exclamationmark.triangle.fill" : "checkmark.circle.fill") ?? NSImage())
+        icon.contentTintColor = partial ? .systemOrange : .systemGreen
+        icon.setAccessibilityElement(false)
+        let detail = label(partial ? "\(ended.destination.label)\n\(text("gap"))" : ended.destination.label)
+        completionCard(title: title, detail: detail, signal: icon, action: action)
+        onCard(action) { panel in
+            panel.hide()
+            open(ended.destination.id, event)
+        }
+        announce(title)
+        showingToast = true
+        expire(after: 6)
+    }
+
+    private func completionCard(title: String, detail: NSTextField? = nil, signal: NSView? = nil, action: NSButton? = nil) {
+        let close = capsule("", symbol: "xmark") {}
+        close.toolTip = text("dismissStatus")
+        close.setAccessibilityLabel(text("dismissStatus"))
+        close.keyEquivalent = "\u{1b}"
+        let heading = label(title, size: 14, bold: true)
+        var items = [row([signal, heading, NSView(), close].compactMap { $0 }) as NSView]
+        if let detail { items.append(detail) }
+        if let action { items.append(row([NSView(), action])) }
+        show(items, width: 304, remember: true)
+        onCard(close) { $0.clearContent() }
+    }
+
+    private func onCard(_ button: MeetingButton, perform: @escaping (MeetingPanel) -> Void) {
+        let content = panel.contentView
+        button.perform = { [weak self, weak content] in
+            guard let self, let content, self.panel.contentView === content else { return }
+            perform(self)
+        }
+    }
+
+    private func announce(_ message: String) {
+        guard panel.isVisible else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    func refreshAppearance() {
+        (panel.contentView as? MeetingSurface)?.updateAppearance()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        spinner?.isHidden = reduced
+        stillProgress?.isHidden = !reduced
+        if reduced { spinner?.stopAnimation(nil) } else { spinner?.startAnimation(nil) }
+    }
+
     func toast(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
         hide()
         var items: [NSView] = [label(text, size: 14, bold: true)]
         if let action, let perform { items.append(row([NSView(), button(action, perform)])) }
         show(items, width: 332)
-        let timer = Timer(timeInterval: 6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.hide() } }
+        showingToast = true
+        expire(after: 6)
+    }
+
+    private func expire(after seconds: TimeInterval, _ action: @escaping @MainActor @Sendable (MeetingPanel) -> Void = { $0.clearContent() }) {
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.timer === timer else { return }
+                action(self)
+            }
+        }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func label(_ text: String, size: CGFloat = 12, bold: Bool = false) -> NSTextField {
-        let view = NSTextField(wrappingLabelWithString: text)
-        view.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        view.textColor = bold ? .labelColor : .secondaryLabelColor
-        return view
-    }
-
-    private func button(_ title: String, _ action: @escaping () -> Void) -> MeetingButton {
-        let view = MeetingButton(title: title, target: nil, action: nil)
-        view.perform = action
-        view.target = view
-        view.action = #selector(MeetingButton.invoke)
-        view.bezelStyle = .rounded
-        view.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return view
-    }
-
-    private func picker(_ placeholder: String, options: [String]) -> MeetingPicker {
-        let view = MeetingPicker(frame: .zero, pullsDown: false)
-        view.target = view
-        view.action = #selector(MeetingPicker.invoke)
-        view.lineBreakMode = .byTruncatingTail
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.addItem(withTitle: placeholder)
-        view.menu?.autoenablesItems = false
-        view.item(at: 0)?.isEnabled = false
-        // AppKit skips duplicate titles in addItem; the selected index is the consent identity.
-        for title in options { view.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: "")) }
-        view.selectItem(at: 0)
-        view.setAccessibilityLabel(placeholder)
-        return view
-    }
-
-    private func row(_ views: [NSView]) -> NSStackView {
-        let stack = NSStackView(views: views)
-        stack.distribution = .fill
-        stack.alignment = .centerY
-        stack.spacing = 8
-        return stack
-    }
+    private func text(_ key: String) -> String { strings[key] ?? meetingPanelStrings["en"]?[key] ?? key }
 
     private func show(_ views: [NSView], width: CGFloat, remember: Bool = false) {
-        // Use an opaque surface when Reduce Transparency is on; don't dim the text or controls.
-        let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let surface = MeetingSurface(frame: .zero)
-        surface.wantsLayer = true
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.cornerRadius = 17
-        surface.layer?.masksToBounds = true
-        surface.layer?.borderWidth = 1
-        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
-            surface.layer?.borderColor = NSColor.separatorColor.cgColor
-            if solid { surface.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
-        }
-        if !solid {
-            let glass = MeetingGlass(frame: surface.bounds)
-            glass.material = .hudWindow
-            glass.blendingMode = .behindWindow
-            glass.state = .active
-            glass.autoresizingMask = [.width, .height]
-            surface.addSubview(glass)
-        }
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -471,7 +495,10 @@ final class MeetingPanel {
         limit.isActive = false
         guard let frame = meetingPanelFrame(size: CGSize(width: fitted.width, height: height), anchor: anchor,
                                             visibleFrames: frames) else { return }
-        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        if frame != panel.frame {
+            panel.setFrame(frame, display: true)
+            panel.invalidateShadow()
+        }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 }

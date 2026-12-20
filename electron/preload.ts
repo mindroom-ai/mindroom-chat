@@ -294,9 +294,11 @@ const bridge = {
           setWatcherConfig: (config) => meetingInvoke<MeetingCaptureStatus>('configure', config),
           pause: (id) => meetingInvoke<void>('pause', id),
           resume: (id) => meetingInvoke<void>('resume', id),
-          stop: (id) => meetingInvoke<void>('stop', id),
+          stop: (id, silentEnd) =>
+            meetingInvoke<void>('stop', id, ...(silentEnd ? [silentEnd] : [])),
           requestManualPrompt: (pid) => meetingInvoke<void>('prompt', pid),
           openPermissionSettings: (kind) => meetingInvoke<void>('settings', kind),
+          updateCompletion: (id, stage) => meetingInvoke<void>('update-completion', id, stage),
           notifySaved: (id, summary) => meetingInvoke<void>('saved', id, summary),
           setInputDevice: (id, revision, deviceId) =>
             meetingInvoke<boolean>('set-input-device', id, revision, deviceId),

@@ -8,10 +8,10 @@ import type {
   MeetingCaptureTelemetry,
   MeetingInputDevices,
 } from '../../lib/meetingCaptureTypes';
-import type { CaptureView } from './meetingCaptureState';
+import type { RoomCaptureView } from './meetingCaptureState';
 
 const ui = vi.hoisted(() => ({
-  state: undefined as CaptureView | undefined,
+  state: undefined as RoomCaptureView | undefined,
   unowned: false,
   host: undefined as
     | Pick<
@@ -19,6 +19,8 @@ const ui = vi.hoisted(() => ({
         'getStatus' | 'subscribeInputDevices' | 'subscribeTelemetry' | 'setInputDevice'
       >
     | undefined,
+  dismiss: vi.fn(),
+  openResult: vi.fn(),
   controller: { control: vi.fn(), open: vi.fn(), permission: vi.fn() },
 }));
 vi.mock('../../lib/nativeShell', () => ({ desktopBridge: () => ({ meetingCapture: ui.host }) }));
@@ -26,6 +28,8 @@ vi.mock('./meetingCaptureState', () => ({
   useRoomMeetingCapture: () => ({
     state: ui.state,
     controller: ui.unowned ? undefined : ui.controller,
+    dismiss: ui.dismiss,
+    openResult: ui.openResult,
     canRecover: ui.state?.issue === 'deliveryUnconfirmed',
   }),
 }));
@@ -42,7 +46,9 @@ const base = { roomId: destination.id, pending: false, finishing: false, gap: fa
 const strip = () => <MeetingCaptureStatus roomId={destination.id} />;
 const openTranscript = { name: 'Open transcript' };
 
-it('distinguishes stopping from finishing and opens only the confirmed row', () => {
+it('distinguishes stopping from finishing and opens only the confirmed row', async () => {
+  vi.useFakeTimers();
+  const since = Date.now();
   const recording = { destination, phase: 'paused', paused: true, appName: 'Meeting app' } as const;
   ui.state = { ...base, recording };
   const view = render(<MeetingCaptureStatus roomId="!other:example.org" />);
@@ -53,7 +59,7 @@ it('distinguishes stopping from finishing and opens only the confirmed row', () 
   fireEvent.click(screen.getByRole('button', { name: 'Stop transcription' }));
   expect(ui.controller.control.mock.calls).toEqual([['resume'], ['stop']]);
 
-  ui.state = { ...base, recording, stopping: true };
+  ui.state = { ...base, recording, stopping: true, progress: { stage: 'stopping', since } };
   view.rerender(strip());
   expect(status.textContent).toBe('Stopping recording…');
   expect(screen.getByRole('button', { name: 'Stop transcription' }).hasAttribute('disabled')).toBe(
@@ -63,17 +69,31 @@ it('distinguishes stopping from finishing and opens only the confirmed row', () 
   expect(screen.getByText('Shared')).toBeTruthy();
   expect(screen.queryByRole('button', openTranscript)).toBeNull();
 
-  ui.state = { ...base, finishing: true };
+  ui.state = { ...base, finishing: true, progress: { stage: 'sending', since } };
   view.rerender(strip());
-  expect(status.textContent).toBe('Recording stopped. Finishing transcript…');
+  expect(status.textContent).toBe('Finishing remaining audio…');
+  expect(screen.getByText('Recording stopped')).toBeTruthy();
+  expect(screen.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Dismiss meeting status' })).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(31_000));
+  expect(screen.getByText('00:31')).toBeTruthy();
+  ui.state = { ...base, finishing: true, progress: { stage: 'preparing', since } };
+  view.rerender(strip());
+  expect(status.textContent).toBe('Preparing transcript…');
+  expect(screen.getByText('00:31')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Stop transcription' })).toBeNull();
   expect(screen.queryByRole('button', openTranscript)).toBeNull();
 
-  ui.state = { ...base, result: { destination, eventId: '$call-row' } };
+  const result = { destination, eventId: '$call-row' };
+  ui.state = { ...base, result, gap: true };
   view.rerender(strip());
-  expect(status.textContent).toBe('Transcript saved');
+  expect(status.textContent).toBe('Transcript saved with gaps');
+  expect(screen.getByText('Some audio could not be transcribed.')).toBeTruthy();
+  expect(screen.queryByRole('progressbar')).toBeNull();
   fireEvent.click(screen.getByRole('button', openTranscript));
-  expect(ui.controller.open).toHaveBeenCalledExactlyOnceWith(destination.id, '$call-row');
+  expect(ui.openResult).toHaveBeenCalledExactlyOnceWith(result);
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss meeting status' }));
+  expect(ui.dismiss).toHaveBeenCalledExactlyOnceWith(ui.state);
 });
 
 it('announces checking, native consent, recording and pause as distinct states', () => {
