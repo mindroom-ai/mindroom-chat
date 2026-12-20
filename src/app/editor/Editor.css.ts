@@ -4,6 +4,7 @@ import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortRoomArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
+import { MIN_TARGET } from '../ui/styles/touchTarget';
 
 // Space above and below a line of text; the placeholder sits on the same line.
 const textPaddingBlock = toRem(13);
@@ -21,6 +22,7 @@ const bottomPadding = createVar();
 const bottomWrap = createVar();
 const bottomRule = createVar();
 const controlsWrap = createVar();
+const controlsPaddingBlock = createVar();
 
 // A floating glass card: the material draws its rim, so only focus adds a line inside it. The
 // control level, as in room-light.png: a lighter tint and a soft shadow around the card.
@@ -58,9 +60,12 @@ export const compactInlineFrame = `${frame} (width < 336px)`;
 // Expanded formatting needs its own row when the full toolbar cannot share the controls row.
 export const wrappingFormattingFrame = `${frame} (width < max(720px, 45rem))`;
 // Split off the leading controls when the model and trailing tools no longer fit beside Aa.
-export const tinyFrame = `${frame} (width < 280px)`;
+const inlineToolsWidth = '280px';
+export const tinyFrame = `${frame} (width < ${inlineToolsWidth})`;
+// Keep at least 10rem for the draft, in addition to the space for all the collapsed tools.
+const singleRowFrame = `${frame} (width >= calc(${inlineToolsWidth} + 10rem))`;
 export const separateFormattingRow = `${frame} (width < 92px)`;
-const expandedFormatting = '&:has([data-inline-formatting][role="toolbar"])';
+const expandedFormatting = ':has([data-inline-formatting][role="toolbar"])';
 const tinyAreas = '"text text" "before before" "bottom bottom" ". after"';
 const stackedAreas = '"text text text" "bottom bottom bottom" "before . after"';
 export const inlineControlSize = createVar();
@@ -76,7 +81,7 @@ export const EditorOptions = style({
   selectors: {
     [`${EditorFrame} &`]: {
       columnGap: fallbackVar(compactControlGap, config.space.S100),
-      paddingBlock: trailingInset,
+      paddingBlock: fallbackVar(controlsPaddingBlock, trailingInset),
     },
     [`${EditorFrame} &${EditorSlotAfter}`]: { paddingInlineEnd: trailingInset },
   },
@@ -144,6 +149,8 @@ export const EditorGridStacked = style({
 });
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };
+const singleRowHeight = `max(${MIN_TARGET}, ${config.lineHeight.T400})`;
+const singleRowTextPadding = `calc((${singleRowHeight} - ${config.lineHeight.T400}) / 2)`;
 export const EditorGridInline = style({
   vars: {
     ...stackedText,
@@ -161,10 +168,34 @@ export const EditorGridInline = style({
     '(pointer: coarse)': { vars: { [compactControlGap]: `max(4px, ${config.space.S100})` } },
   },
   '@container': {
-    [shortRoomArea]: shortInlineText,
+    [shortRoomArea]: {
+      ...shortInlineText,
+      selectors: {
+        [`&:not(${expandedFormatting})`]: {
+          '@container': {
+            [singleRowFrame]: {
+              // Keep a band for the timeline and Jump to Latest. More draft lines scroll inside
+              // the same row; the touch targets still have their full height.
+              gridTemplateRows: singleRowHeight,
+              gridTemplateColumns: 'auto auto minmax(0, 1fr) auto',
+              gridTemplateAreas: '"before bottom text after"',
+              vars: {
+                [controlsPaddingBlock]: '0px',
+                [textPaddingTop]: singleRowTextPadding,
+                [textPaddingBottom]: singleRowTextPadding,
+                [textPaddingInline]: config.space.S100,
+              },
+            },
+          },
+        },
+      },
+    },
     [wrappingFormattingFrame]: {
       selectors: {
-        [expandedFormatting]: { gridTemplateAreas: stackedAreas, vars: { [bottomRule]: 'none' } },
+        [`&${expandedFormatting}`]: {
+          gridTemplateAreas: stackedAreas,
+          vars: { [bottomRule]: 'none' },
+        },
       },
     },
     [narrowFrame]: {
@@ -187,7 +218,7 @@ export const EditorGridInline = style({
         [bottomPadding]: `0 ${compactControlGap}`,
         [bottomRule]: 'none',
       },
-      selectors: { [expandedFormatting]: { gridTemplateAreas: tinyAreas } },
+      selectors: { [`&${expandedFormatting}`]: { gridTemplateAreas: tinyAreas } },
       '@media': { '(pointer: coarse)': { vars: { [compactControlGap]: '4px' } } },
     },
     [separateFormattingRow]: { gridTemplateAreas: tinyAreas },

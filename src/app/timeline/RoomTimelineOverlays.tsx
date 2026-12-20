@@ -11,6 +11,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Spinner, Text, config, type IconSrc } from 'folds';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { isTextEditor } from '../lib/textEditor';
 import * as css from './RoomTimeline.css';
 import { overviewInsetStyle } from '../ui/FilterBarSlot';
 import * as overlay from '../ui/styles/RoomOverlay.css';
@@ -169,6 +170,15 @@ export function JumpToLatestAction({
         <Chip
           ref={latestRef}
           className={classNames(css.FloatingAction, css.JumpToLatestButton)}
+          onMouseDown={(event) => {
+            // Like dragging the timeline, tapping its arrow leaves the keyboard open.
+            const doc = event.currentTarget.ownerDocument;
+            if (
+              isTextEditor(doc.activeElement) &&
+              doc.defaultView?.matchMedia('(pointer: coarse)').matches
+            )
+              event.preventDefault();
+          }}
           onClick={onSelect}
           variant="SurfaceVariant"
           outlined
