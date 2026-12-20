@@ -462,9 +462,15 @@ export const Trigger = style([
     minInlineSize: triggerSize,
     blockSize: triggerSize,
     selectors: {
-      '&&[aria-expanded=true]': { backgroundColor: color.SurfaceVariant.ContainerActive },
       // With a level, its bars follow the logo and the button grows to hold them.
       '&[data-effort="true"]': { gap: toRem(4), paddingInline: toRem(6) },
+    },
+    '@media': {
+      '(forced-colors: none)': {
+        selectors: {
+          '&&[aria-expanded=true]': { backgroundColor: color.SurfaceVariant.ContainerActive },
+        },
+      },
     },
   },
 ]);
