@@ -156,17 +156,18 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   );
 
-  it.each(['descending activity order', 'a text filter', 'an older focused window'])(
+  it.each(['descending activity order', 'a people filter', 'an older focused window'])(
     'keeps the latest loaded room message when using %s',
     async (presentation) => {
       const sender = '@mindroom_sample:example.org';
+      const filtered = presentation === 'a people filter';
       const earlier = makeEvent('$earlier', {
         sender,
         ts: 1,
         content: { msgtype: 'm.text', body: 'The first answer' },
       });
       const later = makeEvent('$later', {
-        sender,
+        sender: filtered ? '@bob:example.org' : sender,
         ts: 300,
         content: { msgtype: 'm.text', body: 'Following answer' },
       });
@@ -187,7 +188,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           ...createDefaultThreadFilterState(),
           sortBy: focused ? 'natural' : 'lastReply',
           ...(focused ? {} : { sortDirection: 'desc' }),
-          freeText: presentation === 'a text filter' ? 'first answer' : '',
+          ...(filtered ? { people: [sender] } : {}),
         },
         {
           room,
@@ -206,6 +207,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const ids = getRenderedEventIds(renderer);
         if (presentation === 'descending activity order')
           expect(ids).toEqual(['$later', '$earlier']);
+        else if (filtered) expect(ids).toEqual(['$earlier']);
         else expect(ids).not.toContain('$later');
         expect(renderer.root.findByProps({ 'data-latest-room-event': '$later' })).toBeTruthy();
       } finally {
@@ -257,8 +259,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   });
 
   it('uses a listed-only root’s loaded reply in the sorted Threads view', async () => {
+    const sender = '@mindroom_sample:example.org';
     const root = makeEvent('$listed-root', {
-      sender: '@mindroom_sample:example.org',
+      sender,
       isThreadRoot: true,
       content: { msgtype: 'm.text', body: 'Field guide' },
     });
@@ -280,7 +283,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       });
     const renderer = await renderThreadedView(
       true,
-      { ...createDefaultThreadFilterState(), sortBy: 'lastReply', freeText: 'Field guide' },
+      { ...createDefaultThreadFilterState(), sortBy: 'lastReply', people: [sender] },
       { room }
     );
     try {
