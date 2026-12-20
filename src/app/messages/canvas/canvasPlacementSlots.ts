@@ -1,5 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
 
+export type CanvasFindTitle = readonly [title: string, framed: boolean];
+export const canvasFindCaption = ([title, framed]: CanvasFindTitle, label: string) =>
+  !framed && label.includes(title) ? label : title;
+
 export type CanvasSlot = {
   kind: 'notice' | 'answer';
   node: HTMLDivElement;
@@ -20,8 +24,7 @@ type Entry = {
 export const createCanvasPlacementSlots = () => {
   const entries = new Map<string, Entry>();
   const listeners = new Set<() => void>();
-  // null means no visible caption; undefined means no mounted header has reported yet.
-  let placedCanvases: ReadonlyMap<string, string | null | undefined> = new Map();
+  let placedCanvases: ReadonlyMap<string, CanvasFindTitle | undefined> = new Map();
   const isPlaced = (location: CanvasLocation | undefined) =>
     location === 'offscreen' || (typeof location === 'object' && location.kind === 'answer');
   const setLocation = (id: string, entry: Entry, next?: CanvasLocation) => {
@@ -62,14 +65,11 @@ export const createCanvasPlacementSlots = () => {
     },
     locationOf: (id: string) => entries.get(id)?.location,
     getPlacedCanvases: () => placedCanvases,
-    reportTitle: (id: string, slot: CanvasSlot, title: string | null) => {
-      if (
-        slot.kind !== 'answer' ||
-        entries.get(id)?.location !== slot ||
-        placedCanvases.get(id) === title
-      )
-        return;
-      placedCanvases = new Map(placedCanvases).set(id, title);
+    reportTitle: (id: string, slot: CanvasSlot, title: string, framed: boolean) => {
+      if (slot.kind !== 'answer' || entries.get(id)?.location !== slot) return;
+      const previous = placedCanvases.get(id);
+      if (previous?.[0] === title && previous[1] === framed) return;
+      placedCanvases = new Map(placedCanvases).set(id, [title, framed]);
       listeners.forEach((notify) => notify());
     },
     register: (id: string, slot: CanvasSlot, evicted: () => boolean) => {

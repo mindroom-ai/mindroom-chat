@@ -43,10 +43,10 @@ it('keeps geometry but not a destination after virtual eviction, until the reply
   const slots = createCanvasPlacementSlots();
   const answer = slot('answer');
   const remove = slots.register(ID, answer, () => true);
-  slots.reportTitle(ID, answer, 'Displayed title');
-  expect(slots.getPlacedCanvases().get(ID)).toBe('Displayed title');
+  slots.reportTitle(ID, answer, 'Displayed title', true);
+  expect(slots.getPlacedCanvases().get(ID)).toEqual(['Displayed title', true]);
   remove();
-  slots.reportTitle(ID, answer, 'An obsolete destination');
+  slots.reportTitle(ID, answer, 'An obsolete destination', true);
   expect(slots.locationOf(ID)).toBe('offscreen');
   expect(slots.getPlacedCanvases().has(ID)).toBe(true);
   expect(slots.getPlacedCanvases().get(ID)).toBeUndefined();

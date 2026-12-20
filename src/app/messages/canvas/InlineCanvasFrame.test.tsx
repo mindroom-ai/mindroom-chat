@@ -1516,42 +1516,61 @@ describe('InlineCanvasFrame as a host', () => {
     expect(sendButton()).toBeNull();
   });
 
-  it('reports held framing only when a placed page returns to its notice', () => {
-    stubResizeObserver();
-    const request = makeUiEvent({ action: 'show_canvas', inline: true, canvas, reply_id: 'reply' });
-    const eventId = request.getId()!;
-    const placement = {
-      byReply: new Map<string, ReadonlyMap<string, MatrixEvent>>(),
-      notices: new Map([[eventId, request]]),
-      slots: createCanvasPlacementSlots(),
-    };
-    const reportHeldFraming = vi.fn();
-    const view = (placed: boolean) =>
-      render(request, true, false, {
-        wrap: (notice) => (
-          <HeldInlineCanvasFramingContext value={reportHeldFraming}>
-            <InlineCanvasPlacementContext value={placement}>
-              {placed ? (
-                <InlineCanvasAnswerSlot eventId={eventId} label="Canvas" fallback={null} />
-              ) : (
-                notice
-              )}
-              <InlineCanvasOwners />
-            </InlineCanvasPlacementContext>
-          </HeldInlineCanvasFramingContext>
-        ),
+  it.each([960, undefined])(
+    'keeps the placed Find caption while a revision is held (width: %s)',
+    (width) => {
+      stubResizeObserver();
+      const request = makeUiEvent({
+        action: 'show_canvas',
+        inline: true,
+        canvas,
+        reply_id: 'reply',
       });
-    view(true);
-    act(() => frame().focus());
-    act(() => request.makeReplaced(edit(request, '<p>Latest</p>', 960)));
-    expect(buttonNamed('Load update')).toBeDefined();
-    expect(reportHeldFraming).not.toHaveBeenCalled();
+      const eventId = request.getId()!;
+      const placement = {
+        byReply: new Map<string, ReadonlyMap<string, MatrixEvent>>(),
+        notices: new Map([[eventId, request]]),
+        slots: createCanvasPlacementSlots(),
+      };
+      const reportHeldFraming = vi.fn();
+      const view = (placed: boolean) =>
+        render(request, true, false, {
+          wrap: (notice) => (
+            <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+              <InlineCanvasPlacementContext value={placement}>
+                {placed ? (
+                  <InlineCanvasAnswerSlot eventId={eventId} label="Canvas" fallback={null} />
+                ) : (
+                  notice
+                )}
+                <InlineCanvasOwners />
+              </InlineCanvasPlacementContext>
+            </HeldInlineCanvasFramingContext>
+          ),
+        });
+      view(true);
+      const caption = () => container.querySelector<HTMLElement>('[data-find-active-only]');
+      expect.soft(caption()?.textContent).toBe(canvas.title);
+      expect(caption()?.hidden).toBe(true);
+      act(() => frame().focus());
+      act(() => request.makeReplaced(edit(request, '<p>Latest</p>', width)));
+      expect(buttonNamed('Load update')).toBeDefined();
+      expect.soft(caption()?.textContent).toBe(canvas.title);
+      expect(reportHeldFraming).not.toHaveBeenCalled();
 
-    view(false);
-    expect(reportHeldFraming).toHaveBeenLastCalledWith(request, false);
-    act(() => buttonNamed('Load update')!.click());
-    expect(reportHeldFraming).toHaveBeenLastCalledWith(request, undefined);
-  });
+      if (width === undefined) {
+        act(() => buttonNamed('Load update')!.click());
+        expect(caption()?.textContent).toBe('Step 2');
+        expect(caption()?.hidden).toBe(true);
+        return;
+      }
+
+      view(false);
+      expect(reportHeldFraming).toHaveBeenLastCalledWith(request, false);
+      act(() => buttonNamed('Load update')!.click());
+      expect(reportHeldFraming).toHaveBeenLastCalledWith(request, undefined);
+    }
+  );
 
   it('still offers a held update after the page it holds starts again', () => {
     const request = event();

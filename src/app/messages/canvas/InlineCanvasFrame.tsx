@@ -44,7 +44,11 @@ import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
 import { SecretRequestRowScopeContext } from '../inlineSecretRequests';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 import { InlineCanvasPlacementContext } from './inlineCanvasPlacement';
-import type { CanvasSlot, createCanvasPlacementSlots } from './canvasPlacementSlots';
+import {
+  canvasFindCaption,
+  type CanvasSlot,
+  type createCanvasPlacementSlots,
+} from './canvasPlacementSlots';
 import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
 import { HeldInlineCanvasFramingContext } from './useHeldInlineCanvasFraming';
 
@@ -402,10 +406,10 @@ function InlineCanvasPresentation({
   }, [setInlineCanvasCount]);
   const framed = readOnly || isFramedInlineCanvas(canvas);
   const { slot, slots } = portal ?? {};
-  const title = framed ? canvas.title : null;
+  const { title } = canvas;
   useLayoutEffect(() => {
-    if (slot?.kind === 'answer') slots?.reportTitle(action.eventId, slot, title);
-  }, [action.eventId, slot, slots, title]);
+    if (slot?.kind === 'answer') slots?.reportTitle(action.eventId, slot, title, framed);
+  }, [action.eventId, slot, slots, title, framed]);
   const { event, agentUserId } = action;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const openAction = actions && !actions.textRequest ? actions.read(event) : undefined;
@@ -491,11 +495,11 @@ function CanvasDestination({
   const rowScope = use(SecretRequestRowScopeContext);
   const registerCount = use(MessageInlineCanvasContext);
   const ref = useRef<HTMLDivElement>(null);
-  const title = useSyncExternalStore(slots.subscribe, () => {
+  const caption = useSyncExternalStore(slots.subscribe, () => {
     const location = slots.locationOf(eventId);
-    return typeof location === 'object' && location.node === ref.current
-      ? (slots.getPlacedCanvases().get(eventId) ?? null)
-      : undefined;
+    if (typeof location !== 'object' || location.node !== ref.current) return undefined;
+    const title = slots.getPlacedCanvases().get(eventId);
+    return answer && title && !title[1] ? canvasFindCaption(title, answer.label) : '';
   });
   useLayoutEffect(() => {
     const node = ref.current;
@@ -509,11 +513,11 @@ function CanvasDestination({
   if (!answer) return <div ref={ref} />;
   return (
     <div>
-      {title === undefined
+      {caption === undefined
         ? answer.fallback
-        : title === null && (
+        : caption && (
             <div data-find-active-only hidden>
-              {answer.label}
+              {caption}
             </div>
           )}
       <div ref={ref} />

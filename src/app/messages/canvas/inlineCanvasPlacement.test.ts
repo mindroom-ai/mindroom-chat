@@ -2,12 +2,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { ClientEvent, MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
 import { createElement, type ReactNode } from 'react';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { agentId, makeUiEvent, makeUiRoom, roomId, viewerId } from '../../ui-actions/testUtils';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import { buildTimelineFindIndex } from '../../timeline/find/timelineFindIndex';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
 import {
   indexCanvasPlacements,
@@ -19,6 +21,7 @@ const replyId = '0123456789abcdef0123456789abcdef';
 const bindingKey = 'io.mindroom.reply_id';
 const streamKey = 'io.mindroom.stream_status';
 const thread = { rel_type: 'm.thread', event_id: '$thread' };
+const canvasLink = '[Canvas](https://matrix.to/#/%21room%3Aexample.org/%24request)';
 const activeRuns = [{ agentId, threadId: '$thread' }];
 const reply = (content: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}) =>
   new MatrixEvent({
@@ -77,6 +80,30 @@ const replace = (event: MatrixEvent, content: Record<string, unknown>) =>
         'm.new_content': content,
       },
     })
+  );
+
+const mountPlacement = (events: MatrixEvent[], { mx, room } = makeUiRoom()) =>
+  renderHook(
+    (rows: MatrixEvent[]) =>
+      useInlineCanvasPlacement({
+        events: rows,
+        room,
+        ignored: new Set(),
+        membershipRevision: 0,
+        trustVersion: 0,
+        blocked: () => false,
+        timelineSetFor: () => room.getUnfilteredTimelineSet(),
+        revision: undefined,
+      }),
+    {
+      initialProps: events,
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          MatrixClientProvider,
+          { value: mx },
+          createElement(ClientConfigProvider, { value: {} }, children)
+        ),
+    }
   );
 
 describe('inline Canvas projection', () => {
@@ -198,28 +225,7 @@ describe('inline Canvas projection', () => {
       body: '[Canvas: Choice](https://matrix.to/#/%21room%3Aexample.org/%24request)',
     });
     const notice = canvas();
-    const { result, rerender } = renderHook(
-      (events: MatrixEvent[]) =>
-        useInlineCanvasPlacement({
-          events,
-          room,
-          ignored: new Set(),
-          membershipRevision: 0,
-          trustVersion: 0,
-          blocked: () => false,
-          timelineSetFor: () => room.getUnfilteredTimelineSet(),
-          revision: undefined,
-        }),
-      {
-        initialProps: [owner, notice],
-        wrapper: ({ children }: { children: ReactNode }) =>
-          createElement(
-            MatrixClientProvider,
-            { value: mx },
-            createElement(ClientConfigProvider, { value: {} }, children)
-          ),
-      }
-    );
+    const { result, rerender } = mountPlacement([owner, notice], { mx, room });
     const { slots } = result.current.placement;
     let evict!: () => void;
     act(() => {
@@ -268,6 +274,78 @@ describe('inline Canvas projection', () => {
     const reloadedNotice = canvas();
     rerender([owner, reloadedNotice]);
     expect(result.current.placement.notices.get('$request')).toBe(reloadedNotice);
+  });
+
+  it.each([
+    { phase: 'streaming', evictFirst: true },
+    { phase: 'streaming', evictFirst: false },
+    { phase: 'completed', evictFirst: true },
+  ])(
+    'reconciles a $phase claim at run expiry (evicted first: $evictFirst)',
+    ({ phase, evictFirst }) => {
+      vi.useFakeTimers();
+      onTestFinished(() => vi.useRealTimers());
+      const fixture = makeUiRoom();
+      const now = Date.now();
+      fixture.room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: '$run',
+          room_id: roomId,
+          sender: agentId,
+          type: MINDROOM_ACTIVE_RUNS_EVENT,
+          state_key: agentId,
+          origin_server_ts: now,
+          content: {
+            version: 1,
+            updated_at: now,
+            ttl_ms: 30_000,
+            threads: [{ thread_id: '$thread' }],
+          },
+        }),
+      ]);
+      const owner = reply(
+        { [streamKey]: phase, body: phase === 'streaming' ? 'Working' : canvasLink },
+        { event_id: `$expiry-${phase}-${evictFirst}` }
+      );
+      const { result } = mountPlacement([owner, canvas()], fixture);
+      const { slots } = result.current.placement;
+      const answer = { kind: 'answer' as const, node: document.createElement('div') };
+      if (phase === 'streaming') expect(result.current.hiddenCanvasIds.has('$request')).toBe(true);
+      let evict!: () => void;
+      act(() => {
+        evict = slots.register('$request', answer, () => true);
+      });
+      if (evictFirst) act(evict);
+      expect(result.current.hiddenCanvasIds.has('$request')).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(31_000);
+      });
+      if (!evictFirst) {
+        expect(slots.locationOf('$request')).toBe(answer);
+        expect(result.current.hiddenCanvasIds.has('$request')).toBe(true);
+        act(evict);
+      }
+      expect(result.current.hiddenCanvasIds.has('$request')).toBe(phase === 'completed');
+      expect(slots.locationOf('$request')).toBe(phase === 'completed' ? 'offscreen' : undefined);
+    }
+  );
+
+  it.each([canvasLink, 'Working'])('finds the exact placed title from %s', (body) => {
+    const fixture = makeUiRoom();
+    const owner = reply({ msgtype: 'm.notice', body });
+    const notice = canvas({ canvas: { title: 'Basin [east]', html: '<p>Choice</p>' } });
+    const { result } = mountPlacement([owner, notice], fixture);
+    const { slots } = result.current.placement;
+    act(() => {
+      slots.register(
+        '$request',
+        { kind: 'answer', node: document.createElement('div') },
+        () => true
+      );
+    });
+    const entries = [{ event: owner, canvasTitles: result.current.canvasTitlesFor('$reply') }];
+    expect(buildTimelineFindIndex(entries, 'Basin [east]', fixture.mx)).toHaveLength(1);
+    expect(buildTimelineFindIndex(entries, 'Canvas', fixture.mx)).toHaveLength(0);
   });
 
   it('uses only the first sole-link paragraph per event, never surrounding prose, quotes or code', () => {

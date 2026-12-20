@@ -113,9 +113,9 @@ it('projects placed Canvas titles in order without replacing repeat links or cac
     extractSearchableFields(
       {
         event,
-        canvasTitles: new Map<string, string | null>([
-          ['$framed', title],
-          ['$plain', null],
+        canvasTitles: new Map([
+          ['$framed', [title, true]],
+          ['$plain', ['label', false]],
         ]),
       },
       viewer

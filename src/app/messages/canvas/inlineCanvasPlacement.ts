@@ -35,7 +35,7 @@ import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { canvasesEnabled } from '../../config/canvases';
-import { createCanvasPlacementSlots } from './canvasPlacementSlots';
+import { createCanvasPlacementSlots, type CanvasFindTitle } from './canvasPlacementSlots';
 import { isFramedInlineCanvas, readInlineCanvasAction } from './inlineCanvasPresentation';
 
 const binding = (sender: string, threadId: string | undefined, replyId: string) =>
@@ -118,11 +118,11 @@ export const projectCanvasPlacements = ({
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
 }) => {
   const byReply = new Map<string, Map<string, MatrixEvent>>();
-  const titles = new Map<string, string | null>();
+  const titles = new Map<string, CanvasFindTitle>();
   const notices = new Map<string, MatrixEvent>();
   const parked = new Set<string>();
-  const revisions = new Map<string, string>();
-  const owners = new Map<MatrixEvent, { renderable: boolean; live: boolean; revision: string }>();
+  const revisions = new Map<string, string | undefined>();
+  const owners = new Map<MatrixEvent, { renderable: boolean; live: boolean; revision?: string }>();
   for (const [id, notice] of index.notices) {
     if (blocked(notice)) continue;
     const action = readInlineCanvasAction(notice, viewerId, room);
@@ -150,12 +150,14 @@ export const projectCanvasPlacements = ({
         reply,
         edit
       );
-      const live =
+      const streaming =
         !!revision &&
         (revision !== reply || !reply.replacingEventId()) &&
         getSyncedOwnReplyPhase(revision) === 'live' &&
-        !hasStreamEnded(reply, revision) &&
-        // A persisted streaming phase can outlive the writer, including on reload.
+        !hasStreamEnded(reply, revision);
+      // A persisted streaming phase can outlive the writer, including on reload.
+      const live =
+        streaming &&
         activeRuns.some(
           (run) => run.agentId === action.agentUserId && run.threadId === (action.threadId ?? null)
         );
@@ -164,7 +166,7 @@ export const projectCanvasPlacements = ({
         live,
         // Reconcile actual placements when the readable body changes, even if sync knew
         // this replacement's event ID before the key arrived.
-        revision: edit?.getId() ?? replyEventId,
+        revision: streaming && !live ? undefined : (edit?.getId() ?? replyEventId),
       };
       owners.set(reply, owner);
     }
@@ -172,7 +174,7 @@ export const projectCanvasPlacements = ({
     const canvases = byReply.get(replyEventId) ?? new Map<string, MatrixEvent>();
     canvases.set(id, notice);
     byReply.set(replyEventId, canvases);
-    titles.set(id, isFramedInlineCanvas(action.canvas) ? action.canvas.title : null);
+    titles.set(id, [action.canvas.title, isFramedInlineCanvas(action.canvas)]);
     revisions.set(id, owner.revision);
     if (owner.live) parked.add(id);
   }
@@ -291,23 +293,29 @@ export const useInlineCanvasPlacement = ({
   ) {
     latest.current = { byReply: projection.byReply, notices, slots };
   }
+  const placed = useSyncExternalStore(slots.subscribe, slots.getPlacedCanvases);
   const previous = useRef(revisions);
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = revisions;
-    slots.reconcile([...before.keys()].filter((id) => before.get(id) !== revisions.get(id)));
-  }, [slots, revisions]);
-  const placed = useSyncExternalStore(slots.subscribe, slots.getPlacedCanvases);
+    // An abandoned stream cannot keep shadowing its notice after eviction.
+    slots.reconcile(
+      [...placed.keys()].filter((id) => {
+        const revision = revisions.get(id);
+        return !revision || revision !== before.get(id);
+      })
+    );
+  }, [slots, revisions, placed]);
   const canvasTitlesFor = useCallback(
     (replyId: string) => {
       const canvases = projection.byReply.get(replyId);
       if (!canvases) return undefined;
-      const titles = new Map<string, string | null>();
+      const titles = new Map<string, CanvasFindTitle>();
       for (const id of canvases.keys()) {
         if (!placed.has(id)) continue;
-        const displayed = placed.get(id);
         // A held revision can differ from the latest authorized version read for offscreen rows.
-        titles.set(id, displayed === undefined ? (projection.titles.get(id) ?? null) : displayed);
+        const title = placed.get(id) ?? projection.titles.get(id);
+        if (title) titles.set(id, title);
       }
       return titles.size ? titles : undefined;
     },
