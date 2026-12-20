@@ -42,6 +42,7 @@ export function DialogMenusGlass() {
   const [selection, setSelection] = useState<'pending' | 'rejected'>();
   const params = new URLSearchParams(window.location.search);
   const viewer = params.get('viewer');
+  const shortCatalog = params.has('short-catalog');
   // `?logo=image` gives the models a custom icon; `?effort=0` runs a model without levels;
   // `?error` shows a discovery error with Retry over the models.
   const iconUrl = params.get('logo') === 'image' ? 'mxc://fixture/model-logo' : undefined;
@@ -106,14 +107,19 @@ export function DialogMenusGlass() {
                   // The room default runs the first model at a level, so its button shows the bars.
                   inherited: [
                     effort
-                      ? { entity: 'helper', model: 'model-1', reasoning: 'xhigh' }
+                      ? {
+                          entity: 'helper',
+                          model: 'model-1',
+                          reasoning: 'xhigh',
+                          source: shortCatalog ? 'agent' : undefined,
+                        }
                       : { entity: 'helper', model: 'model-3' },
                   ],
                   loading: false,
                   pending: selection === 'pending',
                   error,
                   canMutate: true,
-                  models: Array.from({ length: 24 }, (_, index) => ({
+                  models: Array.from({ length: shortCatalog ? 8 : 24 }, (_, index) => ({
                     key: `model-${index + 1}`,
                     id:
                       index === 1 && params.has('long-model-id')

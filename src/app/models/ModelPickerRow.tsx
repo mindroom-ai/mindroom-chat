@@ -40,15 +40,6 @@ export function ModelIdentity({
   );
 }
 
-function CurrentMark({ label }: { label?: string }) {
-  return (
-    <span className={css.CurrentMark}>
-      <IconCheck size={16} aria-hidden />
-      {label}
-    </span>
-  );
-}
-
 export function ModelPickerRow({
   id,
   model,
@@ -111,9 +102,10 @@ export function ModelPickerRow({
             </>
           )}
           {checked && (
-            <CurrentMark
-              label={featured ? t('mindroomUi.models.modelPicker.current') : undefined}
-            />
+            <span className={css.CurrentMark}>
+              <IconCheck size={16} aria-hidden />
+              {featured && t('mindroomUi.models.modelPicker.current')}
+            </span>
           )}
         </MenuItem>
       </div>

@@ -21,7 +21,7 @@ import { TextField } from '../ui/kit/TextField';
 import { useNestedMenuHost } from '../ui/useNestedMenuHost';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { InlineQuotaSummary, singleAccountForModels } from '../usage/QuotaBar';
-import { EffortChoices, EffortHeading } from './ModelEffort';
+import { EffortChoices, EffortHeading, entryChoice } from './ModelEffort';
 import { ModelPickerFooter, ModelPickerStatus, ModelRuntimeChooser } from './ModelPickerChrome';
 import { ModelIdentity, ModelPickerRow } from './ModelPickerRow';
 import type { ModelCatalogEntry, ReasoningLevel } from './modelProtocol';
@@ -115,6 +115,7 @@ function ModelPickerPanel({
     `${defaults.label} ${defaults.description}`.toLocaleLowerCase().includes(normalizedQuery);
   const current = currentChoice(state);
   const currentModel = !filtering ? current.model : undefined;
+  const currentKey = currentModel?.key;
   const groups = useMemo(() => {
     const grouped = new Map<string, ModelCatalogEntry[]>();
     for (const model of state.models) {
@@ -123,12 +124,16 @@ function ModelPickerPanel({
       if (group) group.push(model);
       else grouped.set(model.provider, [model]);
     }
-    return [...grouped];
-  }, [state.models, normalizedQuery]);
+    return [...grouped].map(([provider, models]) => ({
+      provider,
+      models,
+      alternatives: models.filter(({ key }) => key !== currentKey),
+    }));
+  }, [state.models, normalizedQuery, currentKey]);
   const items = [
     ...(currentModel ? [currentModel] : []),
     ...(defaultVisible ? [null] : []),
-    ...groups.flatMap(([, models]) => models.filter(({ key }) => key !== currentModel?.key)),
+    ...groups.flatMap(({ alternatives }) => alternatives),
   ];
   const selected = (model: ModelCatalogEntry | null): boolean =>
     model
@@ -238,10 +243,7 @@ function ModelPickerPanel({
         return;
       event.preventDefault();
       if (activeItem === currentModel) {
-        document
-          .getElementById(`${activeId}-effort`)
-          ?.querySelector<HTMLButtonElement>('[data-entry]')
-          ?.focus();
+        entryChoice(document.getElementById(`${activeId}-effort`))?.focus();
       } else {
         openEffort(activeItem, event.currentTarget.id);
       }
@@ -378,6 +380,16 @@ function ModelPickerPanel({
               aria-label={t('mindroomUi.models.modelPicker.models')}
               tabIndex={0}
               aria-activedescendant={activeId}
+              onFocus={(event) => {
+                // Keep Retry in view and don't scroll the catalog on touch opening.
+                if (
+                  event.target === event.currentTarget &&
+                  !state.error &&
+                  !mobileOrTablet() &&
+                  event.currentTarget.matches(':focus-visible')
+                )
+                  revealActiveRow();
+              }}
               onKeyDown={(event) => {
                 if (event.target === event.currentTarget) {
                   handleKeyDown(event);
@@ -418,7 +430,7 @@ function ModelPickerPanel({
                 </div>
               )}
               {defaultVisible && row(null)}
-              {groups.map(([provider, models]) => {
+              {groups.map(({ provider, models, alternatives }) => {
                 const account = usageSnapshot
                   ? singleAccountForModels(
                       usageSnapshot.accounts,
@@ -428,7 +440,6 @@ function ModelPickerPanel({
                 const quotaId = account?.windows.length
                   ? optionId(listId, `quota:${provider}`)
                   : undefined;
-                const alternatives = models.filter(({ key }) => key !== currentModel?.key);
                 if (!alternatives.length && !quotaId) return null;
                 return (
                   <div

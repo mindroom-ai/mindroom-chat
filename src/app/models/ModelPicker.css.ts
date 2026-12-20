@@ -111,16 +111,13 @@ export const OptionTitle = style({
 });
 export const OptionDetail = style([muted, { fontSize: config.fontSize.T200, lineHeight: 1.3 }]);
 
-const mark = {
+export const OptionIcon = style({
   flexShrink: 0,
   display: 'inline-grid',
   placeItems: 'center',
   inlineSize: toRem(32),
   blockSize: toRem(32),
   borderRadius: menuItemRadius,
-} as const;
-export const OptionIcon = style({
-  ...mark,
   color: color.Primary.Main,
   backgroundColor: 'color-mix(in srgb, currentColor 9%, transparent)',
   selectors: {

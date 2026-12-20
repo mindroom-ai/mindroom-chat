@@ -311,31 +311,50 @@ test('the model button is framed like the composer buttons after it, its logo ce
   expect(await background(trigger)).toBe(pressed);
 });
 
-test('opening search at 150% keeps the field and its initial Enter target in view @webkit', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1200, height: 300 });
-  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&usage');
-  await page.locator('html').evaluate((element) => {
-    element.style.fontSize = '150%';
-  });
-  const trigger = page.getByRole('button', { name: /^Choose model / });
-  await trigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
-  const search = dialog.getByRole('searchbox', { name: 'Search models' });
-  const reset = dialog.getByRole('button', { name: /^Default helper/ });
-  await expect(search).toBeFocused();
-  await expect(search).toHaveAttribute(
+async function expectInitialModelTarget(focused: Locator, action: Locator) {
+  await expect(focused).toBeFocused();
+  await expect(focused).toHaveAttribute(
     'aria-activedescendant',
-    (await reset.locator('xpath=../..').getAttribute('id'))!
+    (await action.locator('xpath=ancestor::*[@role="row"][1]').getAttribute('id'))!
   );
-  await expect(reset).toBeInViewport({ ratio: 1 });
-  await expect(search).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press('Enter');
-  // The inherited default is already selected, so Enter dismisses without sending a command.
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('output')).toBeEmpty();
-});
+  await expect(action).toBeInViewport({ ratio: 1 });
+}
+
+for (const searchShown of [true, false]) {
+  test(`opening the picker ${searchShown ? 'with' : 'without'} search at 150% reveals its initial Enter target @webkit`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1200, height: 300 });
+    await page.goto(
+      `/e2e/fixtures/glass-surfaces.html?menus&usage${searchShown ? '' : '&short-catalog'}`
+    );
+    await page.locator('html').evaluate((element) => {
+      element.style.fontSize = '150%';
+    });
+    const trigger = page.getByRole('button', { name: /^Choose model / });
+    if (searchShown) await trigger.click();
+    else {
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+    }
+    const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+    const search = dialog.getByRole('searchbox', { name: 'Search models' });
+    const reset = dialog.getByRole('button', {
+      name: searchShown ? /^Default helper/ : /^Agent default helper/,
+    });
+    if (searchShown) {
+      await expectInitialModelTarget(search, reset);
+      await expect(search).toBeInViewport({ ratio: 1 });
+    } else {
+      await expect(search).toHaveCount(0);
+      await expectInitialModelTarget(dialog.getByRole('grid', { name: 'Models' }), reset);
+    }
+    await page.keyboard.press('Enter');
+    // The inherited default is already selected, so Enter dismisses without sending a command.
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('output')).toBeEmpty();
+  });
+}
 
 test('search highlights the keyboard reset target when the current model is unknown @webkit', async ({
   page,
@@ -347,12 +366,7 @@ test('search highlights the keyboard reset target when the current model is unkn
   const search = dialog.getByRole('searchbox', { name: 'Search models' });
   const reset = dialog.getByRole('button', { name: /^Use room model/ });
   const idle = dialog.getByRole('button', { name: /^Studio model 01 / });
-  await expect(search).toBeFocused();
-  await expect(search).toHaveAttribute(
-    'aria-activedescendant',
-    (await reset.locator('xpath=../..').getAttribute('id'))!
-  );
-  await expect(reset).toBeInViewport({ ratio: 1 });
+  await expectInitialModelTarget(search, reset);
   const idleFill = await idle.evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(reset).not.toHaveCSS('background-color', idleFill);
   await page.keyboard.press('Enter');

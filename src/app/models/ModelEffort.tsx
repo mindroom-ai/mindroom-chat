@@ -13,11 +13,12 @@ type EffortChoicesProps = {
   active?: ReasoningLevel;
   disabled: boolean;
   describedBy: string;
+  vertical?: boolean;
   onPick: (level: ReasoningLevel) => void;
 };
 
-const entryChoice = (group: HTMLElement | null) =>
-  group?.querySelector<HTMLButtonElement>('button[data-entry]');
+export const entryChoice = (group: HTMLElement | null) =>
+  group?.querySelector<HTMLButtonElement>('[data-entry]');
 
 /** The current model gets a segmented bar; a model's subview uses the same choices as rows. */
 export function EffortChoices({
@@ -27,9 +28,7 @@ export function EffortChoices({
   describedBy,
   onPick,
   vertical = false,
-}: EffortChoicesProps & {
-  vertical?: boolean;
-}) {
+}: EffortChoicesProps) {
   const { t } = useTranslation();
   const groupRef = useRef<HTMLDivElement>(null);
   const levels = model.reasoning_levels ?? [];

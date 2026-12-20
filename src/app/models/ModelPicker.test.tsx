@@ -49,26 +49,7 @@ vi.mock('react-i18next', async () => {
   return {
     useTranslation: () => ({
       i18n: { language: 'en' },
-      t: (key: string, options?: Record<string, unknown>) => {
-        const strings: Record<string, string> = {
-          'mindroomUi.models.modelPicker.chooseModel': 'Choose model',
-          'mindroomUi.models.modelPicker.modelForThread': 'Model for this thread',
-          'mindroomUi.models.modelPicker.search': 'Search models',
-          'mindroomUi.models.modelPicker.models': 'Models',
-          'mindroomUi.models.modelPicker.runtime': 'Runtime',
-          'mindroomUi.models.modelPicker.chooseRuntime': 'Choose a runtime',
-          'mindroomUi.models.modelPicker.retry': 'Retry',
-          'mindroomUi.models.modelPicker.loading': 'Loading models',
-          'mindroomUi.models.modelPicker.pending': 'Waiting for model change',
-          'mindroomUi.models.modelPicker.noResults': 'No matching models',
-          'mindroomUi.models.modelPicker.commandFallback':
-            'You can still send /model (or !model) with a model key in this thread.',
-          'mindroomUi.models.modelPicker.runtimeLabel': `${String(options?.userId)} on ${String(
-            options?.deviceId
-          )}`,
-        };
-        return strings[key] ?? translateFromEn(key, options);
-      },
+      t: translateFromEn,
     }),
   };
 });
@@ -278,20 +259,25 @@ describe('composer model picker', () => {
 
       act(() => root.render(<ThreadModelPicker room={{} as Room} threadId="$thread" />));
 
-      expect(container.querySelector('button[aria-label="Choose model"]')).toBeNull();
-      expect(container.querySelector('.TriggerDivider')).toBeNull();
+      expect(container.childNodes).toHaveLength(0);
     }
   );
 
-  it('applies a plain model key to the next thread and closes immediately', async () => {
+  const renderNextThread = () => {
     const models = createState().models.map((model): ModelCatalogEntry =>
       model.key === 'reset'
         ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
         : model
     );
     const state = createState({ models });
+    const room = { roomId: '!room:test' } as Room;
     mocks.useModelPicker.mockReturnValue(state);
-    act(() => root.render(<ThreadModelPicker room={{ roomId: '!room:test' } as Room} newThread />));
+    act(() => root.render(<ThreadModelPicker room={room} newThread />));
+    return { state, room };
+  };
+
+  it('applies a plain model key to the next thread and closes immediately', async () => {
+    const { state } = renderNextThread();
     await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
     await click(optionNamed('Deep reasoning'));
     expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset');
@@ -299,16 +285,7 @@ describe('composer model picker', () => {
   });
 
   it('opens row effort and closes immediately on a next-thread level pick', async () => {
-    const models = createState().models.map((model): ModelCatalogEntry =>
-      model.key === 'reset'
-        ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
-        : model
-    );
-    const state = createState({ models });
-    mocks.useModelPicker.mockReturnValue(state);
-    const room = { roomId: '!room:test' } as Room;
-
-    act(() => root.render(<ThreadModelPicker room={room} newThread />));
+    const { state, room } = renderNextThread();
 
     expect(mocks.useModelPicker).toHaveBeenCalledWith(room, undefined, false);
     const trigger = container.querySelector<HTMLButtonElement>(
@@ -1413,11 +1390,11 @@ describe('TrappedModelPickerPanel', () => {
     const panelRoot = createRoot(host);
     const state = createState({ override: null, canMutate: true });
     const onCommand = vi.fn();
-    try {
+    const renderPanel = (pickerState: ModelPickerState, requestClose = vi.fn()) =>
       act(() =>
         panelRoot.render(
           <TrappedModelPickerPanel
-            state={state}
+            state={pickerState}
             defaults={{
               label: 'Use configured default',
               agents: '',
@@ -1426,11 +1403,13 @@ describe('TrappedModelPickerPanel', () => {
             room="50vh"
             ariaLabel="Model"
             roomSetting={{ canReset: true }}
-            requestClose={vi.fn()}
+            requestClose={requestClose}
             onCommand={onCommand}
           />
         )
       );
+    try {
+      renderPanel(state);
       const dialog = host.querySelector('[role="dialog"]');
       expect(dialog?.getAttribute('aria-label')).toBe('Model');
       const defaultOption = host.querySelector<HTMLElement>(
@@ -1460,23 +1439,7 @@ describe('TrappedModelPickerPanel', () => {
         reasoning: null,
         canMutate: true,
       });
-      act(() =>
-        panelRoot.render(
-          <TrappedModelPickerPanel
-            state={levelState}
-            defaults={{
-              label: 'Use configured default',
-              agents: '',
-              description: 'Follow default.',
-            }}
-            room="50vh"
-            ariaLabel="Model"
-            roomSetting={{ canReset: true }}
-            requestClose={requestClose}
-            onCommand={onCommand}
-          />
-        )
-      );
+      renderPanel(levelState, requestClose);
       const defaultRadio = within(host).getByRole('button', {
         name: 'Medium, default',
         pressed: true,
