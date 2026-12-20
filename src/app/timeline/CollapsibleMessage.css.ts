@@ -2,7 +2,6 @@ import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { footerInset } from '../ui/styles/RoomOverlay.css';
-import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 
 // A folded message fades out over its last 4em, where a click unfolds it (FADE_EM in
 // CollapsibleMessage.tsx).
@@ -44,30 +43,29 @@ export const CollapsibleStickyFooter = style([
   },
 ]);
 
-export const CollapsiblePill = style([
-  glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
-  glassFloating,
-  {
-    display: 'inline-flex',
-    alignItems: 'center',
-    placeContent: 'center',
-    minHeight: toRem(32),
-    maxWidth: '100%',
-    padding: `${config.space.S100} ${config.space.S300}`,
-    borderRadius: toRem(8),
-    border: 'none',
-    color: color.SurfaceVariant.OnContainer,
-    fontSize: toRem(13),
-    fontWeight: config.fontWeight.W500,
-    lineHeight: 1.4,
-    textAlign: 'center',
-    pointerEvents: 'auto',
-    cursor: 'pointer',
-    selectors: {
-      '&:focus-visible': {
-        outline: `2px solid ${color.Primary.Main}`,
-        outlineOffset: '2px',
-      },
+export const CollapsiblePill = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  placeContent: 'center',
+  minHeight: toRem(32),
+  maxWidth: '100%',
+  padding: `${config.space.S100} ${config.space.S300}`,
+  borderRadius: toRem(8),
+  border: 'none',
+  backgroundColor: color.SurfaceVariant.Container,
+  color: color.SurfaceVariant.OnContainer,
+  fontSize: toRem(13),
+  fontWeight: config.fontWeight.W500,
+  lineHeight: 1.4,
+  textAlign: 'center',
+  pointerEvents: 'auto',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover },
+    '&:active': { backgroundColor: color.SurfaceVariant.ContainerActive },
+    '&:focus-visible': {
+      outline: `2px solid ${color.Primary.Main}`,
+      outlineOffset: '2px',
     },
   },
-]);
+});

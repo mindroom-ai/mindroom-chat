@@ -1,5 +1,6 @@
 import { createContainer, keyframes, style, type StyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { glassSurface } from '../ui/styles/Glass.css';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
 
 const { space, radii, borderWidth } = config;
@@ -140,11 +141,14 @@ export const ScreenVideo = style({
   objectFit: 'contain',
 });
 
-export const ScreenFullScreen = style({
-  position: 'absolute',
-  insetBlockStart: space.S100,
-  insetInlineEnd: space.S100,
-});
+export const ScreenFullScreen = style([
+  glassSurface({ level: 'control', variant: 'Surface' }),
+  {
+    position: 'absolute',
+    insetBlockStart: space.S100,
+    insetInlineEnd: space.S100,
+  },
+]);
 
 export const TileVideo = style({
   position: 'absolute',

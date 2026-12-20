@@ -1,7 +1,9 @@
 import { KitButton } from '../../../ui/kit/Button';
 import { Chip, IconButton } from '../../../ui/glass/GlassPrimitives';
+import { FieldCompanionButton, SquareButton } from '../../../ui/kit/Button.css';
+import { FieldCompanion } from '../../../ui/kit/Fields.css';
 import { TextField } from '../../../ui/kit/TextField';
-import { FormEventHandler, useMemo, useState } from 'react';
+import { FormEventHandler, useId, useMemo, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Page, PageContent, PageHeader } from '../../../ui/page/Page';
@@ -51,6 +53,8 @@ const applyEdits = (base: PowerLevelTags, edits: TagEdits): PowerLevelTags => {
  */
 export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
   const { t } = useTranslation();
+  const powerId = useId();
+  const nameId = useId();
   const client = useMatrixClient();
   const room = useRoom();
   const storedTags = readPowerLevelTags(
@@ -160,38 +164,59 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
                   }
                 />
                 {creating && (
-                  <Box as="form" onSubmit={handleCreate} gap="200" alignItems="End">
-                    <Box direction="Column" gap="100">
-                      <Text size="L400">
-                        {t('featureUi.commonSettings.permissions.powersEditor.power')}
-                      </Text>
-                      <TextField
-                        name="powerInput"
-                        type="number"
-                        size="sm"
-                        required
-                        style={{ width: '6rem' }}
-                      />
-                    </Box>
-                    <Box grow="Yes" direction="Column" gap="100">
-                      <Text size="L400">
-                        {t('featureUi.commonSettings.permissions.powersEditor.name')}
-                      </Text>
-                      <TextField name="nameInput" size="sm" required />
-                    </Box>
-                    <KitButton fill="Solid" type="submit" tone="success">
-                      <Text as="span" size="B300">
-                        {t('featureUi.commonSettings.permissions.powersEditor.save')}
-                      </Text>
-                    </KitButton>
-                    <IconButton
-                      size="300"
-                      radii="300"
-                      onClick={() => setCreating(false)}
-                      aria-label={t('featureUi.commonSettings.permissions.powersEditor.cancel')}
+                  <Box as="form" onSubmit={handleCreate} gap="200" alignItems="End" wrap="Wrap">
+                    <Box
+                      grow="Yes"
+                      gap="200"
+                      alignItems="End"
+                      style={{ flexBasis: '11rem', minInlineSize: 0 }}
                     >
-                      <Icon src={Icons.Cross} />
-                    </IconButton>
+                      <Box direction="Column" gap="100" style={{ flex: '0 0 max(44px, 4.5rem)' }}>
+                        <Text as="label" htmlFor={powerId} size="L400">
+                          {t('featureUi.commonSettings.permissions.powersEditor.power')}
+                        </Text>
+                        <TextField
+                          id={powerId}
+                          className={FieldCompanion}
+                          name="powerInput"
+                          type="number"
+                          size="sm"
+                          required
+                        />
+                      </Box>
+                      <Box grow="Yes" direction="Column" gap="100" style={{ minInlineSize: 0 }}>
+                        <Text as="label" htmlFor={nameId} size="L400">
+                          {t('featureUi.commonSettings.permissions.powersEditor.name')}
+                        </Text>
+                        <TextField
+                          id={nameId}
+                          className={FieldCompanion}
+                          name="nameInput"
+                          size="sm"
+                          required
+                        />
+                      </Box>
+                    </Box>
+                    <Box gap="200" alignItems="Center">
+                      <KitButton
+                        className={FieldCompanionButton}
+                        fill="Solid"
+                        type="submit"
+                        tone="success"
+                      >
+                        <Text as="span" size="B300">
+                          {t('featureUi.commonSettings.permissions.powersEditor.save')}
+                        </Text>
+                      </KitButton>
+                      <KitButton
+                        className={`${FieldCompanionButton} ${SquareButton}`}
+                        fill="None"
+                        onClick={() => setCreating(false)}
+                        aria-label={t('featureUi.commonSettings.permissions.powersEditor.cancel')}
+                      >
+                        <Icon src={Icons.Cross} />
+                      </KitButton>
+                    </Box>
                   </Box>
                 )}
                 {shownTags.map(([level, tag]) => (

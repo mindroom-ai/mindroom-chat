@@ -320,7 +320,18 @@ export const DenyRow = style({
   gap: 8,
   '@media': { '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP } },
 });
-globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stack})`, {
+export const BroadApproval = style([
+  DenyRow,
+  {
+    borderRadius: config.radii.R300,
+    padding: config.space.S200,
+    backgroundColor: color.Warning.Container,
+    color: color.Warning.OnContainer,
+  },
+]);
+export const BroadWarning = style({ flex: '1 1 12rem', minInlineSize: 0 });
+export const BroadAction = style({ marginInlineStart: 'auto', maxInlineSize: '100%' });
+globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${BroadApproval})`, {
   flex: '1 1 100%',
   minWidth: 0,
 });

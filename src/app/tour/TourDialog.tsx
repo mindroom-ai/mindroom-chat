@@ -111,6 +111,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
   const index = Math.min(position, steps.length - 1);
   const step = stepAt(level, index);
   const last = index === steps.length - 1;
+  const quickFinal = level === 'quick' && last;
 
   const { phase, settled, replay } = useScenePhase(step);
   const typedText = t('tour.sample.typed');
@@ -298,7 +299,13 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
           ))}
         </div>
 
-        <div className={classNames(css.Buttons, phone && css.PhoneButtons)}>
+        <div
+          className={classNames(
+            css.Buttons,
+            phone && css.PhoneButtons,
+            quickFinal && css.QuickFinalButtons
+          )}
+        >
           {index > 0 && (
             <KitButton
               className={css.BackButton}
@@ -308,19 +315,6 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
             >
               <Text as="span" size="B400">
                 {t('tour.dialog.back')}
-              </Text>
-            </KitButton>
-          )}
-          {level === 'quick' && last && (
-            <KitButton
-              size="lg"
-              tone="primary"
-              fill="Soft"
-              data-tour-action="keepGoing"
-              onClick={keepGoing}
-            >
-              <Text as="span" size="B400">
-                {t('tour.dialog.keepGoing')}
               </Text>
             </KitButton>
           )}
@@ -336,6 +330,19 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
               {t(last ? 'tour.dialog.done' : 'tour.dialog.next')}
             </Text>
           </KitButton>
+          {quickFinal && (
+            <KitButton
+              size="lg"
+              tone="primary"
+              fill="Soft"
+              data-tour-action="keepGoing"
+              onClick={keepGoing}
+            >
+              <Text as="span" size="B400">
+                {t('tour.dialog.keepGoing')}
+              </Text>
+            </KitButton>
+          )}
         </div>
       </div>
     </Modal500>

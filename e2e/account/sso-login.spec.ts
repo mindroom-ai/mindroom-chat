@@ -79,7 +79,13 @@ test('signs in through an identity provider and returns with a login token', asy
   const providerButton = page.getByRole('link', { name: `Continue with ${PROVIDER.name}` });
   await expect(providerButton).toBeVisible({ timeout: 30_000 });
   // Password sign-in stays offered beside single sign-on.
-  await expect(page.locator('input[name="passwordInput"]')).toBeVisible();
+  const password = page.locator('input[name="passwordInput"]');
+  await expect(password).toBeVisible();
+  const submit = password.locator('xpath=ancestor::form').locator('button[type=submit]');
+  expect((await submit.boundingBox())!.height).toBeCloseTo(
+    (await providerButton.boundingBox())!.height,
+    0
+  );
   await providerButton.click();
 
   await waitForShell(page);

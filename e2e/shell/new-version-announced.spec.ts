@@ -131,7 +131,14 @@ const announcesTheNewVersion = async (page: Page, browserName: string) => {
     await putPhoneDrawerAway(page);
   }
   await expect(notice).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+  const reload = page.getByRole('button', { name: 'Reload' });
+  await expect(reload).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) <= 750) {
+    const copy = (await notice.boundingBox())!;
+    const action = (await reload.boundingBox())!;
+    expect(copy.y + copy.height / 2).toBeCloseTo(action.y + action.height / 2, 0);
+    expect((await page.locator('[data-new-version-card]').boundingBox())!.height).toBeLessThan(96);
+  }
   await floatsInItsPlace(page, anchorBefore);
   await shot(page, `new-version-${browserName}`);
   if ((page.viewportSize()?.width ?? 0) <= 750) await staysPutUnderTheSyncPill(page);

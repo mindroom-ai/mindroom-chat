@@ -1,9 +1,19 @@
-import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
+import {
+  createContainer,
+  globalStyle,
+  keyframes,
+  style,
+  styleVariants,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ButtonFace } from '../ui/kit/Button.css';
 import { motion } from '../ui/styles/Motion.css';
 import { transition } from '../ui/styles/transition';
 
 const { space } = config;
+
+const tourWidth = createContainer();
+const narrowFooter = `${tourWidth} (inline-size < 22rem)`;
 
 const replayIn = keyframes({ from: { opacity: 0 } });
 
@@ -25,6 +35,8 @@ export const Dialog = style({
  * low even for the stage at its least height and the buttons scrolls the whole of it.
  */
 export const Content = style({
+  containerName: tourWidth,
+  containerType: 'inline-size',
   display: 'flex',
   flexDirection: 'column',
   flex: '1 1 auto',
@@ -219,7 +231,7 @@ export const SegmentReached = style({ backgroundColor: color.Primary.Main });
 /** The first step of a later chapter stands a little apart. */
 export const SegmentOfNewChapter = style({ marginInlineStart: space.S200 });
 
-/** Back at the start, then the step's main button at the end, with Keep going before it. */
+/** Back at the start, with the decision actions at the end. */
 export const Buttons = style({
   display: 'flex',
   alignItems: 'center',
@@ -244,4 +256,37 @@ globalStyle(`${Buttons} > button`, {
   maxInlineSize: '100%',
   whiteSpace: 'normal',
   overflowWrap: 'anywhere',
+});
+
+export const QuickFinalButtons = style({
+  '@container': {
+    [narrowFooter]: {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+      rowGap: space.S100,
+      paddingBlockEnd: space.S200,
+    },
+  },
+});
+globalStyle(`${QuickFinalButtons} > [data-tour-action="back"]`, {
+  '@container': { [narrowFooter]: { justifySelf: 'start' } },
+});
+globalStyle(`${QuickFinalButtons} > [data-tour-action="done"]`, {
+  '@container': { [narrowFooter]: { justifySelf: 'end' } },
+});
+globalStyle(`${QuickFinalButtons} > [data-tour-action="keepGoing"]`, {
+  '@container': { [narrowFooter]: { gridColumn: '1 / -1' } },
+});
+// Leave the sample room and explanation readable without scrolling the actions out of view.
+const quickFinal = `${Content}:has(> ${QuickFinalButtons})`;
+globalStyle(`${quickFinal} > ${TitleRow}, ${quickFinal} > ${Progress}`, {
+  '@container': { [narrowFooter]: { paddingBlock: space.S100 } },
+});
+globalStyle(`${QuickFinalButtons} > button > ${ButtonFace}`, {
+  '@container': {
+    [narrowFooter]: { '@media': { '(pointer: coarse)': { minBlockSize: toRem(32) } } },
+  },
+});
+globalStyle(`${QuickFinalButtons} [data-tour-action="keepGoing"] > ${ButtonFace}`, {
+  '@container': { [narrowFooter]: { '@media': { '(pointer: coarse)': { inlineSize: '100%' } } } },
 });

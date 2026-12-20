@@ -19,7 +19,6 @@ import {
   glassFlat,
   glassFloating,
   glassInheritTint,
-  glassOutline,
   glassScrollPanel,
   glassSurface,
 } from '../styles/Glass.css';
@@ -73,9 +72,9 @@ type IconButtonProps = Pick<
   'variant' | 'size' | 'radii' | 'outlined' | 'fill'
 >;
 
-// Small controls share the material without an optical filter or observer per button.
+// Inline controls do not create a new surface.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ as: element, type, className, fill, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ as: element, type, className, fill = 'None', variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsIconButton
       {...props}
       as={element}
@@ -83,11 +82,7 @@ export const IconButton = as<'button', IconButtonProps>(
       ref={ref}
       fill={fill}
       variant={variant}
-      className={classNames(
-        fill !== 'None' && glassSurface({ level: 'control', variant }),
-        iconButtonSurface,
-        className
-      )}
+      className={classNames(iconButtonSurface, className)}
     />
   )
 );
@@ -107,15 +102,7 @@ export const Chip = as<'button', ChipProps>(
       ref={ref}
       variant={variant}
       size={size}
-      className={classNames(
-        fill !== 'None' && [
-          glassSurface({ level: 'control', variant }),
-          glassFloating,
-          glassOutline,
-        ],
-        chipSurface({ size }),
-        className
-      )}
+      className={classNames(chipSurface({ size }), className)}
     />
   )
 );

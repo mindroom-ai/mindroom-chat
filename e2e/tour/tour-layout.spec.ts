@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { bounds, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import { pressTab } from '../helpers/keyboard';
 import { QUICK_STEP_COUNT } from '../../src/app/tour/tourSteps';
 
 // Every step of the interface tour on its fixture page (e2e/fixtures/tour.tsx), on a wide screen,
@@ -292,7 +294,7 @@ test.describe('zoomed coarse Quick tour', () => {
     ['en', 'ltr'],
     ['ar', 'rtl'],
   ] as const) {
-    test(`keeps the zoomed Quick tour explanation readable in ${lang} @webkit`, async ({
+    test(`groups the zoomed Quick tour footer and keeps the explanation readable in ${lang} @webkit`, async ({
       page,
     }) => {
       const dialog = await openTour(page, `level=quick&zoom=150&lang=${lang}`);
@@ -301,6 +303,32 @@ test.describe('zoomed coarse Quick tour', () => {
       for (let step = 1; step < QUICK_STEP_COUNT; step += 1) await next.click();
       const done = dialog.locator('[data-tour-action="done"]');
       await expect(done).toBeFocused();
+
+      const back = dialog.locator('[data-tour-action="back"]');
+      const more = dialog.locator('[data-tour-action="keepGoing"]');
+      const labels =
+        lang === 'ar'
+          ? ['رجوع', 'تم', 'متابعة (4 خطوات أخرى)']
+          : ['Back', 'Done', 'Keep going (4 more steps)'];
+      for (const [button, label] of [back, done, more].map(
+        (button, i) => [button, labels[i]!] as const
+      )) {
+        await expect(button).toHaveText(label);
+      }
+      const [start, end, wide] = await Promise.all([bounds(back), bounds(done), bounds(more)]);
+      expect(start.top).toBeCloseTo(end.top, 0);
+      expect(wide.top).toBeGreaterThanOrEqual(Math.max(start.bottom, end.bottom));
+      expect(wide.left).toBeCloseTo(direction === 'rtl' ? end.left : start.left, 0);
+      expect(wide.right).toBeCloseTo(direction === 'rtl' ? start.right : end.right, 0);
+      const actions = back.or(done).or(more);
+      expect(await measureHitAreas(page, actions)).toEqual({ checked: 3, misses: [] });
+      await expectNoCompetingHits(actions);
+      await pressTab(page, true);
+      await expect(back).toBeFocused();
+      await pressTab(page);
+      await expect(done).toBeFocused();
+      await pressTab(page);
+      await expect(more).toBeFocused();
 
       const explanation = dialog.locator('[aria-live="polite"] h3 + span');
       const { clips, lines } = await explanation.evaluate((node) => {

@@ -2,6 +2,8 @@ import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config } from 'folds';
 
+import { glassSurface } from '../../ui/styles/Glass.css';
+
 const FADE_Z_INDEX = 1;
 
 export const UrlPreviewHolderTrack = style({});
@@ -45,6 +47,7 @@ export const UrlPreviewHolderGradient = recipe({
 export const UrlPreviewHolderBtn = recipe({
   base: [
     DefaultReset,
+    glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
     {
       position: 'absolute',
       insetBlockStart: '50%',
@@ -141,4 +144,8 @@ export const PlayControl = style({
   marginInline: 'auto',
   translate: '0 -50%',
 });
-export const PlayButton = style([PlayControl, { inlineSize: 'fit-content', aspectRatio: '1' }]);
+export const PlayButton = style([
+  glassSurface({ level: 'control', variant: 'Secondary' }),
+  PlayControl,
+  { inlineSize: 'fit-content', aspectRatio: '1' },
+]);

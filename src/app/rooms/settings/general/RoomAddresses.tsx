@@ -1,4 +1,6 @@
 import { KitButton } from '../../../ui/kit/Button';
+import { FieldCompanionButton } from '../../../ui/kit/Button.css';
+import { FieldCompanion } from '../../../ui/kit/Fields.css';
 import { TextField } from '../../../ui/kit/TextField';
 import React, { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Badge, Box, Spinner, Text, color } from 'folds';
@@ -241,8 +243,9 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
             </AddressRow>
           ))}
           <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
-            <Box grow="Yes" direction="Column">
+            <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
               <TextField
+                className={FieldCompanion}
                 aria-label={t(`${KEY}.localAddresses`)}
                 value={draft}
                 onChange={(event) => setDraft(event.currentTarget.value)}
@@ -252,13 +255,26 @@ function LocalAddresses({ room, onPublish }: AddressProps & { onPublish: Publish
                 disabled={busy}
                 before={<Text size="T300">#</Text>}
                 after={
-                  <Text size="T300" priority="300">
+                  <Text
+                    as="bdi"
+                    dir="ltr"
+                    size="T300"
+                    priority="300"
+                    truncate
+                    title={`:${server}`}
+                    style={{ maxInlineSize: '50%' }}
+                  >
                     {`:${server}`}
                   </Text>
                 }
               />
             </Box>
-            <KitButton type="submit" tone="primary" disabled={busy || !draft.trim()}>
+            <KitButton
+              className={FieldCompanionButton}
+              type="submit"
+              tone="primary"
+              disabled={busy || !draft.trim()}
+            >
               <Text as="span" size="B300">
                 {t(`${KEY}.save`)}
               </Text>

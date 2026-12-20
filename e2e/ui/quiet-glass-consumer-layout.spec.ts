@@ -1,6 +1,12 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { SCHEMES, seedSettings } from '../helpers/designChoices';
-import { bounds, expectPageZoom } from '../helpers/hitAreas';
+import {
+  bounds,
+  expectNoCompetingHits,
+  expectPageZoom,
+  measureHitAreas,
+} from '../helpers/hitAreas';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 
 const path = '/e2e/fixtures/quiet-glass-kit.html';
 const face = (target: Locator) => target.locator(':scope > span');
@@ -64,6 +70,22 @@ for (const theme of SCHEMES) {
 
         const idle = page.getByRole('region', { name: 'Idle Quick Capture' });
         const ready = page.getByRole('region', { name: 'Ready Quick Capture' });
+        const field = idle.getByRole('textbox');
+        const send = idle.getByRole('button', { name: 'Send', exact: true });
+        const firstLine = await field.evaluate((node) => {
+          const css = getComputedStyle(node);
+          return (
+            node.getBoundingClientRect().top +
+            parseFloat(css.borderTopWidth) +
+            parseFloat(css.paddingTop) +
+            parseFloat(css.lineHeight) / 2
+          );
+        });
+        const { top, height } = await bounds(send);
+        expect
+          .soft(firstLine, 'first text line shares the tool center')
+          .toBeCloseTo(top + height / 2, 0);
+        if (coarse) await expectTouchSize(field);
         for (const [button, size] of [
           [page.getByRole('button', { name: 'Cancel upload' }), 36],
           [idle.getByRole('button', { name: 'Send', exact: true }), 32],
@@ -99,4 +121,48 @@ for (const theme of SCHEMES) {
       });
     });
   }
+}
+
+for (const [width, hasTouch, zoom] of [
+  [900, false, 100],
+  [375, true, PAGE_ZOOM_MIN],
+  [320, true, 150],
+] as const) {
+  test.describe(`Power levels at ${width}px and ${zoom}%`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch, locale: 'en-US' });
+
+    test('keeps the Power draft fields and actions matched and reachable @webkit', async ({
+      page,
+    }) => {
+      await seedSettings(page, { pageZoom: zoom });
+      await page.goto(`${path}?consumerLayout&powerDraft${width === 320 ? '&dir=rtl' : ''}`);
+      if (zoom !== 100) await expectPageZoom(page, zoom);
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
+      const name = page.getByRole('textbox', { name: 'Name', exact: true });
+      const power = page.getByRole('spinbutton', { name: 'Power', exact: true });
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+      const [field, number, savePaint, cancelPaint] = await Promise.all([
+        bounds(name.locator('..')),
+        bounds(power.locator('..')),
+        bounds(hasTouch ? face(save) : save),
+        bounds(hasTouch ? face(cancel) : cancel),
+      ]);
+      const want = hasTouch ? Math.max(44, (32 * zoom) / 100) : 32;
+      for (const { height } of [field, number, savePaint, cancelPaint])
+        expect(height).toBeCloseTo(want, 0);
+      expect(savePaint.top).toBeCloseTo(cancelPaint.top, 0);
+      expect(field.top).toBeCloseTo(number.top, 0);
+      if (width > 320) expect(field.top).toBeCloseTo(savePaint.top, 0);
+      expect((await bounds(name)).width).toBeGreaterThan(44);
+      if (hasTouch) {
+        const targets = name.or(power).or(save).or(cancel);
+        expect(await measureHitAreas(page, targets)).toEqual({ checked: 4, misses: [] });
+        await expectNoCompetingHits(targets);
+      }
+      await name.fill('Trail steward');
+      await cancel.click();
+      await expect(name).toHaveCount(0);
+    });
+  });
 }

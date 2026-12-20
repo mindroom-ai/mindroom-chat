@@ -9,6 +9,9 @@ import { threadLinkIndex } from '../../src/app/event-store/thread-links/threadLi
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
+import { RoomProvider } from '../../src/app/matrix/hooks/useRoom';
+import { parsePowerLevels } from '../../src/app/matrix/protocol/powerLevels';
+import { PowersEditor } from '../../src/app/rooms/settings/permissions/PowersEditor';
 import links from '../../src/app/matrix/protocol/__fixtures__/thread-links-v2.json';
 import { CaptureInput } from '../../src/app/quick-capture/CaptureInput';
 import { Page as CapturePage } from '../../src/app/quick-capture/QuickCapturePage.css';
@@ -109,6 +112,17 @@ function CaptureExample({ initialText }: { initialText: string }) {
 export function ConsumerLayout() {
   const size = useScreenSize();
   usePageZoom();
+  if (new URLSearchParams(location.search).has('powerDraft')) {
+    return (
+      <ScreenSizeProvider value={size}>
+        <MatrixClientProvider value={client}>
+          <RoomProvider value={planning}>
+            <PowersEditor requestClose={noop} powerLevels={parsePowerLevels()} />
+          </RoomProvider>
+        </MatrixClientProvider>
+      </ScreenSizeProvider>
+    );
+  }
   return (
     <ScreenSizeProvider value={size}>
       <MatrixClientProvider value={client}>

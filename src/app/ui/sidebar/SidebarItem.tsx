@@ -2,7 +2,6 @@ import { ReactNode, RefCallback, createContext, use } from 'react';
 import classNames from 'classnames';
 import { Text, Tooltip, as } from 'folds';
 import { TooltipProvider } from '../directional';
-import { glassSurface } from '../styles/Glass.css';
 import { ShortcutLabel } from '../../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../../shortcuts/shortcuts';
 import * as css from './SidebarItem.css';
@@ -84,7 +83,6 @@ type SidebarAvatarProps = {
 export const SidebarAvatar = as<'div', SidebarAvatarProps>((props, ref) => {
   const { as: Square = 'div', size, outlined, className, ...rest } = props;
   const variantClass = css.SidebarAvatar({ size, outlined });
-  const material = outlined && glassSurface({ level: 'control', variant: 'Secondary' });
   // The entry's own button is the open section.
   const current =
     (Square as string) === 'button' && use(SidebarItemActiveContext) ? 'page' : undefined;
@@ -93,7 +91,7 @@ export const SidebarAvatar = as<'div', SidebarAvatarProps>((props, ref) => {
       ref={ref}
       aria-current={current}
       {...rest}
-      className={classNames(variantClass, material, className)}
+      className={classNames(variantClass, className)}
     />
   );
 });
