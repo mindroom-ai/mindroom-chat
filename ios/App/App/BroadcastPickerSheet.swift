@@ -149,10 +149,10 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
     private func handleCancel() { finishOnce(onCancel, dismiss: true) }
     private func handleUnavailable() { finishOnce(onUnavailable, dismiss: true) }
 
-    private func finishOnce(_ callback: (@MainActor () -> Void)?, dismiss: Bool) {
+    private func finishOnce(_ callback: (@MainActor () -> Void)?, dismiss shouldDismiss: Bool) {
         guard !didFinish else { return }
         didFinish = true
-        if dismiss {
+        if shouldDismiss {
             if let coordinator = transitionCoordinator, isBeingPresented {
                 coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.dismiss(animated: true) }
             } else {
