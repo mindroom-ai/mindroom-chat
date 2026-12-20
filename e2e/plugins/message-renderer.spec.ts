@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  devices,
   expect,
   test,
   type Browser,
@@ -1006,6 +1007,57 @@ const readingAidDevices = [
     layout: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
   },
 ];
+
+test('the phone Members shortcut withdraws the reading note without remounting its row', ({
+  browser,
+}) =>
+  onBuild(
+    browser,
+    {},
+    async (page, data) => {
+      const send = sendTextIn(data.roomId);
+      const rootId = await send(data.person, 'Show a reading note.');
+      const answer = await send(data.agent, 'The native timeline answer.', {
+        ...threadRelation(rootId),
+        'com.example.reading_aid': 'Alternate prose.',
+      });
+      await signIn(page, data);
+      await page.goto(threadPath({ ...data, rootId }));
+      const reply = row(page, answer);
+      const edit = reply.getByRole('button', { name: 'Edit reading note' });
+      const note = page.getByRole('dialog', { name: 'Edit reading note', includeHidden: true });
+      const phonePage = page.locator('[data-phone-page]');
+      const sheet = page.getByTestId('phone-members-sheet');
+      await edit.tap();
+      await expect(note).toBeFocused();
+      expect(await note.evaluate((element) => element.closest('[data-phone-page]'))).toBeNull();
+      const originalRow = await reply.elementHandle();
+
+      await page.keyboard.press('Meta+Shift+M');
+      await expect(sheet).toHaveAttribute('data-open');
+      await expect(phonePage).toHaveAttribute('inert');
+      await expect(note).toHaveCount(0);
+      await expect(sheet).toBeFocused();
+      await expect(reply).toContainText('The native timeline answer.');
+      expect(await reply.evaluate((element, original) => element === original, originalRow)).toBe(
+        true
+      );
+
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(edit).toBeVisible();
+      await expect(note).toHaveCount(0);
+
+      const menu = page.locator('#phone-nav-menu-button');
+      await menu.tap();
+      await expect(page.locator('#phone-nav-drawer')).toHaveAttribute('data-open');
+      await expect(phonePage).toHaveAttribute('inert');
+      await expect(reply).toContainText('The native timeline answer.');
+      await menu.tap();
+      await expect(edit).toBeVisible();
+    },
+    devices['iPhone 13']
+  ));
 
 test('the short account popout keeps both native footer controls clickable with a tall plugin', async ({
   browser,

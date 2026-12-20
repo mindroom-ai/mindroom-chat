@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 import { createContext } from 'react';
 import { phoneNavDrawerOpenAtom } from './phoneNavDrawer';
 
-/** Scoped to the primary conversation while it stays mounted under a covering side panel. */
+/** Parks decorations while their conversation remains mounted under a covering layer. */
 export const ParkedConversationContext = createContext(false);
 
 /**

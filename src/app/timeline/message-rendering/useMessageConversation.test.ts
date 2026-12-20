@@ -75,6 +75,46 @@ it('tracks a restored root through reply arrival and older linked thread history
   }
 });
 
+it('ignores a bundled replyToEvent until the reply is loaded in the timeline', async () => {
+  const previousSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const fetchFn = vi.fn<typeof fetch>();
+  const mx = createClient({ baseUrl: 'https://example.org', userId: USER, fetchFn });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room('!room:example.org', mx, USER, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  const root = message('$root');
+  const reply = message('$reply', 'm.thread');
+  root.setUnsigned({
+    'm.relations': {
+      'm.thread': { count: 1, current_user_participated: false, latest_event: reply.event },
+    },
+  });
+  const load = (event: MatrixEvent) =>
+    room.addLiveEvents([event], { fromCache: true, addToState: false });
+  const latest = () => indexMessageConversations([root], undefined, { room })(root, '$root');
+  try {
+    await load(root);
+    const thread = room.createThread('$root', root, [], false, true);
+    expect(thread.replyToEvent?.getId()).toBe('$reply');
+    expect(thread.events.map((event) => event.getId())).not.toContain('$reply');
+    expect(latest()).toEqual({
+      threadId: '$root',
+      latestEventId: '$root',
+      isLatestInConversation: true,
+    });
+    await load(reply);
+    expect(latest()).toEqual({
+      threadId: '$root',
+      latestEventId: '$reply',
+      isLatestInConversation: false,
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+  } finally {
+    Thread.hasServerSideSupport = previousSupport;
+  }
+});
+
 it('advances only for a later real message in the same loaded conversation', () => {
   const root = message('$root');
   const answer = message('$answer', 'm.thread');

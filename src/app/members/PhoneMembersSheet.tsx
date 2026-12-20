@@ -88,7 +88,15 @@ export function PhoneMembersSheet({
   useEffect(() => {
     if (out) swipedDismissRef.current = false;
     setSheetOpen(out);
-    return () => setSheetOpen(false);
+    const frame = requestAnimationFrame(() => {
+      // A keyboard shortcut can withdraw the page's dialog without leaving an opener.
+      if (out && document.activeElement === document.body)
+        panelRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      setSheetOpen(false);
+    };
   }, [out, setSheetOpen]);
 
   // While out, Escape puts it away before the page sees it, unless a menu or dialog is open (the
@@ -206,6 +214,7 @@ export function PhoneMembersSheet({
         data-open={out || undefined}
         data-testid="phone-members-sheet"
         role="dialog"
+        tabIndex={-1}
         aria-label={t('mindroomUi.threads.mindroomRoomViewHeader.members')}
       >
         {/* Out, the sheet covers the page's notice place: what must stay in reach shows here. */}

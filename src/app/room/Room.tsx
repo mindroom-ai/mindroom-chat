@@ -4,6 +4,7 @@ import {
   type ContextType,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -282,6 +283,7 @@ export function Room() {
 
 function RoomContent() {
   const room = useRoom();
+  const pageParked = useContext(ParkedConversationContext);
   const {
     eventId,
     roomIdOrAlias,
@@ -1575,7 +1577,7 @@ function RoomContent() {
               )}
               <MessageLinkCards roomId={room.roomId}>
                 <AttachmentDockContext value={attachmentDock}>
-                  <ParkedConversationContext value={parked}>
+                  <ParkedConversationContext value={parked || pageParked}>
                     <RoomView
                       room={room}
                       eventId={eventId}

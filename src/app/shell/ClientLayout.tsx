@@ -19,6 +19,7 @@ import { RUNTIME_NAVIGATION_PATHS } from '../../boot/serviceWorkerNavigation';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useInert } from '../lib/hooks/useInert';
 import { clientStartupMarks } from '../lib/startupTimeline';
+import { ParkedConversationContext } from '../navigation/conversationCover';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { PHONE_PAGE, PHONE_STAGE } from '../navigation/phonePageSlide';
 import { NoticeSlot } from '../ui/noticeSlots';
@@ -135,11 +136,12 @@ export function ClientLayout({
   // The outgoing route must not mount any of the next account's page or visit observers.
   if (restoringSession) return null;
   // Reserve a reading surface while the routed page cannot mount, without painting the gutters.
-  const page = waitingForAlias && sessionId ? (
-    <Box className={PageSurface} grow="Yes" aria-hidden />
-  ) : (
-    children
-  );
+  const page =
+    waitingForAlias && sessionId ? (
+      <Box className={PageSurface} grow="Yes" aria-hidden />
+    ) : (
+      children
+    );
 
   return (
     <Chrome>
@@ -154,13 +156,14 @@ function ClientFrame({ nav, phoneTopBar, phoneNavDrawer, className, children }: 
   const mx = useMatrixClient();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const layerOpen = useAtomValue(phoneLayerOpenAtom);
+  const pageInert = phone && layerOpen;
   const pageRef = useRef<HTMLDivElement>(null);
   const setPhonePageElement = useSetAtom(phonePageElementAtom);
   useLayoutEffect(() => {
     setPhonePageElement(phone ? pageRef.current : null);
     return () => setPhonePageElement(null);
   }, [phone, setPhonePageElement]);
-  useInert(pageRef, phone && layerOpen);
+  useInert(pageRef, pageInert);
   useLayoutEffect(() => {
     const mark = clientStartupMarks.get(mx);
     if (mark?.('shell.committed')) requestAnimationFrame(() => mark('shell.frame'));
@@ -186,7 +189,7 @@ function ClientFrame({ nav, phoneTopBar, phoneNavDrawer, className, children }: 
         className={phone ? css.PhonePage : css.PassThrough}
         {...(phone ? { [PHONE_PAGE]: '' } : {})}
       >
-        {children}
+        <ParkedConversationContext value={pageInert}>{children}</ParkedConversationContext>
       </div>
       {phone && phoneNavDrawer}
     </Box>

@@ -616,7 +616,8 @@ An unedited message uses its nonce twice.
 The nonces are not passed to plugins, and this proof neither replaces Matrix end-to-end encryption nor exports keys.
 If the proof is unavailable, including when WebCrypto is unavailable, both `effectiveEventId` and `revisionProof` are withheld and the native answer remains available.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
-`conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
+`conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message among that conversation's loaded timeline events, not whether the client has just received one.
+An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
 Ordinary notices can advance it, but agent progress notices, thread titles, silent scheduled wakes, and thread link markers do not.
@@ -627,7 +628,7 @@ Render `children` to keep the native prose and append a detail, or replace `chil
 Native work, links, approvals, and other controls stay in the host, outside the decoration.
 Plain answers with native links stay together in the host.
 If a component throws or suspends, its children render instead.
-Decorations unmount while their timeline is parked behind a side panel or paused, even when the native timeline stays mounted.
+Decorations unmount while their timeline is paused or parked behind a covering panel, including the phone Members sheet and navigation drawer, even when the native timeline stays mounted.
 Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
 A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.
 The example plugin shares a reading note between a small form in the account menu and an editor opened from an answer detail via `usePluginStorage`.
