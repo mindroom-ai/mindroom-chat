@@ -48,3 +48,11 @@ it('keeps title-only matches and accounts for excerpts retained outside the work
   expect(index.put('["message","room","reply"]', [{ start: 0, text: 'space' }])).toBe(true);
   expect(index.search('space', true).map(({ key }) => key)).toEqual(['["title","room","root"]']);
 });
+
+it('finds words within unspaced Chinese and Japanese passages', () => {
+  const index = new RecallIndex();
+  index.put('chinese', [{ start: 0, text: '请检查数据库备份是否成功' }]);
+  index.put('japanese', [{ start: 0, text: '再起動手順を確認してください' }]);
+  expect(index.search('数据库').map(({ key }) => key)).toEqual(['chinese']);
+  expect(index.search('手順').map(({ key }) => key)).toEqual(['japanese']);
+});

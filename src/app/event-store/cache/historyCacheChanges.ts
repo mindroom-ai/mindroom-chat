@@ -4,7 +4,7 @@ export type HistoryCacheChange = {
   roomId: string;
   ids: string[] | null;
   removed?: string[];
-  confirmed?: string[];
+  accessChanged?: boolean;
   exhausted?: boolean;
 };
 type Listener = (change: HistoryCacheChange) => void;
@@ -44,7 +44,7 @@ export const subscribeHistoryCacheChanges = (sessionId: string, listener: Listen
             roomId: data.roomId,
             ids: data.ids,
             removed: safeIds(data.removed),
-            confirmed: safeIds(data.confirmed),
+            accessChanged: data.accessChanged === true,
             exhausted: typeof data.exhausted === 'boolean' ? data.exhausted : undefined,
           });
       };
@@ -61,8 +61,7 @@ export const subscribeHistoryCacheChanges = (sessionId: string, listener: Listen
 
 /** Only identifiers cross tabs, and only after the transaction has committed. */
 export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCacheChange) => {
-  if (change.ids?.length === 0 && !change.confirmed?.length && change.exhausted === undefined)
-    return;
+  if (change.ids?.length === 0 && !change.accessChanged && change.exhausted === undefined) return;
   const message = { sessionId, ...change };
   deliver(sessionId, message);
   try {

@@ -1,4 +1,9 @@
 export {
+  bindRecallAccess,
+  filterRecallObservations,
+  recallMembership,
+} from './db/cacheStoreRecallAccess';
+export {
   readRecallVectorBlock,
   writeRecallVectors,
   purgeRecallVectors,

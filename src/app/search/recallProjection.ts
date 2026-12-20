@@ -4,6 +4,7 @@ import {
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
+import type { LongTextSource } from '../matrix/protocol/longText';
 import { projectRecallMessage, projectRecallTitle, type RecallDocument } from './recallSources';
 
 const threadRoot = (event?: MatrixEvent) => {
@@ -41,7 +42,8 @@ export async function projectRecallBatch(
   removed: ReadonlySet<string>,
   ignored: Set<string>,
   mx: MatrixClient | undefined,
-  load: (ids: string[]) => Promise<Map<string, MatrixEvent>>
+  load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
+  readSidecar?: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
 ) {
   const dirty = new Set(ids);
   for (const id of ids) {
@@ -106,8 +108,14 @@ export async function projectRecallBatch(
     if (event && root && root !== id && !rootEvent && !removed.has(root))
       addTo(projection.deferred, root, id);
     const message =
-      event && projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx);
-    if (message) candidates.push(message);
+      event &&
+      (readSidecar
+        ? projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx, readSidecar)
+        : projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx));
+    // A page can contain many large downloaded sidecars. Read them one at a time.
+    // eslint-disable-next-line no-await-in-loop
+    const document = message instanceof Promise ? await message : message;
+    if (document) candidates.push(document);
     if (!event) continue;
     const titles = [...noticesFor(id)].flatMap((noticeId) => {
       const notice = all.get(noticeId);
@@ -118,8 +126,17 @@ export async function projectRecallBatch(
       const title = projectRecallTitle(room, event, notice, edits, ignored, mx);
       return title ? [title] : [];
     });
-    const winner = pickLatestThreadSummaryInfo(...titles.map(({ info }) => info));
-    const title = titles.find(({ info }) => info === winner);
+    // The title owner can know about a revision whose notice is not downloaded. A cache
+    // hit must never substitute older text when it cannot verify that winning revision.
+    const authoritative = winners.get(id);
+    const winner = pickLatestThreadSummaryInfo(...titles.map(({ info }) => info), authoritative);
+    const title = titles.find(
+      ({ info }) =>
+        info === winner ||
+        (info.eventId === winner?.eventId &&
+          info.replacingEventId === winner?.replacingEventId &&
+          info.summaryText === winner?.summaryText)
+    );
     if (title) candidates.push(title.document);
   }
   return { dirty, candidates };

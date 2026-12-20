@@ -1,5 +1,6 @@
 import { MatrixEvent, Room, createClient } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { projectRecallMessage, splitRecallText } from './recallSources';
 
 const roomId = '!r:example.test';
@@ -103,6 +104,7 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
   const projection = createRecallProjection();
   const durable = new Map<string, MatrixEvent>();
   const removed = new Set<string>();
+  const winners = new Map<string, ThreadSummaryInfo>();
   const read = (ids: string[]) =>
     new Map(
       ids.flatMap((id) => {
@@ -117,7 +119,7 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
         room,
         ids,
         read(ids),
-        new Map(),
+        winners,
         removed,
         new Set(),
         client,
@@ -145,4 +147,67 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
   expect((await apply('$edit')).find((item) => item.kind === 'title')).toMatchObject({
     text: 'First title',
   });
+  winners.set('$root', { eventId: '$missing-notice', eventTs: 99, summaryText: 'Renamed' });
+  expect((await apply('$root')).find((item) => item.kind === 'title')).toBeUndefined();
+  winners.set('$root', {
+    eventId: '$title',
+    replacingEventId: '$missing-edit',
+    eventTs: 99,
+    summaryText: 'Edited',
+  });
+  expect((await apply('$root')).find((item) => item.kind === 'title')).toBeUndefined();
+});
+
+it('indexes visible submission captions and validated long-text previews, not file names', () => {
+  const caption = event('$caption', 'Caption prose', { 'io.mindroom.submission': {} });
+  const file = { msgtype: 'm.file', url: 'mxc://example.test/blob' };
+  const preview = event('$long', 'Opening lines', {
+    ...file,
+    'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+  });
+  const text = (item: MatrixEvent) =>
+    projectRecallMessage(room, item, [], undefined, new Set())?.text;
+  expect(text(caption)).toBe('Caption prose');
+  expect(text(preview)).toBe('Opening lines');
+  expect(text(event('$ordinary', 'filename.txt', file))).toBeUndefined();
+});
+
+it('omits canvas fallback text and rendered tool references', () => {
+  const control = event('$canvas', 'Private fallback', { 'io.mindroom.ui_action': {} });
+  expect(projectRecallMessage(room, control, [], undefined, new Set())).toBeUndefined();
+  const agent = '@mindroom_helper:example.test';
+  const trust = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
+  const agentEvent = event(
+    '$tools',
+    '🔧 `read_file` [1]\n\nUseful answer.',
+    {
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>read_file</code> [1]<br>Useful answer.</p>',
+    },
+    agent
+  );
+  expect(projectRecallMessage(room, agentEvent, [], undefined, new Set(), trust)?.text).toBe(
+    'Useful answer.'
+  );
+});
+
+it('uses the full text of a locally available sidecar instead of duplicating its preview', async () => {
+  const preview = event('$long', 'Preview', {
+    msgtype: 'm.file',
+    url: 'mxc://example.test/blob',
+    'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+  });
+  const result = await projectRecallMessage(
+    room,
+    preview,
+    [],
+    undefined,
+    new Set(),
+    client,
+    async ({ owner }) => {
+      expect(owner).toMatchObject({ roomId, eventId: '$long', revisionTs: 1 });
+      return { msgtype: 'm.text', body: 'Full downloaded prose' };
+    }
+  );
+  expect(result).toMatchObject({ text: 'Full downloaded prose', revision: '$long' });
 });

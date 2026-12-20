@@ -7,7 +7,23 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import parseHtml from 'html-dom-parser';
-import { hasChildren, isTag, isText, type AnyNode } from 'domhandler';
+import { isTag, isText, type ChildNode } from 'domhandler';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
+import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequestPreview';
+import { COMPACTION_NOTICE_CONTENT_KEY } from '../matrix/protocol/compactions';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachments';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  LONG_TEXT_CONTINUATION_NOTE,
+  type LongTextSource,
+} from '../matrix/protocol/longText';
+import { getReplySlot } from '../messages/agent-run/replyDom';
+import { withoutLeadingToolBlocks } from '../messages/agent-run/toolRefDom';
+import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
+import { getMediaCaption } from '../messages/content/bodyUrls';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isJoined } from '../matrix/state/roomList';
@@ -50,7 +66,7 @@ export const recallRoomVisible = (mx: MatrixClient, room: Room) =>
   !isRoomArchived(room.getAccountData('io.mindroom.archived')?.getContent()) &&
   !room.currentState.getStateEvents(EventType.RoomTombstone, '');
 
-const visibleHtml = (nodes: AnyNode[]): string =>
+const visibleHtml = (nodes: readonly ChildNode[], tools: boolean): string =>
   nodes
     .map((node) => {
       if (isText(node)) return node.data;
@@ -59,10 +75,14 @@ const visibleHtml = (nodes: AnyNode[]): string =>
         ['mx-reply', 'script', 'style', 'template'].includes(node.name) ||
         'hidden' in node.attribs ||
         'data-mx-spoiler' in node.attribs ||
-        node.attribs['aria-hidden'] === 'true'
+        node.attribs['aria-hidden'] === 'true' ||
+        !!getReplySlot(node)
       )
         return '';
-      const text = hasChildren(node) ? visibleHtml(node.children) : '';
+      const text = visibleHtml(
+        tools ? withoutLeadingToolBlocks(node) : node.children,
+        tools && (node.name === 'div' || node.name === 'details')
+      );
       return /^(p|div|li|h[1-6]|br|pre|tr|blockquote)$/.test(node.name) ? ` ${text} ` : text;
     })
     .join('');
@@ -89,11 +109,10 @@ const readable = (event: MatrixEvent, room: Room, ignored: Set<string>) => {
   );
 };
 const hiddenKeys = [
-  'io.mindroom.secret_request',
-  'io.mindroom.submission',
-  'io.mindroom.compaction',
-  'io.mindroom.chat_ui',
-  'io.mindroom.tool_approval',
+  MINDROOM_SECRET_REQUEST_KEY,
+  COMPACTION_NOTICE_CONTENT_KEY,
+  CHAT_UI_ACTION_KEY,
+  MINDROOM_TOOL_APPROVAL_EVENT,
   'io.mindroom.handoff',
 ];
 const hidden = (content: Record<string, unknown>) => hiddenKeys.some((key) => key in content);
@@ -101,8 +120,15 @@ const eligibleText = (content: Record<string, unknown>, ts: number) =>
   !hidden(content) &&
   !isThreadSummaryContent(content) &&
   !isAiRunStreaming(content) &&
-  !readAgentNotice(content, ts) &&
+  !readAgentNotice(content, ts);
+const textType = (content: Record<string, unknown>) =>
   [MsgType.Text, MsgType.Emote, MsgType.Notice].some((type) => type === content.msgtype);
+const mediaCaption = (content: Record<string, unknown>) =>
+  [MsgType.File, MsgType.Image, MsgType.Audio, MsgType.Video].some(
+    (type) => type === content.msgtype
+  )
+    ? getMediaCaption(content)
+    : undefined;
 
 const replacements = (room: Room, event: MatrixEvent, edits: MatrixEvent[], mx?: MatrixClient) =>
   [
@@ -128,7 +154,25 @@ export function projectRecallMessage(
   root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx?: MatrixClient
-): RecallDocument | undefined {
+): RecallDocument | undefined;
+export function projectRecallMessage(
+  room: Room,
+  event: MatrixEvent,
+  edits: MatrixEvent[],
+  root: MatrixEvent | undefined,
+  ignored: Set<string>,
+  mx: MatrixClient | undefined,
+  readSidecar: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
+): RecallDocument | Promise<RecallDocument | undefined> | undefined;
+export function projectRecallMessage(
+  room: Room,
+  event: MatrixEvent,
+  edits: MatrixEvent[],
+  root: MatrixEvent | undefined,
+  ignored: Set<string>,
+  mx?: MatrixClient,
+  readSidecar?: (source: LongTextSource) => Promise<Record<string, unknown> | undefined>
+): RecallDocument | Promise<RecallDocument | undefined> | undefined {
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
   const relation = event.getRelation();
@@ -153,32 +197,53 @@ export function projectRecallMessage(
     replacements(room, event, edits, mx)
   );
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
-  const text = clean(
-    typeof effective.formatted_body === 'string' && effective.format === 'org.matrix.custom.html'
-      ? visibleHtml(parseHtml(effective.formatted_body))
-      : typeof effective.body === 'string'
-        ? trimReplyFromBody(effective.body)
-        : ''
-  );
-  if (!text) return undefined;
-  return {
-    kind: 'message',
-    roomId: room.roomId,
-    eventId,
-    threadRootId,
-    sender: event.getSender()!,
-    timestamp: event.getTs(),
-    sourceIds: [
-      ...new Set([eventId, threadRootId, shown?.getId()].filter((id): id is string => !!id)),
-    ],
-    revision: shown?.getId() ?? eventId,
-    encrypted:
-      room.hasEncryptionStateEvent() ||
-      event.isEncrypted() ||
-      !!shown?.isEncrypted() ||
-      !!root?.isEncrypted(),
-    text,
+  const sidecar = getLongTextSource(effective);
+  if (!sidecar && !textType(effective) && !mediaCaption(effective)) return undefined;
+  const fromAgent = isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);
+  const build = (hydrated?: Record<string, unknown>): RecallDocument | undefined => {
+    const content = hydrated ?? sidecar?.previewContent ?? effective;
+    if (
+      !eligibleText(content, event.getTs()) ||
+      (hydrated && content.msgtype !== undefined && !textType(content))
+    )
+      return undefined;
+    const rawBody = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+    const body =
+      sidecar && !hydrated && rawBody.endsWith(LONG_TEXT_CONTINUATION_NOTE)
+        ? rawBody.slice(0, -LONG_TEXT_CONTINUATION_NOTE.length)
+        : rawBody;
+    const display = fromAgent ? withTextBodyHtmlFallback({ ...content, body }, true) : content;
+    const html =
+      display.format === 'org.matrix.custom.html' && typeof display.formatted_body === 'string'
+        ? display.formatted_body
+        : undefined;
+    const text = clean(html ? visibleHtml(parseHtml(html), fromAgent) : body);
+    if (!text) return undefined;
+    return {
+      kind: 'message',
+      roomId: room.roomId,
+      eventId,
+      threadRootId,
+      sender: event.getSender()!,
+      timestamp: event.getTs(),
+      sourceIds: [
+        ...new Set([eventId, threadRootId, shown?.getId()].filter((id): id is string => !!id)),
+      ],
+      revision: shown?.getId() ?? eventId,
+      encrypted:
+        room.hasEncryptionStateEvent() ||
+        event.isEncrypted() ||
+        !!shown?.isEncrypted() ||
+        !!root?.isEncrypted() ||
+        !!sidecar?.encryptedFile,
+      text,
+    };
   };
+  if (!sidecar) return build();
+  const cached = mx && getCachedLongTextContent(sidecar, mx);
+  if (cached) return build(cached);
+  const owner = getEventAttachmentOwnerForEdit(event, shown);
+  return readSidecar && owner ? readSidecar({ ...sidecar, owner }).then(build) : build();
 }
 
 /** Rehydrate title evidence, rather than embedding the summary snapshot's potentially old text. */

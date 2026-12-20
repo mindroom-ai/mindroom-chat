@@ -1,6 +1,8 @@
+import { captureRecallObservation, revokeRecallAccess } from '../cache/db/cacheStoreRecallAccess';
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
+  EventType,
   RoomEvent,
   RoomStateEvent,
   MatrixEventEvent,
@@ -232,7 +234,15 @@ export const createSyncEngine = ({
   ) => {
     const wasJoined = matchesEnum(previous, KnownMembership.Join);
     const isJoined = matchesEnum(current, KnownMembership.Join);
-    if (wasJoined && !isJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+    if (
+      !isJoined &&
+      (wasJoined ||
+        matchesEnum(current, KnownMembership.Leave) ||
+        matchesEnum(current, KnownMembership.Ban))
+    ) {
+      void revokeRecallAccess(sessionId, room.roomId).catch(() => undefined);
+      if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+    }
     if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
@@ -282,13 +292,35 @@ export const createSyncEngine = ({
   // SDK does not hold is on no timeline either: a thread reply the server deleted, which /relations
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
+  const syncObservations = new Map<Room, MatrixEvent[]>();
   const handleUnplacedEvent = (event: MatrixEvent) => {
     if (!liveMode || event.status) return;
-    if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
-    if (!room || !eventId || findPlacedEvent(room, eventId)) return;
+    if (!room || !eventId) return;
+    // ClientEvent.Event is the sync delivery, unlike Timeline which also replays local cache.
+    if (
+      matchesEnum(event.getWireType?.(), EventType.RoomMessage) ||
+      matchesEnum(event.getWireType?.(), EventType.RoomMessageEncrypted)
+    ) {
+      const batch = syncObservations.get(room);
+      if (batch) batch.push(event);
+      else {
+        const events = [event];
+        syncObservations.set(room, events);
+        const observation = captureRecallObservation(sessionId, mx, room);
+        queueMicrotask(() => {
+          syncObservations.delete(room);
+          void observation.then(({ confirm }) => {
+            if (started) return confirm(events.map((item) => item.event));
+            return undefined;
+          });
+        });
+      }
+    }
+    if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
+    if (findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
   };
@@ -361,6 +393,9 @@ export const createSyncEngine = ({
   // DeleteRoom carries only an ID and the SDK has already removed the room from its store.
   const trackedRooms = new Map<string, Room>();
   const trackRoom = (room: Room) => {
+    const before = trackedRooms.get(room.roomId);
+    if (before && before !== room)
+      void revokeRecallAccess(sessionId, room.roomId).catch(() => undefined);
     trackedRooms.set(room.roomId, room);
   };
   const clearKnownRoomEvents = (roomId?: string) => {
@@ -372,6 +407,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
+    void revokeRecallAccess(sessionId, roomId).catch(() => undefined);
     void discardAllThreadsRoom(sessionId, roomId);
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);

@@ -836,13 +836,17 @@ export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
   eventIds: readonly string[],
-  roomScopeIds?: Set<string>
+  roomScopeIds?: Set<string>,
+  requireCache = false
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
   if (!uniqueIds.length) return loaded;
-  const db = await openCacheStore(sessionId);
-  if (!db) return loaded;
+  const db = await openCacheStore(sessionId, !requireCache);
+  if (!db) {
+    if (requireCache) throw new Error('History cache unavailable');
+    return loaded;
+  }
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
@@ -903,15 +907,19 @@ export const loadRoomOfflineEventBatch = async (
   sessionId: string,
   roomId: string,
   afterEventId?: string,
-  limit = 200
+  limit = 200,
+  requireCache = false
 ): Promise<{
   events: Partial<IEvent>[];
   roomScopeIds: ReadonlySet<string>;
   nextEventId?: string;
 }> => {
   const roomScopeIds = new Set<string>();
-  const db = await openCacheStore(sessionId);
-  if (!db) return { events: [], roomScopeIds };
+  const db = await openCacheStore(sessionId, !requireCache);
+  if (!db) {
+    if (requireCache) throw new Error('History cache unavailable');
+    return { events: [], roomScopeIds };
+  }
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(EVENTS_STORE, 'readonly');
     const events = new Map<string, Partial<IEvent>>();
@@ -945,6 +953,7 @@ export const loadRoomOfflineEventBatch = async (
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('History read aborted'));
   });
 };
 
@@ -1890,7 +1899,6 @@ const runSaveRoomAndThreadBatchTxn = (
     const ledgerStore = hasEvents ? transaction.objectStore(ROOM_LEDGER_STORE) : undefined;
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
-    const confirmed = new Set<string>();
     let exhausted: boolean | undefined;
     const historyChanges = new Set<string>();
     const changed = new Set<string>();
@@ -1969,7 +1977,6 @@ const runSaveRoomAndThreadBatchTxn = (
           if (rootRevisionChanged(previousRoot, nextRoot)) {
             changed.add(scope);
             historyChanges.add(scope);
-            if (nextRoot?.event_id && cacheableRootEvent) confirmed.add(scope);
           }
           const nextMeta: CachedMetaRecord = {
             metaKey,
@@ -2027,8 +2034,6 @@ const runSaveRoomAndThreadBatchTxn = (
         onChanged: (raw, previous) => {
           if (thread && JSON.stringify(previous) !== JSON.stringify(raw)) changed.add(scope);
           const revisionChanged = rootRevisionChanged(previous, raw);
-          if (raw.event_id && (revisionChanged || chunk?.offlineProgressPatch))
-            confirmed.add(raw.event_id);
           if (!revisionChanged) return;
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];
@@ -2115,7 +2120,6 @@ const runSaveRoomAndThreadBatchTxn = (
       notifyHistoryCacheChange(sessionId, {
         roomId,
         ids: [...historyChanges],
-        confirmed: [...confirmed],
         exhausted,
       });
       if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))

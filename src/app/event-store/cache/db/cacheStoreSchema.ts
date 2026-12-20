@@ -1,3 +1,4 @@
+import type { RecallAccessRecord } from './cacheStoreRecallAccess';
 import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreThreadFacts';
 import type { IEvent } from 'matrix-js-sdk';
 import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
@@ -151,6 +152,8 @@ export type CachedEventRecord = {
 
 export type CachedMetaRecord = {
   offline?: RoomOfflineProgress;
+  recallAccess?: RecallAccessRecord;
+  recallGeneration?: string;
   // `${roomId}|${scope}` — one meta row per (room, scope). Room-timeline
   // rows use scope=='' and thread rows use scope==threadId.
   metaKey: string;

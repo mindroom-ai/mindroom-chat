@@ -25,7 +25,7 @@ import {
   canvasFindCaption,
   type CanvasFindTitle,
 } from '../../messages/canvas/canvasPlacementSlots';
-import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
+import { withoutLeadingToolBlocks } from '../../messages/agent-run/toolRefDom';
 import { projectChronologicalMessageDom } from '../../messages/html/chronologicalMessageDom';
 import { hasRoomMention } from '../../messages/html/roomMentions';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
@@ -106,9 +106,7 @@ const projectHtmlText = (
       }
       const block = isFindBlock(node.name);
       if (block) projection.blockBreak();
-      const children = toolBlocks
-        ? takeLeadingToolRefs(node, (marker) => parseToolBlockMarker(marker) !== undefined)
-        : node.children;
+      const children = toolBlocks ? withoutLeadingToolBlocks(node) : node.children;
       // Lists, quotes and other custom blocks render their interior with the base parser.
       read(
         children,

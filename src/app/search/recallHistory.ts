@@ -1,7 +1,7 @@
 import {
   ClientEvent,
   EventType,
-  MatrixEvent,
+  type MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
   RoomStateEvent,
@@ -11,9 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import {
   captureCacheStoreWriteLease,
-  decryptDetachedEvents,
   isCacheStoreWriteLeaseCurrent,
-  loadCachedEventsAcrossRoomScopes,
   loadRoomOfflineEventBatch,
   purgeRecallVectors,
   readRoomOfflineProgress,
@@ -28,7 +26,6 @@ import {
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
 import { onClientDeactivate } from '../matrix/client/closeClient';
-import { isJoined } from '../matrix/state/roomList';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -40,6 +37,8 @@ import {
   type RecallDocument,
 } from './recallSources';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
+import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
+import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 
 export type RecallEntry = RecallDocument & { key: string; stamp: string };
@@ -50,10 +49,10 @@ type RoomScan = {
   cursor?: string;
   scanned: boolean;
   complete: boolean;
-  missingKeys: boolean;
+  sources: ReturnType<typeof createRecallRoomSources>;
+  retryAt?: number;
   removed: Set<string>;
   pending: Set<string>;
-  fresh?: Set<string>;
   dependents: Map<string, Set<string>>;
   entries: Set<string>;
   projection: ReturnType<typeof createRecallProjection>;
@@ -84,7 +83,6 @@ export function startRecallHistory(
   const controller = new AbortController();
   const { signal } = controller;
   const rooms = new Map<string, RoomScan>();
-  const left = new Set<string>();
   const evicted = new Set<string>();
   const entries = new Map<string, RecallEntry>();
   let titles = 0;
@@ -98,6 +96,7 @@ export function startRecallHistory(
     rooms.get(scan.room.roomId) === scan &&
     recallRoomVisible(mx, scan.room) &&
     scan.encrypted === scan.room.hasEncryptionStateEvent() &&
+    scan.sources.membershipCurrent() &&
     isCacheStoreWriteLeaseCurrent(scan.lease);
 
   const remove = (scan: RoomScan, key: string) => {
@@ -118,6 +117,7 @@ export function startRecallHistory(
   const invalidate = (scan: RoomScan, ids: Iterable<string>) => {
     for (const id of ids) {
       scan.pending.add(id);
+      if (scan.removed.has(id)) scan.sources.forget(id);
       scan.projection.deferred.get(id)?.forEach((reply) => scan.pending.add(reply));
       scan.projection.deferred.delete(id);
       const noticeRoot = scan.projection.noticeRoots.get(id);
@@ -147,6 +147,7 @@ export function startRecallHistory(
   const dropRoom = (scan: RoomScan) => {
     rooms.delete(scan.room.roomId);
     scan.stopTitles();
+    scan.sources.stop();
     scan.entries.forEach((key) => remove(scan, key));
     flushRemoves();
   };
@@ -154,7 +155,6 @@ export function startRecallHistory(
     if (signal.aborted) return;
     rooms.forEach((scan, id) => {
       if (roomCurrent(scan)) return;
-      if (!isJoined(scan.room) || mx.getRoom(id) !== scan.room) left.add(id);
       if (!recallRoomVisible(mx, scan.room) || scan.room.hasEncryptionStateEvent())
         void purgeRecallVectors(sessionId, id).catch(() => undefined);
       dropRoom(scan);
@@ -162,16 +162,25 @@ export function startRecallHistory(
     for (const room of mx.getRooms()) {
       if (rooms.has(room.roomId) || !recallRoomVisible(mx, room)) continue;
       const { roomId } = room;
+      const removed = new Set<string>();
       const scan: RoomScan = {
         room,
         lease: captureCacheStoreWriteLease(sessionId, roomId),
         encrypted: room.hasEncryptionStateEvent(),
-        scanned: left.has(roomId) || evicted.has(roomId),
+        scanned: evicted.has(roomId),
         complete: false,
-        missingKeys: false,
-        removed: new Set(),
+        sources: createRecallRoomSources(
+          mx,
+          sessionId,
+          room,
+          removed,
+          () => roomCurrent(scan),
+          (id) => {
+            if (roomCurrent(scan)) invalidate(scan, [id]);
+          }
+        ),
+        removed,
         pending: new Set(),
-        fresh: left.has(roomId) ? new Set() : undefined,
         dependents: new Map(),
         projection: createRecallProjection(),
         winners: new Map(),
@@ -199,42 +208,12 @@ export function startRecallHistory(
       titlesChanged();
       const live = room.getLiveTimeline().getEvents();
       live.slice(-PAGE).forEach((event) => {
-        if (!event.status && event.getId() && !scan.fresh && !evicted.has(roomId))
+        if (!event.status && event.getId() && !evicted.has(roomId))
           scan.pending.add(event.getId()!);
       });
     }
     schedule();
     changed();
-  };
-  const read = (scan: RoomScan, ids: string[]) =>
-    loadCachedEventsAcrossRoomScopes(sessionId, scan.room.roomId, ids);
-  const adapt = async (scan: RoomScan, ids: string[], raw: Map<string, Partial<IEvent>>) => {
-    const events = new Map<string, MatrixEvent>();
-    for (const id of ids) {
-      if (scan.removed.has(id) || (scan.fresh && !scan.fresh.has(id))) continue;
-      const durable = raw.get(id);
-      const live = scan.room.findEventById(id);
-      const event =
-        durable?.unsigned?.redacted_because || live?.isRedacted()
-          ? undefined
-          : live && !live.status && (!durable || live.isEncrypted())
-            ? live
-            : durable
-              ? new MatrixEvent({ ...durable, room_id: durable.room_id ?? scan.room.roomId })
-              : undefined;
-      if (event) events.set(id, event);
-    }
-    if (scan.encrypted) {
-      const detached = [...events.values()].filter(
-        (event) =>
-          matchesEnum(event.getType(), EventType.RoomMessageEncrypted) &&
-          !scan.room.findEventById(event.getId()!)
-      );
-      if (detached.length) await decryptDetachedEvents(mx, detached, signal);
-      if (detached.some((event) => matchesEnum(event.getType(), EventType.RoomMessageEncrypted)))
-        scan.missingKeys = true;
-    }
-    return events;
   };
   const process = async (
     scan: RoomScan,
@@ -242,8 +221,8 @@ export function startRecallHistory(
     initialRaw?: Map<string, Partial<IEvent>>
   ) => {
     const epoch = scan.epoch;
-    const raw = initialRaw ?? (await read(scan, ids));
-    const initial = await adapt(scan, ids, raw);
+    const raw = initialRaw ?? (await scan.sources.read(ids));
+    const initial = await scan.sources.adapt(ids, raw);
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     const { dirty, candidates } = await projectRecallBatch(
       scan.projection,
@@ -254,21 +233,25 @@ export function startRecallHistory(
       scan.removed,
       ignored,
       mx,
-      async (needed) => adapt(scan, needed, await read(scan, needed))
+      async (needed) => scan.sources.adapt(needed, await scan.sources.read(needed)),
+      (source) => readDownloadedLongText(sessionId, source)
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
+    const sources = await scan.sources.admit(candidates.flatMap((doc) => doc.sourceIds));
     const projected = await Promise.all(
-      candidates.map(async (doc): Promise<RecallEntry> => {
-        const hash = await crypto.subtle.digest(
-          'SHA-256',
-          new TextEncoder().encode(JSON.stringify([1, doc.sourceIds, doc.revision, doc.text]))
-        );
-        return {
-          ...doc,
-          key: documentKey(doc),
-          stamp: btoa(String.fromCharCode(...new Uint8Array(hash))),
-        };
-      })
+      candidates
+        .filter((doc) => doc.sourceIds.every((id) => sources.has(id)))
+        .map(async (doc): Promise<RecallEntry> => {
+          const hash = await crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode(JSON.stringify([1, doc.sourceIds, doc.revision, doc.text]))
+          );
+          return {
+            ...doc,
+            key: documentKey(doc),
+            stamp: btoa(String.fromCharCode(...new Uint8Array(hash))),
+          };
+        })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     dirty.forEach((id) => {
@@ -307,26 +290,28 @@ export function startRecallHistory(
   };
 
   let roomNumber = 0;
+  let retry: number | undefined;
   const schedule = () => {
-    if (
-      scheduled ||
-      signal.aborted ||
-      ![...rooms.values()].some((scan) => !scan.scanned || scan.pending.size)
-    )
+    if (scheduled || signal.aborted) return;
+    window.clearTimeout(retry);
+    const now = Date.now();
+    const work = [...rooms.values()].filter((scan) => !scan.scanned || scan.pending.size);
+    const ready = work.filter((scan) => (scan.retryAt ?? 0) <= now);
+    if (!ready.length) {
+      const next = Math.min(...work.map((scan) => scan.retryAt ?? now));
+      if (Number.isFinite(next)) retry = window.setTimeout(schedule, next - now);
       return;
+    }
+    const pending = ready.find((scan) => scan.pending.size);
+    const scan = pending ?? ready[roomNumber++ % ready.length]!;
     scheduled = true;
     const run = async () => {
+      const ids = [...scan.pending].slice(0, PAGE);
       try {
-        const active = [...rooms.values()];
-        const pending = active.find((scan) => scan.pending.size);
-        const scan =
-          pending ??
-          active.filter((room) => !room.scanned)[
-            roomNumber++ % Math.max(1, active.filter((room) => !room.scanned).length)
-          ];
-        if (!scan || !roomCurrent(scan)) return;
-        if (pending) {
-          const ids = [...scan.pending].slice(0, PAGE);
+        if (!roomCurrent(scan)) return;
+        await scan.sources.bind();
+        if (!roomCurrent(scan)) return;
+        if (ids.length) {
           ids.forEach((id) => scan.pending.delete(id));
           if (!(await process(scan, ids)) && roomCurrent(scan))
             ids.forEach((id) => scan.pending.add(id));
@@ -336,7 +321,8 @@ export function startRecallHistory(
             sessionId,
             scan.room.roomId,
             scan.cursor,
-            PAGE
+            PAGE,
+            true
           );
           const raw = new Map(
             page.events.flatMap((event) =>
@@ -344,19 +330,19 @@ export function startRecallHistory(
             )
           );
           if (roomCurrent(scan) && (await process(scan, [...raw.keys()], raw))) {
-            scan.cursor = page.nextEventId;
-            scan.scanned = !scan.cursor;
-            if (scan.scanned)
+            if (!page.nextEventId)
               scan.complete = !!(await readRoomOfflineProgress(sessionId, scan.room.roomId))
                 .exhausted;
+            scan.cursor = page.nextEventId;
+            scan.scanned = !scan.cursor;
           }
         }
+        scan.retryAt = undefined;
       } catch {
-        limited = true;
-        rooms.forEach((scan) => {
-          scan.scanned = true;
-          scan.pending.clear();
-        });
+        if (roomCurrent(scan)) {
+          ids.forEach((id) => scan.pending.add(id));
+          scan.retryAt = Date.now() + (scan.retryAt === undefined ? 1000 : 15000);
+        }
       } finally {
         scheduled = false;
         if (!signal.aborted) {
@@ -372,14 +358,17 @@ export function startRecallHistory(
         },
         { timeout: 300 }
       );
-    else
-      window.setTimeout(() => {
-        void run();
-      }, 16);
+    else window.setTimeout(() => void run(), 16);
   };
   const unregisterChanges = subscribeHistoryCacheChanges(
     sessionId,
-    ({ roomId, ids, removed, confirmed, exhausted }) => {
+    ({ roomId, ids, removed, accessChanged, exhausted }) => {
+      if (accessChanged) {
+        const scan = rooms.get(roomId);
+        if (scan) dropRoom(scan);
+        refreshRooms();
+        return;
+      }
       if (ids === null) {
         evicted.add(roomId);
         const scan = rooms.get(roomId);
@@ -392,9 +381,7 @@ export function startRecallHistory(
       if (!scan) return;
       if (exhausted !== undefined) scan.complete = exhausted;
       removed?.forEach((id) => scan.removed.add(id));
-      confirmed?.forEach((id) => scan.fresh?.add(id));
-      const affected = scan.fresh && confirmed ? new Set([...ids, ...confirmed]) : ids;
-      if (affected instanceof Set ? affected.size : affected.length) invalidate(scan, affected);
+      if (ids.length) invalidate(scan, ids);
       else changed();
     }
   );
@@ -411,7 +398,8 @@ export function startRecallHistory(
   const onState = (event: MatrixEvent) => {
     if (
       matchesEnum(event.getType(), EventType.RoomEncryption) ||
-      matchesEnum(event.getType(), EventType.RoomTombstone)
+      matchesEnum(event.getType(), EventType.RoomTombstone) ||
+      (matchesEnum(event.getType(), EventType.RoomMember) && event.getStateKey() === mx.getUserId())
     )
       refreshRooms();
   };
@@ -445,6 +433,7 @@ export function startRecallHistory(
   const stop = () => {
     if (signal.aborted) return;
     controller.abort();
+    window.clearTimeout(retry);
     unregisterChanges();
     unregisterLease();
     unregisterClient();
@@ -481,16 +470,19 @@ export function startRecallHistory(
       rooms: rooms.size,
       titles,
       passages,
-      limited,
+      limited: limited || [...rooms.values()].some((room) => room.retryAt !== undefined),
       warming: scheduled,
       partial: [...rooms.values()].some((room) => !room.complete),
-      missingKeys: [...rooms.values()].some((room) => room.missingKeys),
+      missingKeys: [...rooms.values()].some((room) => room.sources.missingKeys()),
     }),
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
       if (!scan || !current(entry) || entry.encrypted) return undefined;
-      const raw = await read(scan, entry.sourceIds);
-      if (!current(entry)) return undefined;
+      const [raw, sources] = await Promise.all([
+        scan.sources.read(entry.sourceIds),
+        scan.sources.admit(entry.sourceIds),
+      ]);
+      if (!current(entry) || entry.sourceIds.some((id) => !sources.has(id))) return undefined;
       const proof = new Map<string, string>();
       for (const id of entry.sourceIds) {
         const source = recallRawEvidence(raw.get(id));

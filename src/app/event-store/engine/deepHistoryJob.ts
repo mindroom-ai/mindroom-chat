@@ -6,6 +6,7 @@ import {
   type CacheStoreWriteLease,
 } from '../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
+import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
 import type { BackfillScheduler } from './backfillScheduler';
 
 export type ReserveHistoryPage = (
@@ -48,7 +49,9 @@ export const enqueueRoomDeepHistoryJob = ({
         !signal.aborted && isCacheStoreWriteLeaseCurrent(writeLease) && canRun();
       const room = mx.getRoom(roomId);
       if (!room || !current()) return undefined;
+      const observed = await captureRecallObservation(sessionId, mx, room);
       const progress = await readRoomOfflineProgress(sessionId, roomId);
+      if (!observed.current()) return undefined;
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
       if (admitPage && (!(await admitPage()) || !current())) return undefined;
       const reservation = reservePage(roomId);
@@ -64,7 +67,7 @@ export const enqueueRoomDeepHistoryJob = ({
           Math.min(200, reservation.limit),
           Direction.Backward
         );
-        if (!current()) return undefined;
+        if (!current() || !observed.current()) return undefined;
         const next = response.end || null;
         if (next && (next === from || progress.recentTokens?.includes(next))) {
           throw new Error('History pagination did not advance');
@@ -86,7 +89,7 @@ export const enqueueRoomDeepHistoryJob = ({
           return { events: [], exhausted: !next };
         }
         const gap = await loadRoomTailDiscontinuity(sessionId, roomId);
-        if (!current()) return undefined;
+        if (!current() || !observed.current()) return undefined;
         const saved = await persistRoomChunkWithPreferLive({
           mx,
           sessionId,
@@ -98,6 +101,7 @@ export const enqueueRoomDeepHistoryJob = ({
           offlineProgressPatch,
           skipEvictionCheck,
         });
+        if (current()) await observed.confirm(chunk);
         committedCount = chunk.length;
         return current() ? { events: saved?.events ?? [], exhausted: !next } : undefined;
       } finally {

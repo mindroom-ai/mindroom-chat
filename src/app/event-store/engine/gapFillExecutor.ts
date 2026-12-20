@@ -13,6 +13,7 @@ import {
   loadLatestCachedRoomEvents,
   loadRoomTailDiscontinuity,
 } from '../cache/db';
+import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
@@ -139,6 +140,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!reservation) return 'policy-deferred';
     let committedCount = 0;
     try {
+      const observed = await captureRecallObservation(sessionId, mx, room);
       let response;
       try {
         response = await mx.createMessagesRequest(
@@ -151,7 +153,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         // Keep intent for the next connection/focus change, without looping.
         return 'continuation-deferred';
       }
-      if (signal.aborted) return 'policy-deferred';
+      if (signal.aborted || !observed.current()) return 'policy-deferred';
       const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk) ? response.chunk : [];
       const overlapsCachedTail = chunk.some(
         (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
@@ -170,6 +172,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             roomTailLoaded: true,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
+          if (!signal.aborted && isCacheStoreWriteLeaseCurrent(writeLease))
+            await observed.confirm(chunk);
           onCommitted(page?.events);
         } catch {
           return 'continuation-deferred';

@@ -5,8 +5,17 @@ export type QuantizedRecallVector = { vector: Int8Array; scale: number };
 export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
 
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const cjkWords = new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' });
 export const recallTerms = (text: string) =>
-  fold(text).match(/[\p{L}\p{N}]+(?:[_-][\p{L}\p{N}]+)*/gu) ?? [];
+  (text.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu) ?? []).flatMap(
+    (term) =>
+      cjk.test(term)
+        ? Array.from(cjkWords.segment(term), ({ segment, isWordLike }) =>
+            isWordLike ? segment.toLowerCase() : ''
+          ).filter(Boolean)
+        : [fold(term)]
+  );
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
