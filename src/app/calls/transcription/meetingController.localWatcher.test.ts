@@ -174,7 +174,7 @@ it('fences old consent immediately while a replacement local room is still verif
   });
   expect(holding?.offerId).not.toBe(oldOfferId);
   x.consent(shared.id, undefined, oldOfferId);
-  expect(x.host.stop).toHaveBeenCalledWith('native-1');
+  expect(x.host.stop).toHaveBeenCalledWith('native-1', true);
   expect(x.posts()).toEqual([]);
   await vi.waitFor(() => expect(verified).toBeTypeOf('function'));
   verified();
@@ -211,7 +211,7 @@ it('defers local updates throughout capture and delivery, even when opting out',
 
   const writes = x.posts().length;
   x.consent(shared.id, 'stale', oldOfferId);
-  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale', true);
 
   x.controller.recheckLocalWatcher();
   await vi.waitFor(() =>
@@ -317,7 +317,7 @@ it.each(['off', 'noRoom'] as const)(
     );
     const writes = x.posts().length;
     x.consent(shared.id, 'stale', armed.offerId);
-    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale', true);
     expect(x.posts()).toHaveLength(writes);
   }
 );
@@ -345,7 +345,7 @@ it('keeps observing and retries a settled SDK failure after an overlapping local
     });
     expect(holding?.offerId).not.toBe(armed.offerId);
     x.consent(shared.id, 'stale', armed.offerId);
-    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale');
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale', true);
     await vi.advanceTimersByTimeAsync(0);
     expect(x.resolveDispatch).toHaveBeenLastCalledWith(shared.id, expect.any(AbortSignal), false);
     expect(x.host.setWatcherConfig.mock.calls).toEqual([[armed], [holding]]);

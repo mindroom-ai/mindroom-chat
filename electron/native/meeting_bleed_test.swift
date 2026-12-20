@@ -210,7 +210,12 @@ enum MeetingBleedTests {
                 precondition(abs(remote[0].startedAtMs - baseline.startedAtMs) <= 1)
             }
         }
-        for pollHAL in [false, true] {
+        #if MEETING_TEST_NO_HAL
+        let routes = [false]
+        #else
+        let routes = [false, true]
+        #endif
+        for pollHAL in routes {
             let timing = try runPCM(mic, reference: reference, pollHAL: pollHAL)
             precondition(timing.drained["self"] == nil && timing.stopped["self"] == nil)
             let mode = pollHAL ? "HAL polling" : "injected route"

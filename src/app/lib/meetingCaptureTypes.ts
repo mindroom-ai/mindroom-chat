@@ -90,17 +90,20 @@ export type MeetingCaptureTelemetry = {
   checkSystemAudio: boolean;
 };
 
+export type MeetingCompletionStage = 'preparing' | 'empty' | 'failed' | 'unconfirmed';
+
 export type MeetingCaptureHost = {
   getStatus: () => Promise<MeetingCaptureStatus>;
   setWatcherConfig: (config: MeetingWatcherConfig) => Promise<MeetingCaptureStatus>;
   pause: (sessionId: string) => Promise<void>;
   resume: (sessionId: string) => Promise<void>;
-  stop: (sessionId: string) => Promise<void>;
+  stop: (sessionId: string, silentEnd?: true) => Promise<void>;
   requestManualPrompt: (pid?: number) => Promise<void>;
   openPermissionSettings: (kind: 'microphone' | 'system-audio') => Promise<void>;
+  updateCompletion: (sessionId: string, stage: MeetingCompletionStage) => Promise<void>;
   notifySaved: (
     sessionId: string,
-    summary: { destinationLabel: string; roomId: string; eventId?: string }
+    summary: { destinationLabel: string; roomId: string; eventId?: string; partial?: true }
   ) => Promise<void>;
   subscribeInputDevices?: (
     sessionId: string,

@@ -7,6 +7,7 @@ import type {
   ActiveMeetingSession,
   MeetingCaptureEvent,
   MeetingCaptureHost,
+  MeetingCompletionStage,
   MeetingCaptureStatus,
   MeetingCaptureTelemetry,
   MeetingInputDevices,
@@ -38,7 +39,7 @@ const unknownPermissions: MeetingCaptureStatus['permissions'] = {
 };
 const quitGraceMs = 750;
 const maxCommandFrameBytes = 65_536 + 1; // Native MeetingCommand.maxBytes plus newline.
-const savedLimit = 16; // Matches the native helper's bounded ended-session list.
+const savedLimit = 16; // Bound the recent trusted Open pins.
 
 export const meetingUnsupportedReason = (
   platform: NodeJS.Platform,
@@ -66,7 +67,8 @@ type Helper = ReturnType<Options['spawn']>;
 export const createMeetingCapture = (
   directory: string,
   version: string,
-  options: Omit<Options, 'spawn'>
+  options: Omit<Options, 'spawn'>,
+  iconPath: string
 ): MeetingCaptureManager => {
   const binary = path.join(directory, 'mindroom-meeting-helper');
   let exists = false;
@@ -80,7 +82,8 @@ export const createMeetingCapture = (
   }
   return new MeetingCaptureManager(meetingUnsupportedReason(process.platform, version, exists), {
     ...options,
-    spawn: () => spawn(binary, [String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] }),
+    spawn: () =>
+      spawn(binary, [String(process.pid), iconPath], { stdio: ['pipe', 'pipe', 'ignore'] }),
   });
 };
 
@@ -96,6 +99,7 @@ export class MeetingCaptureManager {
   private active: ActiveMeetingSession | null = null;
   private destination: MeetingDestinationOption | undefined;
   private saved = new Map<string, { destination: MeetingDestinationOption; eventId?: string }>();
+  private completionSession?: string;
   private discarding = false;
   private stopping = false;
   private liveSink?: LiveSink;
@@ -148,13 +152,17 @@ export class MeetingCaptureManager {
     this.write({ type: 'prompt-manual', pid: pid ?? null });
   }
 
-  control(type: 'pause' | 'resume' | 'stop', sessionId: string): void {
+  control(type: 'pause' | 'resume' | 'stop', sessionId: string, silentEnd?: true): void {
     if (this.active?.sessionId !== sessionId) return;
     if (type === 'stop') {
       this.stopping = true;
       this.clearLive();
     }
-    this.write({ type, sessionId });
+    this.write({
+      type,
+      sessionId,
+      ...(type === 'stop' && (silentEnd || this.discarding) && { silentEnd: true }),
+    });
   }
 
   setLiveSink(sink: LiveSink): void {
@@ -230,16 +238,30 @@ export class MeetingCaptureManager {
     await this.io.openSettings(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
   }
 
+  updateCompletion(sessionId: string, stage: MeetingCompletionStage): void {
+    if (this.completionSession !== sessionId) return;
+    if (stage !== 'preparing') this.completionSession = undefined;
+    this.write({ type: 'update-completion', sessionId, stage });
+  }
+
   notifySaved(sessionId: string, summary: Parameters<MeetingCaptureHost['notifySaved']>[1]): void {
     const saved = this.saved.get(sessionId);
-    if (!saved || saved.destination.id !== summary.roomId) return;
-    if (summary.eventId !== undefined) saved.eventId = summary.eventId;
+    if (
+      this.completionSession !== sessionId ||
+      !saved ||
+      saved.destination.id !== summary.roomId ||
+      !summary.eventId
+    )
+      return;
+    this.completionSession = undefined;
+    saved.eventId = summary.eventId;
     this.write({
       type: 'notify-saved',
       sessionId,
       roomId: saved.destination.id,
       destinationLabel: saved.destination.label,
-      eventId: summary.eventId ?? null,
+      eventId: summary.eventId,
+      ...(summary.partial && { partial: true }),
     });
   }
 
@@ -271,6 +293,7 @@ export class MeetingCaptureManager {
     this.active = null;
     this.destination = undefined;
     this.saved.clear();
+    this.completionSession = undefined;
     this.clearLive(true);
     this.stopping = false;
     this.discarding = false;
@@ -383,7 +406,7 @@ export class MeetingCaptureManager {
         if (!started) return fail();
         if (started.offerId !== this.config.offerId) {
           if (started.sessionId !== this.active?.sessionId)
-            this.write({ type: 'stop', sessionId: started.sessionId });
+            this.write({ type: 'stop', sessionId: started.sessionId, silentEnd: true });
           return;
         }
         if (this.active) return fail(); // Never leave a second capture running untracked.
@@ -393,7 +416,7 @@ export class MeetingCaptureManager {
           frame.manual === this.config.enabled ||
           this.config.ignoredBundleIds?.includes(started.bundleId)
         ) {
-          this.write({ type: 'stop', sessionId: started.sessionId });
+          this.write({ type: 'stop', sessionId: started.sessionId, silentEnd: true });
           // Native consumed its prompt, but this rejected start never reaches the owner.
           if (this.config.enabled) this.sendConfig();
           return;
@@ -401,6 +424,7 @@ export class MeetingCaptureManager {
         this.clearLive(true);
         this.stopping = false;
         this.active = started;
+        this.completionSession = undefined;
         this.destination = destination;
         this.io.emit({ type: 'session-started', session: started });
         return;
@@ -456,6 +480,14 @@ export class MeetingCaptureManager {
           if (!first.done) this.saved.delete(first.value);
         }
         this.saved.set(active.sessionId, { destination: this.destination });
+        if (
+          reason !== 'error' &&
+          reason !== 'permission-revoked' &&
+          reason !== 'helper-crashed' &&
+          (!errorCode || (reason === 'app-exited' && errorCode === 'APP_EXITED'))
+        ) {
+          this.completionSession = active.sessionId;
+        }
       }
       this.clearLive(true);
       this.stopping = false;

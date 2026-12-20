@@ -40,6 +40,7 @@ it('shares controls across surfaces without exposing audio, and revokes stale co
     resume: vi.fn(async () => undefined),
     stop: vi.fn(async () => undefined),
     openPermissionSettings: vi.fn(async () => undefined),
+    updateCompletion: vi.fn(async () => undefined),
     notifySaved: vi.fn(async () => undefined),
     subscribe,
   } satisfies MeetingCaptureHost;

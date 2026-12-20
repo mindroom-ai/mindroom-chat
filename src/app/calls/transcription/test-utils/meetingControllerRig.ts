@@ -41,6 +41,7 @@ export function rig(initialStatus?: Promise<MeetingCaptureStatus>) {
     }),
     requestManualPrompt: vi.fn(async () => undefined),
     openPermissionSettings: vi.fn(async () => undefined),
+    updateCompletion: vi.fn(async (_sessionId: string, _stage: string) => undefined),
     notifySaved: vi.fn(async () => undefined),
     subscribe: vi.fn((listener: (event: MeetingCaptureEvent) => void) => {
       sink = listener;

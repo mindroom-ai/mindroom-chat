@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
@@ -45,7 +45,27 @@ export const Signal = style({
   selectors: {
     '&[data-phase="live"]': { color: color.Critical.Main },
     '&[data-phase="saved"]': { color: color.Success.Main },
+    '&[data-phase="savedWithGaps"], &[data-phase="warning"]': { color: color.Warning.Main },
   },
+});
+
+const spin = keyframes({ to: { transform: 'rotate(1turn)' } });
+export const ProgressRing = style({
+  inlineSize: toRem(13),
+  blockSize: toRem(13),
+  border: '2px solid color-mix(in srgb, currentColor 30%, transparent)',
+  borderBlockStartColor: 'currentColor',
+  borderRadius: config.radii.Pill,
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': { animation: `${spin} 1s linear infinite` },
+  },
+});
+export const WaitTime = style({
+  flex: 'none',
+  fontVariantNumeric: 'tabular-nums',
+  fontSize: toRem(12),
+  color: color.SurfaceVariant.OnContainer,
+  minInlineSize: '5ch',
 });
 
 export const Context = style([inline, { gap: config.space.S100 }]);

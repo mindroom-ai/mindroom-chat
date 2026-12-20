@@ -21,6 +21,14 @@ it('replays only newer device snapshots and removes exact payload-only listeners
   }
   const host = expose.mock.calls[0]?.[1].meetingCapture;
   expect(host?.subscribeInputDevices).toBeTypeOf('function');
+  ipc.invoke.mockResolvedValueOnce({ ok: true });
+  await host?.updateCompletion('delayed', 'preparing');
+  expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith(
+    'desktop:meeting:update-completion',
+    'delayed',
+    'preparing'
+  );
+  ipc.invoke.mockClear();
   const listener = vi.fn();
   let replay!: (value: { ok: true; value: object }) => void;
   const cached = new Promise((resolve: typeof replay) => {

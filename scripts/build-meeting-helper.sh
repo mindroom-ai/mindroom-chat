@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build only. The test mode links a separate entry point with synthetic process and PCM fixtures.
+# Build only. Test modes link separate entry points with synthetic fixtures.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ "${DEVELOPER_DIR:-}" == /nix/store/* ]]; then unset DEVELOPER_DIR; fi
@@ -14,25 +14,50 @@ sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 if [[ "$sdk" =~ ^([0-9]+)(\.|$) && "${BASH_REMATCH[1]}" -ge 26 ]]; then
   flags+=(-D MACOS_SDK_26_OR_LATER)
 fi
-if [[ $# -eq 1 && "$1" == --test ]]; then
+if [[ $# -gt 1 || ! "${1:-}" =~ ^(--test|--test-headless|--check-build)?$ ]]; then
+  echo 'Usage: build-meeting-helper.sh [--test|--test-headless|--check-build]' >&2; exit 2
+fi
+# Embed just the native completion copy from the same overlays as the conversation strip.
+/usr/bin/python3 - > "$scratch/meeting_panel_strings.swift" <<'PYCODE'
+import json
+from pathlib import Path
+
+print('let meetingPanelStrings: [String: [String: String]] = [')
+for path in sorted(Path('src/app/i18n/locales/additions').glob('*.json')):
+    meeting = json.loads(path.read_text(encoding='utf-8'))['featureUi']['calls']['meeting']
+    keys = ('sending', 'stopped', 'preparing', 'saved', 'savedWithGaps', 'gap', 'empty', 'open', 'dismissStatus')
+    strings = {key: meeting[key] for key in keys}
+    strings.update({key: meeting['issue'][key] for key in ('failed', 'unconfirmed')})
+    print(f'    "{path.stem}": [')
+    for key, value in strings.items():
+        print(f'        "{key}": {json.dumps(value, ensure_ascii=False)},')
+    print('    ],')
+print(']')
+PYCODE
+panel=("$native/meeting_panel.swift" "$native/meeting_panel_chrome.swift" "$scratch/meeting_panel_strings.swift")
+if [[ "${1:-}" == --test* ]]; then
   /usr/bin/xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors \
     "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_episodes_test.swift" -o "$scratch/episodes-test"
   "$scratch/episodes-test"
-  # Measure the drain loop at the same optimization level as the shipped helper.
-  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -warnings-as-errors -O \
+  # Measure the drain loop at shipping optimization, without querying hardware routes.
+  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -warnings-as-errors -O -D MEETING_TEST_NO_HAL \
     -target "$(uname -m)-apple-macosx14.2" "${common[@]}" \
     "$native/meeting_helper_test.swift" "$native/meeting_bleed_test.swift" -o "$scratch/test"
   "$scratch/test"
+  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -warnings-as-errors -D MEETING_PANEL_TEST \
+    -target "$(uname -m)-apple-macosx14.2" "${common[@]}" "${panel[@]}" \
+    "$native/meeting_panel_test.swift" -o "$scratch/panel-test"
+  if [[ "$1" == --test ]]; then "$scratch/panel-test"; fi
   exit
 fi
-if [[ $# -ne 0 ]]; then echo 'Usage: build-meeting-helper.sh [--test]' >&2; exit 2; fi
 for arch in arm64 x86_64; do
   /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -O -target "$arch-apple-macosx14.2" \
-    "${common[@]}" "$native/meeting_helper.swift" "$native/meeting_panel.swift" \
+    "${common[@]}" "${panel[@]}" "$native/meeting_helper.swift" \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$native/meeting-helper-Info.plist" \
     -o "$scratch/$arch"
 done
 /usr/bin/lipo -create "$scratch/arm64" "$scratch/x86_64" -output "$scratch/mindroom-meeting-helper"
+if [[ "${1:-}" == --check-build ]]; then exit; fi
 /usr/bin/codesign --force --sign - --identifier chat.mindroom.meeting-helper "$scratch/mindroom-meeting-helper"
 /usr/bin/codesign --verify --strict --all-architectures "$scratch/mindroom-meeting-helper"
 mkdir -p build/electron

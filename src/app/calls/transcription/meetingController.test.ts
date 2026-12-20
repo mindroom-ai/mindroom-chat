@@ -56,7 +56,12 @@ it.each([
 });
 
 it('has one recorder for two observers and keeps the same room through upload drain and delayed delivery', async () => {
-  const x = rig();
+  let rejectStatus!: (error: Error) => void;
+  const x = rig(
+    new Promise((_resolve, reject) => {
+      rejectStatus = reject;
+    })
+  );
   const first = x.controller.subscribe(vi.fn());
   const second = x.controller.subscribe(vi.fn());
   await x.controller.start(shared.id);
@@ -80,9 +85,22 @@ it('has one recorder for two observers and keeps the same room through upload dr
   x.speech('self');
   x.speech('remote');
   x.speech('self');
+  x.host.stop.mockResolvedValueOnce(undefined);
   x.controller.control('stop');
+  const stopping = x.controller.get();
+  expect(stopping).toMatchObject({
+    stopping: true,
+    progress: { stage: 'stopping', since: expect.any(Number) },
+  });
+  x.controller.dismiss(stopping);
+  expect(x.controller.get()).toBe(stopping);
+  x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
   expect(meetingCapturePending()).toBe(true);
-  expect(x.controller.get().finishing).toBe(true);
+  expect(x.controller.get()).toMatchObject({
+    finishing: true,
+    progress: { ...stopping.progress, stage: 'sending' },
+  });
+  expect(x.host.updateCompletion).not.toHaveBeenCalled();
   expect(x.posts()).toHaveLength(1);
   await vi.waitFor(() => expect(uploaded).toBeTypeOf('function'));
   uploaded(Response.json({ line: speechLine }));
@@ -92,11 +110,25 @@ it('has one recorder for two observers and keeps the same room through upload dr
   ).toEqual(['remote', 'self', 'self']);
   expect(x.posts().at(-1)?.[0]).toBe('/api/call-transcripts/v1/calls/call-1/leave');
   expect(meetingCapturePending()).toBe(false);
+  expect(x.controller.get().progress).toEqual({ ...stopping.progress, stage: 'preparing' });
+  expect(x.host.updateCompletion).toHaveBeenCalledExactlyOnceWith('native-1', 'preparing');
   expect(x.controller.get().result).toBeUndefined();
   expect(x.host.notifySaved).not.toHaveBeenCalled();
   x.report('$row');
   await vi.waitFor(() => expect(x.controller.get().result?.eventId).toBe('$row'));
   expect(x.host.notifySaved).toHaveBeenCalledOnce();
+  expect(x.controller.get().progress).toBeUndefined();
+  const saved = x.controller.get();
+  x.controller.dismiss(saved);
+  rejectStatus(new Error('Late status reply'));
+  await vi.waitFor(() => expect(x.controller.get().issue).toBe('hostFailed'));
+  expect(x.controller.get()).toMatchObject({ dismissed: true, result: saved.result });
+  await x.controller.start(shared.id);
+  x.consent(shared.id, 'native-2');
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.controller.dismiss(saved);
+  x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
+  expect(x.controller.get()).toMatchObject({ recording: { phase: 'live' }, finishing: false });
   second();
 });
 
@@ -114,13 +146,43 @@ it.each([false, true])(
     x.controller.control('stop');
     await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
     expect(x.posts().at(-1)?.[0]).toBe('/api/call-transcripts/v1/calls/call-1/leave');
-    expect(x.controller.get()).toMatchObject({ issue: undefined, result: undefined, gap: false });
+    expect(x.controller.get()).toMatchObject({
+      issue: undefined,
+      result: undefined,
+      gap: false,
+      empty: true,
+    });
+    expect(x.host.updateCompletion).toHaveBeenCalledExactlyOnceWith('native-1', 'empty');
+    x.controller.dismiss(x.controller.get());
+    expect(x.controller.get().dismissed).toBe(true);
     expect(x.confirmDelivery).not.toHaveBeenCalled();
     expect(x.host.notifySaved).not.toHaveBeenCalled();
     await x.controller.start(shared.id);
     expect(x.host.requestManualPrompt).toHaveBeenCalledTimes(2);
   }
 );
+
+it('preserves a confirmed row and marks the native save partial after a pause gap', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.speech('self');
+  await vi.waitFor(() => expect(x.send).toHaveBeenCalledOnce());
+  x.emit({ type: 'session-paused', sessionId: 'native-1', paused: true, discardedSpeech: true });
+  x.controller.control('stop');
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  x.report('$partial');
+  await vi.waitFor(() =>
+    expect(x.host.notifySaved).toHaveBeenCalledWith('native-1', {
+      roomId: shared.id,
+      destinationLabel: shared.label,
+      eventId: '$partial',
+      partial: true,
+    })
+  );
+  expect(x.controller.get()).toMatchObject({ result: { eventId: '$partial' }, gap: true });
+});
 
 const verifying = async (suggested = false) => {
   const x = rig();
@@ -182,7 +244,12 @@ it.each(['user-stop', 'auto-end', 'app-exited'] as const)(
     expect(x.send).not.toHaveBeenCalled();
     x.reply(shared);
     await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
-    expect(afterStop).toMatchObject({ recording: undefined, stopping: false, finishing: true });
+    expect(afterStop).toMatchObject({
+      recording: undefined,
+      stopping: false,
+      finishing: true,
+      progress: { stage: 'sending', since: expect.any(Number) },
+    });
     expect(protectedWhileChecking).toBe(true);
     expect(x.posts().map(([path]) => path)).toEqual([
       `/api/call-transcripts/v1/rooms/${encodeURIComponent(shared.id)}/call`,
@@ -368,7 +435,7 @@ it('stops unoffered consent, does not upload to it, and lets the person retry th
   await x.controller.start(shared.id);
   x.consent(personal.id);
   x.speech('self');
-  expect(x.host.stop).toHaveBeenCalledWith('native-1');
+  expect(x.host.stop).toHaveBeenCalledWith('native-1', true);
   expect(x.posts()).toEqual([]);
   expect(x.send).not.toHaveBeenCalled();
   await x.controller.start(shared.id);
@@ -745,7 +812,7 @@ it.each([false, true])(
     expect(x.controller.get().prompting).toBe(true);
     if (stopFails) x.host.stop.mockRejectedValueOnce(new Error('Stale stop failed'));
     x.consent(shared.id, 'stale', old);
-    await vi.waitFor(() => expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale'));
+    await vi.waitFor(() => expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale', true));
     expect(x.controller.get().prompting).toBe(true);
     expect(x.posts()).toEqual([]);
     x.consent(shared.id, 'current', next);
@@ -830,7 +897,7 @@ it.each([undefined, personal.id])(
       ignoredBundleIds: ignored,
     });
     x.consent(roomId, 'ignored');
-    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('ignored');
+    expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('ignored', true);
     expect(x.posts()).toEqual([]);
 
     x.controller.setLocalWatcher({ enabled: true, roomId: shared.id });
@@ -860,7 +927,7 @@ it('stops a start racing the live newly ignored policy before admitting a call',
   await vi.waitFor(() =>
     expect(x.host.setWatcherConfig.mock.lastCall?.[0].ignoredBundleIds).toEqual(['org.example.app'])
   );
-  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('native-1');
+  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('native-1', true);
   expect(x.posts()).toEqual([]);
   expect(x.controller.get().recording).toBeUndefined();
 });

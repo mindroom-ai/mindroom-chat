@@ -2,10 +2,16 @@ import {
   MEETING_CAPTURE_PENDING_EVENT,
   type ActiveMeetingSession,
   type MeetingCaptureEvent,
+  type MeetingCompletionStage,
 } from '../../lib/meetingCaptureTypes';
 import { untilAborted } from '../../lib/mindroomRequestError';
 import { startExternalCall, type ExternalCall, type ExternalCallReceipt } from './externalCall';
-import type { CaptureProblem, CaptureView, Destination } from './meetingCaptureState';
+import type {
+  CaptureProblem,
+  CaptureView,
+  Destination,
+  RoomCaptureView,
+} from './meetingCaptureState';
 import { createMeetingOffers, type MeetingOfferInputs, type VerifiedChoice } from './meetingOffers';
 import { createMeetingSpool, sweepMeetingSpool, type MeetingSpool } from './meetingSpool';
 
@@ -17,6 +23,7 @@ type Session = {
   spool: MeetingSpool;
   resumeAfter?: number;
   stoppedAt?: number;
+  waitSince?: number;
   earlyTimer?: ReturnType<typeof setTimeout>;
   confirming?: boolean;
   call?: ExternalCall;
@@ -47,14 +54,18 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
   const { host, eligible } = inputs;
   const scope = new AbortController();
   const changes = new Set<() => void>();
-  let view: CaptureView = { pending: false, finishing: false, gap: false };
+  let view: RoomCaptureView = { pending: false, finishing: false, gap: false };
   let active: Session | undefined;
   let draining: Session | undefined;
   let release: Promise<void> | undefined;
 
-  const update = (patch: Partial<CaptureView>) => {
+  const update = (patch: Partial<RoomCaptureView>) => {
     if (scope.signal.aborted) return;
-    view = { ...view, ...patch };
+    view = {
+      ...view,
+      ...(patch.pending || patch.recording ? { dismissed: undefined, empty: undefined } : {}),
+      ...patch,
+    };
     changes.forEach((change) => {
       try {
         change();
@@ -72,6 +83,14 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
   });
 
   const owns = (item: Session) => !scope.signal.aborted && (active === item || draining === item);
+  const progress = (item: Session, stage: NonNullable<RoomCaptureView['progress']>['stage']) => ({
+    stage,
+    since: (item.waitSince ??= Date.now()),
+  });
+  const nativeCompletion = (item: Session, stage: MeetingCompletionStage) => {
+    if (!scope.signal.aborted)
+      void host.updateCompletion(item.native.sessionId, stage).catch(() => undefined);
+  };
   const gap = (item: Session) => {
     if (owns(item)) update({ gap: true });
   };
@@ -103,7 +122,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       if (active !== item) return;
       active = undefined;
       if (stopped) offers.status(stopped);
-      update({ recording: undefined, stopping: false, issue: 'hostFailed' });
+      update({ recording: undefined, stopping: false, progress: undefined, issue: 'hostFailed' });
       void offers.refresh();
     });
   };
@@ -115,7 +134,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       const incumbent = active;
       if (!stale && view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
-        await host.stop(native.sessionId);
+        await host.stop(native.sessionId, true);
       } catch {
         // Never let a stale start (including a rejected Stop) consume a newer offer.
         if (
@@ -218,7 +237,12 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       if (item.ended) return;
       item.ended = event;
       item.earlyTimer = setTimeout(() => fail(item, 'callFailed'), 30_000);
-      update({ recording: undefined, stopping: false, finishing: true });
+      update({
+        recording: undefined,
+        stopping: false,
+        finishing: true,
+        progress: progress(item, 'sending'),
+      });
       return;
     }
     if (error || !call) destroy(item);
@@ -228,16 +252,26 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       recording: undefined,
       stopping: false,
       finishing: !!draining,
+      progress: draining ? progress(item, 'sending') : undefined,
       // The native crash end precedes its status event; refresh must not reuse an armed offer.
       ...(helperCrashed && view.status && { status: { ...view.status, watcherEnabled: false } }),
       ...(error && { issue: error }),
     });
+    let terminal: Exclude<MeetingCompletionStage, 'preparing'> | undefined =
+      call || view.issue ? 'failed' : 'empty';
     try {
       if (error || !call || !owns(item)) return;
       const receipt = await call.finish(item.stoppedAt);
       if (!owns(item) || item.check.signal.aborted || !receipt) return;
       item.confirming = true;
-      if (receipt === 'empty') return;
+      if (receipt === 'empty') {
+        terminal = 'empty';
+        return;
+      }
+      terminal = 'unconfirmed';
+      update({ progress: progress(item, 'preparing') });
+      if (!owns(item)) return;
+      nativeCompletion(item, 'preparing');
       const { id, label } = destination;
       const eventId = dispatch.authorize()
         ? await untilAborted(confirmDelivery(id, receipt, item.check.signal), scope.signal)
@@ -247,19 +281,29 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         if (!view.issue) update({ issue: 'deliveryUnconfirmed' });
         return;
       }
-      update({ result: { destination, eventId } });
+      terminal = undefined;
+      update({ result: { destination, eventId }, progress: undefined });
       if (!owns(item) || item.check.signal.aborted || !dispatch.authorize()) return;
       await host
-        .notifySaved(event.sessionId, { roomId: id, destinationLabel: label, eventId })
+        .notifySaved(event.sessionId, {
+          roomId: id,
+          destinationLabel: label,
+          eventId,
+          ...(view.gap && { partial: true }),
+        })
         .catch(() => undefined);
     } catch {
       if (owns(item) && !view.issue) update({ issue: 'deliveryUnconfirmed' });
     } finally {
-      if (draining === item) {
-        draining = undefined;
-        update({ finishing: false });
+      if (!scope.signal.aborted) {
+        if (!error && terminal) nativeCompletion(item, terminal);
+        const empty = !error && terminal === 'empty';
+        if (draining === item) {
+          draining = undefined;
+          update({ finishing: false, progress: undefined, ...(empty && { empty: true }) });
+        } else if (empty) update({ empty: true });
+        void offers.refresh(!helperCrashed);
       }
-      if (!scope.signal.aborted) void offers.refresh(!helperCrashed);
     }
   };
 
@@ -270,7 +314,10 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       return;
     }
     if (event.type === 'open-destination') {
-      if (eligible(event.roomId)) open(event.roomId, event.threadId);
+      if (!eligible(event.roomId)) return;
+      if (view.result?.destination.id === event.roomId && view.result.eventId === event.threadId)
+        update({ dismissed: true });
+      open(event.roomId, event.threadId);
       return;
     }
     if (event.type === 'prompt-dismissed') {
@@ -366,7 +413,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;
       if (!item || item.ended || view.stopping) return;
-      if (action === 'stop') update({ stopping: true });
+      if (action === 'stop') update({ stopping: true, progress: progress(item, 'stopping') });
       if (active !== item || scope.signal.aborted) return;
       void host[action](item.native.sessionId).catch(() => fail(item, 'hostFailed'));
     },
@@ -376,6 +423,21 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     },
     open: (id: string, threadId?: string) => {
       if (!scope.signal.aborted && eligible(id)) open(id, threadId);
+    },
+    openResult: (result: NonNullable<CaptureView['result']>) => {
+      if (
+        scope.signal.aborted ||
+        view.result !== result ||
+        view.dismissed ||
+        !eligible(result.destination.id)
+      )
+        return;
+      update({ dismissed: true });
+      open(result.destination.id, result.eventId);
+    },
+    dismiss: (expected: RoomCaptureView) => {
+      if (view !== expected || active || view.pending || view.prompting || view.progress) return;
+      update({ dismissed: true });
     },
     dispose: () => {
       if (release) return release;

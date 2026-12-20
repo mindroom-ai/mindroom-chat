@@ -119,13 +119,21 @@ export const registerMeetingCaptureHandlers = (
     ([value, ...rest]) => (rest.length === 0 ? parseMeetingConfig(value) : undefined),
     (config) => capture.configure(config)
   );
-  for (const method of ['pause', 'resume', 'stop'] as const) {
+  for (const method of ['pause', 'resume'] as const) {
     register(
       method,
       ([id, ...rest]) => (rest.length === 0 && meetingId(id) ? id : undefined),
       (id) => capture.control(method, id)
     );
   }
+  register(
+    'stop',
+    ([id, ...rest]): Parameters<MeetingCaptureHost['stop']> | undefined =>
+      meetingId(id) && (!rest.length || (rest.length === 1 && rest[0] === true))
+        ? [id, rest.length ? true : undefined]
+        : undefined,
+    ([id, silentEnd]) => capture.control('stop', id, silentEnd)
+  );
   register(
     'devices',
     ([id, ...rest]) => (rest.length === 0 && meetingId(id) ? id : undefined),
@@ -148,6 +156,16 @@ export const registerMeetingCaptureHandlers = (
     (kind) => capture.openPermissionSettings(kind)
   );
   register(
+    'update-completion',
+    ([id, stage, ...rest]): Parameters<MeetingCaptureHost['updateCompletion']> | undefined =>
+      !rest.length &&
+      meetingId(id) &&
+      (stage === 'preparing' || stage === 'empty' || stage === 'failed' || stage === 'unconfirmed')
+        ? [id, stage]
+        : undefined,
+    ([id, stage]) => capture.updateCompletion(id, stage)
+  );
+  register(
     'saved',
     ([id, summary, ...rest]): Parameters<MeetingCaptureHost['notifySaved']> | undefined => {
       if (
@@ -155,7 +173,8 @@ export const registerMeetingCaptureHandlers = (
         !meetingId(id) ||
         !isRecord(summary) ||
         !meetingId(summary.roomId) ||
-        (summary.eventId !== undefined && !meetingId(summary.eventId))
+        (summary.eventId !== undefined && !meetingId(summary.eventId)) ||
+        (summary.partial !== undefined && summary.partial !== true)
       )
         return undefined;
       return [
@@ -164,6 +183,7 @@ export const registerMeetingCaptureHandlers = (
           roomId: summary.roomId,
           destinationLabel: '',
           ...(summary.eventId ? { eventId: summary.eventId } : {}),
+          ...(summary.partial && { partial: true }),
         },
       ];
     },

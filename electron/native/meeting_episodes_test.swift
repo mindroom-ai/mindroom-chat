@@ -60,6 +60,7 @@ struct MeetingEpisodesTests {
         manualObservation(app, automatic: enabled)
         precondition(MeetingCommand.decode(Data(#"{"type":"configure","watcherEnabled":true,"offerId":"bad id","destinations":[{"id":"!row:test","label":"Test"}]}"#.utf8)) == nil,
                      "Reject an unbound offer on the native wire")
+        completionWire()
         print("Meeting episode lifecycle passed (synthetic)")
         candidateOrder()
         captureClock()
@@ -69,6 +70,22 @@ struct MeetingEpisodesTests {
         unreadableInput()
         print("Meeting candidate order and capture clock passed (synthetic)")
         print("Meeting unreadable input passed (synthetic)")
+    }
+
+    static func completionWire() {
+        let id = "10000000-0000-4000-8000-000000000002"
+        let update = #"{"type":"update-completion","sessionId":"\#(id)","stage":"preparing"}"#
+        guard case .completion(let session, .preparing)? = MeetingCommand.decode(Data(update.utf8)), session == id else {
+            fatalError("Preparing update must stay session-pinned")
+        }
+        for invalid in [update.replacingOccurrences(of: "preparing", with: "saved"),
+                        update.replacingOccurrences(of: id, with: "untagged")] {
+            precondition(MeetingCommand.decode(Data(invalid.utf8)) == nil, "Reject unrecognized completion stages and pins")
+        }
+        let stop = #"{"type":"stop","sessionId":"\#(id)","silentEnd":true}"#
+        guard case .stop(let toStop, true)? = MeetingCommand.decode(Data(stop.utf8)), toStop == id else {
+            fatalError("A rejected start needs a silent end")
+        }
     }
 
     static func manualObservation(_ app: MeetingProcessID, automatic: MeetingConfig) {
