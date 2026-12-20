@@ -3,6 +3,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
+import { isTextEditor } from '../lib/textEditor';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
 import { THREAD_TRACE_PHASES } from './threadTraceSchema';
@@ -309,6 +310,18 @@ const nowMonotonic = (): number =>
 
 const roundMetric = (value: number): number => Math.round(value * 10) / 10;
 
+const KEYBOARD_TRACE_EVENTS = {
+  keyboardWillShow: 'keyboard.will_show',
+  keyboardDidShow: 'keyboard.did_show',
+  keyboardWillHide: 'keyboard.will_hide',
+  keyboardDidHide: 'keyboard.did_hide',
+} as const;
+
+export const readKeyboardTraceSnapshot = (doc: Document) => ({
+  layout_height: doc.defaultView?.innerHeight ?? doc.documentElement.clientHeight,
+  editor_focused: isTextEditor(doc.activeElement),
+});
+
 const STATIC_EVENT_NAMES = new Set([
   'calls.meeting.manual_verification_failed',
   ...Object.values(THREAD_TRACE_PHASES).map(([name]) => name),
@@ -326,12 +339,14 @@ const STATIC_EVENT_NAMES = new Set([
   'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
+  ...Object.values(KEYBOARD_TRACE_EVENTS),
   'lifecycle.hidden',
   'lifecycle.pagehide',
   'lifecycle.pageshow',
   'lifecycle.visible',
   'memory.media',
   'memory.sample',
+  'navigation.phone_slide.back.handoff_start',
   'network.offline',
   'network.online',
   ...Object.values(DEEP_TRACE_PHASE_EVENTS),
@@ -407,6 +422,9 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
+      if (key === 'layout_height') return typeof item === 'number' && Number.isFinite(item);
+      if (key === 'editor_focused') return typeof item === 'boolean';
+      if (name.startsWith('keyboard.')) return false;
       if (key === 'operation' && name.startsWith('storage.cache.transaction_')) {
         return CACHE_TRANSACTION_OPERATIONS.some((op) => op === item);
       }
@@ -1071,6 +1089,7 @@ const startGlobalCapture = (target: Runtime): void => {
     const panel = surface && liveElement('[data-testid="resizable-plugin-panel"]');
     const appRoot = surface && document.getElementById('root');
     recordDeepTraceEvent(`interaction.pointer.${action.kind}.${action.surface}`, {
+      ...readKeyboardTraceSnapshot(document),
       ...slideDetails,
       ...(action.kind === 'control'
         ? { hit_tag: action.hitTag ?? 'other', hit_role: action.hitRole ?? 'other' }
@@ -1096,6 +1115,10 @@ const startGlobalCapture = (target: Runtime): void => {
     });
   };
 
+  for (const [type, name] of Object.entries(KEYBOARD_TRACE_EVENTS)) {
+    // Capacitor dispatches these on window. Do not read the native event payload.
+    listen(window, type, () => recordDeepTraceEvent(name, readKeyboardTraceSnapshot(document)));
+  }
   listen(document, 'visibilitychange', visibility);
   listen(window, 'pagehide', () => lifecycle('pagehide'));
   listen(window, 'pageshow', () => lifecycle('pageshow'));
