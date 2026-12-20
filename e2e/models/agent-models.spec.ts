@@ -64,12 +64,12 @@ test('a thread switches to another model from the picker, and the choice survive
   const chip = page.getByRole('button', { name: 'Choose model' });
   await expect(chip).toHaveText(UNCHOSEN, { timeout: 60_000 });
   await chip.click();
-  const models = page.getByRole('listbox', { name: 'Models' });
-  await expect(models.getByRole('option', { name: named(second.displayName) })).toBeVisible({
+  const models = page.getByRole('grid', { name: 'Models' });
+  await expect(models.getByRole('button', { name: named(second.displayName) })).toBeVisible({
     timeout: 60_000,
   });
-  await expect(models.getByRole('option', { name: named(first.displayName) })).toBeVisible();
-  await models.getByRole('option', { name: named(second.displayName) }).click();
+  await expect(models.getByRole('button', { name: named(first.displayName) })).toBeVisible();
+  await models.getByRole('button', { name: named(second.displayName) }).click();
   await expect(chip).toHaveText(second.displayName, { timeout: 60_000 });
   // The runtime confirms the switch in the thread, which shows it as one line.
   await expect(page.locator('[data-model-change="set"]')).toHaveText(
@@ -96,7 +96,7 @@ test('a thread switches to another model from the picker, and the choice survive
   await expect(chip).toHaveText(second.displayName, { timeout: 45_000 });
 });
 
-test('a thread runs a model at the reasoning level picked in the effort column', async ({
+test('a thread runs a model at the reasoning level picked from its own row', async ({
   page,
   stack,
 }) => {
@@ -118,10 +118,10 @@ test('a thread runs a model at the reasoning level picked in the effort column',
   await footer.getByRole('button', { name: 'Formatting', exact: true }).click();
   await expect(footer.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
   await chip.click();
-  const models = page.getByRole('listbox', { name: 'Models' });
-  const row = models.getByRole('option', { name: named(think.displayName) });
+  const models = page.getByRole('grid', { name: 'Models' });
+  const row = models.getByRole('button', { name: named(think.displayName) });
   await expect(row).toBeVisible({ timeout: 60_000 });
-  await row.click();
+  await models.getByRole('button', { name: `Effort for ${think.displayName}` }).click();
   const levels = page.getByRole('radiogroup', { name: `Effort for ${think.displayName}` });
   await expect(levels.getByRole('radio')).toHaveText(['Low', 'MediumDefault', 'High']);
   const applied = page.locator('[data-model-change="set"]');

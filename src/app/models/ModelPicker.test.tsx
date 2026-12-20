@@ -8,12 +8,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCatalogEntry } from './modelProtocol';
 import type { ModelPickerState } from './useModelPicker';
-import {
-  describeDefault,
-  ModelPicker,
-  ThreadModelPicker,
-  TrappedModelPickerPanel,
-} from './ModelPicker';
+import { describeDefault, ModelPicker, ThreadModelPicker } from './ModelPicker';
 import contractFixture from '../usage/__fixtures__/providerUsageContract.json';
 import { PersonalCodexUsageAvailable } from '../usage/personalCodexUsageAvailable';
 import {
@@ -22,8 +17,9 @@ import {
   type RuntimeIdentity,
 } from '../usage/providerUsageController';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
-import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { TrappedModelPickerPanel } from './ModelPickerPanel';
 import { ModelIcon } from './ModelIcon';
+import * as css from './ModelPicker.css';
 import '../ui/__tests__/kitSetup';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,53 +44,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('./ModelPicker.css', () => ({
-  Check: 'Check',
-  Controls: 'Controls',
-  EffortBack: 'EffortBack',
-  EffortColumn: 'EffortColumn',
-  EffortDefault: 'EffortDefault',
-  EffortEntry: 'EffortEntry',
-  EffortEntryBar: 'EffortEntryBar',
-  EffortHeader: 'EffortHeader',
-  EffortLabel: 'EffortLabel',
-  EffortLevels: 'EffortLevels',
-  EffortModel: 'EffortModel',
-  EffortNone: 'EffortNone',
-  EffortPanel: 'EffortPanel',
-  EffortRow: 'EffortRow',
-  EffortValue: 'EffortValue',
-  ViewStatus: 'ViewStatus',
-  Empty: 'Empty',
-  Error: 'Error',
-  ErrorActions: 'ErrorActions',
-  Group: 'Group',
-  GroupHeader: 'GroupHeader',
-  GroupTitle: 'GroupTitle',
-  IconImage: 'IconImage',
-  Mirrored: 'Mirrored',
-  Option: 'Option',
-  OptionDetail: 'OptionDetail',
-  OptionIcon: 'OptionIcon',
-  OptionText: 'OptionText',
-  OptionTitle: 'OptionTitle',
-  Panel: 'Panel',
-  Picker: 'Picker',
-  Results: 'Results',
-  RoomDefaultDetail: 'RoomDefaultDetail',
-  RuntimeLabel: 'RuntimeLabel',
-  RuntimeRow: 'RuntimeRow',
-  StatusRow: 'StatusRow',
-  Trigger: 'Trigger',
-  TriggerDivider: 'TriggerDivider',
-  UsageFooter: 'UsageFooter',
-  UsageLink: 'UsageLink',
-  UsageUpdated: 'UsageUpdated',
-  VisuallyHidden: 'VisuallyHidden',
-}));
-
 vi.mock('react-i18next', async () => {
-  // The effort column's strings come from the English catalog.
   const { translateFromEn } = await import('../../test/utils/i18n');
   return {
     useTranslation: () => ({
@@ -281,11 +231,14 @@ describe('composer model picker', () => {
   let root: Root;
 
   const trigger = () => container.querySelector('button[aria-label="Choose model"]')!;
-  const list = () => container.querySelector('[role="listbox"]');
+  const list = () => container.querySelector('[role="grid"]');
   const search = () => container.querySelector('input[role="searchbox"]') as HTMLInputElement;
-  const options = () => [...container.querySelectorAll('[role="option"]')];
+  const options = () => [
+    ...container.querySelectorAll('div[role="row"][aria-selected] > div:first-child > button'),
+  ];
+  const rowOf = (option: Element) => option.closest('[role="row"]')!;
   const optionNamed = (title: string) =>
-    options().find((row) => row.querySelector('.OptionTitle')?.textContent === title)!;
+    options().find((row) => row.querySelector(`.${css.OptionTitle}`)?.textContent === title)!;
   const open = async (state: ModelPickerState) => {
     act(() => root.render(<ModelPicker state={state} />));
     await click(trigger());
@@ -331,16 +284,21 @@ describe('composer model picker', () => {
   );
 
   it('applies a plain model key to the next thread and closes immediately', async () => {
-    const state = createState();
+    const models = createState().models.map((model): ModelCatalogEntry =>
+      model.key === 'reset'
+        ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
+        : model
+    );
+    const state = createState({ models });
     mocks.useModelPicker.mockReturnValue(state);
     act(() => root.render(<ThreadModelPicker room={{ roomId: '!room:test' } as Room} newThread />));
     await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
-    await click(optionNamed('Quick helper'));
-    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
+    await click(optionNamed('Deep reasoning'));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('previews a next-thread model and closes immediately on the local level pick', async () => {
+  it('opens row effort and closes immediately on a next-thread level pick', async () => {
     const models = createState().models.map((model): ModelCatalogEntry =>
       model.key === 'reset'
         ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
@@ -364,7 +322,7 @@ describe('composer model picker', () => {
       'Choose model for the next thread'
     );
     expect(container.textContent).toContain('This pick applies to the next thread only.');
-    await click(optionNamed('Deep reasoning'));
+    await click(screen.getByRole('button', { name: 'Effort for Deep reasoning' }));
     expect(state.selectModel).not.toHaveBeenCalled();
     await click(screen.getByRole('radio', { name: 'Low' }));
     expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset', 'low');
@@ -378,7 +336,7 @@ describe('composer model picker', () => {
     act(() => root.render(<ThreadModelPicker room={{} as Room} threadId="$thread" />));
 
     expect(trigger()).not.toBeNull();
-    expect(container.lastElementChild?.className).toBe('TriggerDivider');
+    expect(container.lastElementChild?.className).toBe(css.TriggerDivider);
     expect(container.lastElementChild?.getAttribute('aria-hidden')).toBe('true');
   });
 
@@ -439,11 +397,17 @@ describe('composer model picker', () => {
     await open(createState({ override: 'reset' }));
 
     const reasoning = optionNamed('Deep reasoning');
-    expect(reasoning.querySelector('.OptionDetail')?.textContent).toBe('reasoning-model');
-    expect(reasoning.closest('[role="group"]')?.getAttribute('aria-label')).toBe('Anthropic');
-    expect(reasoning.getAttribute('aria-selected')).toBe('true');
-    expect(reasoning.querySelector('.Check')).not.toBeNull();
-    expect(optionNamed('Quick helper').querySelector('.Check')).toBeNull();
+    expect(reasoning.querySelector(`.${css.OptionDetail}`)?.textContent).toBe(
+      'Anthropic · reasoning-model'
+    );
+    expect(reasoning.getAttribute('aria-current')).toBe('true');
+    expect(reasoning.textContent).toContain('Current');
+    expect(
+      optionNamed('Quick helper').closest('[role="rowgroup"]')?.getAttribute('aria-label')
+    ).toBe('OpenAI');
+    expect(optionNamed('Quick helper').querySelector('img')?.getAttribute('src')).toBe(
+      'https://matrix.example/media/icon'
+    );
   });
 
   it('names each agent by the room member of the account the runtime gives, else by its entity', async () => {
@@ -471,7 +435,7 @@ describe('composer model picker', () => {
     act(() => root.render(<ModelPicker state={state} room={room} />));
     await click(trigger());
 
-    const details = optionNamed('Agent default').querySelectorAll('.RoomDefaultDetail');
+    const details = optionNamed('Agent default').querySelectorAll(`.${css.OptionDetail}`);
     expect([...details].map((detail) => detail.textContent)).toEqual([
       'Helper at work: Quick helper · reviewer: legacy-key · scout: Quick helper',
       'Choosing a model here applies to this thread only.',
@@ -486,7 +450,7 @@ describe('composer model picker', () => {
       'Room modelassistant · Quick helperSet for this room with !room_model. Choosing a model here applies to this thread only.'
     );
     act(() => root.render(<ModelPicker state={createState({ inherited: [] })} />));
-    expect(optionNamed('Default').querySelector('.RoomDefaultDetail')?.textContent).toBe(
+    expect(optionNamed('Default').querySelector(`.${css.OptionDetail}`)?.textContent).toBe(
       'Choosing a model here applies to this thread only.'
     );
   });
@@ -494,7 +458,9 @@ describe('composer model picker', () => {
   it('opens on the current model, where Enter only closes the menu', async () => {
     const state = createState({ override: 'reset' });
     await open(state);
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Deep reasoning').id);
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(
+      rowOf(optionNamed('Deep reasoning')).id
+    );
 
     await keyDown(list()!, 'Enter');
 
@@ -508,7 +474,9 @@ describe('composer model picker', () => {
     await open({ ...state, models: [] });
 
     act(() => root.render(<ModelPicker state={state} />));
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Quick helper').id);
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(
+      rowOf(optionNamed('Quick helper')).id
+    );
     await keyDown(list()!, 'Enter');
 
     expect(state.resetToRoomDefault).not.toHaveBeenCalled();
@@ -518,18 +486,22 @@ describe('composer model picker', () => {
   it('keeps a highlight the user moved when the selection changes', async () => {
     const state = createState();
     await open(state);
-    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'ArrowUp');
 
     act(() => root.render(<ModelPicker state={{ ...state, override: 'reset' }} />));
 
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Quick helper').id);
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(
+      rowOf(optionNamed('Quick helper')).id
+    );
   });
 
   it('requires a fresh choice if discovery changes the runtime under a highlighted model', async () => {
     const offer = createState({ selectionUnknown: true });
     await open(offer);
     await keyDown(list()!, 'ArrowDown');
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Quick helper').id);
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(
+      rowOf(optionNamed('Quick helper')).id
+    );
 
     const second = { ...runtime, id: 'runtime-two', deviceId: 'SECOND' };
     const discovered = createState({ runtime: second, runtimes: [second] });
@@ -541,7 +513,7 @@ describe('composer model picker', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
 
     await click(trigger());
-    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'ArrowUp');
     await keyDown(list()!, 'Enter');
     expect(discovered.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
   });
@@ -550,7 +522,7 @@ describe('composer model picker', () => {
     const state = createState();
     await open(state);
 
-    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'ArrowUp');
     await keyDown(list()!, 'Enter');
     expect(state.selectModel).toHaveBeenCalledWith('fast');
 
@@ -568,8 +540,8 @@ describe('composer model picker', () => {
     expect(state.resetToRoomDefault).not.toHaveBeenCalled();
 
     act(() => root.render(<ModelPicker state={{ ...state, override: 'default' }} />));
-    expect(optionNamed('Agent default').getAttribute('aria-selected')).toBe('false');
-    expect(optionNamed('Named default').getAttribute('aria-selected')).toBe('true');
+    expect(rowOf(optionNamed('Agent default')).getAttribute('aria-selected')).toBe('false');
+    expect(rowOf(optionNamed('Named default')).getAttribute('aria-selected')).toBe('true');
     await click(optionNamed('Agent default'));
     expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
   });
@@ -633,7 +605,7 @@ describe('composer model picker', () => {
     expect(options()[0]?.textContent).toContain('Studio model 6');
 
     input(search(), 'local');
-    expect(container.querySelector('[role="group"]')?.textContent).toContain('Local');
+    expect(container.querySelector('[role="rowgroup"]')?.textContent).toContain('Local');
     expect(options()[0]?.textContent).toContain('Named default');
 
     input(search(), 'no such model');
@@ -645,9 +617,9 @@ describe('composer model picker', () => {
     await open(state);
 
     input(search(), 'studio');
-    expect(search().getAttribute('aria-activedescendant')).toBe(options()[0]?.id);
+    expect(search().getAttribute('aria-activedescendant')).toBe(rowOf(options()[0]!).id);
     await keyDown(search(), 'ArrowDown');
-    expect(search().getAttribute('aria-activedescendant')).toBe(options()[1]?.id);
+    expect(search().getAttribute('aria-activedescendant')).toBe(rowOf(options()[1]!).id);
     await keyDown(search(), 'ArrowUp');
     await keyDown(search(), 'Enter');
     expect(state.selectModel).toHaveBeenCalledWith('studio-1');
@@ -665,7 +637,7 @@ describe('composer model picker', () => {
     act(() => root.render(<ModelPicker state={{ ...state, models: longCatalog() }} />));
     expect(search()).not.toBeNull();
     expect(list()).toBe(document.activeElement);
-    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'ArrowUp');
     await keyDown(list()!, 'Enter');
 
     expect(state.selectModel).toHaveBeenCalledWith('fast');
@@ -680,12 +652,9 @@ describe('composer model picker', () => {
     act(() => root.render(<ModelPicker state={{ ...state, models: createState().models }} />));
 
     expect(search()).toBeNull();
-    expect(options().map((option) => option.querySelector('.OptionTitle')?.textContent)).toEqual([
-      'Agent default',
-      'Quick helper',
-      'Deep reasoning',
-      'Named default',
-    ]);
+    expect(
+      options().map((option) => option.querySelector(`.${css.OptionTitle}`)?.textContent)
+    ).toEqual(['Quick helper', 'Agent default', 'Deep reasoning', 'Named default']);
     expect(list()).toBe(document.activeElement);
   });
 
@@ -703,7 +672,7 @@ describe('composer model picker', () => {
 
     expect(search()).not.toBeNull();
     expect(list()).toBe(document.activeElement);
-    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'ArrowUp');
     await keyDown(list()!, 'Enter');
     expect(state.selectModel).toHaveBeenCalledWith('fast');
   });
@@ -814,7 +783,7 @@ describe('composer model picker', () => {
     const state = createState({ loading: true });
     await open(state);
     expect(state.refresh).toHaveBeenCalledOnce();
-    expect(container.querySelector('.Controls')).toBeNull();
+    expect(container.querySelector(`.${css.Controls}`)).toBeNull();
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(optionNamed('Quick helper').getAttribute('aria-disabled')).toBe('false');
 
@@ -833,10 +802,10 @@ describe('composer model picker', () => {
     );
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByRole('option', { selected: true })).toBeNull();
-    const reset = screen.getByRole('option', { name: /^Use room model/ });
+    expect(screen.queryByRole('row', { selected: true })).toBeNull();
+    const reset = screen.getByRole('button', { name: /^Use room model/ });
     expect(reset.getAttribute('aria-disabled')).toBe('false');
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(reset.id);
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(rowOf(reset).id);
     await keyDown(list()!, 'Enter');
     expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
     expect(state.selectModel).not.toHaveBeenCalled();
@@ -859,7 +828,9 @@ describe('composer model picker', () => {
     expect(trigger().hasAttribute('aria-labelledby')).toBe(false);
     expect(trigger().hasAttribute('data-effort')).toBe(false);
     expect(options().length).toBeGreaterThan(0);
-    expect(options().every((row) => row.getAttribute('aria-selected') === 'false')).toBe(true);
+    expect(
+      options().every((option) => rowOf(option).getAttribute('aria-selected') === 'false')
+    ).toBe(true);
   });
 
   it('renders distinct option IDs for cached keys with and without a lone surrogate', async () => {
@@ -871,7 +842,7 @@ describe('composer model picker', () => {
     }));
     await open(createState({ models, runtime: undefined, canMutate: false }));
 
-    expect(new Set(options().map(({ id }) => id)).size).toBe(3);
+    expect(new Set(options().map((option) => rowOf(option).id)).size).toBe(3);
   });
 
   it('keeps cached models searchable during discovery without enabling changes', async () => {
@@ -929,10 +900,10 @@ describe('composer model picker', () => {
     expect(options().every((option) => option.getAttribute('aria-disabled') === 'false')).toBe(
       true
     );
-    // The highlight starts on the current model, Deep reasoning.
-    await keyDown(list()!, 'ArrowUp');
+    // The highlight starts on the current model, then moves through reset to Quick helper.
+    await keyDown(list()!, 'ArrowDown');
     await keyDown(list()!, 'Enter');
-    await keyDown(list()!, 'ArrowUp');
+    await keyDown(list()!, 'ArrowDown');
     await keyDown(list()!, 'Enter');
     expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
     expect(state.selectModel).toHaveBeenCalledWith('fast');
@@ -1084,727 +1055,230 @@ describe('composer model picker', () => {
     expect(container.querySelector('svg')).not.toBeNull();
   });
 
-  describe('effort column', () => {
-    const sol: ModelCatalogEntry = {
-      key: 'sol',
-      display_name: 'Sol',
-      provider: 'Codex',
-      id: 'gpt-sol',
+  describe('model-specific effort', () => {
+    const deep: ModelCatalogEntry = {
+      key: 'deep',
+      display_name: 'Careful helper',
+      provider: 'Studio',
+      id: 'careful-v2',
       reasoning_levels: ['low', 'medium', 'high', 'xhigh'],
       reasoning_default: 'high',
     };
-    const luna: ModelCatalogEntry = {
-      key: 'luna',
-      display_name: 'Luna',
-      provider: 'Codex',
-      id: 'gpt-luna',
+    const other: ModelCatalogEntry = {
+      key: 'draft',
+      display_name: 'Draft helper',
+      provider: 'Studio',
+      id: 'draft-v1',
       reasoning_levels: ['off', 'low', 'medium'],
       reasoning_default: 'low',
     };
     const levelled = (patch: Partial<ModelPickerState> = {}) =>
-      createState({ models: [...createState().models, sol, luna], ...patch });
-    const column = () => container.querySelector('[data-effort-column]');
-    const group = () => container.querySelector('[role="radiogroup"]');
-    const radios = () => [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    const radio = (name: string) =>
-      radios().find((row) => row.getAttribute('aria-label') === name)!;
-    const header = () => container.querySelector('.EffortHeader')?.textContent;
-    const hover = async (title: string) => {
-      await act(() =>
-        optionNamed(title).dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      createState({ models: [...createState().models, deep, other], ...patch });
+    const groupName = (model = deep) => `Effort for ${model.display_name}`;
+    const action = (model = other) => screen.getByRole('button', { name: groupName(model) });
+    const segments = () => screen.getByRole('group', { name: groupName() });
+    const segment = (name: string) => within(segments()).getByRole('button', { name });
+    const levels = (model = other) => screen.getByRole('radiogroup', { name: groupName(model) });
+
+    it('shows the confirmed model once, with its supported effort and the actual level pressed', async () => {
+      const state = levelled({
+        override: deep.key,
+        reasoning: 'xhigh',
+        models: [...longCatalog(), deep, other],
+      });
+      await open(state);
+      expect(screen.getAllByRole('button', { name: /^Careful helper/ })).toHaveLength(1);
+      expect(
+        within(segments())
+          .getAllByRole('button')
+          .map((button) => button.textContent)
+      ).toEqual(['Low', 'Medium', 'High', 'Extra high']);
+      expect(segment('Extra high').getAttribute('aria-pressed')).toBe('true');
+      expect(segment('High, default').getAttribute('aria-pressed')).toBe('false');
+      expect(segment('Low').querySelectorAll('[data-filled="true"]')).toHaveLength(1);
+      expect(action().closest('[role="gridcell"]')).not.toBe(
+        optionNamed(other.display_name).parentElement
       );
-    };
+      expect(screen.queryByRole('button', { name: groupName() })).toBeNull();
 
-    it.each([false, true])(
-      'chooses explicit effort without a current level (mobile: %s)',
-      async (mobile) => {
-        const state = levelled({
-          selectionUnknown: true,
-          inherited: [{ entity: 'assistant', model: 'sol' }],
-        });
-        act(() =>
-          root.render(
-            <ScreenSizeProvider value={mobile ? ScreenSize.Mobile : ScreenSize.Desktop}>
-              <ModelPicker state={state} />
-            </ScreenSizeProvider>
-          )
-        );
-        await click(trigger());
-        expect(container.querySelector('[data-effort-entry]')).toBeNull();
-        expect(column()).toBeNull();
-        for (let step = 0; step < 4; step += 1) await keyDown(list()!, 'ArrowDown');
-        await keyDown(list()!, 'Enter');
-        expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
-        expect(radios().every((row) => row.getAttribute('aria-checked') === 'false')).toBe(true);
-        const defaultLevel = radio('High, default');
-        expect(document.activeElement).toBe(defaultLevel);
-        await click(defaultLevel);
-        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('sol', 'high');
-      }
-    );
-
-    it('shows no column while no model has levels', async () => {
-      await open(createState());
-      expect(column()).toBeNull();
-      expect(container.querySelector('[role="dialog"]')?.className).toBe('Panel');
+      input(search(), 'draft');
+      expect(screen.queryByRole('group', { name: groupName() })).toBeNull();
+      expect(optionNamed(deep.display_name)).toBeUndefined();
+      input(search(), 'careful-v2');
+      expect(optionNamed(deep.display_name).getAttribute('aria-current')).toBe('true');
+      expect(screen.queryByRole('group', { name: groupName() })).toBeNull();
+      expect(action(deep)).not.toBeNull();
+      input(search(), '');
+      expect(segment('Extra high').getAttribute('aria-pressed')).toBe('true');
+      expect(state.selectModel).not.toHaveBeenCalled();
     });
 
-    it("lists the current model's levels with a check on its level and Default on its default", async () => {
-      await open(levelled({ override: 'sol', reasoning: 'xhigh' }));
-
-      expect(container.querySelector('[role="dialog"]')?.className).toBe('EffortPanel');
-      expect(header()).toBe('EffortSol');
-      expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
-      expect(radios().map((row) => row.getAttribute('aria-label'))).toEqual([
-        'Low',
-        'Medium',
-        'High, default',
-        'Extra high',
-      ]);
-      expect(radios().map((row) => row.getAttribute('aria-checked'))).toEqual([
-        'false',
-        'false',
-        'false',
-        'true',
-      ]);
-      expect(radio('High, default').textContent).toBe('HighDefault');
-      expect(radio('Extra high').querySelector('.Check')).not.toBeNull();
-    });
-
-    it("stays on the thread's model while the pointer and the keys move over other rows", async () => {
-      const state = levelled({ override: 'sol', reasoning: 'xhigh' });
+    it('applies only one command from the current effort bar, then closes on acknowledgement', async () => {
+      const state = levelled({ override: deep.key });
       await open(state);
-
-      // Luna has levels of its own, Quick helper none: the column shows neither.
-      await hover('Luna');
-      expect(optionNamed('Luna').getAttribute('data-active')).toBe('true');
-      expect(header()).toBe('EffortSol');
-      await hover('Quick helper');
-      expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
-      await keyDown(list()!, 'ArrowDown');
-      await keyDown(list()!, 'ArrowDown');
-      expect(header()).toBe('EffortSol');
-      expect(radio('Extra high').getAttribute('aria-checked')).toBe('true');
-
-      await click(radio('Low'));
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol', 'low');
-    });
-
-    it("applies a level to the thread's model with one command, then closes", async () => {
-      const state = levelled({ override: 'sol' });
-      await open(state);
-      await click(radio('Medium'));
-
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol', 'medium');
-      expect(state.resetToRoomDefault).not.toHaveBeenCalled();
+      await click(segment('Medium'));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key, 'medium');
       act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+      expect(segment('Low').getAttribute('aria-disabled')).toBe('true');
+      await click(segment('Low'));
+      expect(state.selectModel).toHaveBeenCalledTimes(1);
       act(() => root.render(<ModelPicker state={{ ...state, reasoning: 'medium' }} />));
       expect(list()).toBeNull();
     });
 
-    it('closes without a command for the level the thread already runs at', async () => {
-      const state = levelled({ override: 'sol', reasoning: 'xhigh' });
+    it('closes without writing when choosing the current level, but the current row clears a named override', async () => {
+      const state = levelled({ override: deep.key, reasoning: 'xhigh' });
       await open(state);
-      await click(radio('Extra high'));
-
+      await click(segment('Extra high'));
       expect(state.selectModel).not.toHaveBeenCalled();
       expect(list()).toBeNull();
-    });
-
-    it('closes without a command for the level of an override that equals the room default', async () => {
-      const state = levelled({
-        override: 'sol',
-        reasoning: 'medium',
-        inherited: [{ entity: 'assistant', model: 'sol', reasoning: 'medium' }],
-      });
-      await open(state);
-      expect(radio('Medium').getAttribute('aria-checked')).toBe('true');
-      await click(radio('Medium'));
-
-      expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).toBeNull();
-    });
-
-    it("resets the current model's row to its default level with one command", async () => {
-      const state = levelled({ override: 'sol', reasoning: 'xhigh' });
-      await open(state);
-      await click(optionNamed('Sol'));
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol');
-    });
-
-    it("resets the current model's level with Enter on its row", async () => {
-      const state = levelled({ override: 'sol', reasoning: 'low' });
-      await open(state);
+      await click(trigger());
+      expect(optionNamed(deep.display_name).getAttribute('aria-description')).toBe(
+        'Use model default effort'
+      );
       await keyDown(list()!, 'Enter');
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
     });
 
-    it('only closes on the current model row while it runs at its default level', async () => {
-      const state = levelled({ override: 'sol' });
+    it('shows shared inherited effort and pins the inherited model only when explicitly picked', async () => {
+      const state = levelled({
+        inherited: [{ entity: 'helper', model: deep.key, reasoning: 'medium' }],
+      });
       await open(state);
-      await click(optionNamed('Sol'));
+      expect(segment('Medium').getAttribute('aria-pressed')).toBe('true');
+      await click(segment('Medium'));
       expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).toBeNull();
+      await click(trigger());
+      await click(optionNamed(deep.display_name));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
     });
 
-    it("keeps the levels, and a focused one, on the thread's model when a refresh adds a model", async () => {
-      const state = levelled({ override: 'sol', reasoning: 'medium' });
-      await open(state);
-      await hover('Luna');
-      await keyDown(list()!, 'ArrowRight');
-      await keyDown(document.activeElement!, 'ArrowDown');
-      expect(document.activeElement).toBe(radio('High, default'));
-
-      const nova: ModelCatalogEntry = { ...sol, key: 'nova', display_name: 'Nova', id: 'gpt-nova' };
-      const models = [...createState().models, nova, sol, luna];
-      act(() => root.render(<ModelPicker state={{ ...state, models }} />));
-
-      expect(header()).toBe('EffortSol');
-      expect(radio('Medium').getAttribute('aria-checked')).toBe('true');
-      expect(document.activeElement).toBe(radio('High, default'));
-      await click(document.activeElement!);
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol', 'high');
-    });
-
-    it('gives the list the keys when the thread moves to another model under a focused level', async () => {
-      const state = levelled({ override: 'sol', reasoning: 'medium' });
-      await open(state);
-      await keyDown(list()!, 'ArrowRight');
-      expect(document.activeElement).toBe(radio('Medium'));
-
-      // Luna offers Medium too: its button is another one, so the focused level never changes model.
-      act(() => root.render(<ModelPicker state={{ ...state, override: 'luna' }} />));
-
-      expect(header()).toBe('EffortLuna');
-      expect(document.activeElement).toBe(list());
-    });
-
-    it("checks the room default's shared level, where picking it changes nothing", async () => {
-      const state = levelled({
-        inherited: [{ entity: 'assistant', model: 'sol', reasoning: 'medium' }],
-      });
-      await open(state);
-      // Neither the default row nor the model's own row changes what the column says.
-      expect(header()).toBe('EffortSol');
-      await hover('Sol');
-      expect(radio('Medium').getAttribute('aria-checked')).toBe('true');
-
-      await click(radio('Medium'));
-      expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).toBeNull();
-    });
-
-    it("pins the room default's model at another level with one pick", async () => {
-      const state = levelled({
-        inherited: [{ entity: 'assistant', model: 'sol', reasoning: 'medium' }],
-      });
-      await open(state);
-      await click(radio('Low'));
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('sol', 'low');
-    });
-
-    it("pins the room default's model with a click on its row", async () => {
-      const state = levelled({
-        inherited: [{ entity: 'assistant', model: 'sol', reasoning: 'medium' }],
-      });
-      await open(state);
-      await click(optionNamed('Sol'));
-      expect(state.selectModel).toHaveBeenCalledWith('sol');
-    });
-
-    it('checks no level while the agents run the shared model at different levels', async () => {
+    it('does not mark a level for different inherited levels, or show a current section for different models', async () => {
       const state = levelled({
         inherited: [
-          { entity: 'assistant', model: 'sol', reasoning: 'low' },
-          { entity: 'reviewer', model: 'sol' },
+          { entity: 'helper', model: deep.key, reasoning: 'low' },
+          { entity: 'reviewer', model: deep.key },
         ],
       });
       await open(state);
-      expect(header()).toBe('EffortSol');
-      expect(radios().every((row) => row.getAttribute('aria-checked') === 'false')).toBe(true);
-      // The keys enter at the default, and any level is a change.
-      await keyDown(list()!, 'ArrowRight');
-      expect(document.activeElement).toBe(radio('High, default'));
-      await click(radio('Low'));
-      expect(state.selectModel).toHaveBeenCalledWith('sol', 'low');
+      expect(within(segments()).queryByRole('button', { pressed: true })).toBeNull();
+      await click(segment('Medium'));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key, 'medium');
+      act(() =>
+        root.render(
+          <ModelPicker
+            state={{
+              ...state,
+              inherited: [state.inherited[0]!, { entity: 'reviewer', model: other.key }],
+            }}
+          />
+        )
+      );
+      expect(screen.queryByRole('group', { name: groupName() })).toBeNull();
+      expect(screen.queryByText('Current', { exact: true })).toBeNull();
+      expect(trigger().querySelector('[data-effort-glyph]')).toBeNull();
     });
 
-    it('checks the default level and still marks it Default', async () => {
-      await open(levelled({ override: 'sol' }));
-      const high = radio('High, default');
-      expect(high.getAttribute('aria-checked')).toBe('true');
-      expect(high.querySelector('.Check')).not.toBeNull();
-      expect(high.querySelector('.EffortDefault')?.textContent).toBe('Default');
-    });
-
-    it('inspects another model without a command, then applies its explicitly picked level', async () => {
-      const state = levelled({ override: sol.key, reasoning: 'low' });
+    it('opens only the row’s levels even with an unknown selection, then applies the pair', async () => {
+      const state = levelled({ selectionUnknown: true });
       await open(state);
-      const row = optionNamed(luna.display_name);
-      expect(row.getAttribute('aria-description')).toBe(`Effort for ${luna.display_name}`);
-      await click(row);
-
+      expect(screen.queryByText('Current', { exact: true })).toBeNull();
+      await click(action());
+      expect(list()).toBeNull();
       expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).not.toBeNull();
-      expect(container.querySelector('[role="status"]')).toBeNull();
-      expect(row.getAttribute('aria-selected')).toBe('false');
-      expect(row.getAttribute('aria-description')).toBe(luna.id);
-      expect(optionNamed(sol.display_name).getAttribute('aria-selected')).toBe('true');
-      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
-      expect(radios().every((radio) => radio.getAttribute('aria-checked') === 'false')).toBe(true);
-      const low = radio('Low, default');
-      expect(low.getAttribute('aria-disabled')).toBe('false');
-      expect(document.activeElement).toBe(low);
-
-      // Moving toward the column via another model must not retarget the radios.
-      await hover(sol.display_name);
-      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
-      await click(low);
-      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
+      const radios = within(levels()).getAllByRole('radio');
+      expect(radios.map((radio) => radio.getAttribute('aria-label'))).toEqual([
+        'Off',
+        'Low, default',
+        'Medium',
+      ]);
+      expect(radios[1]).toBe(document.activeElement);
+      expect(within(levels()).queryByRole('radio', { checked: true })).toBeNull();
+      await keyDown(radios[1]!, 'ArrowDown');
+      expect(radios[2]).toBe(document.activeElement);
+      await click(radios[2]!);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key, 'medium');
       act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-      expect(list()).not.toBeNull();
-      expect(low.getAttribute('aria-disabled')).toBe('true');
-      await click(low);
+      expect(screen.getByRole('status').textContent).toContain('Waiting for model change');
+      await click(radios[0]!);
       expect(state.selectModel).toHaveBeenCalledTimes(1);
-      act(() => root.render(<ModelPicker state={{ ...state, override: luna.key }} />));
-      expect(list()).toBeNull();
-      expect(document.activeElement).toBe(trigger());
+      act(() => root.render(<ModelPicker state={{ ...state, error: 'Rejected' }} />));
+      expect(screen.getByRole('alert').textContent).toContain('Rejected');
+      await click(screen.getByRole('button', { name: 'Retry' }));
+      expect(state.refresh).toHaveBeenCalledTimes(2);
     });
 
-    it('separates the two Enter presses without confirming on IME or auto-repeat', async () => {
-      const state = levelled({ override: sol.key });
-      await open(state);
-      await keyDown(list()!, 'ArrowDown');
-      fireEvent.keyDown(list()!, { key: 'Enter', isComposing: true });
-      expect(header()).toBe(`Effort${sol.display_name}`);
-      await keyDown(list()!, 'Enter');
-      expect(document.activeElement).toBe(radio('Low, default'));
-      expect(state.selectModel).not.toHaveBeenCalled();
-      const focused = radio('Low, default');
-      expect(fireEvent.keyDown(focused, { key: 'Enter', repeat: true })).toBe(false);
-      expect(fireEvent.keyDown(focused, { key: 'Enter', isComposing: true })).toBe(false);
-      // The native button's next Enter dispatches a click (jsdom has no keyboard default actions).
-      await click(document.activeElement!);
-      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
-    });
-
-    it('applies the plain key when activating the row marked to use model default effort', async () => {
-      const state = levelled({ override: 'fast' });
-      await open(state);
-      const row = optionNamed(luna.display_name);
-      await click(row);
-      await keyDown(document.activeElement!, 'ArrowLeft');
-      expect(document.activeElement).toBe(list());
-      expect(row.querySelector('.RoomDefaultDetail')?.textContent).toBe('Use model default effort');
-      expect(state.selectModel).not.toHaveBeenCalled();
-      await keyDown(list()!, 'Enter');
-      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
-    });
-
-    it('applies the inspected model with Enter after a catalog insertion', async () => {
-      const state = levelled({ override: sol.key });
-      await open(state);
-      await keyDown(list()!, 'ArrowDown');
-      await keyDown(list()!, 'Enter');
-      expect(document.activeElement).toBe(radio('Low, default'));
-
-      const added = { key: 'nova', id: 'nova', display_name: 'Nova', provider: luna.provider };
-      const models = [...state.models.slice(0, -1), added, luna];
-      act(() => root.render(<ModelPicker state={{ ...state, models }} />));
-
-      await keyDown(document.activeElement!, 'ArrowLeft');
-      expect(document.activeElement).toBe(list());
-      expect(state.selectModel).not.toHaveBeenCalled();
-      await keyDown(list()!, 'Enter');
-      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
-    });
-
-    it('discards the preview on outside click and when its runtime or model goes away', async () => {
-      const state = levelled({ override: 'fast' });
-      await open(state);
-      await click(optionNamed(luna.display_name));
-      fireEvent.mouseDown(document.body);
-      expect(list()).toBeNull();
-      await click(trigger());
-      expect(group()).toBeNull();
-
-      await click(optionNamed(luna.display_name));
-      const other = { ...runtime, id: 'runtime-two' };
-      const switched = { ...state, runtime: other, runtimes: [other] };
-      act(() => root.render(<ModelPicker state={switched} />));
-      expect(list()).toBeNull();
-      await click(trigger());
-      expect(group()).toBeNull();
-      await click(optionNamed(luna.display_name));
-      act(() => root.render(<ModelPicker state={{ ...switched, models: [sol] }} />));
-      expect(group()).toBeNull();
-      act(() => root.render(<ModelPicker state={switched} />));
-      expect(group()).toBeNull();
-      expect(state.selectModel).not.toHaveBeenCalled();
-    });
-
-    it('sends nothing from a level while mutations are blocked', async () => {
-      const state = levelled({ override: 'sol', canMutate: false });
-      await open(state);
-      await click(radio('Low'));
-      expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).not.toBeNull();
-    });
-
-    it('moves into the levels with ArrowRight, between them with Up and Down, and back with Left', async () => {
-      const state = levelled({ override: 'sol', reasoning: 'medium' });
-      await open(state);
-
-      // Whichever row the highlight is on, the keys enter the thread's model's levels.
-      await keyDown(list()!, 'ArrowDown');
-      expect(optionNamed('Luna').getAttribute('data-active')).toBe('true');
-      await keyDown(list()!, 'ArrowRight');
-      expect(document.activeElement).toBe(radio('Medium'));
-      expect(radio('Medium').tabIndex).toBe(0);
-      expect(radio('Low').tabIndex).toBe(-1);
-      await keyDown(document.activeElement!, 'ArrowDown');
-      expect(document.activeElement).toBe(radio('High, default'));
-      await keyDown(document.activeElement!, 'ArrowDown');
-      await keyDown(document.activeElement!, 'ArrowDown');
-      expect(document.activeElement).toBe(radio('Extra high'));
-      await keyDown(document.activeElement!, 'ArrowUp');
-      expect(document.activeElement).toBe(radio('High, default'));
-
-      await keyDown(document.activeElement!, 'ArrowLeft');
-      expect(document.activeElement).toBe(list());
-      await keyDown(list()!, 'ArrowRight');
-      await keyDown(document.activeElement!, 'Escape');
-      expect(document.activeElement).toBe(list());
-      expect(list()).not.toBeNull();
-      // A button's Enter is its click.
-      await keyDown(list()!, 'ArrowRight');
-      await click(document.activeElement!);
-      expect(state.selectModel).not.toHaveBeenCalled();
-      expect(list()).toBeNull();
-    });
-
-    it('enters the levels from the filter field only from the end of its text, and returns to it', async () => {
-      await open(levelled({ models: [...longCatalog(), sol], override: 'sol' }));
-      input(search(), 'sol');
-      search().setSelectionRange(0, 0);
-      await keyDown(search(), 'ArrowRight');
-      expect(document.activeElement).toBe(search());
-      search().setSelectionRange(3, 3);
-      await keyDown(search(), 'ArrowRight');
-      expect(document.activeElement).toBe(radio('High, default'));
-      await keyDown(document.activeElement!, 'ArrowLeft');
-      expect(document.activeElement).toBe(search());
-    });
-
-    it.each(['ArrowLeft', 'Escape'])(
-      'returns from the levels to the list on a phone, where the list had focus (%s)',
+    it.each(['Back', 'Escape', 'ArrowLeft'])(
+      'returns from row effort with %s without applying',
       async (key) => {
-        mocks.touch = true;
-        await open(levelled({ models: [...longCatalog(), sol], override: 'sol' }));
-        expect(document.activeElement).toBe(list());
-        await keyDown(list()!, 'ArrowRight');
-        expect(document.activeElement).toBe(radio('High, default'));
-        await keyDown(document.activeElement!, key);
-        expect(document.activeElement).toBe(list());
+        const state = levelled();
+        await open(state);
+        await click(action());
+        if (key === 'Back') await click(screen.getByRole('button', { name: 'Back' }));
+        else await keyDown(document.activeElement!, key);
+        expect(document.activeElement).toBe(action());
+        expect(screen.queryByRole('radiogroup')).toBeNull();
+        expect(state.selectModel).not.toHaveBeenCalled();
       }
     );
 
-    it('names a model without levels and stays in the list on ArrowRight', async () => {
-      await open(levelled({ override: 'fast' }));
-      // Hovering a model with levels offers none of them: the thread does not run it.
-      await hover('Sol');
-      expect(header()).toBe('EffortQuick helper');
-      expect(group()).toBeNull();
-      expect(column()?.textContent).toContain('No effort levels');
-      await keyDown(list()!, 'ArrowRight');
+    it('opens from the end of search with Right, restores the filter on Left, and commits with one Enter', async () => {
+      const state = levelled({ models: [...longCatalog(), deep, other] });
+      await open(state);
+      input(search(), 'draft-v1');
+      search().setSelectionRange(0, 0);
+      await keyDown(search(), 'ArrowRight');
+      expect(document.activeElement).toBe(search());
+      search().setSelectionRange(8, 8);
+      await keyDown(search(), 'ArrowRight');
+      const low = within(levels()).getByRole('radio', { name: 'Low, default' });
+      expect(document.activeElement).toBe(low);
+      expect(fireEvent.keyDown(low, { key: 'Enter', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(low, { key: 'Enter', isComposing: true })).toBe(false);
+      await keyDown(low, 'ArrowLeft');
+      expect(document.activeElement).toBe(search());
+      expect(search().value).toBe('draft-v1');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      fireEvent.keyDown(search(), { key: 'Enter', isComposing: true });
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await keyDown(search(), 'Enter');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key);
+    });
+
+    it('keeps the row-specific view across refreshes, but does not revive it after the model disappears', async () => {
+      const state = levelled();
+      await open(state);
+      await click(action());
+      const low = within(levels()).getByRole('radio', { name: 'Low, default' });
+      act(() =>
+        root.render(
+          <ModelPicker state={{ ...state, models: [...state.models, ...longCatalog().slice(3)] }} />
+        )
+      );
+      expect(document.activeElement).toBe(low);
+      act(() => root.render(<ModelPicker state={{ ...state, models: [deep] }} />));
       expect(document.activeElement).toBe(list());
+      act(() => root.render(<ModelPicker state={state} />));
+      expect(screen.queryByRole('radiogroup')).toBeNull();
+      expect(state.selectModel).not.toHaveBeenCalled();
     });
 
-    it("shows no levels under Default, and names each agent's model, while they differ", async () => {
-      await open(
-        levelled({
-          // Both name Low, but for different models: the thread runs at no one level.
-          inherited: [
-            { entity: 'assistant', model: 'sol', reasoning: 'low' },
-            { entity: 'reviewer', model: 'luna', reasoning: 'low' },
-          ],
-        })
-      );
-      expect(header()).toBe('EffortDefault');
-      expect(column()?.textContent).toContain('No effort levels');
-      expect(trigger().querySelector('[data-effort-glyph]')).toBeNull();
-      const [, label] = (trigger().getAttribute('aria-labelledby') ?? '').split(' ');
-      const named = 'Default · assistant: Sol · reviewer: Luna';
-      expect(document.getElementById(label!)?.textContent).toBe(named);
-      expect(
-        container.querySelector('[data-tooltip-label]')?.getAttribute('data-tooltip-hint')
-      ).toBe(named);
-    });
-
-    describe('on a phone', () => {
-      const openOnPhone = async (state: ModelPickerState) => {
-        act(() =>
-          root.render(
-            <ScreenSizeProvider value={ScreenSize.Mobile}>
-              <ModelPicker state={state} />
-            </ScreenSizeProvider>
-          )
-        );
-        await click(trigger());
-      };
-      const entry = () => container.querySelector<HTMLButtonElement>('[data-effort-entry]');
-      const back = () => container.querySelector<HTMLButtonElement>('button[aria-label="Back"]');
-
-      it('shows an Effort row under the models, not the column', async () => {
-        await openOnPhone(levelled({ override: 'sol', reasoning: 'xhigh' }));
-        const dialog = container.querySelector('[role="dialog"]')!;
-        expect(dialog.className).toBe('Panel');
-        expect(column()).toBeNull();
-        expect(entry()?.getAttribute('aria-label')).toBe('Effort: Extra high');
-        expect(entry()?.textContent).toBe('EffortExtra high');
-        expect(
-          entry()?.querySelectorAll('[data-effort-glyph] rect[data-filled="true"]')
-        ).toHaveLength(4);
-        // Pinned under the models' box, outside what scrolls.
-        expect(dialog.lastElementChild?.contains(entry())).toBe(true);
-        expect(dialog.querySelector('.Picker')?.contains(entry())).toBe(false);
-      });
-
-      it('shows no row for a model without levels', async () => {
-        await openOnPhone(levelled({ override: 'reset' }));
-        expect(list()).not.toBeNull();
-        expect(entry()).toBeNull();
-        expect(column()).toBeNull();
-      });
-
-      it('opens the levels in place of the models and sends the picked one', async () => {
-        const state = levelled({ override: 'sol', reasoning: 'xhigh' });
-        await openOnPhone(state);
-        await click(entry()!);
-
-        expect(list()).toBeNull();
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-        expect(header()).toBe('EffortSol');
-        expect(document.activeElement).toBe(radio('Extra high'));
-        expect(radio('High, default').textContent).toBe('HighDefault');
-        expect(radio('Extra high').querySelector('.Check')).not.toBeNull();
-        await click(radio('Low'));
-        expect(state.selectModel).toHaveBeenCalledTimes(1);
-        expect(state.selectModel).toHaveBeenCalledWith('sol', 'low');
-        // The menu closes once the command has run, as beside the models.
-        const phone = (next: ModelPickerState) => (
-          <ScreenSizeProvider value={ScreenSize.Mobile}>
-            <ModelPicker state={next} />
-          </ScreenSizeProvider>
-        );
-        act(() => root.render(phone({ ...state, pending: true, canMutate: false })));
-        act(() => root.render(phone({ ...state, reasoning: 'low' })));
-        expect(container.querySelector('[role="dialog"]')).toBeNull();
-      });
-
-      it('opens another model directly on a tap and goes back without writing', async () => {
-        const state = levelled({ override: 'fast', models: [...longCatalog(), luna] });
-        await openOnPhone(state);
-        search().focus();
-        await click(optionNamed(luna.display_name));
-        expect(list()).toBeNull();
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-        expect(document.activeElement).toBe(radio('Low, default'));
-        expect(state.selectModel).not.toHaveBeenCalled();
-
-        await click(back()!);
-        expect(list()).toBe(document.activeElement);
-        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
-        expect(state.selectModel).not.toHaveBeenCalled();
-        await click(entry()!);
-        expect(document.activeElement).toBe(radio('Low, default'));
-        await click(back()!);
-        expect(document.activeElement).toBe(entry());
-        // Reopen the levels from the list, then pick one.
-        screen.getByRole('listbox').focus();
-        await keyDown(list()!, 'ArrowRight');
-        expect(document.activeElement).toBe(radio('Low, default'));
-        await click(radio('Medium'));
-        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
-      });
-
-      it('reopens explicitly previewed effort by touch while the current choice is unknown', async () => {
-        const state = levelled({ selectionUnknown: true, models: [luna] });
-        await openOnPhone(state);
-        expect(entry()).toBeNull();
-        await click(optionNamed(luna.display_name));
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-
-        await click(back()!);
-        expect(document.activeElement).toBe(list());
-        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
-        expect(entry()?.getAttribute('aria-label')).toBe('Effort');
-        await click(entry()!);
-        expect(group()?.getAttribute('aria-label')).toBe('Effort for Luna');
-        expect(screen.queryByRole('radio', { checked: true })).toBeNull();
-        expect(state.selectModel).not.toHaveBeenCalled();
-        expect(state.resetToRoomDefault).not.toHaveBeenCalled();
-        await click(radio('Medium'));
-        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
-      });
-
-      it('closes without a command on the level the thread runs at', async () => {
-        const state = levelled({ override: 'sol', reasoning: 'xhigh' });
-        await openOnPhone(state);
-        await click(entry()!);
-        await click(radio('Extra high'));
-        expect(state.selectModel).not.toHaveBeenCalled();
-        expect(container.querySelector('[role="dialog"]')).toBeNull();
-      });
-
-      it('goes back to the models with Back, Escape or ArrowLeft, on the Effort row', async () => {
-        await openOnPhone(levelled({ override: 'sol' }));
-        await click(entry()!);
-        // With no level named, the keys land on the default.
-        expect(document.activeElement).toBe(radio('High, default'));
-        await click(back()!);
-        expect(column()).toBeNull();
-        expect(list()).not.toBeNull();
-        expect(document.activeElement).toBe(entry());
-
-        await keyDown(entry()!, 'ArrowRight');
-        expect(document.activeElement).toBe(radio('High, default'));
-        await keyDown(document.activeElement!, 'Escape');
-        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-        expect(document.activeElement).toBe(entry());
-
-        await keyDown(list()!, 'ArrowRight');
-        await keyDown(document.activeElement!, 'ArrowLeft');
-        expect(document.activeElement).toBe(entry());
-
-        await keyDown(list()!, 'Escape');
-        expect(container.querySelector('[role="dialog"]')).toBeNull();
-      });
-
-      const show = (state: ModelPickerState, size = ScreenSize.Mobile) =>
-        act(() =>
-          root.render(
-            <ScreenSizeProvider value={size}>
-              <ModelPicker state={state} />
-            </ScreenSizeProvider>
-          )
-        );
-
-      it.each([false, true])(
-        'returns from an Enter preview in Search (field removed: %s)',
-        async (fieldRemoved) => {
-          mocks.touch = true;
-          const state = levelled({ models: [...longCatalog(), luna] });
-          await openOnPhone(state);
-          expect(document.activeElement).toBe(list());
-          search().focus();
-          input(search(), luna.display_name);
-          await keyDown(search(), 'Enter');
-          expect(document.activeElement).toBe(radio('Low, default'));
-
-          if (fieldRemoved) show({ ...state, models: [luna] });
-          await click(back()!);
-          expect(document.activeElement).toBe(fieldRemoved ? list() : search());
-          expect(state.selectModel).not.toHaveBeenCalled();
-        }
-      );
-
-      it('only shows discovery status under the levels when unready or retrying', async () => {
-        const state = levelled({ override: 'sol', loading: true });
-        await openOnPhone(state);
-        await click(entry()!);
-        const status = () => container.querySelector('[role="status"]');
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-        expect(container.querySelector('.ViewStatus')).toBeNull();
-        expect(status()).toBeNull();
-
-        show({ ...state, error: 'Previous discovery failed.' });
-        expect(container.querySelector('.ViewStatus')?.contains(status())).toBe(true);
-        expect(status()?.textContent).toBe('Loading models');
-        expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
-
-        show({ ...state, canMutate: false });
-        expect(container.querySelector('.ViewStatus')?.contains(status())).toBe(true);
-        expect(status()?.textContent).toBe('Loading models');
-
-        show({ ...state, models: [] });
-        expect(column()).toBeNull(); // No catalog means no levels to keep open.
-        expect(status()?.textContent).toBe('Loading models');
-      });
-
-      it('shows the wait, a rejection and Retry under the levels', async () => {
-        const state = levelled({ override: 'sol', reasoning: 'xhigh' });
-        await openOnPhone(state);
-        await click(entry()!);
-        await click(radio('Low'));
-        show({ ...state, pending: true, canMutate: false });
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-        expect(container.querySelector('[role="status"]')?.textContent).toContain(
-          'Waiting for model change'
-        );
-        expect(radio('Low').getAttribute('aria-disabled')).toBe('true');
-
-        show({ ...state, error: 'Level rejected.' });
-        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-        expect(container.querySelector('[role="alert"]')?.textContent).toContain('Level rejected.');
-        expect(column()?.getAttribute('data-mode')).toBe('view');
-        await click(container.querySelector('button[aria-label="Retry"]')!);
-        // Once when the menu opened, once for Retry.
-        expect(state.refresh).toHaveBeenCalledTimes(2);
-
-        // Escape and ArrowLeft on Retry go back to the models, as from a level.
-        const retry = () =>
-          container.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!;
-        retry().focus();
-        await keyDown(retry(), 'Escape');
-        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-        expect(document.activeElement).toBe(entry());
-        await click(entry()!);
-        retry().focus();
-        await keyDown(retry(), 'ArrowLeft');
-        expect(document.activeElement).toBe(entry());
-      });
-
-      it('leaves the levels when the layout widens, and keeps the keys on a control', async () => {
-        const state = levelled({ override: 'sol' });
-        await openOnPhone(state);
-        await click(entry()!);
-        show(state, ScreenSize.Desktop);
-        expect(column()?.getAttribute('data-mode')).toBe('column');
-        expect(document.activeElement).not.toBe(document.body);
-        show(state);
-        expect(column()).toBeNull();
-        expect(list()).not.toBeNull();
-        expect(document.activeElement).not.toBe(document.body);
-        expect(container.contains(document.activeElement)).toBe(true);
-        await keyDown(entry()!, 'ArrowRight');
-        await keyDown(document.activeElement!, 'Escape');
-        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-        expect(document.activeElement).toBe(entry());
-      });
-
-      it("leaves the levels for the list when the thread's model loses them", async () => {
-        const state = levelled({ override: 'sol' });
-        await openOnPhone(state);
-        await click(entry()!);
-        expect(document.activeElement).toBe(radio('High, default'));
-        const { reasoning_levels: _levels, reasoning_default: _default, ...plain } = sol;
-        show({ ...state, models: [...createState().models, plain, luna] });
-        expect(column()).toBeNull();
-        expect(entry()).toBeNull();
-        expect(document.activeElement).toBe(list());
-      });
+    it('does not keep a draft effort target when the runtime changes to a catalog with the same key', async () => {
+      const state = levelled();
+      act(() => root.render(<ModelPicker state={state} newThread />));
+      await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
+      await click(action());
+      expect(levels()).not.toBeNull();
+      const runtimeTwo = { ...runtime, id: 'runtime-two' };
+      act(() => root.render(<ModelPicker state={{ ...state, runtime: runtimeTwo }} newThread />));
+      expect(document.activeElement).toBe(action());
+      expect(screen.queryByRole('radiogroup')).toBeNull();
+      expect(state.selectModel).not.toHaveBeenCalled();
     });
 
     it('adds bars for the level to the button and names the level', () => {
       act(() =>
-        root.render(<ModelPicker state={levelled({ override: 'sol', reasoning: 'medium' })} />)
+        root.render(<ModelPicker state={levelled({ override: deep.key, reasoning: 'medium' })} />)
       );
 
       const bars = [...trigger().querySelectorAll('[data-effort-glyph] rect')];
@@ -1817,15 +1291,15 @@ describe('composer model picker', () => {
       ]);
       expect(trigger().getAttribute('data-effort')).toBe('true');
       const [, label] = (trigger().getAttribute('aria-labelledby') ?? '').split(' ');
-      expect(document.getElementById(label!)?.textContent).toBe('Sol · Medium');
+      expect(document.getElementById(label!)?.textContent).toBe('Careful helper · Medium');
       expect(
         container.querySelector('[data-tooltip-label]')?.getAttribute('data-tooltip-hint')
-      ).toBe('Sol · Medium');
+      ).toBe('Careful helper · Medium');
     });
 
     it('fills no bar at off, which draws none of its own', () => {
       act(() =>
-        root.render(<ModelPicker state={levelled({ override: 'luna', reasoning: 'off' })} />)
+        root.render(<ModelPicker state={levelled({ override: other.key, reasoning: 'off' })} />)
       );
       const bars = [...trigger().querySelectorAll('[data-effort-glyph] rect')];
       expect(bars).toHaveLength(2);
@@ -1928,7 +1402,7 @@ describe('TrappedModelPickerPanel', () => {
       const dialog = host.querySelector('[role="dialog"]');
       expect(dialog?.getAttribute('aria-label')).toBe('Model');
       const defaultOption = host.querySelector<HTMLElement>(
-        '[role="option"][aria-selected="true"]'
+        '[role="row"][aria-selected="true"] button'
       );
       expect(defaultOption?.textContent).toContain('Use configured default');
       act(() => {
@@ -1971,7 +1445,10 @@ describe('TrappedModelPickerPanel', () => {
           />
         )
       );
-      const defaultRadio = host.querySelector<HTMLElement>('[role="radio"][data-level="medium"]');
+      const defaultRadio = within(host).getByRole('button', {
+        name: 'Medium, default',
+        pressed: true,
+      });
       act(() => {
         defaultRadio?.click();
       });
@@ -2052,7 +1529,7 @@ describe('ModelPicker inline provider usage', () => {
 
     expect(mocks.ensureUsageLoaded).toHaveBeenCalledWith('!room:example.org');
 
-    const claudeGroup = container.querySelector('[role="group"][aria-label="Claude Code"]')!;
+    const claudeGroup = container.querySelector('[role="rowgroup"][aria-label="Claude Code"]')!;
     const claudeQuota = claudeGroup.querySelector('[data-inline-quota="claude_code:default"]')!;
     expect(claudeQuota.textContent).toBe('5h 62%·7d 78%');
     expect(claudeQuota.querySelector('[data-inline-quota-bar]')).not.toBeNull();
@@ -2063,12 +1540,12 @@ describe('ModelPicker inline provider usage', () => {
     expect(claudeGroup.getAttribute('aria-describedby')).toBe(claudeQuota.getAttribute('id'));
     expect(claudeQuota.querySelectorAll('button, a, [tabindex]')).toHaveLength(0);
 
-    const openRouterGroup = container.querySelector('[role="group"][aria-label="OpenRouter"]')!;
+    const openRouterGroup = container.querySelector('[role="rowgroup"][aria-label="OpenRouter"]')!;
     expect(openRouterGroup.querySelector('[data-inline-quota="openrouter:1"]')?.textContent).toBe(
       '63% left'
     );
 
-    const mixedGroup = container.querySelector('[role="group"][aria-label="Mixed"]')!;
+    const mixedGroup = container.querySelector('[role="rowgroup"][aria-label="Mixed"]')!;
     expect(mixedGroup.querySelector('[data-inline-quota]')).toBeNull();
 
     const footerButton = container.querySelector('[data-usage-footer] button') as HTMLButtonElement;

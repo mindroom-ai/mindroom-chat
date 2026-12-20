@@ -132,7 +132,10 @@ const open = (name = 'Model') => {
   fireEvent.click(trigger());
   return screen.getByRole('dialog', { name });
 };
-const defaultRow = () => screen.getByRole('option', { name: /Use configured default/ });
+const defaultRow = () =>
+  within(screen.getByRole('grid', { name: 'Models' })).getByRole('button', {
+    name: /^Use configured default/,
+  });
 const sent = (content: object, key = 'model') => [ROOM.roomId, ROOM_SETTINGS_EVENT, content, key];
 /** The closing menu's trap hands focus back in a timer. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
@@ -162,7 +165,7 @@ describe('RoomModelSettingTile', () => {
     const dialog = open();
     expect(catalog.refresh).toHaveBeenCalledTimes(1);
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(defaultRow().getAttribute('aria-selected')).toBe('true');
+    expect(defaultRow().closest('[role="row"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('writes the picked model through the room setting, never the thread picker', async () => {
@@ -170,7 +173,7 @@ describe('RoomModelSettingTile', () => {
     renderTile(MODEL_DEF, catalog);
 
     open();
-    fireEvent.click(screen.getByRole('option', { name: /Deep/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Deep/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({ value: 'deep' }));
     expect(catalog.selectModel).not.toHaveBeenCalled();
@@ -180,17 +183,17 @@ describe('RoomModelSettingTile', () => {
     expect(screen.getByRole('status').textContent).toBe('Saved');
   });
 
-  it('writes key@level from the effort column on Model and offers no levels on Title model', async () => {
+  it('writes key@level from the current model’s effort bar on Model and offers no levels on Title model', async () => {
     setLive({ value: 'deep@high' });
     renderTile();
     expect(trigger().textContent).toBe('Deep · High');
 
     open();
-    const effort = screen.getByRole('radiogroup', { name: 'Effort for Deep' });
-    expect(within(effort).getByRole('radio', { name: 'High' }).getAttribute('aria-checked')).toBe(
+    const effort = screen.getByRole('group', { name: 'Effort for Deep' });
+    expect(within(effort).getByRole('button', { name: 'High' }).getAttribute('aria-pressed')).toBe(
       'true'
     );
-    fireEvent.click(within(effort).getByRole('radio', { name: 'Low' }));
+    fireEvent.click(within(effort).getByRole('button', { name: 'Low' }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenLastCalledWith(...sent({ value: 'deep@low' }));
     expect(trigger().textContent).toBe('Deep · Low');
@@ -199,8 +202,9 @@ describe('RoomModelSettingTile', () => {
     setLive({ value: 'deep' });
     renderTile(TITLE_MODEL_DEF);
     open('Title model');
-    expect(screen.queryByRole('radiogroup')).toBeNull();
-    fireEvent.click(screen.getByRole('option', { name: /Quick/ }));
+    expect(screen.queryByRole('group', { name: 'Effort for Deep' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Effort for Deep' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Quick/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenLastCalledWith(
       ...sent({ value: 'fast' }, 'thread_summary_model')
@@ -216,7 +220,7 @@ describe('RoomModelSettingTile', () => {
     ).toBeTruthy();
 
     open();
-    expect(defaultRow().getAttribute('aria-selected')).toBe('false');
+    expect(defaultRow().closest('[role="row"]')?.getAttribute('aria-selected')).toBe('false');
     fireEvent.click(defaultRow());
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({}));
@@ -247,7 +251,7 @@ describe('RoomModelSettingTile', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(catalog.refresh).toHaveBeenCalledTimes(2);
-    expect(defaultRow().getAttribute('aria-selected')).toBe('false');
+    expect(defaultRow().closest('[role="row"]')?.getAttribute('aria-selected')).toBe('false');
 
     fireEvent.click(defaultRow());
     await settle();
@@ -262,12 +266,12 @@ describe('RoomModelSettingTile', () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(within(dialog).getByRole('status').textContent).toBe('Loading models');
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(defaultRow().getAttribute('aria-selected')).toBe('true');
+    expect(defaultRow().closest('[role="row"]')?.getAttribute('aria-selected')).toBe('true');
 
     rerender(tile(MODEL_DEF, createCatalog()));
     expect(screen.getByRole('dialog', { name: 'Model' })).toBe(dialog);
     expect(dialog.contains(document.activeElement)).toBe(true);
-    fireEvent.click(within(dialog).getByRole('option', { name: /Deep/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Deep/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({ value: 'deep' }));
   });
@@ -296,10 +300,13 @@ describe('RoomModelSettingTile', () => {
     rerender(tile(MODEL_DEF, createCatalog({ refresh, loading: true, canMutate: false })));
     expect(within(dialog).getByRole('status').textContent).toBe('Loading models');
     // The runtime may have lost a model of the list it had: no row of it writes yet.
-    const quick = screen.getByRole('option', { name: /Quick/ });
+    const quick = screen.getByRole('button', { name: /^Quick/ });
     expect(quick.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(quick);
-    fireEvent.click(screen.getByRole('radio', { name: 'Low' }));
+    const effort = screen.getByRole('group', { name: 'Effort for Deep' });
+    const low = within(effort).getByRole('button', { name: 'Low' });
+    expect(low.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(low);
     expect(client.sendStateEvent).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Model' })).toBe(dialog);
     expect(defaultRow().getAttribute('aria-disabled')).toBe('false');
@@ -307,7 +314,7 @@ describe('RoomModelSettingTile', () => {
     // Its answer came, with the window for other runtimes still open.
     rerender(tile(MODEL_DEF, createCatalog({ refresh, loading: true })));
     expect(within(dialog).queryByRole('status')).toBeNull();
-    fireEvent.click(screen.getByRole('option', { name: /Quick/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Quick/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({ value: 'fast' }));
   });
@@ -338,7 +345,7 @@ describe('RoomModelSettingTile', () => {
     expect(within(screen.getByRole('dialog')).getByRole('status').textContent).toBe(
       'Loading models'
     );
-    const deep = screen.getByRole('option', { name: /Deep/ });
+    const deep = screen.getByRole('button', { name: /^Deep/ });
     expect(deep.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(deep);
     expect(client.sendStateEvent).not.toHaveBeenCalled();
@@ -348,7 +355,7 @@ describe('RoomModelSettingTile', () => {
     rerender(tile(MODEL_DEF, createCatalog({ ...NO_CATALOG, refresh })));
     expect(trigger().textContent).toBe('fast');
     expect(screen.getByText('Room setting: fast')).toBeTruthy();
-    expect(screen.queryByRole('option', { name: /Deep/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Deep/ })).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe(
       'No model list is available right now. You can still reset to the configured default.Retry'
     );
@@ -368,7 +375,7 @@ describe('RoomModelSettingTile', () => {
     renderTile();
 
     open();
-    fireEvent.click(screen.getByRole('option', { name: /Deep/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Deep/ }));
     await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger());
@@ -389,7 +396,7 @@ describe('RoomModelSettingTile', () => {
     renderTile();
 
     open();
-    fireEvent.click(screen.getByRole('option', { name: /Deep/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Deep/ }));
     await settle();
     expect(screen.getByRole('alert').textContent).toBe(FAILED);
     expect(trigger().textContent).toBe('Quick');

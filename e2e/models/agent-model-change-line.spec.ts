@@ -103,8 +103,8 @@ test('an applied thread model change shows as one line, and a refused one stays 
   await expect(chip).toHaveText(UNCHOSEN, { timeout: 60_000 });
   await chip.click();
   const option = page
-    .getByRole('listbox', { name: 'Models' })
-    .getByRole('option', { name: named(second.displayName) });
+    .getByRole('grid', { name: 'Models' })
+    .getByRole('button', { name: named(second.displayName) });
   await expect(option).toBeVisible({ timeout: 60_000 });
   await option.click();
   await expect(chip).toHaveText(second.displayName, { timeout: 60_000 });
