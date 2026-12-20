@@ -62,11 +62,11 @@ import {
   getSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
-  roomUploadAtomFamily,
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasDraftAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import { useDetachedDictationCapsule } from './DictationCapsule';
 import { createBrowserCaptureFactory } from './dictationAudioCapture';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';

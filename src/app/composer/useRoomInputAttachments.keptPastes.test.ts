@@ -15,11 +15,11 @@ import {
   getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
-  parkUploadDraft,
   readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
   parkedUploadAtomFamily,
 } from './roomInputDrafts';
+import { parkUploadDraft } from './uploadDraftOffers';
 import * as keptPastes from './keptPastes';
 import {
   clearKeptPastes,

@@ -7,11 +7,9 @@ import { isUploadItemReady, UploadStatus, type TUploadItem } from '../matrix/sta
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { abortAllMediaCompressions } from './mediaCompressionJobs';
 import { claimAttachmentBatch } from './roomInputAttachmentAccess';
-import {
-  composerUploadItemsAtom,
-  roomUploadAtomFamily,
-  uploadItemsForDraft,
-} from './roomInputDrafts';
+import { composerUploadItemsAtom } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
+import { uploadItemsForDraft } from './uploadDraftOffers';
 import { useMediaCompression, type UseMediaCompressionOptions } from './useMediaCompression';
 
 const mockCompressImage = vi.hoisted(() => vi.fn());

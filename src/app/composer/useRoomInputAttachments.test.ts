@@ -18,15 +18,15 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   forgetConversationComposerDraft,
-  roomUploadAtomFamily,
   getRoomInputDraftKey,
   clearRoomInputDrafts,
   forgetComposerStateOfSession,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
-  parkUploadDraft,
   parkedUploadAtomFamily,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
+import { parkUploadDraft } from './uploadDraftOffers';
 import {
   ConversationDraftViewContext,
   createComposerWorkSignal,

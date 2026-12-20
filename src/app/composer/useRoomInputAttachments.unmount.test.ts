@@ -4,7 +4,8 @@ import { act, create } from 'react-test-renderer';
 import { createEditor } from 'slate';
 import { describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
-import { roomIdToUploadItemsAtomFamily, roomUploadAtomFamily } from './roomInputDrafts';
+import { roomIdToUploadItemsAtomFamily } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { type TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 

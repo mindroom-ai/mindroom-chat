@@ -33,14 +33,14 @@ Paths below are relative to `src/app/composer/`.
 
 - [ ] Run the existing `__tests__/RoomInput.test.ts`, `useRoomInputSendSessionController.test.ts`, `useRoomInputAttachments.test.ts` and `dictation/dictationSendHandoff.test.tsx` characterization cases on the base.
 - [ ] Pin any uncovered transitions using the real board and send queue, not a mock copy of claim logic.
-  For an old settlement after replacement and reacquisition, assert `expect(access.snapshot().staged).not.toContain(replacement)` until the new attempt settles.
-  For withdrawal and cancellation, assert the exact delivered event sequence, no orphan marker, and a freely sendable later attachment.
+      For an old settlement after replacement and reacquisition, assert `expect(access.snapshot().staged).not.toContain(replacement)` until the new attempt settles.
+      For withdrawal and cancellation, assert the exact delivered event sequence, no orphan marker, and a freely sendable later attachment.
 - [ ] Replace file-list enrollment in `roomInputAttachmentAccess.ts` and `useRoomInputAttachments.tsx` with an attempt-scoped claim over `TUploadItem[]` whose live members reflect replacement and withdrawal and whose `settle(): void` releases only that attempt.
 - [ ] Pass the same claim through `RoomInput.tsx`, `pendingUploadSend.ts`, `dictation/dictationSendHandoff.ts` and `useRoomInputSendSessionController.ts` instead of shadow file sets, queue reconstruction and cross-slot release scans.
-  Retain independent recorder protection in `useRoomInputVoice.tsx` and wake detached sessions on upload progress.
+      Retain independent recorder protection in `useRoomInputVoice.tsx` and wake detached sessions on upload progress.
 - [ ] Use the batch in `recoverUploadDraft.ts` and `roomInputDrafts.ts` for the recovered offer and its holder, eliminating item-token copying and separate fragment-keyed Reply bookkeeping.
-  Test binding before publication, loss of the final companion, earlier acknowledgements, stale storage and newer Reply precedence.
+      Test binding before publication, loss of the final companion, earlier acknowledgements, stale storage and newer Reply precedence.
 - [ ] Run `just test src/app/composer` and the architecture cycle test, `just typecheck`, `just strict` and `just lint` on the new implementation and commit the passing change.
 - [ ] Compare all production paths to `0aa434cba6`, tracing an extra preparation replacement through cancellation, adoption and retry before and after.
-  Reject if any caller still has to mirror that replacement to keep the claim alive.
+      Reject if any caller still has to mirror that replacement to keep the claim alive.
 - [ ] Run final browser journeys for cancellation, retry after navigation and encryption, saved voice reload, account switch during an issued request, sibling adoption and paste recovery, then verify teardown.

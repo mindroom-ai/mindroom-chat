@@ -173,11 +173,8 @@ import {
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
-import {
-  composerOfferAtom,
-  getRoomInputDraftKey,
-  roomIdToMsgDraftAtomFamily,
-} from '../composer/roomInputDrafts';
+import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import { composerOfferAtom } from '../composer/uploadDraftOffers';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { createParagraphElement } from '../editor/utils';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';

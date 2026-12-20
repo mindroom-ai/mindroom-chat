@@ -19,11 +19,11 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   getRoomInputDraftKey,
-  adoptUploadDraft,
   roomIdToMsgDraftAtomFamily,
   captionBoardAtomFamily,
   roomIdToReplyDraftAtomFamily,
 } from '../composer/roomInputDrafts';
+import { adoptUploadDraft } from '../composer/uploadDraftOffers';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
   shownConversationViewsAtom,

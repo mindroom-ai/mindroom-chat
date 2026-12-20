@@ -13,9 +13,9 @@ import { getDefaultStore } from 'jotai';
 import {
   composerUploadItemsAtom,
   IReplyDraft,
-  roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { claimPendingUpload, type PendingUploadSend } from './pendingUploadSend';
 import { settleUploadDraft } from './recoverUploadDraft';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';

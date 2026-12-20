@@ -11,7 +11,7 @@ import { useObjectURL } from '../lib/hooks/useObjectURL';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
-import { roomUploadAtomFamily } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import * as css from './PendingSubmissionPane.css';

@@ -25,10 +25,7 @@ import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
   captionBoardAtomFamily,
   parkedUploadAtomFamily,
-  adoptUploadDraft,
-  uploadItemsForDraft,
   captureDraftGeneration,
-  composerOfferAtom,
   getBlockedCaptionDraftKey,
   getRoomInputDraftKey,
   readBlockedCaption,
@@ -37,10 +34,11 @@ import {
   roomIdToMsgDraftAtomFamily,
   keepStagedFileNames,
   roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
   composerUploadItemsAtom,
   type StagedList,
 } from './roomInputDrafts';
+import { adoptUploadDraft, uploadItemsForDraft, composerOfferAtom } from './uploadDraftOffers';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import {
   ConversationDraftViewContext,
   composerFileView,

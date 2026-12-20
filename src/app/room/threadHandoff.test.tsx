@@ -14,16 +14,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
 import {
   appThreadDraftsAtom,
-  composerOfferAtom,
   composerReplyDraftAtom,
   composersHoldUnsavedWork,
   composerUploadItemsAtom,
   forgetComposerStateOfSession,
   getRoomInputDraftKey,
   roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
   type TUploadItem,
 } from '../composer/roomInputDrafts';
+import { composerOfferAtom } from '../composer/uploadDraftOffers';
+import { roomUploadAtomFamily } from '../composer/roomInputAttachmentState';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { UploadStatus } from '../matrix/state/upload';
 import { composerStateKey } from '../navigation/conversationView';

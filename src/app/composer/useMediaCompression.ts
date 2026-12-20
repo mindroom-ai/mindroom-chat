@@ -23,7 +23,8 @@ import {
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
 import { getMediaCompressionGeneration, registerMediaCompressionJob } from './mediaCompressionJobs';
-import { roomUploadAtomFamily, type StagedList } from './roomInputDrafts';
+import { type StagedList } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 
 const IMAGE_COMPRESSION_CONCURRENCY = 2;
 const DEFAULT_META = { markedAsSpoiler: false };

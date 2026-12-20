@@ -11,7 +11,7 @@ import { claimAttachmentBatch } from './roomInputAttachmentAccess';
 import type { PendingUploadSend } from './pendingUploadSend';
 import { PendingSubmissionPane } from './PendingSubmissionPane';
 import * as css from './PendingSubmissionPane.css';
-import { roomUploadAtomFamily } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import * as uploadCss from './upload/UploadBoard.css';
 
 const client = createClient({ baseUrl: 'https://example.org' });

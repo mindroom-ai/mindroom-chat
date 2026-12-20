@@ -17,16 +17,18 @@ import {
 import type { AttachmentBatch, RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import {
   captionBoardAtomFamily,
-  registeredBoardView,
-  parkUploadDraft,
-  adoptUploadDraft,
   captureDraftGeneration,
-  composerOfferAtom,
   isDraftSessionRetained,
   readStoredMsgDraft,
   restoreTextToDraft,
   type RecoverableReply,
 } from './roomInputDrafts';
+import {
+  registeredBoardView,
+  parkUploadDraft,
+  adoptUploadDraft,
+  composerOfferAtom,
+} from './uploadDraftOffers';
 
 /** Project the recoverable draft, not the press-time caption and its attachment expectations. */
 export const projectDraft = (fragment?: Descendant[], batch?: AttachmentBatch) => {

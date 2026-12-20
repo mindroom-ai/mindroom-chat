@@ -19,11 +19,11 @@ import {
   getRoomInputDraftKey,
   pendingVoiceSendDraftAtom,
   restoreTextToDraft,
-  roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceAutoSendPendingAtom,
   voiceComposerKey,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { isUploadItemReady, TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { pauseAllMediaElements } from '../lib/dom';
 import {

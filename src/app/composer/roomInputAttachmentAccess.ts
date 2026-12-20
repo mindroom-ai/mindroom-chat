@@ -4,9 +4,7 @@ import type { Descendant } from 'slate';
 import { BlockType } from '../editor/types';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
-  createUploadAtom,
   isUploadItemReady,
-  type TUploadAtom,
   UploadStatus,
   type TUploadItem,
   type Upload,
@@ -14,6 +12,7 @@ import {
 import { canZipOversizedFile } from '../lib/media/mediaCompressionEligibility';
 import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
 import type { StagedList } from './roomInputDrafts';
+import { fileState, targetsUploadDraft, type UploadFileClaim } from './roomInputAttachmentState';
 
 export const MEDIA_UPLOAD_SIZE_KEY = 'm.upload.size' as const;
 
@@ -39,7 +38,7 @@ export type AttachmentSnapshot = {
   staged: TUploadItem[];
 };
 
-export type AttachmentBatch = {
+export type AttachmentBatch = UploadFileClaim & {
   members: Atom<TUploadItem[]>;
   origin?: RoomInputAttachmentAccess;
   readonly items: TUploadItem[];
@@ -49,8 +48,6 @@ export type AttachmentBatch = {
   update: (items: TUploadItem[]) => void;
   retainPrepared: (files: ReadonlySet<TUploadContent>) => void;
   reclaim: (excluding: TUploadContent) => AttachmentBatch;
-  replace: (file: TUploadContent, replacement?: TUploadItem) => void;
-  withdraw: (file: TUploadContent) => void;
   pruneWithdrawnPastes: (fragment?: Descendant[]) => void;
   settle: () => void;
 };
@@ -58,55 +55,6 @@ export type AttachmentBatch = {
 type BatchMember = { item: TUploadItem; rollbackOnly?: boolean; bound?: boolean };
 // A companion capture enrolls only ready files and the exact caption's rollback remainder.
 type CompanionCapture = { captionKey?: string; draftKey?: string };
-
-export const targetsUploadDraft = (target: string | null | undefined, draftKey?: string) =>
-  target === undefined || target === (draftKey ?? null);
-
-const createFileState = () => {
-  const reservation = atom(0);
-  const listeners = new Set<(status: number) => void>();
-  const file = {
-    upload: undefined as TUploadAtom | undefined,
-    batches: new Set<AttachmentBatch>(),
-    pastes: 0,
-    reservation,
-  };
-  // A file can be observed as upload bytes or as the original paste bytes of a different file.
-  const status = () => Number(file.batches.size > 0) + 2 * Number(file.pastes > 0);
-  reservation.onMount = (set) => {
-    listeners.add(set);
-    set(status());
-    return () => {
-      listeners.delete(set);
-    };
-  };
-  return Object.assign(file, { notify: () => listeners.forEach((set) => set(status())) });
-};
-
-// Withdrawal can reach a detached send, including across Fast Refresh or another store.
-const hot = import.meta.hot?.data as
-  { files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>> } | undefined;
-const files = hot?.files ?? new WeakMap<TUploadContent, ReturnType<typeof createFileState>>();
-if (hot) hot.files = files;
-
-const fileState = (file: TUploadContent) => {
-  const existing = files.get(file);
-  if (existing) return existing;
-  const state = createFileState();
-  files.set(file, state);
-  return state;
-};
-
-export const roomUploadAtomFamily = Object.assign(
-  (file: TUploadContent) => (fileState(file).upload ??= createUploadAtom(file)),
-  // Transport eviction must not evict a reservation on those same bytes.
-  {
-    remove: (file: TUploadContent) => {
-      const state = files.get(file);
-      if (state) state.upload = undefined;
-    },
-  }
-);
 
 export const isAttachmentClaimed = ({ file, originalFile }: TUploadItem, get?: Getter): boolean => {
   const upload = fileState(file);
@@ -140,7 +88,7 @@ export const protectPasteItems = (items: TUploadItem[]) => {
 const reserveFiles = (batch: AttachmentBatch, before: TUploadItem[], after: TUploadItem[]) => {
   const oldFiles = new Set(before.map(({ file }) => file));
   const newFiles = new Set(after.map(({ file }) => file));
-  const changed: ReturnType<typeof createFileState>[] = [];
+  const changed: ReturnType<typeof fileState>[] = [];
   for (const file of oldFiles) {
     if (newFiles.has(file)) continue;
     const state = fileState(file);
@@ -279,16 +227,6 @@ const createAttachmentBatch = (
   };
   reserveFiles(batch, [], batch.items)();
   return batch;
-};
-
-export const updateClaimedItem = (file: TUploadContent, action: TUploadItem | 'withdraw') => {
-  const batches = files.get(file)?.batches;
-  // Changes can notify subscribers which claim the same file for another attempt.
-  if (batches)
-    [...batches].forEach((batch) => {
-      if (action === 'withdraw') batch.withdraw(file);
-      else batch.replace(file, action);
-    });
 };
 
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */

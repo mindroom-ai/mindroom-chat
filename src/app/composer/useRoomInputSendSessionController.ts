@@ -18,15 +18,15 @@ import {
   restoreEditorContent,
 } from '../editor/utils';
 import {
-  composerOfferAtom,
   getRoomInputDraftKey,
   IReplyDraft,
   isDraftSessionRetained,
   restoreTextToDraft,
-  roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceComposerKey,
 } from './roomInputDrafts';
+import { composerOfferAtom } from './uploadDraftOffers';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import {
   type SendDraftSnapshot,
   type PendingUploadSend,

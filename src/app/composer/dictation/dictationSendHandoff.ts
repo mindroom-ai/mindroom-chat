@@ -34,7 +34,6 @@ import {
   draftRecoveryEligibility,
   parseSpaceThreadsDraftKey,
   restoreTextToDraft,
-  roomUploadAtomFamily,
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasContentDraftAtom,
   spaceThreadsHasDraftAtom,
@@ -42,6 +41,7 @@ import {
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import { projectDraft, settleUploadDraft, type UploadDraftRecovery } from '../recoverUploadDraft';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';

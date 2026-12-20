@@ -11,7 +11,8 @@ import {
 } from '../../matrix/state/upload';
 import { toMatrixUploadError } from '../../matrix/matrix';
 import { zipFile } from '../../lib/media/zipFile';
-import { roomIdToUploadItemsAtomFamily, roomUploadAtomFamily } from '../roomInputDrafts';
+import { roomIdToUploadItemsAtomFamily } from '../roomInputDrafts';
+import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import { useMediaCompression } from '../useMediaCompression';
 import { UploadBoard, UploadBoardHeader } from './UploadBoard';
 

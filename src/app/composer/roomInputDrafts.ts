@@ -3,24 +3,9 @@
  * text of its large pastes in IndexedDB), the message being replied to (kept there too), staged
  * attachments (only their names are kept), and a voice message whose send failed.
  */
-import {
-  atom,
-  type Atom,
-  type createStore,
-  type Getter,
-  type PrimitiveAtom,
-  type WritableAtom,
-} from 'jotai';
-import {
-  hasPendingUploadWork,
-  pendingUploadSendsAtom,
-  type PendingUploadSend,
-} from './pendingUploadSend';
-import {
-  roomUploadAtomFamily,
-  targetsUploadDraft,
-  updateClaimedItem,
-} from './roomInputAttachmentAccess';
+import { atom, type Atom, type createStore, type PrimitiveAtom, type WritableAtom } from 'jotai';
+import { hasPendingUploadWork, pendingUploadSendsAtom } from './pendingUploadSend';
+import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentState';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
@@ -56,7 +41,6 @@ import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
 
-export { roomUploadAtomFamily } from './roomInputAttachmentAccess';
 export type { TUploadItem } from '../matrix/state/upload';
 
 export type IReplyDraft = {
@@ -148,7 +132,7 @@ export type HomeAskDestination = {
 };
 
 /** The account, room and thread a draft key names. */
-const parseDraftKey = (draftKey: string): unknown[] => {
+export const parseDraftKey = (draftKey: string): unknown[] => {
   try {
     const parsed: unknown = JSON.parse(draftKey);
     return Array.isArray(parsed) ? parsed : [];
@@ -757,14 +741,9 @@ export const roomIdToUploadItemsAtomFamily = atomFamily((_roomId: string) =>
 export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftView | undefined) =>
   roomIdToUploadItemsAtomFamily(composerStateKey(roomId, composerFileView(view)));
 
-export const uploadItemsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
-  get(board.rows).flatMap(({ item, key: target }) =>
-    targetsUploadDraft(target, key) ? [item] : []
-  );
-
 export type RecoverableReply = ReplySelection & { view?: ConversationDraftView; taken?: true };
 
-type UploadOffer = {
+export type UploadOffer = {
   items: TUploadItem[];
   fragment: Descendant[];
   reply?: RecoverableReply;
@@ -773,67 +752,6 @@ type UploadOffer = {
 export const parkedUploadAtomFamily = atomFamily((_key: string) =>
   atom<UploadOffer | undefined>(undefined)
 );
-
-export const parkUploadDraft = (
-  store: JotaiStore,
-  { key, items, fragment, reply }: UploadOffer & { key: string }
-) => {
-  const parked = parkedUploadAtomFamily(key);
-  const previous = store.get(parked);
-  const earlierCaption = readBlockedCaption(store, key);
-  const merged = !earlierCaption.length
-    ? fragment
-    : !fragment.length
-      ? earlierCaption
-      : [...earlierCaption, ...fragment];
-  const nextItems =
-    previous && items.length ? [...previous.items, ...items] : (previous?.items ?? items);
-  const nextReply = !earlierCaption.length
-    ? fragment.length
-      ? reply
-      : undefined
-    : !fragment.length && previous?.fragment === earlierCaption
-      ? previous.reply
-      : undefined;
-  if (nextItems.length || nextReply)
-    store.set(parked, { items: nextItems, fragment: merged, reply: nextReply });
-  else if (previous) store.set(parked, undefined);
-  if (fragment.length)
-    store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
-};
-
-// Reading a retired slot by key would recreate it in the atom family.
-const isRetiredReplySlot = (roomId: string, reply: RecoverableReply): boolean => {
-  const sourceKey = composerStateKey(roomId, reply.view);
-  return (
-    ![...roomIdToReplyDraftAtomFamily.getParams()].includes(sourceKey) ||
-    roomIdToReplyDraftAtomFamily(sourceKey) !== reply.atom
-  );
-};
-
-/** Bind the cards before publishing their shared caption. */
-export const adoptUploadDraft = (
-  store: JotaiStore,
-  board: StagedList,
-  { key, items, fragment, reply }: UploadOffer & { key: string },
-  view: ConversationDraftView
-): void => {
-  items.forEach((item) => {
-    if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
-  });
-  if (items.length) store.set(board, { type: 'ADOPT', items, key, caption: fragment.length > 0 });
-  if (!fragment.length) return;
-  const [, roomId] = parseDraftKey(key);
-  if (
-    typeof roomId === 'string' &&
-    reply &&
-    (reply.taken || (store.get(reply.atom) === reply.value && isRetiredReplySlot(roomId, reply)))
-  ) {
-    // A reply left on a live source still belongs to that composer.
-    store.set(composerReplyDraftAtom(roomId, view), (current) => current ?? reply.value);
-  }
-  store.set(roomIdToMsgDraftAtomFamily(key), fragment);
-};
 
 /** Discards a staged file, invalidating any outstanding compression or upload. */
 export const discardStagedUpload = (store: JotaiStore, mx: MatrixClient, item: TUploadItem) => {
@@ -984,95 +902,6 @@ export type AppThreadDraft = {
 
 /** App thread draft handles, keyed by room and canonical root, including work left offscreen. */
 export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new Map());
-
-export const registeredBoardView = (get: Getter, key: string, board: StagedList) => {
-  const [, roomId, threadId] = parseDraftKey(key);
-  if (typeof roomId !== 'string' || typeof threadId !== 'string' || !threadId) return undefined;
-  const owner = voiceComposerKey({ roomId, threadId, threadView: true });
-  const app = get(appThreadDraftsAtom).get(owner);
-  return (
-    get(threadViewVoiceComposersAtom).find((entry) => entry.key === owner && entry.board === board)
-      ?.view ?? (app?.board === board ? app.view : undefined)
-  );
-};
-
-/**
- * A destination's composers (including drafts left offscreen) against an offered draft.
- * A returning send may exclude its own claim, but not a different pending submission.
- * An adopter checks the destination without counting the parked batch it is trying to take.
- */
-export const composerOfferAtom = (
-  key: [string, string, string?] | string,
-  offer: Descendant[],
-  confirm: (room: Room, threadId?: string) => string | undefined, // a parked echo root, confirmed
-  ignore?: {
-    pending?: PendingUploadSend;
-    board?: StagedList;
-    files?: ReadonlySet<TUploadContent>;
-    voice?: TUploadContent;
-    reply?: ReplySelection;
-  },
-  adoptingView?: ConversationDraftView
-) =>
-  atom((get): 'empty' | 'offered' | 'busy' => {
-    const [userId, roomId, threadId] = typeof key === 'string' ? parseDraftKey(key) : key;
-    if (
-      typeof userId !== 'string' ||
-      typeof roomId !== 'string' ||
-      (threadId !== undefined && typeof threadId !== 'string')
-    )
-      return 'busy';
-    const draftKey = typeof key === 'string' ? key : getRoomInputDraftKey(...key);
-    const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const registered = threadId
-      ? get(threadViewVoiceComposersAtom).filter((c) => c.key === owner)
-      : [];
-    const app = threadId ? get(appThreadDraftsAtom).get(owner) : undefined;
-    const board = ignore?.board;
-    const boardView = board && registeredBoardView(get, draftKey, board);
-    if (board && boardView === undefined) return 'busy';
-    // Only a return that can bind the caption to surviving files is independent of other boards.
-    const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;
-    const draftViews: (ConversationDraftView | undefined)[] = threadId
-      ? registered.map(({ view }) => view)
-      : [undefined];
-    if (app && !draftViews.includes(app.view)) draftViews.push(app.view);
-    if (adoptingView !== undefined && !draftViews.includes(adoptingView))
-      draftViews.push(adoptingView);
-    const recording = get(pendingVoiceSendDraftAtom);
-    const voice = recording?.file === ignore?.voice ? undefined : recording?.context;
-    const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
-    const pendingUpload = get(pendingUploadSendsAtom).get(draftKey);
-    const busy =
-      (adoptingView === undefined &&
-        threadId !== undefined &&
-        (get(parkedUploadAtomFamily(draftKey))?.items.length ?? 0) > 0) ||
-      (adoptingView !== undefined &&
-        (get(liveCaptureAtom) !== undefined ||
-          (registered.some(({ view }) => view === adoptingView) &&
-            get(voiceDraftRestoresAtom).get(userId) !== null))) ||
-      (!!parked && voiceComposerKey(parked) === owner) ||
-      (!!pendingUpload && pendingUpload !== ignore?.pending) ||
-      (returningBoard ? [boardView] : draftViews).some((v) => {
-        const items = returningBoard ?? composerUploadItemsAtom(roomId, v);
-        const replyAtom = composerReplyDraftAtom(roomId, v);
-        const reply = get(replyAtom);
-        const ownReply =
-          items === board && replyAtom === ignore?.reply?.atom && reply === ignore.reply.value;
-        return (
-          uploadItemsForDraft(get, items, threadId === undefined ? undefined : draftKey).some(
-            (item) => items !== board || !ignore?.files?.has(item.file)
-          ) ||
-          get(items.pendingStaging) ||
-          (reply && !ownReply)
-        );
-      });
-    const draft = get(roomIdToMsgDraftAtomFamily(draftKey));
-    if (busy || draft.length === 0) return busy ? 'busy' : 'empty';
-    return adoptingView === undefined && JSON.stringify(draft) === JSON.stringify(offer)
-      ? 'offered'
-      : 'busy';
-  });
 
 // What a reload would lose.
 

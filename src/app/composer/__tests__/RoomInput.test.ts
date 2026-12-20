@@ -60,7 +60,6 @@ import {
   forgetComposerStateOfSession,
   forgetConversationComposerDraft,
   getBlockedCaptionDraftKey,
-  parkUploadDraft,
   parkedUploadAtomFamily,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
@@ -72,7 +71,6 @@ import {
   pendingVoiceSendDraftAtom,
   composerReplyDraftAtom,
   composerUploadItemsAtom,
-  composerOfferAtom,
   composersHoldUnsavedWork,
   readStoredMsgDraft,
   captionBoardAtomFamily,
@@ -83,9 +81,10 @@ import {
   roomIdToReplyDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
   roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
   voiceAutoSendPendingAtom,
 } from '../roomInputDrafts';
+import { parkUploadDraft, composerOfferAtom } from '../uploadDraftOffers';
+import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import * as captureJournal from '../capture/captureJournal';
 import { captureAccountGuard, liveCaptureAtom, trackCaptureDiscard } from '../capture/liveCapture';
 import { createVoiceSendDraftController } from '../voice/voiceSendDraftController';

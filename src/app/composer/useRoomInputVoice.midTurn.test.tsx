@@ -13,9 +13,9 @@ import {
   composerUploadItemsAtom,
   getSpaceThreadsDraftKey,
   pendingVoiceSendDraftAtom,
-  roomUploadAtomFamily,
   type StagedList,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { claimAttachmentBatch, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
