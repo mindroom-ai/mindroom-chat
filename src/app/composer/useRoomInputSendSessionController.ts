@@ -127,7 +127,7 @@ type SendSession = RoomInputSendSessionState & {
 type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
 
 type SessionComposer = {
-  fromCompact: boolean;
+  ownsCompactRecovery: boolean;
   accountActive: () => boolean;
   sdkThread: boolean;
   attachments: RoomInputAttachmentAccess;
@@ -478,7 +478,7 @@ export const forgetDeliveredPaste = (nodes: Descendant[] | undefined, fileName: 
   forgetDraftPastes(nodes, (name) => name === fileName);
 
 const confirmedUploadRoot = (session: SendSession) =>
-  session.composer.fromCompact &&
+  session.composer.ownsCompactRecovery &&
   (session.pending || session.openedThreadId === session.rootEventId) &&
   session.opensUploadThread &&
   !session.replyDraft &&
@@ -1176,7 +1176,8 @@ export const useRoomInputSendSessionController = ({
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
         accountActive,
-        fromCompact,
+        // Only a session that can hand off its slot can move the whole remainder to the thread.
+        ownsCompactRecovery: fromCompact && !completeWithinCall,
         sdkThread: threadView && draftView === undefined && !stagedDraftKey,
         attachments,
         buildUploadMessageContent,
@@ -1409,7 +1410,12 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed,
         composer,
       });
-      if (!draft.recovery && fromCompact && session.opensUploadThread && !session.forkStart) {
+      if (
+        !draft.recovery &&
+        composer.ownsCompactRecovery &&
+        session.opensUploadThread &&
+        !session.forkStart
+      ) {
         const key = getRoomInputDraftKey(mx.getUserId() ?? '', session.roomId);
         draft.recovery = captureUploadRecovery(store, mx, key, session.roomId);
       }

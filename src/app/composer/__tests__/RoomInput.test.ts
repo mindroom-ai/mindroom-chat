@@ -4781,6 +4781,98 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  it('retries a refused Compact recording and its caption from the room after Back', async () => {
+    const room = createRoom();
+    mxState.getRoom.mockReturnValue(room);
+    const store = createStore();
+    const threadId = '$recording-root';
+    const onRoomMessageSent = vi.fn(() => true);
+    const props = { room, pendingPane: { context: ROOM_ID }, onRoomMessageSent };
+    const { renderer: source } = await renderRoomInput(store, props);
+    const file = new File(['notes'], 'notes.txt');
+    const recording = {
+      file: new File(['voice'], 'voice.wav', { type: 'audio/wav' }),
+      duration: 900,
+      waveform: undefined,
+    };
+    const caption = 'Keep this recording caption';
+    const recorder = createVoiceSendDraftController({
+      read: () => store.get(pendingVoiceSendDraftAtom),
+      write: (draft) => store.set(pendingVoiceSendDraftAtom, draft),
+    });
+    const attempt = () => {
+      const input = voiceRecorderState.byView.get(undefined)!;
+      return {
+        claim: () => input.onSendStopRequest?.(),
+        onFailure: () => input.onSendStopFailure?.(),
+        sendRecording: input.onSendRecording,
+        sameAccount: () => true,
+        context: input.getSendContext,
+      };
+    };
+    await act(async () => fileInputState.onDrop?.([file]));
+    stageComposerText(caption);
+    resetEditorOnNextSend();
+    await openVoiceRecorder(source);
+    voiceRecorderState.send.mockImplementationOnce(() => {
+      const send = attempt();
+      const context = send.context();
+      return send.claim() === false
+        ? Promise.resolve(false)
+        : recorder.sendInitial(recording, context, send);
+    });
+    const refusal = createDeferred<{ event_id: string }>();
+    onTestFinished(() => refusal.resolve({ event_id: '$unused' }));
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: threadId })
+      .mockReturnValueOnce(refusal.promise);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(source).props.onClick();
+      await vi.waitFor(() => expect(sentBodies()).toEqual([file.name, recording.file.name]));
+    });
+    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(threadId);
+    const { renderer: thread } = await renderRoomInput(store, {
+      ...appThreadProps,
+      room,
+      threadId,
+    });
+    act(() => source.unmount());
+    const { renderer: back } = await renderRoomInput(store, props);
+    onTestFinished(() => {
+      act(() => {
+        back.unmount();
+        thread.unmount();
+      });
+      vi.mocked(Transforms.insertFragment).mockReset();
+    });
+    vi.mocked(Transforms.insertFragment).mockImplementation((editor, nodes) => {
+      if (Array.isArray(nodes)) editor.children = nodes as Descendant[];
+    });
+    await act(async () => {
+      refusal.reject(new Error('Matrix refused the recording'));
+      await sending;
+    });
+    expect(store.get(pendingVoiceSendDraftAtom)?.file).toBe(recording.file);
+    // Feed the restored editor's text to the fixture's serializer before pressing Retry.
+    const restored = getEditorText() ?? '';
+    stageComposerText(restored);
+    editorOutputState.emptyEditor = !restored;
+    voiceRecorderState.send.mockImplementationOnce(() => recorder.retry(attempt()));
+    const uploads = mxState.uploadContent.mock.calls.length;
+    mxState.sendMessage.mockResolvedValueOnce({ event_id: '$retry-root' });
+    await act(async () => {
+      voiceRecorderState.byView.get(undefined)!.onRetryRequest!();
+      await vi.waitFor(() => expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined());
+    });
+    expect(sentBodies()).toEqual([file.name, recording.file.name, recording.file.name, caption]);
+    expect(mxState.sendMessage.mock.calls[3]?.[1]).toHaveProperty(
+      ['m.relates_to', 'event_id'],
+      '$retry-root'
+    );
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(uploads);
+  });
+
   it('restores failed trailing text without making an accepted voice retryable', async () => {
     const store = createStore();
     const attachment = new File(['attachment'], 'attachment.txt', { type: 'text/plain' });
