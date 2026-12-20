@@ -147,11 +147,6 @@ export const CodeBlockActions = style({
   flex: 'none',
 });
 
-// Native actions provide the touch height; a label-only paste preview still needs padding.
-globalStyle(`${CodeBlockHeader}:has(> ${CodeBlockActions} > button)`, {
-  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
-});
-
 const wrapTint = `${CodeBlockActions} > &[aria-pressed]:is(:hover, [aria-pressed="true"])`;
 
 /**
@@ -209,6 +204,11 @@ export const CodeBlockAction = style([
     },
   },
 ]);
+
+// A code action reserves the full touch height; file-only paste headers keep their padding.
+globalStyle(`${CodeBlockHeader}:has(> ${CodeBlockActions} > ${CodeBlockAction})`, {
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
+});
 
 export const CodeBlockActionIcon = style(square(toRem(16)));
 
