@@ -311,7 +311,33 @@ test('the model button is framed like the composer buttons after it, its logo ce
   expect(await background(trigger)).toBe(pressed);
 });
 
-test('search highlights the keyboard reset target when the current model is unknown', async ({
+test('opening search at 150% keeps the field and its initial Enter target in view @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 300 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&usage');
+  await page.locator('html').evaluate((element) => {
+    element.style.fontSize = '150%';
+  });
+  const trigger = page.getByRole('button', { name: /^Choose model / });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  const search = dialog.getByRole('searchbox', { name: 'Search models' });
+  const reset = dialog.getByRole('button', { name: /^Default helper/ });
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    (await reset.locator('xpath=../..').getAttribute('id'))!
+  );
+  await expect(reset).toBeInViewport({ ratio: 1 });
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  // The inherited default is already selected, so Enter dismisses without sending a command.
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('output')).toBeEmpty();
+});
+
+test('search highlights the keyboard reset target when the current model is unknown @webkit', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 620 });
@@ -333,7 +359,7 @@ test('search highlights the keyboard reset target when the current model is unkn
   await expect(page.locator('output')).toHaveText('default');
 });
 
-test('a short narrow picker restores the search and focus from row effort in RTL', async ({
+test('a short narrow picker restores the search and focus from row effort in RTL @webkit', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 330, height: 330 });
@@ -374,7 +400,7 @@ test('a short narrow picker restores the search and focus from row effort in RTL
   await expect(page.locator('output')).toHaveText('model-2');
 });
 
-test('clicking a partially clipped Effort action opens its levels without moving the target', async ({
+test('clicking a partially clipped Effort action opens its levels without moving the target @webkit', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 620 });
@@ -411,7 +437,7 @@ test('clicking a partially clipped Effort action opens its levels without moving
   await expect(action).toBeFocused();
 });
 
-test('a rejected pick near the end of the catalog reveals its pending message and Retry', async ({
+test('a rejected pick near the end of the catalog reveals its pending message and Retry @webkit', async ({
   page,
 }) => {
   await page.clock.install();
@@ -431,6 +457,56 @@ test('a rejected pick near the end of the catalog reveals its pending message an
   await expect(retry).toBeInViewport({ ratio: 1 });
   await retry.click();
   await expect(page.locator('main')).toHaveAttribute('data-refreshes', '2');
+});
+
+test('a tall effort header leaves Back and the last level reachable @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 330, height: 200 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&long-model-id');
+  await page.locator('html').evaluate((element) => {
+    element.style.fontSize = '150%';
+  });
+  await page.getByRole('button', { name: /^Choose model / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  await dialog.getByRole('button', { name: 'Effort for Studio model 02' }).click();
+  const levels = dialog.getByRole('radiogroup', { name: 'Effort for Studio model 02' });
+  await expect(levels.getByRole('radio', { name: 'Medium, default' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const max = levels.getByRole('radio', { name: 'Max' });
+  await expect(max).toBeFocused();
+  // Native focus scrolling rounds to whole pixels at the edge of the panel.
+  await expect(max).toBeInViewport({ ratio: 0.98 });
+  const back = dialog.getByRole('button', { name: 'Back', exact: true });
+  await back.scrollIntoViewIfNeeded();
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await back.click();
+  await expect(dialog.getByRole('button', { name: 'Effort for Studio model 02' })).toBeFocused();
+});
+
+test('translated usage actions share a compact phone footer @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 330, height: 620 });
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'fr'));
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&usage');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('lang', 'fr');
+  await html.evaluate((element) => {
+    element.style.fontSize = '150%';
+  });
+  await page.getByRole('button', { name: /^Choose model / }).click();
+  const dialog = page.getByRole('dialog');
+  const usage = dialog.getByRole('button', { name: 'Toute l’utilisation et limites →' });
+  const accounts = dialog.getByRole('button', { name: 'Gérer les comptes' });
+  await accounts.scrollIntoViewIfNeeded();
+  await expect(usage).toBeInViewport({ ratio: 1 });
+  await expect(accounts).toBeInViewport({ ratio: 1 });
+  await expect(usage).toHaveCSS('white-space', 'normal');
+  const limitsBox = (await usage.boundingBox())!;
+  const accountsBox = (await accounts.boundingBox())!;
+  expect(limitsBox.x + limitsBox.width).toBeLessThanOrEqual(accountsBox.x);
+  expect(Math.abs(limitsBox.y - accountsBox.y)).toBeLessThan(2);
+  await accounts.click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test.describe('a phone window with little room above the model button', () => {
@@ -453,9 +529,9 @@ test.describe('a phone window with little room above the model button', () => {
       expect(menu.y + menu.height).toBeLessThanOrEqual((await trigger.boundingBox())!.y);
       const usage = dialog.getByRole('button', { name: 'All usage & limits →' });
       const accounts = dialog.getByRole('button', { name: 'Manage accounts' });
-      expect((await accounts.boundingBox())!.y).toBeGreaterThan((await usage.boundingBox())!.y);
       await accounts.scrollIntoViewIfNeeded();
       await expect(accounts).toBeInViewport({ ratio: 1 });
+      await expect(usage).toBeInViewport({ ratio: 1 });
       const effort = dialog.getByRole('group', { name: 'Effort for Studio model 01' });
       const low = effort.getByRole('button', { name: 'Low', exact: true });
       await low.scrollIntoViewIfNeeded();
@@ -493,12 +569,12 @@ test.describe('a phone window with little room above the model button', () => {
     const trigger = page.getByRole('button', { name: /^Choose model / });
     await trigger.tap();
     const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
-    const viewport = (await dialog.locator('[data-scroll-chrome]').boundingBox())!;
+    const viewport = (await dialog.boundingBox())!;
     const bottom = viewport.y + viewport.height;
     // The error, the current model and the alternatives scroll in the same box.
     const scrollers = await dialog.evaluate(
       (element) =>
-        [...element.querySelectorAll('*')].filter(
+        [element, ...element.querySelectorAll('*')].filter(
           (child) =>
             ['auto', 'scroll'].includes(getComputedStyle(child).overflowY) &&
             child.scrollHeight > child.clientHeight

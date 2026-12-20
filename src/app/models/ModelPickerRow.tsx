@@ -12,9 +12,11 @@ import * as css from './ModelPicker.css';
 export function ModelIdentity({
   model,
   featured,
+  detailId,
 }: {
   model: ModelCatalogEntry;
   featured?: boolean;
+  detailId: string;
 }) {
   return (
     <>
@@ -30,7 +32,7 @@ export function ModelIdentity({
         <span className={css.OptionTitle} {...ownDirectionLine}>
           {model.display_name}
         </span>
-        <span className={css.OptionDetail}>
+        <span id={detailId} className={css.OptionDetail}>
           <bdi>{model.provider}</bdi> · <bdi>{model.id}</bdi>
         </span>
       </span>
@@ -80,7 +82,7 @@ export function ModelPickerRow({
     : undefined;
   return (
     <div id={id} role="row" aria-selected={selected} className={css.Row} onFocus={onFocus}>
-      <div role="gridcell" className={css.MainCell}>
+      <div role="gridcell" aria-colspan={effort ? undefined : 2} className={css.MainCell}>
         <MenuItem
           size="300"
           variant="Surface"
@@ -97,7 +99,7 @@ export function ModelPickerRow({
           onClick={onSelect}
         >
           {model ? (
-            <ModelIdentity model={model} featured={featured} />
+            <ModelIdentity model={model} featured={featured} detailId={`${id}-detail`} />
           ) : (
             <>
               <IconRotateClockwise className={css.DefaultIcon} size={18} aria-hidden />
@@ -124,6 +126,7 @@ export function ModelPickerRow({
             id={`${id}-action`}
             className={css.EffortAction}
             aria-label={t('mindroomUi.models.modelPicker.effortFor', { model: model.display_name })}
+            aria-describedby={`${id}-detail`}
             aria-disabled={disabled}
             aria-keyshortcuts={effort.shortcut}
             tabIndex={active ? 0 : -1}

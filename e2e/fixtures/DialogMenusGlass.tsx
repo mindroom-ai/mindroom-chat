@@ -115,7 +115,10 @@ export function DialogMenusGlass() {
                   canMutate: true,
                   models: Array.from({ length: 24 }, (_, index) => ({
                     key: `model-${index + 1}`,
-                    id: `model-${index + 1}`,
+                    id:
+                      index === 1 && params.has('long-model-id')
+                        ? 'model-2-with-an-unusually-long-identity-'.repeat(8)
+                        : `model-${index + 1}`,
                     provider: 'Local',
                     display_name: `Studio model ${String(index + 1).padStart(2, '0')}`,
                     icon_url: iconUrl,

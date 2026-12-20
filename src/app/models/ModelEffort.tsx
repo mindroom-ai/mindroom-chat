@@ -12,6 +12,7 @@ type EffortChoicesProps = {
   model: ModelCatalogEntry;
   active?: ReasoningLevel;
   disabled: boolean;
+  describedBy: string;
   onPick: (level: ReasoningLevel) => void;
 };
 
@@ -23,6 +24,7 @@ export function EffortChoices({
   model,
   active,
   disabled,
+  describedBy,
   onPick,
   vertical = false,
 }: EffortChoicesProps & {
@@ -60,6 +62,7 @@ export function EffortChoices({
       ref={groupRef}
       role={vertical ? 'radiogroup' : 'group'}
       aria-label={t('mindroomUi.models.modelPicker.effortFor', { model: model.display_name })}
+      aria-describedby={describedBy}
       className={vertical ? css.EffortLevels : css.EffortSegments}
       onKeyDown={handleKeyDown}
     >

@@ -96,11 +96,13 @@ test('a thread switches to another model from the picker, and the choice survive
   await expect(chip).toHaveText(second.displayName, { timeout: 45_000 });
 });
 
-test('a thread runs a model at the reasoning level picked from its own row', async ({
+test('a thread runs a model at the reasoning level picked from its own row @webkit', async ({
   page,
   stack,
 }) => {
   const think = stack.reasoningModel;
+  if (process.env.E2E_REQUIRE_AGENT_STACK === '1')
+    expect(think, 'the required backend offers a reasoning model').toBeTruthy();
   test.skip(!think, 'the backend offers no reasoning levels (MindRoom #4119)');
   if (!think) return;
   const { first } = stack.models;

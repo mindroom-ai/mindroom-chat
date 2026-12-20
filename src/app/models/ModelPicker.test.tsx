@@ -1111,6 +1111,26 @@ describe('composer model picker', () => {
       expect(state.selectModel).not.toHaveBeenCalled();
     });
 
+    it('describes efforts for identically named models by provider and model ID', async () => {
+      const sameName = { ...other, display_name: deep.display_name, provider: 'Lab' };
+      await open(levelled({ models: [deep, sameName], override: deep.key }));
+
+      expect(
+        screen.getByRole('group', { name: groupName(), description: 'Studio · careful-v2' })
+      ).not.toBeNull();
+      const opener = screen.getByRole('button', {
+        name: groupName(),
+        description: 'Lab · draft-v1',
+      });
+      expect(
+        rowOf(optionNamed(deep.display_name)).firstElementChild?.getAttribute('aria-colspan')
+      ).toBe('2');
+      await click(opener);
+      expect(
+        screen.getByRole('radiogroup', { name: groupName(), description: 'Lab · draft-v1' })
+      ).not.toBeNull();
+    });
+
     it('applies only one command from the current effort bar, then closes on acknowledgement', async () => {
       const state = levelled({ override: deep.key });
       await open(state);

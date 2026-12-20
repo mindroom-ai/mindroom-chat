@@ -1,5 +1,5 @@
-import { Scroll, Spinner } from 'folds';
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { Spinner } from 'folds';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { formatRelativeTime } from '../lib/time';
@@ -10,67 +10,6 @@ import { Select } from '../ui/kit/Select';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import type { ModelPickerState } from './useModelPicker';
 import * as css from './ModelPicker.css';
-
-/** Keep the search and footer in place unless they would crowd the rows out of the menu. */
-export function ModelPickerViewport({
-  header,
-  children,
-  footer,
-  scrollRef,
-  viewKey,
-}: {
-  header: ReactNode;
-  children: ReactNode;
-  footer: ReactNode;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  viewKey: string | undefined;
-}) {
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
-  const footerRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current;
-    const top = headerRef.current;
-    const bottom = footerRef.current;
-    if (!viewport || !top || !bottom) return undefined;
-    const fit = () => {
-      // Leave at least one full target, including its insets, clear of any wrapped chrome.
-      const rowSpace = 5 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-      viewport.toggleAttribute(
-        'data-scroll-chrome',
-        viewport.clientHeight - top.offsetHeight - bottom.offsetHeight < rowSpace
-      );
-    };
-    fit();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(fit);
-    observer.observe(viewport);
-    observer.observe(top);
-    observer.observe(bottom);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div ref={viewportRef} className={css.Viewport}>
-      <div ref={headerRef} className={css.Chrome}>
-        {header}
-      </div>
-      <Scroll
-        key={viewKey}
-        ref={scrollRef}
-        size="300"
-        hideTrack
-        visibility="Hover"
-        className={css.Scroll}
-      >
-        {children}
-      </Scroll>
-      <div ref={footerRef} className={css.Chrome}>
-        {footer}
-      </div>
-    </div>
-  );
-}
 
 export function ModelRuntimeChooser({ state }: { state: ModelPickerState }) {
   const { t } = useTranslation();
@@ -200,9 +139,11 @@ export function ModelPickerFooter({
           {t('mindroomUi.usage.updatedAgo', { time: usageUpdated })}
         </span>
       )}
-      {usageAvailable &&
-        action(t('mindroomUi.usage.allUsageAndLimits'), () => void navigate(getUsagePath()))}
-      {action(t('mindroomUi.connectionsNav.manageAccounts'), () => openConnections('models'))}
+      <div className={css.UsageActions}>
+        {usageAvailable &&
+          action(t('mindroomUi.usage.allUsageAndLimits'), () => void navigate(getUsagePath()))}
+        {action(t('mindroomUi.connectionsNav.manageAccounts'), () => openConnections('models'))}
+      </div>
     </div>
   );
 }

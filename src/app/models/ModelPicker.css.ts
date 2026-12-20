@@ -16,32 +16,25 @@ export const Panel = style([
   {
     inlineSize: toRem(424),
     maxInlineSize: `calc(100vw - ${toRem(24)})`,
+    // Only scroll the whole panel if the header and a usable body cannot both fit.
+    overflowY: 'auto',
+    overscrollBehaviorY: 'contain',
   },
 ]);
-
-export const Viewport = style([
-  column,
-  {
-    minBlockSize: 0,
-    overscrollBehavior: 'contain',
-    selectors: { '&[data-scroll-chrome]': { overflowY: 'auto' } },
-  },
-]);
-
-export const Chrome = style({ flexShrink: 0 });
 
 export const Scroll = style({
-  minBlockSize: 0,
+  minBlockSize: toRem(72),
   overflowY: 'auto',
-  overscrollBehavior: 'contain',
   paddingInline: config.space.S300,
   paddingBlockEnd: config.space.S200,
-  selectors: {
-    [`${Viewport}[data-scroll-chrome] > &&`]: { flexShrink: 0, overflow: 'visible' },
+  '@media': {
+    // In a tiny touch viewport, let swipes use the full panel instead of a sliver under the field.
+    [`${coarse} and (max-height: 14rem)`]: { flexShrink: 0, overflow: 'visible' },
   },
 });
 
 export const Controls = style({
+  flexShrink: 0,
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
 });
@@ -187,6 +180,9 @@ export const EffortAction = style([
       '&&': {
         blockSize: 'auto',
         minBlockSize: toRem(36),
+        fontSize: config.fontSize.T200,
+        fontWeight: config.fontWeight.W400,
+        lineHeight: 1.3,
         paddingInline: config.space.S100,
         whiteSpace: 'normal',
         gap: toRem(2),
@@ -205,6 +201,7 @@ export const Mirrored = style({
 export const EffortHeading = style([
   centeredRow(config.space.S200),
   {
+    flexShrink: 0,
     padding: config.space.S200,
     marginInline: config.space.S100,
     borderBlockEnd: hairline,
@@ -284,14 +281,21 @@ export const UsageFooter = style([
   {
     justifyContent: 'flex-end',
     flexWrap: 'wrap',
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S300,
+    paddingBlockStart: config.space.S100,
     borderBlockStart: hairline,
     fontSize: config.fontSize.T200,
   },
 ]);
 export const UsageUpdated = style([muted, wrapText, { marginInlineEnd: 'auto' }]);
-export const UsageLink = style(wrapText);
+export const UsageActions = style({
+  display: 'flex',
+  gap: config.space.S100,
+  maxInlineSize: '100%',
+});
+export const UsageLink = style([
+  wrapText,
+  { selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } },
+]);
 
 export const Empty = style([
   muted,
