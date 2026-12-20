@@ -243,7 +243,7 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       const exclusions = () => host.sent.filter((m) => m.action === 'set_excluded_windows').at(-1);
       const mode = loss === 'button' ? 'openai_live_video' : 'stills';
       capture.send({ type: 'selected', source, windowIds: [9], mode });
-      expect(await screen.ready(shareId)).toEqual({ ok: true, value: mode });
+      expect(await screen.ready(shareId)).toEqual({ ok: true, value: { mode, kind: 'window' } });
       access.noteGesture();
       expect((await live.request(open)).ok).toBe(false);
       const first = screen.frame(shareId);

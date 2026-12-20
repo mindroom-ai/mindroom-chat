@@ -153,6 +153,7 @@ export type BarContent = {
   faces?: ReactNode;
   status?: string;
   controls?: ReactNode;
+  visual?: { source?: string; text: string; stopLabel: string; camera: boolean; stop: () => void };
   closes?: boolean;
 };
 
@@ -181,7 +182,7 @@ export function CallViewChrome(props: CallViewChromeProps) {
   const frame = useCallWindowFrame();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // A call not joined yet shows only its title, Expand and Close in the window's line.
-  const status = frame?.bar ? bar && (bar.status ?? subtitle) : subtitle;
+  const status = frame?.bar ? bar && (bar.visual?.text ?? bar.status ?? subtitle) : subtitle;
   // The docked panel's title takes the focus Dock hands it (the window's handle takes Float's).
   const titleRef = useRef<HTMLHeadingElement>(null);
   const heading = (
@@ -241,11 +242,34 @@ export function CallViewChrome(props: CallViewChromeProps) {
   });
 
   return (
-    <Shell className={css.Panel} aria-label={frame ? undefined : title} data-testid="call-panel">
+    <Shell
+      className={css.Panel}
+      aria-label={frame ? undefined : title}
+      data-call-visual-controls={bar?.visual && (frame || panelReady) ? '' : undefined}
+      data-testid="call-panel"
+    >
       {frame?.bar ? (
         <div ref={handleRef} className={css.Bar} {...frame.handleProps}>
-          {bar?.faces}
+          {bar?.visual?.source ? (
+            <Text size="L400" className={css.BarVisualSource} aria-hidden="true">
+              {bar.visual.source}
+            </Text>
+          ) : (
+            bar?.faces
+          )}
           {heading}
+          {bar?.visual && (
+            <TitleButton
+              label={bar.visual.stopLabel}
+              icon={bar.visual.camera ? Icons.VideoCamera : Icons.ScreenShare}
+              variant="Critical"
+              onClick={() => {
+                bar.visual?.stop();
+                handleRef.current?.focus();
+              }}
+              above
+            />
+          )}
           {bar?.controls}
           <TitleButton
             label={t('featureUi.calls.window.expand')}

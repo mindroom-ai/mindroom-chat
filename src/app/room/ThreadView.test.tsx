@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import {
   Activity,
-  useContext,
   useEffect,
   type ComponentProps,
   type KeyboardEvent,
@@ -23,12 +22,14 @@ import {
   getRoomInputDraftKey,
   publishAdoptedCaption,
   roomIdToMsgDraftAtomFamily,
+  roomIdToReplyDraftAtomFamily,
 } from '../composer/roomInputDrafts';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
-  ConversationViewContext,
   shownConversationViewsAtom,
+  useConversationDraftView,
   useConversationHidden,
+  type ConversationDraftView,
 } from '../navigation/conversationView';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import { PanelFrameProvider } from '../ui/panels/panelFrameContext';
@@ -49,7 +50,9 @@ const state = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   timelineLevels: undefined as unknown,
   dropTarget: undefined as HTMLElement | null | undefined,
-  composerViews: [] as (string | undefined)[],
+  composerViews: [] as (ConversationDraftView | undefined)[],
+  replyWriter: undefined as ReturnType<typeof composerReplyDraftAtom> | undefined,
+  replyReader: undefined as ReturnType<typeof composerReplyDraftAtom> | undefined,
   composerHidden: undefined as boolean | undefined,
   showActionsMenu: false,
   approvals: undefined as Omit<ApprovalProps, 'children'> | undefined,
@@ -98,6 +101,7 @@ vi.mock('../matrix/hooks/useStateEvent', () => ({
 vi.mock('../timeline/RoomTimeline', () => ({
   RoomTimeline: (props: RoomTimelineProps) => {
     state.timeline = props;
+    state.replyWriter = composerReplyDraftAtom(props.room.roomId, useConversationDraftView());
     state.timelineLevels = usePowerLevelsContext();
     return <div data-testid="timeline" />;
   },
@@ -155,7 +159,8 @@ vi.mock('../composer/RoomInput', () => ({
       onRoomMessageSent,
       onPollOpenerChange,
     };
-    const view = useContext(ConversationViewContext);
+    const view = useConversationDraftView();
+    state.replyReader = composerReplyDraftAtom(inputRoomId, view);
     const hidden = useConversationHidden();
     useEffect(() => {
       state.dropTarget = fileDropContainerRef.current;
@@ -191,6 +196,8 @@ beforeEach(() => {
   state.timelineLevels = undefined;
   state.dropTarget = undefined;
   state.composerViews = [];
+  state.replyWriter = undefined;
+  state.replyReader = undefined;
   state.composerHidden = undefined;
   state.showActionsMenu = false;
   state.approvals = undefined;
@@ -384,17 +391,55 @@ it('focuses the composer only as a thread opens or changes', () => {
   focus.mockRestore();
 });
 
+it.each(['$reply', THREAD])(
+  'keeps an SDK Reply to %s with the selected thread',
+  async (eventId) => {
+    const store = getDefaultStore();
+    const read = () => store.get(state.replyReader!);
+    const select = (eventId: string) => {
+      const reply = { userId: '@bob:example.org', eventId, body: eventId };
+      act(() => store.set(state.replyWriter!, reply));
+      return reply;
+    };
+    const props = { room, pluginView: true };
+    const view = (threadId: string) => <ThreadView {...props} threadId={threadId} />;
+    const { rerender, unmount } = render(view(THREAD));
+    const editor = state.timeline?.editor;
+    const x = select(eventId);
+    const xReply = state.replyReader;
+    rerender(<ThreadView {...props} threadId={THREAD} eventId={eventId} />);
+    expect(read()).toBe(x);
+
+    rerender(view('$other'));
+    expect(state.timeline?.editor).toBe(editor);
+    expect(state.replyReader).not.toBe(xReply);
+    expect(read()).toBeUndefined();
+    const y = select('$other-reply');
+    expect(read()).toBe(y);
+    rerender(view(THREAD));
+    expect(read()).toBe(x);
+    rerender(view('$other'));
+    expect(read()).toBe(y);
+
+    const yReply = state.replyReader;
+    await act(async () => unmount());
+    const replies = [...roomIdToReplyDraftAtomFamily.getParams()].map(roomIdToReplyDraftAtomFamily);
+    expect(replies).not.toContain(xReply);
+    expect(replies).not.toContain(yReply);
+  }
+);
+
 it.each(['visible', 'hidden'] as const)(
   'keeps an adopted SDK board through Activity and forgets it on %s close',
   async (closing) => {
     const store = getDefaultStore();
     const onUnmount = vi.fn();
-    const views = (mode: 'visible' | 'hidden') => (
+    const views = (mode: 'visible' | 'hidden', threadId = THREAD) => (
       <>
         <Activity mode={mode}>
-          <ThreadView room={room} threadId={THREAD} onUnmount={onUnmount} />
+          <ThreadView pluginView room={room} threadId={threadId} onUnmount={onUnmount} />
         </Activity>
-        <ThreadView room={room} threadId={THREAD} />
+        <ThreadView pluginView room={room} threadId={THREAD} />
       </>
     );
     const { unmount, rerender } = render(views('visible'));
@@ -421,6 +466,9 @@ it.each(['visible', 'hidden'] as const)(
       publishAdoptedCaption(store, key, board, [item], caption, first);
     });
     const claimed = store.get(binding);
+    expect(store.get(composerReplyDraftAtom(room.roomId, second))).toBeUndefined();
+    rerender(views('visible', '$other'));
+    expect(composerUploadItemsAtom(room.roomId, state.composerViews.at(-2))).toBe(board);
     rerender(views('hidden'));
     expect.soft(onUnmount).not.toHaveBeenCalled();
     expect.soft(store.get(binding)).toBe(claimed);
@@ -491,19 +539,24 @@ it('tells onUnmount the thread it showed last, and the page its load errors', as
   expect(onUnmount).toHaveBeenCalledWith('$other');
 });
 
-it('leaves the focus where it is when the root of its thread gets its own ID', () => {
+it('keeps the SDK Reply and leaves focus alone when the root gets its own ID', () => {
+  const store = getDefaultStore();
   const focus = vi.spyOn(ReactEditor, 'focus');
-  // The server confirmed the unsent root as $confirmed.
-  const confirmed = vi
-    .spyOn(room, 'getEventForTxnId')
-    .mockImplementation((txnId) =>
-      txnId === 'm1.1' ? new MatrixEvent({ event_id: '$confirmed' }) : undefined
-    );
-  const view = (threadId: string) => <ThreadView room={room} threadId={threadId} autoFocus />;
+  const confirmed = vi.spyOn(room, 'getEventForTxnId').mockReturnValue(undefined);
+  const view = (threadId: string) => (
+    <ThreadView pluginView room={room} threadId={threadId} autoFocus />
+  );
   const { rerender } = render(view('~!room:example.org:m1.1'));
   expect(focus).toHaveBeenCalledTimes(1);
+  const selected = { userId: '@bob:example.org', eventId: '$reply', body: 'Reply' };
+  act(() => store.set(state.replyWriter!, selected));
+
+  confirmed.mockImplementation((txnId) =>
+    txnId === 'm1.1' ? new MatrixEvent({ event_id: '$confirmed' }) : undefined
+  );
   rerender(view('$confirmed'));
   expect(focus).toHaveBeenCalledTimes(1);
+  expect(store.get(state.replyReader!)).toBe(selected);
   rerender(view('$another'));
   expect(focus).toHaveBeenCalledTimes(2);
   // Another thread after an unsent root takes the focus too.

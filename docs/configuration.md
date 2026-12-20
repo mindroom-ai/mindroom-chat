@@ -235,49 +235,59 @@ The prompt appears once per account per app start when the account is in an encr
 | `macApp.offer` | boolean | `false` | `true` points a browser on a Mac at the Mac app (never the native app, nor an iPad, which reports a Mac): once the first sync of a start has completed, a card at the foot of the room list, or a one-line banner at the top of the page where there is no room list beside it, until the account answers it, which Download, Not now or the dismiss button does for the account on every device (`macAppOffered: true` in its `io.mindroom.settings`); it waits while the tour's offer is due. It also adds Download Mac app to the Home menu and a MindRoom for Mac row to Settings (About), with the disk image and the Homebrew command, which stay after the answer. Anything but `true` leaves all three out. |
 
 <a name="share-a-picture-with-a-voice-agent"></a>
+<a name="share-your-screen-with-a-voice-agent"></a>
 
-#### Share your screen with a voice agent
+#### Share your camera or screen with a voice agent
 
-Use **Share with** in the call controls of the primary Mac profile (macOS 15.2 or newer).
+Use **Share with** in the call controls of the primary Mac profile (macOS 15.2 or newer) to choose an ordinary window or an entire display.
+On Mac, mobile, and the web, use **Start Camera** in an eligible call and confirm **Share camera** to start OpenAI live camera viewing.
 This requires an invite-only agent call with exactly your device and the agent's device.
 The agent's device must be signed by its owner and publish media that matches the call's encryption mode.
 Viewing does not require pairing or grant control.
 If asked for Screen Recording, open System Settings, allow MindRoom Chat under Privacy & Security → Screen & System Audio Recording (add the app with **+** if necessary), and relaunch the app before trying again.
 Chat does not retry automatically.
 
-Use the sharing Mac’s mouse or trackpad for **both clicks**: select a source, then check the agent and confirm one of the available modes.
-Remote clicks and automated clicks cannot approve either step.
+In the Mac screen picker, use that Mac’s mouse or trackpad for **both clicks**: select a source, then check the agent and confirm one of the available modes.
+Remote clicks and automated clicks cannot approve sharing in the picker.
 
-- **Share stills** works with a supported window or filtered display and sends a continuous, video-only track to the agent even during silence.
+- **Share stills** works with a window or entire display and sends a continuous, video-only track to the agent even during silence.
   The speech model does not watch the track, and MindRoom sends at most one recent still to a [compatible delegate](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#stills-for-delegated-questions) for a spoken request that it delegates.
-- **Start live view** is a separate choice for a window only, shown when the agent’s current call device advertises native video and the Mac app supports it.
+- **Start live view** is a separate choice for a window or display, shown when the agent’s current call device advertises native video and the Mac app supports it.
   This requires an OpenAI `gpt-live-1.2` call profile with `native_video: true` on a backend that advertises it.
   Without that advertisement, **Share stills** remains available.
   The agent forwards the video to OpenAI so GPT-Live can follow changes even during silence, and native viewing does not attach stills to delegated requests.
   The advertisement is not approval: Chat waits for the agent's authenticated readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
+- **Share camera** requires the agent to advertise native camera support as well, and sends live camera video to OpenAI after the same readiness check.
+  Camera sharing has no stills fallback and does not resume automatically.
+  Camera sharing stops when its browser tab becomes hidden.
 
-Neither mode shares system audio.
-Choose **Cancel sharing request** while selecting, or **Stop** once Chat starts publishing, even if the agent has not confirmed the share.
-If the agent does not confirm a sample within 15 seconds of selection in either mode, Chat stops without switching modes.
+Hiding or minimizing the Chat desktop window stops every visual share.
+Visual sharing never shares system audio.
+Use **Cancel sharing request** while choosing a screen source, or **Stop** once Chat starts publishing, even before the agent confirms the share.
+If the agent does not confirm a sample during the 15-second startup window, Chat stops without switching modes.
 Confirmation does not mean the model has seen the sample or answered.
 
 **Sharing uses the call's existing encryption mode.**
 Without end-to-end encryption, the call server can see or alter what you share and hear or alter the call audio.
-The Mac picker warns you before you share in such a call.
-A window includes content behind other windows, and a filtered display includes newly opened supported app windows but not other apps or menus.
-**Check for secrets before sharing:** sensitive content inside a supported window can be visible.
-A detected protected window, uncertain capture or loss of the private call stops sharing.
+Both confirmation dialogs warn you before you share in such a call.
+A window includes content behind other windows, while a whole display can show notifications, menus, and newly opened windows.
+Chat filters known credential apps and windows it detects as protected, and withholds frames if its capture checks flag uncertainty.
+These filters are precautions, not a guarantee that private content is masked.
+Content that appears and disappears between checks may not be detected.
+**Check for secrets before sharing:** even ordinary windows and the camera view can expose sensitive information.
+Secure Keyboard Entry does not keep visible content in ordinary app windows out of a share.
+Loss of the private call stops sharing.
 If another participant or device joins, leave and rejoin the private call with just your device and the agent's device before trying again.
 
-Use **Stop** in the local sharing panel or the call controls to end viewing without ending voice.
+Use **Stop** in the call controls, the account-wide sharing notice, or the Mac sharing panel to end viewing without ending voice.
 Stop cannot take back frames already sent, and GPT-Live can still use the earlier view as historical context in the same speech session.
-Every new share requires a fresh approval in the Mac picker.
-MindRoom does not add screen pixels to chat or transcripts, but ordinary text and tool history may describe what was on screen.
+Every new share requires fresh approval in the Mac screen picker or the in-call camera dialog.
+MindRoom does not add shared pixels to chat or transcripts, but ordinary text and tool history may describe what was visible.
 After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
 
 **Live actions are separate.**
-On any call profile, once the agent verifies a request for either sharing mode, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
-Only a shared window can be controlled, with a [compatible Desktop Helper](development.md#native-shells), pairing and an active Computer Access grant.
+On any call profile, once the agent verifies a sharing request, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
+Live actions work only with supported apps’ windows, a [compatible Desktop Helper](development.md#native-shells), pairing and an active Computer Access grant.
 Choose **Allow live desktop actions** and physically click the Mac helper's confirmation.
 Commands and replies remain end-to-end encrypted separately from call media.
 For a profile with `native_video: true`, paired actions require a delegate eligible to receive stills, even though native viewing itself does not.

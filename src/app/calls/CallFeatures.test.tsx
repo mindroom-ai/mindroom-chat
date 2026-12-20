@@ -2,9 +2,12 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ClientBindAtoms } from '../shell/ClientBindAtoms';
 import { CallFeatures } from './CallFeatures';
-import { activeCallAtom, type ActiveCall } from './callStore';
+import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from './callStore';
+import { getCallWindowSettingsAtom } from './window/callWindowState';
 import { CallTranscription } from './transcription/CallTranscription';
 import { startAgentCall } from './agent/agentCaller';
 
@@ -48,6 +51,7 @@ vi.mock('./agent/AgentCallFailureNotice', () => ({
 }));
 // Transcription has tests of its own; here it only has to be there.
 vi.mock('./transcription/CallTranscription', () => ({ CallTranscription: vi.fn(() => null) }));
+vi.mock('./transcription/AgentCallTranscript', () => ({ AgentCallTranscript: () => null }));
 vi.mock('./agent/agentCaller', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./agent/agentCaller')>()),
   startAgentCall: vi.fn(),
@@ -63,9 +67,11 @@ const mount = (store: ReturnType<typeof createStore>) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <ClientBindAtoms>
-          <CallFeatures />
-        </ClientBindAtoms>
+        <MemoryRouter>
+          <ClientBindAtoms>
+            <CallFeatures />
+          </ClientBindAtoms>
+        </MemoryRouter>
       </Provider>
     );
   });
@@ -99,6 +105,39 @@ afterEach(() => {
 });
 
 describe('CallFeatures', () => {
+  it('offers a direct camera Stop even when the selected docked call panel has no visible controls', () => {
+    const store = createStore();
+    const { active } = runningCall();
+    const stop = vi.fn();
+    const state = {
+      ...active.call.getState(),
+      visualSource: 'camera',
+      visualMode: 'openai_live_video',
+      copilotShare: { trackSid: 'TR_camera' },
+    };
+    Object.assign(active.call, { getState: () => state, stopAgentVisualShare: stop });
+    store.set(activeCallAtom, { ...active, kind: 'agent' });
+    store.set(getCallWindowSettingsAtom(client.getSafeUserId()), { mode: 'docked' });
+    store.set(callPanelRoomAtom, active.call.room.roomId);
+    const view = render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={[`/home/${encodeURIComponent(active.call.room.roomId)}`]}>
+          <Routes>
+            <Route path="/home/:roomIdOrAlias" element={<CallFeatures />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+    try {
+      expect(screen.getByRole('status').textContent).toMatch(/OpenAI live view: camera/i);
+      fireEvent.click(screen.getByRole('button', { name: 'Stop Camera' }));
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      localStorage.clear();
+    }
+  });
+
   it('ends the call for good when the page goes into the back/forward cache', () => {
     const store = createStore();
     const unmount = mount(store);
@@ -178,7 +217,7 @@ describe('CallFeatures', () => {
     expect(store.get(activeCallAtom)).toBeUndefined();
   });
 
-  it('takes an agent call up again with the camera it had', async () => {
+  it('takes an agent call up again without restoring its old camera', async () => {
     const roomId = '!agentcall:calls.test';
     client.rooms.set(roomId, {
       roomId,
@@ -207,9 +246,10 @@ describe('CallFeatures', () => {
       expect(startAgentCall).toHaveBeenCalledWith(
         client,
         expect.any(Function),
-        expect.objectContaining({ agentUserId: '@mindroom_helper:calls.test', video: true })
+        expect.objectContaining({ agentUserId: '@mindroom_helper:calls.test', microphone: true })
       )
     );
+    expect(vi.mocked(startAgentCall).mock.lastCall?.[2]).not.toHaveProperty('video');
     unmount();
   });
 

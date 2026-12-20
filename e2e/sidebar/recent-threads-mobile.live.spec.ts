@@ -805,12 +805,16 @@ test.describe('persistent thread navigation', () => {
         await expect(forMe).toHaveAttribute('aria-pressed', 'true');
         await forMe.click();
         await expect(forMe).toHaveAttribute('aria-pressed', 'false');
-        await getThreadButton(page, fixtures[0]!.rootBody).hover();
-        await section.getByRole('button', { name: 'Pin thread', exact: true }).click();
-        await expect(section.getByRole('button', { name: 'Unpin thread' })).toHaveAttribute(
-          'aria-pressed',
-          'true'
-        );
+        const thread = getThreadButton(page, fixtures[0]!.rootBody);
+        const spaceUrl = page.url();
+        await thread.hover();
+        await section.getByRole('button', { name: 'Not for me', exact: true }).click();
+        await expect(thread).toHaveCount(0);
+        await expect(page).toHaveURL(spaceUrl);
+        const notice = page.locator('[data-thread-ignore-undo="true"]');
+        await notice.getByRole('button', { name: 'Undo', exact: true }).click();
+        await expect(section.getByRole('button', { name: 'Needs you · 1' })).toBeVisible();
+        await expect(thread).toBeVisible();
         await liveToggle.click();
         await expect(liveList).toHaveCount(0);
         await expect(outsideLink).toBeInViewport();

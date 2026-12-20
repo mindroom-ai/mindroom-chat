@@ -32,7 +32,7 @@ const keys = { account_key: accountKey, share_id: shareId };
 const packet = 'YWJj';
 const send = { kind: 'packet', shareId, packet };
 const event = { v: 2, type: 'live_desktop_packet', ...keys, packet };
-const source = { kind: 'window', windowId: 45, appId: 'org.example.Editor', pid: 999 } as const;
+const source = { kind: 'window', windowId: 45, appId: 'com.apple.TextEdit', pid: 999 } as const;
 
 function setup() {
   const frame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/`, send: vi.fn() };
@@ -382,6 +382,22 @@ describe('live desktop IPC', () => {
     expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: closed }));
     expect(bridge.request).toHaveBeenCalledTimes(2);
     expect((await request(eligible)).ok).toBe(false);
+  });
+
+  it('does not turn newly viewable apps into control targets even with computer scope', async () => {
+    const { capture, request, grant, bridge } = setup();
+    grant.control_scope = 'computer';
+    for (const appId of [
+      'com.apple.Terminal',
+      'chat.mindroom.app',
+      'com.1password.1password',
+      'com.apple.SecurityAgent',
+    ]) {
+      capture.getCopilotCapture.mockReturnValue({ shareId, source: { ...source, appId } });
+      expect((await request(eligible)).ok).toBe(false);
+      expect((await request(open)).ok).toBe(false);
+    }
+    expect(bridge.request).not.toHaveBeenCalled();
   });
 
   it('only offers a pinned window, even with computer scope or a later source switch', async () => {

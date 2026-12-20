@@ -343,7 +343,11 @@ const LazyThreadView = lazy(() =>
  * `defaultPrevented`).
  */
 export const ThreadView = (props: { room: Room; threadId: string }) =>
-  createElement(Suspense, { fallback: null }, createElement(LazyThreadView, props));
+  createElement(
+    Suspense,
+    { fallback: null },
+    createElement(LazyThreadView, { ...props, pluginView: true })
+  );
 
 const LazyThreadBoard = lazy(() =>
   import('../app/threads/board/ThreadBoard').then((module) => ({ default: module.ThreadBoard }))

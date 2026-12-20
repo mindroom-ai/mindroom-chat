@@ -1,5 +1,5 @@
 "NSLocalNetworkUsageDescription" = "MindRoom doit se connecter à votre serveur Matrix local.";
 "NSMicrophoneUsageDescription" = "MindRoom a besoin d'accéder au microphone pour enregistrer des messages vocaux et passer des appels vocaux.";
-"NSCameraUsageDescription" = "MindRoom a besoin d'accéder à la caméra pour prendre des photos et des vidéos à envoyer dans les discussions.";
+"NSCameraUsageDescription" = "MindRoom a besoin d'accéder à la caméra pour prendre des photos et des vidéos à envoyer dans les discussions. Vous pouvez aussi choisir de partager votre vidéo en direct pendant les appels.";
 "NSPhotoLibraryUsageDescription" = "MindRoom a besoin d'accéder à la photothèque pour vous permettre de partager des photos et des vidéos dans les discussions.";
 "NSPhotoLibraryAddUsageDescription" = "MindRoom a besoin de votre autorisation pour enregistrer les images et les vidéos des discussions dans votre photothèque.";

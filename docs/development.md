@@ -128,6 +128,9 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
   In both versions, only Start and Stop for unencrypted media add `media_e2ee: false`.
   The positive `io.mindroom.screen_share_ready.v2` reply lets the Mac begin capture, while `io.mindroom.screen_share_ack.v2` acknowledges the first admitted sample or rejects the share.
   The v2 replies carry the same fields as each other and neither carries `media_e2ee`.
+  Camera sharing also requires `io.mindroom.native_camera: true` in the agent device's call membership.
+  For camera, v2 Start, Stop, Ready and ACK include `source: 'camera'`; screen sharing omits `source`.
+  The generated camera track stays blank until Chat verifies the agent device's Ready reply.
   Both modes publish a generated video-only track in the existing MatrixRTC call and stop if the agent does not confirm a sample within 15 seconds of selection.
   Capture is limited to 1280 pixels on the longest side, polls at up to 4 Hz, and resends an unchanged picture about once a second when the caller is quiet.
   Chat requests H.264 without a backup codec or simulcast, with a 1.5 Mbps bitrate ceiling and a 5 fps encoding cap.

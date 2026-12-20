@@ -54,7 +54,8 @@ export const mintLoginToken = async (username: string): Promise<string> =>
  * and matrix.org, so without this the slot's server counts as one the deployment does not offer.
  */
 export const listSlotHomeserver = async (page: Page): Promise<void> => {
-  await page.route('**/config.json', async (route) => {
+  // Context routing catches the service worker's config fetch after the SSO redirect.
+  await page.context().route('**/config.json', async (route) => {
     const response = await route.fetch();
     const config = (await response.json()) as { homeserverList?: string[] };
     await route.fulfill({

@@ -1,0 +1,41 @@
+import { useTranslation } from 'react-i18next';
+import type { CallState } from './RoomCall';
+
+const sources = {
+  window: 'featureUi.calls.visual.window',
+  display: 'featureUi.calls.visual.display',
+  camera: 'featureUi.calls.visual.camera',
+} as const;
+
+export function useVisualShareStatus(state: CallState) {
+  const { t } = useTranslation();
+  const { copilotStatus, copilotShare, visualMode, visualSource } = state;
+  const selecting = copilotStatus === 'selecting';
+  const connecting = copilotStatus === 'publishing' || selecting;
+  if (!connecting && !copilotShare) return undefined;
+  const source = visualSource ? t(sources[visualSource]) : undefined;
+  const text = source
+    ? t(
+        connecting
+          ? 'featureUi.calls.visual.connecting'
+          : visualMode === 'openai_live_video'
+            ? 'featureUi.calls.visual.live'
+            : 'featureUi.calls.visual.stills',
+        { source }
+      )
+    : t(
+        selecting
+          ? 'featureUi.calls.panel.shareSelecting'
+          : connecting
+            ? 'featureUi.calls.panel.nativeScreenShareConnecting'
+            : 'featureUi.calls.visual.screen'
+      );
+  const stopLabel = t(
+    visualSource === 'camera'
+      ? 'featureUi.call.controls.stopCamera'
+      : selecting
+        ? 'featureUi.calls.panel.shareCancel'
+        : 'featureUi.call.controls.stopScreenshare'
+  );
+  return { source, text, stopLabel };
+}

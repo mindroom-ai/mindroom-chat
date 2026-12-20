@@ -49,6 +49,8 @@ import { allowMembersToCall, readCallAccess, type CallAccess } from './callAcces
 import { liveCallRequest, type LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
 import { CallControl, DeviceControl, ScreenShareControl } from './CallControls';
+import { AgentCameraControl, AgentCameraPreview } from './AgentVisualShare';
+import { useVisualShareStatus } from './useVisualShareStatus';
 import { CallMemberAvatar } from './CallTile';
 import { CallStage } from './CallStage';
 import { hasVideo, pickScope, type StageView } from './stageLayout';
@@ -218,6 +220,8 @@ const SHARE_PROBLEM_KEYS = {
   stopped: 'featureUi.calls.panel.nativeScreenShareStopped',
   agent: 'featureUi.calls.panel.shareAgentError',
   'live-unconfirmed': 'featureUi.calls.panel.shareLiveUnconfirmed',
+  'camera-unavailable': 'featureUi.calls.visual.cameraUnavailable',
+  'camera-stopped': 'featureUi.calls.panel.cameraStopped',
 } as const;
 
 /** MindRoom starts its notices with "Voice call error:"; the panel names the error itself. */
@@ -269,11 +273,14 @@ function JoinedCall({
     .map(({ flag }) => flag)
     .join();
   const { copilotStatus } = state;
+  const visualStatus = useVisualShareStatus(state);
   const selectingShare = copilotStatus === 'selecting';
   const startingShare = selectingShare || copilotStatus === 'publishing';
   const shareProblem = startingShare ? undefined : copilotStatus;
   const liveShare =
-    agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
+    agentCall && state.visualSource === 'window' && state.copilotShare?.agentUserId === agentUserId
+      ? state.copilotShare
+      : undefined;
   const live =
     state.liveDesktop?.shareId === liveShare?.shareId ? state.liveDesktop?.state : undefined;
   // Controls belong to the current share. An unconfirmed helper close outlives its capture.
@@ -332,7 +339,7 @@ function JoinedCall({
   const microphoneIcon = state.microphone ? Icons.Mic : Icons.MicMute;
   const webScreenShareAvailable = browserSharesScreens();
   const nativeScreenShareAvailable = !agentCall && isNativeScreenShareAvailable();
-  const stoppingShare = state.screenShare || startingShare;
+  const stoppingShare = state.screenShare || (startingShare && state.visualSource !== 'camera');
   const screenShareLabel = t(
     SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
   );
@@ -369,7 +376,7 @@ function JoinedCall({
               : screenShareLabel
         }
         icon={Icons.ScreenShare}
-        pressed
+        pressed={state.screenShare}
         onClick={stopShare}
       />
     );
@@ -382,7 +389,7 @@ function JoinedCall({
         }
         icon={Icons.ScreenShare}
         disabled={state.phase !== 'connected'}
-        held={state.copilotWaiting}
+        held={state.copilotWaiting || state.visualSource === 'camera'}
         onClick={() => void call.setScreenShare(true)}
       />
     );
@@ -476,15 +483,19 @@ function JoinedCall({
           off={!state.microphone}
           onClick={toggleMicrophone}
         />
-        <CallControl
-          label={
-            state.camera
-              ? t('featureUi.call.controls.stopCamera')
-              : t('featureUi.call.controls.startCamera')
-          }
-          icon={state.camera ? Icons.VideoCamera : Icons.VideoCameraMute}
-          onClick={() => void call.setCamera(!state.camera)}
-        />
+        {agentCall ? (
+          <AgentCameraControl call={call} state={state} />
+        ) : (
+          <CallControl
+            label={
+              state.camera
+                ? t('featureUi.call.controls.stopCamera')
+                : t('featureUi.call.controls.startCamera')
+            }
+            icon={state.camera ? Icons.VideoCamera : Icons.VideoCameraMute}
+            onClick={() => void call.setCamera(!state.camera)}
+          />
+        )}
         {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
         {liveShare && showLive && (
           <KitButton
@@ -520,6 +531,7 @@ function JoinedCall({
         />
         <TranscriptionControls room={call.room} />
         <DeviceControl
+          cameraDisabled={state.visualSource === 'camera' && !state.copilotShare}
           chosen={state.devices}
           onChoose={(kind, id) => void call.setDevice(kind, id)}
         />
@@ -563,6 +575,11 @@ function JoinedCall({
     // then. The bar says what went wrong as the expanded view's notice does: why the call stopped,
     // or why the microphone it just turned on stays off.
     status: problem,
+    visual: visualStatus && {
+      ...visualStatus,
+      camera: state.visualSource === 'camera',
+      stop: () => void call.setScreenShare(false),
+    },
     closes: finished,
     controls: finished ? (
       <KitButton onClick={dismissCall}>
@@ -621,13 +638,8 @@ function JoinedCall({
         </Notice>
       )}
       {liveNotice && <Notice>{t(liveNotice)}</Notice>}
-      {startingShare && (
-        <Notice info>
-          {selectingShare
-            ? t('featureUi.calls.panel.shareSelecting')
-            : t(NATIVE_SCREEN_SHARE_STATUS_KEYS.connecting)}
-        </Notice>
-      )}
+      {visualStatus && <Notice info>{visualStatus.text}</Notice>}
+      {state.visualSource === 'camera' && <AgentCameraPreview call={call} state={state} />}
       {shareProblem && (
         <Notice
           action={
