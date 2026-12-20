@@ -140,9 +140,11 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!reservation) return 'policy-deferred';
     let committedCount = 0;
     try {
-      const observed = await captureRecallObservation(sessionId, mx, room);
+      let observed;
       let response;
       try {
+        observed = await captureRecallObservation(sessionId, mx, room);
+        if (!observed.current()) return 'policy-deferred';
         response = await mx.createMessagesRequest(
           job.roomId,
           fromToken,
@@ -170,10 +172,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             beforeTokenForEarliest: response.end ?? null,
             writeLease,
             roomTailLoaded: true,
+            recallObservation: observed.forEvents(chunk),
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
-          if (!signal.aborted && isCacheStoreWriteLeaseCurrent(writeLease))
-            await observed.confirm(chunk);
           onCommitted(page?.events);
         } catch {
           return 'continuation-deferred';

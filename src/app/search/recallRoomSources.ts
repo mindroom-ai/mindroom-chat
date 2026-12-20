@@ -69,13 +69,13 @@ export const createRecallRoomSources = (
   const { roomId } = room;
   const memberId = recallMembership(mx, room)?.getId();
   const decryptions = watchRecallDecryptions(mx, onDecrypted);
-  let access: { generation: string | null | undefined } | undefined;
+  let generation: string | null | undefined;
   const admit = (ids: readonly string[]) =>
-    filterRecallObservations(sessionId, roomId, access?.generation, ids);
+    filterRecallObservations(sessionId, roomId, generation ?? null, ids);
   return {
     membershipCurrent: () => memberId === recallMembership(mx, room)?.getId(),
     bind: async () => {
-      access ??= { generation: await bindRecallAccess(sessionId, mx, room) };
+      if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
     },
     admit,
     read: (ids: string[]) =>

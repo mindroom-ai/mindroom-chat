@@ -110,7 +110,8 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
 A bounded worker indexes text in memory, including readable encrypted messages, and the client verifies the original target under the current room lease before opening it.
 Cache pages and committed changes can fill gaps without fetching history on a keystroke.
-When room access changes, the cache retains its history but recall requires new evidence from authenticated sync or a downloaded server page for each source.
+When room access changes or a legacy download lacks a recorded grant, the cache retains its history but recall requires fresh evidence from authenticated sync or a downloaded server page for each source.
+A history page commits its receipts and download checkpoint together, so a failed storage write can be retried.
 A local cache rewrite cannot grant that access.
 
 The v10 cache adds one optional vector store for meaning search, keyed by room, canonical result and passage offset.

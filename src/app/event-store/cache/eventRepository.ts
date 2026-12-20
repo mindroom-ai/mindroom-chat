@@ -1,3 +1,4 @@
+import type { RecallObservation } from './db/cacheStoreRecallAccess';
 export {
   bindRecallAccess,
   filterRecallObservations,
@@ -1335,6 +1336,7 @@ export const persistRoomChunkWithPreferLive = async ({
   mappedEvents,
   roomScopeEventIds,
   offlineProgressPatch,
+  recallObservation,
   skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
@@ -1351,6 +1353,8 @@ export const persistRoomChunkWithPreferLive = async ({
   roomScopeEventIds?: ReadonlySet<string>;
   skipEvictionCheck?: boolean;
   offlineProgressPatch?: RoomOfflineProgressPatch;
+  /** Only a transport owner may supply this, never a local replay. */
+  recallObservation?: RecallObservation;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
   const mapper = mx.getEventMapper({ decrypt: false });
@@ -1528,6 +1532,7 @@ export const persistRoomChunkWithPreferLive = async ({
     roomSave,
     threadSaves,
     skipEvictionCheck,
+    recallObservation,
     offlineProgressPatch: (current) => {
       const patch =
         typeof offlineProgressPatch === 'function'

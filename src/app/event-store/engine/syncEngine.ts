@@ -1,4 +1,9 @@
-import { captureRecallObservation, revokeRecallAccess } from '../cache/db/cacheStoreRecallAccess';
+import {
+  captureRecallObservation,
+  collectRecallSourceIds,
+  recordRecallSync,
+  revokeRecallAccess,
+} from '../cache/db/cacheStoreRecallAccess';
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
@@ -292,7 +297,7 @@ export const createSyncEngine = ({
   // SDK does not hold is on no timeline either: a thread reply the server deleted, which /relations
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
-  const syncObservations = new Map<Room, MatrixEvent[]>();
+  const syncObservations = new Map<Room, Set<string>>();
   const handleUnplacedEvent = (event: MatrixEvent) => {
     if (!liveMode || event.status) return;
     const roomId = event.getRoomId();
@@ -305,17 +310,20 @@ export const createSyncEngine = ({
       matchesEnum(event.getWireType?.(), EventType.RoomMessageEncrypted)
     ) {
       const batch = syncObservations.get(room);
-      if (batch) batch.push(event);
+      const ids = collectRecallSourceIds(event.event);
+      if (batch) ids.forEach((id) => batch.add(id));
       else {
-        const events = [event];
-        syncObservations.set(room, events);
+        const sources = new Set(ids);
+        syncObservations.set(room, sources);
         const observation = captureRecallObservation(sessionId, mx, room);
         queueMicrotask(() => {
           syncObservations.delete(room);
-          void observation.then(({ confirm }) => {
-            if (started) return confirm(events.map((item) => item.event));
-            return undefined;
-          });
+          void observation
+            .then(({ forIds }) => {
+              if (started) return recordRecallSync(sessionId, room.roomId, forIds(sources));
+              return undefined;
+            })
+            .catch(() => undefined);
         });
       }
     }

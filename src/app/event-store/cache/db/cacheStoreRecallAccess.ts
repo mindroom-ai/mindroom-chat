@@ -18,7 +18,7 @@ const receiptScope = (id: string) => `${ACCESS}|${id}`;
 export type RecallAccessRecord = {
   memberId: string | null;
   memberTs: number;
-  /** No generation is needed until the original access is lost. */
+  /** Absent only on legacy records, whose rows have no recall grant. */
   generation?: string;
 };
 
@@ -37,27 +37,29 @@ export const recallMembership = (mx: MatrixClient, room: Room) =>
 export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room: Room) {
   const member = recallMembership(mx, room);
   const memberId = member?.getId();
-  const generation = await updateAccess(sessionId, room.roomId, (previous) => {
+  if (!member || !memberId) return null;
+  const access = await updateAccess(sessionId, room.roomId, (previous) => {
     if (
       isClientDeactivated(mx) ||
       mx.getRoom(room.roomId) !== room ||
       recallMembership(mx, room) !== member
     )
       return previous;
-    if (!member || !memberId || previous?.memberId === memberId) return previous;
+    if (previous?.memberId === memberId && previous.generation) return previous;
     // A stale sync snapshot in another tab must not replace a newer authenticated membership.
     if (previous && member.getTs() < previous.memberTs) return previous;
     const profileUpdate =
+      previous?.memberId &&
       member.getPrevContent().membership === 'join' &&
-      member.getUnsigned().replaces_state === previous?.memberId;
+      member.getUnsigned().replaces_state === previous.memberId;
     return {
       memberId,
       memberTs: member.getTs(),
-      generation: previous && !profileUpdate ? crypto.randomUUID() : previous?.generation,
+      // Legacy caches have no proof linking their rows to this membership.
+      generation: (profileUpdate && previous?.generation) || crypto.randomUUID(),
     };
   });
-  // An unknown/stale membership may only read a cache whose access has never changed.
-  return generation?.memberId === memberId ? generation?.generation : generation ? null : undefined;
+  return access?.memberId === memberId ? (access.generation ?? null) : null;
 }
 
 /** Called by the sync owner even if recall is disabled. Keep the old rows, but not their grant. */
@@ -126,82 +128,105 @@ async function updateAccess(
   return next;
 }
 
-/** Receipt writing is separate from local cache saves: only transport owners call it. */
-async function recordRecallObservations(
+export type RecallObservation = {
+  generation: string;
+  ids: string[];
+  current: () => boolean;
+};
+
+/** Schedule receipts in the caller's transaction. Undefined means the grant was revoked. */
+export const scheduleRecallReceipts = (
+  meta: IDBObjectStore,
+  roomId: string,
+  { generation, ids, current }: RecallObservation,
+  complete: (ids?: string[]) => void
+) => {
+  const request = meta.get(buildMetaKey(roomId, ACCESS));
+  request.onsuccess = () => {
+    const access = (request.result as CachedMetaRecord | undefined)?.recallAccess;
+    if (!current() || generation !== access?.generation) {
+      complete();
+      return;
+    }
+    for (const id of ids) {
+      const scope = receiptScope(id);
+      meta.put({
+        metaKey: buildMetaKey(roomId, scope),
+        roomId,
+        scope,
+        recallGeneration: generation,
+        updatedAt: Date.now(),
+      } satisfies CachedMetaRecord);
+    }
+    complete(ids);
+  };
+};
+
+/** Only for authenticated sync. Downloaded pages commit receipts with the cache save. */
+export async function recordRecallSync(
   sessionId: string,
   roomId: string,
-  generation: string | null | undefined,
-  ids: readonly string[],
-  current: () => boolean
+  observation: RecallObservation | undefined
 ) {
-  if (!generation || !ids.length || !current()) return;
+  if (!observation?.ids.length || !observation.current()) return;
   const db = await open(sessionId);
   const txn = db.transaction(META_STORE, 'readwrite');
   const done = transactionComplete(txn);
-  const meta = txn.objectStore(META_STORE);
-  let admitted = false;
-  const request = meta.get(buildMetaKey(roomId, ACCESS));
-  request.onsuccess = () => {
-    const access = request.result as CachedMetaRecord | undefined;
-    admitted = current() && generation === access?.recallAccess?.generation;
-    if (admitted)
-      for (const id of ids) {
-        const scope = receiptScope(id);
-        meta.put({
-          metaKey: buildMetaKey(roomId, scope),
-          roomId,
-          scope,
-          recallGeneration: generation,
-          updatedAt: Date.now(),
-        } satisfies CachedMetaRecord);
-      }
-  };
+  let admitted: string[] | undefined;
+  scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids) => {
+    admitted = ids;
+  });
   await done;
-  if (admitted) notifyHistoryCacheChange(sessionId, { roomId, ids: [...ids] });
+  if (admitted?.length) notifyHistoryCacheChange(sessionId, { roomId, ids: admitted });
 }
 
-/** For rejoined rooms, admit only IDs observed under this generation. */
+/** Admit only IDs verified for the current generation, including across tabs. */
 export async function filterRecallObservations(
   sessionId: string,
   roomId: string,
-  generation: string | null | undefined,
+  generation: string | null,
   ids: readonly string[]
 ): Promise<ReadonlySet<string>> {
-  if (generation === undefined) return new Set(ids);
-  if (generation === null || !ids.length) return new Set();
+  if (!generation || !ids.length) return new Set();
   const db = await open(sessionId);
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
-  const observed = await Promise.all(
-    ids.map(async (id) => {
-      const row = (await requestResult(meta.get(buildMetaKey(roomId, receiptScope(id))))) as
-        CachedMetaRecord | undefined;
-      return row?.recallGeneration === generation ? id : undefined;
-    })
-  );
+  const [access, observed] = await Promise.all([
+    requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, ACCESS))),
+    Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const row = await requestResult<CachedMetaRecord | undefined>(
+          meta.get(buildMetaKey(roomId, receiptScope(id)))
+        );
+        return row?.recallGeneration === generation ? id : undefined;
+      })
+    ),
+  ]);
+  if (access?.recallAccess?.generation !== generation) return new Set();
   return new Set(observed.filter((id): id is string => id !== undefined));
 }
 
-/** Pin the membership before starting an authenticated history request, not after it returns. */
+/** Pin the membership before starting an authenticated request, not after it returns. */
 export async function captureRecallObservation(sessionId: string, mx: MatrixClient, room: Room) {
   const member = recallMembership(mx, room);
-
   const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
+  const generation = member ? await bindRecallAccess(sessionId, mx, room) : null;
   const current = () =>
     !isClientDeactivated(mx) &&
     isCacheStoreWriteLeaseCurrent(lease) &&
-    (!member || (mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
-  const generation = member ? await bindRecallAccess(sessionId, mx, room).catch(() => null) : null;
-  const confirm = (events: readonly Partial<IEvent>[]) =>
-    recordRecallObservations(
-      sessionId,
-      room.roomId,
-      generation,
-      events.flatMap((event) =>
-        [event.event_id, getSameSenderBundledEdit(event)?.event_id].filter(
-          (id): id is string => !!id && !id.startsWith('~')
-        )
-      ),
-      current
-    ).catch(() => undefined);
-  return { current, confirm };
+    (!member ||
+      (!!generation && mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
+  const forIds = (ids: Iterable<string>): RecallObservation | undefined =>
+    generation ? { generation, current, ids: [...new Set(ids)] } : undefined;
+  return {
+    current,
+    forIds,
+    forEvents: (events: readonly Partial<IEvent>[]) =>
+      forIds(events.flatMap(collectRecallSourceIds)),
+  };
 }
+
+/** Only take IDs from the authenticated input, never revisions merged in from the cache. */
+export const collectRecallSourceIds = (event: Partial<IEvent>) =>
+  [event.event_id, getSameSenderBundledEdit(event)?.event_id].filter(
+    (id): id is string => !!id && !id.startsWith('~')
+  );

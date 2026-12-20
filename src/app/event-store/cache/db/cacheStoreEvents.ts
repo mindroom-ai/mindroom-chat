@@ -1,4 +1,5 @@
 import { purgeRecallVectors } from './cacheStoreRecall';
+import { scheduleRecallReceipts, type RecallObservation } from './cacheStoreRecallAccess';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
@@ -1668,6 +1669,7 @@ type ChunkProgress = {
   skipEvictionCheck?: boolean;
   writeLease: CacheStoreWriteLease;
   offlineProgressPatch?: RoomOfflineProgressPatch;
+  recallObservation?: RecallObservation;
 };
 
 const pendingThreadSaves = new Map<string, Map<string, QueuedThreadSave[]>>();
@@ -1734,7 +1736,8 @@ const saveCacheScopes = async (
     let changed: string[] | undefined;
     try {
       if (!writable()) return false;
-      const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
+      const hasCheckpoint = chunk?.offlineProgressPatch || chunk?.recallObservation;
+      const hasWrites = room || writes.some(hasCurrentLease) || hasCheckpoint;
       if (!hasWrites) return true;
       const owners = [
         ...(room?.attachmentOwners ?? []),
@@ -1743,7 +1746,7 @@ const saveCacheScopes = async (
       changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
         if (!writable()) return Promise.resolve(undefined);
         const ready = writes.filter(hasCurrentLease);
-        return room || ready.length || chunk?.offlineProgressPatch
+        return room || ready.length || hasCheckpoint
           ? runSaveRoomAndThreadBatchTxn(db, sessionId, roomId, room, ready, scope, chunk)
           : Promise.resolve([]);
       });
@@ -1777,6 +1780,7 @@ export const saveRoomChunkToCacheCommitted = async ({
   threadSaves = [],
   writeLease,
   offlineProgressPatch,
+  recallObservation,
   skipEvictionCheck,
 }: ChunkProgress & {
   sessionId: string;
@@ -1793,6 +1797,7 @@ export const saveRoomChunkToCacheCommitted = async ({
       return saveCacheScopes(sessionId, roomId, roomSave, entries, {
         writeLease,
         offlineProgressPatch,
+        recallObservation,
         skipEvictionCheck,
       });
     });
@@ -1901,6 +1906,7 @@ const runSaveRoomAndThreadBatchTxn = (
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
     let exhausted: boolean | undefined;
     const historyChanges = new Set<string>();
+    let recallReceipts: string[] = [];
     const changed = new Set<string>();
     const fail = () => {
       /* Request errors abort the transaction; wait for onabort. */
@@ -2051,6 +2057,12 @@ const runSaveRoomAndThreadBatchTxn = (
           .get(save)
           ?.forEach((owner) => writeAttachmentOwner(transaction, owner, pendingOwners))
       );
+      if (chunk?.recallObservation) {
+        scheduleRecallReceipts(metaStore, roomId, chunk.recallObservation, (ids) => {
+          if (!ids) abortTransaction(transaction);
+          else recallReceipts = ids;
+        });
+      }
       if (chunk?.offlineProgressPatch) {
         const { offlineProgressPatch, writeLease } = chunk;
         const metaKey = buildMetaKey(roomId, OFFLINE_SCOPE);
@@ -2119,7 +2131,7 @@ const runSaveRoomAndThreadBatchTxn = (
     transaction.oncomplete = () => {
       notifyHistoryCacheChange(sessionId, {
         roomId,
-        ids: [...historyChanges],
+        ids: [...new Set([...historyChanges, ...recallReceipts])],
         exhausted,
       });
       if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))

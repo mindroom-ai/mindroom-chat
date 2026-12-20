@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
-import { IDBFactory } from 'fake-indexeddb';
-import { Direction, MatrixEvent } from 'matrix-js-sdk';
-import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { createClient, Direction, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient } from 'matrix-js-sdk';
 import { saveAttachmentOwner } from '../../cache/__tests__/attachmentFixtures';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { enqueueRoomDeepHistoryJob } from '../deepHistoryJob';
@@ -15,6 +15,11 @@ import {
   resetCacheStoreForTesting,
 } from '../../cache/db';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
+import {
+  bindRecallAccess,
+  filterRecallObservations,
+  revokeRecallAccess,
+} from '../../cache/db/cacheStoreRecallAccess';
 import { readRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import {
   clearThreadOpenSeedSnapshotsForTests,
@@ -456,4 +461,70 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
     const cached = await loadCachedRoomEvent(SESSION_ID, room.roomId, '$original');
     expect(cached?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
   });
+});
+
+it('does not advance past a final page if its recall receipts fail to commit', async () => {
+  const sessionId = 'recall-page-atomic';
+  const roomId = '!room:mindroom.chat';
+  const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
+  const reader = mx.getSafeUserId();
+  const room = new Room(roomId, mx, reader);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: 'm.room.member',
+      room_id: roomId,
+      sender: reader,
+      state_key: reader,
+      event_id: '$joined',
+      origin_server_ts: 1,
+      content: { membership: 'join' },
+    }),
+  ]);
+  room.updateMyMembership(KnownMembership.Join);
+  vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+  const request = vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+    start: 'initial',
+    chunk: [
+      {
+        event_id: '$last',
+        origin_server_ts: 3,
+        type: 'm.room.message',
+        sender: reader,
+        room_id: roomId,
+        content: { msgtype: 'm.text', body: 'Last page' },
+      },
+    ],
+  });
+  await revokeRecallAccess(sessionId, roomId);
+  await bindRecallAccess(sessionId, mx, room);
+  const put = IDBObjectStore.prototype.put;
+  let failed = false;
+  const writes = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey
+  ) {
+    const write = put.call(this, value, key);
+    if (!failed && value && typeof value === 'object' && 'recallGeneration' in value) {
+      failed = true;
+      write.addEventListener('success', () => this.transaction.abort(), { once: true });
+    }
+    return write;
+  });
+  const args = { mx, sessionId, roomId, scheduler: createBackfillScheduler({ mx }) };
+  try {
+    await expect(deepHistory(args)).rejects.toThrow('cache chunk did not commit');
+    expect(failed).toBe(true);
+    expect((await readRoomOfflineProgress(sessionId, roomId)).exhausted).not.toBe(true);
+    expect(await loadCachedRoomEvent(sessionId, roomId, '$last')).toBeUndefined();
+    await expect(deepHistory(args)).resolves.toMatchObject({ exhausted: true });
+    expect(request.mock.calls.map(([, from]) => from)).toEqual([null, null]);
+    const generation = await bindRecallAccess(sessionId, mx, room);
+    expect(await filterRecallObservations(sessionId, roomId, generation, ['$last'])).toEqual(
+      new Set(['$last'])
+    );
+  } finally {
+    writes.mockRestore();
+    request.mockRestore();
+  }
 });

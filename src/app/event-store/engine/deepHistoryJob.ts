@@ -99,9 +99,9 @@ export const enqueueRoomDeepHistoryJob = ({
           beforeTokenForEarliest: response.end ?? null,
           roomTailLoaded: !gap,
           offlineProgressPatch,
+          recallObservation: observed.forEvents(chunk),
           skipEvictionCheck,
         });
-        if (current()) await observed.confirm(chunk);
         committedCount = chunk.length;
         return current() ? { events: saved?.events ?? [], exhausted: !next } : undefined;
       } finally {

@@ -1,6 +1,7 @@
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   isThreadSummaryContent,
+  isUndecrypted,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
@@ -105,7 +106,13 @@ export async function projectRecallBatch(
     const event = all.get(id);
     const root = threadRoot(event);
     const rootEvent = root ? all.get(root) : undefined;
-    if (event && root && root !== id && !rootEvent && !removed.has(root))
+    if (
+      event &&
+      root &&
+      root !== id &&
+      (!rootEvent || isUndecrypted(rootEvent)) &&
+      !removed.has(root)
+    )
       addTo(projection.deferred, root, id);
     const message =
       event &&
