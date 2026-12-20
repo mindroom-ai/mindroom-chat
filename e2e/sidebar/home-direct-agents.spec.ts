@@ -591,10 +591,9 @@ test('browses and filters Home lists without losing conversations or Direct Mess
       ]);
       await drawer.getByRole('tab', { name: /^Agents(?:,|$)/ }).tap();
       const phoneAgents = drawer.getByTestId('home-agents-section');
-      await checkRows([
-        roomLink(phoneAgents, devDm),
-        phoneAgents.getByRole('button', { name: /TriageBot/ }),
-      ]);
+      await checkRows([roomLink(phoneAgents, devDm)]);
+      await drawer.getByRole('textbox', { name: 'Filter agents' }).fill('triagebot');
+      await checkRows([phoneAgents.getByRole('button', { name: /TriageBot/ })]);
     } finally {
       await phone.close();
     }

@@ -438,7 +438,10 @@ test.describe('persistent thread navigation', () => {
               .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
               .toBe('50%');
           } else {
-            await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * size.zoom) / 100}px`);
+            await expect(page.locator('html')).toHaveCSS(
+              'font-size',
+              `${(16 * size.zoom) / 100}px`
+            );
           }
           await expect(live).toBeAttached({ timeout: 30_000 });
           await live.click({ trial: true });
@@ -448,10 +451,9 @@ test.describe('persistent thread navigation', () => {
           expect.soft(liveBox.width).toBeGreaterThanOrEqual(44);
           await expectNoCompetingHits(live);
           await outside.click({ trial: true });
-          expect.soft((await bounds(outside)).height, 'Open elsewhere link').toBeCloseTo(
-            Math.max(44, scaledRow),
-            0
-          );
+          expect
+            .soft((await bounds(outside)).height, 'Open elsewhere link')
+            .toBeCloseTo(Math.max(44, scaledRow), 0);
           await room.click({ trial: true });
         });
       }
