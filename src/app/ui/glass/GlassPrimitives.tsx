@@ -16,6 +16,7 @@ import {
 /* eslint-enable no-restricted-imports */
 import { ContainerColor as containerColor } from '../styles/ContainerColor.css';
 import {
+  glassControlMotion,
   glassFlat,
   glassFloating,
   glassInheritTint,
@@ -87,7 +88,7 @@ export const IconButton = as<'button', IconButtonProps>(
         ref={ref}
         fill={fill ?? (active && !disabled ? 'Soft' : 'None')}
         variant={variant}
-        className={classNames(iconButtonSurface, className)}
+        className={classNames(fill !== 'None' && glassControlMotion, iconButtonSurface, className)}
       />
     );
   }
@@ -108,7 +109,11 @@ export const Chip = as<'button', ChipProps>(
       ref={ref}
       variant={variant}
       size={size}
-      className={classNames(chipSurface({ size }), className)}
+      className={classNames(
+        fill !== 'None' && glassControlMotion,
+        chipSurface({ size }),
+        className
+      )}
     />
   )
 );

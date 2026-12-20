@@ -16,6 +16,7 @@ import {
   Surface,
 } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
+import { glassControlMotion } from '../styles/Glass.css';
 import {
   iconButtonSurface,
   menuDividerSurface,
@@ -109,22 +110,40 @@ describe('shared surface appearance', () => {
   });
 
   it('uses soft paint only for enabled, implicitly filled pressed or expanded icon buttons', () => {
-    const face = (button: ReactElement) => {
+    const face = (button: ReactElement, hasMotion = true) => {
       act(() => root.render(button));
-      return container.querySelector('button')!.className;
+      const classes = [...container.querySelector('button')!.classList];
+      expect(classes.includes(glassControlMotion)).toBe(hasMotion);
+      return classes.filter((name) => name !== glassControlMotion).join(' ');
     };
-    const flat = face(<IconButton fill="None" />);
+    const flat = face(<IconButton fill="None" />, false);
     const soft = face(<IconButton fill="Soft" />);
     expect(soft).not.toBe(flat);
     expect(face(<IconButton aria-expanded />)).toBe(soft);
     expect(face(<IconButton aria-pressed="true" />)).toBe(soft);
     expect(face(<IconButton aria-expanded="false" aria-pressed="mixed" />)).toBe(flat);
     expect(face(<IconButton aria-pressed="false" />)).toBe(flat);
-    expect(face(<IconButton aria-pressed fill="None" />)).toBe(flat);
+    expect(face(<IconButton aria-pressed fill="None" />, false)).toBe(flat);
     expect(face(<IconButton aria-expanded disabled />)).toBe(
-      face(<IconButton disabled fill="None" />)
+      face(<IconButton disabled fill="None" />, false)
     );
     expect(face(<IconButton aria-pressed aria-disabled="true" />)).toBe(flat);
+  });
+
+  it('keeps motion on a filled Primary chip but not on an explicitly unpainted chip', () => {
+    act(() =>
+      root.render(
+        <>
+          <Chip variant="Primary" fill="Soft">
+            Jump to Unread
+          </Chip>
+          <Chip fill="None">Mark as Read</Chip>
+        </>
+      )
+    );
+    const [filled, flat] = container.querySelectorAll('button');
+    expect(filled?.classList.contains(glassControlMotion)).toBe(true);
+    expect(flat?.classList.contains(glassControlMotion)).toBe(false);
   });
 
   describe.each(['glass', 'plain', 'inherit'] as const)(

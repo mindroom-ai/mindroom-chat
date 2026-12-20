@@ -296,21 +296,22 @@ export const glassOverFadingBackdrop = style([
   },
 ]);
 
-export const glassSurface = recipe({
-  base: {
-    boxShadow: glassShadow,
-    '@media': {
-      '(prefers-reduced-motion: no-preference)': {
-        selectors: {
-          'button&': { transition: 'scale 180ms cubic-bezier(0.2, 0.8, 0.2, 1)' },
-          'button&:active:not(:disabled)': { scale: '0.98' },
-        },
-      },
-      '(hover: hover) and (prefers-reduced-motion: no-preference)': {
-        selectors: { 'button&:hover:not(:disabled):not(:active)': { scale: '1.025' } },
+export const glassControlMotion = style({
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      selectors: {
+        'button&': { transition: 'scale 180ms cubic-bezier(0.2, 0.8, 0.2, 1)' },
+        'button&:active:not(:disabled)': { scale: '0.98' },
       },
     },
+    '(hover: hover) and (prefers-reduced-motion: no-preference)': {
+      selectors: { 'button&:hover:not(:disabled):not(:active)': { scale: '1.025' } },
+    },
   },
+});
+
+export const glassSurface = recipe({
+  base: [glassControlMotion, { boxShadow: glassShadow }],
   variants: {
     level: {
       overlay: [

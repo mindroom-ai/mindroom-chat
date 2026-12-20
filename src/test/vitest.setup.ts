@@ -33,6 +33,7 @@ vi.mock('react-test-renderer', async (importOriginal) => {
 vi.mock('../app/ui/styles/Glass.css', () => ({
   glassShadow: '--glass-shadow',
   surfaceContainer: 'var(--surface-container)',
+  glassControlMotion: 'glass-control-motion',
   glassFloating: 'glass-floating',
   glassInheritTint: 'glass-inherit-tint',
   glassScrollPanel: 'glass-scroll-panel',

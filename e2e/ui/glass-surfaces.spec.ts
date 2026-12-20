@@ -760,6 +760,11 @@ test('rail buttons and resting utility chips have no glass depth @webkit', async
   for (const control of [utility, filled, chip, disclosure]) await expectNoGlassDepth(control);
   await expect(utility).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(filled).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  for (const control of [utility, filled, chip]) {
+    await control.hover();
+    await expect(control).toHaveCSS('scale', '1.025');
+  }
+  await page.mouse.move(0, 0);
   const resting = await chip.evaluate((node) => getComputedStyle(node).backgroundColor);
   await chip.press('Enter');
   await expect(chip).toBeFocused();
