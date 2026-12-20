@@ -249,6 +249,41 @@ SCREENS.forEach(({ name, viewport, query }) => {
   });
 });
 
+test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const dialog = await openTour(page, 'level=quick');
+  const next = dialog.locator('[data-tour-action="next"]');
+  for (let step = 1; step < QUICK_STEP_COUNT - 1; step += 1) await next.click();
+  await next.click({ trial: true });
+  const previous = await bounds(next);
+  await next.click();
+
+  const done = dialog.getByRole('button', { name: 'Done', exact: true });
+  const more = dialog.getByRole('button', { name: 'Keep going (4 more steps)', exact: true });
+  const [end, middle] = await Promise.all([bounds(done), bounds(more)]);
+  expect(end.right).toBeCloseTo(previous.right, 0);
+  expect(end.top).toBeCloseTo(previous.top, 0);
+  expect(middle.top).toBeCloseTo(end.top, 0);
+  expect(middle.right).toBeLessThanOrEqual(end.left);
+  await expect(done).toBeFocused();
+  await pressTab(page, true);
+  await expect(more).toBeFocused();
+  await pressTab(page);
+  await expect(done).toBeFocused();
+
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '150%';
+  });
+  await expect(done.locator('..').getByRole('button')).toHaveText([
+    'Back',
+    'Done',
+    'Keep going (4 more steps)',
+  ]);
+  await expect(done).toBeFocused();
+});
+
 test.describe('coarse Quick tour footer', () => {
   const viewport = { width: 390, height: 844 };
   test.use({ viewport, hasTouch: true, reducedMotion: 'reduce' });
