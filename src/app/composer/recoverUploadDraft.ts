@@ -21,7 +21,7 @@ import {
 import {
   uploadRecoveryAtomFamily,
   parkUploadDraft,
-  publishAdoptedCaption,
+  adoptUploadDraft,
   captureDraftGeneration,
   composerOfferAtom,
   isDraftSessionRetained,
@@ -115,7 +115,7 @@ export const settleUploadDraft = (
         (!fragment.length || !readStoredMsgDraft(key).length)
       ) {
         if (fragment.length)
-          publishAdoptedCaption(store, board, {
+          adoptUploadDraft(store, board, {
             ...offer,
             batch: offer.batch ?? claimAttachmentBatch(store, []),
           });

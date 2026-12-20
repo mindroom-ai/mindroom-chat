@@ -21,7 +21,7 @@ import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   getRoomInputDraftKey,
-  publishAdoptedCaption,
+  adoptUploadDraft,
   roomIdToMsgDraftAtomFamily,
   uploadRecoveryAtomFamily,
 } from '../composer/roomInputDrafts';
@@ -421,7 +421,7 @@ it.each(['visible', 'hidden'] as const)(
       store.set(board, { type: 'PUT', item });
       const batch = claimAttachmentBatch(store, [item]);
       batch.settle();
-      publishAdoptedCaption(store, board, { key, batch, fragment: caption });
+      adoptUploadDraft(store, board, { key, batch, fragment: caption });
     });
     const claimed = store.get(binding).held;
     expect(claimed?.board).toBe(board);

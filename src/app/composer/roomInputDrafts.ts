@@ -755,8 +755,8 @@ export const parkUploadDraft = (
     store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
 };
 
-/** Bind the offer before exposing the shared caption and its precise reply. */
-export const publishAdoptedCaption = (
+/** Bind the batch to the target and board before publishing any recovered caption. */
+export const adoptUploadDraft = (
   store: JotaiStore,
   board: StagedList,
   offer: RecoveredUpload,
@@ -768,6 +768,7 @@ export const publishAdoptedCaption = (
     ...current,
     held: batch.items.length ? { ...offer, board } : undefined,
   }));
+  if (!fragment.length) return;
   if (
     reply &&
     (reply.taken ||

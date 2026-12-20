@@ -1798,14 +1798,17 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['ready', 'in flight', 'caption cleared'] as const)(
+  it.each(['ready', 'in flight', 'caption cleared', 'file-only retry'] as const)(
     'keeps an SDK batch in X when the view moves to Y (%s)',
     async (state) => {
+      const recovered = await recoveredCompact({ sdkOwns: true });
       const { store, owner, sdk, send, deferRetry, retarget, second, caption, board, draft, doc } =
-        await recoveredCompact({ sdkOwns: true });
-      const cleared = state === 'caption cleared';
+        recovered;
+      const fileOnlyRetry = state === 'file-only retry';
+      const cleared = state === 'caption cleared' || fileOnlyRetry;
       if (cleared) await act(async () => store.set(draft, []));
-      const rejectRetry = state === 'in flight' ? await deferRetry() : undefined;
+      if (fileOnlyRetry) stageComposerText('');
+      const rejectRetry = state === 'in flight' || fileOnlyRetry ? await deferRetry() : undefined;
       const otherThread = '$other-thread';
       await retarget(otherThread);
       const independent = createUploadItem(new File(['Y'], 'independent.txt'));
@@ -1830,6 +1833,32 @@ describe('RoomInput', () => {
       expect(
         owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file)
       ).toEqual([second.file]);
+      if (fileOnlyRetry) {
+        const { other } = await recovered.sibling();
+        await act(async () => {
+          stageComposerText('Sibling caption');
+          editorOutputState.emptyEditor = false;
+          other.root.findByType(CustomEditor).props.onChange();
+        });
+        const beforeSibling = sentBodies().length;
+        await act(async () => send(other));
+        expect(sentBodies().slice(beforeSibling)).toEqual(['Sibling caption']);
+        recovered.close(other);
+        await retarget(otherThread);
+        expect.soft(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
+        await act(async () => {
+          stageComposerText('Another Y caption');
+          editorOutputState.emptyEditor = false;
+          owner.root.findByType(CustomEditor).props.onChange();
+        });
+        const beforeSecondY = sentBodies().length;
+        await act(async () => send(owner));
+        expect.soft(sentBodies().slice(beforeSecondY)).toEqual(['Another Y caption']);
+        await retarget(sdk.threadId);
+        expect(
+          owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file)
+        ).toEqual([second.file]);
+      }
       stageComposerText(cleared ? '' : caption);
       const beforeX = mxState.sendMessage.mock.calls.length;
       await act(async () => send(owner));

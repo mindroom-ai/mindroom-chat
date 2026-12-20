@@ -24,7 +24,7 @@ import { useFileDropZone } from '../lib/hooks/useFileDrop';
 import { useFilePicker } from '../lib/hooks/useFilePicker';
 import {
   uploadRecoveryAtomFamily,
-  publishAdoptedCaption,
+  adoptUploadDraft,
   filesHeldForOtherDrafts,
   captureDraftGeneration,
   composerOfferAtom,
@@ -599,11 +599,10 @@ export const useRoomInputAttachments = ({
     );
     const ready = atom((get) => {
       if (get(pendingUploadRecoveryWritesAtom).some(({ key }) => key === draftKey)) return false;
+      const { held, parked } = get(recovery);
+      if (held && get(held.batch.members).length) return false;
       if (get(blockedCaption).length) return get(eligibility) === 'empty';
-      return (
-        Boolean(get(recovery).parked?.batch.items.length) &&
-        (!durable || get(eligibility) === 'empty')
-      );
+      return !!parked?.batch.items.length && (!durable || get(eligibility) === 'empty');
     });
     let disposed = false;
     const sameGeneration = captureDraftGeneration(userId);
@@ -637,18 +636,18 @@ export const useRoomInputAttachments = ({
         roomId,
         items.filter((item) => !staged.has(item.file))
       );
+      adoptUploadDraft(
+        store,
+        itemsAtom,
+        {
+          key: draftKey,
+          fragment: caption,
+          batch,
+          reply: offer?.fragment === caption ? offer.reply : undefined,
+        },
+        view
+      );
       if (caption.length) {
-        publishAdoptedCaption(
-          store,
-          itemsAtom,
-          {
-            key: draftKey,
-            fragment: caption,
-            batch,
-            reply: offer?.fragment === caption ? offer.reply : undefined,
-          },
-          view
-        );
         store.set(blockedCaption, []);
         if (
           missing.some(
