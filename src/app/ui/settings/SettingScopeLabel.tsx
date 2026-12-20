@@ -10,13 +10,13 @@ import { ScopeLabel } from './scopeLabel.css';
 const SCOPE_ICONS: Record<SettingScope, IconSrc> = {
   device: Icons.Monitor,
   account: Icons.User,
+  'account-device': Icons.Monitor,
   'room-personal': Icons.Hash,
   'room-shared': Icons.HashGlobe,
 };
 
 /**
- * Where the setting `id` applies, as the registry records its storage: this device, the
- * account on every device, the room for the person alone, or the room for everyone in it.
+ * Where the setting `id` applies, based on its storage and audience in the registry.
  */
 export function SettingScopeLabel({ id, labelId }: { id: string; labelId?: string }) {
   const { t } = useTranslation();

@@ -705,6 +705,32 @@ describe('CommandPalette', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
+  it('counts the matching reply, not history actions or a duplicate from the server', async () => {
+    const reply = { ...messageHit(1), threadName: 'Quarterly checklist', recallKey: 'reply-1' };
+    setMessages({ status: 'done', items: [reply] });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      useRecall: (query) =>
+        query
+          ? {
+              items: [{ ...reply, id: 'history:reply-1' }],
+              notes: [],
+              actions: [
+                { id: 'recall-settings', kind: 'action', title: 'History search settings' },
+              ],
+            }
+          : undefined,
+    });
+    await type(renderer, 'walrus');
+    expect(optionIds(renderer)).toEqual(['history:reply-1', 'recall-settings', 'search-page']);
+    expect(renderer.root.findByProps({ role: 'status' }).children).toEqual(['1 result']);
+    expect(renderer.root.findAllByProps({ 'data-note': 'none' })).toHaveLength(0);
+    const row = getOptions(renderer)[0]!;
+    expect(row.findAllByType('bdi').map(({ children }) => children)).toContainEqual([
+      'Quarterly checklist',
+    ]);
+  });
+
   it('ends the messages with See all results, which opens the search page', async () => {
     const requestClose = vi.fn();
     const renderer = renderPalette({ initialTab: 'messages', requestClose });

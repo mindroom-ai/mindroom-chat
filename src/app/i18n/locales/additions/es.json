@@ -764,6 +764,7 @@
         "placeholder": "Buscar en ajustes"
       },
       "scope": {
+        "accountDevice": "Tu cuenta en este dispositivo",
         "device": "Este dispositivo",
         "account": "Tu cuenta (todos los dispositivos)",
         "roomPersonal": "Esta sala, para ti",
@@ -3967,7 +3968,8 @@
     "keywords": "Palabras clave",
     "meaning": "Palabras clave + significado",
     "section": "De tu historial",
-    "coverage": "{{rooms}} salas · {{titles}} títulos · {{passages}} pasajes · {{embedded}} vectorizados",
+    "coverage": "Salas indexadas: {{rooms}} · Títulos de hilos: {{titles}} · Mensajes: {{passages}}",
+    "semanticCoverage": "Fragmentos para la búsqueda por significado: {{count}}",
     "warming": "Buscando en el historial descargado",
     "partial": "Puede que aún no se hayan descargado los mensajes más antiguos.",
     "missingKeys": "Faltan las claves de cifrado de algunos mensajes.",

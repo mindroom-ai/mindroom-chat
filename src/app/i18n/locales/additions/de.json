@@ -748,6 +748,7 @@
         "placeholder": "Einstellungen durchsuchen"
       },
       "scope": {
+        "accountDevice": "Dein Konto auf diesem Gerät",
         "device": "Dieses Gerät",
         "account": "Dein Konto (alle Geräte)",
         "roomPersonal": "Dieser Raum, für dich",
@@ -3842,7 +3843,8 @@
     "keywords": "Schlüsselwörter",
     "meaning": "Schlüsselwörter + Bedeutung",
     "section": "Aus deinem Verlauf",
-    "coverage": "{{rooms}} Räume · {{titles}} Titel · {{passages}} Textstellen · {{embedded}} eingebettet",
+    "coverage": "Indexierte Räume: {{rooms}} · Thread-Titel: {{titles}} · Nachrichten: {{passages}}",
+    "semanticCoverage": "Abschnitte für die Bedeutungssuche: {{count}}",
     "warming": "Heruntergeladener Verlauf wird durchsucht",
     "partial": "Ältere Nachrichten wurden möglicherweise noch nicht heruntergeladen.",
     "missingKeys": "Für manche Nachrichten fehlen noch Schlüssel.",

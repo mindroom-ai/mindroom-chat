@@ -764,6 +764,7 @@
         "placeholder": "Pesquisar definições"
       },
       "scope": {
+        "accountDevice": "A sua conta neste dispositivo",
         "device": "Este dispositivo",
         "account": "A sua conta (todos os dispositivos)",
         "roomPersonal": "Esta sala, para si",
@@ -3967,7 +3968,8 @@
     "keywords": "Palavras-chave",
     "meaning": "Palavras-chave + significado",
     "section": "Do seu histórico",
-    "coverage": "{{rooms}} salas · {{titles}} títulos · {{passages}} trechos · {{embedded}} vetorizados",
+    "coverage": "Salas indexadas: {{rooms}} · Títulos de conversas: {{titles}} · Mensagens: {{passages}}",
+    "semanticCoverage": "Trechos para a pesquisa por significado: {{count}}",
     "warming": "Pesquisando no histórico baixado",
     "partial": "Talvez as mensagens mais antigas ainda não tenham sido baixadas.",
     "missingKeys": "Algumas mensagens aguardam chaves de criptografia.",

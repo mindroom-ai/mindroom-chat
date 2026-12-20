@@ -748,6 +748,7 @@
         "placeholder": "Ayarlarda ara"
       },
       "scope": {
+        "accountDevice": "Bu cihazdaki hesabınız",
         "device": "Bu cihaz",
         "account": "Hesabınız (tüm cihazlar)",
         "roomPersonal": "Bu oda, sizin için",
@@ -3842,7 +3843,8 @@
     "keywords": "Anahtar kelimeler",
     "meaning": "Anahtar kelimeler + anlam",
     "section": "Geçmişinden",
-    "coverage": "{{rooms}} oda · {{titles}} başlık · {{passages}} bölüm · {{embedded}} vektörleştirildi",
+    "coverage": "Dizine eklenen odalar: {{rooms}} · Konu başlıkları: {{titles}} · Mesajlar: {{passages}}",
+    "semanticCoverage": "Anlama göre arama parçaları: {{count}}",
     "warming": "İndirilen geçmiş aranıyor",
     "partial": "Eski iletiler henüz indirilmemiş olabilir.",
     "missingKeys": "Bazı iletiler şifreleme anahtarlarını bekliyor.",

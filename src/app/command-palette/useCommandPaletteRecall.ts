@@ -99,8 +99,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
   if (!titlesOnly) {
     notes.push({
       id: 'coverage',
-      text: t('recall.coverage', { ...coverage, embedded: status?.count ?? 0 }),
+      text: t('recall.coverage', coverage),
     });
+    if (status)
+      notes.push({
+        id: 'semantic-coverage',
+        text: t('recall.semanticCoverage', { count: status.count }),
+      });
     if (!navigator.onLine) notes.push({ id: 'offline', text: t('recall.offline') });
     if (coverage.warming || lexical?.key !== key)
       notes.push({ id: 'warming', text: t('recall.warming'), busy: true });
@@ -120,7 +125,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       const title = entry.threadRootId
         ? history.entries.get(recallTargetKey('title', entry.roomId, entry.threadRootId))
         : undefined;
-      const threadName = title && history.current(title) ? title.text : undefined;
+      const threadName =
+        title && history.current(title) ? title.text : entry.threadRootId ? '' : undefined;
       const range = splitRecallText(entry.text).find((part) => part.start === start);
       const highlights = byMeaning ? [] : recallTerms(text);
       const snippet = getSearchResultBodySnippet(

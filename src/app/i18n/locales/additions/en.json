@@ -748,6 +748,7 @@
         "placeholder": "Search settings"
       },
       "scope": {
+        "accountDevice": "Your account on this device",
         "device": "This device",
         "account": "Your account (all devices)",
         "roomPersonal": "This room, for you",
@@ -3842,7 +3843,8 @@
     "keywords": "Keywords",
     "meaning": "Keywords + meaning",
     "section": "From your history",
-    "coverage": "{{rooms}} rooms · {{titles}} titles · {{passages}} passages · {{embedded}} embedded",
+    "coverage": "Indexed rooms: {{rooms}} · Thread titles: {{titles}} · Messages: {{passages}}",
+    "semanticCoverage": "Meaning-search chunks: {{count}}",
     "warming": "Searching downloaded history",
     "partial": "Older messages may not be downloaded yet.",
     "missingKeys": "Some messages are waiting for encryption keys.",

@@ -51,6 +51,11 @@ export type CommandPaletteListSection = {
   recentVisits?: { count: number; recentLabel: string; otherLabel: string };
 };
 
+export const countPaletteMatches = ({ id, items }: CommandPaletteListSection): number =>
+  items.filter(
+    (item) => item.kind !== 'search-page' && !(id === 'history' && item.kind === 'action')
+  ).length;
+
 type CommandPaletteListProps = {
   id: string;
   label: string;
@@ -263,28 +268,32 @@ function MessageRowText({ item }: { item: CommandPaletteMessageItem }) {
     item.threadName === undefined
       ? undefined
       : item.threadName || t('commandPalette.messageSearch.thread');
+  const location = (
+    <span className={css.RowPlace}>
+      <bdi>{revealDirectionControls(item.roomName)}</bdi>
+      {thread !== undefined && (
+        <>
+          {' '}
+          › <bdi>{revealDirectionControls(thread)}</bdi>
+        </>
+      )}
+    </span>
+  );
+  const namedThread = !!item.threadName;
   return (
     <span className={css.RowText}>
       <span className={css.RowHeading}>
         <span className={css.RowTitle} {...ownDirectionLine}>
           {item.senderName}
         </span>
-        {/* Room, then thread, in the interface's order; each name keeps its own direction. */}
-        <span className={css.RowPlace}>
-          <bdi>{revealDirectionControls(item.roomName)}</bdi>
-          {thread !== undefined && (
-            <>
-              {' '}
-              › <bdi>{thread}</bdi>
-            </>
-          )}
-        </span>
-        {item.related && <span className={css.RowPlace}>{t('recall.related')}</span>}
+        {!namedThread && location}
+        {item.related && <span className={css.Tag}>{t('recall.related')}</span>}
         <MessageTime timestamp={item.timestamp} />
       </span>
       <span className={css.RowDescription} {...ownDirectionLine}>
         {markMatches(revealDirectionControls(item.snippet), item.highlights)}
       </span>
+      {namedThread && location}
     </span>
   );
 }
@@ -408,7 +417,7 @@ export function CommandPaletteList({
   return (
     <div id={id} role="listbox" aria-label={label}>
       {sections.map((section) => {
-        const count = section.items.filter((item) => item.kind !== 'search-page').length;
+        const count = countPaletteMatches(section);
         const recentVisits =
           section.recentVisits && section.recentVisits.count > 0 ? section.recentVisits : undefined;
         const recentSubgroupId = `${id}-${section.id}-recent`;

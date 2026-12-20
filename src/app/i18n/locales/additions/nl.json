@@ -748,6 +748,7 @@
         "placeholder": "Instellingen zoeken"
       },
       "scope": {
+        "accountDevice": "Je account op dit apparaat",
         "device": "Dit apparaat",
         "account": "Je account (alle apparaten)",
         "roomPersonal": "Deze kamer, voor jou",
@@ -3842,7 +3843,8 @@
     "keywords": "Trefwoorden",
     "meaning": "Trefwoorden + betekenis",
     "section": "Uit je geschiedenis",
-    "coverage": "{{rooms}} kamers · {{titles}} titels · {{passages}} passages · {{embedded}} vectoren",
+    "coverage": "Geïndexeerde kamers: {{rooms}} · Gesprekstitels: {{titles}} · Berichten: {{passages}}",
+    "semanticCoverage": "Fragmenten voor zoeken op betekenis: {{count}}",
     "warming": "Gedownloade geschiedenis doorzoeken",
     "partial": "Oudere berichten zijn mogelijk nog niet gedownload.",
     "missingKeys": "Sommige berichten wachten nog op versleutelingssleutels.",

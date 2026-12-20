@@ -732,6 +732,7 @@
         "placeholder": "設定を検索"
       },
       "scope": {
+        "accountDevice": "このデバイス上のアカウント",
         "device": "このデバイス",
         "account": "あなたのアカウント（すべてのデバイス）",
         "roomPersonal": "このルーム（あなただけ）",
@@ -3717,7 +3718,8 @@
     "keywords": "キーワード",
     "meaning": "キーワード + 意味",
     "section": "履歴から",
-    "coverage": "ルーム {{rooms}} 件・タイトル {{titles}} 件・文章 {{passages}} 件・ベクトル化済み {{embedded}} 件",
+    "coverage": "インデックス済みのルーム：{{rooms}} · スレッドのタイトル：{{titles}} · メッセージ：{{passages}}",
+    "semanticCoverage": "意味検索用のチャンク：{{count}}",
     "warming": "ダウンロード済みの履歴を検索中",
     "partial": "古いメッセージはまだダウンロードされていない場合があります。",
     "missingKeys": "暗号鍵を待っているメッセージがあります。",

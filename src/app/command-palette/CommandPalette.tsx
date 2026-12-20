@@ -30,6 +30,7 @@ import { countLeadingRecentVisits } from './commandPaletteRecentVisits';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import {
   CommandPaletteList,
+  countPaletteMatches,
   getCommandPaletteOptionId,
   type CommandPaletteListNote,
   type CommandPaletteListSection,
@@ -114,7 +115,7 @@ const buildMessageSection = (
     notes.push({ id: 'loading', text: t('commandPalette.messageSearch.searching'), busy: true });
   } else if (messages.status === 'error') {
     notes.push({ id: 'error', text: t('mindroomUi.message-search.messageSearch.searchFailed') });
-  } else if (hits.length === 0) {
+  } else if (hits.length === 0 && localTargets.size === 0) {
     notes.push({
       id: 'none',
       text: t('mindroomUi.message-search.messageSearch.noResultsFor', { term: searchText }),
@@ -232,8 +233,8 @@ const getSectionRecentVisits = (
   };
 };
 
-const getResultCountLabel = (items: readonly ExecutableCommandPaletteItem[], t: TFunction) => {
-  const count = items.filter((item) => item.kind !== 'search-page').length;
+const getResultCountLabel = (sections: readonly CommandPaletteListSection[], t: TFunction) => {
+  const count = sections.reduce((total, section) => total + countPaletteMatches(section), 0);
   if (count === 0) return t('commandPalette.noResults');
   return t('commandPalette.resultCount', { count });
 };
@@ -741,7 +742,7 @@ export function CommandPalette({
           </span>
         </div>
         <span role="status" aria-live="polite">
-          {getResultCountLabel(visibleItems, t)}
+          {getResultCountLabel(visibleSections, t)}
         </span>
       </div>
     </div>

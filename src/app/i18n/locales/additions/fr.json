@@ -764,6 +764,7 @@
         "placeholder": "Rechercher dans les paramètres"
       },
       "scope": {
+        "accountDevice": "Votre compte sur cet appareil",
         "device": "Cet appareil",
         "account": "Votre compte (tous les appareils)",
         "roomPersonal": "Ce salon, pour vous",
@@ -3967,7 +3968,8 @@
     "keywords": "Mots-clés",
     "meaning": "Mots-clés + sens",
     "section": "Dans votre historique",
-    "coverage": "{{rooms}} salons · {{titles}} titres · {{passages}} passages · {{embedded}} vectorisés",
+    "coverage": "Salons indexés : {{rooms}} · Titres de fils : {{titles}} · Messages : {{passages}}",
+    "semanticCoverage": "Segments pour la recherche par sens : {{count}}",
     "warming": "Recherche dans l’historique téléchargé",
     "partial": "Les messages plus anciens ne sont peut-être pas encore téléchargés.",
     "missingKeys": "Certains messages attendent des clés de chiffrement.",

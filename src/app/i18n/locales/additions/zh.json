@@ -732,6 +732,7 @@
         "placeholder": "搜索设置"
       },
       "scope": {
+        "accountDevice": "你在此设备上的账号",
         "device": "此设备",
         "account": "你的账号（所有设备）",
         "roomPersonal": "此房间，仅对你",
@@ -3717,7 +3718,8 @@
     "keywords": "关键词",
     "meaning": "关键词 + 语义",
     "section": "来自你的历史记录",
-    "coverage": "{{rooms}} 个房间 · {{titles}} 个标题 · {{passages}} 个片段 · {{embedded}} 个已向量化",
+    "coverage": "已索引的房间：{{rooms}} · 话题标题：{{titles}} · 消息：{{passages}}",
+    "semanticCoverage": "语义搜索片段：{{count}}",
     "warming": "正在搜索已下载的历史记录",
     "partial": "较早的消息可能尚未下载。",
     "missingKeys": "部分消息正在等待加密密钥。",

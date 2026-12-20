@@ -764,6 +764,7 @@
         "placeholder": "Cerca nelle impostazioni"
       },
       "scope": {
+        "accountDevice": "Il tuo account su questo dispositivo",
         "device": "Questo dispositivo",
         "account": "Il tuo account (tutti i dispositivi)",
         "roomPersonal": "Questa stanza, per te",
@@ -3967,7 +3968,8 @@
     "keywords": "Parole chiave",
     "meaning": "Parole chiave + significato",
     "section": "Dalla tua cronologia",
-    "coverage": "{{rooms}} stanze · {{titles}} titoli · {{passages}} passaggi · {{embedded}} vettorializzati",
+    "coverage": "Stanze indicizzate: {{rooms}} · Titoli dei thread: {{titles}} · Messaggi: {{passages}}",
+    "semanticCoverage": "Frammenti per la ricerca per significato: {{count}}",
     "warming": "Ricerca nella cronologia scaricata",
     "partial": "I messaggi più vecchi potrebbero non essere ancora stati scaricati.",
     "missingKeys": "Per alcuni messaggi mancano le chiavi di cifratura.",

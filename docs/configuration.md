@@ -534,7 +534,7 @@ This setting is off by default, and existing title and server search remain avai
 Use the room's offline download to include older events that are not on the device yet.
 If the room already has a copy that predates verified search coverage, use **Verify history for search** in its Offline settings to check only that room again.
 
-**Keywords + meaning** requires approval for a specific provider, destination and model per account.
+**Keywords + meaning** requires approval for a specific provider, destination and model for your account on this device.
 The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
 Encrypted room content is never sent, and a provider can charge for processing.
 

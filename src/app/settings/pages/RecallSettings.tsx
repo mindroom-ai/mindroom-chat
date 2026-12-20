@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
 import { useOpenIdBinding } from '../../computer/useAgentServers';
@@ -11,7 +11,6 @@ import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { Select } from '../../ui/kit/Select';
-import { NativeSelect } from '../../ui/kit/NativeSelect';
 import * as segmented from '../../ui/styles/Segmented.css';
 import {
   rememberRecallProvider,
@@ -88,11 +87,8 @@ export function RecallSettings({ className }: { className?: string }) {
           ))}
         </div>
       </SettingTile>
-      {coverage && (
-        <Text size="T200">
-          {t('recall.coverage', { ...coverage, embedded: status?.count ?? 0 })}
-        </Text>
-      )}
+      {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
+      {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}
       {providerState && (
         <Text size="T200" role="status">
           {t(`recall.${providerState}`)}
@@ -227,43 +223,44 @@ function ProviderSetup({
   ] as const;
   return (
     <>
-      <NativeSelect
-        label={t('recall.provider')}
-        value={choice}
-        onChange={(event) => {
-          reset();
-          setKey('');
-          setRoomId('');
-          setChoice(event.currentTarget.value);
-        }}
-      >
-        {origins.map((origin) => (
-          <option key={origin} value={origin}>
-            {origin}
-          </option>
-        ))}
-        <option value="custom">{t('recall.custom')}</option>
-      </NativeSelect>
+      <Box direction="Column" gap="100">
+        <Text size="L400">{t('recall.provider')}</Text>
+        <Select
+          ariaLabel={t('recall.provider')}
+          value={choice}
+          options={[
+            ...origins.map((origin) => ({ value: origin, label: origin })),
+            { value: 'custom', label: t('recall.custom') },
+          ]}
+          onChange={(value) => {
+            reset();
+            setKey('');
+            setRoomId('');
+            setChoice(value);
+          }}
+        />
+      </Box>
       {pending && <Text size="T200">{t('recall.looking')}</Text>}
       {mindroom && (rooms.length > 0 || roomId) && (
-        <>
+        <Box direction="Column" gap="100">
+          <Text size="L400">{t('recall.admissionRoom')}</Text>
           <Text size="T200">{t('recall.admissionDescription')}</Text>
           <Select
             ariaLabel={t('recall.admissionRoom')}
-            value={roomAvailable ? roomId : undefined}
+            value={roomAvailable ? roomId || 'instance' : undefined}
             placeholder={
               roomAvailable ? t('recall.instanceAccess') : t('recall.admissionUnavailable')
             }
             options={[
-              { value: '', label: t('recall.instanceAccess') },
+              { value: 'instance', label: t('recall.instanceAccess') },
               ...rooms.map(({ roomId: value, name: label }) => ({ value, label })),
             ]}
             onChange={(value) => {
               reset();
-              setRoomId(value);
+              setRoomId(value === 'instance' ? '' : value);
             }}
           />
-        </>
+        </Box>
       )}
       {choice === 'custom' && (
         <>

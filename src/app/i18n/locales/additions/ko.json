@@ -732,6 +732,7 @@
         "placeholder": "설정 검색"
       },
       "scope": {
+        "accountDevice": "이 기기의 내 계정",
         "device": "이 기기",
         "account": "내 계정(모든 기기)",
         "roomPersonal": "이 방, 나에게만",
@@ -3717,7 +3718,8 @@
     "keywords": "키워드",
     "meaning": "키워드 + 의미",
     "section": "내 기록에서",
-    "coverage": "방 {{rooms}}개 · 제목 {{titles}}개 · 구절 {{passages}}개 · 임베딩 {{embedded}}개",
+    "coverage": "색인된 방: {{rooms}} · 스레드 제목: {{titles}} · 메시지: {{passages}}",
+    "semanticCoverage": "의미 검색용 텍스트 조각: {{count}}",
     "warming": "다운로드한 기록 검색 중",
     "partial": "오래된 메시지는 아직 다운로드되지 않았을 수 있습니다.",
     "missingKeys": "일부 메시지는 암호화 키를 기다리고 있습니다.",

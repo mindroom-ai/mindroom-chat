@@ -50,6 +50,8 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     const results = await findInHistory(page, 'solstice-retry');
     const row = results.getByRole('option').filter({ hasText: ANSWER });
     await expect(row).toBeVisible({ timeout: 90_000 });
+    await expect(results.getByText(/Thread titles: 1\b/)).toBeVisible();
+    await expect(results.getByText(/No results found/)).toHaveCount(0);
     const input = results.getByRole('combobox');
     await expect(input).toHaveAttribute('aria-activedescendant', (await row.getAttribute('id'))!);
     await input.press('Enter');
@@ -124,6 +126,8 @@ test.describe('phone', () => {
       });
       await page.goto('/settings/storage');
       await page.getByRole('button', { name: 'Keywords + meaning' }).click();
+      await page.getByRole('button', { name: 'Embedding provider' }).tap();
+      await page.getByRole('menuitemradio', { name: 'Custom OpenAI-compatible endpoint' }).tap();
       await page.getByLabel('Embeddings URL').fill(endpoint);
       await page.getByLabel('Model', { exact: true }).fill('fixture');
       expect(fixture.calls).toEqual([]);
@@ -138,6 +142,9 @@ test.describe('phone', () => {
       const results = await findInHistory(page, QUESTION, true);
       const hit = results.getByRole('option').filter({ hasText: ANSWER });
       await expect(hit).toContainText('Related');
+      await expect(hit.getByText('Quarterly checklist', { exact: true })).toBeInViewport({
+        ratio: 0.9,
+      });
       await hit.tap();
       await expectFocusedReply(page);
       fixture.failEmbeddings();
