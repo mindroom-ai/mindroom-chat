@@ -1528,9 +1528,14 @@ export function RoomInput({
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
       else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
     });
+  // Open above the draft without changing the trigger's inline alignment or bottom fallback.
+  const placeAboveComposer = ({ x, y, width, height }: RectCords): RectCords => {
+    const top = Math.max(0, Math.min(y, rootRef.current?.getBoundingClientRect().top ?? y));
+    return { x, y: top, width, height: y + height - top };
+  };
   const openBoard = (tab: EmojiBoardTab, anchor: RectCords) => {
     setBoardTab(tab);
-    setEmojiAnchor(anchor);
+    setEmojiAnchor(placeAboveComposer(anchor));
   };
   const toggleFormatting = () => setFormattingOpen((open) => !open);
   const hasVoice = voiceActive && voice.hasVoice;
@@ -1856,6 +1861,7 @@ export function RoomInput({
               <ComposerActionsMenu
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
                 triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
+                placeAnchor={placeAboveComposer}
                 formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}

@@ -47,6 +47,8 @@ type ComposerMenuButtonProps = {
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
   /** Resume typing when the pointer dismisses the menu at its covered opener. */
   editorOnTriggerDismiss?: Editor;
+  /** Adjust the anchored menu's placement without moving its opener. */
+  placeAnchor?: (trigger: RectCords) => RectCords;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
   children(controls: ComposerMenuControls): ReactNode;
 };
@@ -66,6 +68,7 @@ export function ComposerMenuButton({
   phoneSheetCloseLabel,
   triggerButtonRef,
   editorOnTriggerDismiss,
+  placeAnchor,
   children,
 }: ComposerMenuButtonProps) {
   const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
@@ -199,7 +202,10 @@ export function ComposerMenuButton({
                 // Safari doesn't focus a button on tap. Give the sheet's FocusScope its opener.
                 event.currentTarget.focus();
                 setOpen({ closeLabel: phoneSheetCloseLabel });
-              } else setOpen(event.currentTarget.getBoundingClientRect());
+              } else {
+                const trigger = event.currentTarget.getBoundingClientRect();
+                setOpen(placeAnchor?.(trigger) ?? trigger);
+              }
             }}
             aria-label={face?.label ?? label}
             aria-haspopup={sheet || (!open && phoneSheetCloseLabel) ? 'dialog' : 'menu'}

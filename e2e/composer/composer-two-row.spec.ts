@@ -10,6 +10,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { contrastRatio, sampleScreenshot, type Rgba } from '../helpers/glassVisual';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 import { joinRoom, matrixFetch, sendRoomMessage, setDirectAccountData } from '../helpers/matrix';
 import {
@@ -251,6 +252,27 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     await page.mouse.move(0, 0);
     await shot(page, 'desktop-empty');
 
+    const hint = textBox(page).locator('[data-slate-placeholder]');
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+      const { ink, point } = await hint.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const [r, g, b] = style.color.match(/\d+/g)!.map(Number);
+        const { right, y, height } = node.getBoundingClientRect();
+        return {
+          ink: [r!, g!, b!, Number(style.opacity)] as Rgba,
+          point: { x: right - 12, y: y + height / 2 },
+        };
+      });
+      const [fill] = await sampleScreenshot(page, [point]);
+      expect
+        .soft(contrastRatio(ink, fill!), `${colorScheme} send hint`)
+        .toBeGreaterThanOrEqual(4.5);
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'dark');
+
     await textBox(page).click();
     expect((await geometry(page, voice)).height).toBe(at.height);
     await page.keyboard.type('Pack a notebook.');
@@ -267,6 +289,26 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     expect(drafted.sendAtEnd).toBe(true);
     expect(Math.round(drafted.gapBelow)).toBe(12);
     await shot(page, 'desktop-draft');
+
+    await button(page, 'More actions').click();
+    const menu = page.getByRole('menu', { name: 'More actions' });
+    const actions = await boxOf('More actions', menu);
+    expect(actions.x).toBeCloseTo((await boxOf('opener', button(page, 'More actions'))).x);
+    expect
+      .soft(actions.y + actions.height, 'More actions clears the draft')
+      .toBeLessThanOrEqual(drafted.top);
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'More actions')).toBeFocused();
+    await button(page, 'Emoji').click();
+    const emoji = page.locator('button[data-emoji-type="emoji"]').first();
+    const board = await boxOf(
+      'Emoji picker',
+      page.locator('[data-popout] > div').filter({ has: emoji })
+    );
+    expect(board.x).toBeCloseTo((await boxOf('opener', button(page, 'Emoji'))).x);
+    expect.soft(board.y + board.height, 'Emoji clears the draft').toBeLessThanOrEqual(drafted.top);
+    await page.keyboard.press('Escape');
+    await expect(textBox(page)).toContainText('Meet at noon.');
   } finally {
     await desktop.context.close();
   }

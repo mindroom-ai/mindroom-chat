@@ -23,6 +23,7 @@ import { ServerPack } from '../../emoji/settings/ServerPack';
 import { UserPack } from '../../emoji/settings/UserPack';
 import { threadLayoutAtom } from '../../room/threadLayout';
 import { formatShortcut } from '../../shortcuts/shortcuts';
+import './Chats.css';
 
 const MEDIA_COMPRESSION_LABEL_KEYS = {
   off: 'featureUi.settings.mediaCompression.off',

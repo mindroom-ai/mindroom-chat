@@ -288,16 +288,28 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   await shot(page, `phone-${engine}-light-opaque-glass`);
   await page.emulateMedia({ contrast: null });
 
-  // Emoji opens the emoji board; an emoji lands in the text box.
+  // Both pop-outs clear a real draft, and the emoji lands in that draft.
+  const text = textBox(page);
+  const draft = 'Bring the map on Thursday.';
+  await text.fill(draft);
+  await text.press('End');
   menu = await openMenu(page);
+  const menuBox = (await menu.boundingBox())!;
+  expect
+    .soft(menuBox.y + menuBox.height, 'More actions clears the draft')
+    .toBeLessThanOrEqual((await text.boundingBox())!.y);
   await tap(page, menu.getByRole('menuitem', { name: 'Emoji' }));
   await expect(menu).toBeHidden();
   const emoji = page.locator('button[data-emoji-type="emoji"]').first();
   await expect(emoji).toBeVisible();
+  const board = (await page.locator('[data-popout] > div').filter({ has: emoji }).boundingBox())!;
+  expect
+    .soft(board.y + board.height, 'Emoji clears the draft')
+    .toBeLessThanOrEqual((await text.boundingBox())!.y);
   await shot(page, `phone-${engine}-light-emoji`, emoji);
   const character = await emoji.getAttribute('data-emoji-data');
   await tap(page, emoji);
-  await expect(textBox(page)).toContainText(character ?? '');
+  await expect(text).toHaveText(`${draft}${character}`);
   await page.keyboard.press('Escape');
   await expect(emoji).toBeHidden();
 

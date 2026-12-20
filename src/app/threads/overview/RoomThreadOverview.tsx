@@ -384,7 +384,6 @@ export function RoomThreadOverview({
       data-room-thread-overview="true"
     >
       {liveRegion}
-      {/* Single-line toolbar */}
       <div
         className={classNames(css.ToolbarHeader, cleanup && css.ToolbarWithCleanup)}
         role="toolbar"
@@ -438,78 +437,80 @@ export function RoomThreadOverview({
           value={state.time}
           onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
         />
-        <UnifiedFiltersPopover
-          ignoredCount={countPending ? 0 : ignoredCount}
-          hasMindroomAgents={hasMindroomAgents}
-          hasAgentsOnlyToggle={Boolean(agentsOnlySwitch)}
-          state={state}
-          view={view}
-          grouped={grouped}
-          roomsFacet={roomsFacet}
-          peopleFacet={peopleFacet}
-          personLabels={personLabels}
-          savedViewsFacet={savedFacet}
-          tagsFacet={{
-            tags: availableTags,
-            counts: countPending ? undefined : tagCounts,
-            selected: state.tags,
-            onAdd: onAddTag,
-            onRemove: onRemoveTag,
-          }}
-          onUpdate={onUpdateFilters}
-          onClear={onReset}
-        />
-        {cleanup && (
-          <ToolbarTooltipButton
-            label={`${t('staleThreads.cleanUp')} · ${cleanupCount}`}
-            hint={t('staleThreads.cleanUpHint', { count: cleanup.count, days: cleanup.days })}
-            onClick={(event) => cleanup.onOpen(event.currentTarget)}
-            className={classNames(
-              css.SortButton,
-              css.CleanUpButton,
-              view === 'compact' && css.CompactCleanUpButton
-            )}
-            data-stale-cleanup-trigger="toolbar"
-          >
-            <IconCheck
-              style={iconSizeStyle(14)}
-              stroke={1.8}
-              className={css.CleanUpIcon}
-              data-icon-motion="cleanup"
-              aria-hidden="true"
-            />
-            <Text as="span" size="T200" className={css.CleanUpLabel}>
-              {t('staleThreads.cleanUp')} ·
-            </Text>
-            <Text as="span" size="T200">
-              {cleanupCount}
-            </Text>
-          </ToolbarTooltipButton>
-        )}
-        <ThreadSearchBar
-          ref={searchRef}
-          onSubmit={onSearchSubmit}
-          onToggleCollapse={onSearchToggleCollapse}
-          temporarilyRevealed={temporarilyRevealed}
-          onEscape={(draft) => {
-            setSearchDraft(undefined);
-            onSearchEscape?.(draft);
-          }}
-          crossRoomDsl={crossRoomDsl}
-          hasMindroomAgents={hasMindroomAgents}
-          searchQuery={searchQuery}
-          filtering={
-            usesSearchDsl
-              ? hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
-                state.scheduled !== defaults.scheduled ||
-                state.idle !== defaults.idle ||
-                (state.statusMode === 'or' &&
-                  THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
-              : Boolean(state.freeText)
-          }
-          hasUnsupportedQuery={Boolean(state.unsupportedQuery)}
-          onSearchQueryChange={handleSearch}
-        />
+        <div className={css.TrailingControls}>
+          <UnifiedFiltersPopover
+            ignoredCount={countPending ? 0 : ignoredCount}
+            hasMindroomAgents={hasMindroomAgents}
+            hasAgentsOnlyToggle={Boolean(agentsOnlySwitch)}
+            state={state}
+            view={view}
+            grouped={grouped}
+            roomsFacet={roomsFacet}
+            peopleFacet={peopleFacet}
+            personLabels={personLabels}
+            savedViewsFacet={savedFacet}
+            tagsFacet={{
+              tags: availableTags,
+              counts: countPending ? undefined : tagCounts,
+              selected: state.tags,
+              onAdd: onAddTag,
+              onRemove: onRemoveTag,
+            }}
+            onUpdate={onUpdateFilters}
+            onClear={onReset}
+          />
+          {cleanup && (
+            <ToolbarTooltipButton
+              label={`${t('staleThreads.cleanUp')} · ${cleanupCount}`}
+              hint={t('staleThreads.cleanUpHint', { count: cleanup.count, days: cleanup.days })}
+              onClick={(event) => cleanup.onOpen(event.currentTarget)}
+              className={classNames(
+                css.SortButton,
+                css.CleanUpButton,
+                view === 'compact' && css.CompactCleanUpButton
+              )}
+              data-stale-cleanup-trigger="toolbar"
+            >
+              <IconCheck
+                style={iconSizeStyle(14)}
+                stroke={1.8}
+                className={css.CleanUpIcon}
+                data-icon-motion="cleanup"
+                aria-hidden="true"
+              />
+              <Text as="span" size="T200" className={css.CleanUpLabel}>
+                {t('staleThreads.cleanUp')} ·
+              </Text>
+              <Text as="span" size="T200">
+                {cleanupCount}
+              </Text>
+            </ToolbarTooltipButton>
+          )}
+          <ThreadSearchBar
+            ref={searchRef}
+            onSubmit={onSearchSubmit}
+            onToggleCollapse={onSearchToggleCollapse}
+            temporarilyRevealed={temporarilyRevealed}
+            onEscape={(draft) => {
+              setSearchDraft(undefined);
+              onSearchEscape?.(draft);
+            }}
+            crossRoomDsl={crossRoomDsl}
+            hasMindroomAgents={hasMindroomAgents}
+            searchQuery={searchQuery}
+            filtering={
+              usesSearchDsl
+                ? hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
+                  state.scheduled !== defaults.scheduled ||
+                  state.idle !== defaults.idle ||
+                  (state.statusMode === 'or' &&
+                    THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
+                : Boolean(state.freeText)
+            }
+            hasUnsupportedQuery={Boolean(state.unsupportedQuery)}
+            onSearchQueryChange={handleSearch}
+          />
+        </div>
       </div>
       {emptyFilteredState}
     </Box>
