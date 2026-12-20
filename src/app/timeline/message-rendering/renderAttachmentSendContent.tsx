@@ -24,6 +24,7 @@ import {
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
 import { AttachmentSendFiles } from './AttachmentSendFiles';
+import type { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import type { TimelineMessageData } from './types';
 import * as css from './attachmentSendContent.css';
 
@@ -48,7 +49,7 @@ export const renderAttachmentSendContent = ({
   timelineSet: EventTimelineSet;
   openThreadId?: string;
   template: ComponentProps<typeof RenderMessageContent>;
-  CaptionContent: typeof RenderMessageContent;
+  CaptionContent: typeof RenderMessageContent | typeof LiveReplyMessageContent;
   captionConversation?: ComponentProps<typeof RenderMessageContent>['messageConversation'];
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
@@ -92,6 +93,7 @@ export const renderAttachmentSendContent = ({
         getContent={(() => content) as <T>() => T}
         edited={edited}
         attachmentEdit={edit}
+        editedEvent={event === group.caption ? edit : undefined}
         albumMore={albumMore}
         withinFileGroup={withinFileGroup}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}

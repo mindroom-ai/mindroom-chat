@@ -257,7 +257,6 @@ const mountFeature = async (
   const editor = createEditor();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
   const data = {
-    messageConversation: undefined as TimelineMessageData['messageConversation'],
     threadRecordMap: new Map(),
     handleOpenReply: vi.fn(),
     approvalTimeline: {
@@ -426,7 +425,9 @@ it.each(['thread', 'Classic'] as const)(
         undefined,
         view === 'Classic' ? { getReaderScrollWait: () => scrollWait } : undefined
       );
-      data.messageConversation = indexMessageConversations([original], row.timelineSet, threadId);
+      data.messageConversation = indexMessageConversations([original], row.timelineSet, {
+        threadId,
+      });
       update();
       expectShown('First response', '$answer');
 
@@ -460,11 +461,9 @@ it.each(['thread', 'Classic'] as const)(
         origin_server_ts: 0,
         unsigned: {},
       });
-      data.messageConversation = indexMessageConversations(
-        [paginated, original],
-        row.timelineSet,
-        threadId
-      );
+      data.messageConversation = indexMessageConversations([paginated, original], row.timelineSet, {
+        threadId,
+      });
       update();
       expectShown('Updated response', '$edit-c');
 
@@ -1433,34 +1432,98 @@ describe('timeline message feature', () => {
     }
   );
 
-  it('passes the grouped answer conversation to its caption, not to its file anchor', async () => {
+  it('decorates the grouped caption revision, not the file anchor', async () => {
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
     const sender = '@mindroom_agent:example.org';
-    const file = makeEvent('$file', {
-      sender,
-      content: { msgtype: 'm.file', body: 'guide.pdf', url: 'mxc://example.org/guide' },
-    }) as unknown as MatrixEvent;
-    const caption = makeEvent('$caption', {
-      sender,
-      content: { msgtype: 'm.text', body: 'Reading guide' },
-    }) as unknown as MatrixEvent;
+    const message = (id: string, content: Record<string, unknown>, ts = 1) =>
+      new MatrixEvent({
+        event_id: id,
+        type: MessageEvent.RoomMessage,
+        room_id: room.roomId,
+        sender,
+        origin_server_ts: ts,
+        content,
+      });
+    const file = message('$file', {
+      msgtype: 'm.file',
+      body: 'guide.pdf',
+      url: 'mxc://example.org/guide',
+    });
+    const caption = message('$caption', { msgtype: 'm.text', body: 'Reading guide' });
+    const replacement = (id: string, body: string) =>
+      message(
+        id,
+        {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+          'm.new_content': { msgtype: 'm.text', body },
+        },
+        2
+      );
+    const memberEdits: MatrixEvent[] = [];
+    const relations = vi
+      .spyOn(room.getUnfilteredTimelineSet().relations, 'getChildEventsForEvent')
+      .mockImplementation((id, relType) =>
+        id === '$caption' && relType === 'm.replace'
+          ? ({ getRelations: () => memberEdits } as unknown as Relations)
+          : undefined
+      );
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const resolveEdit = vi
+      .spyOn(roomEdits, 'getEditedEvent')
+      .mockImplementation(actual.getEditedEvent);
+    const resolveContent = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    messageContentMock.render = (id, props) =>
+      id === '$caption' ? (
+        <ClientConfigProvider value={{}}>
+          <ReplyBody {...props} />
+        </ClientConfigProvider>
+      ) : null;
+    decorateAnswer.mockClear();
     const conversation = { latestEventId: '$file', isLatestInConversation: false };
     const lookup = vi.fn(() => conversation);
-    const { renderer } = await mountFeature([rowFor(file)], undefined, undefined, {
-      messageConversation: lookup,
-      attachmentSends: {
-        byAnchor: new Map([['$file', { anchor: file, caption, members: [file, caption] }]]),
-        hiddenEventIds: new Set(['$caption']),
-        anchorByTail: new Map([['$caption', '$file']]),
-      },
-    });
-    expect(lookup).toHaveBeenCalledWith(caption, '$caption');
-    expect(renderer.root.findByType(LiveReplyMessageContent).props).toMatchObject({
-      eventId: '$caption',
-      messageConversation: conversation,
-    });
-    const fileContent = renderedContent(renderer).find(({ props }) => props.eventId === '$file');
-    expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
-    expect(fileContent?.props.messageConversation).toBeUndefined();
+    const expectCaption = (body: string, effectiveEventId: string) => {
+      const props = decorateAnswer.mock.lastCall?.[0];
+      expect(props?.event.content.body).toBe(body);
+      expect(props?.event.eventId).toBe('$caption');
+      expect(props?.event.effectiveEventId).toBe(effectiveEventId);
+      expect(props?.conversation).toEqual(conversation);
+    };
+    try {
+      const { renderer, update } = await mountFeature([rowFor(file)], undefined, undefined, {
+        room,
+        messageConversation: lookup,
+        attachmentSends: {
+          byAnchor: new Map([['$file', { anchor: file, caption, members: [file, caption] }]]),
+          hiddenEventIds: new Set(['$caption']),
+          anchorByTail: new Map([['$caption', '$file']]),
+        },
+      });
+      expect(lookup).toHaveBeenCalledWith(caption, '$caption');
+      expectCaption('Reading guide', '$caption');
+
+      caption.setUnsigned({
+        'm.relations': { 'm.replace': replacement('$edit-a', 'Earlier caption').event },
+      });
+      memberEdits.push(replacement('$edit-b', 'Updated caption'));
+      update();
+      expectCaption('Updated caption', '$edit-b');
+
+      const fileContent = renderedContent(renderer).find(({ props }) => props.eventId === '$file');
+      expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
+      expect(fileContent?.props.messageConversation).toBeUndefined();
+    } finally {
+      resolveEdit.mockRestore();
+      resolveContent.mockRestore();
+      relations.mockRestore();
+    }
   });
 
   it('uses a block fold for text-anchored related attachments', async () => {
