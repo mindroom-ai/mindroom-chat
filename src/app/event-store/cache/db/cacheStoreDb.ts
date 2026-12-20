@@ -48,14 +48,15 @@ import {
 // The opener follows the corruption self-heal pattern from the legacy
 // `threadEventCache`: if an open succeeds but any required store is missing
 // (partial upgrade, prior interrupted create), delete the DB and recreate it
-// exactly once (`allowRecovery` flag).
+// exactly once when an ordinary cache caller requests recovery.
 //
 // The D8 legacy-wipe step (P2.1 commit 3) is invoked here between open
 // success and resolving the memoized promise so the wipe runs exactly
 // once per session.
 
 const deletingByName = new Map<string, Promise<void>>();
-const dbPromiseByName = new Map<string, Promise<IDBDatabase | undefined>>();
+type CacheOpen = { recover: boolean; promise: Promise<IDBDatabase | undefined> };
+const opensByName = new Map<string, CacheOpen>();
 
 export const getCacheStoreDbName = (sessionId: string): string =>
   getSessionScopedStorageKey(sessionId, MINDROOM_CACHE_DB_BASE_NAME);
@@ -180,101 +181,110 @@ const applyUpgrade = (
 /** Stops each open connection's transaction trace (its memory sample count) as it closes. */
 const stopTracingByConnection = new WeakMap<IDBDatabase, () => void>();
 
+const closeCacheConnection = (db: IDBDatabase): void => {
+  stopTracingByConnection.get(db)?.();
+  forgetEvictionConnection(db);
+  db.close();
+};
+
 export const openCacheStore = (
   sessionId: string,
   allowRecovery = true
 ): Promise<IDBDatabase | undefined> => {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(undefined);
   const dbName = getCacheStoreDbName(sessionId);
   const deleting = deletingByName.get(dbName);
-  if (deleting) return deleting.then(() => openCacheStore(sessionId, allowRecovery));
-  const currentPromise = dbPromiseByName.get(dbName);
-  if (currentPromise) return currentPromise;
-  if (typeof indexedDB === 'undefined') {
-    const missing = Promise.resolve(undefined);
-    dbPromiseByName.set(dbName, missing);
-    return missing;
+  if (deleting)
+    return allowRecovery
+      ? deleting.then(() => openCacheStore(sessionId))
+      : Promise.resolve(undefined);
+  const existing = opensByName.get(dbName);
+  if (existing) {
+    // Optional readers may start the physical open, but only ordinary callers can authorize repair.
+    existing.recover ||= allowRecovery;
+    return existing.promise;
   }
 
-  const dbPromise = new Promise<IDBDatabase | undefined>((resolve, reject) => {
-    const request = indexedDB.open(dbName, CACHE_STORE_DB_VERSION);
-    let blocked = false;
+  const isCurrent = () => opensByName.get(dbName) === entry;
+  const mayPublish = () => isCurrent() && !deletingByName.has(dbName);
+  const forgetOpen = () => {
+    if (isCurrent()) opensByName.delete(dbName);
+  };
+  const promise = new Promise<IDBDatabase | undefined>((resolve, reject) => {
+    const open = (firstAttempt: boolean) => {
+      const request = indexedDB.open(dbName, CACHE_STORE_DB_VERSION);
+      let blocked = false;
 
-    request.onupgradeneeded = (event) => {
-      applyUpgrade(request.result, request.transaction!, event.oldVersion, sessionId);
-    };
-
-    request.onsuccess = () => {
-      const db = request.result;
-      if (blocked) {
-        db.close();
-        return;
-      }
-      if (!hasRequiredCacheStoreStores(db)) {
-        // Corruption self-heal — delete and recreate once.
-        db.close();
-        dbPromiseByName.delete(dbName);
-
-        if (allowRecovery) {
-          deleteIndexedDb(dbName)
-            .catch(() => undefined)
-            .then(() => openCacheStore(sessionId, false))
-            .then(resolve)
-            .catch(reject);
+      request.onupgradeneeded = (event) => {
+        applyUpgrade(request.result, request.transaction!, event.oldVersion, sessionId);
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (blocked || !mayPublish()) {
+          db.close();
+          resolve(undefined);
           return;
         }
-        // Recovery already attempted — give up and yield undefined so
-        // callers skip cache writes gracefully.
-        resolve(undefined);
-        return;
-      }
+        if (!hasRequiredCacheStoreStores(db)) {
+          db.close();
+          if (firstAttempt && entry.recover) {
+            // Keep the same open owner across repair. An explicit delete can wait for
+            // this attempt, so it must never retry through the public delete gate.
+            void deleteIndexedDb(dbName)
+              .then(() => {
+                if (mayPublish()) open(false);
+                else resolve(undefined);
+              })
+              .catch(reject);
+          } else resolve(undefined);
+          return;
+        }
 
-      registerEvictionConnection(sessionId, db);
-      const stopTracing = traceCacheTransactions(db);
-      stopTracingByConnection.set(db, stopTracing);
-      const invalidateConnection = (versionChange: boolean) => {
-        forgetEvictionConnection(db);
-        stopTracing();
-        traceCacheStoreClose(versionChange);
-        if (dbPromiseByName.get(dbName) === dbPromise) dbPromiseByName.delete(dbName);
-        // Also settle an open interrupted during the legacy migration.
-        reject(new DOMException('Cache database connection closed', 'InvalidStateError'));
+        registerEvictionConnection(sessionId, db);
+        const stopTracing = traceCacheTransactions(db);
+        stopTracingByConnection.set(db, stopTracing);
+        const invalidateConnection = (versionChange: boolean) => {
+          forgetEvictionConnection(db);
+          stopTracing();
+          traceCacheStoreClose(versionChange);
+          forgetOpen();
+          // Also settle an open interrupted during the legacy migration.
+          reject(new DOMException('Cache database connection closed', 'InvalidStateError'));
+        };
+        db.onclose = () => invalidateConnection(false);
+        db.onversionchange = () => {
+          revokeCacheStoreWrites(sessionId);
+          db.close();
+          invalidateConnection(true);
+        };
+        // Finish the one-time legacy migration before handing out the connection.
+        void performLegacyDbWipe(sessionId, db)
+          .catch(() => undefined)
+          .then(() => {
+            if (mayPublish()) resolve(db);
+            else {
+              closeCacheConnection(db);
+              resolve(undefined);
+            }
+          });
       };
-      db.onclose = () => invalidateConnection(false);
-      db.onversionchange = () => {
-        revokeCacheStoreWrites(sessionId);
-        db.close();
-        invalidateConnection(true);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => {
+        blocked = true;
+        reject(new CacheStoreBlockedError('open', dbName));
       };
-      // D8 wipe runs after the schema is confirmed and before we hand
-      // the DB out to callers.
-      performLegacyDbWipe(sessionId, db)
-        .catch(() => undefined)
-        .finally(() => resolve(db));
     };
-
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => {
-      blocked = true;
-      reject(new CacheStoreBlockedError('open', dbName));
-    };
+    open(true);
   });
 
-  // ISSUE-207 P2 review: on rejection, evict the memo entry so the next
-  // caller retries a fresh open instead of receiving the cached
-  // rejected promise forever (one transient open failure would brick
-  // the cache for the session otherwise). The corruption self-heal
-  // path above uses its own `allowRecovery=false` recursion so this
-  // eviction does not create an infinite retry loop — it only enables
-  // retry on the NEXT top-level `openCacheStore` call.
-  dbPromise.catch(() => {
-    if (dbPromiseByName.get(dbName) === dbPromise) {
-      dbPromiseByName.delete(dbName);
-    }
-  });
-
-  traceCacheStoreOpen(dbPromise);
-  dbPromiseByName.set(dbName, dbPromise);
-  return dbPromise;
+  const entry = { recover: allowRecovery, promise };
+  opensByName.set(dbName, entry);
+  // Neither an unavailable cache nor a transient open error poisons a later attempt.
+  void promise.then((db) => {
+    if (!db) forgetOpen();
+  }, forgetOpen);
+  traceCacheStoreOpen(promise);
+  return promise;
 };
 
 export const readSessionCachedByteBreakdown = async (
@@ -302,16 +312,12 @@ export const deleteCacheStoreDb = (sessionId: string): Promise<void> => {
   const dbName = getCacheStoreDbName(sessionId);
   const existing = deletingByName.get(dbName);
   if (existing) return existing;
-  const current = dbPromiseByName.get(dbName);
+  const current = opensByName.get(dbName);
   const deleting = Promise.resolve()
     .then(async () => {
-      const db = await current?.catch(() => undefined);
-      if (db) {
-        stopTracingByConnection.get(db)?.();
-        forgetEvictionConnection(db);
-        db.close();
-      }
-      dbPromiseByName.delete(dbName);
+      const db = await current?.promise.catch(() => undefined);
+      if (db) closeCacheConnection(db);
+      if (opensByName.get(dbName) === current) opensByName.delete(dbName);
       await deleteIndexedDb(dbName);
     })
     .finally(() => deletingByName.delete(dbName));
@@ -412,7 +418,7 @@ export const revokeAllCacheStoreWrites = (): void => {
 };
 
 /**
- * Testing utility — drop all memoized dbPromise entries so the next
+ * Testing utility — drop all memoized open entries so the next
  * `openCacheStore` re-opens against a fresh `IDBFactory`.
  */
 export const resetCacheStoreForTesting = (): void => {
@@ -420,7 +426,7 @@ export const resetCacheStoreForTesting = (): void => {
   revokeAllWriteLeases();
   revocationListeners.clear();
   revocationVersions.clear();
-  dbPromiseByName.clear();
+  opensByName.clear();
   // Do not let a retained lease alias a fresh cache after test reset.
   writeGenerationByRoom.clear();
 };

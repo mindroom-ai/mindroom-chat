@@ -570,8 +570,7 @@ const runScrubRedactedRelationsTxn = async (
         ids: [...historyChanges],
         removed: [...redactedEventIds],
       });
-      if (ledger.hasRecallVectors())
-        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve(changedRoots);
     };
     transaction.onabort = () =>
@@ -1238,7 +1237,7 @@ const runRoomDeleteBatchTxn = (
     });
     transaction.oncomplete = () => {
       notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
-      if (historyChanges.size && ledger.hasRecallVectors())
+      if (historyChanges.size)
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve(scopesByEventId);
     };
@@ -2146,7 +2145,7 @@ const runSaveRoomAndThreadBatchTxn = (
         ids: [...new Set([...historyChanges, ...recallReceipts])],
         coverageChanged,
       });
-      if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))
+      if (historyChanges.size)
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve([...changed]);
     };

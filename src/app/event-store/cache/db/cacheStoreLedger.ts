@@ -2,6 +2,7 @@ import {
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
   EVENTS_BY_SCOPE_TS_INDEX,
+  EVENTS_STORE,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   ROOM_LEDGER_STORE,
@@ -56,6 +57,7 @@ type LedgerBaseline = Pick<
 type LedgerAccumulator = {
   bytesDelta: number;
   threadDelta: number;
+  recallDelta: number;
   countDelta: number;
   latestActivityTsSeen: number;
 };
@@ -63,6 +65,7 @@ type LedgerAccumulator = {
 const createAccumulator = (): LedgerAccumulator => ({
   bytesDelta: 0,
   threadDelta: 0,
+  recallDelta: 0,
   countDelta: 0,
   latestActivityTsSeen: 0,
 });
@@ -115,9 +118,14 @@ const writeUpdatedLedger = (
   baseline: LedgerBaseline,
   acc: LedgerAccumulator
 ): void => {
-  const previous = baseline.threadBytes ?? 0;
-  const threadBytes = Math.max(0, previous + acc.threadDelta);
-  const nextBytes = Math.max(0, baseline.approxBytes - previous + acc.bytesDelta) + threadBytes;
+  const previousThread = baseline.threadBytes ?? 0;
+  const previousRecall = baseline.recallBytes ?? 0;
+  const threadBytes = Math.max(0, previousThread + acc.threadDelta);
+  const recallBytes = Math.max(0, previousRecall + acc.recallDelta);
+  const nextBytes =
+    Math.max(0, baseline.approxBytes - previousThread - previousRecall + acc.bytesDelta) +
+    threadBytes +
+    recallBytes;
   const nextCount = Math.max(0, baseline.eventCount + acc.countDelta);
   const nextLastActivityTs = Math.max(baseline.lastActivityTs, acc.latestActivityTsSeen);
   const freedBytes = baseline.approxBytes - nextBytes;
@@ -138,7 +146,7 @@ const writeUpdatedLedger = (
     roomId,
     approxBytes: nextBytes,
     ...(threadBytes && { threadBytes }),
-    ...(baseline.recallBytes && { recallBytes: baseline.recallBytes }),
+    ...(recallBytes && { recallBytes }),
     eventCount: nextCount,
     lastActivityTs: nextLastActivityTs,
     ...(baseline.pinned !== undefined ? { pinned: baseline.pinned } : {}),
@@ -164,18 +172,18 @@ export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: nu
 export const adjustRecallBytes = (txn: IDBTransaction, roomId: string, delta: number) => {
   if (!delta) return;
   const ledger = txn.objectStore(ROOM_LEDGER_STORE);
-  const request = ledger.get(roomId);
-  request.onsuccess = () => {
-    const current = request.result as CachedRoomLedgerRecord | undefined;
-    if (!current) return;
-    const previous = current.recallBytes ?? 0;
-    const next = Math.max(0, previous + delta);
-    ledger.put({
-      ...current,
-      recallBytes: next,
-      approxBytes: current.approxBytes - previous + next,
-    });
-  };
+  const apply = (baseline: LedgerBaseline) =>
+    writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), recallDelta: delta });
+  if (delta > 0) {
+    // An eligible source can be a root in META_STORE or belong to pre-ledger history.
+    readOrBootstrapBaseline(ledger, txn.objectStore(EVENTS_STORE), roomId, apply);
+  } else {
+    const request = ledger.get(roomId);
+    request.onsuccess = () => {
+      const current = request.result as CachedRoomLedgerRecord | undefined;
+      if (current?.recallBytes) apply(current);
+    };
+  }
 };
 
 /**
@@ -204,7 +212,6 @@ export type LedgerTracker = {
     eventsStore: EventsStoreLike,
     onReady: () => void
   ) => void;
-  hasRecallVectors: () => boolean;
   noteFacts: (delta: number) => void;
   notePut: (newRecord: CachedEventRecord, previous: CachedEventRecord | undefined) => void;
   noteDelete: (previous: CachedEventRecord | undefined) => void;
@@ -226,7 +233,6 @@ export const createLedgerTracker = (roomId: string): LedgerTracker => {
         onReady();
       });
     },
-    hasRecallVectors: () => !!baseline?.recallBytes,
     noteFacts: (delta) => {
       acc.threadDelta += delta;
     },

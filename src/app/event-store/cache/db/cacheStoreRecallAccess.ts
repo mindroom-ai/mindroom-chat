@@ -135,6 +135,11 @@ async function updateAccess(
   return next;
 }
 
+const accessForGeneration = (row: CachedMetaRecord | undefined, generation?: string | null) => {
+  const access = row?.recallAccess;
+  return generation && access?.generation === generation ? access : undefined;
+};
+
 export type RecallObservation = {
   generation: string;
   ids: string[];
@@ -152,8 +157,8 @@ export const scheduleRecallReceipts = (
   const request = meta.get(buildMetaKey(roomId, ACCESS));
   request.onsuccess = () => {
     const row = request.result as CachedMetaRecord | undefined;
-    const access = row?.recallAccess;
-    if (!current() || generation !== access?.generation) {
+    const access = accessForGeneration(row, generation);
+    if (!current() || !access) {
       complete();
       return;
     }
@@ -226,7 +231,7 @@ export async function filterRecallObservations(
       })
     ),
   ]);
-  if (access?.recallAccess?.generation !== generation) return new Set();
+  if (!accessForGeneration(access, generation)) return new Set();
   return new Set(observed.filter((id): id is string => id !== undefined));
 }
 
@@ -269,8 +274,7 @@ export const readRecallVerification = async (
   const row = await requestResult<CachedMetaRecord | undefined>(
     meta.get(buildMetaKey(roomId, ACCESS))
   );
-  const access = row?.recallAccess;
-  return access?.generation === generation ? access.verification : undefined;
+  return accessForGeneration(row, generation)?.verification;
 };
 
 const coversHistory = (exhausted: boolean | undefined, hasGap: boolean) =>
@@ -293,14 +297,13 @@ export async function readRoomHistoryCoverage(
   ]);
   const progress = offline?.offline ?? {};
   const hasGap = !!room?.tailDiscontinuity;
-  const access = grant?.recallAccess;
-  const admitted = !!generation && access?.generation === generation;
-  const verification = admitted ? access?.verification : undefined;
+  const access = accessForGeneration(grant, generation);
+  const verification = access?.verification;
   return {
     progress,
     hasGap,
     offlineComplete: coversHistory(progress.exhausted, hasGap),
-    recallComplete: admitted && coversHistory((verification ?? progress).exhausted, hasGap),
+    recallComplete: !!access && coversHistory((verification ?? progress).exhausted, hasGap),
     verificationGeneration:
       verification && !verification.exhausted ? access?.generation : undefined,
   };
