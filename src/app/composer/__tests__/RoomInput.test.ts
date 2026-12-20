@@ -1834,6 +1834,7 @@ describe('RoomInput', () => {
         owner.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file)
       ).toEqual([second.file]);
       if (fileOnlyRetry) {
+        const sdkEditor = customEditorState.editor;
         const { other } = await recovered.sibling();
         await act(async () => {
           stageComposerText('Sibling caption');
@@ -1844,6 +1845,7 @@ describe('RoomInput', () => {
         await act(async () => send(other));
         expect(sentBodies().slice(beforeSibling)).toEqual(['Sibling caption']);
         recovered.close(other);
+        customEditorState.editor = sdkEditor;
         await retarget(otherThread);
         expect.soft(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
         await act(async () => {
