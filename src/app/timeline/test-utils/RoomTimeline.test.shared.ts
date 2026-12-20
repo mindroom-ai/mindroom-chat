@@ -739,6 +739,8 @@ vi.mock('../../matrix/room', async (importOriginal) => ({
   getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
   collectMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
     .collectMessageEdits,
+  resolveMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
+    .resolveMessageEdits,
   getUnresolvedMessageEdit: (await importOriginal<typeof import('../../matrix/room')>())
     .getUnresolvedMessageEdit,
   getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),

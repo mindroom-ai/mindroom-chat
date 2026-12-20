@@ -592,10 +592,15 @@ The badge is small, decorative, and cannot take pointer or keyboard focus.
 It is never mounted on another stored account's avatar.
 
 `accountMenuSlot` is a list of components with the same identity props and `closeMenu()` (`AccountMenuSlotProps`).
+The slot supports only inline, non-portaled controls.
+It does not host dialogs, side sheets, or other overlays.
 It renders directly below the signed-in identity and before Settings in the account popout, outside `role="menu"`, so fields and buttons use ordinary Tab navigation and editing keys.
 Opening the popout by keyboard still focuses Settings.
 The footer stays pinned when the identity and controls have room to scroll above it, and the popout itself can scroll inside its glass surface in very short windows.
 Use `closeMenu()` to dismiss the popout explicitly, for example after saving an inline form.
+Closing the menu unmounts the contribution and its local state.
+To open a separate editor, transfer its state to an independent owner such as an `accountSlot` component, call `closeMenu()`, then have that owner open the external `FormSheet` or portal.
+Native account actions follow the same close-first order.
 Each contribution mounts afresh for a different account, and a throwing or loading contribution leaves the other controls alone.
 Keep account-wide effects in `accountSlot` instead.
 

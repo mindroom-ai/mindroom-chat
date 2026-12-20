@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { PopOut, ownDirectionLine } from '../../ui/directional';
 import { Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../../ui/glass/menuBehaviour';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useViewportMenuPlacement } from '../../ui/useViewportMenuPlacement';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -113,8 +114,9 @@ export function AccountMenu({
   const userIdId = useId();
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
+  const followAppViewport = useScreenSizeContext() === ScreenSize.Mobile;
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below, {
-    followAppViewport: below,
+    followAppViewport,
   });
   const viewportRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
@@ -159,7 +161,7 @@ export function AccountMenu({
         className={css.MenuSurface}
         style={{
           maxBlockSize,
-          translate: below ? '0 var(--app-viewport-offset-top, 0px)' : undefined,
+          translate: followAppViewport ? '0 var(--app-viewport-offset-top, 0px)' : undefined,
         }}
       >
         <div ref={viewportRef} className={css.MenuViewport} onFocus={showFocusedItem}>

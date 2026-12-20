@@ -57,7 +57,12 @@ export type ClientPlugin = {
   accountSlot?: readonly ComponentType[];
   /** Noninteractive mark for the signed-in account's avatar (SDK 92). */
   accountAvatarBadge?: readonly ComponentType<AccountAvatarBadgeProps>[];
-  /** Interactive content alongside the native account menu items (SDK 92). */
+  /**
+   * Inline, non-portaled content alongside the native account menu items (SDK 92).
+   * The contribution unmounts when the menu closes.
+   * For a dialog or sheet, pass state to an independent owner such as `accountSlot`, call
+   * `closeMenu()`, then open the external overlay from that owner.
+   */
   accountMenuSlot?: readonly ComponentType<AccountMenuSlotProps>[];
   /** Decorations on trusted text answers in the full timeline (SDK 92). */
   messageDecoration?: readonly ComponentType<MessageDecorationProps>[];
