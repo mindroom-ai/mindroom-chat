@@ -1,5 +1,5 @@
 import { BaseKeyProvider, createKeyMaterialFromBuffer } from 'livekit-client';
-import { EventType, Method, type MatrixClient } from 'matrix-js-sdk';
+import { ConnectionError, EventType, HTTPError, Method, type MatrixClient } from 'matrix-js-sdk';
 import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { isRecord } from '../lib/isRecord';
 import { untilAborted } from '../lib/mindroomRequestError';
@@ -177,6 +177,18 @@ export const sendScreenConsent = (
   );
   return untilAborted(delivery, signal);
 };
+
+/** A delay for transient Start delivery failures, not for an authenticated refusal. */
+export function cameraStartRetryDelay(error: unknown, backoff: number): number | undefined {
+  if (error instanceof ConnectionError) return backoff;
+  if (!(error instanceof HTTPError) || (!error.isRateLimitError() && (error.httpStatus ?? 0) < 500))
+    return undefined;
+  try {
+    return Math.max(backoff, Math.min(2_147_483_647, error.getRetryAfterMs() ?? 0));
+  } catch {
+    return backoff; // A malformed hint must not turn into a zero-delay retry.
+  }
+}
 
 export const validMediaKeyIndex = (index: number | undefined): index is number =>
   index !== undefined && Number.isInteger(index) && index >= 0 && index <= 255;

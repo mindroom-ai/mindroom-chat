@@ -1,11 +1,5 @@
 import { RoomEvent, Track, type LocalTrackPublication } from 'livekit-client';
-import {
-  ClientEvent,
-  ConnectionError,
-  HTTPError,
-  RoomStateEvent,
-  safeGetRetryAfterMs,
-} from 'matrix-js-sdk';
+import { ClientEvent, RoomStateEvent } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import {
@@ -25,6 +19,7 @@ import { membershipIdentity } from './callMemberships';
 import type { IosScreenSource } from './nativeScreenShare';
 import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
 import {
+  cameraStartRetryDelay,
   parseScreenReply,
   sendCallKey,
   sendScreenConsent,
@@ -51,10 +46,6 @@ export type CopilotStatus =
   | 'stopped';
 
 const CONSENT_STARTUP_MS = 15_000;
-const retryableStart = (error: unknown) =>
-  error instanceof ConnectionError ||
-  (error instanceof HTTPError &&
-    (error.httpStatus === 429 || (error.httpStatus !== undefined && error.httpStatus >= 500)));
 
 const pickerFailure = (code: string | boolean) => {
   if (code === 'live-timeout') return 'live-unconfirmed';
@@ -285,7 +276,7 @@ export class CopilotShare {
         if (!this.prepareCanvas()) return this.stop('camera-unavailable');
         this.camera = new AgentCameraCapture((cause) => {
           if (cause === 'permission' && nativeCamera) nativeCamera.denied();
-          else this.stop('camera-unavailable', cause);
+          else if (!nativeCamera || this.check()) this.stop('camera-unavailable', cause);
         }, !!nativeCamera);
         await this.switchCamera(cameraSelection);
         if (!this.check()) return;
@@ -351,6 +342,8 @@ export class CopilotShare {
               ...(ios?.parentKey && { parentKeyIndex: ios.parentKey.index }),
             }
           : consent;
+      // An undelivered Start does not consume the peer confirmation window.
+      if (nativeCamera) this.setDeadline(Infinity);
       await this.sendConsent(request);
     } catch {
       this.lost();
@@ -360,6 +353,7 @@ export class CopilotShare {
   private setDeadline(ms: number) {
     window.clearTimeout(this.timeout);
     this.deadline = performance.now() + ms;
+    if (ms === Infinity) return;
     this.timeout = window.setTimeout(() => {
       if (this.options.nativeCamera) this.check();
       else this.stop(this.startupFailure, 'timeout');
@@ -387,11 +381,12 @@ export class CopilotShare {
 
   // A call membership may precede the agent's vision handler. Retransmit the
   // identical tuple, never a new approval, serially until the first sample.
-  private async sendConsent(consent: ScreenConsent) {
+  private async sendConsent(consent: ScreenConsent, backoff = 2000) {
     const current = () => this.ack === 'waiting' && this.check();
     const { mx, media, ios, encrypted } = this.options;
     if (!current()) return;
     let retryIn = 2000;
+    const delivery = this.nativeStart && abortDeadline(5000, this.nativeStart.signal);
     try {
       if (ios && encrypted && this.readiness === 'waiting') {
         const { runtime } = this;
@@ -428,21 +423,28 @@ export class CopilotShare {
         this.consent = consent;
         mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
       }
-      await (this.sending = this.nativeStart
-        ? sendScreenConsent(mx, consent, current, this.nativeStart.signal)
+      await (this.sending = delivery
+        ? sendScreenConsent(mx, consent, current, delivery.signal)
         : sendScreenConsent(mx, consent, current));
-      if (!this.consentSent && this.check()) {
-        this.consentSent = true;
-        this.pull();
-      }
+      if (!this.consentSent && this.check()) this.confirmDelivery();
     } catch (error) {
       if (!current()) return;
-      if (!this.nativeStart || !retryableStart(error)) return this.stop('agent');
-      retryIn = Math.max(retryIn, safeGetRetryAfterMs(error, retryIn));
-      // An undelivered Start is not a peer that failed to confirm. Keep the same grant.
-      if (!this.consentSent) this.setDeadline(retryIn + CONSENT_STARTUP_MS);
+      const base = this.consentSent ? retryIn : backoff;
+      const delay = delivery && (delivery.expired() ? base : cameraStartRetryDelay(error, base));
+      if (delay === undefined) return this.stop('agent');
+      retryIn = delay;
+    } finally {
+      delivery?.stop();
     }
-    if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), retryIn);
+    backoff = Math.min(2 * backoff, 15_000);
+    if (current())
+      this.retry = window.setTimeout(() => void this.sendConsent(consent, backoff), retryIn);
+  }
+
+  private confirmDelivery() {
+    if (!this.consentSent && this.nativeStart) this.setDeadline(CONSENT_STARTUP_MS);
+    this.consentSent = true;
+    this.pull();
   }
 
   private onReply = (event: ReceivedToDeviceMessage) => {
@@ -485,7 +487,8 @@ export class CopilotShare {
         if (!this.check()) return;
         if (ready) {
           this.readiness = 'verified';
-          this.pull();
+          if (this.nativeStart) this.confirmDelivery();
+          else this.pull();
         } else {
           this.ack = 'verified';
           this.maybeActivate();

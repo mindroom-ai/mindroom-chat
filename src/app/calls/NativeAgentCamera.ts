@@ -1,6 +1,5 @@
 import { App as NativeApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { ClientEvent, SyncState, type SyncStateData } from 'matrix-js-sdk';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import {
@@ -23,7 +22,7 @@ export class NativeAgentCamera {
   readonly iosPublisherIdentity = undefined;
   private closed = false;
   private active?: boolean;
-  private awaitingForegroundSync = false;
+  private foregroundSync?: 'required' | AbortController;
   private paused = false;
   private listener?: PluginListenerHandle;
   private runtime?: ModelRuntime;
@@ -53,7 +52,6 @@ export class NativeAgentCamera {
       if (this.closed) return;
       this.runtime = devices.find((runtime) => runtime.deviceId === this.device);
       if (!this.runtime) return this.stop('agent');
-      mx.on(ClientEvent.Sync, this.onSync);
       mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
       mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
 
@@ -85,9 +83,26 @@ export class NativeAgentCamera {
       this.stop('unavailable');
       return false;
     }
-    if (isHidden()) this.awaitingForegroundSync = true;
+    if (isHidden()) {
+      if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
+      this.foregroundSync = 'required';
+    } else if (this.active && this.foregroundSync === 'required') {
+      const request = new AbortController();
+      this.foregroundSync = request;
+      void this.options.mx.requestFreshSync(request.signal).then(
+        (applied) => {
+          if (request.signal.aborted) return;
+          if (!applied) return this.stop('unavailable');
+          this.foregroundSync = undefined;
+          this.refreshTrust();
+        },
+        () => {
+          if (!request.signal.aborted) this.stop('unavailable');
+        }
+      );
+    }
     if (this.active === undefined) return false;
-    if (pair === 'waiting' || this.trustCheck || !this.active || this.awaitingForegroundSync) {
+    if (pair === 'waiting' || this.trustCheck || !this.active || this.foregroundSync) {
       this.pause();
       return false;
     }
@@ -181,21 +196,6 @@ export class NativeAgentCamera {
     if (changed && !this.closed) this.showPending('camera-paused');
   }
 
-  // A cached SYNCING state does not confirm the audience after a background suspension.
-  private onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
-    if (
-      this.awaitingForegroundSync &&
-      !isHidden() &&
-      state === SyncState.Syncing &&
-      data?.nextSyncToken &&
-      !data.fromCache &&
-      !data.catchingUp
-    ) {
-      this.awaitingForegroundSync = false;
-      this.check();
-    }
-  };
-
   private pageHidden = () => this.stop(undefined, 'hidden');
   private devicesChanged = (users: string[]) => {
     if (users.includes(this.options.agent)) this.refreshTrust();
@@ -224,7 +224,7 @@ export class NativeAgentCamera {
     window.removeEventListener('pagehide', this.pageHidden);
     void Promise.resolve(this.listener?.remove()).catch(() => undefined);
     const { mx } = this.options;
-    mx.off(ClientEvent.Sync, this.onSync);
+    if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
     mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     recordDeepTraceEvent(

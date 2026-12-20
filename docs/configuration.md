@@ -205,12 +205,12 @@ Other app preferences, such as language, theme, zoom, layout, media loading, lin
 
 ### Creating rooms
 
-| Key                               | Type    | Default | Effect                                                                                    |
-| --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
-| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted. |
-| `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                     |
-| `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                          |
-| `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                 |
+| Key                               | Type    | Default | Effect                                                                                          |
+| --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted.       |
+| `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                           |
+| `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                                |
+| `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                       |
 
 With `showEncryptionOption: false` and `defaultEncryption: false` together, the welcome page also stops asking people to set up key backup.
 
@@ -263,7 +263,10 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   If iOS interrupts the camera or you switch apps, Chat pauses camera sharing and automatically resumes the same camera when it is available again in the same private call.
   Flipping the camera in the native iOS app clears the old preview and waits for the agent to acknowledge video from the newly selected lens before showing it as live.
   Chat does not send camera video in the iOS background.
-  On return, Chat waits for the server to confirm the call’s private sharing conditions before opening the camera again.
+  After returning from the background, Chat waits for a fresh server sync to confirm the call’s private sharing conditions before opening the camera again.
+  Chat retries a temporary failure to deliver the camera request without asking for new approval.
+  If the agent receives the request but does not confirm viewing in time, Chat stops sharing.
+  A camera permission denial also stops sharing.
   **Stop Camera** is available while paused and cancels automatic resume.
   Ending or rejoining the call, reloading, or losing the private sharing conditions also cancels automatic resume.
   A change to the agent’s verified device or its identity key cancels automatic resume, even before the first frame.
@@ -448,17 +451,17 @@ Every push carries the notification category `MINDROOM_EVENT` (`aps.category` in
 
 Each account's pusher also puts the account's random tag on the device into its pushes (`mindroom_account` in the pusher's `default_payload`, which Sygnal merges into each push). Tapping a push of a signed-in account that is not the active one makes that account active and opens the message there. An account's pusher gets the tag the next time the account is active in the app. A tapped push opens its message as a page opened from outside the app: the back chevron of the thread it opens leads to the thread's room, not to the page the app was left on.
 
-| Key                          | Type               | Default                                        | Effect                                                                                             |
-| ---------------------------- | ------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `push.ios.enabled`           | boolean            | `false`                                        | Turns push on.                                                                                     |
-| `push.ios.appId`             | string             | none                                           | The pusher's `app_id`, as the push gateway knows the app.                                          |
-| `push.ios.gatewayUrl`        | string (HTTPS URL) | none                                           | The push gateway's notify URL (pusher `data.url`).                                                 |
-| `push.ios.appDisplayName`    | string             | `MindRoom iOS`                                 | The pusher's `app_display_name`; also the title of `event_id_only` notifications.                  |
-| `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                |
-| `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                        |
-| `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                             |
-| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message". |
-| `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                               |
+| Key                          | Type               | Default                                        | Effect                                                                                                                    |
+| ---------------------------- | ------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `push.ios.enabled`           | boolean            | `false`                                        | Turns push on.                                                                                                            |
+| `push.ios.appId`             | string             | none                                           | The pusher's `app_id`, as the push gateway knows the app.                                                                 |
+| `push.ios.gatewayUrl`        | string (HTTPS URL) | none                                           | The push gateway's notify URL (pusher `data.url`).                                                                        |
+| `push.ios.appDisplayName`    | string             | `MindRoom iOS`                                 | The pusher's `app_display_name`; also the title of `event_id_only` notifications.                                         |
+| `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                                       |
+| `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                                               |
+| `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                                                    |
+| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message".                        |
+| `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                                                      |
 
 Publishing a Cloudflare Access advert does not change push behavior on a fresh Chat install: the app does not discover it. The override applies only if Chat already has a saved policy for the homeserver. In that case, `"push": false` hides the push switch and blocks registration; otherwise new or updated pushers use `event_id_only` even when configured for `"full"`.
 

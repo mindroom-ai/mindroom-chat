@@ -41,7 +41,20 @@ export class AgentCameraCapture {
     try {
       // Some phones can only open one camera at a time. No new pixels until the swap is ready.
       this.release();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: selection });
+      const stream = await navigator.mediaDevices
+        .getUserMedia({ audio: false, video: selection })
+        .catch((error: unknown) => {
+          const name = error instanceof DOMException ? error.name : undefined;
+          if (this.nativeIos && (name === 'NotAllowedError' || name === 'SecurityError'))
+            this.lost('permission');
+          else if (!this.closed) {
+            if (this.nativeIos && (name === 'NotReadableError' || name === 'AbortError'))
+              this.lost('busy');
+            else this.inputError();
+          }
+          return undefined;
+        });
+      if (!stream) return undefined;
       const [track] = stream.getVideoTracks();
       if (this.closed || !track || track.readyState !== 'live') {
         stream.getTracks().forEach((input) => input.stop());
@@ -72,15 +85,9 @@ export class AgentCameraCapture {
         return undefined;
       }
       return { stream, settings, facing: actual ?? requested };
-    } catch (error) {
-      const name = error instanceof DOMException ? error.name : undefined;
-      if (this.nativeIos && (name === 'NotAllowedError' || name === 'SecurityError'))
-        this.lost('permission');
-      else if (!this.closed) {
-        if (this.nativeIos && (name === 'NotReadableError' || name === 'AbortError'))
-          this.lost('busy');
-        else this.inputError();
-      }
+    } catch {
+      // play() can reject while an interruption is retiring the stream. It is not a permission decision.
+      if (!this.closed) this.inputError();
       return undefined;
     } finally {
       window.clearTimeout(this.timeout);
