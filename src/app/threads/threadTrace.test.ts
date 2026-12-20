@@ -82,7 +82,11 @@ describe('anonymous thread diagnostics', () => {
     await setDeepTraceEnabled(true);
     let current = 1;
     const callbacks: Array<
-      (events: never[], lease: ReturnType<typeof captureCacheStoreWriteLease>) => void
+      (
+        events: never[],
+        lease: ReturnType<typeof captureCacheStoreWriteLease>,
+        fetched: never[]
+      ) => void
     > = [];
     const room = { roomId: '!private-room:test', getThread: () => undefined };
     const ids = [1, 2].map(() => createTimelineDebugTrace('thread-open', room.roomId, '$private'));
@@ -107,7 +111,9 @@ describe('anonymous thread diagnostics', () => {
         onCacheHydrated: vi.fn(),
       });
     }
-    callbacks.forEach((callback) => callback([], captureCacheStoreWriteLease('test', room.roomId)));
+    callbacks.forEach((callback) =>
+      callback([], captureCacheStoreWriteLease('test', room.roomId), [])
+    );
     const events = readDeepTraceMemorySnapshot().events;
     expect(events.filter((event) => event.name === 'thread.cache.error')).toHaveLength(2);
     expect(

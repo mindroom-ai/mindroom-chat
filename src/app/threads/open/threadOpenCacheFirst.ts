@@ -1,6 +1,6 @@
 import { type Room } from 'matrix-js-sdk';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { isCacheStoreWriteLeaseCurrent } from '../../event-store/cache/db';
+import { isCacheStoreWriteLeaseCurrent } from '../../event-store/cache/eventRepository';
 import type { ThreadRenderPort } from './threadSessionTypes';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import {
@@ -76,14 +76,14 @@ export const runThreadOpenCacheFirst = async ({
     cachedPage: hydratedCachedPage,
     debugTraceId,
     // Reconciliation can still persist after this visit stops accepting rows.
-    onRepaired: (repairedEvents, cacheLease) => {
+    onRepaired: (repairedEvents, cacheLease, fetchedEvents) => {
       logTimelineDebug(debugTraceId, 'thread-reconcile-observer', {
         current: isCurrentThreadOpen(),
         mappedCount: repairedEvents.length,
       });
       if (!isCurrentThreadOpen()) return;
       if (repairedEvents.length > 0)
-        setSupplementalThreadEvents(threadId, [...repairedEvents], cacheLease);
+        setSupplementalThreadEvents(threadId, [...repairedEvents], cacheLease, [...fetchedEvents]);
       notifyEventsChanged();
     },
   })

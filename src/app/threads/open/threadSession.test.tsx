@@ -1,5 +1,8 @@
-import { captureCacheStoreWriteLease } from '../../event-store/cache/db';
 // @vitest-environment jsdom
+import {
+  captureCacheStoreWriteLease,
+  revokeRoomCacheStoreWrites,
+} from '../../event-store/cache/db';
 import { EventEmitter } from 'events';
 import { StrictMode } from 'react';
 import { render } from '@testing-library/react';
@@ -1174,14 +1177,19 @@ describe('thread session opening', () => {
     const late = threadReply(route.roomId, '$late-repair', 3);
     const repair = [late];
     act(() =>
-      args.onRepaired!(repair, captureCacheStoreWriteLease(fixture.runtime.sessionId, args.roomId))
+      args.onRepaired!(
+        repair,
+        captureCacheStoreWriteLease(fixture.runtime.sessionId, args.roomId),
+        repair
+      )
     );
     expect(fixture.rendered.has('$late-repair')).toBe(false);
     const [reopened] = vi.mocked(fixture.runtime.reconcile).mock.calls[1]!;
     act(() =>
       reopened.onRepaired!(
         repair,
-        captureCacheStoreWriteLease(fixture.runtime.sessionId, reopened.roomId)
+        captureCacheStoreWriteLease(fixture.runtime.sessionId, reopened.roomId),
+        repair
       )
     );
     expect(fixture.rendered.get('$late-repair')).toBe(late);
@@ -1221,7 +1229,8 @@ describe('thread session opening', () => {
       act(() =>
         onRepaired?.(
           [repaired],
-          captureCacheStoreWriteLease(fixture.runtime.sessionId, fixture.runtime.room.roomId)
+          captureCacheStoreWriteLease(fixture.runtime.sessionId, fixture.runtime.room.roomId),
+          [repaired]
         )
       );
       expect(fixture.rendered.get('$repaired')).toBe(repaired);
@@ -1582,6 +1591,38 @@ describe('thread session opening', () => {
       })
     ).toBe(true);
   });
+
+  it('withdraws a complete cache proof when the room cache is cleared', async () => {
+    const f = openFixture();
+    f.getThread.mockReturnValue(null);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(f.cache());
+    const view = renderOpen(f.runtime);
+    await act(async () => undefined);
+    expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+    act(() => revokeRoomCacheStoreWrites(f.runtime.sessionId, f.runtime.room.roomId));
+    expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+    expect(view.session.snapshot.history.cacheCoverage).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    'restores only a cache-owned SDK cursor (replaced: %s)',
+    async (replaced) => {
+      const f = openFixture();
+      const bootstrap = deferred<boolean>();
+      f.bootstrap.mockReturnValue(bootstrap.promise);
+      f.timeline.setPaginationToken('sdk-older', Direction.Backward);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(f.cache());
+      const view = renderOpen(f.runtime);
+      await act(async () => bootstrap.resolve(false));
+      expect(f.timeline.getPaginationToken(Direction.Backward)).toBeNull();
+      if (replaced) f.timeline.setPaginationToken('newer-sdk-older', Direction.Backward);
+      act(() => revokeRoomCacheStoreWrites(f.runtime.sessionId, f.runtime.room.roomId));
+      expect(f.timeline.getPaginationToken(Direction.Backward)).toBe(
+        replaced ? 'newer-sdk-older' : 'sdk-older'
+      );
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+    }
+  );
 
   it('reopens the boundary when the same window gains a live backward cursor', async () => {
     vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);

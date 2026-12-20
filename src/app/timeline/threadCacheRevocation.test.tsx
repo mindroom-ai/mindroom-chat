@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { act, create } from 'react-test-renderer';
 import {
   ClientEvent,
   EventStatus,
   EventType,
+  type IEvent,
   MatrixEvent,
   RoomEvent,
   SyncState,
@@ -71,6 +72,15 @@ const prepare = async () => {
   room.currentState.setStateEvents([
     new MatrixEvent({
       room_id: roomId,
+      event_id: '$create',
+      type: EventType.RoomCreate,
+      state_key: '',
+      sender: alice,
+      content: { creator: alice, room_version: '10' },
+    }),
+    new MatrixEvent({
+      room_id: roomId,
+      event_id: '$join',
       type: EventType.RoomMember,
       state_key: stranger,
       sender: stranger,
@@ -90,6 +100,9 @@ const prepare = async () => {
   const mount = async () => {
     let current!: ReturnType<typeof useThreadTimelineState>;
     let detached: MatrixEvent | undefined;
+    const Row = memo(({ event }: { event: MatrixEvent }) => (
+      <span>{event.getContent<{ body?: string }>().body}</span>
+    ));
     const View = () => {
       const session = useThreadSession({ roomId, threadId, eventId });
       detached = session.snapshot.open.detachedTarget;
@@ -146,7 +159,7 @@ const prepare = async () => {
       return (
         <>
           {current.threadEvents.map((event) => (
-            <span key={event.getId()}>{event.getContent<{ body?: string }>().body}</span>
+            <Row key={event.getId()} event={event} />
           ))}
         </>
       );
@@ -240,7 +253,9 @@ it.each([false, true])(
       ])
     );
     expect(received.mock.calls.map(([event]) => event.getId())).toEqual(['$denied', '$allowed']);
-    if (!modern) expect(placed).not.toHaveBeenCalled();
+    expect(placed.mock.calls.some(([event]) => (event as MatrixEvent).getId() === '$allowed')).toBe(
+      false
+    );
     expect(room.findEventById(eventId)).toBeUndefined();
     expect(view.bodies()).toContain('$cache-1');
     expect(view.bodies()).not.toContain(eventId);
@@ -252,3 +267,71 @@ it.each([false, true])(
     expect(view.bodies()).not.toContain(eventId);
   }
 );
+
+it.each([false, true])(
+  'checks authority where a redaction occurs within the sync batch (modern: %s)',
+  async (modern) => {
+    const { mount, room, sync } = await prepare();
+    const view = await mount();
+    await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+    const power = (id: string, level: number, previous: number) =>
+      new MatrixEvent({
+        room_id: roomId,
+        event_id: id,
+        type: EventType.RoomPowerLevels,
+        state_key: '',
+        sender: alice,
+        content: { redact: 50, users: { [stranger]: level } },
+        unsigned: { prev_content: { redact: 50, users: { [stranger]: previous } } },
+      });
+    const grant = power('$grant', 100, 0);
+    const revoke = power('$revoke', 0, 100);
+    await act(() =>
+      sync(
+        [
+          redaction('$too-early', '$cache-1', stranger, modern),
+          grant,
+          redaction('$in-time', eventId, stranger, modern),
+          revoke,
+        ],
+        { stateAfter: [revoke] }
+      )
+    );
+    expect(view.bodies()).toContain('$cache-1');
+    expect(view.bodies()).not.toContain(eventId);
+    expect(room.findEventById(eventId)).toBeUndefined();
+  }
+);
+
+it('does not replay an unadjudicated content-only redaction on opening cached history', async () => {
+  const { mount, sync, engine } = await prepare();
+  const unadjudicated = redaction('$unadjudicated', eventId, stranger, true);
+  await sync([unadjudicated]);
+  expect(unadjudicated.getWireContent().redacts).toBeUndefined();
+  engine.stop(); // Drain live writes before opening a cache view (no redaction target was mounted).
+  const view = await mount();
+  await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+});
+
+it('retains replies actually fetched by opening reconciliation without an SDK thread', async () => {
+  const { engine, mount, mx, room } = await prepare();
+  const getThread = vi.spyOn(room, 'getThread').mockReturnValue(null);
+  onTestFinished(() => getThread.mockRestore());
+  const response = deferred<{ chunk: IEvent[] }>();
+  const fetch = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockImplementation((_room, _event, relation) =>
+      relation === null ? response.promise : Promise.reject(new Error('offline bootstrap'))
+    );
+  onTestFinished(() => fetch.mockRestore());
+  const view = await mount();
+  await vi.waitFor(() => expect(fetch.mock.calls.some((args) => args[2] === null)).toBe(true));
+  await act(async () => {
+    response.resolve({ chunk: [reply('$reconciled', 25).event as IEvent] });
+  });
+  await vi.waitFor(() => expect(view.bodies()).toContain('$reconciled'));
+  expect(room.getThread(threadId)).toBeFalsy();
+  await act(() => engine.offline.clear(roomId));
+  expect(view.bodies()).toContain('$reconciled');
+  expect(view.bodies()).not.toContain(eventId);
+});

@@ -21,15 +21,13 @@ import {
 import {
   aggregateCachedRelationEvents,
   applyCachedRedactions,
-  getCachedRedactionTargetId,
-  mayRedactSupplementalEvent,
   hydrateCachedEvents,
 } from '../event-store/cache/eventCacheEditUtils';
 import {
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
   type CacheStoreWriteLease,
-} from '../event-store/cache/db';
+} from '../event-store/cache/eventRepository';
 import type { SyncEngine } from '../event-store/engine/types';
 import { findPlacedEvent } from '../matrix/room';
 import { removeAggregatedReactionByEventId } from '../event-store/engine/redactionCacheLifecycle';
@@ -56,7 +54,7 @@ import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentR
 
 type UseThreadRenderStateOpts = {
   room: Room;
-  engine?: Pick<SyncEngine, 'sessionId' | 'subscribeThreadRedactions'>;
+  engine?: Pick<SyncEngine, 'sessionId'>;
   roomTimelineSet: EventTimelineSet;
   threadTimelineSet?: EventTimelineSet;
   threadId: string;
@@ -255,7 +253,8 @@ export const useThreadRenderState = ({
   setSupplementalThreadEvents: (
     expectedThreadId: string,
     events: MatrixEvent[],
-    cacheLease?: CacheStoreWriteLease
+    cacheLease?: CacheStoreWriteLease,
+    liveSeedEvents?: MatrixEvent[]
   ) => void;
   resetThreadRenderState: (nextThreadId: string) => void;
   /** The thread's rows as they show once nothing holds them, read now (no render needed). */
@@ -295,7 +294,13 @@ export const useThreadRenderState = ({
   }, []);
 
   const setSupplementalThreadEvents = useCallback(
-    (expectedThreadId: string, events: MatrixEvent[], cacheLease?: CacheStoreWriteLease) => {
+    (
+      expectedThreadId: string,
+      events: MatrixEvent[],
+      cacheLease?: CacheStoreWriteLease,
+      liveSeedEvents?: MatrixEvent[]
+    ) => {
+      if (openThreadIdRef.current !== expectedThreadId) return;
       if (cacheLease && !isCacheStoreWriteLeaseCurrent(cacheLease)) return;
       const ownEvents = events.filter((mEvent) => {
         if (mEvent.getId() === expectedThreadId) return true;
@@ -346,13 +351,13 @@ export const useThreadRenderState = ({
       );
       // Keep the non-cache winners separately so a richer cached variant cannot displace them on clear.
       const liveEvents =
-        cacheLease && !cancelledEvents.length
+        cacheLease && !liveSeedEvents?.length && !cancelledEvents.length
           ? currentLive
           : !cacheLease && (currentEvents === currentLive || !currentEvents.length)
             ? mergedEvents
             : mergeThreadRenderEvents(
                 retained(currentLive),
-                cacheLease ? [] : activeEvents,
+                cacheLease ? (liveSeedEvents ?? []) : activeEvents,
                 resolveConfirmedId,
                 expectedThreadId
               );
@@ -381,7 +386,7 @@ export const useThreadRenderState = ({
         new Set([
           ...mergedEvents
             .filter((mEvent) => mEvent.isRedaction())
-            .map(getCachedRedactionTargetId)
+            .map((event) => event.getAssociatedId())
             .filter((eventId): eventId is string => !!eventId),
         ])
       );
@@ -400,7 +405,7 @@ export const useThreadRenderState = ({
 
       publishFallback({ threadId: expectedThreadId, events: mergedEvents, liveEvents });
     },
-    [publishFallback, room, roomTimelineSet, threadTimelineSet]
+    [openThreadIdRef, publishFallback, room, roomTimelineSet, threadTimelineSet]
   );
 
   useLayoutEffect(() => {
@@ -439,29 +444,42 @@ export const useThreadRenderState = ({
 
   useLayoutEffect(
     () =>
-      engine?.subscribeThreadRedactions?.(room.roomId, (redaction) => {
-        const current = fallbackThreadEventsRef.current;
-        if (current.threadId !== threadId) return undefined;
-        const id = getCachedRedactionTargetId(redaction);
-        const target = id && current.events.find((event) => event.getId() === id);
-        if (!id || !target) return undefined;
-        const placed = findPlacedEvent(room, id);
-        if (!placed?.isRedacted() && !mayRedactSupplementalEvent(room, redaction, target))
-          return false;
-        acceptedRedactions.current.byTarget.set(id, redaction);
-        // Do not append a redaction as a row, or let it establish history for any other event.
-        aggregateCachedRelationEvents(
-          [],
-          [threadTimelineSet, roomTimelineSet],
-          undefined,
-          applyCachedRedactions(room, [target, redaction])
-        );
-        const live = current.liveEvents.find((event) => event.getId() === id);
-        if (live && live !== target) applyCachedRedactions(room, [live, redaction]);
-        publishFallback({ ...current, events: [...current.events] });
-        return true;
-      }),
-    [engine, publishFallback, room, roomTimelineSet, threadId, threadTimelineSet]
+      room.observeMountedRedactionTarget?.(
+        (id) => {
+          const current = fallbackThreadEventsRef.current;
+          if (current.threadId !== threadId) return undefined;
+          return current.events.find(
+            (event) => event.getId() === id && !event.status && !!event.getSender()
+          );
+        },
+        (redaction) => {
+          const id = redaction.getAssociatedId();
+          if (!id) return;
+          const current = fallbackThreadEventsRef.current;
+          acceptedRedactions.current.byTarget.set(id, redaction);
+          const copies = new Map<MatrixEvent, MatrixEvent>();
+          const redact = (event: MatrixEvent) => {
+            if (event.getId() !== id || event.isRedacted()) return event;
+            const existing = copies.get(event);
+            if (existing) return existing;
+            // A new instance invalidates memoized message content without moving SDK rows.
+            const copy = new MatrixEvent({ ...event.event });
+            aggregateCachedRelationEvents(
+              [],
+              [threadTimelineSet, roomTimelineSet],
+              undefined,
+              applyCachedRedactions(room, [copy, redaction])
+            );
+            copies.set(event, copy);
+            return copy;
+          };
+          const events = current.events.map(redact);
+          const liveEvents =
+            current.events === current.liveEvents ? events : current.liveEvents.map(redact);
+          publishFallback({ ...current, events, liveEvents });
+        }
+      ),
+    [publishFallback, room, roomTimelineSet, threadId, threadTimelineSet]
   );
 
   const getThreadRenderEvents = useCallback(

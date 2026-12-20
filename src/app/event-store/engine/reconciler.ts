@@ -127,7 +127,8 @@ export type ScheduleReconcileArgs = {
    */
   readonly onRepaired?: (
     repairedEvents: readonly MatrixEvent[],
-    cacheLease: CacheStoreWriteLease
+    cacheLease: CacheStoreWriteLease,
+    fetchedEvents: readonly MatrixEvent[]
   ) => void;
   /**
    * Optional debug trace id. When present, reconciler observability
@@ -152,6 +153,7 @@ export type ReconcileResult = {
   /** Canonical repaired view delivered independently to every observer. */
   readonly repairedEvents?: readonly MatrixEvent[];
   readonly cacheLease?: CacheStoreWriteLease;
+  readonly fetchedEvents?: readonly MatrixEvent[];
   /** Defined for repaired passes: whether the repaired cache transaction committed. */
   readonly durable?: boolean;
 };
@@ -417,6 +419,7 @@ const runThreadReconcilePass = async ({
   debugTraceId,
   persistRepair,
   continuationStore,
+  cacheLease,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -428,6 +431,7 @@ const runThreadReconcilePass = async ({
   debugTraceId: string | undefined;
   persistRepair: typeof persistThreadEventCacheSnapshotCommitted;
   continuationStore: ThreadReconcileContinuationStore;
+  cacheLease: CacheStoreWriteLease;
 }): Promise<ReconcileResult> => {
   const cachedRevisions = cachedPage
     ? buildCachedRevisionMap(cachedPage)
@@ -465,7 +469,7 @@ const runThreadReconcilePass = async ({
     serverConfirmedStart,
   } = scan;
 
-  if (scan.aborted) {
+  if (scan.aborted || !isCacheStoreWriteLeaseCurrent(cacheLease)) {
     return { repaired: false, fetchedCount, iterations, aborted: true };
   }
 
@@ -648,6 +652,7 @@ const runThreadReconcilePass = async ({
     iterations,
     aborted: false,
     repairedEvents: mergedForHydrate,
+    fetchedEvents: allMapped,
     durable,
   };
 };
@@ -724,6 +729,7 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
         debugTraceId,
         persistRepair: (snapshot) => persistRepair({ ...snapshot, writeLease }),
         continuationStore,
+        cacheLease: writeLease,
       }).then((result) => ({ ...result, cacheLease: writeLease }));
     },
   });
@@ -737,7 +743,7 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
   return reconcilePromise.then((result) => {
     const lease = result.cacheLease;
     if (result.repaired && result.repairedEvents && lease && isCacheStoreWriteLeaseCurrent(lease)) {
-      onRepaired(result.repairedEvents, lease);
+      onRepaired(result.repairedEvents, lease, result.fetchedEvents ?? []);
       countCacheProbe('reconcilesOnRepairedFired');
     }
     return result;

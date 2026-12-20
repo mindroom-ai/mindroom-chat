@@ -97,11 +97,6 @@ export type SyncEngine = EngineLifecycle & {
    * wires actual fetches to it; P4.1 lands the queue and dedup.
    */
   readonly scheduler: BackfillScheduler;
-  /** Deliver live redactions the SDK cannot apply to a mounted supplemental copy. */
-  subscribeThreadRedactions?(
-    roomId: string,
-    listener: (event: MatrixEvent) => boolean | undefined
-  ): () => void;
   /** Notify mounted readers after a recovered room page commits to the cache. */
   subscribeRoomRecovery(
     roomId: string,

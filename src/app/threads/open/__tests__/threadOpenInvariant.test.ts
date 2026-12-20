@@ -29,6 +29,7 @@ import {
   makeRoom,
   makeTimeline,
 } from '../../../timeline/test-utils/RoomTimeline.test.shared';
+import { captureCacheStoreWriteLease } from '../../../event-store/cache/eventRepository';
 import { buildThreadCacheCoverage } from '../../../event-store/cache/threadCacheCoverage';
 import { runThreadOpenCacheFirst } from '../threadOpenCacheFirst';
 import {
@@ -47,6 +48,7 @@ const sumOutcomes = (snap: CacheProbeCounters): number =>
   CHOKE_POINT_OUTCOME_KEYS.reduce((acc, key) => acc + snap[key], 0);
 
 const makeCachedPage = () => ({
+  cacheLease: captureCacheStoreWriteLease('invariant'),
   cacheCoverage: buildThreadCacheCoverage({
     eventCount: 2,
     backwardToken: null,

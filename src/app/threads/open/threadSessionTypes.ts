@@ -1,5 +1,5 @@
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
-import type { CacheStoreWriteLease } from '../../event-store/cache/db';
+import type { CacheStoreWriteLease } from '../../event-store/cache/eventRepository';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
@@ -65,7 +65,12 @@ export type ThreadTargetCommands = {
 };
 export type ThreadRenderPort = {
   reset(threadId: string): void;
-  append(threadId: string, events: MatrixEvent[], cacheLease?: CacheStoreWriteLease): void;
+  append(
+    threadId: string,
+    events: MatrixEvent[],
+    cacheLease?: CacheStoreWriteLease,
+    liveEvents?: MatrixEvent[]
+  ): void;
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
 };

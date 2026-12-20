@@ -73,15 +73,14 @@ describe('createThreadOpenSeedSession', () => {
     saveThreadOpenSeedSnapshot(room as never, '$root', (longer ? [cached, late] : [late]) as never);
 
     session.applyUntargetedThreadSeed({ reread: true });
-    expect(apply).toHaveBeenNthCalledWith(1, '$root', [root, reply]);
-    expect(apply).toHaveBeenNthCalledWith(
-      2,
+    expect(apply).toHaveBeenCalledExactlyOnceWith(
       '$root',
-      longer ? [cached, late] : [cached],
-      expect.objectContaining({ sessionId: 'test' })
+      longer ? [root, cached, late, reply] : [root, cached, reply],
+      expect.objectContaining({ sessionId: 'test' }),
+      [root, reply]
     );
     session.applyUntargetedThreadSeed({ reread: true });
-    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it('finds a gap where the first open knows of replies its rows leave out, and none on the next open', () => {

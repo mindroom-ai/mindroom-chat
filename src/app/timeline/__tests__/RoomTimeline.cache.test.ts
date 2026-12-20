@@ -2656,13 +2656,12 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           events: [rootEvent, firstReply, threadedEdit],
           timelineSets: [room.getUnfilteredTimelineSet()],
         });
-        expect(threadRenderStateMock.setSupplementalThreadEvents).toHaveBeenCalledWith(threadId, [
-          rootEvent,
-          firstReply,
-          threadedEdit,
-          secondReply,
-          thirdReply,
-        ]);
+        expect(threadRenderStateMock.setSupplementalThreadEvents).toHaveBeenCalledWith(
+          threadId,
+          [rootEvent, firstReply, threadedEdit, secondReply, thirdReply],
+          expect.objectContaining({ roomId: room.roomId }),
+          [rootEvent, firstReply, threadedEdit, secondReply]
+        );
       } finally {
         resolveCacheLoad?.({
           events: [],
@@ -3039,11 +3038,11 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         );
 
         expect(loadCachedThreadEventsBefore).toHaveBeenCalledTimes(1);
-        expect(threadRenderStateMock.setSupplementalThreadEvents).toHaveBeenCalledWith(threadId, [
-          expect.objectContaining({ getId: expect.any(Function) }),
-          expect.objectContaining({ getId: expect.any(Function) }),
-          expect.objectContaining({ getId: expect.any(Function) }),
-        ]);
+        expect(threadRenderStateMock.setSupplementalThreadEvents).toHaveBeenCalledWith(
+          threadId,
+          expect.arrayContaining([expect.objectContaining({ getId: expect.any(Function) })]),
+          expect.objectContaining({ roomId: room.roomId })
+        );
         const latestCall = threadRenderStateMock.setSupplementalThreadEvents.mock.calls
           .filter(([expectedThreadId]) => expectedThreadId === threadId)
           .at(-1);

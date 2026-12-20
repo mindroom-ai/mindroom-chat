@@ -10,7 +10,7 @@ import { scheduleReconcile, type SyncEngine } from '../../event-store/engine';
 import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
-} from '../../event-store/cache/db';
+} from '../../event-store/cache/eventRepository';
 import type { ThreadRenderPort } from './threadSessionTypes';
 import { hydrateThreadFromCache } from './threadOpenCacheController';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
@@ -92,15 +92,20 @@ export const useThreadGapRecovery = ({
         },
         threadId
       );
-    const appendInLoadedSpan = (events: MatrixEvent[], cacheLease: CacheStoreWriteLease) => {
+    const appendInLoadedSpan = (
+      events: MatrixEvent[],
+      cacheLease: CacheStoreWriteLease,
+      fetchedEvents?: readonly MatrixEvent[]
+    ) => {
       if (!active || !isCacheStoreWriteLeaseCurrent(cacheLease)) return;
       const latest = latestRef.current;
-      const recoveredEvents = keepRecoveredEventsInLoadedSpan(
-        threadId,
-        events,
-        latest.getLoadedEvents?.() ?? []
-      );
-      if (recoveredEvents.length) latest.append(threadId, recoveredEvents, cacheLease);
+      const loaded = latest.getLoadedEvents?.() ?? [];
+      const recoveredEvents = keepRecoveredEventsInLoadedSpan(threadId, events, loaded);
+      if (recoveredEvents.length) {
+        const fetched =
+          fetchedEvents && keepRecoveredEventsInLoadedSpan(threadId, [...fetchedEvents], loaded);
+        latest.append(threadId, recoveredEvents, cacheLease, fetched);
+      }
     };
     const refresh = async () => {
       dirty = true;
@@ -165,7 +170,8 @@ export const useThreadGapRecovery = ({
                 ? cachedPage
                 : undefined,
             debugTraceId: latestRef.current.debugTraceId,
-            onRepaired: (events, lease) => appendInLoadedSpan([...events], lease),
+            onRepaired: (events, lease, fetchedEvents) =>
+              appendInLoadedSpan([...events], lease, fetchedEvents),
           }).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);

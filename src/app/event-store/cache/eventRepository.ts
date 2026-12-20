@@ -78,7 +78,12 @@ export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { PAGE_SIZE } from './db/cacheStoreEvents';
 export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
+export {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
+  type CacheStoreWriteLease,
+} from './db/cacheStoreDb';
 
 export {
   ALL_THREADS_LOCATION_ROOM,

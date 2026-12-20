@@ -15,7 +15,8 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-} from '../../event-store/cache/db';
+  subscribeCacheStoreRevocation,
+} from '../../event-store/cache/eventRepository';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { createTimelineDebugTrace, logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -77,6 +78,8 @@ const initialState = {
 
 type ThreadSessionState = typeof initialState & {
   cacheCoverage?: ThreadCacheCoverage;
+  cacheBackwardGap?: boolean;
+  cacheBackwardStart?: EventTimeline;
   detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
   completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
@@ -363,10 +366,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : { ...current, timelineRevision: current.timelineRevision + 1 };
           return {
             ...next,
-            unbackedBackwardGap: page.kind === 'back-cache' && page.unbackedBackwardGap,
-            hasOlderCachedPages:
-              page.kind === 'back-cache' ? page.hasOlderCachedPages : next.hasOlderCachedPages,
-            ...confirmedBackwardPatch(page.confirmedBackwardStart, backwardStart),
+            ...(page.kind === 'back-cache'
+              ? {
+                  cacheBackwardGap: page.unbackedBackwardGap,
+                  cacheBackwardStart: page.confirmedBackwardStart,
+                  hasOlderCachedPages: page.hasOlderCachedPages,
+                }
+              : {
+                  unbackedBackwardGap: false,
+                  ...confirmedBackwardPatch(page.confirmedBackwardStart, backwardStart),
+                }),
           };
         });
         return true;
@@ -381,6 +390,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           ...current,
           unbackedBackwardGap: false,
           hasOlderCachedPages: false,
+          cacheBackwardGap: false,
           confirmedBackwardStart: backwardStart,
         }));
       },
@@ -603,7 +613,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 completeCacheProof: confirmed
                   ? { roomWindow: cacheRoomWindow, replyCount: cacheReplyCount }
                   : undefined,
-                unbackedBackwardGap: current.unbackedBackwardGap || cacheBackwardGap,
+                cacheBackwardGap,
               }));
             },
           }).then((page) => {
@@ -735,7 +745,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             const cacheOnly = cachedPage !== undefined && cacheComplete;
             if (cacheOnly && cachedPage.cacheCoverage.relationSnapshotComplete) {
               if (firstTimeline?.getBackwardPaginationTokenForCache() !== undefined)
-                firstTimeline.setPaginationToken(null, Direction.Backward);
+                firstTimeline.setCachedBackwardPaginationToken(null);
             } else if (firstTimeline && cachedPage && thread) {
               // A complete cache page reaching past the SDK's loaded replies proves the start.
               reconcileCachedThreadBackwardToken(
@@ -802,11 +812,28 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         // React can start the open effect inside the native click, and Chromium
         // keeps its event priority through microtasks. Start work after the slide's first frame.
+        const unsubscribeCache = subscribeCacheStoreRevocation(runtime.sessionId, (roomId) => {
+          if (!isCurrentThreadOpen() || (roomId !== undefined && roomId !== room.roomId)) return;
+          const timelines = room.getThread(threadId)?.getUnfilteredTimelineSet();
+          timelines?.getTimelines().forEach((timeline) => {
+            timeline.restoreBackwardPaginationTokenAfterCache();
+          });
+          publish((current) => ({
+            ...current,
+            cacheCoverage: undefined,
+            completeCacheProof: undefined,
+            cacheBackwardGap: undefined,
+            cacheBackwardStart: undefined,
+            hasOlderCachedPages: false,
+            timelineRevision: current.timelineRevision + 1,
+          }));
+        });
         const cancelWork = deferWork ? afterNextPaint(startWork) : undefined;
         if (!cancelWork) startWork();
         return () => {
           logTimelineDebug(debugTraceId, 'thread-open-close');
           mounted = false;
+          unsubscribeCache();
           cancelWork?.();
           warmup.cancel();
           firstPaint.cancel();
@@ -831,6 +858,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     completeCacheProof,
     failedBackward,
     unbackedBackwardGap,
+    cacheBackwardGap,
+    cacheBackwardStart,
     hasOlderCachedPages,
     tailLoaded,
     timelineRevision,
@@ -898,7 +927,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     !!completeCacheProof && completeCacheProof.roomWindow === room?.getLiveTimeline();
   const confirmedByBoundary =
     canBindBoundary &&
-    (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart);
+    (confirmedBackwardStart === null ||
+      confirmedBackwardStart === backwardStart ||
+      cacheBackwardStart === backwardStart);
   const needsConfirmedSdkReplyCount =
     !hasSdkBackwardCursor && !confirmedByBoundary && (hasMatchingCompleteCache || !loadError);
   const confirmedSdkReplyCount = useConfirmedSdkThreadReplyCount(
@@ -918,6 +949,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     !backwardBoundaryConfirmed &&
     (((sdkReady || !hasMatchingCompleteCache) && hasSdkBackwardCursor) ||
       hasOlderCachedPages ||
+      cacheBackwardGap === true ||
       unbackedBackwardGap);
   return {
     snapshot: {

@@ -2,7 +2,7 @@ import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   type CacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-} from '../../event-store/cache/db';
+} from '../../event-store/cache/eventRepository';
 import type { ThreadRenderPort } from './threadSessionTypes';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
@@ -115,10 +115,17 @@ export const createThreadOpenSeedSession = ({
     if (nextUntargetedThreadSeedEvents.length === 0) return;
 
     untargetedThreadSeedApplied = true;
-    if (liveSeedEvents.length) setSupplementalThreadEvents(threadId, liveSeedEvents);
     const live = new Set(liveSeedEvents);
-    const cached = nextUntargetedThreadSeedEvents.filter((event) => !live.has(event));
-    if (cached.length) setSupplementalThreadEvents(threadId, cached, cacheLease);
+    if (nextUntargetedThreadSeedEvents.every((event) => live.has(event))) {
+      setSupplementalThreadEvents(threadId, nextUntargetedThreadSeedEvents);
+    } else {
+      setSupplementalThreadEvents(
+        threadId,
+        nextUntargetedThreadSeedEvents,
+        cacheLease,
+        liveSeedEvents
+      );
+    }
     logTimelineDebug(debugTraceId, 'thread-open-live-seed-applied', {
       memorySeedCount: fromPrewarm ? available.length : initialThreadMemorySeedEvents.length,
       modelSeedVisibleCount: initialThreadModelSeedEvents.length,

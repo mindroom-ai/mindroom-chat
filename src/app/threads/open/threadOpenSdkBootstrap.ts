@@ -332,6 +332,6 @@ export const reconcileCachedThreadBackwardToken = (
     (!threadTimelineAnchor ||
       compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)
   ) {
-    firstThreadTimeline.setPaginationToken(backwardToken, Direction.Backward);
+    firstThreadTimeline.setCachedBackwardPaginationToken(backwardToken);
   }
 };

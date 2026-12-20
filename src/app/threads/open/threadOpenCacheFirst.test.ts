@@ -145,13 +145,14 @@ describe('runThreadOpenCacheFirst', () => {
       threadRootId: '$root',
       ts: 3,
     }) as unknown as MatrixEvent;
-    onRepaired?.(hasRows ? [repaired] : [], cacheLease);
+    onRepaired?.(hasRows ? [repaired] : [], cacheLease, []);
 
     if (hasRows)
       expect(opts.setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith(
         '$root',
         [repaired],
-        cacheLease
+        cacheLease,
+        []
       );
     else expect(opts.setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(opts.notifyEventsChanged).toHaveBeenCalledOnce();

@@ -42,7 +42,17 @@ export const setup = async (cached = [old1(), old2()]) => {
   };
   const sync = (
     events: MatrixEvent[],
-    { limited = false, fromCache = false, prevBatch = 'prev' } = {}
+    {
+      limited = false,
+      fromCache = false,
+      prevBatch = 'prev',
+      stateAfter,
+    }: {
+      limited?: boolean;
+      fromCache?: boolean;
+      prevBatch?: string;
+      stateAfter?: MatrixEvent[];
+    } = {}
   ) =>
     api.processSyncResponse(
       { oldSyncToken: fromCache ? undefined : 'since', fromCache },
@@ -50,6 +60,9 @@ export const setup = async (cached = [old1(), old2()]) => {
         rooms: {
           join: {
             [roomId]: {
+              ...(stateAfter
+                ? { 'org.matrix.msc4222.state_after': { events: stateAfter.map((e) => e.event) } }
+                : {}),
               timeline: { events: events.map((e) => e.event), limited, prev_batch: prevBatch },
             },
           },

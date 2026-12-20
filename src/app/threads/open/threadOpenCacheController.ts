@@ -9,17 +9,15 @@ import to from 'await-to-js';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-} from '../../event-store/cache/db';
+  createPreferLiveEventMapper,
+  loadThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
   getFirstLinkedTimeline,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
-import {
-  createPreferLiveEventMapper,
-  loadThreadCachedSnapshot,
-} from '../../event-store/cache/eventRepository';
 import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
 import {
   getAuthoritativeCachedThreadReplyCount,
