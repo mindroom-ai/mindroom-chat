@@ -16,6 +16,7 @@ import { clearRecentThreadsStore } from '../../event-store/threads/recentThreads
 import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyOpenedPanelHeight';
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
+import { getMeetingDetectionAtom } from '../../preferences/meetingDetection';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
@@ -44,7 +45,12 @@ import {
   clearThreadReceiptTargets,
   getRoomReceiptTargetTs,
 } from '../../matrix/threadReceiptTargets';
-import { SESSION_STORE_KEY, putSession, removeSession } from '../../matrix/session/sessions';
+import {
+  SESSION_STORE_KEY,
+  createSessionId,
+  putSession,
+  removeSession,
+} from '../../matrix/session/sessions';
 import {
   deleteCacheStoreDb,
   getCacheStoreDbName,
@@ -109,6 +115,23 @@ it('removes only the logged-out account composer drafts from storage and memory'
   expect(store.get(roomIdToMsgDraftAtomFamily(bobKey))).toEqual(draft);
   roomIdToMsgDraftAtomFamily.remove(aliceKey);
   expect(createStore().get(roomIdToMsgDraftAtomFamily(aliceKey))).toEqual([]);
+});
+
+it('forgets local meeting detection only for the departing Matrix session', () => {
+  const values = stubLocalStorage();
+  const user = '@alice:example.org';
+  const departing = createSessionId('https://one.example', user);
+  const remaining = createSessionId('https://two.example', user);
+  const store = createStore();
+  const pref = { enabled: true, roomId: '!meeting:example.org' };
+  store.set(getMeetingDetectionAtom(departing), pref);
+  store.set(getMeetingDetectionAtom(remaining), pref);
+
+  clearSessionUiState(departing);
+
+  expect(values.has(`meetingDetection:${departing}`)).toBe(false);
+  expect(store.get(getMeetingDetectionAtom(departing))).toEqual({ enabled: false, roomId: null });
+  expect(store.get(getMeetingDetectionAtom(remaining))).toEqual(pref);
 });
 
 const seed = (values: Map<string, string>, keys: string[]): string[] => {

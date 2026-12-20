@@ -1,5 +1,11 @@
-import { isBundledApp, isCapacitorApp, isDesktopAccessAvailable } from '../lib/nativeShell';
+import {
+  desktopBridge,
+  isBundledApp,
+  isCapacitorApp,
+  isDesktopAccessAvailable,
+} from '../lib/nativeShell';
 import { useAtomValue } from 'jotai';
+import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 import { useShowLocalMindroom } from '../local-mindroom/useShowLocalMindroom';
 import { useOffersMacApp } from '../native/macApp';
 import { isNativeAndroid, isNativeApp, isNativeIOS } from '../native/nativeSso';
@@ -28,6 +34,7 @@ export const useSettingsContext = (): SettingsContext => {
   const serverAdmin = isServerAdmin(useCapabilities());
   const macApp = useOffersMacApp();
   const androidPushConfigured = useNativeAndroidPushConfigured();
+  const { state } = useMeetingCapture();
   // Check raw deployment config so default-off or user-disabled plugins still show Settings -> Plugins.
   const hasPlugins = registeredPlugins.some((plugin) => isPluginEnabled(clientConfig, plugin.id));
   return {
@@ -48,5 +55,6 @@ export const useSettingsContext = (): SettingsContext => {
     macApp,
     hasPlugins,
     desktopAccess: isDesktopAccessAvailable(),
+    meetingCapture: Boolean(desktopBridge()?.meetingCapture && state?.status?.supported),
   };
 };
