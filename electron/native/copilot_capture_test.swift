@@ -140,6 +140,9 @@ private enum CopilotCaptureTests {
             precondition(privateOwner(app))
         }
         precondition(!privateOwner("com.apple.Terminal") && !privateOwner("chat.mindroom.app"))
+        precondition(excludedDisplayOwner("chat.mindroom.meeting-helper"))
+        precondition(excludedDisplayOwner("com.apple.Passwords"))
+        precondition(!excludedDisplayOwner("com.apple.Terminal") && !excludedDisplayOwner("chat.mindroom.app"))
         precondition(displayAppName("   Term\ninal\u{202e} ", bundle: "com.apple.Terminal") == "Terminal")
         precondition(displayAppName(String(repeating: "🖥", count: 200), bundle: "app").count == 64)
     }
@@ -151,9 +154,11 @@ private enum CopilotCaptureTests {
         let manager = "com.1password.1password", auth = "com.apple.LocalAuthentication.UIAgent"
         let apps: [pid_t: String] = [editor.pid: editor.appId, 43: manager, 44: auth,
                                      45: "com.apple.Terminal", 46: "chat.mindroom.app", 47: editor.appId]
-        func cg(_ id: CGWindowID, _ pid: pid_t, _ layer: Int, _ frame: CGRect, alpha: Double = 1) -> [String: Any] {
+        func cg(_ id: CGWindowID, _ pid: pid_t, _ layer: Int, _ frame: CGRect, alpha: Double = 1,
+                sharing: CGWindowSharingType = .readOnly) -> [String: Any] {
             [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
-             kCGWindowBounds as String: frame.dictionaryRepresentation, kCGWindowAlpha as String: alpha]
+             kCGWindowBounds as String: frame.dictionaryRepresentation, kCGWindowAlpha as String: alpha,
+             kCGWindowSharingState as String: sharing.rawValue]
         }
         func sc(_ id: CGWindowID, _ pid: pid_t?, _ layer: Int, _ frame: CGRect, onScreen: Bool = true) -> ScreenWindow {
             ScreenWindow(id: id, pid: pid, appId: pid.flatMap { apps[$0] }, layer: layer, frame: frame, onScreen: onScreen)
@@ -190,6 +195,13 @@ private enum CopilotCaptureTests {
             displays: [screen], ownPID: 0) { _ in (editor.appId, true, "TextEdit") }
         guard case .success(let ready) = preflight(own), let window = ready.windows.first else { fatalError() }
         precondition(window.birth > 0 && window.birth == processBirth(pid) && ready.canStart(ready.choices[0]))
+
+        let protected = try inspect([cg(16, editor.pid, normal, editor.frame, sharing: .none)],
+                                    [sc(16, editor.pid, normal, editor.frame)])
+        precondition(protected.windows == [editor], "A protected window must not be offered even if SCK lists it")
+        precondition(protected.displayExceptions(screen) == [16])
+        let otherScreen = ShareDisplay(id: 9, frame: screen.frame.offsetBy(dx: screen.frame.width, dy: 0))
+        precondition(protected.displayExceptions(otherScreen).isEmpty)
 
         func refused(_ scene: ShareScene?, _ expected: PreflightFailure) {
             guard case .failure(let reason) = preflight(scene) else { fatalError("Opened a blocked picker") }
@@ -274,6 +286,17 @@ private enum CopilotCaptureTests {
         }
         await drift(picked, [clean, resized, resized, resized], captures: [[editor], [moved]], expect: .frame(Data([2])))
         await drift(.display(screen), [clean, added], captures: [[]], expect: .frame(Data([1])))
+        let protectedAndNew = try inspect([cg(16, editor.pid, normal, editor.frame, sharing: .none),
+                                           cg(17, editor.pid, normal, editor.frame)],
+                                          [sc(16, editor.pid, normal, editor.frame), sc(17, editor.pid, normal, editor.frame)])
+        var snapshots = [clean, protected, protected, protectedAndNew]
+        var exclusions: [Set<CGWindowID>] = []
+        let retried = await protectedFrame(.display(screen), read: { snapshots.removeFirst() }, capture: { scene, included in
+            precondition(included.isEmpty, "Ordinary windows must not be restricted to an inclusion list")
+            exclusions.append(scene.displayExceptions(screen))
+            return Data([UInt8(exclusions.count)])
+        }, encode: { $0 }, active: { true })
+        precondition(exclusions == [[], [16]] && snapshots.isEmpty && retried.line == Reply.frame(Data([2])).line)
         await drift(picked, [clean, resized, resized, clean], captures: [[editor], [moved]], expect: .unavailable)
         await drift(picked, [clean, resized, denied], captures: [[editor]], expect: .paused)
         await drift(picked, [clean, resized, resized, denied], captures: [[editor], [moved]], expect: .paused)

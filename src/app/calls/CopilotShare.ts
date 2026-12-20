@@ -212,7 +212,7 @@ export class CopilotShare {
       media.on(RoomEvent.SignalReconnecting, this.lost);
       media.on(RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
-        if (event.type === 'window-hidden') this.stop();
+        if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.stop();
       });
       let mode: CopilotCaptureMode;
       let kind: VisualSource | undefined;

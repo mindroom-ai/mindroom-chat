@@ -5,7 +5,12 @@ import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matri
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { DisconnectReason } from 'livekit-client';
 import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
-import type { CopilotCaptureBridge, CopilotStop, DesktopResult } from '../lib/desktopBridge';
+import type {
+  CopilotCaptureBridge,
+  CopilotStop,
+  DesktopBridge,
+  DesktopResult,
+} from '../lib/desktopBridge';
 import type { LiveDesktopBridge, LiveEvent } from '../lib/liveDesktop';
 import { RoomCall, type RoomCallOptions } from './RoomCall';
 import { getLivekitServiceUrl, requestSfuGrant } from './rtcFocus';
@@ -3449,12 +3454,18 @@ describe('agent-only screen publishing', () => {
     };
   }
 
-  it.each([true, false])(
-    'shares only verified camera frames (media E2EE: %s)',
-    async (encrypted) => {
+  it.each([
+    { encrypted: true, stopOn: 'device' },
+    { encrypted: false, stopOn: 'tab' },
+    { encrypted: true, stopOn: 'shell' },
+  ])(
+    'shares only verified camera frames and stops on $stopOn (media E2EE: $encrypted)',
+    async ({ encrypted, stopOn }) => {
       const f = await fixture(encrypted);
       const { call, session, media, publication, track, ctx, capture, liveReply } = f;
       Reflect.deleteProperty(window, 'mindroomDesktop'); // The camera journey does not need a Mac.
+      const onShellEvent = vi.fn<DesktopBridge['onShellEvent']>(() => vi.fn());
+      if (stopOn === 'shell') Object.assign(window, { mindroomDesktop: { onShellEvent } });
       await call.setScreenShare(true);
       expect(call.getState().copilotStatus).toBe('unavailable');
       const first = syntheticCamera('user');
@@ -3544,8 +3555,15 @@ describe('agent-only screen publishing', () => {
       expect(f.publishTrack).toHaveBeenCalledOnce();
       expect(sendScreenConsent).toHaveBeenCalledOnce();
 
-      if (encrypted) {
+      if (stopOn === 'device') {
         next.track.dispatchEvent(new Event('ended'));
+      } else if (stopOn === 'shell') {
+        const emit = onShellEvent.mock.lastCall?.[0];
+        expect(emit).toBeDefined();
+        emit?.({ type: 'window-focus', focused: false });
+        expect(call.getState().cameraPreview).toBe(next.stream);
+        emit?.({ type: 'window-backgrounded' });
+        emit?.({ type: 'window-focus', focused: true });
       } else {
         vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
         document.dispatchEvent(new Event('visibilitychange'));
@@ -3564,7 +3582,9 @@ describe('agent-only screen publishing', () => {
           trackSid: publication.trackSid,
         })
       );
+      await settle();
       expect(open).toHaveBeenCalledTimes(2);
+      expect(f.publishTrack).toHaveBeenCalledOnce();
       await call.leave();
     }
   );

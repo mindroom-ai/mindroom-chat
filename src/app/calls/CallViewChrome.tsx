@@ -242,7 +242,12 @@ export function CallViewChrome(props: CallViewChromeProps) {
   });
 
   return (
-    <Shell className={css.Panel} aria-label={frame ? undefined : title} data-testid="call-panel">
+    <Shell
+      className={css.Panel}
+      aria-label={frame ? undefined : title}
+      data-call-visual-controls={bar?.visual && (frame || panelReady) ? '' : undefined}
+      data-testid="call-panel"
+    >
       {frame?.bar ? (
         <div ref={handleRef} className={css.Bar} {...frame.handleProps}>
           {bar?.faces}

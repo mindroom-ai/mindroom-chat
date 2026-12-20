@@ -6,7 +6,8 @@ export type DesktopShellEvent =
   | { type: 'fullscreen'; value: boolean }
   | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
   | { type: 'find'; action: 'open' | 'next' | 'previous' }
-  | { type: 'window-hidden' }
+  | { type: 'window-hidden' } // Close-to-hide request, before any fullscreen animation.
+  | { type: 'window-backgrounded' } // Native hide or minimize, not an ordinary focus change.
   | { type: 'window-focus'; focused: boolean }
   | { type: 'update-status' }
   | { type: 'swipe-tracking'; enabled: boolean }

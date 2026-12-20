@@ -107,6 +107,11 @@ func privateOwner(_ bundle: String?) -> Bool {
     return authOwner(id) || id.hasPrefix("com.apple.keychainaccess") || passwordManager(id)
 }
 
+func excludedDisplayOwner(_ bundle: String?) -> Bool {
+    // The meeting helper's panel is private even on macOS versions that ignore its sharingType.
+    privateOwner(bundle) || bundle == "chat.mindroom.meeting-helper"
+}
+
 private func passwordManager(_ id: String) -> Bool {
     ["com.apple.passwords", "com.1password", "com.agilebits.onepassword", "com.bitwarden", "org.keepassxc",
      "com.dashlane", "me.proton.pass", "in.sinew.enpass", "com.lastpass", "com.callpod.keeper",
@@ -133,10 +138,18 @@ struct ShareScene {
     let displays: [ShareDisplay]
     var visibleOwners: [String]
     var excludedApps: [SCRunningApplication] = []
+    var protectedWindows: [CGWindowID: (pid: pid_t, frame: CGRect)] = [:]
     var missingBirth = false
     let content: SCShareableContent?
     var isPrivate: Bool { visibleOwners.contains(where: authOwner) }
     var excludedPIDs: Set<pid_t> { Set(excludedApps.map(\.processID)) }
+
+    func displayExceptions(_ display: ShareDisplay) -> Set<CGWindowID> {
+        let pids = excludedPIDs
+        return Set(protectedWindows.compactMap { id, window in
+            display.frame.intersects(window.frame) && !pids.contains(window.pid) ? id : nil
+        })
+    }
 
     init(windows: [ShareWindow], displays: [ShareDisplay], visibleOwners: [String] = [], content: SCShareableContent? = nil) {
         self.windows = windows.filter { $0.id > 0 && $0.pid > 0 && !privateOwner($0.appId) }
@@ -233,8 +246,11 @@ func protectedFrame<Image>(_ source: ShareSource, read: () async throws -> Share
             let after = try await read()
             guard active() else { return .stop }
             guard try checked(after) == windows else { continue }
-            // A credential app launched during a full-display snapshot may not have been in its filter.
-            if case .display = source, before.excludedPIDs != after.excludedPIDs { continue }
+            // Never send a display frame captured with an outdated privacy filter.
+            if case .display(let display) = source,
+               before.excludedPIDs != after.excludedPIDs || before.displayExceptions(display) != after.displayExceptions(display) {
+                continue
+            }
             guard let bytes = encode(image) else { return .paused }
             return active() ? .frame(bytes) : .stop
         }
@@ -302,6 +318,7 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
     var owners: [CGWindowID: pid_t] = [:]
     var normalIDs: [CGWindowID] = []
     var apps: [pid_t: WindowApp] = [:]
+    var protectedWindows: [CGWindowID: (pid: pid_t, frame: CGRect)] = [:]
     for info in raw {
         guard let id = info[kCGWindowNumber as String] as? CGWindowID, id > 0,
               let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid > 0, owners.updateValue(pid, forKey: id) == nil,
@@ -313,10 +330,12 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
             hidden.insert(id)
             continue
         }
+        guard let sharing = info[kCGWindowSharingState as String] as? UInt32 else { throw Uncertain.privacy }
+        if sharing == CGWindowSharingType.none.rawValue { protectedWindows[id] = (pid, frame) }
         guard let app = apps[pid] ?? application(pid) else { continue }
         apps[pid] = app
         visible.append(app.bundle)
-        if layer == normal { normalIDs.append(id) }
+        if layer == normal && protectedWindows[id] == nil { normalIDs.append(id) }
     }
     var byID: [CGWindowID: ScreenWindow] = [:]
     for window in shareable where window.onScreen && !window.frame.isEmpty {
@@ -339,6 +358,7 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
                            appName: displayAppName(app.name, bundle: app.bundle))
     }
     var scene = ShareScene(windows: windows, displays: displays, visibleOwners: visible, content: content)
+    scene.protectedWindows = protectedWindows
     scene.missingBirth = births.values.contains(0)
     return scene
 }
@@ -363,7 +383,7 @@ private func inspect() async throws -> ShareScene {
               let bundle = app.bundleIdentifier else { return nil }
         return (bundle, app.activationPolicy == .regular, app.localizedName)
     }
-    scene.excludedApps = content.applications.filter { $0.processID == getpid() || privateOwner($0.bundleIdentifier) }
+    scene.excludedApps = content.applications.filter { $0.processID == getpid() || excludedDisplayOwner($0.bundleIdentifier) }
     guard sessionReady() else { throw Uncertain.privacy }
     return scene
 }
@@ -383,9 +403,15 @@ private func photograph(_ source: ShareSource, _ scene: ShareScene, _ included: 
     case .display(let selected):
         guard CGDisplayIsActive(selected.id) != 0,
               let display = content.displays.first(where: { $0.displayID == selected.id }) else { throw Uncertain.sourceLost }
-        filter = SCContentFilter(display: display, excludingApplications: scene.excludedApps, exceptingWindows: [])
+        let protectedIDs = scene.displayExceptions(selected)
+        let exceptions = content.windows.filter { protectedIDs.contains($0.windowID) }
+        // A window we cannot explicitly exclude is not safe to capture. Exceptions must not
+        // belong to an excluded application, because ScreenCaptureKit would add them back.
+        guard Set(exceptions.map(\.windowID)) == protectedIDs else { throw Uncertain.privacy }
+        filter = SCContentFilter(display: display, excludingApplications: scene.excludedApps, exceptingWindows: exceptions)
         filter.includeMenuBar = true
-        guard filter.includedDisplays.map(\.displayID) == [selected.id], filter.includeMenuBar else { throw Uncertain.privacy }
+        guard filter.includedDisplays.map(\.displayID) == [selected.id], filter.includeMenuBar,
+              protectedIDs.isDisjoint(with: filter.includedWindows.map(\.windowID)) else { throw Uncertain.privacy }
         maxHeight = 720
     }
     let scale = CGFloat(filter.pointPixelScale)

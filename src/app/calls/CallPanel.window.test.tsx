@@ -855,6 +855,36 @@ describe('the control bar', () => {
     expect(screen.queryByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeNull();
   });
 
+  it('hands the camera Stop affordance back to account chrome when the docked panel folds', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      copilotShare: share,
+      visualSource: 'camera',
+      visualMode: 'openai_live_video',
+    };
+    store.set(callPanelRoomAtom, room.roomId);
+    const setLayout = vi.fn();
+    const docked = (layout: PanelFrame['layout']) => (
+      <PanelFrameProvider value={{ label: 'Call', layout, setLayout }}>
+        {panel()}
+      </PanelFrameProvider>
+    );
+    const hasVisibleStop = () =>
+      screen.getByTestId('call-panel').hasAttribute('data-call-visual-controls');
+    const { rerender } = render(docked('beside'));
+    expect(hasVisibleStop()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Stop Camera' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Call to the edge' }));
+    expect(setLayout).toHaveBeenCalledWith('folded');
+    rerender(docked('folded'));
+    expect(hasVisibleStop()).toBe(false);
+    expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
+    expect(callMethods.stopAgentVisualShare).not.toHaveBeenCalled();
+    rerender(docked('beside'));
+    expect(hasVisibleStop()).toBe(true);
+  });
+
   it('names the whole display in both views, without offering desktop control', () => {
     agentCall({ roomId: room.roomId });
     calls.state = {

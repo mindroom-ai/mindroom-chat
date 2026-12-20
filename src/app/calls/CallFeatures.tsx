@@ -3,16 +3,13 @@ import { Text } from 'folds';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { App as NativeApp } from '@capacitor/app';
-import { useAtomValue, useStore } from 'jotai';
+import { useStore } from 'jotai';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { mainContentFocusTarget } from '../ui/page/mainContentFocus';
 import { startAgentCall } from './agent/agentCaller';
 import {
   activeCallAtom,
-  callPanelRoomAtom,
-  isActiveCallShownIn,
   dropActiveCall,
   isLiveCallPhase,
   leaveCallNow,
@@ -37,7 +34,6 @@ import * as css from './IncomingCalls.css';
 import { useVisualShareStatus } from './useVisualShareStatus';
 import * as panelCss from './CallPanel.css';
 import { CallWindowHost } from './window/CallWindowHost';
-import { useCallViewFloats } from './window/callWindowState';
 import {
   isAndroidCallServiceAvailable,
   startAndroidCallService,
@@ -228,15 +224,7 @@ function AgentVisualShareNotice() {
   const active = useActiveCall();
   const call = active?.kind === 'agent' ? active.call : undefined;
   const status = useVisualShareStatus(useCallState(call));
-  const panelRoom = useAtomValue(callPanelRoomAtom);
-  const selectedRoom = useSelectedRoom();
-  const floats = useCallViewFloats();
-  if (
-    !call ||
-    !status ||
-    (panelRoom && (floats || panelRoom === selectedRoom) && isActiveCallShownIn(active, panelRoom))
-  )
-    return null;
+  if (!call || !status) return null;
   return (
     <Surface className={panelCss.VisualShareNotice}>
       <Text size="T300" role="status">

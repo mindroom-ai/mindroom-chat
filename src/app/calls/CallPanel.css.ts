@@ -1,4 +1,10 @@
-import { createContainer, keyframes, style, type StyleRule } from '@vanilla-extract/css';
+import {
+  createContainer,
+  globalStyle,
+  keyframes,
+  style,
+  type StyleRule,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
 
@@ -92,6 +98,8 @@ export const VisualShareNotice = style(
     border: hairline,
   })
 );
+// The fallback stays present until the call chrome actually offers its own visible Stop.
+globalStyle(`body:has([data-call-visual-controls]) ${VisualShareNotice}`, { display: 'none' });
 
 export const CameraPreview = style({
   display: 'block',
