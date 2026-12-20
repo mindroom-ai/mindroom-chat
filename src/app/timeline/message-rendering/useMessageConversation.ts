@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import type { EventTimeline, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
-import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import {
   compareThreadRenderOrder,
   pickPreferredThreadRenderEvent,
@@ -9,7 +8,10 @@ import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
-import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import {
+  confirmedEventId,
+  getTimelineMessageKind,
+} from '../../event-store/timeline/timelineRowTypes';
 import { isAncillaryAgentMessage } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent, roomTrustContextFor } from '../../matrix/protocol/agentTrustStore';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';

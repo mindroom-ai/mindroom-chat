@@ -1,6 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
+import { confirmedEventId } from '../../event-store/timeline/timelineRowTypes';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';

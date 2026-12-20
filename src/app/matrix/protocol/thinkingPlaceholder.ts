@@ -1,6 +1,6 @@
 import { isRecord } from '../../lib/isRecord';
 import { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY } from './editMetadata';
-import { isToolMarkerOnlyBody } from './toolPositions';
+import { formatToolBodyMarker, formatToolMarkerTail } from './toolPositions';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY };
@@ -31,6 +31,26 @@ export const splitWarmupSuffix = (body: unknown, suffix: unknown) => {
   if (typeof body !== 'string' || typeof suffix !== 'string' || !suffix) return undefined;
   const separated = `\n\n${suffix}`;
   return body.endsWith(separated) ? { body: body.slice(0, -separated.length), suffix } : undefined;
+};
+
+/** A v2 body, sent directly or restored from v3, with markers but no answer text. */
+const isToolMarkerOnlyBody = (body: string, trace: unknown): boolean => {
+  if (!isRecord(trace) || trace.version !== 2 || !Array.isArray(trace.events)) return false;
+  const markers = new Set<string>();
+  const events: unknown[] = trace.events;
+  for (const [index, event] of events.entries()) {
+    if (!isRecord(event)) return false;
+    const { tool_name: name, type } = event;
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      (type !== 'tool_call_started' && type !== 'tool_call_completed')
+    )
+      return false;
+    markers.add(formatToolBodyMarker(name, formatToolMarkerTail(index, type)));
+  }
+  const lines = body.split('\n').filter(Boolean);
+  return lines.length > 0 && lines.every((line) => markers.delete(line));
 };
 
 /** The normal, team and tool-only placeholders in a trusted agent's durable progress edit. */

@@ -101,10 +101,7 @@ import { CompactionNoticeSeam } from '../../messages/agent-run/CompactionSeam';
 import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
-import {
-  confirmedEventId,
-  isConfirmedMatrixEventId,
-} from '../../event-store/threads/threadRouteUtils';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
@@ -119,6 +116,7 @@ import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { genuineReplyEventId } from '../timelineRowFold';
 import {
+  confirmedEventId,
   getTimelineMessageKind,
   NOTICE_STATE_EVENT_TYPES,
   TEXT_MSGTYPES,

@@ -4,11 +4,20 @@ import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval
 import { isPinnedState } from './roomPinHistory';
 import { readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
+import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 
 /**
  * Which events get a row in the timeline, and how big media rows get. The renderer, the row
  * grouping and the height estimates all read these, so what is estimated is what renders.
  */
+
+/** The ID of a confirmed, non-redacted event copy, not a local echo. */
+export const confirmedEventId = (event: MatrixEvent | undefined): string | undefined => {
+  const id = event?.getId();
+  return event && isConfirmedMatrixEventId(id) && !event.status && !event.isRedacted()
+    ? id
+    : undefined;
+};
 
 /** The kinds of message row the timeline draws. */
 export type TimelineMessageKind = 'message' | 'approval' | 'encrypted' | 'sticker';

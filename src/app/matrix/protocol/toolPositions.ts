@@ -57,29 +57,9 @@ export const hasToolPositions = (content: Record<string, unknown>): boolean =>
 const escape = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const markerTail = (index: number, type: unknown) =>
+export const formatToolMarkerTail = (index: number, type: unknown) =>
   ` [${index + 1}]${type === 'tool_call_started' ? ' ⏳' : ''}`;
-const bodyMarker = (name: string, tail: string) => `🔧 \`${name}\`${tail}`;
-
-/** A v2 body, sent directly or restored from v3, with markers but no answer text. */
-export const isToolMarkerOnlyBody = (body: string, trace: unknown): boolean => {
-  if (!isRecord(trace) || trace.version !== 2 || !Array.isArray(trace.events)) return false;
-  const markers = new Set<string>();
-  const events: unknown[] = trace.events;
-  for (const [index, event] of events.entries()) {
-    if (!isRecord(event)) return false;
-    const { tool_name: name, type } = event;
-    if (
-      typeof name !== 'string' ||
-      !name ||
-      (type !== 'tool_call_started' && type !== 'tool_call_completed')
-    )
-      return false;
-    markers.add(bodyMarker(name, markerTail(index, type)));
-  }
-  const lines = body.split('\n').filter(Boolean);
-  return lines.length > 0 && lines.every((line) => markers.delete(line));
-};
+export const formatToolBodyMarker = (name: string, tail: string): string => `🔧 \`${name}\`${tail}`;
 
 /**
  * The markers of the calls with a `key` position, in ascending placement order (preserving
@@ -102,12 +82,12 @@ const placed = (events: unknown[], key: 'body_line' | 'at', end: number): Placed
     const at = valid ? value : end;
     if (at < lastAt) sorted = false;
     lastAt = at;
-    const tail = markerTail(index, event.type);
+    const tail = formatToolMarkerTail(index, event.type);
     calls.push({
       at,
       text:
         key === 'body_line'
-          ? bodyMarker(name, tail)
+          ? formatToolBodyMarker(name, tail)
           : `<p>🔧 <code>${escape(name)}</code>${tail}</p>\n`,
     });
   }
