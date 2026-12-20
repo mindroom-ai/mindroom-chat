@@ -1,6 +1,11 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
-import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
+import {
+  IconActivity,
+  IconAlertCircle,
+  IconHelpCircle,
+  IconMessageCircle,
+} from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -44,9 +49,7 @@ import * as css from './threadNav.css';
 import './threadNavReveal.css';
 import { rowControlsShift } from '../../ui/nav/NavItem.css';
 
-type ThreadNavItemProps = {
-  entry: CrossRoomThreadIndexEntry;
-  section: LiveThreadWorkflowRow['section'];
+type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
   focusDockHeading: () => void;
   selected: boolean;
   /** Hint-only rows may display a saved root but must not give it to the SDK. */
@@ -142,7 +145,14 @@ export const useThreadEntryRow = (
  * One thread in the Live threads dock, with hover details and quick Ignore and Resolve actions.
  */
 export const ThreadNavItem = memo(
-  ({ entry, section, focusDockHeading, selected, rootFallback = 'adopt' }: ThreadNavItemProps) => {
+  ({
+    entry,
+    section,
+    waitingKind,
+    focusDockHeading,
+    selected,
+    rootFallback = 'adopt',
+  }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
     const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
@@ -165,6 +175,7 @@ export const ThreadNavItem = memo(
       <ThreadNavItemRow
         entry={entry}
         section={section}
+        waitingKind={waitingKind}
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
@@ -189,9 +200,7 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-type RowProps = {
-  entry: CrossRoomThreadIndexEntry;
-  section: LiveThreadWorkflowRow['section'];
+type RowProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -211,6 +220,7 @@ type RowProps = {
 function ThreadNavItemRow({
   entry,
   section,
+  waitingKind,
   room,
   title,
   streaming,
@@ -233,7 +243,14 @@ function ThreadNavItemRow({
   const confirmed = isConfirmedMatrixEventId(entry.threadRootId);
   const toggleIgnore = useToggleThreadIgnore(room, entry.threadRootId, entry.threadRecord);
   const working = section === 'working';
-  const StatusIcon = working ? IconActivity : IconAlertCircle;
+  const StatusIcon =
+    waitingKind === 'approval'
+      ? IconAlertCircle
+      : waitingKind === 'question'
+        ? IconHelpCircle
+        : working
+          ? IconActivity
+          : IconMessageCircle;
 
   const details = (
     <Box direction="Column" gap="200">
@@ -306,6 +323,11 @@ function ThreadNavItemRow({
             aria-label={[
               t('thread.aria.openThread', { title }),
               t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
+              waitingKind === 'approval'
+                ? t('mindroomUi.messages.threadApprovalControls.waitingForApproval')
+                : waitingKind === 'question'
+                  ? t('threadNav.live.waitingForAnswer')
+                  : undefined,
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),
@@ -318,7 +340,8 @@ function ThreadNavItemRow({
               <span className={css.EntryStatusSlot} aria-hidden>
                 <StatusIcon
                   className={css.EntryStatus}
-                  data-working={working || undefined}
+                  data-waiting={waitingKind}
+                  data-working={(!waitingKind && working) || undefined}
                   size="1em"
                   stroke={1.8}
                 />

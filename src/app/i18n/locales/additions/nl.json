@@ -3165,7 +3165,7 @@
       "snoozed": "Gesnoozed"
     },
     "workflow": {
-      "needsYou": "Jij bent aan zet",
+      "needsYou": "Open",
       "working": "Bezig",
       "later": "Later",
       "quiet": "Stil",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Niets vraagt om je aandacht",
+    "emptyNeedsYou": "Geen open threads",
     "emptyNeedsYouFiltered": "Geen overeenkomende threads",
     "moreThreads_one": "Nog {{count}} thread",
     "moreThreads_other": "Nog {{count}} threads",
@@ -3573,9 +3573,9 @@
       "groupHint": "Actieve threads groeperen op status",
       "empty": "Hier zijn geen actieve threads.",
       "emptyForMe": "Hier zijn geen actieve threads voor jou.",
-      "outsideTitle": "Elders nodig",
+      "outsideTitle": "Elders open",
       "outsideSpace": "Buiten {{spaceName}}",
-      "outsideEmpty": "Elders heeft geen thread je nodig.",
+      "outsideEmpty": "Er zijn elders geen open threads.",
       "tools": "Gereedschappen",
       "toolsRunning_one": "{{count}} actief",
       "toolsRunning_other": "{{count}} actief",

@@ -3068,7 +3068,7 @@
       "snoozed": "Ditunda"
     },
     "workflow": {
-      "needsYou": "Perlu Anda",
+      "needsYou": "Terbuka",
       "working": "Sedang dikerjakan",
       "later": "Nanti",
       "quiet": "Tenang",
@@ -3444,7 +3444,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Tidak ada yang memerlukan perhatian Anda",
+    "emptyNeedsYou": "Tidak ada utas terbuka",
     "emptyNeedsYouFiltered": "Tidak ada utas yang cocok",
     "moreThreads_other": "{{count}} utas lagi",
     "forMe": "Untuk saya",
@@ -3462,9 +3462,9 @@
       "groupHint": "Kelompokkan utas aktif menurut status",
       "empty": "Tidak ada utas aktif di sini.",
       "emptyForMe": "Tidak ada utas aktif untuk Anda di sini.",
-      "outsideTitle": "Membutuhkan Anda di tempat lain",
+      "outsideTitle": "Terbuka di tempat lain",
       "outsideSpace": "Di luar {{spaceName}}",
-      "outsideEmpty": "Tidak ada utas yang membutuhkan Anda di tempat lain.",
+      "outsideEmpty": "Tidak ada utas terbuka di tempat lain.",
       "tools": "Alat",
       "toolsRunning_other": "{{count}} berjalan",
       "toolsRunningNamed_other": "{{count}} berjalan: {{names}}",

@@ -529,6 +529,15 @@ export const IgnoredBadge = style({
   whiteSpace: 'nowrap',
 });
 
+export const WaitingBadge = style([
+  IgnoredBadge,
+  {
+    backgroundColor: color.Warning.Container,
+    color: color.Warning.OnContainer,
+    fontWeight: 500,
+  },
+]);
+
 export const TitleRow = style({
   display: 'flex',
   alignItems: 'baseline',

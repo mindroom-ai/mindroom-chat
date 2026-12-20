@@ -3068,7 +3068,7 @@
       "snoozed": "已延後"
     },
     "workflow": {
-      "needsYou": "需要你處理",
+      "needsYou": "未完成",
       "working": "處理中",
       "later": "稍後",
       "quiet": "安靜",
@@ -3444,7 +3444,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "沒有需要你處理的討論串",
+    "emptyNeedsYou": "沒有未完成的討論串",
     "emptyNeedsYouFiltered": "沒有符合條件的討論串",
     "moreThreads_other": "另有 {{count}} 個討論串",
     "forMe": "與我相關",
@@ -3462,9 +3462,9 @@
       "groupHint": "依狀態將活躍討論串分組",
       "empty": "這裡沒有活躍討論串。",
       "emptyForMe": "這裡沒有與你相關的活躍討論串。",
-      "outsideTitle": "其他位置待你處理",
+      "outsideTitle": "其他位置未完成",
       "outsideSpace": "{{spaceName}} 以外",
-      "outsideEmpty": "其他位置沒有待你處理的討論串。",
+      "outsideEmpty": "其他位置沒有未完成的討論串。",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 個執行中",
       "toolsRunningNamed_other": "{{count}} 個執行中：{{names}}",

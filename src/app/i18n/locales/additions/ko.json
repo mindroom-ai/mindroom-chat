@@ -3068,7 +3068,7 @@
       "snoozed": "다시 알림"
     },
     "workflow": {
-      "needsYou": "내 응답 필요",
+      "needsYou": "열림",
       "working": "작업 중",
       "later": "나중에",
       "quiet": "조용함",
@@ -3444,7 +3444,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "확인이 필요한 스레드가 없어요",
+    "emptyNeedsYou": "열린 스레드가 없어요",
     "emptyNeedsYouFiltered": "조건에 맞는 스레드가 없어요",
     "moreThreads_other": "스레드 {{count}}개 더 있음",
     "forMe": "나를 위한 스레드",
@@ -3462,9 +3462,9 @@
       "groupHint": "활성 스레드를 상태별로 그룹화",
       "empty": "여기에 활성 스레드가 없습니다.",
       "emptyForMe": "여기에 나와 관련된 활성 스레드가 없습니다.",
-      "outsideTitle": "다른 곳에서 응답 필요",
+      "outsideTitle": "다른 곳에서 열림",
       "outsideSpace": "{{spaceName}} 외부",
-      "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",
+      "outsideEmpty": "다른 곳에 열린 스레드가 없어요.",
       "tools": "도구",
       "toolsRunning_other": "{{count}}개 실행 중",
       "toolsRunningNamed_other": "{{count}}개 실행 중: {{names}}",

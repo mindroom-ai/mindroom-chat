@@ -117,7 +117,7 @@ it('sizes workflow glyphs in rem for Page Zoom', () => {
   expect(glyph?.style.height).toBe('1rem');
 });
 
-it('renders one accessible localized count, pings just Needs you on growth, and reuses the animation nodes until the next transition', () => {
+it('renders one accessible localized count, lifts the Open icon on growth, and reuses its animation nodes', () => {
   const { container, rerender } = render(<Headers count={0} />);
   rerender(<Headers count={1} />);
   const button = screen.getByRole('button', { name: 'thread.workflow.needsYou · ১' });
@@ -125,8 +125,8 @@ it('renders one accessible localized count, pings just Needs you on growth, and 
   const departing = count.querySelector('[aria-hidden="true"]')!;
   expect(departing.textContent).toBe('০');
   expect(count.querySelector(':not([aria-hidden])')?.textContent).toBe('১');
-  const glyph = button.querySelector('[data-gesture] svg');
-  expect(glyph).not.toBeNull();
+  const glyph = button.querySelector('[data-gesture][data-workflow-bucket-icon="needsYou"] svg');
+  expect(glyph?.classList.contains('tabler-icon-message-circle')).toBe(true);
   expect(container.querySelectorAll('[data-workflow-ping]')).toHaveLength(1);
   expect(button.querySelector('[data-workflow-ping]')).not.toBeNull();
 

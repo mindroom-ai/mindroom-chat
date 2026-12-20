@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useRoomModels } from '../../models/useRoomModels';
 import { resolveCompactThreadParticipantModels } from '../overview/compactThreadParticipantModel';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
+import { threadWaitingKind } from '../../event-store/threads/threadWorkflow';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
@@ -14,6 +16,7 @@ import {
   type LocalThreadSignalEvents,
 } from '../cross-room/threadSignals';
 import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import {
   CompactThreadCardRow,
   type CompactThreadCardRowProps,
@@ -94,11 +97,15 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const roomModels = useRoomModels(mx, room);
   const signalsVersion = useThreadSignalsVersion(mx, room.roomId, entry.threadRootId);
   const useAuthentication = useMediaAuthentication();
+  const [, refreshWaiting] = useForceUpdate();
+  const signals = myUserId
+    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local)
+    : undefined;
+  const waitingKind = threadWaitingKind(signals, threadRecord.status);
+  useWorkflowDeadline(refreshWaiting, signals?.waitsUntil);
   // Use the same renderer input as Activity, including the newest readable edit.
   const root = threadRootForDisplay(room, entry.threadRootId, local?.root);
-  const reply = hasMessagePreviews()
-    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local).lastReply
-    : undefined;
+  const reply = hasMessagePreviews() ? signals?.lastReply : undefined;
   // A signal must match the selected revision or a newer, verified textless original.
   const { replySource, textlessReplyIds } = threadRecord.presentation;
   const replyEvent =
@@ -154,6 +161,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       ),
       now: snoozeNow,
       currentUserId: myUserId,
+      waitingKind,
       mx,
       useAuthentication,
       t,
@@ -184,6 +192,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     t,
     threadRecord,
     useAuthentication,
+    waitingKind,
   ]);
 
   const leadingBadges = useMemo(() => {

@@ -8,7 +8,7 @@ import * as findCss from './CompactThreadCard.css';
 import { memo, type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
+import { IconAlertCircle, IconCalendarEvent, IconClock, IconHelpCircle } from '@tabler/icons-react';
 import * as threadIndicatorCss from '../../messages/ThreadIndicator.css';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
@@ -144,6 +144,7 @@ function CompactThreadCardBase({
     messageCountText,
     attentionState,
     attentionStatusText,
+    waitingKind,
     participants,
     tags,
     isResolved,
@@ -192,11 +193,20 @@ function CompactThreadCardBase({
     isResolved && resolvedByDisplayName
       ? t('thread.resolvedBy', { name: resolvedByDisplayName })
       : undefined;
+  const WaitingIcon = waitingKind === 'approval' ? IconAlertCircle : IconHelpCircle;
+  const waitingLabel = waitingKind
+    ? t(
+        waitingKind === 'approval'
+          ? 'mindroomUi.messages.threadApprovalControls.waitingForApproval'
+          : 'threadNav.live.waitingForAnswer'
+      )
+    : undefined;
   const ariaLabel = [
     t('thread.aria.openThread', { title: titleText }),
     roomName,
     forkedFromLabel,
     attentionStatusText,
+    waitingLabel,
     previewText,
     hasReplies ? messageCountLabel : undefined,
     isResolved
@@ -319,6 +329,17 @@ function CompactThreadCardBase({
         count under the menu button. A plugin's badges come before the tags, so on a phone the
         pull request a thread works on keeps its place. */}
         <span className={css.Chips}>
+          {waitingKind && (
+            <Text
+              as="span"
+              size="T200"
+              className={css.WaitingBadge}
+              data-compact-card-waiting-badge={waitingKind}
+            >
+              <WaitingIcon style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
+              {waitingLabel}
+            </Text>
+          )}
           {isIgnored && (
             <Text
               as="span"

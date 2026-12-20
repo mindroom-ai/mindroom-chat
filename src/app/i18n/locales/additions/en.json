@@ -3165,7 +3165,7 @@
       "snoozed": "Snoozed"
     },
     "workflow": {
-      "needsYou": "Needs you",
+      "needsYou": "Open",
       "working": "Working",
       "later": "Later",
       "quiet": "Quiet",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Nothing needs you",
+    "emptyNeedsYou": "No open threads",
     "emptyNeedsYouFiltered": "No matching threads",
     "moreThreads_one": "{{count}} more thread",
     "moreThreads_other": "{{count}} more threads",
@@ -3573,9 +3573,9 @@
       "groupHint": "Group live threads by status",
       "empty": "No live threads here.",
       "emptyForMe": "No live threads for you here.",
-      "outsideTitle": "Needs you elsewhere",
+      "outsideTitle": "Open elsewhere",
       "outsideSpace": "Outside {{spaceName}}",
-      "outsideEmpty": "No threads need you elsewhere.",
+      "outsideEmpty": "No open threads elsewhere.",
       "tools": "Tools",
       "toolsRunning_one": "{{count}} running",
       "toolsRunning_other": "{{count}} running",

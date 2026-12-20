@@ -16,12 +16,12 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
-// A phone reader in the Compact room's sections (Needs you first, then Working) opens a card from
+// A phone reader in the Compact room's sections (Open first, then Working) opens a card from
 // either section and comes back with the thread's Back: the cards must be where they were. The
 // room was entered from a thread link, so its address asks for that card (`?focusEvent=1`); the
 // iOS app's Back puts the room's address back in the thread's place, which must not take that
 // request again. Against the disposable homeserver of a slot (scripts/e2e-slot.sh). With SHOTS
-// set to a directory, it saves the phone screen right after the Back from a Needs you card there.
+// set to a directory, it saves the phone screen right after the Back from a Open card there.
 const PASSWORD = 'sections-scroll-spec-password';
 const RUN = Date.now().toString(36);
 const COMPACT_VIEW = '[data-compact-room-view="true"]:not([inert] *)';
@@ -260,7 +260,7 @@ for (const ios of [false, true]) {
       }
     };
 
-    await test.step('Needs you card, Back', async () => {
+    await test.step('Open card, Back', async () => {
       await visitAndReturn(
         120,
         'needsYou',

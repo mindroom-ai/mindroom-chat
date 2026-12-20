@@ -413,7 +413,7 @@ test.describe('persistent thread navigation', () => {
       const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
       const live = getThreadButton(page, fixtures[0]!.rootBody);
       const room = nav.getByRole('link', { name: /^ISSUE-073 1 / });
-      const outside = dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true });
+      const outside = dock(page).getByRole('link', { name: 'Open elsewhere 1', exact: true });
       const key = getRecentlyOpenedPanelHeightStoreKey(session.userId);
       const sizes = [
         { height: DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
@@ -464,7 +464,7 @@ test.describe('persistent thread navigation', () => {
           'Hier gibt es keine aktiven Threads für dich.'
         );
         await expect(liveResizeHandle(page)).toHaveCount(0);
-        await dock(page).getByRole('link', { name: 'Anderswo gefragt 1', exact: true }).click({
+        await dock(page).getByRole('link', { name: 'Anderswo offen 1', exact: true }).click({
           trial: true,
           timeout: 8_000,
         });
@@ -478,12 +478,12 @@ test.describe('persistent thread navigation', () => {
         await page.goto('/home/');
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
         await dock(page).getByRole('button', { name: 'Group', exact: true }).click();
-        const liveGroup = dock(page).getByRole('button', { name: /^Needs you · / });
+        const liveGroup = dock(page).getByRole('button', { name: /^Open · / });
         const spaces = page.locator('button[data-category-id="home|spaces"]');
         const folds = [
           ['Outside spaces', getRoomsCategoryButton(page)],
           ['Spaces', spaces],
-          ['Needs you', liveGroup],
+          ['Open', liveGroup],
         ] as const;
         for (const [name, button] of folds) {
           // eslint-disable-next-line no-await-in-loop
@@ -768,7 +768,7 @@ test.describe('persistent thread navigation', () => {
       }
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
       const outsideLink = dock(page).getByRole('link', {
-        name: `Needs you elsewhere ${threadCount - 1}`,
+        name: `Open elsewhere ${threadCount - 1}`,
         exact: true,
       });
       await expect(outsideLink).toBeInViewport();
@@ -799,8 +799,8 @@ test.describe('persistent thread navigation', () => {
         const group = dock(page).getByRole('button', { name: 'Group', exact: true });
         await group.click();
         await expect(group).toHaveAttribute('aria-pressed', 'true');
-        const section = liveList.getByRole('region', { name: 'Needs you', exact: true });
-        await expect(section.getByRole('button', { name: 'Needs you · 1' })).toBeVisible();
+        const section = liveList.getByRole('region', { name: 'Open', exact: true });
+        await expect(section.getByRole('button', { name: 'Open · 1' })).toBeVisible();
         const forMe = dock(page).getByRole('button', { name: 'For me', exact: true });
         await expect(forMe).toHaveAttribute('aria-pressed', 'true');
         await forMe.click();
@@ -813,7 +813,7 @@ test.describe('persistent thread navigation', () => {
         await expect(page).toHaveURL(spaceUrl);
         const notice = page.locator('[data-thread-ignore-undo="true"]');
         await notice.getByRole('button', { name: 'Undo', exact: true }).click();
-        await expect(section.getByRole('button', { name: 'Needs you · 1' })).toBeVisible();
+        await expect(section.getByRole('button', { name: 'Open · 1' })).toBeVisible();
         await expect(thread).toBeVisible();
         await liveToggle.click();
         await expect(liveList).toHaveCount(0);
@@ -822,7 +822,7 @@ test.describe('persistent thread navigation', () => {
         await expect(page).toHaveURL(/\/threads\/?\?needsYouOutside=1/);
         const outsideUrl = page.url();
         const main = page.getByRole('main');
-        await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
+        await expect(main.getByRole('heading', { name: 'Open elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {
           await expect(main.locator(`[data-thread-root-id="${fixture.rootId}"]`)).toBeAttached();
         }
@@ -865,7 +865,7 @@ test.describe('persistent thread navigation', () => {
         const { scrollTop } = await position();
         expect(scrollTop, 'Space List overflows before leaving').toBeGreaterThan(0);
 
-        await dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true }).click();
+        await dock(page).getByRole('link', { name: 'Open elsewhere 1', exact: true }).click();
         await expect(page).toHaveURL(outsideUrl);
         await expectCompactCardCount(list, 1);
         await allThreads.click();

@@ -2,6 +2,7 @@ import type { IEvent, MatrixEvent } from 'matrix-js-sdk';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { ThreadForkRef } from './threadFork';
 import type { ThreadPresentationSnapshot as ResolvedThreadPresentation } from './threadPresentation';
+import type { ThreadWaitingKind } from './threadWorkflow';
 
 export type ThreadId = {
   roomId: string;
@@ -134,6 +135,7 @@ export type CompactThreadCardViewModel = {
   isUnread: boolean;
   isIgnored?: boolean;
   isStreaming: boolean;
+  waitingKind?: ThreadWaitingKind;
   hasPendingSend?: boolean;
   hasFailedSend?: boolean;
   /** When the snooze ends; absent once resolved. The card shows it only while it is ahead. */

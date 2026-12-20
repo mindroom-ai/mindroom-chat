@@ -168,7 +168,7 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
   const top = await position(view, 0);
   await toggle('needsYou', top, false, COUNTS.working);
   const topFolded = await position(view, 10);
-  near(topFolded.top, 10, 'start slightly scrolled with Needs you folded');
+  near(topFolded.top, 10, 'start slightly scrolled with Open folded');
   await shot('top-before-unfold');
   const topOpen = await toggle('needsYou', topFolded, true, ACTIVE);
   await shot('top-after-unfold');

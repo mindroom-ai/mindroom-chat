@@ -148,6 +148,22 @@ const buildModel = (
 };
 
 describe('buildCompactThreadCardViewModelFromRecord', () => {
+  it('shows unresolved background approvals even without live signals', () => {
+    const room = makeRoom();
+    const record = buildThreadRecord({ room, threadRootId: '$root' });
+    record.status.hasBackgroundApproval = true;
+    const model = () =>
+      buildCompactThreadCardViewModelFromRecord({
+        record,
+        room,
+        mx: makeMx(),
+        useAuthentication: false,
+      });
+    expect(model().waitingKind).toBe('approval');
+    record.status.isResolved = true;
+    expect(model().waitingKind).toBeUndefined();
+  });
+
   it.each([
     [{ hasBackgroundJob: true }, 'streaming'],
     [{ isResolved: true, isStreaming: true }, 'resolved'],

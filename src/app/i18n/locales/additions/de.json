@@ -3165,7 +3165,7 @@
       "snoozed": "Zurückgestellt"
     },
     "workflow": {
-      "needsYou": "Du bist gefragt",
+      "needsYou": "Offen",
       "working": "In Arbeit",
       "later": "Später",
       "quiet": "Ruhig",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Nichts erfordert deine Aufmerksamkeit",
+    "emptyNeedsYou": "Keine offenen Threads",
     "emptyNeedsYouFiltered": "Keine passenden Threads",
     "moreThreads_one": "{{count}} weiterer Thread",
     "moreThreads_other": "{{count}} weitere Threads",
@@ -3573,9 +3573,9 @@
       "groupHint": "Aktive Threads nach Status gruppieren",
       "empty": "Hier gibt es keine aktiven Threads.",
       "emptyForMe": "Hier gibt es keine aktiven Threads für dich.",
-      "outsideTitle": "Anderswo gefragt",
+      "outsideTitle": "Anderswo offen",
       "outsideSpace": "Außerhalb von {{spaceName}}",
-      "outsideEmpty": "Anderswo braucht dich kein Thread.",
+      "outsideEmpty": "Anderswo gibt es keine offenen Threads.",
       "tools": "Werkzeuge",
       "toolsRunning_one": "{{count}} läuft",
       "toolsRunning_other": "{{count}} laufen",
