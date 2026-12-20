@@ -436,9 +436,9 @@ export class CopilotShare {
     } finally {
       delivery?.stop();
     }
-    backoff = Math.min(2 * backoff, 15_000);
+    const nextBackoff = Math.min(2 * backoff, 15_000);
     if (current())
-      this.retry = window.setTimeout(() => void this.sendConsent(consent, backoff), retryIn);
+      this.retry = window.setTimeout(() => void this.sendConsent(consent, nextBackoff), retryIn);
   }
 
   private confirmDelivery() {

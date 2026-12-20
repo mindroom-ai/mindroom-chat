@@ -83,15 +83,18 @@ it('wakes a quiet sync with the same parameters and applies its state before rel
 it('does not release for buffered processing or failed sync, but does after SDK recovery', async () => {
   const { client, poll, store } = await setup();
   try {
-    const persist = Promise.withResolvers<void>();
+    let finishPersisting!: () => void;
+    const persisting = new Promise<void>((resolve) => {
+      finishPersisting = resolve;
+    });
     const old = await poll(0);
-    const committing = vi.spyOn(store, 'setSyncData').mockReturnValueOnce(persist.promise);
+    const committing = vi.spyOn(store, 'setSyncData').mockReturnValueOnce(persisting);
     old.answer(Response.json({ next_batch: 'buffered' }));
     await vi.waitFor(() => expect(committing).toHaveBeenCalledOnce());
     const applied = vi.fn();
     const barrier = client.requestFreshSync(new AbortController().signal);
     void barrier.then(applied);
-    persist.resolve();
+    finishPersisting();
     const fresh = await poll(1);
     expect(fresh.url.searchParams.get('since')).toBe('buffered');
     expect(fresh.url.searchParams.get('timeout')).toBe('0');

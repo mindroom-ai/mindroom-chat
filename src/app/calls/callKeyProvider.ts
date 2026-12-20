@@ -184,7 +184,8 @@ export function cameraStartRetryDelay(error: unknown, backoff: number): number |
   if (!(error instanceof HTTPError) || (!error.isRateLimitError() && (error.httpStatus ?? 0) < 500))
     return undefined;
   try {
-    return Math.max(backoff, Math.min(2_147_483_647, error.getRetryAfterMs() ?? 0));
+    const hint = error.getRetryAfterMs() ?? 0;
+    return Number.isFinite(hint) ? Math.max(backoff, Math.min(2_147_483_647, hint)) : backoff;
   } catch {
     return backoff; // A malformed hint must not turn into a zero-delay retry.
   }

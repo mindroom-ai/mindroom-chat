@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { HTTPError, type MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
+  cameraStartRetryDelay,
   deriveIosScreenKey,
   MatrixRtcKeyProvider,
   parseScreenReply,
@@ -12,6 +13,13 @@ import {
 } from './callKeyProvider';
 
 import visualV2 from './__fixtures__/matrixRtcVisualShareV2.json';
+
+it('keeps the native Start timer bounded for invalid or oversized retry hints', () => {
+  const unavailable = (hint: string) =>
+    new HTTPError('Busy', 503, new Headers({ 'Retry-After': hint }));
+  expect(cameraStartRetryDelay(unavailable('Invalid Date'), 2000)).toBe(2000);
+  expect(cameraStartRetryDelay(unavailable('3000000'), 2000)).toBe(2_147_483_647);
+});
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
