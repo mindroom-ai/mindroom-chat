@@ -1729,7 +1729,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ownThreadEvents,
     rowTimelineSet,
     rowDataRevision,
-    { threadId, room, includeSdkThreads: false, ignoredUsersSet }
+    {
+      threadId,
+      room,
+      includeSdkThreads: false,
+      ignoredUsersSet,
+      suppressDecorations: findSearching,
+    }
   );
   const messageData = useMemo(
     () => ({

@@ -98,6 +98,7 @@ import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
 import type { AnswerDecoration } from './DecoratedAnswer';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { snapshotEventSource } from '../../matrix/protocol/eventSourceSnapshot';
 
 const useStableJson = <T,>(value: T | undefined): T | undefined => {
   const key = value === undefined ? undefined : JSON.stringify(value);
@@ -661,6 +662,17 @@ function AgentTextMessage({
         ...decoration.event,
         content: {
           ...outer,
+          // Core does not carry plugin fields in the preview; do not hydrate host-owned metadata.
+          ...Object.fromEntries(
+            Object.entries(resolved.content)
+              .filter(
+                ([key]) =>
+                  key.includes('.') &&
+                  !Object.hasOwn(outer, key) &&
+                  !/^(?:m|org\.matrix|(?:io|com|chat)\.mindroom)\./.test(key)
+              )
+              .map(([key, value]) => [key, snapshotEventSource(value)])
+          ),
           ...(body !== undefined && { body }),
           ...(format !== undefined && { format }),
           ...(formatted_body !== undefined && { formatted_body }),

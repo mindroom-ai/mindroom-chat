@@ -177,9 +177,16 @@ export function useMessageConversation(
   events: readonly MatrixEvent[],
   timelineSet: EventTimelineSet,
   rowDataRevision: unknown,
-  { threadId, room, includeSdkThreads, historyTimelines, ignoredUsersSet }: ConversationSource
+  {
+    threadId,
+    room,
+    includeSdkThreads,
+    historyTimelines,
+    ignoredUsersSet,
+    suppressDecorations,
+  }: ConversationSource & { suppressDecorations?: boolean }
 ) {
-  const enabled = useMessageDecorationSlots().length > 0;
+  const enabled = useMessageDecorationSlots().length > 0 && !suppressDecorations;
   return useMemo(() => {
     // The SDK can apply a replacement or decrypt a row without changing the window array.
     void rowDataRevision;

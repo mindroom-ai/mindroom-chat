@@ -399,7 +399,7 @@ describe('RenderMessageContent with client plugins', () => {
   });
 
   it.each([false, true])(
-    'passes the hydrated body and outer metadata to the decoration (HTML: %s)',
+    'passes hydrated prose and only missing extension metadata to the decoration (HTML: %s)',
     async (html) => {
       const preview = {
         msgtype: 'm.file',
@@ -409,11 +409,22 @@ describe('RenderMessageContent with client plugins', () => {
         url: `mxc://example.org/hydrated-answer-${html}`,
         info: { mimetype: 'application/json' },
         decoration: 'append',
+        'com.example.label': null,
         'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
       };
       const full = text({
         body: 'Full sidecar answer',
         decoration: 'alternate',
+        'com.example.label': 'Sidecar does not override this',
+        'com.example.reading_aid': {
+          notes: ['Sidecar description', { 'io.mindroom.event_nonce': 'nested nonce' }],
+        },
+        sidecarFlag: true,
+        'm.extra': true,
+        'org.matrix.extra': true,
+        'io.mindroom.extra': true,
+        'com.mindroom.extra': true,
+        'chat.mindroom.extra': true,
         'io.mindroom.event_nonce': 'sidecar value is not an event nonce',
         ...(html && {
           format: 'org.matrix.custom.html',
@@ -432,7 +443,24 @@ describe('RenderMessageContent with client plugins', () => {
       expect(event).toMatchObject({
         eventId: '$message',
         effectiveEventId: '$message',
-        content: { body: full.body, decoration: 'append' },
+        content: { body: full.body, decoration: 'append', 'com.example.label': null },
+      });
+      expect(event?.content['com.example.reading_aid']).toEqual({
+        notes: ['Sidecar description', {}],
+      });
+      for (const key of [
+        'sidecarFlag',
+        'm.extra',
+        'org.matrix.extra',
+        'io.mindroom.extra',
+        'com.mindroom.extra',
+        'chat.mindroom.extra',
+      ]) {
+        expect(Object.hasOwn(event!.content, key)).toBe(false);
+      }
+      expect(event?.content.msgtype).toBe('m.file');
+      expect(full['com.example.reading_aid']).toEqual({
+        notes: ['Sidecar description', { 'io.mindroom.event_nonce': 'nested nonce' }],
       });
       expect(event?.content.format).toBe(full.format);
       expect(event?.content.formatted_body).toBe(full.formatted_body);
@@ -461,6 +489,7 @@ describe('RenderMessageContent with client plugins', () => {
       const second = { ...preview('second'), body: '' };
       const fullFirst = text({
         body: 'First full response',
+        'com.example.reading_aid': 'First metadata',
         format: 'org.matrix.custom.html',
         formatted_body: '<p>First full response</p>',
       });
@@ -489,6 +518,9 @@ describe('RenderMessageContent with client plugins', () => {
       const shown = JSON.stringify(renderer!.toJSON());
       expect(shown).toContain('First full response');
       expect(shown).toContain('Reading detail');
+      expect(mocks.decoratedEvent.mock.lastCall?.[0].content['com.example.reading_aid']).toBe(
+        'First metadata'
+      );
 
       const waiting = update(AGENT, second, {
         timelineAnswer: true,
@@ -500,7 +532,12 @@ describe('RenderMessageContent with client plugins', () => {
       expect(waiting).not.toContain('Reading detail');
       expect(digest).toHaveBeenCalledTimes(sealed ? 1 : 0);
 
-      await act(async () => finish(text({ body: 'Second full response' })));
+      await act(async () =>
+        finish(text({ body: 'Second full response', 'com.example.reading_aid': 'Edited metadata' }))
+      );
+      expect(mocks.decoratedEvent.mock.lastCall?.[0].content['com.example.reading_aid']).toBe(
+        'Edited metadata'
+      );
       const updated = JSON.stringify(renderer!.toJSON());
       expect(updated).toContain('Second full response');
       expect(updated).not.toContain('First full response');

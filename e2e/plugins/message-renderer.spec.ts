@@ -27,6 +27,7 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { buildLoginPath } from '../env';
+import { seedSettings } from '../helpers/designChoices';
 import { png } from '../helpers/busyThreadRoom';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -36,8 +37,15 @@ import {
   type Rgba,
 } from '../helpers/glassVisual';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
-import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  registerAgentAccount,
+  seedRoomOverviewState,
+  sendRoomMessage,
+} from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
+import { threadOverview } from '../helpers/threadOverview';
 import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
 import { SUBMISSION_CONTENT_KEY } from '../../src/app/matrix/protocol/submission';
 
@@ -996,6 +1004,79 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await expect(latest).toBeVisible();
     expect((await receipt).ok()).toBe(true);
   }));
+
+for (const location of ['room', 'thread', 'overview'] as const) {
+  test(`Find shows native prose behind a decoration in the ${location}`, ({ browser }) =>
+    onBuild(browser, {}, async (page, data) => {
+      const send = sendTextIn(data.roomId);
+      const isThread = location === 'thread';
+      const passive = location === 'overview';
+      const native = 'Native migration report';
+      const query = 'migration';
+      const replacement = 'Alternate reading guide';
+      const root = isThread ? await send(data.person, 'Bird field notes') : undefined;
+      const answer = await send(data.agent, native, {
+        ...(root && threadRelation(root)),
+        'com.example.reading_aid': replacement,
+      });
+      await seedSettings(page, { hideThreadFilterBar: false });
+      await signIn(page, data);
+      await seedRoomOverviewState({
+        page,
+        roomId: data.roomId,
+        userId: data.person.userId,
+        viewMode: passive ? 'threaded' : 'classic',
+      });
+      await page.goto(
+        root ? threadPath({ ...data, rootId: root }) : `/home/${encodeURIComponent(data.roomId)}/`
+      );
+      const reply = row(page, answer);
+      await expect(reply.getByText(replacement, { exact: true })).toBeVisible();
+      await expect(reply.getByText(native, { exact: true })).toHaveCount(0);
+      const scope = isThread ? page.getByTestId('thread-column') : page;
+      await scope.locator('[data-editable-name="RoomInput"]').focus();
+      await page.keyboard.press('ControlOrMeta+f');
+      const bar = scope.getByRole('search', { name: 'Find in conversation' });
+      const box = passive
+        ? threadOverview(page).locator('[data-search-input]')
+        : bar.getByRole('searchbox');
+      await expect(box).toBeFocused();
+      await box.fill(query);
+      if (!passive) await expect(bar.getByText('1 of 1', { exact: true })).toBeVisible();
+      await expect(reply.getByText(native, { exact: true })).toBeVisible();
+      await expect(reply.getByText(replacement, { exact: true })).toHaveCount(0);
+      await expect
+        .poll(() =>
+          reply.evaluate(
+            (element, { key, text }) =>
+              [...(CSS.highlights.get(key) ?? [])].some((range) => {
+                if (
+                  !(range instanceof Range) ||
+                  !element.contains(range.startContainer) ||
+                  range.toString() !== text
+                )
+                  return false;
+                const rect = range.getBoundingClientRect();
+                const hit = document.elementFromPoint(
+                  rect.x + rect.width / 2,
+                  rect.y + rect.height / 2
+                );
+                return rect.height > 0 && element.contains(hit);
+              }),
+            { key: passive ? 'mindroom-find' : 'mindroom-find-active', text: query }
+          )
+        )
+        .toBe(true);
+      if (!passive) {
+        await box.fill(replacement);
+        await expect(bar.getByText('No matches', { exact: true })).toBeVisible();
+      }
+      await page.keyboard.press('Escape');
+      await expect(box).toHaveCount(0);
+      await expect(reply.getByText(replacement, { exact: true })).toBeVisible();
+      await expect(reply.getByText(native, { exact: true })).toHaveCount(0);
+    }));
+}
 
 const readingNote = (page: Page) => page.getByRole('textbox', { name: 'Reading note' });
 const activate = (control: Locator, phone: boolean) =>
