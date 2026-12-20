@@ -357,7 +357,8 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       expectContinued();
 
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { props } = renderer.root.findByType(RoomTimeline);
+      const timeline = renderer.root.findByType(RoomTimeline);
+      const props = timeline.props as React.ComponentProps<typeof RoomTimeline>;
       await act(async () => {
         renderer.update(
           wrapWithSyncEngine(React.createElement(RoomTimeline, { ...props, viewMode: 'threaded' }))
