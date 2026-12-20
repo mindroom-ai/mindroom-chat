@@ -1,5 +1,6 @@
-import { MatrixEvent } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { expect, it, vi } from 'vitest';
 import { indexMessageConversations } from './useMessageConversation';
 
 const message = (
@@ -11,6 +12,7 @@ const message = (
 ) =>
   new MatrixEvent({
     event_id: id,
+    room_id: '!room:example.org',
     type,
     sender: '@reader:example.org',
     content: {
@@ -20,6 +22,51 @@ const message = (
       ...content,
     },
   });
+
+it('tracks a restored root through reply arrival and older linked thread history', async () => {
+  const previousSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const userId = '@reader:example.org';
+  const fetchFn = vi.fn<typeof fetch>();
+  const mx = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  const root = message('$root');
+  const latest = () =>
+    indexMessageConversations(room.getLiveTimeline().getEvents(), room.getUnfilteredTimelineSet(), {
+      room,
+    })(root, '$root');
+  try {
+    await room.addLiveEvents([root], { fromCache: true, addToState: false });
+    expect(latest()).toEqual({
+      threadId: undefined,
+      latestEventId: '$root',
+      isLatestInConversation: true,
+    });
+
+    const reply = message('$reply', 'm.thread');
+    await room.addLiveEvents([reply], { fromCache: true, addToState: false });
+    const thread = room.getThread('$root')!;
+    expect(thread.events).toContain(reply);
+    const continued = {
+      threadId: '$root',
+      latestEventId: '$reply',
+      isLatestInConversation: false,
+    };
+    expect(latest()).toEqual(continued);
+
+    const threadSet = thread.getUnfilteredTimelineSet();
+    const older = threadSet.addTimeline();
+    older.setNeighbouringTimeline(thread.liveTimeline, Direction.Forward);
+    thread.liveTimeline.setNeighbouringTimeline(older, Direction.Backward);
+    threadSet.addEventsToTimeline([message('$older', 'm.thread')], true, false, older, null);
+    expect(latest()).toEqual(continued);
+    expect(fetchFn).not.toHaveBeenCalled();
+  } finally {
+    Thread.hasServerSideSupport = previousSupport;
+  }
+});
 
 it('advances only for a later real message in the same loaded conversation', () => {
   const root = message('$root');

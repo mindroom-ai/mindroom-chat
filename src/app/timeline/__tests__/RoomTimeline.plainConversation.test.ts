@@ -1,5 +1,5 @@
 import React from 'react';
-import { MatrixEvent, RoomEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, RoomEvent, type EventTimeline, type Room } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -8,6 +8,8 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { workflowContent } from '../../messages/workflow-run/workflowRunEvents.test-utils';
+import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
+import * as roomHistory from '../../event-store/sdk/roomHistoryPageSdk';
 import {
   create,
   flushAsyncWork,
@@ -16,6 +18,7 @@ import {
   ignoredUsersMock,
   makeEvent,
   makeRoom,
+  makeTimeline,
   messageContentMock,
   reactionOrEditEventMock,
   roomThreadOverviewType,
@@ -236,6 +239,69 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       expect(getRenderedEventIds(renderer)).toEqual(['$root']);
       expect(renderer.root.findByProps({ 'data-latest-thread-event': '$reply' })).toBeTruthy();
     } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
+  it('keeps a Classic history-only reply latest when an older page is added', async () => {
+    const root = makeEvent('$root', {
+      sender: '@mindroom_sample:example.org',
+      ts: 2,
+      content: { msgtype: 'm.text', body: 'Reading notes' },
+    });
+    const roomRows = [root];
+    const live = makeTimeline(roomRows, { backwardToken: 'before-root' });
+    const room = makeRoom({ liveTimeline: live });
+    Object.assign(room.relations, { aggregateParentEvent: vi.fn() });
+    const reply = (id: string, ts: number) =>
+      makeEvent(id, {
+        ts,
+        threadRootId: '$root',
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+      }) as unknown as MatrixEvent;
+    const sdkRoom = room as unknown as Room;
+    const timeline = live as unknown as EventTimeline;
+    const newest = reply('$loaded-reply', 3);
+    keepHistoryReplies(sdkRoom, timeline, [newest]);
+    const paginate = vi.spyOn(roomHistory, 'paginateRoomHistory').mockImplementation(async () => {
+      roomRows.unshift(makeEvent('$older-room-message', { ts: 0 }));
+      keepHistoryReplies(sdkRoom, timeline, [reply('$older-reply', 1)]);
+      live.setPaginationToken(null, Direction.Backward);
+      return false;
+    });
+    messageContentMock.render = (id, { messageConversation }) =>
+      React.createElement('span', {
+        'data-conversation-row': id,
+        'data-latest-thread-event': messageConversation?.latestEventId,
+      });
+    const renderer = await renderThreadedView(true, undefined, { room, viewMode: 'classic' });
+    try {
+      const showLoadedWindow = async (end: number) => {
+        await act(async () => {
+          virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end });
+          await flushAsyncWork();
+        });
+      };
+      const expectContinued = () => {
+        expect(room.getThread('$root')).toBeNull();
+        expect(getRenderedEventIds(renderer)).toEqual(
+          expect.arrayContaining(['$root', '$loaded-reply'])
+        );
+        const shown = renderer.root.findByProps({ 'data-conversation-row': '$root' });
+        expect(shown.props['data-latest-thread-event']).toBe('$loaded-reply');
+      };
+      await showLoadedWindow(2);
+      expectContinued();
+      await act(async () => {
+        await virtualPaginatorState.lastOptions?.onEnd?.(true);
+        await flushAsyncWork();
+      });
+      expect(paginate).toHaveBeenCalled();
+      await showLoadedWindow(4);
+      expect(getRenderedEventIds(renderer)).toContain('$older-reply');
+      expectContinued();
+    } finally {
+      paginate.mockRestore();
       act(() => renderer.unmount());
     }
   });
