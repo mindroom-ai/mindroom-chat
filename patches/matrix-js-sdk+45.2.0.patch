@@ -127,7 +127,7 @@ index 23a753a..febad5c 100644
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index d1cbfe6..47d9708 100644
+index d1cbfe6..e1e7618 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -788,7 +788,15 @@ index d1cbfe6..47d9708 100644
    }
  
    /**
-@@ -5762,7 +5903,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5647,5 +5788,6 @@ export class MatrixClient extends TypedEventEmitter {
+     if (stateKey !== undefined) {
+       path = utils.encodeUri(path + "/$stateKey", pathParams);
+     }
+-    return this.http.authedRequest(Method.Put, path, undefined, event.getWireContent(), opts);
++    // MindRoom: serialize the post-encryption wire document, not a guarded reader view.
++    return this.http.authedRequest(Method.Put, path, undefined, event.event.content || {}, opts);
+   }
+@@ -5762,7 +5904,7 @@ export class MatrixClient extends TypedEventEmitter {
          limit,
          since
        } = _ref2,
@@ -797,7 +805,7 @@ index d1cbfe6..47d9708 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
-@@ -6355,8 +6496,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -6355,8 +6497,8 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to the push rules.
     * @returns Rejects: with an error response.
     */
@@ -808,7 +816,7 @@ index d1cbfe6..47d9708 100644
        this.setPushRules(rules);
        return this.pushRules;
      });
-@@ -7311,7 +7452,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
+@@ -7311,7 +7453,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
    // if it's actually read. We therefore skip anything that isn't in the room. This isn't
    // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
    // remove this workaround.
@@ -6656,7 +6664,7 @@ index aa04137..f403bb1 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 994f4ca..542dc0d 100644
+index 994f4ca..81837f5 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -7386,7 +7394,15 @@ index 994f4ca..542dc0d 100644
      }
  
      /**
-@@ -8252,8 +8405,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7487,5 +7640,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+         if (stateKey !== undefined) {
+             path = utils.encodeUri(path + "/$stateKey", pathParams);
+         }
+-        return this.http.authedRequest(Method.Put, path, undefined, event.getWireContent(), opts);
++        // MindRoom: serialize the post-encryption wire document, not a guarded reader view.
++        return this.http.authedRequest(Method.Put, path, undefined, event.event.content || {}, opts);
+     }
+@@ -8252,8 +8406,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -7397,7 +7413,7 @@ index 994f4ca..542dc0d 100644
              this.setPushRules(rules);
              return this.pushRules!;
          });
-@@ -9390,7 +9543,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
+@@ -9390,7 +9544,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
      // if it's actually read. We therefore skip anything that isn't in the room. This isn't
      // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
      // remove this workaround.
