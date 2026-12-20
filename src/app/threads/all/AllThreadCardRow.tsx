@@ -98,14 +98,12 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const signalsVersion = useThreadSignalsVersion(mx, room.roomId, entry.threadRootId);
   const useAuthentication = useMediaAuthentication();
   const [, refreshWaiting] = useForceUpdate();
-  const signals = myUserId
-    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local)
-    : undefined;
+  const signals = getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local);
   const waitingKind = threadWaitingKind(signals, threadRecord.status);
-  useWorkflowDeadline(refreshWaiting, signals?.waitsUntil);
+  useWorkflowDeadline(refreshWaiting, signals.waitsUntil);
   // Use the same renderer input as Activity, including the newest readable edit.
   const root = threadRootForDisplay(room, entry.threadRootId, local?.root);
-  const reply = hasMessagePreviews() ? signals?.lastReply : undefined;
+  const reply = hasMessagePreviews() ? signals.lastReply : undefined;
   // A signal must match the selected revision or a newer, verified textless original.
   const { replySource, textlessReplyIds } = threadRecord.presentation;
   const replyEvent =

@@ -1,11 +1,6 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
-import {
-  IconActivity,
-  IconAlertCircle,
-  IconHelpCircle,
-  IconMessageCircle,
-} from '@tabler/icons-react';
+import { IconActivity, IconMessageCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -38,6 +33,7 @@ import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRo
 import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
+import { THREAD_WAITING_CUES } from '../../threads/threadWaitingCue';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
 import { ThreadStreamingDot } from '../../threads/ThreadStreamingDot';
 import { ThreadLiveStatusRows } from '../../threads/ThreadLiveStatusRows';
@@ -243,14 +239,8 @@ function ThreadNavItemRow({
   const confirmed = isConfirmedMatrixEventId(entry.threadRootId);
   const toggleIgnore = useToggleThreadIgnore(room, entry.threadRootId, entry.threadRecord);
   const working = section === 'working';
-  const StatusIcon =
-    waitingKind === 'approval'
-      ? IconAlertCircle
-      : waitingKind === 'question'
-        ? IconHelpCircle
-        : working
-          ? IconActivity
-          : IconMessageCircle;
+  const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
+  const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
 
   const details = (
     <Box direction="Column" gap="200">
@@ -323,11 +313,7 @@ function ThreadNavItemRow({
             aria-label={[
               t('thread.aria.openThread', { title }),
               t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
-              waitingKind === 'approval'
-                ? t('mindroomUi.messages.threadApprovalControls.waitingForApproval')
-                : waitingKind === 'question'
-                  ? t('threadNav.live.waitingForAnswer')
-                  : undefined,
+              waitingCue && t(waitingCue.labelKey),
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),

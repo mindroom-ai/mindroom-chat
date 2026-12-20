@@ -8,7 +8,7 @@ import * as findCss from './CompactThreadCard.css';
 import { memo, type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { IconAlertCircle, IconCalendarEvent, IconClock, IconHelpCircle } from '@tabler/icons-react';
+import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import * as threadIndicatorCss from '../../messages/ThreadIndicator.css';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
@@ -31,6 +31,7 @@ import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
 import { CompactThreadParticipants } from './CompactThreadParticipants';
+import { THREAD_WAITING_CUES } from '../threadWaitingCue';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -193,14 +194,8 @@ function CompactThreadCardBase({
     isResolved && resolvedByDisplayName
       ? t('thread.resolvedBy', { name: resolvedByDisplayName })
       : undefined;
-  const WaitingIcon = waitingKind === 'approval' ? IconAlertCircle : IconHelpCircle;
-  const waitingLabel = waitingKind
-    ? t(
-        waitingKind === 'approval'
-          ? 'mindroomUi.messages.threadApprovalControls.waitingForApproval'
-          : 'threadNav.live.waitingForAnswer'
-      )
-    : undefined;
+  const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
+  const waitingLabel = waitingCue ? t(waitingCue.labelKey) : undefined;
   const ariaLabel = [
     t('thread.aria.openThread', { title: titleText }),
     roomName,
@@ -327,14 +322,14 @@ function CompactThreadCardBase({
         {/* Waiting cues keep their icon and truncate their label before other marks take space.
         Plugin badges come before tags, so on a phone a thread's pull request keeps its place. */}
         <span className={css.Chips}>
-          {waitingKind && (
+          {waitingCue && (
             <Text
               as="span"
               size="T200"
               className={css.WaitingBadge}
               data-compact-card-waiting-badge={waitingKind}
             >
-              <WaitingIcon style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
+              <waitingCue.Icon style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
               <span className={css.ChipLabel}>{waitingLabel}</span>
             </Text>
           )}
