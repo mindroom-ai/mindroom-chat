@@ -10,6 +10,7 @@ import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { glassSurface } from '../ui/styles/Glass.css';
 import { useConversationHidden } from '../navigation/conversationView';
 import { usePointerLongPress } from '../lib/hooks/usePointerLongPress';
+import { stopPropagation } from '../lib/keyboard';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { ComposerIconButton } from './ComposerIconButton';
 import * as css from './RoomInput.css';
@@ -215,7 +216,8 @@ export function ComposerSendButton({
             isKeyBackward: arrowKey('arrowup'),
             // The lift that ends the hold closes nothing: usePointerLongPress drops its events.
             clickOutsideDeactivates: close,
-            escapeDeactivates: () => {
+            escapeDeactivates: (event) => {
+              if (!stopPropagation(event)) return false;
               // The text box keeps the focus it had; focus in the menu goes back to the button.
               refocusRef.current = !!menuRef.current?.contains(document.activeElement);
               return close();

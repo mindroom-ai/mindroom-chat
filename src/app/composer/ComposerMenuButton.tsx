@@ -11,6 +11,7 @@ import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import type { Editor } from 'slate';
 import { ReactEditor } from 'slate-react';
+import { stopPropagation } from '../lib/keyboard';
 import { mobileOrTablet } from '../lib/user-agent';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
@@ -173,7 +174,8 @@ export function ComposerMenuButton({
                 }
                 return close();
               },
-              escapeDeactivates: () => {
+              escapeDeactivates: (event) => {
+                if (!stopPropagation(event)) return false;
                 afterCloseRef.current = focusButton;
                 return close();
               },

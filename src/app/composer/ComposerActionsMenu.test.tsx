@@ -2,9 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Icon, Icons } from 'folds';
 import { getDefaultStore } from 'jotai';
-import type { ReactNode } from 'react';
 import { createEditor } from 'slate';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
@@ -15,11 +14,6 @@ import {
 } from '../navigation/conversationView';
 import { DEBUG_MODE_KEY, setDebugModeEnabled } from '../diagnostics/debugMode';
 import { ComposerActionsMenu } from './ComposerActionsMenu';
-
-// jsdom lays nothing out, so the trap would find no control to hold.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: ReactNode }) => children,
-}));
 
 // Exercise the real debug subscription without starting or clearing any recorders.
 vi.mock('../diagnostics/flightRecorder', () => ({
@@ -36,8 +30,17 @@ vi.mock('../diagnostics/memorySampler', () => ({ startMemorySampler: vi.fn() }))
 
 const store = getDefaultStore();
 
+beforeEach(() => {
+  // Give the menu buttons a layout box for the real focus trap in jsdom.
+  const rect = new DOMRect(0, 0, 40, 32);
+  vi.spyOn(HTMLButtonElement.prototype, 'getClientRects').mockReturnValue(
+    Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
+  );
+});
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.localStorage.removeItem(DEBUG_MODE_KEY);
   store.set(conversationCoveredAtom, false);
   store.set(conversationBehindPanelAtom, false);
@@ -187,6 +190,25 @@ describe('the composer actions menu', () => {
   it('offers no app logs while debug mode is off', () => {
     openMenu();
     expect(entryNames()).toEqual(['Attach files', 'Formatting', 'Emoji']);
+  });
+
+  it('consumes Escape and restores focus when closing More actions', ({ onTestFinished }) => {
+    const roomKeyDown = vi.fn();
+    window.addEventListener('keydown', roomKeyDown);
+    onTestFinished(() => window.removeEventListener('keydown', roomKeyDown));
+    openMenu();
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    const entry = screen.getByRole('menuitem', { name: 'Attach files' });
+    entry.focus();
+    expect(document.activeElement).toBe(entry);
+
+    fireEvent.keyDown(entry, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(roomKeyDown).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(roomKeyDown).toHaveBeenCalledOnce();
   });
 
   it('offers Create poll when enabled and runs it as the menu closes', () => {
