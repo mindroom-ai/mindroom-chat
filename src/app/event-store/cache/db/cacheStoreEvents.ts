@@ -2060,7 +2060,11 @@ const runSaveRoomAndThreadBatchTxn = (
       if (chunk?.recallObservation) {
         scheduleRecallReceipts(metaStore, roomId, chunk.recallObservation, (ids) => {
           if (!ids) abortTransaction(transaction);
-          else recallReceipts = ids;
+          else {
+            recallReceipts = ids;
+            // Refresh recall coverage even if ordinary download coverage did not change.
+            if (chunk.recallObservation?.verification?.exhausted) exhausted = true;
+          }
         });
       }
       if (chunk?.offlineProgressPatch) {

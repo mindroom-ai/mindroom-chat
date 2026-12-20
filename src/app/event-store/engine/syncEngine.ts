@@ -1,13 +1,11 @@
 import {
   captureRecallObservation,
-  collectRecallSourceIds,
   recordRecallSync,
   revokeRecallAccess,
 } from '../cache/db/cacheStoreRecallAccess';
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
-  EventType,
   RoomEvent,
   RoomStateEvent,
   MatrixEventEvent,
@@ -297,40 +295,25 @@ export const createSyncEngine = ({
   // SDK does not hold is on no timeline either: a thread reply the server deleted, which /relations
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
-  const syncObservations = new Map<Room, Set<string>>();
   const handleUnplacedEvent = (event: MatrixEvent) => {
     if (!liveMode || event.status) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
     if (!room || !eventId) return;
-    // ClientEvent.Event is the sync delivery, unlike Timeline which also replays local cache.
-    if (
-      matchesEnum(event.getWireType?.(), EventType.RoomMessage) ||
-      matchesEnum(event.getWireType?.(), EventType.RoomMessageEncrypted)
-    ) {
-      const batch = syncObservations.get(room);
-      const ids = collectRecallSourceIds(event.event);
-      if (batch) ids.forEach((id) => batch.add(id));
-      else {
-        const sources = new Set(ids);
-        syncObservations.set(room, sources);
-        const observation = captureRecallObservation(sessionId, mx, room);
-        queueMicrotask(() => {
-          syncObservations.delete(room);
-          void observation
-            .then(({ forIds }) => {
-              if (started) return recordRecallSync(sessionId, room.roomId, forIds(sources));
-              return undefined;
-            })
-            .catch(() => undefined);
-        });
-      }
-    }
     if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
     if (findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
+  };
+
+  const handleSyncTimeline: ClientEventHandlerMap[ClientEvent.SyncTimeline] = (room, events) => {
+    void captureRecallObservation(sessionId, mx, room)
+      .then(({ forEvents }) => {
+        if (started) return recordRecallSync(sessionId, room.roomId, forEvents(events));
+        return undefined;
+      })
+      .catch(() => undefined);
   };
 
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
@@ -451,6 +434,7 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.Timeline, handleTimeline);
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
+    mx.on(ClientEvent.SyncTimeline, handleSyncTimeline);
     mx.on(RoomEvent.Redaction, handleRedaction);
     mx.on(RoomStateEvent.Events, handleEncryptionState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
@@ -494,6 +478,7 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
+      mx.removeListener(ClientEvent.SyncTimeline, handleSyncTimeline);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);

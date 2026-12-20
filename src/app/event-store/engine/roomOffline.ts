@@ -434,6 +434,7 @@ export const createRoomOfflineController = ({
           roomId,
           writeLease: lease,
           reservePage,
+          verifyHistory: intent.explicit,
           canRun: () => current() && !pause(),
         });
         if (!current()) return;

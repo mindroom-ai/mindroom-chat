@@ -3,6 +3,7 @@ export {
   bindRecallAccess,
   filterRecallObservations,
   recallMembership,
+  readRecallVerification,
 } from './db/cacheStoreRecallAccess';
 export {
   readRecallVectorBlock,

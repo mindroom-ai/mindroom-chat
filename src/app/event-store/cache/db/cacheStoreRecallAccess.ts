@@ -1,4 +1,10 @@
-import { KnownMembership, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  EventType,
+  KnownMembership,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { isClientDeactivated } from '../../../matrix/client/closeClient';
@@ -11,7 +17,12 @@ import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
+import {
+  buildMetaKey,
+  META_STORE,
+  type CachedMetaRecord,
+  type RoomOfflineProgress,
+} from './cacheStoreSchema';
 
 const ACCESS = '__recall_access';
 const receiptScope = (id: string) => `${ACCESS}|${id}`;
@@ -20,6 +31,8 @@ export type RecallAccessRecord = {
   memberTs: number;
   /** Absent only on legacy records, whose rows have no recall grant. */
   generation?: string;
+  /** Present only when an older download needs an explicit verification pass. */
+  verification?: RoomOfflineProgress;
 };
 
 const open = async (sessionId: string) => {
@@ -57,6 +70,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
       memberTs: member.getTs(),
       // Legacy caches have no proof linking their rows to this membership.
       generation: (profileUpdate && previous?.generation) || crypto.randomUUID(),
+      verification: profileUpdate && previous?.generation ? previous.verification : undefined,
     };
   });
   return access?.memberId === memberId ? (access.generation ?? null) : null;
@@ -92,33 +106,26 @@ async function updateAccess(
     const previous = (request.result as CachedMetaRecord | undefined)?.recallAccess;
     next = isCacheStoreWriteLeaseCurrent(lease) ? update(previous) : previous;
     changed = next?.generation !== previous?.generation;
-    if (next && next !== previous) {
+    if (!next || next === previous) return;
+    const record = next;
+    const save = () =>
       meta.put({
         metaKey,
         roomId,
         scope: ACCESS,
-        recallAccess: next,
+        recallAccess: record,
         updatedAt: Date.now(),
       } satisfies CachedMetaRecord);
-      if (changed) {
-        // A cursor or exhausted marker from the old membership cannot prove new coverage.
-        const cursor = meta.get(buildMetaKey(roomId, OFFLINE_SCOPE));
-        cursor.onsuccess = () => {
-          const row = cursor.result as CachedMetaRecord | undefined;
-          if (row?.offline)
-            meta.put({
-              ...row,
-              offline: {
-                ...row.offline,
-                nextToken: null,
-                exhausted: false,
-                savedEvents: 0,
-                recentTokens: [],
-              },
-            });
-        };
-      }
-    }
+    if (changed && record.memberId) {
+      // Preserve the offline download; only an explicit verification pass restarts at the head.
+      const cursor = meta.get(buildMetaKey(roomId, OFFLINE_SCOPE));
+      cursor.onsuccess = () => {
+        const offline = (cursor.result as CachedMetaRecord | undefined)?.offline;
+        if (offline?.nextToken != null || offline?.exhausted || offline?.savedEvents)
+          record.verification = {};
+        save();
+      };
+    } else save();
   };
   await done;
   if (changed && isCacheStoreWriteLeaseCurrent(lease)) {
@@ -131,6 +138,7 @@ async function updateAccess(
 export type RecallObservation = {
   generation: string;
   ids: string[];
+  verification?: RoomOfflineProgress;
   current: () => boolean;
 };
 
@@ -138,12 +146,13 @@ export type RecallObservation = {
 export const scheduleRecallReceipts = (
   meta: IDBObjectStore,
   roomId: string,
-  { generation, ids, current }: RecallObservation,
+  { generation, ids, current, verification }: RecallObservation,
   complete: (ids?: string[]) => void
 ) => {
   const request = meta.get(buildMetaKey(roomId, ACCESS));
   request.onsuccess = () => {
-    const access = (request.result as CachedMetaRecord | undefined)?.recallAccess;
+    const row = request.result as CachedMetaRecord | undefined;
+    const access = row?.recallAccess;
     if (!current() || generation !== access?.generation) {
       complete();
       return;
@@ -158,6 +167,7 @@ export const scheduleRecallReceipts = (
         updatedAt: Date.now(),
       } satisfies CachedMetaRecord);
     }
+    if (verification && row) meta.put({ ...row, recallAccess: { ...access, verification } });
     complete(ids);
   };
 };
@@ -215,18 +225,49 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
     isCacheStoreWriteLeaseCurrent(lease) &&
     (!member ||
       (!!generation && mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
-  const forIds = (ids: Iterable<string>): RecallObservation | undefined =>
-    generation ? { generation, current, ids: [...new Set(ids)] } : undefined;
   return {
     current,
-    forIds,
-    forEvents: (events: readonly Partial<IEvent>[]) =>
-      forIds(events.flatMap(collectRecallSourceIds)),
+    generation,
+    forEvents: (
+      events: readonly Pick<Partial<IEvent>, 'type' | 'event_id' | 'sender' | 'unsigned'>[],
+      verification?: RoomOfflineProgress
+    ): RecallObservation | undefined =>
+      generation
+        ? {
+            generation,
+            current,
+            verification,
+            ids: [...new Set(events.flatMap(collectRecallSourceIds))],
+          }
+        : undefined,
   };
 }
 
+export const readRecallVerification = async (
+  sessionId: string,
+  roomId: string,
+  generation: string | null
+) => {
+  if (!generation) return undefined;
+  const db = await open(sessionId);
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const row = await requestResult<CachedMetaRecord | undefined>(
+    meta.get(buildMetaKey(roomId, ACCESS))
+  );
+  const access = row?.recallAccess;
+  return access?.generation === generation ? access.verification : undefined;
+};
+
 /** Only take IDs from the authenticated input, never revisions merged in from the cache. */
-export const collectRecallSourceIds = (event: Partial<IEvent>) =>
-  [event.event_id, getSameSenderBundledEdit(event)?.event_id].filter(
+const collectRecallSourceIds = (
+  event: Pick<Partial<IEvent>, 'type' | 'event_id' | 'sender' | 'unsigned'>
+) => {
+  if (
+    !matchesEnum(event.type, EventType.RoomMessage) &&
+    !matchesEnum(event.type, EventType.RoomMessageEncrypted)
+  )
+    return [];
+  return [event.event_id, getSameSenderBundledEdit(event)?.event_id].filter(
     (id): id is string => !!id && !id.startsWith('~')
   );
+};

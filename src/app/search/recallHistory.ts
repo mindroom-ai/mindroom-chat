@@ -14,7 +14,6 @@ import {
   isCacheStoreWriteLeaseCurrent,
   loadRoomOfflineEventBatch,
   purgeRecallVectors,
-  readRoomOfflineProgress,
   recallRawEvidence,
   subscribeCacheStoreRevocation,
   subscribeHistoryCacheChanges,
@@ -330,9 +329,7 @@ export function startRecallHistory(
             )
           );
           if (roomCurrent(scan) && (await process(scan, [...raw.keys()], raw))) {
-            if (!page.nextEventId)
-              scan.complete = !!(await readRoomOfflineProgress(sessionId, scan.room.roomId))
-                .exhausted;
+            if (!page.nextEventId) scan.complete = await scan.sources.complete();
             scan.cursor = page.nextEventId;
             scan.scanned = !scan.cursor;
           }
@@ -379,7 +376,17 @@ export function startRecallHistory(
       if (!rooms.has(roomId)) refreshRooms();
       const scan = rooms.get(roomId);
       if (!scan) return;
-      if (exhausted !== undefined) scan.complete = exhausted;
+      if (exhausted !== undefined) {
+        void scan.sources
+          .complete()
+          .then((complete) => {
+            if (roomCurrent(scan)) {
+              scan.complete = complete;
+              changed();
+            }
+          })
+          .catch(() => undefined);
+      }
       removed?.forEach((id) => scan.removed.add(id));
       if (ids.length) invalidate(scan, ids);
       else changed();

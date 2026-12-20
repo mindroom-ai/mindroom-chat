@@ -10,6 +10,7 @@ import {
   filterRecallObservations,
   revokeRecallAccess,
   recordRecallSync,
+  readRecallVerification,
 } from './cacheStoreRecallAccess';
 
 const roomId = '!room:example.test';
@@ -55,8 +56,8 @@ it('preserves local rows but does not treat rewrites or reload as new viewer evi
   initial.room.updateMyMembership(KnownMembership.Leave);
   await revokeRecallAccess(sessionId, roomId);
   expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({
-    nextToken: null,
-    exhausted: false,
+    nextToken: 'old',
+    exhausted: true,
   });
 
   const rejoined = joined('$second-join', 2);
@@ -103,7 +104,8 @@ it('does not grant a first-seen membership access to retained legacy history', a
   expect(await filterRecallObservations(sessionId, roomId, generation, [old.event_id])).toEqual(
     new Set()
   );
-  expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({ exhausted: false });
+  expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({ exhausted: true });
+  expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({});
   const observed = await captureRecallObservation(sessionId, mx, room);
   await recordRecallSync(sessionId, roomId, observed.forEvents([visible]));
 
@@ -114,4 +116,13 @@ it('does not grant a first-seen membership access to retained legacy history', a
   expect(
     await filterRecallObservations(sessionId, roomId, afterReload, [old.event_id, visible.event_id])
   ).toEqual(new Set([visible.event_id]));
+});
+
+it('keeps the completed offline download intact when a legacy room first gets a grant', async () => {
+  const sessionId = 'recall-access-legacy-complete';
+  const { mx, room } = joined('$existing', 2);
+  const saved = { nextToken: null, exhausted: true, savedEvents: 250, recentTokens: [] };
+  await updateRoomOfflineProgress(sessionId, roomId, saved);
+  await bindRecallAccess(sessionId, mx, room);
+  expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(saved);
 });

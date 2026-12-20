@@ -55,6 +55,7 @@ const setup = (...roomIds: string[]) => {
   vi.spyOn(repository, 'filterRecallObservations').mockImplementation(
     async (_session, _room, _generation, ids) => new Set(ids)
   );
+  vi.spyOn(repository, 'readRecallVerification').mockResolvedValue(undefined);
   vi.spyOn(repository, 'readRoomOfflineProgress').mockResolvedValue({ exhausted: true });
   return { mx, rooms };
 };

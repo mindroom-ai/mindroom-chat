@@ -3,10 +3,14 @@ import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import {
   isCacheStoreWriteLeaseCurrent,
   loadRoomTailDiscontinuity,
+  saveRoomChunkToCacheCommitted,
   type CacheStoreWriteLease,
 } from '../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
-import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
+import {
+  captureRecallObservation,
+  readRecallVerification,
+} from '../cache/db/cacheStoreRecallAccess';
 import type { BackfillScheduler } from './backfillScheduler';
 
 export type ReserveHistoryPage = (
@@ -28,6 +32,7 @@ export const enqueueRoomDeepHistoryJob = ({
   skipEvictionCheck,
   admitPage,
   markOpened = true,
+  verifyHistory = false,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -39,6 +44,7 @@ export const enqueueRoomDeepHistoryJob = ({
   skipEvictionCheck?: boolean;
   admitPage?: () => Promise<boolean>;
   markOpened?: boolean;
+  verifyHistory?: boolean;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -50,7 +56,10 @@ export const enqueueRoomDeepHistoryJob = ({
       const room = mx.getRoom(roomId);
       if (!room || !current()) return undefined;
       const observed = await captureRecallObservation(sessionId, mx, room);
-      const progress = await readRoomOfflineProgress(sessionId, roomId);
+      const verification = verifyHistory
+        ? await readRecallVerification(sessionId, roomId, observed.generation)
+        : undefined;
+      const progress = verification ?? (await readRoomOfflineProgress(sessionId, roomId));
       if (!observed.current()) return undefined;
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
       if (admitPage && (!(await admitPage()) || !current())) return undefined;
@@ -73,7 +82,7 @@ export const enqueueRoomDeepHistoryJob = ({
           throw new Error('History pagination did not advance');
         }
         const chunk = response.chunk ?? [];
-        const offlineProgressPatch = {
+        const checkpoint = {
           ...(markOpened ? { opened: true } : {}),
           nextToken: next,
           exhausted: !next,
@@ -81,11 +90,29 @@ export const enqueueRoomDeepHistoryJob = ({
           // Detect short server cursor cycles without growing every checkpoint.
           recentTokens: next ? [...(progress.recentTokens ?? []).slice(-7), next] : [],
         };
+        const recallObservation = observed.forEvents(chunk, verification ? checkpoint : undefined);
+        const offlineProgressPatch = !verification
+          ? checkpoint
+          : next
+            ? undefined
+            : (offline: typeof progress) =>
+                offline.exhausted
+                  ? {}
+                  : {
+                      ...checkpoint,
+                      savedEvents: Math.max(checkpoint.savedEvents, offline.savedEvents ?? 0),
+                    };
         if (chunk.length === 0) {
-          if (
-            !(await updateRoomOfflineProgress(sessionId, roomId, offlineProgressPatch, writeLease))
-          )
-            throw new Error('History progress did not commit');
+          const committed = verification
+            ? await saveRoomChunkToCacheCommitted({
+                sessionId,
+                roomId,
+                writeLease,
+                recallObservation,
+                offlineProgressPatch,
+              })
+            : await updateRoomOfflineProgress(sessionId, roomId, checkpoint, writeLease);
+          if (!committed) throw new Error('History progress did not commit');
           return { events: [], exhausted: !next };
         }
         const gap = await loadRoomTailDiscontinuity(sessionId, roomId);
@@ -99,7 +126,7 @@ export const enqueueRoomDeepHistoryJob = ({
           beforeTokenForEarliest: response.end ?? null,
           roomTailLoaded: !gap,
           offlineProgressPatch,
-          recallObservation: observed.forEvents(chunk),
+          recallObservation,
           skipEvictionCheck,
         });
         committedCount = chunk.length;

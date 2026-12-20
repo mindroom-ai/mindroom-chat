@@ -12,6 +12,8 @@ import {
   filterRecallObservations,
   loadCachedEventsAcrossRoomScopes,
   recallMembership,
+  readRecallVerification,
+  readRoomOfflineProgress,
 } from '../event-store/cache/eventRepository';
 import { isUndecrypted } from '../matrix/protocol/threadSummary';
 
@@ -78,6 +80,11 @@ export const createRecallRoomSources = (
       if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
     },
     admit,
+    complete: async () => {
+      if (!generation) return false;
+      const verification = await readRecallVerification(sessionId, roomId, generation);
+      return !!(verification ?? (await readRoomOfflineProgress(sessionId, roomId))).exhausted;
+    },
     read: (ids: string[]) =>
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, undefined, true),
     adapt: async (ids: string[], raw: Map<string, Partial<IEvent>>) => {

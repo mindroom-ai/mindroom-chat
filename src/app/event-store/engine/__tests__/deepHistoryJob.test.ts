@@ -20,7 +20,7 @@ import {
   filterRecallObservations,
   revokeRecallAccess,
 } from '../../cache/db/cacheStoreRecallAccess';
-import { readRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
+import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import {
   clearThreadOpenSeedSnapshotsForTests,
   getThreadOpenSeedSnapshot,
@@ -495,6 +495,9 @@ it('does not advance past a final page if its recall receipts fail to commit', a
       },
     ],
   });
+  // The user already has a complete offline download, but it has no receipts.
+  const offline = { exhausted: true, nextToken: null, savedEvents: 250 };
+  await updateRoomOfflineProgress(sessionId, roomId, offline);
   await revokeRecallAccess(sessionId, roomId);
   await bindRecallAccess(sessionId, mx, room);
   const put = IDBObjectStore.prototype.put;
@@ -511,14 +514,21 @@ it('does not advance past a final page if its recall receipts fail to commit', a
     }
     return write;
   });
-  const args = { mx, sessionId, roomId, scheduler: createBackfillScheduler({ mx }) };
+  const args = {
+    mx,
+    sessionId,
+    roomId,
+    scheduler: createBackfillScheduler({ mx }),
+    verifyHistory: true,
+  };
   try {
     await expect(deepHistory(args)).rejects.toThrow('cache chunk did not commit');
     expect(failed).toBe(true);
-    expect((await readRoomOfflineProgress(sessionId, roomId)).exhausted).not.toBe(true);
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject(offline);
     expect(await loadCachedRoomEvent(sessionId, roomId, '$last')).toBeUndefined();
     await expect(deepHistory(args)).resolves.toMatchObject({ exhausted: true });
     expect(request.mock.calls.map(([, from]) => from)).toEqual([null, null]);
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject(offline);
     const generation = await bindRecallAccess(sessionId, mx, room);
     expect(await filterRecallObservations(sessionId, roomId, generation, ['$last'])).toEqual(
       new Set(['$last'])
