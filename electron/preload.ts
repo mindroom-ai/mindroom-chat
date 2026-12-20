@@ -156,6 +156,7 @@ const bridge = {
             navigator.userActivation.isActive
               ? ipcRenderer.invoke('desktop:copilot-settings')
               : Promise.reject(new Error('User activation required')),
+          // Main returns only the approved mode and source kind, never a native source ID.
           ready: (id): ReturnType<CopilotCaptureBridge['ready']> =>
             ipcRenderer.invoke('desktop:copilot-ready', id),
           frame: (id) => ipcRenderer.invoke('desktop:copilot-frame', id),

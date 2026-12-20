@@ -40,7 +40,7 @@ const invoke = (name: string, ...args: unknown[]): Promise<DesktopResult<string>
   const handler = handle.mock.calls.find(([key]) => key === `desktop:copilot-${name}`)?.[1];
   return handler({ sender, senderFrame: sender.mainFrame }, ...args);
 };
-const source = { kind: 'window', windowId: 5, appId: 'com.apple.TextEdit', pid: 42 };
+const source = { kind: 'window', windowId: 5, appId: 'org.example.Editor_2', pid: 42 };
 const selected = JSON.stringify({ type: 'selected', source, windowIds: [9], mode: 'stills' });
 const agent = '@agent:example.org:8448';
 const picking = { agentId: agent, mediaE2EE: true };
@@ -185,7 +185,7 @@ describe('native copilot session', () => {
       const selection = JSON.stringify({ type: 'selected', source, windowIds: [9], mode });
       child.stdout.write(selection.slice(0, 4));
       child.stdout.write(`${selection.slice(4)}\n`);
-      expect(await ready).toEqual({ ok: true, value: mode });
+      expect(await ready).toEqual({ ok: true, value: { mode, kind: source.kind } });
       expect(windows).toHaveBeenCalledWith(child, [9]);
       expect(getCopilotCapture(owner)).toBeUndefined();
       expect(child.stdin.read()).toBeNull();
@@ -234,14 +234,17 @@ describe('native copilot session', () => {
     expect(child.kill).toHaveBeenCalledOnce();
   });
 
-  it('never turns a display selection into OpenAI live view even when offered', async () => {
+  it('reports whole-display live viewing without exposing the display ID to the renderer', async () => {
     const id = await start(withOffer);
     const ready = invoke('ready', id);
     const display = { kind: 'display', displayId: '8' };
     const reply = { type: 'selected', source: display, windowIds: [9], mode: 'openai_live_video' };
     child.stdout.write(`${JSON.stringify(reply)}\n`);
-    expect(await ready).toEqual({ ok: false, code: 'NOT_READY' });
-    expect(await invoke('frame', id)).toMatchObject({ ok: false });
+    expect(await ready).toEqual({
+      ok: true,
+      value: { mode: 'openai_live_video', kind: 'display' },
+    });
+    expect(child.stdin.read()).toBeNull();
   });
 
   it.each([
@@ -252,7 +255,7 @@ describe('native copilot session', () => {
     async (mode, reason) => {
       const id = await start(mode === 'openai_live_video' ? withOffer : picking);
       child.stdout.write(`${JSON.stringify({ type: 'selected', source, windowIds: [9], mode })}\n`);
-      expect(await invoke('ready', id)).toEqual({ ok: true, value: mode });
+      expect(await invoke('ready', id)).toEqual({ ok: true, value: { mode, kind: source.kind } });
       vi.advanceTimersByTime(14_999);
       expect(child.kill).not.toHaveBeenCalled();
       expect(child.stdin.read()).toBeNull();

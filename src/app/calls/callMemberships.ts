@@ -12,6 +12,7 @@ export type CallMember = {
   screenOnly?: boolean;
   screenParentDeviceId?: string;
   nativeVideo?: true;
+  nativeCamera?: true;
 };
 
 /** A membership's media identity on LiveKit, `<user id>:<device id>` for state-event memberships. */
@@ -33,6 +34,7 @@ export const activeMemberships = (session: Pick<MatrixRTCSession, 'memberships'>
         deviceId: membership.deviceId,
         createdTs: membership.createdTs(),
         ...(appData?.[NATIVE_VIDEO_MEMBER_KEY] === true ? { nativeVideo: true } : {}),
+        ...(appData?.['io.mindroom.native_camera'] === true ? { nativeCamera: true } : {}),
         ...(screenOnly ? { screenOnly: true } : {}),
         ...(screenParentDeviceId ? { screenParentDeviceId } : {}),
       };
