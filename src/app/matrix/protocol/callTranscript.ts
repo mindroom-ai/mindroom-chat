@@ -58,6 +58,10 @@ export type CallTranscript = ExternalCallMetadata & {
   moreTurns?: number;
 };
 
+/** The notes accompanying a call between people, not its transcript or the call row's heading. */
+export const hasCallTranscriptNotes = (transcript: CallTranscript | undefined): boolean =>
+  transcript?.callId !== undefined && !transcript.summaryOnly;
+
 /** Without notes, only the heading is shown. External calls append turns to the plain body. */
 const isSummaryOnly = (body: unknown, external: boolean): boolean => {
   if (typeof body !== 'string') return false;

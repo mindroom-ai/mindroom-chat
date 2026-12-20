@@ -4,7 +4,7 @@ import {
   buildCanvasResponseContent,
   buildCanvasResponsePreview,
 } from '../messages/canvas/canvasMessages';
-import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
+import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
 import {
   WORKFLOW_QUESTION_CONTENT_KEY,
@@ -310,6 +310,12 @@ const externalNotes = {
     turns: [{ ...transcript.turns[0], speaker: 'others' }],
   },
 };
+const nativeNotes = {
+  ...externalNotes,
+  body: 'Native meeting notes',
+  formatted_body: '<p>Native meeting notes</p>',
+  [CALL_TRANSCRIPT_KEY]: transcript,
+};
 const project = (content: Record<string, unknown> & { body: string }, edits: MatrixEvent[] = []) =>
   projectRecallMessage(room, event('$reply', content.body, content), edits, undefined, new Set());
 
@@ -323,6 +329,33 @@ it('omits voice writebacks and uses only formatted call notes in keyword hits an
   expect(getSearchResultBodySnippet(docs[Number(hit.key)]!.text, ['release'])).toBe(
     'Release notes'
   );
+});
+
+it('indexes a native notes reply under its call row, not the card or its hidden turns', () => {
+  const root = event('$call', 'Call ended', {
+    msgtype: 'm.notice',
+    [CALL_ROW_KEY]: { call_id: 'call-1' },
+  });
+  const reply = event('$notes', nativeNotes.body, {
+    ...nativeNotes,
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: '$call',
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: '$call' },
+    },
+  });
+  expect(projectRecallMessage(room, root, [], undefined, new Set())).toBeUndefined();
+  const document = projectRecallMessage(room, reply, [], root, new Set());
+  expect(document).toMatchObject({
+    eventId: '$notes',
+    threadRootId: '$call',
+    sourceIds: ['$notes', '$call'],
+  });
+  const index = new RecallIndex();
+  index.put('$notes', [{ start: 0, text: document!.text }]);
+  expect(index.search('native')).toMatchObject([{ key: '$notes' }]);
+  expect(index.search('quartz')).toEqual([]);
 });
 
 it('only reads the first direct summary of a closed disclosure and preserves open surrounding prose', () => {
@@ -353,6 +386,13 @@ it('fails closed for malformed structured content, no usable HTML, and edits tha
     { ...voice, formatted_body: `<p>${voice.body}</p>` },
     { ...voice, [CALL_TRANSCRIPT_KEY]: {} },
     { ...externalNotes, formatted_body: undefined },
+    { ...nativeNotes, formatted_body: undefined },
+    { ...nativeNotes, body: 'Call · 2 min', formatted_body: '<p>Call · 2 min</p>' },
+    {
+      ...externalNotes,
+      body: `External call · 2 min\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
+      formatted_body: '<p>External call · 2 min</p>',
+    },
     { ...externalNotes, formatted_body: `<p>${externalNotes.body}</p>` },
     { ...externalNotes, [CALL_NOTES_KEY]: false },
     { ...voice, [WORKFLOW_RUN_CONTENT_KEY]: {} },

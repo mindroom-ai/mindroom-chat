@@ -8,8 +8,12 @@ import {
 } from 'matrix-js-sdk';
 import parseHtml from 'html-dom-parser';
 import { isTag, type ChildNode } from 'domhandler';
-import { CALL_NOTES_KEY, CALL_ROW_KEY, readCallNotes } from '../matrix/protocol/callRow';
-import { CALL_TRANSCRIPT_KEY, readCallTranscript } from '../matrix/protocol/callTranscript';
+import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
+import {
+  CALL_TRANSCRIPT_KEY,
+  hasCallTranscriptNotes,
+  readCallTranscript,
+} from '../matrix/protocol/callTranscript';
 import {
   WORKFLOW_QUESTION_CONTENT_KEY,
   WORKFLOW_RUN_CONTENT_KEY,
@@ -155,8 +159,7 @@ const compatible = (before: ProseMode, after: ProseMode) =>
 /** Keyword snippets and both providers get only visible prose, never a hidden fallback. */
 const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAgent: boolean) => {
   if (mode === 'notes') {
-    if (!readCallNotes(content) || readCallTranscript(content)?.source !== 'external')
-      return undefined;
+    if (!hasCallTranscriptNotes(readCallTranscript(content))) return undefined;
     const html = getFormattedMessageBody(content);
     const dom = html ? parseHtml(html) : [];
     if (!dom.some(isTag)) return undefined;
