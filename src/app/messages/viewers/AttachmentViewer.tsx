@@ -11,7 +11,7 @@ import {
 } from '../content/attachmentDownload';
 import {
   decodeInlinePreviewText,
-  MAX_STRUCTURED_TEXT_BYTES,
+  MAX_TEXT_PREVIEW_BYTES,
   MAX_XLSX_PREVIEW_BYTES,
 } from '../content/fileTextPreview';
 import { AttachmentDownloadChip } from './AttachmentDownloadChip';
@@ -48,7 +48,7 @@ function PdfAttachment({ descriptor, embedded, headerActions, requestClose }: Pr
 function usePreviewLoad<T>(
   { key, source }: AttachmentDescriptor,
   read: (blob: Blob) => Promise<T>,
-  maxBytes?: number
+  maxBytes: number
 ) {
   const client = useMatrixClient();
   const sourceRef = useRef(source);
@@ -63,11 +63,10 @@ function usePreviewLoad<T>(
         const blob = await downloadCachedAttachment(
           client,
           cachedAttachmentSource(sourceRef.current),
-          maxBytes === undefined ? { signal } : { signal, maxBytes }
+          { signal, maxBytes }
         );
         signal.throwIfAborted();
-        if (maxBytes !== undefined && blob.size > maxBytes)
-          throw new AttachmentByteLimitError(maxBytes);
+        if (blob.size > maxBytes) throw new AttachmentByteLimitError(maxBytes);
         const data = await read(blob);
         if (!signal.aborted) setLoaded({ data });
       } catch (error) {
@@ -113,17 +112,13 @@ function XlsxAttachment({ descriptor, ...props }: Props) {
 function TextAttachment({ descriptor, ...props }: Props) {
   const { name, kind, source, langName } = descriptor;
   const structured = kind === 'csv' || kind === 'tsv' || kind === 'json' || kind === 'jsonl';
-  const { loaded, retry } = usePreviewLoad(
-    descriptor,
-    readText,
-    structured ? MAX_STRUCTURED_TEXT_BYTES : undefined
-  );
+  const { loaded, retry } = usePreviewLoad(descriptor, readText, MAX_TEXT_PREVIEW_BYTES);
   if (typeof loaded !== 'object') {
     return (
       <AttachmentLoadStatus
         {...props}
         retry={retry}
-        download={structured && loaded ? { name, source } : undefined}
+        download={loaded === 'tooLarge' || (structured && loaded) ? { name, source } : undefined}
         byteLimit={loaded === 'tooLarge'}
       />
     );
