@@ -16,6 +16,11 @@ export const Card = style({
   pointerEvents: 'auto',
 });
 
+// Keep the message gap, but let the two native touch targets meet edge to edge.
+globalStyle(`${Card} > button + button`, {
+  '@media': { '(pointer: coarse)': { marginInlineStart: `calc(-1 * ${config.space.S200})` } },
+});
+
 export const Check = style({ flexShrink: 0, color: color.Success.Main });
 export const Message = style({ minInlineSize: 0 });
 export const Control = style({ flexShrink: 0 });

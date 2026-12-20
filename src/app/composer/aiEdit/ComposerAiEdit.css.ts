@@ -2,7 +2,7 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
-import { touchTarget } from '../../ui/styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../../ui/styles/touchTarget';
 
 export const Anchor = style({ position: 'relative' });
 export const Docked = style({
@@ -56,9 +56,26 @@ export const SparkleIcon = style({
 });
 
 export const ActionButton = style({ flexShrink: 0 });
-// The shell still surrounds each native 44px root; only its painted controls are compact.
+const actionFaceBlock = toRem(28);
 globalStyle(`${FloatingPill} ${ActionButton} > ${ButtonFace}`, {
-  '@media': { '(pointer: coarse)': { minBlockSize: toRem(28), paddingInline: toRem(10) } },
+  '@media': { '(pointer: coarse)': { minBlockSize: actionFaceBlock, paddingInline: toRem(10) } },
+});
+
+// Only the phone selection menu has the divider; floating status and review keep their layout.
+const selectionMenu = `${PhoneSelection}:has(> ${Hairline})`;
+const actionMargin = `calc(${toRem(4)} - max(0px, (${MIN_TARGET} - ${actionFaceBlock}) / 2))`;
+const actionOverhang = `max(0px, -1 * ${actionMargin})`;
+globalStyle(selectionMenu, {
+  '@media': {
+    '(pointer: coarse)': {
+      // Reserve both overhangs between rows and keep the lower hit edge clear of the composer.
+      rowGap: `calc(${toRem(4)} + 2 * ${actionOverhang})`,
+      insetBlockEnd: `calc(100% + ${config.space.S200} + ${actionOverhang})`,
+    },
+  },
+});
+globalStyle(`${selectionMenu} > ${ActionButton}`, {
+  '@media': { '(pointer: coarse)': { marginBlock: actionMargin } },
 });
 export const PresetChip = style([
   ActionButton,

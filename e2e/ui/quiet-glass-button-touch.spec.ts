@@ -568,6 +568,35 @@ for (const phone of [false, true]) {
         await expectNoCompetingHits(buttons);
       });
 
+      test('keeps the AI selection shell compact without shrinking its touch targets @webkit', async ({
+        page,
+      }) => {
+        await page.goto(`${path}?touchFamilies&selection`);
+        const draft = page.locator('[contenteditable]');
+        const selection = page.getByRole('group', { name: 'Selection', exact: true });
+        await draft.evaluate((node) => {
+          node.focus();
+          window.getSelection()?.selectAllChildren(node);
+        });
+        const actions = selection.getByRole('button');
+        await expect(actions).toHaveCount(3);
+        expect((await bounds(selection)).height).toBe(36);
+        expect((await buttonFace(actions.first())).height).toBe(28);
+        await expectFullBlockHits(actions);
+
+        await draft.locator('..').evaluate((node) => {
+          node.style.inlineSize = '128px';
+        });
+        for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
+          await setInlinePageZoom(page, zoom);
+          expect((await bounds(actions.last())).top).toBeGreaterThan(
+            (await bounds(actions.first())).bottom
+          );
+          await expectFullBlockHits(actions);
+          await expectNoCompetingHits(actions);
+        }
+      });
+
       test('keeps stacked keep-duration options full-height without overlapping @webkit', async ({
         page,
       }) => {

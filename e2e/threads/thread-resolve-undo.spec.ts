@@ -7,6 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { bounds } from '../helpers/hitAreas';
 import {
   createDefaultThreadFilterState,
   createThreadFixture,
@@ -217,8 +218,11 @@ test.describe('phone', () => {
     await expect(row).toBeHidden();
     await expect(resolvedNotice(pill, first.rootBody)).toBeVisible();
     await expect(pill).toBeInViewport({ ratio: 1 });
+    const undo = undoButton(pill);
+    const dismiss = await bounds(pill.getByRole('button', { name: 'Dismiss notice', exact: true }));
+    expect(dismiss.left + dismiss.width / 2 - (await bounds(undo)).right).toBeCloseTo(22, 0);
     await screenshot(page, 'overview-phone');
-    await undoButton(pill).tap();
+    await undo.tap();
     await expect(row).toBeVisible();
     await expect(pill).toBeHidden();
   });
