@@ -1725,7 +1725,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         }
       : undefined;
 
-  const messageConversation = useMessageConversation(ownThreadEvents, threadId);
+  const messageConversation = useMessageConversation(
+    ownThreadEvents,
+    rowTimelineSet,
+    rowDataRevision,
+    threadId
+  );
   const messageData = useMemo(
     () => ({
       approvalTimeline,

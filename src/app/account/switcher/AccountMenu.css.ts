@@ -12,13 +12,6 @@ export const MenuSurface = style({
   overflow: 'hidden',
 });
 
-export const MenuBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  flex: '1 1 auto',
-  minBlockSize: 0,
-});
-
 export const MenuScrollBody = style({
   flex: '1 1 auto',
   minBlockSize: 0,
@@ -131,10 +124,15 @@ export const AccountRow = style({
 export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
 export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
 export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
-export const Divider = style({ flexShrink: 0, opacity: config.opacity.P300 });
+export const StickyFooter = style({
+  position: 'sticky',
+  insetBlockEnd: 0,
+  backgroundColor: color.Surface.Container,
+});
+
+export const Divider = style({ opacity: config.opacity.P300 });
 
 export const SplitFooter = style({
-  flexShrink: 0,
   display: 'grid',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   gap: config.space.S100,
@@ -177,9 +175,6 @@ export const SplitFooterSignOut = style({
 });
 
 export const PluginControls = style({
-  flex: '0 1 auto',
-  maxBlockSize: 'min(30dvh, 9rem)',
-  overflowY: 'auto',
   padding: `${config.space.S100} ${toRem(13)}`,
   selectors: { '&:empty': { display: 'none' } },
 });

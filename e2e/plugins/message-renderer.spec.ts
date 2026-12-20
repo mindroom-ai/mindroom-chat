@@ -27,6 +27,7 @@ import { buildLoginPath } from '../env';
 import { createRoom } from '../helpers/createRoom';
 import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
+import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
 
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. A MindRoom agent's reply that
@@ -998,15 +999,30 @@ for (const phone of [false, true]) {
       async (page, data) => {
         const send = sendTextIn(data.roomId);
         const root = await send(data.person, 'Tell me about migratory birds.');
-        const answer = await send(data.agent, 'A long explanation about migration.', {
-          ...threadRelation(root),
-          'com.example.reading_aid': 'Birds migrate to find food.',
+        const inThread = threadRelation(root);
+        const answer = await send(data.agent, 'Preparing the answer.', {
+          ...inThread,
+          msgtype: 'm.notice',
+          'io.mindroom.stream_status': 'streaming',
         });
         await signIn(page, data);
         await page.goto(threadPath({ ...data, rootId: root }));
         const reply = row(page, answer);
+        await expect(reply).toBeVisible();
+        const prose = 'A long explanation about migration.';
+        const url = 'https://example.org/field-guide';
+        await send(
+          data.agent,
+          `* ${prose}`,
+          finishingEdit(answer, prose, {
+            'com.example.reading_aid': 'Birds migrate to find food.',
+            format: 'org.matrix.custom.html',
+            formatted_body: `<p>Reference: ${url}</p><p>${prose}</p>`,
+          })
+        );
         await expect(reply).toContainText('Birds migrate to find food.');
         await expect(reply).not.toContainText('A long explanation');
+        await expect(reply.locator(`a[href="${url}"]`)).toBeVisible();
         await expect(reply.getByText('Latest in conversation')).toBeVisible();
 
         const account = activeAccountButton(page);
@@ -1018,16 +1034,24 @@ for (const phone of [false, true]) {
         const settings = menu.getByRole('menuitem', { name: 'Settings', exact: true });
         await expect(settings).toBeVisible();
         await expect(menu.getByRole('textbox')).toHaveCount(0);
+        const identity = page.getByText(data.person.userId, { exact: true });
+        await expect(identity).toBeVisible();
+        const identityBox = (await identity.boundingBox())!;
+        const noteBox = (await readingNote(page).boundingBox())!;
+        const settingsBox = (await settings.boundingBox())!;
+        expect(identityBox.y + identityBox.height).toBeLessThanOrEqual(noteBox.y);
+        expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(settingsBox.y);
         if (phone) await readingNote(page).tap();
         else {
           await expect(settings).toBeFocused();
           await page.keyboard.press('End');
           await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeFocused();
-          await page.keyboard.press('Tab');
-          await expect(readingNote(page)).toBeFocused();
+          await page.keyboard.press('Home');
+          await expect(settings).toBeFocused();
           await page.keyboard.press('Shift+Tab');
-          await expect(menu.getByRole('menuitem', { name: 'Log out' })).toBeFocused();
-          await page.keyboard.press('Tab');
+          await expect(page.getByRole('button', { name: 'Save note' })).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
+          await expect(readingNote(page)).toBeFocused();
         }
         await readingNote(page).fill('Watch birds');
         await page.keyboard.press('ArrowLeft');
@@ -1053,7 +1077,28 @@ for (const phone of [false, true]) {
         await page.getByRole('button', { name: 'Save note' }).click();
         await expect(dialog).toHaveCount(0);
         await expect(edit).toBeFocused();
-        await send(data.person, 'When do they return?', threadRelation(root));
+        const pollType = 'm.poll.start';
+        const poll = buildPollStartContent(
+          {
+            question: 'Which birds should we watch?',
+            answers: [
+              { id: 'sparrows', text: 'Sparrows' },
+              { id: 'terns', text: 'Terns' },
+            ],
+            kind: 'disclosed',
+            maxSelections: 1,
+          },
+          pollType
+        );
+        await matrixFetch(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(data.roomId)}/send/${pollType}/reading-aid-${answer}`,
+          {
+            method: 'PUT',
+            accessToken: data.person.accessToken,
+            body: JSON.stringify({ ...poll, ...inThread }),
+          }
+        );
         await expect(reply.getByText('Conversation continued')).toBeVisible();
       },
       layout

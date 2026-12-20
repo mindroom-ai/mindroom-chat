@@ -482,7 +482,12 @@ function AgentReplyBody({
 
   const renderAnswer = (nodes: readonly ChildNode[] | undefined) =>
     decoration && !bodyEmpty ? (
-      <DecoratedAnswer {...decoration} nodes={nodes} renderBody={renderDom} />
+      <DecoratedAnswer
+        {...decoration}
+        nodes={nodes}
+        linkifyOpts={options.linkifyOpts}
+        renderBody={renderDom}
+      />
     ) : (
       renderDom(nodes)
     );

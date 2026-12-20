@@ -4,7 +4,7 @@
  *
  * - Many menus open with `initialFocus: false`, so a mouse click does not ring their first item.
  *   When Enter, Space, Shift+F10 or ContextMenu opens a layer and focus stays on its opener,
- *   focus moves to the layer's first control.
+ *   focus moves to the layer's first control, or to one marked `data-overlay-initial-focus`.
  * - A dialog or alert dialog takes focus as it opens, however it was opened, so a screen reader
  *   announces it and Tab starts inside it. The dialog itself takes focus so Enter confirms nothing
  *   by accident, no keyboard covers an editable field, and no button gets a focus ring until Tab.
@@ -314,10 +314,11 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
         !openerLayer.isConnected &&
         (doc.activeElement === doc.body || doc.activeElement === openers.get(openerLayer));
       if (doc.activeElement !== opener && !fromClosedMenu) return;
-      const first = firstTabbable(layer);
-      if (!first) return;
+      const preferred = layer.querySelector<HTMLElement>('[data-overlay-initial-focus]');
+      const initial = preferred && canTakeFocus(preferred) ? preferred : firstTabbable(layer);
+      if (!initial) return;
       remember(layer, fromClosedMenu && openerLayer ? reachableOpener(openerLayer) : opener);
-      first.focus({ preventScroll: true });
+      initial.focus({ preventScroll: true });
     }, 0);
   };
 

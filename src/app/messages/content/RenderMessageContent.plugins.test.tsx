@@ -8,6 +8,7 @@ import type { PluginEvent } from '../../plugins/messageRenderers';
 import { RenderMessageContent } from './RenderMessageContent';
 import { FileDownloadButton } from './FileHeader';
 import { PasteAttachmentsContext } from '../pasteAttachments';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 
 const mocks = vi.hoisted(() => ({ reportBoundaryError: vi.fn(), chartRenders: vi.fn() }));
 vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
@@ -169,8 +170,12 @@ describe('RenderMessageContent with client plugins', () => {
               ts={1}
               getContent={(() => content) as never}
               urlPreview={false}
-              htmlReactParserOptions={{}}
-              linkifyOpts={{}}
+              htmlReactParserOptions={
+                timelineAnswer
+                  ? getReactCustomHtmlParser(mx, mEvent.getRoomId(), { linkifyOpts: LINKIFY_OPTS })
+                  : {}
+              }
+              linkifyOpts={LINKIFY_OPTS}
             />
           </ClientConfigProvider>
         </MatrixClientProvider>
@@ -233,6 +238,24 @@ describe('RenderMessageContent with client plugins', () => {
     expect(output).not.toContain('Native answer');
     expect(output).toContain('Source');
     expect(renderer!.root.findAllByType('button')).not.toHaveLength(0);
+  });
+
+  it('keeps a link the native renderer makes from a bare URL while replacing trailing prose', () => {
+    const url = 'https://example.org/field-guide';
+    const shown = render(
+      AGENT,
+      text({
+        decoration: 'alternate',
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>Read the <strong>guide at ${url}</strong></p><p>Native answer</p>`,
+      }),
+      { timelineAnswer: true }
+    );
+    expect(shown).toContain('Alternate prose');
+    expect(shown).not.toContain('Native answer');
+    expect(
+      renderer!.root.findAllByType('a').map((link) => (link.props as { href: string }).href)
+    ).toContain(url);
   });
 
   it("renders an agent's message through the plugin that matches it", () => {

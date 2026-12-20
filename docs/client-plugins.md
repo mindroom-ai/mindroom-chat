@@ -590,7 +590,8 @@ The badge is small, decorative, and cannot take pointer or keyboard focus.
 It is never mounted on another stored account's avatar.
 
 `accountMenuSlot` is a list of components with the same identity props and `closeMenu()` (`AccountMenuSlotProps`).
-It renders after the native items in the account popout, outside `role="menu"`, so fields and buttons use ordinary Tab navigation and editing keys.
+It renders directly below the signed-in identity and before Settings in the account popout, outside `role="menu"`, so fields and buttons use ordinary Tab navigation and editing keys.
+Opening the popout by keyboard still focuses Settings.
 Use `closeMenu()` to dismiss the popout explicitly, for example after saving an inline form.
 Each contribution mounts afresh for a different account, and a throwing or loading contribution leaves the other controls alone.
 Keep account-wide effects in `accountSlot` instead.
@@ -602,7 +603,8 @@ Quotes, previews, pinned cards, read-only fork history, and answers taken by a `
 `event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
-Reactions, edits, and messages in another thread do not advance it, and loading older pages does not advance an already loaded later answer.
+A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
+A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.
 `children` holds only trailing prose the app can safely separate, and may be absent if none is separable.

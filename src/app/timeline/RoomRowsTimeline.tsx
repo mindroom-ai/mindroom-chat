@@ -1064,7 +1064,11 @@ export function RoomRowsTimeline({
     />
   );
 
-  const messageConversation = useMessageConversation(loadedWindowRows);
+  const messageConversation = useMessageConversation(
+    loadedWindowRows,
+    rowTimelineSet,
+    rowDataRevision
+  );
   const messageData = useMemo(
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
