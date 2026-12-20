@@ -297,7 +297,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 91), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 92), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -394,6 +394,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
 - Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
+- Version 92 `core` adds `accountAvatarBadge`, `accountMenuSlot` and `messageDecoration` to `ClientPlugin`.
 
 ## Page zoom
 
@@ -581,6 +582,39 @@ A plugin's module runs once, before the strings of the language in use have load
 ## Account slot
 
 `accountSlot` (since version 89) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
+
+## Active account decorations
+
+`accountAvatarBadge` is a list of components with `AccountAvatarBadgeProps` (`userId` and `displayName`) for the signed-in account's avatar in the rail, phone bar and account menu.
+The badge is small, decorative, and cannot take pointer or keyboard focus.
+It is never mounted on another stored account's avatar.
+
+`accountMenuSlot` is a list of components with the same identity props and `closeMenu()` (`AccountMenuSlotProps`).
+It renders directly below the signed-in identity and before Settings in the account popout, outside `role="menu"`, so fields and buttons use ordinary Tab navigation and editing keys.
+Opening the popout by keyboard still focuses Settings.
+Use `closeMenu()` to dismiss the popout explicitly, for example after saving an inline form.
+Each contribution mounts afresh for a different account, and a throwing or loading contribution leaves the other controls alone.
+Keep account-wide effects in `accountSlot` instead.
+
+## Timeline message decoration
+
+`messageDecoration` is a list of components with `MessageDecorationProps` for trusted agent text rendered as a native answer in the full room or thread timeline.
+This includes answers whose full text is loaded from a long-text attachment.
+Quotes, previews, pinned cards, read-only fork history, and answers taken by a `messageRenderer` do not run these components.
+`event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
+`conversation.threadId` identifies the thread root, or is absent for room-level conversation.
+`conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
+Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
+A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
+A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
+
+Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.
+`children` holds only complete trailing prose blocks the app can safely separate, and may be absent if none is separable.
+Native work, links, approvals, and other controls stay in the host, outside the decoration.
+If a component throws or suspends, its children render instead.
+Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
+A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.
+The example plugin shares a reading note between a small form in the account menu and an editor opened from an answer detail via `usePluginStorage`.
 
 ## Room header slot
 

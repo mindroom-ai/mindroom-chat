@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
+import { installOverlayFocus } from '../../lib/overlayFocus';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
+import { MenuScrollBody, MenuSurface } from './AccountMenu.css';
 
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (original) => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
+  return {
+    ...(await original<typeof import('react-i18next')>()),
+    useTranslation: () => ({ t: translateFromEn }),
+  };
 });
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
@@ -44,6 +50,35 @@ vi.mock('focus-trap-react', async (original) => {
   };
 });
 
+vi.mock('../../plugins/pluginEntries', () => {
+  const pending = new Promise<never>(() => undefined);
+  return {
+    pluginEntries: [
+      {
+        id: 'reading-aid',
+        version: '1.0.0',
+        plugin: {
+          accountAvatarBadge: [({ userId }: { userId: string }) => <span>Badge for {userId}</span>],
+          accountMenuSlot: [
+            ({ closeMenu }: { closeMenu: () => void }) => (
+              <form>
+                <input aria-label="Reading note" />
+                <button type="button" onClick={closeMenu}>
+                  Done
+                </button>
+              </form>
+            ),
+            () => {
+              throw new Error('Failed contribution');
+            },
+            () => React.use(pending),
+          ],
+        },
+      },
+    ],
+  };
+});
+
 const session = (sessionId: string, userId: string): StoredSession => ({
   sessionId,
   baseUrl: 'https://matrix.example.org',
@@ -62,15 +97,25 @@ const CAROL: AccountMenuAccount = {
   displayName: 'Carol',
 };
 
+const READING_AID_OFF = { plugins: { 'reading-aid': { enabled: false } } } as ClientConfig;
+
 const open = (
   others: AccountMenuAccount[],
-  options?: { withManage?: boolean; withProfiles?: boolean; below?: boolean; avatarUrl?: string }
+  options?: {
+    withManage?: boolean;
+    withProfiles?: boolean;
+    below?: boolean;
+    avatarUrl?: string;
+    config?: ClientConfig;
+    keyboard?: boolean;
+  }
 ) => {
   const withManage = options?.withManage ?? others.length > 0;
   const anchor = document.createElement('button');
   anchor.textContent = 'Account';
   document.body.append(anchor);
   anchor.focus();
+  if (options?.keyboard) fireEvent.keyDown(anchor, { key: 'Enter' });
   const props = {
     onOpenSettings: vi.fn(),
     onSwitchAccount: vi.fn(),
@@ -81,17 +126,19 @@ const open = (
     onClose: vi.fn(),
   };
   render(
-    <AccountMenu
-      anchor={anchor}
-      active={{
-        userId: '@alice:mindroom.chat',
-        displayName: 'Alice',
-        avatarUrl: options?.avatarUrl,
-      }}
-      others={others}
-      below={options?.below}
-      {...props}
-    />
+    <ClientConfigProvider value={options?.config ?? READING_AID_OFF}>
+      <AccountMenu
+        anchor={anchor}
+        active={{
+          userId: '@alice:mindroom.chat',
+          displayName: 'Alice',
+          avatarUrl: options?.avatarUrl,
+        }}
+        others={others}
+        below={options?.below}
+        {...props}
+      />
+    </ClientConfigProvider>
   );
   return { anchor, ...props };
 };
@@ -117,21 +164,24 @@ const anchorAt = (top: number, left: number) => {
 
 const openAt = (anchor: HTMLElement, below = false) =>
   render(
-    <AccountMenu
-      anchor={anchor}
-      active={{ userId: '@alice:mindroom.chat', displayName: 'Alice' }}
-      others={[BOB, CAROL]}
-      below={below}
-      onOpenSettings={vi.fn()}
-      onSwitchAccount={vi.fn()}
-      onAddAccount={vi.fn()}
-      onSignOut={vi.fn()}
-      onManageAccounts={vi.fn()}
-      onClose={vi.fn()}
-    />
+    <ClientConfigProvider value={READING_AID_OFF}>
+      <AccountMenu
+        anchor={anchor}
+        active={{ userId: '@alice:mindroom.chat', displayName: 'Alice' }}
+        others={[BOB, CAROL]}
+        below={below}
+        onOpenSettings={vi.fn()}
+        onSwitchAccount={vi.fn()}
+        onAddAccount={vi.fn()}
+        onSignOut={vi.fn()}
+        onManageAccounts={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </ClientConfigProvider>
   );
 
-const heightCap = () => (screen.getByRole('menu').parentElement as HTMLElement).style.maxBlockSize;
+const heightCap = () =>
+  screen.getByRole('menu').closest<HTMLElement>(`.${MenuSurface}`)?.style.maxBlockSize;
 
 afterEach(() => {
   cleanup();
@@ -166,13 +216,61 @@ describe('AccountMenu', () => {
     expect(bob.querySelector('[data-avatar="Bob"]')).toBeTruthy();
   });
 
+  it.each([false, true])(
+    'places interactive contributions between identity and Settings without taking initial focus (below=%s)',
+    async (below) => {
+      const visible = vi
+        .spyOn(HTMLElement.prototype, 'getClientRects')
+        .mockReturnValue([{}] as unknown as DOMRectList);
+      const uninstall = installOverlayFocus(document);
+      try {
+        let opened: ReturnType<typeof open>;
+        await act(async () => {
+          opened = open([BOB], {
+            below,
+            keyboard: true,
+            config: { plugins: { 'reading-aid': { enabled: true } } } as ClientConfig,
+          });
+        });
+        const { onClose, onOpenSettings } = opened!;
+        expect(screen.getByText('Badge for @alice:mindroom.chat')).toBeTruthy();
+        expect(screen.queryByText(`Badge for ${BOB.session.userId}`)).toBeNull();
+        const identity = screen.getByText('@alice:mindroom.chat');
+        const input = screen.getByRole('textbox', { name: 'Reading note' });
+        const settings = screen.getByRole('menuitem', { name: 'Settings' });
+        expect(input.closest('[role="menu"]')).toBeNull();
+        const scroller = identity.closest(`.${MenuScrollBody}`);
+        expect(scroller?.contains(input)).toBe(true);
+        expect(scroller?.contains(settings)).toBe(true);
+        expect(
+          identity.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+        expect(
+          input.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(settings));
+        input.focus();
+        expect(fireEvent.keyDown(input, { key: 'Home' })).toBe(true);
+        expect(document.activeElement).toBe(input);
+        fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+        expect(onClose).toHaveBeenCalled();
+        fireEvent.click(settings);
+        expect(onOpenSettings).toHaveBeenCalled();
+      } finally {
+        uninstall();
+        visible.mockRestore();
+      }
+    }
+  );
+
   it('keeps account pictures out of the accessibility tree, where a menu holds only its items', () => {
     open([{ ...BOB, avatarUrl: 'blob:bob-picture' }], { avatarUrl: 'blob:alice-picture' });
     const menu = screen.getByRole('menu');
+    const surface = menu.closest(`.${MenuSurface}`);
     // Both pictures are drawn, the signed-in account's in the header and Bob's in his row.
-    expect(menu.querySelector('img[data-avatar="Alice"]')).toBeTruthy();
+    expect(surface?.querySelector('img[data-avatar="Alice"]')).toBeTruthy();
     expect(menu.querySelector('img[data-avatar="Bob"]')).toBeTruthy();
-    expect(within(menu).queryAllByRole('img')).toEqual([]);
+    expect(screen.queryAllByRole('img')).toEqual([]);
     // The names they would have read out are still there: the menu's and the row's.
     expect(menu.getAttribute('aria-labelledby')).toBeTruthy();
     expect(screen.getByText('Alice')).toBeTruthy();
@@ -193,6 +291,8 @@ describe('AccountMenu', () => {
 
   it('omits the Other accounts section and Manage with a single account', () => {
     open([]);
+    expect(screen.queryByText(/^Badge for/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Reading note' })).toBeNull();
     expect(screen.queryByText('Other accounts')).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Manage' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();

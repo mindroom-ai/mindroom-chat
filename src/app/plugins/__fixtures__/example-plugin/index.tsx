@@ -184,6 +184,7 @@ import {
   type PanelRegistration,
   type SurfacePinch,
 } from '@mindroom/client-sdk/ui';
+import { ReadingAnswer, ReadingBadge, ReadingMenu } from './readingAid';
 
 /** The drag type of the item its panel offers, which the room header takes. */
 const ITEM_TYPE = 'application/x-example-item';
@@ -1368,6 +1369,9 @@ function SaveTranscript({ transcript }: CallTranscriptActionProps) {
 }
 
 const plugin: ClientPlugin = {
+  accountAvatarBadge: [ReadingBadge],
+  accountMenuSlot: [ReadingMenu],
+  messageDecoration: [ReadingAnswer],
   relatedAttachmentKeys: ['org.example.source_id'],
   conversationCovers: [
     {

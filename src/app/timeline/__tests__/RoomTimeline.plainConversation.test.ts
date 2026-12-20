@@ -16,10 +16,13 @@ import {
   ignoredUsersMock,
   makeEvent,
   makeRoom,
+  messageContentMock,
   reactionOrEditEventMock,
   roomThreadOverviewType,
+  settingsState,
   stateEventsByTypeMock,
   threadLastActivityTsMapMock,
+  virtualPaginatorState,
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -31,6 +34,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
       id: 'example-archive',
       version: '1.0.0',
       plugin: {
+        messageDecoration: [() => null],
         matchHistoricalActivity: ({ eventId }: { eventId: string }) =>
           eventId === '$join' ? { kind: 'join', handle: 'river' } : eventId === '$activity',
       },
@@ -143,6 +147,64 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         renderer.root.findAllByProps({ role: 'separator', className: 'RoomDayDivider' })
       ).toHaveLength(count);
       act(() => renderer.unmount());
+    }
+  );
+
+  it.each(['descending activity order', 'a text filter', 'an older focused window'])(
+    'keeps the latest loaded room message when using %s',
+    async (presentation) => {
+      const sender = '@mindroom_sample:example.org';
+      const earlier = makeEvent('$earlier', {
+        sender,
+        ts: 1,
+        content: { msgtype: 'm.text', body: 'The first answer' },
+      });
+      const later = makeEvent('$later', {
+        sender,
+        ts: 300,
+        content: { msgtype: 'm.text', body: 'Following answer' },
+      });
+      const focused = presentation === 'an older focused window';
+      if (focused) settingsState.prefetchDepth = 5;
+      const between = focused
+        ? Array.from({ length: 60 }, (_, index) => makeEvent(`$between${index}`, { ts: index + 2 }))
+        : [];
+      const room = makeRoom({ liveEvents: [earlier, ...between, later] });
+      messageContentMock.render = (_id, { mEvent, messageConversation }) =>
+        mEvent?.getId() === '$earlier' &&
+        React.createElement('span', {
+          'data-latest-room-event': messageConversation?.latestEventId,
+        });
+      const renderer = await renderThreadedView(
+        !focused,
+        {
+          ...createDefaultThreadFilterState(),
+          sortBy: focused ? 'natural' : 'lastReply',
+          ...(focused ? {} : { sortDirection: 'desc' }),
+          freeText: presentation === 'a text filter' ? 'first answer' : '',
+        },
+        {
+          room,
+          eventId: focused ? '$earlier' : undefined,
+          focusEventInRoom: focused,
+          viewMode: focused ? 'classic' : 'threaded',
+        }
+      );
+      try {
+        if (focused) {
+          await act(async () => {
+            virtualPaginatorState.lastOptions!.onRangeChange({ start: 0, end: 1 });
+            await flushAsyncWork();
+          });
+        }
+        const ids = getRenderedEventIds(renderer);
+        if (presentation === 'descending activity order')
+          expect(ids).toEqual(['$later', '$earlier']);
+        else expect(ids).not.toContain('$later');
+        expect(renderer.root.findByProps({ 'data-latest-room-event': '$later' })).toBeTruthy();
+      } finally {
+        act(() => renderer.unmount());
+      }
     }
   );
 

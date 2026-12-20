@@ -96,6 +96,9 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   // One account: the menu names it and offers Settings, Add account and Log out.
   await openAccountMenu(page);
   const menu = page.getByRole('menu');
+  // The native menu is content inside the shared scroller, not the capped popout surface.
+  const scroller = menu.locator('xpath=..');
+  const popoutSurface = scroller.locator('xpath=..');
   await expect(menu).toHaveAccessibleName(`Avery Menu ${firstId}`);
   await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Add account', 'Log out']);
   await page.keyboard.press('Escape');
@@ -169,11 +172,11 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   await expect(topBarAvatar).toHaveAttribute('aria-expanded', 'true');
   const menuStaysBelowAvatar = async (viewportHeight: number) => {
     const avatarBox = (await topBarAvatar.boundingBox())!;
-    const menuBox = (await menu.boundingBox())!;
+    const surfaceBox = (await popoutSurface.boundingBox())!;
     const footerBox = (await logoutItem.boundingBox())!;
     return (
-      menuBox.y >= avatarBox.y + avatarBox.height &&
-      menuBox.y + menuBox.height <= viewportHeight &&
+      surfaceBox.y >= avatarBox.y + avatarBox.height &&
+      surfaceBox.y + surfaceBox.height <= viewportHeight &&
       footerBox.y + footerBox.height <= viewportHeight
     );
   };
@@ -186,21 +189,10 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   // A very short window (a short one zoomed in): the item the keyboard focuses is scrolled into
   // view inside the menu's scrolling body, so its focus ring shows.
   await page.setViewportSize({ width: 427, height: 213 });
-  /** Whether the focused menu item lies inside its scrolling ancestor's box, or the menu's. */
   const focusedItemShown = () =>
-    menu.evaluate((menuElement) => {
-      const item = document.activeElement;
-      if (!item || item.getAttribute('role') !== 'menuitem' || !menuElement.contains(item)) {
-        return false;
-      }
-      let frame: Element = menuElement;
-      for (let parent = item.parentElement; parent; parent = parent.parentElement) {
-        if (parent === menuElement) break;
-        if (getComputedStyle(parent).overflowY === 'auto') {
-          frame = parent;
-          break;
-        }
-      }
+    scroller.evaluate((frame) => {
+      const item = frame.querySelector('[role="menuitem"]:focus');
+      if (!item) return false;
       const itemBox = item.getBoundingClientRect();
       const frameBox = frame.getBoundingClientRect();
       return itemBox.top >= frameBox.top && itemBox.bottom <= frameBox.bottom;

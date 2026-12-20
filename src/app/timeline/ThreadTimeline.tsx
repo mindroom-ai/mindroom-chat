@@ -1,3 +1,4 @@
+import { useMessageConversation } from './message-rendering/useMessageConversation';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -1724,9 +1725,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         }
       : undefined;
 
+  const messageConversation = useMessageConversation(
+    ownThreadEvents,
+    rowTimelineSet,
+    rowDataRevision,
+    threadId
+  );
   const messageData = useMemo(
     () => ({
       approvalTimeline,
+      messageConversation,
       threadSummaryTimeline,
       secretRequestTimeline,
       voiceTranscripts,
@@ -1741,6 +1749,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }),
     [
       approvalTimeline,
+      messageConversation,
       threadSummaryTimeline,
       secretRequestTimeline,
       voiceTranscripts,

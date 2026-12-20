@@ -1,4 +1,4 @@
-import { useId, type FocusEvent } from 'react';
+import { useId, useRef, type FocusEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
@@ -12,6 +12,9 @@ import { UserAvatar } from '../../avatars/UserAvatar';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { nameInitials } from '../../lib/common';
 import { stopPropagation } from '../../lib/keyboard';
+import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
+import { PluginAccountAvatarBadge, PluginAccountMenuSlot } from '../../plugins/PluginAccountSlot';
+import { BadgedAvatar } from '../../plugins/PluginAccountSlot.css';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -25,7 +28,7 @@ type AccountMenuProps = {
   /** The rail button the menu opens from; pressing it again closes the menu. */
   anchor: HTMLElement;
   /** The signed-in account, named in the centered card at the top. */
-  active: { userId: string; displayName: string; avatarUrl?: string };
+  active: { sessionId?: string; userId: string; displayName: string; avatarUrl?: string };
   /** The device's other accounts; choosing one switches to it. */
   others: AccountMenuAccount[];
   onOpenSettings: () => void;
@@ -46,16 +49,23 @@ function AccountAvatar({
   name,
   src,
   size,
+  badge,
 }: {
   userId: string;
   name: string;
   src?: string;
   size: '300' | '500';
+  badge?: ReactNode;
 }) {
   // Decoration: the name beside it, or the row's label, already says whose picture it is, and a
   // menu may hold nothing but its items, so the picture stays out of the accessibility tree.
   return (
-    <Avatar size={size} radii="Pill" aria-hidden="true">
+    <Avatar
+      size={size}
+      radii="Pill"
+      aria-hidden="true"
+      className={badge ? BadgedAvatar : undefined}
+    >
       <UserAvatar
         userId={userId}
         src={src}
@@ -64,6 +74,7 @@ function AccountAvatar({
           <Text size={size === '500' ? 'H4' : 'L400'}>{nameInitials(name)}</Text>
         )}
       />
+      {badge}
     </Avatar>
   );
 }
@@ -71,7 +82,7 @@ function AccountAvatar({
 /**
  * The menu of the rail's account button: centered account details, Settings (paired with
  * Profiles when available), other accounts with Manage, and a split Add account / Log out
- * footer. It opens beside the button; arrow keys walk every actionable item in visual order,
+ * footer. It opens beside the button; arrow keys walk the native items in visual order,
  * and Escape or a press elsewhere closes it. Like the app's
  * other menus it leaves keyboard focus to `installOverlayFocus`: opened with Enter or Space it
  * focuses Settings, and a key that closes it gives focus back to the button. On a short window
@@ -96,10 +107,15 @@ export function AccountMenu({
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
-  // The app's focus manager focuses the first item without scrolling, so a short menu would hide
-  // the focused item, and its focus ring, below the fold of the scrolling body.
-  const showFocusedItem = (event: FocusEvent<HTMLElement>) =>
-    event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  const footerRef = useRef<HTMLDivElement>(null);
+  const showFocusedItem = ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
+    const footer = footerRef.current;
+    if (!footer || !currentTarget.contains(target) || footer.contains(target)) return;
+    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // A sticky footer can cover a control that the browser considers in view.
+    const overlap = target.getBoundingClientRect().bottom - footer.getBoundingClientRect().top;
+    if (overlap > 0) currentTarget.scrollTop += overlap;
+  };
   const onAnchor = (target: EventTarget | null) =>
     target instanceof Node && anchor.contains(target);
   const closeThen = (action: () => void) => () => {
@@ -107,6 +123,8 @@ export function AccountMenu({
     action();
   };
 
+  const accountKey = active.sessionId ?? active.userId;
+  const account = { userId: active.userId, displayName: active.displayName };
   const menu = (
     <FocusTrap
       focusTrapOptions={{
@@ -120,41 +138,55 @@ export function AccountMenu({
       }}
     >
       <Menu role="none" className={css.MenuSurface} style={{ maxBlockSize }}>
-        <div
-          role="menu"
-          tabIndex={-1}
-          aria-labelledby={`${nameId} ${userIdId}`}
-          ref={entries.ref}
-          onKeyDown={entries.onKeyDown}
-          className={css.MenuBody}
-        >
-          <div className={css.MenuScrollBody} onFocus={showFocusedItem}>
-            <div className={css.Identity}>
-              <AccountAvatar
-                userId={active.userId}
-                name={active.displayName}
-                src={active.avatarUrl}
-                size="500"
-              />
-              <Text id={nameId} size="H5" truncate className={css.HeaderName} {...ownDirectionLine}>
-                {active.displayName}
-              </Text>
-              <Text
-                id={userIdId}
-                size="T200"
-                priority="300"
-                truncate
-                className={css.HeaderUserId}
-                {...ownDirectionLine}
-              >
-                {active.userId}
-              </Text>
-            </div>
+        <div className={css.MenuScrollBody} onFocus={showFocusedItem}>
+          <div className={css.Identity}>
+            <AccountAvatar
+              userId={active.userId}
+              name={active.displayName}
+              src={active.avatarUrl}
+              size="500"
+              badge={
+                <PluginAccountAvatarBadge
+                  key={accountKey}
+                  {...account}
+                  reportFailure={reportBoundaryError}
+                />
+              }
+            />
+            <Text id={nameId} size="H5" truncate className={css.HeaderName} {...ownDirectionLine}>
+              {active.displayName}
+            </Text>
+            <Text
+              id={userIdId}
+              size="T200"
+              priority="300"
+              truncate
+              className={css.HeaderUserId}
+              {...ownDirectionLine}
+            >
+              {active.userId}
+            </Text>
+          </div>
+          <PluginAccountMenuSlot
+            key={accountKey}
+            {...account}
+            closeMenu={onClose}
+            className={css.PluginControls}
+            reportFailure={reportBoundaryError}
+          />
+          <div
+            role="menu"
+            tabIndex={-1}
+            aria-labelledby={`${nameId} ${userIdId}`}
+            ref={entries.ref}
+            onKeyDown={entries.onKeyDown}
+          >
             <div className={classNames(css.Actions, onOpenProfiles && css.PairedActions)}>
               {/* eslint-disable-next-line mindroom/no-raw-button -- Settings wraps its shortcut with the label in the paired account grid. */}
               <button
                 type="button"
                 role="menuitem"
+                data-overlay-initial-focus
                 className={css.ActionButton}
                 {...shortcutAttributes('settings')}
                 onClick={closeThen(onOpenSettings)}
@@ -259,29 +291,31 @@ export function AccountMenu({
                 ))}
               </div>
             )}
-          </div>
-          <Line variant="Surface" size="300" role="separator" className={css.Divider} />
-          <div className={css.SplitFooter}>
-            {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
-            <button
-              type="button"
-              role="menuitem"
-              className={css.SplitFooterButton}
-              onClick={closeThen(onAddAccount)}
-            >
-              <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
-              <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
-            </button>
-            {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
-            <button
-              type="button"
-              role="menuitem"
-              className={classNames(css.SplitFooterButton, css.SplitFooterSignOut)}
-              onClick={closeThen(onSignOut)}
-            >
-              <Icon size="100" src={Icons.Power} className={css.IconShrink} aria-hidden />
-              <span className={css.ControlLabel}>{t('featureUi.accountMenu.logOut')}</span>
-            </button>
+            <div className={css.StickyFooter} ref={footerRef}>
+              <Line variant="Surface" size="300" role="separator" className={css.Divider} />
+              <div className={css.SplitFooter}>
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={css.SplitFooterButton}
+                  onClick={closeThen(onAddAccount)}
+                >
+                  <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
+                  <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
+                </button>
+                {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={classNames(css.SplitFooterButton, css.SplitFooterSignOut)}
+                  onClick={closeThen(onSignOut)}
+                >
+                  <Icon size="100" src={Icons.Power} className={css.IconShrink} aria-hidden />
+                  <span className={css.ControlLabel}>{t('featureUi.accountMenu.logOut')}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </Menu>

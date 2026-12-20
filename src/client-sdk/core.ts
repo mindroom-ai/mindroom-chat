@@ -15,7 +15,12 @@ import {
 import { usage } from '../app/composer/commands/commandRefusal';
 import { appUrl } from '../app/lib/basePath';
 
-export type { ClientPlugin, ThreadHeaderSlotComponent } from '../app/plugins/registry';
+export type {
+  AccountAvatarBadgeProps,
+  AccountMenuSlotProps,
+  ClientPlugin,
+  ThreadHeaderSlotComponent,
+} from '../app/plugins/registry';
 export type { CallTranscriptActionProps } from '../app/plugins/callTranscriptActions';
 /** Parse a call row's content without checking sender trust (SDK v89). */
 export { readCallRow, type CallRowContent } from '../app/matrix/protocol/callRow';
@@ -25,6 +30,7 @@ export type {
   HistoricalActivityEvent,
   HistoricalActivityMatch,
 } from '../app/plugins/historicalActivity';
+export type { MessageConversation, MessageDecorationProps } from '../app/plugins/messageDecoration';
 export type { MessageBodyFormatter } from '../app/plugins/messageBodyFormatters';
 export type { MessageLink, MessageLinkCardProps } from '../app/plugins/messageLinks';
 export type { MessageLinkHoverCardProps } from '../app/plugins/messageLinks';

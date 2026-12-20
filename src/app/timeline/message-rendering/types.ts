@@ -26,6 +26,9 @@ export type TimelineMessageRow = Readonly<{
 }>;
 
 export type TimelineMessageData = {
+  messageConversation?: ReturnType<
+    typeof import('./useMessageConversation').indexMessageConversations
+  >;
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   approvalTimeline: ReturnType<typeof useThreadApprovalTimeline>;
   threadSummaryTimeline: ThreadSummaryTimelinePlan;
