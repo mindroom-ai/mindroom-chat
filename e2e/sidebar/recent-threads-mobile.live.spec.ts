@@ -12,7 +12,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectCompactCardCount } from '../helpers/compactCards';
-import { bounds, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import { bounds, measureHitAreas } from '../helpers/hitAreas';
 import { raisedTouchConflicts } from '../helpers/raisedTouchLayers';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
@@ -444,17 +444,28 @@ test.describe('persistent thread navigation', () => {
             );
           }
           await expect(live).toBeAttached({ timeout: 30_000 });
-          await live.click({ trial: true });
+          await live.scrollIntoViewIfNeeded();
+          await live.tap({ trial: true });
           const liveBox = await bounds(live);
           const scaledRow = (36 * size.zoom) / 100;
           expect.soft(liveBox.height, 'Live thread row').toBeCloseTo(Math.max(24, scaledRow), 0);
           expect.soft(liveBox.width).toBeGreaterThanOrEqual(44);
-          await expectNoCompetingHits(live);
-          await outside.click({ trial: true });
+          await expect
+            .poll(() =>
+              live.evaluate((row) => {
+                const { left, width, top, bottom } = row.getBoundingClientRect();
+                // Probe the title side, away from the intentionally overlaid row actions.
+                const x = left + width / 4;
+                const owns = (y: number) => row.contains(document.elementFromPoint(x, y));
+                return [top - 3, top + 3, bottom - 3, bottom + 3].map(owns);
+              })
+            )
+            .toEqual([false, true, true, false]);
+          await outside.tap({ trial: true });
           expect
             .soft((await bounds(outside)).height, 'Open elsewhere link')
             .toBeCloseTo(Math.max(44, scaledRow), 0);
-          await room.click({ trial: true });
+          await room.tap({ trial: true });
         });
       }
 
