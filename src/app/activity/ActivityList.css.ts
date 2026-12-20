@@ -4,7 +4,6 @@ import { corner } from '../ui/styles/corners';
 import { ButtonFace } from '../ui/kit/Button.css';
 import { approvalArgumentsArea } from '../approvals/ApprovalArgumentFields.css';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
-import { PageScrollContent, PageScrollHeader } from '../ui/page/style.css';
 import { MIN_TARGET, globalTouchTarget } from '../ui/styles/touchTarget';
 
 const { space, borderWidth } = config;
@@ -35,7 +34,7 @@ globalTouchTarget(`${Header} > button`, space.S100);
 
 // At reduced zoom, keep the sheet's Close target out of the controls directly below it.
 globalStyle(
-  `${PageScrollHeader}:has(+ ${PageScrollContent} [data-activity-list=sheet] > ${Header} > label) > header`,
+  `[data-page-scroll-header]:has(+ div [data-activity-list=sheet] > ${Header} > label) > header`,
   { '@media': { '(pointer: coarse)': { minBlockSize: MIN_TARGET } } }
 );
 

@@ -186,6 +186,7 @@ vi.mock('./threadNav.css', () => ({
   EntryStatusSlot: 'EntryStatusSlot',
 }));
 vi.mock('../../ui/nav/NavItem.css', () => ({
+  CompactTouchNavRows: 'CompactTouchNavRows',
   rowControlsHidden: {},
   rowControlsShift: 'rowControlsShift',
   rowControlsShown: {},
