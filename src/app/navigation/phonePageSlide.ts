@@ -1,6 +1,11 @@
 import { registerNavigationMotion } from './motionState';
-import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
+import {
+  isDeepTraceRecording,
+  readKeyboardTraceSnapshot,
+  recordDeepTraceEvent,
+} from '../diagnostics/deepTrace';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
+import { isTextEditor } from '../lib/textEditor';
 import {
   animateSwipeElements,
   type InteractiveSwipeScene,
@@ -168,12 +173,19 @@ const handoffCommit = (
   onRelease: (committed: boolean, sync: boolean) => void,
   traceInteractive = false
 ) => {
-  const recordInteractiveHandoff = (phase: 'start' | 'end', data: Record<string, boolean>) => {
+  const recordHandoff = (phase: 'start' | 'end', data: Record<string, boolean>) => {
     try {
-      if (!traceInteractive || !isDeepTraceRecording()) return;
+      if ((!traceInteractive && phase === 'end') || !isDeepTraceRecording()) return;
       recordDeepTraceEvent(
-        `navigation.interactive_swipe.handoff_${phase}`,
-        { is_forward: isForward, has_under: Boolean(under), ...data },
+        traceInteractive
+          ? `navigation.interactive_swipe.handoff_${phase}`
+          : 'navigation.phone_slide.back.handoff_start',
+        {
+          is_forward: isForward,
+          has_under: Boolean(under),
+          ...data,
+          ...(phase === 'start' && readKeyboardTraceSnapshot(over.ownerDocument)),
+        },
         { flush: true }
       );
     } catch {
@@ -189,7 +201,6 @@ const handoffCommit = (
   } else {
     under?.style.removeProperty('translate');
     over.style.translate = offscreen;
-    over.style.visibility = 'hidden';
   }
 
   activeHandoff?.complete(false, true);
@@ -201,7 +212,7 @@ const handoffCommit = (
   const complete = (committed: boolean, sync = true) => {
     if (released) return;
     released = true;
-    recordInteractiveHandoff('end', { committed, sync });
+    recordHandoff('end', { committed, sync });
     window.clearTimeout(timer);
     observer?.disconnect();
     document.removeEventListener('visibilitychange', onHide);
@@ -228,8 +239,17 @@ const handoffCommit = (
     observer.observe(document, { childList: true, subtree: true });
   }
   const timer = window.setTimeout(() => complete(false, true), HANDOFF_TIMEOUT_MS);
-  recordInteractiveHandoff('start', { watch_disconnect: watchDisconnect });
+  recordHandoff('start', { watch_disconnect: watchDisconnect });
   try {
+    if (!isForward) {
+      const focused = over.ownerDocument.activeElement as HTMLElement | null;
+      if (focused?.isConnected && over.contains(focused) && isTextEditor(focused)) {
+        focused.blur?.();
+      }
+      // A synchronous blur handler may already have released this registered handoff.
+      if (released) return;
+      over.style.visibility = 'hidden';
+    }
     onCommit();
   } catch (error) {
     complete(false, true);
