@@ -627,6 +627,7 @@ If the proof is unavailable, including when WebCrypto is unavailable, the native
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation's history loaded by the current timeline.
 Room and open-thread views agree for the same loaded history, but a supplemental reply loaded only by a mounted thread is not part of the room timeline's history.
 An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
+Chronology uses only the confirmed event preview and never downloads attachments for ordering, so ambiguous files, including previews with tool markers but no matching inline trace, count as messages.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
 Ordinary notices and confirmed substantive agent reply text can advance it, including partial replies delivered as notices while streaming or paused, without mounting a decoration on an unsettled reply.

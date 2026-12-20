@@ -1044,14 +1044,22 @@ const saveReadingNoteWithKeyboard = async (
       top,
       event,
     ] as const);
-  const hitInBand = (target: Locator, start: number, end: number) =>
+  const hitInBand = (target: Locator, start: number, end: number, frames = 0) =>
     target.evaluate(
-      (element, [start, end]) => {
-        const { top, bottom, left, width, height } = element.getBoundingClientRect();
-        const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-        return (top >= start && bottom <= end && hit) || { top, bottom, hit };
+      async (element, [start, end, frames]) => {
+        for (let frame = 0; frame <= frames; frame += 1) {
+          if (frame > 0) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          }
+          const { top, bottom, left, width, height } = element.getBoundingClientRect();
+          const hit = element.contains(
+            document.elementFromPoint(left + width / 2, top + height / 2)
+          );
+          if (top < start || bottom > end || !hit) return { top, bottom, hit };
+        }
+        return true;
       },
-      [start, end] as const
+      [start, end, frames] as const
     );
   const revealInBand = (target: Locator, top: number) =>
     expect
@@ -1061,15 +1069,28 @@ const saveReadingNoteWithKeyboard = async (
       })
       .toBe(true);
 
+  const panToSave = async () => {
+    await setKeyboard(height, 0, 'resize');
+    await expect(html).toHaveCSS('--app-height', `${height}px`);
+    await revealInBand(readingNote(page), 0);
+    await expect(readingNote(page)).toBeFocused();
+    // Let the resize observers finish revealing the focused input before deliberately revealing Save.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
+    await revealInBand(save, 0);
+    expect(await hitInBand(save, 0, height, 2)).toBe(true);
+    await setKeyboard(height, pan, 'scroll');
+    await expect(html).toHaveCSS('--app-viewport-offset-top', `${pan}px`);
+    // Do not scroll or refocus between panning and probing the hit target.
+    await expect.poll(() => hitInBand(save, pan, pan + height)).toBe(true);
+  };
+
   await expect(save).toBeEnabled();
-  await setKeyboard(height, 0, 'resize');
-  await expect(html).toHaveCSS('--app-height', `${height}px`);
-  await revealInBand(readingNote(page), 0);
-  await expect(readingNote(page)).toBeFocused();
-  await revealInBand(save, 0);
-  await setKeyboard(height, pan, 'scroll');
-  await expect(html).toHaveCSS('--app-viewport-offset-top', `${pan}px`);
-  await expect.poll(() => hitInBand(save, pan, pan + height)).toBe(true);
+  await panToSave();
   await revealInBand(readingNote(page), pan);
   await expect(readingNote(page)).toBeFocused();
   expect(await pageScroll()).toEqual(before);
@@ -1088,9 +1109,9 @@ const saveReadingNoteWithKeyboard = async (
   expect(await pageScroll()).toEqual(before);
 
   await page.setViewportSize(viewport);
-  await setKeyboard(height, pan, 'resize');
-  await expect(html).toHaveCSS('--app-viewport-offset-top', `${pan}px`);
-  await revealInBand(save, pan);
+  await panToSave();
+  await expect(readingNote(page)).toBeFocused();
+  expect(await pageScroll()).toEqual(before);
   const box = (await save.boundingBox())!;
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await setKeyboard(viewport.height, 0, 'resize');
