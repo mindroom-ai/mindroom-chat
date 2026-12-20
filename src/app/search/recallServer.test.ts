@@ -128,9 +128,11 @@ it('splits by the advertised request cap before dispatch and rejects an oversize
     docs.slice(0, 2),
     docs.slice(2),
   ]);
-  await expect(provider.embed('document', ['文'.repeat(100)], signal, allow)).rejects.toMatchObject({
-    state: 'unavailable',
-  });
+  await expect(provider.embed('document', ['文'.repeat(100)], signal, allow)).rejects.toMatchObject(
+    {
+      state: 'unavailable',
+    }
+  );
   expect(send).toHaveBeenCalledTimes(3);
 });
 

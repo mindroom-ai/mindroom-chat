@@ -88,7 +88,11 @@ it('splits an oversized prefixed UTF-8 batch before fetch and preserves order', 
   const provider = await customRecallCandidate({ ...config, documentPrefix }).probe(signal, allow);
   expect(provider.maxBatch).toBe(documents.length);
   const prefixed = documents.map((text) => documentPrefix + text);
-  const unsplit = JSON.stringify({ model: config.model, input: prefixed, encoding_format: 'float' });
+  const unsplit = JSON.stringify({
+    model: config.model,
+    input: prefixed,
+    encoding_format: 'float',
+  });
   expect(new TextEncoder().encode(unsplit).length).toBeGreaterThan(MAX_RECALL_REQUEST);
   await expect(provider.embed('document', documents, signal, allow)).resolves.toEqual(
     documents.map((_, i) => Float32Array.of(i + 1, 0))

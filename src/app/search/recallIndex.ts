@@ -60,7 +60,10 @@ export class RecallIndex {
     const size = next.reduce((sum, { part }) => sum + partCost(part), 0);
     if (this.bytes + size > this.budget) return false;
     this.bytes += size;
-    this.docs.set(key, next.map(({ part }) => part));
+    this.docs.set(
+      key,
+      next.map(({ part }) => part)
+    );
     for (const { part, counts } of next) {
       this.length += part.length;
       this.partCount++;
