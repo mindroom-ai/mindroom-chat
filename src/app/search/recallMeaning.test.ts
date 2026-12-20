@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { createClient } from 'matrix-js-sdk';
+import { createClient, SyncState } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/eventRepository';
+import type { RecallEntry } from './recallHistory';
 import { createRecallMeaning } from './recallMeaning';
 import { RecallProviderError, type RecallProvider } from './recallProvider';
 
@@ -26,7 +28,16 @@ const testProvider = (embed: RecallProvider['embed']): RecallProvider => ({
   maxBatch: 4,
   embed,
 });
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('../event-store/cache/eventRepository', () => ({
+  readRecallVectorBlock: vi.fn(),
+  writeRecallVectors: vi.fn(),
+}));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
 
 it('does not dispatch a query after the account revokes consent', async () => {
   let approved = true;
@@ -62,3 +73,65 @@ it('invalidates the provider after width drift and does not dispatch again', asy
     meaning.stop();
   }
 });
+
+const documentRuntime = () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const mx = createClient({ baseUrl: 'https://matrix.example' });
+  vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+  const entry: RecallEntry = {
+    roomId: '!room:example.test',
+    key: 'message',
+    sender: '@writer:example.test',
+    sourceIds: ['$one'],
+    revision: '$one',
+    stamp: 'stamp',
+    eventId: '$one',
+    timestamp: 1,
+    encrypted: false,
+    text: 'Document prose',
+    kind: 'message',
+  };
+  const history = {
+    entries: new Map([[entry.key, entry]]),
+    worker: { stop: vi.fn(), send: vi.fn() },
+    current: () => true,
+    evidence: vi.fn(async () => ({
+      lease: { sessionId: 'fixture', roomId: entry.roomId, generation: 0, roomGeneration: 0 },
+      proof: new Map([['$one', 'proof']]),
+    })),
+  };
+  const changed = vi.fn();
+  const runtime = createRecallMeaning(mx, 'fixture', history, () => true, changed, vi.fn());
+  const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
+  runtime.ready(testProvider(embed));
+  return { runtime, entry, changed, embed };
+};
+
+it.each(['read', 'quota'])(
+  'stops document dispatch when vector storage fails (%s)',
+  async (error) => {
+    vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+    if (error === 'read')
+      vi.mocked(readRecallVectorBlock).mockRejectedValue(new Error('Unavailable'));
+    else
+      vi.mocked(writeRecallVectors).mockRejectedValue(
+        new DOMException('Full', 'QuotaExceededError')
+      );
+    const { runtime, entry, embed, changed } = documentRuntime();
+    try {
+      runtime.put(entry);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(runtime.status().cacheLimited).toBe(true);
+      expect(embed).toHaveBeenCalledTimes(error === 'read' ? 0 : 1);
+      changed.mockClear();
+      await runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
+      await runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
+      expect(changed).not.toHaveBeenCalled();
+      expect(readRecallVectorBlock).toHaveBeenCalledOnce();
+    } finally {
+      runtime.stop();
+    }
+  }
+);

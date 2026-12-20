@@ -56,6 +56,7 @@ export function createRecallMeaning(
     baseAuthority() && !!provider && (!state || (state === 'paused' && Date.now() >= pausedUntil));
   const background = () =>
     active() &&
+    !cacheLimited &&
     !document.hidden &&
     !metered()?.saveData &&
     metered()?.type !== 'cellular' &&
@@ -95,6 +96,12 @@ export function createRecallMeaning(
     }
     changed();
   };
+  const limitCache = () => {
+    if (cacheLimited) return;
+    cacheLimited = true;
+    indexing?.controller.abort();
+    changed();
+  };
   const scanKnown = (roomId: string) => {
     const existing = roomReads.get(roomId);
     if (existing) return existing;
@@ -118,7 +125,7 @@ export function createRecallMeaning(
           after = page.next;
         } while (after);
       } catch {
-        cacheLimited = true;
+        limitCache();
       }
     };
     const task = scan();
@@ -137,11 +144,16 @@ export function createRecallMeaning(
     const isCurrent = () =>
       background() && provider === batchProvider && !controller.signal.aborted;
     const unique = [...pending.values()].slice(0, batchProvider.maxBatch);
+    let committed = false;
     try {
       await Promise.all([...new Set(unique.map((entry) => entry.roomId))].map(scanKnown));
       if (!isCurrent()) return;
       const members: { entry: RecallEntry; start: number; end: number }[] = [];
-      const proofs = await Promise.all(unique.map((entry) => history.evidence(entry)));
+      const proofs = await Promise.all(unique.map((entry) => history.evidence(entry))).catch(() => {
+        if (isCurrent()) limitCache();
+        return undefined;
+      });
+      if (!proofs || !isCurrent()) return;
       unique.forEach((entry, i) => {
         if (!guard(entry)) {
           forgetPending(entry);
@@ -172,7 +184,9 @@ export function createRecallMeaning(
         canSend
       );
       if (!canSend()) return;
+      const resumed = state === 'paused';
       state = undefined;
+      if (resumed) changed();
       await Promise.all(
         unique.map(async (entry, i) => {
           const proof = proofs[i];
@@ -207,15 +221,13 @@ export function createRecallMeaning(
               return;
             }
             if (!canSend()) return;
+            committed = true;
             rows.forEach((row) => {
               completed.set(row.key, row.revision);
               remember(row);
             });
           } catch {
-            if (canSend()) {
-              cacheLimited = true;
-              forgetPending(entry);
-            }
+            if (canSend()) limitCache();
           }
         })
       );
@@ -224,7 +236,7 @@ export function createRecallMeaning(
     } finally {
       indexing = undefined;
       if (!stopped) {
-        changed();
+        if (committed) changed();
         schedule();
       }
     }
@@ -233,6 +245,7 @@ export function createRecallMeaning(
     if (
       timer !== undefined ||
       !pending.size ||
+      cacheLimited ||
       stopped ||
       !provider ||
       indexing ||
@@ -257,10 +270,19 @@ export function createRecallMeaning(
     changed();
     schedule();
   };
+  const online = () => {
+    // A connectivity transition is one opportunity to reopen storage, not an automatic
+    // retry loop for every document batch or keystroke while storage is unavailable.
+    if (cacheLimited) {
+      roomReads.clear();
+      cacheLimited = false;
+    }
+    connectivity();
+  };
   const network = metered();
   network?.addEventListener('change', connectivity);
   document.addEventListener('visibilitychange', connectivity);
-  window.addEventListener('online', connectivity);
+  window.addEventListener('online', online);
   window.addEventListener('offline', connectivity);
   mx.on(ClientEvent.Sync, connectivity);
   return {
@@ -286,7 +308,7 @@ export function createRecallMeaning(
       window.clearTimeout(timer);
       network?.removeEventListener('change', connectivity);
       document.removeEventListener('visibilitychange', connectivity);
-      window.removeEventListener('online', connectivity);
+      window.removeEventListener('online', online);
       window.removeEventListener('offline', connectivity);
       mx.off(ClientEvent.Sync, connectivity);
       resetHot();
@@ -348,6 +370,7 @@ export function createRecallMeaning(
         // eslint-disable-next-line no-await-in-loop
         await score(resident.slice(start, start + 256));
       }
+      if (cacheLimited) return;
       const rooms = new Set(
         [...history.entries.values()].filter(guard).map((entry) => entry.roomId)
       );
@@ -355,7 +378,7 @@ export function createRecallMeaning(
         for (const roomId of rooms) {
           let after: string | undefined;
           do {
-            if (!allowed()) return;
+            if (!allowed() || cacheLimited) return;
             // eslint-disable-next-line no-await-in-loop
             const page = await readRecallVectorBlock(session, roomId, after);
             // eslint-disable-next-line no-await-in-loop
@@ -364,10 +387,7 @@ export function createRecallMeaning(
           } while (after);
         }
       } catch {
-        if (allowed()) {
-          cacheLimited = true;
-          changed();
-        }
+        if (allowed()) limitCache();
       }
     },
   };

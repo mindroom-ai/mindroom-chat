@@ -16,6 +16,7 @@ import {
   type RecallApproval,
 } from './recallSettings';
 import { customRecallCandidate } from './recallDirect';
+import { startRecallConnection } from './recallConnection';
 import { inspectRecallServer } from './recallServer';
 import { RecallProviderError, type RecallProvider } from './recallProvider';
 
@@ -118,42 +119,27 @@ function RecallMeaningFeature({
     };
     const unlisten = onClientDeactivate(mx, stop);
     const connect = async () => {
-      try {
-        if (!routeAvailable) {
-          if (!pending) throw new RecallProviderError();
-          return;
-        }
-        const verified = approved.get(mx);
-        if (approval.kind === 'custom' && verified?.approval === approval) {
-          if (authorize()) meaning.ready(verified.provider);
-          return;
-        }
-        const route =
-          approval.kind === 'mindroom'
-            ? directMindroomTransport(mx, approval.destination)
+      const verified = approved.get(mx);
+      if (approval.kind === 'custom' && verified?.approval === approval) return verified.provider;
+      const route =
+        approval.kind === 'mindroom'
+          ? directMindroomTransport(mx, approval.destination)
+          : undefined;
+      const candidate =
+        approval.kind === 'custom'
+          ? customRecallCandidate(approval.settings)
+          : route
+            ? await inspectRecallServer(route, approval.destination, signal, authorize)
             : undefined;
-        const candidate =
-          approval.kind === 'custom'
-            ? customRecallCandidate(approval.settings)
-            : route
-              ? await inspectRecallServer(route, approval.destination, signal, authorize)
-              : undefined;
-        if (!candidate) throw new RecallProviderError();
-        const provider = await candidate.resume(approval);
-        if (authorize()) meaning.ready(provider);
-      } catch (error) {
-        if (authorize()) meaning.failure(error);
-      }
+      if (!candidate) throw new RecallProviderError();
+      return candidate.resume(approval);
     };
-    const reconnect = () => {
-      void connect();
-    };
-    reconnect();
-    window.addEventListener('online', reconnect);
+    if (routeAvailable)
+      startRecallConnection(connect, authorize, meaning.ready, meaning.failure, signal);
+    else if (!pending) meaning.failure(new RecallProviderError());
     return () => {
       stop();
       unlisten();
-      window.removeEventListener('online', reconnect);
       if (runtime.meaning === meaning) runtime.meaning = undefined;
       notify(mx);
     };
