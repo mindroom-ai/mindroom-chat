@@ -40,7 +40,11 @@ import {
   endLiveCapturesOfAccount,
   liveCaptureAtom,
 } from './capture/liveCapture';
-import { composerStateKey } from '../navigation/conversationView';
+import {
+  composerFileView,
+  composerStateKey,
+  type ConversationDraftView,
+} from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
@@ -541,8 +545,11 @@ export const roomIdToReplyDraftAtomFamily = atomFamily((_key: string) =>
 );
 
 /** The reply of the composer in `roomId` of the conversation view `view`, none for the room page. */
-export const composerReplyDraftAtom = (roomId: string, view: string | undefined) =>
+export const composerReplyDraftAtom = (roomId: string, view: ConversationDraftView | undefined) =>
   roomIdToReplyDraftAtomFamily(composerStateKey(roomId, view));
+
+export const forgetConversationReply = (roomId: string, view: ConversationDraftView): void =>
+  roomIdToReplyDraftAtomFamily.remove(composerStateKey(roomId, view));
 
 export type ReplySelection = {
   atom: ReturnType<typeof composerReplyDraftAtom>;
@@ -676,8 +683,8 @@ export const roomIdToUploadItemsAtomFamily = atomFamily((_roomId: string) =>
 );
 
 /** The files staged in the composer in `roomId` of the conversation view `view`. */
-export const composerUploadItemsAtom = (roomId: string, view: string | undefined) =>
-  roomIdToUploadItemsAtomFamily(composerStateKey(roomId, view));
+export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftView | undefined) =>
+  roomIdToUploadItemsAtomFamily(composerStateKey(roomId, composerFileView(view)));
 export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
 /** An adopted caption belongs with its files, not with whichever view happens to show its text. */
@@ -692,7 +699,7 @@ export const publishAdoptedCaption = (
   board: StagedList,
   items: readonly TUploadItem[],
   caption: Descendant[],
-  view?: string
+  view?: ConversationDraftView
 ): void => {
   const reply = parkedUploadReplies.get(caption)?.();
   parkedUploadReplies.delete(caption);
@@ -748,7 +755,7 @@ export const forgetConversationComposerDraft = (
     ? roomIdToUploadItemsAtomFamily(stateKey)
     : undefined;
   roomIdToUploadItemsAtomFamily.remove(stateKey);
-  roomIdToReplyDraftAtomFamily.remove(stateKey);
+  forgetConversationReply(roomId, view);
   if (!board) return;
   for (const key of adoptedCaptionBoardAtomFamily.getParams()) {
     const binding = adoptedCaptionBoardAtomFamily(key);
@@ -859,7 +866,7 @@ export const voiceComposerKey = ({
 
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
 export const threadViewVoiceComposersAtom = atom<
-  readonly { key: string; view: string; board?: StagedList }[]
+  readonly { key: string; view: ConversationDraftView; board?: StagedList }[]
 >([]);
 
 // Missing means not started or rearmed, and null means settled.
@@ -902,7 +909,7 @@ export const composerOfferAtom = (
     voice?: TUploadContent;
     reply?: ReplySelection;
   },
-  adoptingView?: string
+  adoptingView?: ConversationDraftView
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [userId, roomId, threadId] = typeof key === 'string' ? parseDraftKey(key) : key;
@@ -923,7 +930,7 @@ export const composerOfferAtom = (
     if (board && boardView === undefined) return 'busy';
     // Only a return that can bind the caption to surviving files is independent of other boards.
     const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;
-    const draftViews: (string | undefined)[] = threadId
+    const draftViews: (ConversationDraftView | undefined)[] = threadId
       ? registered.map(({ view }) => view)
       : [undefined];
     if (app && !draftViews.includes(app.view)) draftViews.push(app.view);

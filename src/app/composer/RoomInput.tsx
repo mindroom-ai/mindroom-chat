@@ -79,7 +79,9 @@ import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import {
   ConversationViewContext,
+  composerFileView,
   useAppThreadDraftView,
+  useConversationDraftView,
   useConversationHidden,
 } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
@@ -361,7 +363,7 @@ export function RoomInput({
   const appDraftView = useAppThreadDraftView();
   const dictationSendKey =
     appDraftView === undefined ? textKey : appThreadDictationSendKey(textKey);
-  const view = appDraftView ?? paneView;
+  const view = useConversationDraftView();
   const replyAtom = composerReplyDraftAtom(roomId, view);
   const viewReplyDraft = useAtomValue(replyAtom);
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
@@ -794,9 +796,8 @@ export function RoomInput({
         autocompleteQuery.prefix === AutocompletePrefix.Emoticon) &&
       !suggestionMenuEmpty;
   }
-
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const dictationOwnerKey = `${textKey}:${view ?? 'room'}`;
+  const dictationOwnerKey = `${textKey}:${composerFileView(view) ?? 'room'}`;
   // A recording would start a thread, not the fork, and Home's Ask does not offer voice messages.
   const voiceEligible = !forkFrom && !ask;
   // An inert phone swipe preview keeps its controls but must not recover or own a recording.
