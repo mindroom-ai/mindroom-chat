@@ -103,6 +103,8 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         response.end(JSON.stringify(body));
         return true;
       };
+      if (request.method === 'GET' && url.pathname === '/_matrix/client/versions')
+        return json({ versions: ['v1.4', 'v1.11'] });
       if (url.pathname.includes('/send/')) {
         sent.push(url.pathname);
         return json({ event_id: '$unexpected_send' });
