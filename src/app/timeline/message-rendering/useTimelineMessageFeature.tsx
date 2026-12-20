@@ -915,12 +915,12 @@ export const useTimelineMessageFeature = ({
         >
           <Content
             {...contentProps}
+            editedEvent={isAgentReply && kind === 'message' ? editedEvent : undefined}
             {...(isAgentReply &&
               kind === 'message' &&
               showThreadRepliesInRoom &&
               !threadId && {
                 getReaderScrollWait,
-                editedEvent,
               })}
             messageConversation={
               isAgentReply &&

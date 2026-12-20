@@ -6,6 +6,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { getLatestMessageContent } from '../../matrix/room';
 import { getLiveReplyStore } from '../../messages/live/liveReplyStore';
+import { LIVE_CHECKPOINT_KEY } from '../../messages/live/useLiveReplyContent';
 import { createBottomFollowOwner, type ScrollToBottomState } from '../bottomFollowOwner';
 import { SCROLL_QUIESCENCE_IDLE_MS, SCROLL_SESSION_STALE_MS } from '../scrollQuiescence';
 import {
@@ -219,6 +220,24 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().urlPreview).toBe(true);
   });
 
+  it('does not identify an ephemeral frame as the durable checkpoint behind it', () => {
+    const event = reply();
+    const edit = replacement('$checkpoint', 2, 'Checkpoint');
+    const content = {
+      ...getLatestMessageContent(event, edit),
+      [LIVE_CHECKPOINT_KEY]: { sid: '1761858000123-0a1b2c3d', seq: 1 },
+    };
+    ingest(1, 'Covered frame');
+    render(content, false, event, edit);
+    expect(shown().getContent().body).toBe('Checkpoint');
+    expect(shown()).toHaveProperty('effectiveEventId', '$checkpoint');
+    expect(shown().urlPreview).toBe(false);
+
+    ingest(2, 'New frame');
+    expect(shown().getContent().body).toBe('New frame');
+    expect(shown()).toHaveProperty('effectiveEventId', undefined);
+  });
+
   it('passes msgType="m.text" when a live frame overlays an m.file long-text checkpoint', () => {
     ingest(1, 'Live reply text');
     render(sidecarCheckpoint);
@@ -292,10 +311,12 @@ describe('LiveReplyMessageContent', () => {
       const nextBody = updated ? 'Second line' : 'First line';
       renderEdit('$second', 3, nextBody);
       expect(shown().getContent().body).toBe('First line');
+      expect(shown()).toHaveProperty('effectiveEventId', '$first');
       scrollTo(600 - gap);
       scroller.dispatchEvent(new Event('scrollend'));
       await advance(SCROLL_QUIESCENCE_IDLE_MS);
       expect(shown().getContent().body).toBe(nextBody);
+      expect(shown()).toHaveProperty('effectiveEventId', '$second');
 
       // Growth at release and on a later measurement pass, without an arrival or live frame.
       measure(1060);
@@ -341,6 +362,7 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Preview');
     expect(shown().msgType).toBe('m.file');
     expect(shown().urlPreview).toBe(true);
+    expect(shown()).toHaveProperty('effectiveEventId', REPLY);
     scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
     scroll();
     ingest(2, 'Latest frame');
@@ -351,6 +373,7 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Latest frame');
     expect(shown().msgType).toBe('m.text');
     expect(shown().urlPreview).toBe(false);
+    expect(shown()).toHaveProperty('effectiveEventId', undefined);
   });
 
   it('shows the latest edit after a nested pan without waiting for a timeline scrollend', async () => {

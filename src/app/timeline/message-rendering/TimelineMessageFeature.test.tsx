@@ -18,6 +18,7 @@ import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientPlugin } from '../../../client-sdk/core';
+import type { MessageDecorationProps } from '../../plugins/messageDecoration';
 import {
   create,
   makeEvent,
@@ -50,6 +51,8 @@ import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
+import type { GetReaderScrollWait } from '../useReaderScrollWait';
+import { indexMessageConversations } from './useMessageConversation';
 
 vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 
@@ -94,6 +97,7 @@ const forkChips = async (renderer: ReturnType<typeof create>) => {
 };
 
 const openRoomSettings = vi.hoisted(() => vi.fn());
+const decorateAnswer = vi.hoisted(() => vi.fn<(props: MessageDecorationProps) => void>());
 vi.mock('../../plugins/pluginEntries', () => ({
   pluginEntries: [
     {
@@ -101,6 +105,12 @@ vi.mock('../../plugins/pluginEntries', () => ({
       version: '1.0.0',
       plugin: {
         messageLinks: [{ match: (url) => url.hostname === 'items.example', Component: () => null }],
+        messageDecoration: [
+          (props: MessageDecorationProps) => {
+            decorateAnswer(props);
+            return props.children;
+          },
+        ],
       } satisfies ClientPlugin,
     },
   ],
@@ -237,6 +247,7 @@ const mountFeature = async (
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
+    getReaderScrollWait?: GetReaderScrollWait;
   }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
@@ -245,6 +256,7 @@ const mountFeature = async (
   const editor = createEditor();
   let feature!: ReturnType<typeof useTimelineMessageFeature>;
   const data = {
+    messageConversation: undefined as TimelineMessageData['messageConversation'],
     threadRecordMap: new Map(),
     handleOpenReply: vi.fn(),
     approvalTimeline: {
@@ -270,7 +282,8 @@ const mountFeature = async (
       forkTargetRoom: options?.forkTargetRoom,
       editor,
       threadId,
-      showThreadRepliesInRoom: false,
+      showThreadRepliesInRoom: !!options?.getReaderScrollWait,
+      getReaderScrollWait: options?.getReaderScrollWait,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',
       hideActivity: false,
@@ -334,6 +347,140 @@ importBeforeTests(async () => {
     typeof import('../../messages/content/RenderMessageContent')
   >('../../messages/content/RenderMessageContent'));
 });
+
+it.each(['thread', 'Classic'] as const)(
+  'decorates the revision actually shown in %s',
+  async (view) => {
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const resolveEdit = vi
+      .spyOn(roomEdits, 'getEditedEvent')
+      .mockImplementation(actual.getEditedEvent);
+    const resolveContent = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    messageContentMock.render = (_, props) => (
+      <ClientConfigProvider value={{}}>
+        <ReplyBody {...props} />
+      </ClientConfigProvider>
+    );
+    decorateAnswer.mockClear();
+    const sender = '@mindroom_helper:example.org';
+    const original = new MatrixEvent({
+      event_id: '$answer',
+      type: 'm.room.message',
+      room_id: '!room:example.org',
+      sender,
+      origin_server_ts: 1,
+      content: {
+        msgtype: 'm.text',
+        body: 'First response',
+        'io.mindroom.stream_status': 'streaming',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+      },
+    });
+    const edit = (id: string | undefined, body: string, ts = 2) =>
+      new MatrixEvent({
+        event_id: id,
+        type: 'm.room.message',
+        room_id: original.getRoomId(),
+        sender,
+        origin_server_ts: ts,
+        content: {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
+          'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'streaming' },
+        },
+      });
+    const bundle = (replacement: MatrixEvent) =>
+      original.setUnsigned({ 'm.relations': { 'm.replace': replacement.event } });
+    const edits: MatrixEvent[] = [];
+    const row = {
+      ...rowFor(original),
+      timelineSet: {
+        relations: {
+          getChildEventsForEvent: (id: string, relType: string) =>
+            id === '$answer' && relType === 'm.replace' ? { getRelations: () => edits } : undefined,
+        },
+      } as unknown as EventTimelineSet,
+    };
+    let scrollWait: ReturnType<GetReaderScrollWait>;
+    const threadId = view === 'thread' ? '$thread' : undefined;
+    const expectShown = (body: string, effectiveEventId: string | undefined) => {
+      const props = decorateAnswer.mock.lastCall?.[0];
+      expect(props?.event.content.body).toBe(body);
+      expect(props?.event.eventId).toBe('$answer');
+      expect(props?.event).toHaveProperty('effectiveEventId', effectiveEventId);
+      expect(props?.conversation).toEqual({
+        threadId: '$thread',
+        latestEventId: '$answer',
+        isLatestInConversation: true,
+      });
+    };
+    try {
+      const { data, update } = await mountFeature(
+        [row],
+        threadId,
+        undefined,
+        view === 'Classic' ? { getReaderScrollWait: () => scrollWait } : undefined
+      );
+      data.messageConversation = indexMessageConversations([original], row.timelineSet, threadId);
+      update();
+      expectShown('First response', '$answer');
+
+      let finishScroll!: () => void;
+      const rest = new Promise<void>((resolve) => {
+        finishScroll = resolve;
+      });
+      if (view === 'Classic') scrollWait = { rest, preserveLiveEnd: vi.fn() };
+      // The bundle and loaded edit share a timestamp; the resolver picks the loaded edit.
+      bundle(edit('$edit-a', 'Earlier response'));
+      edits.push(edit('$edit-b', 'Updated response'));
+      update();
+      if (view === 'Classic') {
+        expectShown('First response', '$answer');
+        scrollWait = undefined;
+        await act(async () => {
+          finishScroll();
+          await rest;
+        });
+      }
+      expectShown('Updated response', '$edit-b');
+
+      // Now a newer bundle wins even though the answer body is identical.
+      bundle(edit('$edit-c', 'Updated response'));
+      update();
+      expectShown('Updated response', '$edit-c');
+
+      const paginated = new MatrixEvent({
+        ...original.event,
+        event_id: '$older',
+        origin_server_ts: 0,
+        unsigned: {},
+      });
+      data.messageConversation = indexMessageConversations(
+        [paginated, original],
+        row.timelineSet,
+        threadId
+      );
+      update();
+      expectShown('Updated response', '$edit-c');
+
+      const provisional = edit('$pending-edit', 'Pending response', 3);
+      provisional.setStatus(EventStatus.SENDING);
+      edits.push(provisional);
+      update();
+      expectShown('Pending response', undefined);
+
+      edits.push(edit(undefined, 'Unidentified response', 4));
+      update();
+      expectShown('Unidentified response', undefined);
+    } finally {
+      resolveEdit.mockRestore();
+      resolveContent.mockRestore();
+    }
+  }
+);
 
 it('folds long thread text without clipping the YouTube preview or its Play button', async () => {
   messageContentMock.render = (_, props) => (
