@@ -24,7 +24,12 @@ import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
 import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
-import { isUploadItemReady, UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
+import {
+  isUploadItemReady,
+  UploadStatus,
+  type TUploadItem,
+  type Upload,
+} from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';

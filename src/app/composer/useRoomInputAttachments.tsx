@@ -349,7 +349,9 @@ export const useRoomInputAttachments = ({
       claim: (selection) =>
         claimAttachmentBatch(
           store,
-          Array.isArray(selection) ? selection : { ...selection, draftKey: current.current.draftKey },
+          Array.isArray(selection)
+            ? selection
+            : { ...selection, draftKey: current.current.draftKey },
           boardAccess
         ),
       protectPasteItems,

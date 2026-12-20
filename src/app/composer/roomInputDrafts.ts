@@ -16,7 +16,11 @@ import {
   pendingUploadSendsAtom,
   type PendingUploadSend,
 } from './pendingUploadSend';
-import { roomUploadAtomFamily, targetsUploadDraft, updateClaimedItem } from './roomInputAttachmentAccess';
+import {
+  roomUploadAtomFamily,
+  targetsUploadDraft,
+  updateClaimedItem,
+} from './roomInputAttachmentAccess';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
