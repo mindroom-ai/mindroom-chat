@@ -131,11 +131,15 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
     const room = makeRoom();
     const thread = room.createThread('$thread-0', undefined, [makeReply('$thread-0', 0)], false);
     expect(room.findEventById('$reply-0')).toBeDefined();
+    // eslint-disable-next-line dot-notation
+    const hints = room['threadByFoundEventId'];
+    expect(hints.get('$reply-0')).toBe(thread);
 
     // The SDK subscribes this private handler once server thread lists load.
     // eslint-disable-next-line dot-notation
     room['onThreadDelete'](thread);
 
+    expect(hints.has('$reply-0')).toBe(false);
     expect(room.getThread('$thread-0')).toBeNull();
     expect(room.findEventById('$reply-0')).toBeUndefined();
   });
@@ -172,6 +176,10 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
     expect(room.findEventById('$moved')).toBe(second.findEventById('$moved'));
     addToThread(first, threadEvent('$first', '$moved'));
     expect(room.findEventById('$moved')).toBe(second.findEventById('$moved'));
+
+    first.timelineSet.removeEvent('$moved');
+    // eslint-disable-next-line dot-notation
+    expect(room['threadByFoundEventId'].get('$moved')).toBe(second);
   });
 
   it('keeps known-only events through a reset and promotes the same model without scanning threads', async () => {

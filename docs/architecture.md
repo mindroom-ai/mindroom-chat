@@ -102,6 +102,7 @@ Compact and Space insert missing summaries from server listings and standalone r
 Event copies and detached relations use the same revision resolver. Only actual history loaders adopt SDK roots or establish downloaded coverage. The sidebar index stays independent. Title notices retain their own store.
 
 The SDK disconnects a thread from its room only when it unregisters that exact model.
+The room drops a thread lookup hint as soon as its owner loses the event ID.
 The reply-count watcher releases its timeline subscription on Delete and only rebinds to a registered model, so a thread deleted before the first list load can still be reused.
 
 The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases. Space and All reproject conflicting stored winners and start saving a newly discovered listing in the same commit as its cards, before the timer for later changes. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.

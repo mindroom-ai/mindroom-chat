@@ -21,7 +21,7 @@ import {
 } from 'matrix-js-sdk/lib/models/thread';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
 import {
@@ -505,84 +505,94 @@ describe('thread reply counts', () => {
     const retired = f.thread();
     const timelineListeners = () => retired.timelineSet.listeners(RoomEvent.Timeline);
     const sdkTimeline = timelineListeners();
-    const stop = keepThreadReplyCounts(f.mx);
-    try {
-      await loadRoomThreads(room);
-      const active = roomListeners();
-      expect(active.map((listeners, i) => listeners.length - (before[i]?.length ?? 0))).toEqual([
-        2, 1, 1, 1,
-      ]);
-      expect(timelineListeners()).toHaveLength(sdkTimeline.length + 1);
-      const directUpdate = vi.fn();
-      const roomUpdate = vi.fn();
-      const roomDelete = vi.fn();
-      retired.on(ThreadEvent.Update, directUpdate);
-      room.on(ThreadEvent.Update, roomUpdate);
-      room.on(ThreadEvent.Delete, roomDelete);
+    const sdkAdded = roomListeners().map((listeners, i) =>
+      listeners.filter((fn) => !before[i]?.includes(fn))
+    );
+    onTestFinished(keepThreadReplyCounts(f.mx));
+    await loadRoomThreads(room);
+    const active = roomListeners();
+    expect(sdkAdded.map((listeners) => listeners.length)).toEqual([1, 1, 1, 1]);
+    expect(timelineListeners()).toHaveLength(sdkTimeline.length + 1);
+    const directUpdate = vi.fn();
+    const roomUpdate = vi.fn();
+    const roomDelete = vi.fn();
+    retired.on(ThreadEvent.Update, directUpdate);
+    room.on(ThreadEvent.Update, roomUpdate);
+    room.on(ThreadEvent.Delete, roomDelete);
 
-      f.server.replies = [];
-      await f.deliver([redaction(1, 200)]);
-      expect(room.getThread(rootId)).toBeNull();
-      expect(roomDelete).toHaveBeenCalledOnce();
-      expect
-        .soft(roomListeners())
-        .toEqual(active.map((listeners, i) => listeners.filter((_, j) => j !== before[i]?.length)));
-      expect.soft(timelineListeners()).toEqual(sdkTimeline);
+    expect(room.findEventById('$reply-1')).toBeDefined();
+    // eslint-disable-next-line dot-notation
+    const hints = room['threadByFoundEventId'];
+    expect(hints.get('$reply-1')).toBe(retired);
+    f.server.replies = [];
+    await f.deliver([redaction(1, 200)]);
+    expect([...hints.values()].some((thread) => thread === retired)).toBe(false);
+    expect(room.getThread(rootId)).toBeNull();
+    expect(roomDelete).toHaveBeenCalledOnce();
+    expect
+      .soft(roomListeners())
+      .toEqual(active.map((listeners, i) => listeners.filter((fn) => !sdkAdded[i]?.includes(fn))));
+    expect.soft(timelineListeners()).toEqual(sdkTimeline);
 
-      f.server.replies = [reply(2), reply(3)];
-      await f.deliver(f.server.replies);
-      const replacement = f.thread();
-      expect(replacement).not.toBe(retired);
-      expect(f.shownCount()).toBe(2);
+    f.server.replies = [reply(2), reply(3)];
+    await f.deliver(f.server.replies);
+    const replacement = f.thread();
+    expect(replacement).not.toBe(retired);
+    expect(f.shownCount()).toBe(2);
 
-      directUpdate.mockClear();
-      roomUpdate.mockClear();
-      retired.emit(ThreadEvent.Update, retired);
-      expect.soft(directUpdate).toHaveBeenCalledOnce();
-      expect.soft(roomUpdate).not.toHaveBeenCalled();
-      // Work already dispatched to the room must not put the old count listener back.
-      room.emit(ThreadEvent.Update, retired);
-      expect.soft(timelineListeners()).toEqual(sdkTimeline);
+    directUpdate.mockClear();
+    roomUpdate.mockClear();
+    retired.emit(ThreadEvent.Update, retired);
+    expect.soft(directUpdate).toHaveBeenCalledOnce();
+    expect.soft(roomUpdate).not.toHaveBeenCalled();
+    // Work already dispatched to the room must not put the old count listener back.
+    room.emit(ThreadEvent.Update, retired);
+    expect.soft(timelineListeners()).toEqual(sdkTimeline);
 
-      roomDelete.mockClear();
-      f.server.replies = [reply(3)];
-      await f.deliver([redaction(2, 201)]);
-      expect.soft(roomDelete).not.toHaveBeenCalled();
-      expect(room.getThread(rootId)).toBe(replacement);
-      expect(f.shownCount()).toBe(1);
+    roomDelete.mockClear();
+    f.server.replies = [reply(3)];
+    await f.deliver([redaction(2, 201)]);
+    expect.soft(roomDelete).not.toHaveBeenCalled();
+    expect(room.getThread(rootId)).toBe(replacement);
+    expect(f.shownCount()).toBe(1);
 
-      room.emit(ThreadEvent.Delete, retired);
-      expect(room.getThread(rootId)).toBe(replacement);
-    } finally {
-      stop();
-    }
+    room.emit(ThreadEvent.Delete, retired);
+    expect(room.getThread(rootId)).toBe(replacement);
   });
 
   it('reuses a pre-list thread after Delete and releases the count listener on client close', async () => {
     const replies = [reply(1)];
     const f = fixture({ replies });
-    await f.start('app');
-    await f.deliver([summarizedRoot(replies), ...replies]);
-    const room = f.room();
-    const thread = f.thread();
-    const timelineListeners = () => thread.timelineSet.listeners(RoomEvent.Timeline);
-    const sdkTimeline = timelineListeners().slice(0, -1);
-    const onDelete = vi.fn();
-    room.on(ThreadEvent.Delete, onDelete);
+    const timelineListeners = () => f.thread().timelineSet.listeners(RoomEvent.Timeline);
+    let released: ReturnType<typeof timelineListeners> = [];
+    try {
+      await f.start('app');
+      await f.deliver([summarizedRoot(replies), ...replies]);
+      const room = f.room();
+      const thread = f.thread();
+      const active = timelineListeners();
+      const onDelete = vi.fn(() => {
+        released = timelineListeners();
+      });
+      room.on(ThreadEvent.Delete, onDelete);
 
-    f.server.replies = [];
-    await f.deliver([redaction(1, 200)]);
-    expect(onDelete).toHaveBeenCalledOnce();
-    expect(room.getThread(rootId)).toBe(thread);
+      f.server.replies = [];
+      await f.deliver([redaction(1, 200)]);
+      expect(onDelete).toHaveBeenCalledOnce();
+      expect(room.getThread(rootId)).toBe(thread);
+      // Capture the release inside Delete, before the next valid update can bind again.
+      expect(released).toHaveLength(active.length - 1);
+      expect(active).toEqual(expect.arrayContaining(released));
 
-    f.server.replies = [reply(2)];
-    await f.deliver(f.server.replies);
-    expect(room.getThread(rootId)).toBe(thread);
-    expect(f.shownCount()).toBe(1);
-    expect(timelineListeners()).toHaveLength(sdkTimeline.length + 1);
-
-    closeClient(f.mx);
-    expect(timelineListeners()).toEqual(sdkTimeline);
+      f.server.replies = [reply(2)];
+      await f.deliver(f.server.replies);
+      expect(room.getThread(rootId)).toBe(thread);
+      expect(f.shownCount()).toBe(1);
+      expect(timelineListeners()).toHaveLength(active.length);
+    } finally {
+      closeClient(f.mx);
+    }
+    expect(timelineListeners()).toEqual(released);
   });
 
   it('reconciles a retained listing count with the root refreshed while opening a paginated thread', async () => {
