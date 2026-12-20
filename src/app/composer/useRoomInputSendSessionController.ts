@@ -81,7 +81,12 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import { companionRemainder, settleUploadDraft, takeSendDraftSnapshot } from './recoverUploadDraft';
+import {
+  captureUploadRecovery,
+  companionRemainder,
+  settleUploadDraft,
+  takeSendDraftSnapshot,
+} from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -122,6 +127,7 @@ type SendSession = RoomInputSendSessionState & {
 type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
 
 type SessionComposer = {
+  fromCompact: boolean;
   accountActive: () => boolean;
   sdkThread: boolean;
   attachments: RoomInputAttachmentAccess;
@@ -278,6 +284,7 @@ export type StartRoomInputSendSessionOptions = {
 export type RoomInputReplyDraftContext = Pick<RoomInputSendContext, 'roomId' | 'replyDraft'>;
 
 type UseRoomInputSendSessionControllerOptions = {
+  fromCompact?: boolean;
   mx: MatrixClient;
   room: Room;
   roomId: string;
@@ -471,7 +478,8 @@ export const forgetDeliveredPaste = (nodes: Descendant[] | undefined, fileName: 
   forgetDraftPastes(nodes, (name) => name === fileName);
 
 const confirmedUploadRoot = (session: SendSession) =>
-  session.pending?.fromCompact &&
+  session.composer.fromCompact &&
+  (session.pending || session.openedThreadId === session.rootEventId) &&
   session.opensUploadThread &&
   !session.replyDraft &&
   !session.forkStart &&
@@ -492,7 +500,7 @@ const rollbackCaption = (
   const { caption, moved } = settleUploadDraft(
     draft,
     stop,
-    composer.attachments,
+    batch?.origin ?? composer.attachments,
     batch,
     destination,
     sent
@@ -508,8 +516,8 @@ const rollbackCaption = (
 
 const rollbackSession = (mx: MatrixClient, session: SendSession, stop: PendingUploadStop) => {
   const { composer, composerContext, pending } = session;
-  const root = pending ? confirmedUploadRoot(session) : undefined;
   const live = stop === 'restore';
+  const root = pending || live ? confirmedUploadRoot(session) : undefined;
   const thread = root ?? (live && pending ? session.rootEventId : undefined);
   const moved =
     thread || (live && pending && composer.sdkThread && !composer.showsContext(composerContext));
@@ -659,6 +667,7 @@ export const disposeDraftUploadSends = (mx: MatrixClient, items: TUploadItem[]):
 };
 
 export const useRoomInputSendSessionController = ({
+  fromCompact = false,
   mx,
   room,
   roomId,
@@ -1047,7 +1056,8 @@ export const useRoomInputSendSessionController = ({
                 (session.failFast || recovery?.adopted || confirmedUploadRoot(session))
               )
                 return pending.finish('restore');
-              if (recovery?.adopted) clearSendSession(mx, sendSlot, 'restore');
+              if (recovery?.adopted || confirmedUploadRoot(session))
+                clearSendSession(mx, sendSlot, 'restore');
               else {
                 // Return only the caption; any remaining attachment retry stays in this session.
                 const caption = takeSendDraftSnapshot(session.draft, 'restore', session.batch);
@@ -1064,7 +1074,7 @@ export const useRoomInputSendSessionController = ({
             const item = sessionItem(session, step.file);
             if (
               item &&
-              (pending || recovery?.adopted) &&
+              (pending || recovery?.adopted || confirmedUploadRoot(session)) &&
               !(error instanceof BeforeSendRefusedError)
             )
               session.composer.attachments.deliveryError?.(session.roomId, item, error);
@@ -1166,6 +1176,7 @@ export const useRoomInputSendSessionController = ({
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
         accountActive,
+        fromCompact,
         sdkThread: threadView && draftView === undefined && !stagedDraftKey,
         attachments,
         buildUploadMessageContent,
@@ -1398,6 +1409,10 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed,
         composer,
       });
+      if (!draft.recovery && fromCompact && session.opensUploadThread && !session.forkStart) {
+        const key = getRoomInputDraftKey(mx.getUserId() ?? '', session.roomId);
+        draft.recovery = captureUploadRecovery(store, mx, key, session.roomId);
+      }
       session.originParkKey = originParkKey;
       if (claimed) claimed.origin ??= attachments;
       activeSlot.session = session;
@@ -1467,6 +1482,7 @@ export const useRoomInputSendSessionController = ({
       composerThreadId,
       forkStart,
       stagedDraftKey,
+      fromCompact,
       takeRootModelDraft,
       draftView,
       draftParkKey,

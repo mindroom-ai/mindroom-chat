@@ -1229,6 +1229,24 @@ describe('attachment staging ownership', () => {
     });
   });
 
+  it('rebases ordinary pastes on transfer without changing explicitly scoped peers', () => {
+    const store = createStore();
+    const room = composerUploadItemsAtom(ROOM_ID, undefined);
+    const thread = composerUploadItemsAtom(ROOM_ID, 'app-thread');
+    const ordinary = createPasteItem();
+    const scoped = createPasteItem();
+    const key = getRoomInputDraftKey('@tester:example.org', ROOM_ID, '$sdk-origin');
+    const items = [ordinary, scoped];
+    const affinities = (board: typeof room) => store.get(board.rows).map((row) => row.key);
+    store.set(room, { type: 'PUT', item: ordinary, pasteKey: null });
+    store.set(room, { type: 'PUT', item: scoped, pasteKey: key });
+    store.set(thread, { type: 'PUT', item: items, from: room.rows });
+    expect(affinities(thread)).toEqual([undefined, key]);
+    store.set(room, { type: 'DETACH', files: items.map(({ file }) => file) });
+    store.set(room, { type: 'PUT', item: items, from: thread.rows, pasteKey: null });
+    expect(affinities(room)).toEqual([null, key]);
+  });
+
   it('transfers without withdrawing a claim, but explicit removal reaches detached sends', () => {
     const holder = renderHarness();
     const detached = renderHarness();

@@ -20,7 +20,6 @@ export type SendDraftSnapshot = {
 
 export type PendingUploadSend = {
   room: Room;
-  fromCompact?: boolean;
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
@@ -60,10 +59,7 @@ export const claimPendingUpload = (
   store: ReturnType<typeof createStore>,
   key: string,
   mx: MatrixClient,
-  details: Pick<
-    PendingUploadSend,
-    'room' | 'caption' | 'batch' | 'fromCompact' | 'rollback' | 'captionDraft'
-  >,
+  details: Pick<PendingUploadSend, 'room' | 'caption' | 'batch' | 'rollback' | 'captionDraft'>,
   onFinish: (stop?: PendingUploadStop) => void
 ): PendingUploadSend | undefined => {
   if (store.get(pendingUploadSendsAtom).has(key) || isClientClosed(mx)) return undefined;

@@ -683,12 +683,13 @@ const createUploadListAtom = (): StagedList => {
           return [
             {
               item,
-              key: source
-                ? source.key
-                : (action.key ??
-                  (action.pasteKey !== undefined && item.metadata.mindroomPasteAttachment
-                    ? action.pasteKey
-                    : undefined)),
+              // An explicit draft key follows its file; an ordinary paste belongs to the receiving composer.
+              key:
+                source?.key ??
+                action.key ??
+                (action.pasteKey !== undefined && item.metadata.mindroomPasteAttachment
+                  ? action.pasteKey
+                  : undefined),
             },
           ];
         });

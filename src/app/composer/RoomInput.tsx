@@ -671,7 +671,9 @@ export function RoomInput({
     },
     [mx, rootModelContext]
   );
+  const fromCompact = compact && paneView === undefined && !stagedDraftKey && !ask;
   const sessions = useRoomInputSendSessionController({
+    fromCompact,
     mx,
     room,
     roomId,
@@ -1173,7 +1175,6 @@ export function RoomInput({
           mx,
           {
             room,
-            fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
             captionDraft,
             batch,
@@ -1334,7 +1335,6 @@ export function RoomInput({
       clearModelSendWait,
       clearReplyDraft,
       commands,
-      compact,
       composer,
       deferredDraft,
       dictation,
@@ -1347,7 +1347,6 @@ export function RoomInput({
       liveSendTarget,
       midTurnSend,
       mindroomCommands,
-      paneView,
       passive,
       pendingThread,
       replyDraft,
@@ -1361,7 +1360,6 @@ export function RoomInput({
       sendTypingStatus,
       sessions,
       settlePastes,
-      stagedDraftKey,
       showCommandProblem,
       showModelSendProblem,
       store,

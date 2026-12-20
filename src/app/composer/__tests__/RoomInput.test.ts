@@ -737,12 +737,15 @@ vi.mock('../commands/useCommands', () => ({
 }));
 
 vi.mock('../commands/agentCommandQuery', () => ({ getAgentCommandQuery: () => undefined }));
-vi.mock('../RoomInputExtensions', async () => {
+vi.mock('../RoomInputExtensions', async (importOriginal) => {
+  const { isRoomInputPasteMarkerElement } =
+    await importOriginal<typeof import('../RoomInputExtensions')>();
   const { getMessageRelation } = await vi.importActual<
     typeof import('../../matrix/send/composeMessageRelation')
   >('../../matrix/send/composeMessageRelation');
 
   return {
+    isRoomInputPasteMarkerElement,
     createRoomInputPasteMarkerElement: (marker: {
       id: string;
       chars: number;
@@ -5415,6 +5418,183 @@ describe('RoomInput', () => {
     expect(getEditorText()).toBe('Next message');
     act(() => reopened.renderer.unmount());
   });
+
+  it.each(['retry', 'discard', 'retry after Back'] as const)(
+    'recovers the room paste and dictation caption together after Compact thread takeover (%s)',
+    async (action) => {
+      const fake = await import('fake-indexeddb');
+      const globals = Object.entries(fake).filter(([key]) => key.startsWith('IDB'));
+      globals.push(['indexedDB', new fake.IDBFactory()]);
+      for (const [key, value] of globals) {
+        const before = Object.getOwnPropertyDescriptor(globalThis, key);
+        Object.defineProperty(globalThis, key, { configurable: true, value });
+        onTestFinished(() => {
+          if (before) Object.defineProperty(globalThis, key, before);
+          else Reflect.deleteProperty(globalThis, key);
+        });
+      }
+      const store = createStore();
+      const room = createRoom();
+      mxState.getRoom.mockReturnValue(room);
+      const threadId = '$compact-paste-root';
+      const onRoomMessageSent = vi.fn(() => true);
+      const props = { room, pendingPane: { context: ROOM_ID }, onRoomMessageSent };
+      const roomBoard = roomIdToUploadItemsAtomFamily(ROOM_ID);
+      const threadBoard = composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
+      const roomDraft = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER_ID, ROOM_ID));
+      const threadDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey(USER_ID, ROOM_ID, threadId)
+      );
+      const { isEmptyEditor, moveCursor, resetEditor, restoreEditorContent, withInlineElements } =
+        await vi.importActual<typeof import('../../editor/utils')>('../../editor/utils');
+      const { createEditor: createSlateEditor, Transforms: realTransforms } =
+        await vi.importActual<typeof import('slate')>('slate');
+      const makeEditor = () => withInlineElements(createSlateEditor());
+      const editor = makeEditor();
+      vi.mocked(Transforms.insertFragment).mockImplementation(realTransforms.insertFragment);
+      onTestFinished(() => {
+        vi.mocked(Transforms.insertFragment).mockReset();
+      });
+      editorMocks.moveCursor.mockImplementation(moveCursor);
+      editorMocks.resetEditor.mockImplementation(resetEditor);
+      editorMocks.restoreEditorContent.mockImplementation(restoreEditorContent);
+      const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+      const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+      onTestFinished(() => serializer.mockRestore());
+      const cards = (renderer: ReactTestRenderer) =>
+        renderer.root
+          .findAllByType(UploadCardRenderer)
+          .map((card) => card.props.fileItem.file.name);
+      const { renderer: source } = await renderRoomInput(store, {
+        ...props,
+        editor: editor as never,
+      });
+      const first = new File(['first'], 'first.txt');
+      const pasted = 'Compact synthetic paste\n'.repeat(4000);
+      const words = 'Compact dictate retry';
+      const rootAck = createDeferred<{ event_id: string }>();
+      const pasteDelivery = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockReturnValueOnce(rootAck.promise)
+        .mockReturnValueOnce(pasteDelivery.promise);
+      onTestFinished(() => {
+        rootAck.resolve({ event_id: threadId });
+        pasteDelivery.resolve({ event_id: '$unused-paste' });
+      });
+      await act(async () => fileInputState.onDrop?.([first]));
+      await act(async () => {
+        await customEditorState.props!.onPaste?.(createTextPasteEvent(pasted));
+        editorOutputState.emptyEditor = isEmptyEditor(editor);
+        customEditorState.props!.onChange?.();
+      });
+      const [ordinary, paste] = store.get(roomBoard);
+      const name = paste!.file.name;
+      expect(ordinary?.file).toBe(first);
+      expect(paste!.originalFile).toBeInstanceOf(File);
+      expect(await paste!.originalFile.text()).toBe(pasted);
+      expect(getRoomInputPasteMarkerFileNames(editor.children)).toEqual(new Set([name]));
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID);
+      const storedPaste = () => keptPastes.readKeptPasteTexts(USER_ID, [name], key);
+      await vi.waitFor(async () => expect((await storedPaste()).get(name)).toBe(pasted));
+      expect(store.get(roomBoard.rows)[1]?.key).toBeNull();
+      expect(cards(source)).toEqual(['first.txt', name]);
+      dictationState.canSend = true;
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({
+        session: {
+          getJournalId: () => undefined,
+          getSnapshot: () => ({ elapsedMs: 1000 }),
+          finish: async () => ({ status: 'completed', text: words }),
+        },
+        savedSelection: null,
+      });
+      await submitComposer();
+      dictationState.canSend = false;
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      expect(sentBodies()).toEqual(['first.txt']);
+      await act(async () => rootAck.resolve({ event_id: threadId }));
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith(threadId);
+      expect(sentBodies()).toEqual(['first.txt', name]);
+      expect(mxState.sendMessage.mock.calls[1]?.[1]).toHaveProperty(
+        ['m.relates_to', 'event_id'],
+        threadId
+      );
+      const threadProps = { ...appThreadProps, room, threadId };
+      let { renderer: reply } = await renderRoomInput(store, {
+        ...threadProps,
+        editor: makeEditor() as never,
+      });
+      onTestFinished(async () => {
+        await act(() => reply.unmount());
+      });
+      await act(async () => source.unmount());
+      expect(store.get(roomBoard)).toEqual([]);
+      expect(
+        store.get(threadBoard.rows).map(({ item, key: affinity }) => [item.file.name, affinity])
+      ).toEqual([[name, undefined]]);
+
+      // The adopted session can leave X again before the pending event resolves.
+      if (action === 'retry after Back') await act(async () => reply.unmount());
+      const { renderer: back } = await renderRoomInput(store, {
+        ...props,
+        editor: makeEditor() as never,
+      });
+      onTestFinished(async () => {
+        await act(() => back.unmount());
+      });
+      if (action === 'retry after Back') {
+        expect(
+          store.get(roomBoard.rows).map(({ item, key: affinity }) => [item.file.name, affinity])
+        ).toEqual([[name, null]]);
+        expect(store.get(threadBoard.rows)).toEqual([]);
+      }
+      await act(async () => pasteDelivery.reject(new Error('Paste event refused')));
+      if (action === 'retry after Back')
+        ({ renderer: reply } = await renderRoomInput(store, {
+          ...threadProps,
+          editor: makeEditor() as never,
+        }));
+      const xKey = getRoomInputDraftKey(USER_ID, ROOM_ID, threadId);
+      await act(async () => vi.waitFor(() => expect(store.get(threadDraft)).not.toEqual([])));
+      expect(cards(reply)).toEqual([name]);
+      expect(sentBodies()).toEqual(['first.txt', name]);
+      expect(store.get(roomBoard)).toEqual([]);
+      expect(cards(back)).toEqual([]);
+      expect(store.get(roomDraft)).toEqual([]);
+      expect(
+        store.get(threadBoard.rows).map(({ item, key: affinity }) => [item.file.name, affinity])
+      ).toEqual([[name, xKey]]);
+      expect(messageBody(store.get(threadDraft), false)).toContain(words);
+      expect((await keptPastes.readKeptPasteTexts(USER_ID, [name], xKey)).get(name)).toBe(pasted);
+
+      const { editor: activeEditor, onChange } = reply.root.findByType(CustomEditor).props;
+      await act(async () => {
+        editorOutputState.emptyEditor = isEmptyEditor(activeEditor);
+        editorOutputState.plainText = messageBody(activeEditor.children, false);
+        editorOutputState.customHtml = editorOutputState.plainText;
+        onChange();
+      });
+      if (action === 'discard') {
+        const remove = reply.root.findByProps({ 'aria-label': `Remove upload ${name}` });
+        await act(async () => remove.props.onClick());
+        expect(getRoomInputPasteMarkerFileNames(activeEditor.children)).toEqual(new Set());
+        expect(messageBody(activeEditor.children, false)).toContain(words);
+        expect(sentBodies()).toEqual(['first.txt', name]);
+      } else {
+        await act(async () => getPrimarySendButton(reply).props.onClick());
+        expect(sentBodies()).toEqual(['first.txt', name, name, expect.stringContaining(words)]);
+        for (const [, event] of mxState.sendMessage.mock.calls.slice(1))
+          expect(event).toHaveProperty(['m.relates_to', 'event_id'], threadId);
+      }
+      expect(cards(reply)).toEqual([]);
+      expect(cards(back)).toEqual([]);
+      expect(store.get(threadBoard.rows)).toEqual([]);
+      expect(store.get(roomBoard.rows)).toEqual([]);
+      expect(store.get(roomDraft)).toEqual([]);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+    }
+  );
 
   it.each(['sent', 'withdrawn', 'retry'] as const)(
     'settles queued Compact dictation files on the room draft after thread adoption (%s)',
