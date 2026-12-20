@@ -17,6 +17,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { recallTargetKey } from '../search/recallSources';
 import { hasEncryptedRooms, useCommandPaletteMessages } from './useCommandPaletteMessages';
 
 type PendingSearch = {
@@ -309,8 +310,10 @@ describe('useCommandPaletteMessages', () => {
       { id: 'message:!ops:example.org:$new', snippet: 'Walrus launch plan', threadName: undefined },
       { id: 'message:!ops:example.org:$said', threadName: 'Walrus launch plan' },
     ]);
-    expect(result.current.items[0]?.titleOfThreadId).toBe(`thread:${entry.key}`);
-    expect(result.current.items[1]?.titleOfThreadId).toBeUndefined();
+    expect(result.current.items.map((item) => item.recallKey)).toEqual([
+      recallTargetKey('title', ROOM, '$root'),
+      recallTargetKey('message', ROOM, '$said'),
+    ]);
   });
 
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {

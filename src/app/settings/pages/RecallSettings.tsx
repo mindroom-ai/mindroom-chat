@@ -28,11 +28,6 @@ import {
 } from '../../search/recallSettings';
 import type { RecallProvider } from '../../search/recallProvider';
 
-const MODE_LABELS = {
-  off: 'recall.off',
-  keywords: 'recall.keywords',
-  meaning: 'recall.meaning',
-} as const;
 const MODES = ['off', 'keywords', 'meaning'] as const;
 
 export function RecallSettings({ className }: { className?: string }) {
@@ -81,7 +76,7 @@ export function RecallSettings({ className }: { className?: string }) {
                 }
               }}
             >
-              {t(MODE_LABELS[mode])}
+              {t(`recall.${mode}`)}
             </KitButton>
           ))}
         </div>
@@ -161,13 +156,15 @@ function ProviderSetup({
         }
   );
   const [key, setKey] = useState('');
-  const [status, setStatus] = useState<'testing' | 'failed'>();
-  const [checked, setChecked] = useState<{ approval: RecallApproval; provider: RecallProvider }>();
+  const [probeState, setProbeState] = useState<
+    | { status: 'testing' | 'failed' }
+    | { status: 'checked'; approval: RecallApproval; provider: RecallProvider }
+  >();
+  const checked = probeState?.status === 'checked' ? probeState : undefined;
   const probe = useRef<AbortController>(undefined);
   const reset = () => {
     probe.current?.abort();
-    setStatus(undefined);
-    setChecked(undefined);
+    setProbeState(undefined);
   };
   useEffect(() => {
     const stop = () => probe.current?.abort();
@@ -183,7 +180,7 @@ function ProviderSetup({
     probe.current = controller;
     const { signal } = controller;
     const authorize = () => !signal.aborted && !isClientDeactivated(mx);
-    setStatus('testing');
+    setProbeState({ status: 'testing' });
     try {
       const custom = choice === 'custom';
       const route = mindroom && roomAvailable ? directMindroomTransport(mx, choice) : undefined;
@@ -198,8 +195,8 @@ function ProviderSetup({
       const { destination, model, tags, signature, dimensions, provider: name } = provider;
       const info = { destination, model, tags, signature, dimensions, provider: name };
       if (authorize()) {
-        setStatus(undefined);
-        setChecked({
+        setProbeState({
+          status: 'checked',
           provider,
           approval: custom
             ? { ...info, kind: 'custom', settings: { ...settings, endpoint: destination } }
@@ -207,7 +204,7 @@ function ProviderSetup({
         });
       }
     } catch {
-      if (authorize()) setStatus('failed');
+      if (authorize()) setProbeState({ status: 'failed' });
     }
   };
   const fields = [
@@ -299,14 +296,16 @@ function ProviderSetup({
       <Text size="T200">{t('recall.disclosure')}</Text>
       <KitButton
         size="sm"
-        disabled={status === 'testing' || (choice !== 'custom' && (!mindroom || !roomAvailable))}
+        disabled={
+          probeState?.status === 'testing' || (choice !== 'custom' && (!mindroom || !roomAvailable))
+        }
         onClick={() => {
           void test();
         }}
       >
         {t('recall.test')}
       </KitButton>
-      {status === 'failed' && (
+      {probeState?.status === 'failed' && (
         <Text role="status" size="T200">
           {t('recall.unavailable')}
         </Text>

@@ -102,6 +102,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
   const words = lexical?.key === key ? lexical.ranks : [];
   const related =
     !status?.state && semantic?.key === key && semantic.provider === meaning ? semantic.ranks : [];
+  const warming = coverage.warming || lexical?.key !== key;
   const notes: CommandPaletteListNote[] = [];
   if (!titlesOnly) {
     notes.push({
@@ -114,8 +115,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         text: t('recall.semanticCoverage', { count: status.count }),
       });
     if (!navigator.onLine) notes.push({ id: 'offline', text: t('recall.offline') });
-    if (coverage.warming || lexical?.key !== key)
-      notes.push({ id: 'warming', text: t('recall.warming'), busy: true });
+    if (warming) notes.push({ id: 'warming', text: t('recall.warming'), busy: true });
     if (coverage.partial) notes.push({ id: 'partial', text: t('recall.partial') });
     if (coverage.missingKeys) notes.push({ id: 'keys', text: t('recall.missingKeys') });
     if (coverage.limited || status?.cacheLimited)
@@ -165,50 +165,43 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         if (!opened) setUnavailable(key);
         return opened;
       };
+      const row = { id: `history:${id}`, roomName: room.name, recallKey: id, openRecall: select };
       return entry.kind === 'title'
         ? [
             {
-              id: `history:${id}`,
+              ...row,
               kind: 'thread',
               roomId: entry.roomId,
               threadId: entry.eventId,
-              roomName: room.name,
               summaryText: snippet,
-              recallKey: id,
-              openRecall: select,
             },
           ]
         : [
             {
-              id: `history:${id}`,
+              ...row,
               kind: 'message',
-              roomName: room.name,
               threadName,
               senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
               snippet,
               timestamp: entry.timestamp,
               highlights,
-              recallKey: id,
               related: byMeaning,
-              openRecall: select,
             },
           ];
     }
   );
-  if (!titlesOnly && !items.length && !coverage.warming && lexical?.key === key)
-    notes.push({ id: 'no-history-hits', text: t('recall.noMatches') });
-  const actions: ExecutableCommandPaletteItem[] = titlesOnly
-    ? []
-    : [
-        {
-          id: 'recall-settings',
-          kind: 'action',
-          title: t('recall.settings'),
-          onSelect: () =>
-            settings({ initialPage: SettingsPages.StoragePage, initialSetting: 'recall' }),
-        },
-      ];
-  if (!titlesOnly && coverage.partial && roomId)
+  if (titlesOnly) return { items, notes, actions: [] };
+  if (!items.length && !warming) notes.push({ id: 'no-history-hits', text: t('recall.noMatches') });
+  const actions: ExecutableCommandPaletteItem[] = [
+    {
+      id: 'recall-settings',
+      kind: 'action',
+      title: t('recall.settings'),
+      onSelect: () =>
+        settings({ initialPage: SettingsPages.StoragePage, initialSetting: 'recall' }),
+    },
+  ];
+  if (coverage.partial && roomId)
     actions.push({
       id: 'recall-download-room',
       kind: 'action',

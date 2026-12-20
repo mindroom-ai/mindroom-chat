@@ -259,9 +259,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
           rootId && !isTitle
             ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
             : undefined,
-        // A thread's titles list once (`collapseThreadTitleHits`), as the one it has now.
-        // Its thread's row has this id (`useCommandPaletteSource`).
-        ...(isTitle && key ? { titleOfThreadId: `thread:${key}` } : {}),
         snippet: (isTitle && title) || getPlainSnippet(event, highlights, t),
         highlights,
         timestamp: event.origin_server_ts,

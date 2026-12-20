@@ -98,15 +98,13 @@ const buildMessageSection = (
   searchText: string,
   tab: CommandPaletteTab,
   t: TFunction,
-  listedIds: ReadonlySet<string>,
+  listedTitles: ReadonlySet<string>,
   localTargets: ReadonlySet<string>
 ): CommandPaletteListSection => {
   const notes: CommandPaletteListNote[] = [];
-  // A thread's title adds nothing beside that thread's own row.
   const hits = messages.items.filter(
     (item) =>
-      (!item.recallKey || !localTargets.has(item.recallKey)) &&
-      (!item.titleOfThreadId || !listedIds.has(item.titleOfThreadId))
+      !item.recallKey || (!listedTitles.has(item.recallKey) && !localTargets.has(item.recallKey))
   );
   const settled = messages.status === 'done' || messages.status === 'error';
   if (!searchText) {
@@ -374,7 +372,6 @@ export function CommandPalette({
         ];
       }
     );
-    const listed = new Set(sections.flatMap((section) => section.items.map((item) => item.id)));
     const found = new Set(
       sections.flatMap((section) =>
         section.items.flatMap((item) =>
@@ -395,7 +392,7 @@ export function CommandPalette({
     const displayed = new Set(local.flatMap((item) => item.recallKey ?? []));
     // The independent server search follows the downloaded history.
     return getCommandPaletteSectionOrder(tab, searchText.length > 0).includes('messages')
-      ? [...sections, buildMessageSection(messages, searchText, tab, t, listed, displayed)]
+      ? [...sections, buildMessageSection(messages, searchText, tab, t, found, displayed)]
       : sections;
   }, [messages, pageId, people, recall, searchText, source, t, tab]);
   const visibleSections = useMemo(

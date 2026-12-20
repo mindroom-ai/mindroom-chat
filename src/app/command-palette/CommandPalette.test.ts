@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import type { CommandPaletteMessages } from './useCommandPaletteMessages';
@@ -656,10 +657,14 @@ describe('CommandPalette', () => {
     const title = {
       ...messageHit(1),
       snippet: 'Investigate login incident',
-      titleOfThreadId: '$thread-incident',
+      recallKey: recallTargetKey('title', '!general:example.org', '$thread-incident'),
     };
     // Someone saying the same words is a message, never folded into the thread.
-    const said = { ...messageHit(2), snippet: 'Investigate login incident' };
+    const said = {
+      ...messageHit(2),
+      snippet: 'Investigate login incident',
+      recallKey: recallTargetKey('message', '!general:example.org', '$hit2'),
+    };
     setMessages({ status: 'done', items: [title, said] });
     const all = renderPalette();
     await type(all, 'login incident');
