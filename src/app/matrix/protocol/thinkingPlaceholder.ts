@@ -1,4 +1,6 @@
 import { isRecord } from '../../lib/isRecord';
+import { isToolMarkerOnlyBody } from './toolPositions';
+import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const MINDROOM_THINKING_PLACEHOLDER_BODY = 'Thinking...';
 const TEAM_THINKING_PLACEHOLDER_BODY = '🤝 Team Response: Thinking...';
@@ -30,7 +32,7 @@ export const splitWarmupSuffix = (body: unknown, suffix: unknown) => {
   return body.endsWith(separated) ? { body: body.slice(0, -separated.length), suffix } : undefined;
 };
 
-/** The normal and team wire placeholders, for a trusted agent's durable progress edit. */
+/** The normal, team and tool-only placeholders in a trusted agent's durable progress edit. */
 export const isProgressPlaceholderBody = (content: Record<string, unknown>): boolean => {
   const nested = content['m.new_content'];
   const source = isRecord(nested) ? nested : content;
@@ -42,7 +44,13 @@ export const isProgressPlaceholderBody = (content: Record<string, unknown>): boo
       : (splitWarmupSuffix(body, source[WARMUP_SUFFIX_KEY] ?? content[WARMUP_SUFFIX_KEY])?.body ??
         body);
   return (
-    visible === MINDROOM_THINKING_PLACEHOLDER_BODY || visible === TEAM_THINKING_PLACEHOLDER_BODY
+    visible === MINDROOM_THINKING_PLACEHOLDER_BODY ||
+    visible === TEAM_THINKING_PLACEHOLDER_BODY ||
+    (typeof visible === 'string' &&
+      isToolMarkerOnlyBody(
+        visible,
+        source[MINDROOM_TOOL_TRACE_KEY] ?? content[MINDROOM_TOOL_TRACE_KEY]
+      ))
   );
 };
 

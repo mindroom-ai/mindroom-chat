@@ -5,7 +5,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
-import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { registerTrustClient, setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -16,6 +16,8 @@ import {
   WORKFLOW_QUESTION_CONTENT_KEY,
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
+import { MINDROOM_TOOL_TRACE_KEY } from '../../matrix/protocol/toolTrace';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../../matrix/protocol/transcribingPlaceholder';
 import { MODEL_RESULT, MODEL_SELECTION } from '../../models/modelProtocol';
 import { indexMessageConversations, useMessageConversation } from './useMessageConversation';
@@ -692,5 +694,108 @@ it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
       latestEventId: '$poll',
       isLatestInConversation: false,
     });
+  }
+);
+
+it.each(['v2 warmup', 'v3 restored'] as const)(
+  'skips guarded %s tool-only replacements until the original row has prose',
+  (mode) => {
+    installEventContentGuard();
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
+    const room = new Room('!room:example.org', mx, USER);
+    mx.store.storeRoom(room);
+    const dispose = registerTrustClient(mx);
+    const nextAgent = '@mindroom_worker:example.org';
+    const root = message('$root');
+    const row = (id: string, ts: number, content: Record<string, unknown>, sender: string) => {
+      const event = message(id, 'm.thread', '$root', undefined, content, sender);
+      event.event.origin_server_ts = ts;
+      return event;
+    };
+    const previous = row(
+      '$previous',
+      2,
+      { body: 'I found the source; please follow up.', 'm.mentions': { user_ids: [nextAgent] } },
+      AGENT
+    );
+    const status = { msgtype: 'm.notice', 'io.mindroom.stream_status': 'streaming' };
+    const reply = row('$reply', 3, { ...status, body: 'Thinking...' }, nextAgent);
+    const marker = '🔧 `shell` [2] ⏳';
+    const skipped = { type: 'tool_call_completed', tool_name: 'lookup' };
+    const running = { type: 'tool_call_started', tool_name: 'shell' };
+    const trace = { version: 2, events: [skipped, running] };
+    const warmup = 'Loading the workspace';
+    const progress =
+      mode === 'v2 warmup'
+        ? {
+            ...status,
+            body: `${marker}\n\n${warmup}`,
+            'io.mindroom.warmup_suffix': warmup,
+            [MINDROOM_TOOL_TRACE_KEY]: trace,
+          }
+        : {
+            ...status,
+            body: 'Thinking...',
+            formatted_body: '<p>Thinking...</p>',
+            [MINDROOM_TOOL_TRACE_KEY]: {
+              version: 3,
+              placeholder_body: true,
+              events: [skipped, { ...running, body_line: 0, at: 0 }],
+            },
+          };
+    const apply = (id: string, ts: number, content: Record<string, unknown>) => {
+      const edit = message(
+        id,
+        'm.replace',
+        '$reply',
+        undefined,
+        { 'm.new_content': content },
+        nextAgent
+      );
+      edit.event.origin_server_ts = ts;
+      reply.makeReplaced(edit);
+      return edit;
+    };
+    const read = (extra: MatrixEvent[] = []) =>
+      indexMessageConversations([root, previous, reply, ...extra], undefined, { room });
+    try {
+      expect(read()(previous, '$previous')?.latestEventId).toBe('$previous');
+      const pending = apply('$tool-progress', 4, progress);
+      expect(reply.getContent().body).toBe(mode === 'v2 warmup' ? progress.body : marker);
+      expect(reply.getContent()[MINDROOM_TOOL_TRACE_KEY]).toMatchObject({ version: 2 });
+      expect(reply.getContent()[MINDROOM_TOOL_TRACE_KEY]).not.toHaveProperty('placeholder_body');
+      expect(read([pending])(previous, '$previous')?.latestEventId).toBe('$previous');
+      expect(read([pending])(reply, '$reply')).toBeUndefined();
+
+      const partial = apply('$partial', 6, {
+        ...status,
+        body: `${marker}\n\nThe first result is ready.`,
+        [MINDROOM_TOOL_TRACE_KEY]: trace,
+      });
+      expect(read([partial])(reply, '$reply')).toMatchObject({
+        latestEventId: '$reply',
+        isLatestInConversation: true,
+      });
+      const later = row('$later', 5, { body: 'A follow-up' }, USER);
+      expect(read([later, partial])(reply, '$reply')?.latestEventId).toBe('$later');
+
+      const completed = apply('$finished', 7, {
+        ...status,
+        body: marker,
+        'io.mindroom.stream_status': 'completed',
+        [MINDROOM_TOOL_TRACE_KEY]: trace,
+      });
+      expect(read([completed])(previous, '$previous')?.latestEventId).toBe('$reply');
+      const human = row(
+        '$human',
+        8,
+        { ...status, body: marker, [MINDROOM_TOOL_TRACE_KEY]: trace },
+        USER
+      );
+      expect(human.getContent()).not.toHaveProperty(MINDROOM_TOOL_TRACE_KEY);
+      expect(read([completed, human])(previous, '$previous')?.latestEventId).toBe('$human');
+    } finally {
+      dispose();
+    }
   }
 );
