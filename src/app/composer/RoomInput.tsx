@@ -1530,18 +1530,28 @@ export function RoomInput({
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
       else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
     });
-  const placeAboveComposer = ({ x, y, width, height }: RectCords, clearance: number): RectCords => {
+  const placeAboveComposer = (anchor: RectCords, clearance: number): RectCords => {
+    const composer = rootRef.current;
+    if (!composer) return anchor;
+    const { x, y, width, height } = anchor;
     const viewport = window.visualViewport;
     const visibleTop = Math.max(0, viewport?.offsetTop ?? 0);
     const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
-    const composerTop = rootRef.current?.getBoundingClientRect().top ?? y;
+    const composerTop = composer.getBoundingClientRect().top;
     // Lift only as far as the panel can fit, and keep an offscreen trigger above the keyboard.
     const top = Math.min(y, visibleBottom, Math.max(composerTop, visibleTop + clearance));
     return { x, y: top, width, height: y + height - top };
   };
   const openBoard = (tab: EmojiBoardTab, anchor: RectCords) => {
-    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     setBoardTab(tab);
+    const composer = rootRef.current;
+    if (!composer) {
+      setEmojiAnchor(anchor);
+      return;
+    }
+    const rem = Number.parseFloat(
+      getComputedStyle(composer.ownerDocument.documentElement).fontSize
+    );
     setEmojiAnchor(placeAboveComposer(anchor, EMOJI_BOARD_SIZE_REM * rem + EMOJI_BOARD_OFFSET));
   };
   const toggleFormatting = () => setFormattingOpen((open) => !open);

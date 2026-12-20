@@ -319,14 +319,15 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 
   const appHeight = () =>
     page.evaluate(() => document.documentElement.style.getPropertyValue('--app-height'));
-  for (const { height, keyboardOffset } of [
+  for (const { height, keyboardOffset, threeLines } of [
+    { height: 550, threeLines: true },
     { height: 550 },
     { height: 460 },
     { height: 844, keyboardOffset: 0 },
     { height: 844, keyboardOffset: 384 },
   ]) {
     await page.setViewportSize({ width: 390, height });
-    if (height === 550) {
+    if (threeLines) {
       // The picker fits above the buttons but not above this three-line draft.
       await text.fill('Bring the maps on Thursday.');
       await text.press('Shift+Enter');
@@ -354,6 +355,11 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
       .soft(menuBounds.y, `More actions stays in view at ${height}/${visibleTop}`)
       .toBeGreaterThanOrEqual(visibleTop);
     expect.soft(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(visibleBottom);
+    if (height === 550 && !threeLines) {
+      expect
+        .soft(menuBounds.y + menuBounds.height, 'More actions fits above the long draft at 550px')
+        .toBeLessThanOrEqual((await text.boundingBox())!.y);
+    }
     await tap(page, menu.getByRole('menuitem', { name: 'Emoji' }));
     await expect(emoji).toBeVisible();
     const { y, height: pickerHeight } = (await picker.boundingBox())!;
