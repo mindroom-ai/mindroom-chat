@@ -171,7 +171,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
 
   const { renderableEventEntries, renderableEvents, windowTimeline } = useRoomRowEntries({
     ...filters,
+    eventId,
     room,
+    subscribeRoomRecovery: engine.subscribeRoomRecovery,
     timeline,
     setTimeline,
     showThreadRepliesInRoom,

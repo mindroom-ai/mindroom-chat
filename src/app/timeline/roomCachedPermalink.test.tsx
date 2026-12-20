@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { ClientEvent, createClient, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  Direction,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { createElement, useRef, useState, type SetStateAction } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,12 +19,13 @@ import {
 } from '../event-store/cache/db';
 import { loadCachedRoomEvent } from '../event-store/cache/eventRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
-import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
 import { useRoomEventOpenController } from './roomEventOpenController';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
+import { useRoomRowEntries } from './roomTimelineRows';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 
 vi.mock(import('../event-store/cache/eventRepository'), async (importOriginal) => ({
@@ -57,6 +66,10 @@ describe('opening a saved room permalink', () => {
     const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
     const room = new Room(roomId, mx, userId, { timelineSupport: true });
     mx.store.storeRoom(room);
+    const engine = createSyncEngine({
+      mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    });
     vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
     const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Unavailable'));
     const context = vi.spyOn(mx, 'getEventTimeline').mockResolvedValue(null);
@@ -114,17 +127,21 @@ describe('opening a saved room permalink', () => {
         markLiveExpansionCandidate: () => undefined,
         onStoreThreadSummary: () => undefined,
       });
-      return getRenderableEventEntries(
-        timeline.linkedTimelines,
+      const { renderableEventEntries } = useRoomRowEntries({
+        ...filters,
+        eventId: routeEventId,
         room,
-        undefined,
-        filters.ignoredUsersSet,
-        false,
-        false,
-        false
-      ).map(({ event }) =>
-        createElement('p', { key: event.getId() }, event.getContent<{ body?: string }>().body)
-      );
+        subscribeRoomRecovery: engine.subscribeRoomRecovery,
+        timeline,
+        setTimeline,
+        showThreadRepliesInRoom: false,
+      });
+      return renderableEventEntries.map(({ event }) => {
+        const id = event.getId() ?? '';
+        const edit = getEditedEvent(id, event, room.getUnfilteredTimelineSet());
+        const { body } = getLatestMessageContent(event, edit);
+        return createElement('p', { key: id }, typeof body === 'string' ? body : undefined);
+      });
     }
     act(() => {
       renderer = create(createElement(Probe, { routeEventId: eventId }));
@@ -145,6 +162,7 @@ describe('opening a saved room permalink', () => {
       open,
       openSaved,
       mx,
+      engine,
       room,
       fetch,
       context,
@@ -183,10 +201,7 @@ describe('opening a saved room permalink', () => {
   it('removes an open saved message on an accepted sync redaction and does not reopen it', async () => {
     const cacheSessionId = createSessionId('https://example.org', '@reader:example.org');
     const view = mount(false, false, cacheSessionId);
-    const engine = createSyncEngine({
-      mx: view.mx,
-      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-    });
+    const { engine } = view;
     expect(engine.sessionId).toBe(cacheSessionId);
     const redact = (id: string, sender: string) =>
       new MatrixEvent({
@@ -232,6 +247,115 @@ describe('opening a saved room permalink', () => {
       await clearRoomCachedContent(cacheSessionId, roomId);
     }
   });
+
+  it.each(['redaction', 'edit', 'edit redaction'] as const)(
+    'paints a mounted saved message when gap recovery commits a missing %s',
+    async (change) => {
+      const cacheSessionId = createSessionId('https://example.org', '@reader:example.org');
+      const view = mount(false, false, cacheSessionId);
+      const { engine, room, mx } = view;
+      const editedBody = 'A corrected saved message.';
+      const edit = {
+        ...raw,
+        event_id: '$edit',
+        origin_server_ts: 2,
+        content: {
+          ...raw.content,
+          body: `* ${editedBody}`,
+          'm.new_content': { ...raw.content, body: editedBody },
+          'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        },
+      };
+      const redacts = change === 'edit redaction' ? edit.event_id : eventId;
+      const redaction = {
+        ...raw,
+        event_id: '$missed-redaction',
+        type: 'm.room.redaction',
+        origin_server_ts: 3,
+        redacts,
+        content: { redacts },
+      };
+      type Page = Awaited<ReturnType<typeof mx.createMessagesRequest>>;
+      let resolvePage!: (value: Page) => void;
+      const page = new Promise<Page>((resolve) => {
+        resolvePage = resolve;
+      });
+      const messages = vi.spyOn(mx, 'createMessagesRequest').mockReturnValue(page);
+      const recovered = vi.fn();
+      const stopObserve = engine.subscribeRoomRecovery(roomId, recovered);
+      const liveRedaction = vi.fn();
+      room.on(RoomEvent.Redaction, liveRedaction);
+      vi.mocked(loadCachedRoomEvent).mockImplementation(readSavedEvent);
+      const cached =
+        change === 'edit redaction'
+          ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } }
+          : raw;
+      await saveRoomEventsToCache(cacheSessionId, roomId, [cached]);
+      try {
+        await view.openSaved();
+        const displayed = room.getKnownEvent(eventId);
+        const before = change === 'edit redaction' ? editedBody : raw.content.body;
+        expect(view.shownBodies()).toEqual([before]);
+        view.setOnline.mockReturnValue(true);
+        mx.reEmitter.reEmit(room, [
+          RoomEvent.Timeline,
+          RoomEvent.TimelineReset,
+          RoomEvent.Redaction,
+        ]);
+        engine.start();
+        engine.noteRoomFocused(roomId);
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+        await act(async () => {
+          room.resetLiveTimeline('limited');
+          await room.addLiveEvents(
+            [new MatrixEvent({ ...raw, event_id: '$after-gap', origin_server_ts: 4 })],
+            { addToState: false }
+          );
+        });
+        await vi.waitFor(() =>
+          expect(messages).toHaveBeenCalledWith(
+            roomId,
+            'limited',
+            expect.any(Number),
+            Direction.Backward
+          )
+        );
+        expect(view.shownBodies()).toEqual([before]);
+
+        const recoveredEvent = change === 'edit' ? edit : redaction;
+        await act(async () => {
+          resolvePage({ start: 'limited', chunk: [recoveredEvent] });
+          await vi.waitFor(() =>
+            expect(recovered).toHaveBeenCalledWith(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  event: expect.objectContaining({ event_id: recoveredEvent.event_id }),
+                }),
+              ])
+            )
+          );
+        });
+        const stored = await readSavedEvent(cacheSessionId, roomId, eventId);
+        if (change === 'redaction') {
+          expect(displayed?.isRedacted()).toBe(true);
+          expect(stored?.content).toEqual({});
+        } else if (change === 'edit') {
+          expect(stored?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(edit.event_id);
+        } else {
+          expect(stored?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+        }
+        expect(liveRedaction).not.toHaveBeenCalled();
+        expect(room.getTimelineForEvent(eventId)).toBeNull();
+        expect(view.shownBodies()).toEqual(
+          change === 'redaction' ? [] : [change === 'edit' ? editedBody : raw.content.body]
+        );
+      } finally {
+        stopObserve();
+        engine.stop();
+        await clearRoomCachedContent(cacheSessionId, roomId);
+      }
+    }
+  );
 
   it('retains a saved row through an unrelated reset and releases it when live context arrives', async () => {
     vi.mocked(loadCachedRoomEvent).mockResolvedValue(raw);
