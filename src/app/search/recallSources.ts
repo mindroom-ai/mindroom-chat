@@ -7,7 +7,13 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import parseHtml from 'html-dom-parser';
-import type { ChildNode } from 'domhandler';
+import { isTag, type ChildNode } from 'domhandler';
+import { CALL_NOTES_KEY, CALL_ROW_KEY, readCallNotes } from '../matrix/protocol/callRow';
+import { CALL_TRANSCRIPT_KEY, readCallTranscript } from '../matrix/protocol/callTranscript';
+import {
+  WORKFLOW_QUESTION_CONTENT_KEY,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequestPreview';
 import { COMPACTION_NOTICE_CONTENT_KEY } from '../matrix/protocol/compactions';
@@ -17,13 +23,15 @@ import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachme
 import {
   getCachedLongTextContent,
   getLongTextSource,
-  LONG_TEXT_CONTINUATION_NOTE,
+  hasLongTextMetadata,
   type LongTextSource,
 } from '../matrix/protocol/longText';
 import { walkMessageProse } from '../messages/agent-run/visibleMessageProse';
 import { CANVAS_RESPONSE_KEY } from '../messages/canvas/canvasMessages';
 import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
-import { getMediaCaption } from '../messages/content/bodyUrls';
+import { getFormattedMessageBody, getMediaCaption } from '../messages/content/bodyUrls';
+import { PASTE_MARKER_ATTRIBUTE } from '../messages/pasteAttachments';
+import { customHtmlSanitizerPolicy } from '../rich-text/sanitize';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isJoined } from '../matrix/state/roomList';
@@ -31,7 +39,7 @@ import { isRoomArchived } from '../matrix/state/archivedRooms';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { getSerializedRelationEvent } from '../matrix/editEvent';
-import { trimReplyFromBody, resolveMessageEdits } from '../matrix/room';
+import { getLatestMessageContent, trimReplyFromBody, resolveMessageEdits } from '../matrix/room';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
@@ -72,15 +80,22 @@ const visibleHtml = (nodes: readonly ChildNode[], tools: boolean) => {
     text: (value) => {
       text += value;
     },
-    element: ({ name, attribs }, context, children) => {
+    element: ({ name, attribs, children: nodes }, context, children) => {
       if (
         ['mx-reply', 'script', 'style', 'template'].includes(name) ||
+        customHtmlSanitizerPolicy.allowedTags.includes(name) ||
+        PASTE_MARKER_ATTRIBUTE in attribs ||
         'hidden' in attribs ||
         'data-mx-spoiler' in attribs ||
         attribs['aria-hidden'] === 'true'
       )
         return;
-      const block = /^(p|div|li|h[1-6]|br|pre|tr|blockquote)$/.test(name);
+      if (name === 'details' && !('open' in attribs)) {
+        const summary = nodes.find((child) => isTag(child) && child.name === 'summary');
+        text += summary ? ` ${visibleHtml([summary], tools)} ` : ' ';
+        return;
+      }
+      const block = /^(p|div|li|h[1-6]|br|pre|tr|blockquote|details|summary)$/.test(name);
       if (block) text += ' ';
       children(context);
       if (block) text += ' ';
@@ -116,14 +131,48 @@ const hiddenKeys = [
   CHAT_UI_ACTION_KEY,
   CANVAS_RESPONSE_KEY,
   MINDROOM_TOOL_APPROVAL_EVENT,
+  CALL_ROW_KEY,
+  WORKFLOW_RUN_CONTENT_KEY,
+  WORKFLOW_QUESTION_CONTENT_KEY,
   'io.mindroom.handoff',
 ];
-const hidden = (content: Record<string, unknown>) => hiddenKeys.some((key) => key in content);
+const proseMode = (content: Record<string, unknown>) => {
+  if (hiddenKeys.some((key) => key in content)) return 'omit';
+  if (CALL_NOTES_KEY in content) return 'notes';
+  // Even the no-attachment fallback of an oversized voice writeback can lose its key.
+  if (
+    CALL_TRANSCRIPT_KEY in content ||
+    (typeof content.body === 'string' &&
+      /^📞 Voice call · \d+ min(?:\n|$)/.test(trimReplyFromBody(content.body)))
+  )
+    return 'omit';
+  return 'ordinary';
+};
+type ProseMode = ReturnType<typeof proseMode>;
+const compatible = (before: ProseMode, after: ProseMode) =>
+  after !== 'omit' && (before === 'ordinary' || before === after);
+
+/** Keyword snippets and both providers get only visible prose, never a hidden fallback. */
+const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAgent: boolean) => {
+  if (mode === 'notes') {
+    if (!readCallNotes(content) || readCallTranscript(content)?.source !== 'external')
+      return undefined;
+    const html = getFormattedMessageBody(content);
+    const dom = html ? parseHtml(html) : [];
+    if (!dom.some(isTag)) return undefined;
+    const text = clean(visibleHtml(dom, fromAgent));
+    // A formatted copy of the external-call wire fallback is not formatted notes.
+    return text.includes('Transcript (Others are unidentified, not the recorder):')
+      ? undefined
+      : text;
+  }
+  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+  const display = fromAgent ? withTextBodyHtmlFallback({ ...content, body }, true) : content;
+  const html = getFormattedMessageBody(display);
+  return clean(html ? visibleHtml(parseHtml(html), fromAgent) : body);
+};
 const eligibleText = (content: Record<string, unknown>, ts: number) =>
-  !hidden(content) &&
-  !isThreadSummaryContent(content) &&
-  !isAiRunStreaming(content) &&
-  !readAgentNotice(content, ts);
+  !isThreadSummaryContent(content) && !isAiRunStreaming(content) && !readAgentNotice(content, ts);
 const textType = (content: Record<string, unknown>) =>
   [MsgType.Text, MsgType.Emote, MsgType.Notice].some((type) => type === content.msgtype);
 const mediaCaption = (content: Record<string, unknown>) =>
@@ -189,8 +238,9 @@ export function projectRecallMessage(
   )
     return undefined;
   const original = event.getOriginalContent<Record<string, unknown>>();
+  const originalMode = proseMode(original);
   if (
-    hidden(original) ||
+    originalMode === 'omit' ||
     isThreadSummaryContent(original) ||
     readAgentNotice(original, event.getTs())
   )
@@ -200,28 +250,28 @@ export function projectRecallMessage(
     replacements(room, event, edits, mx)
   );
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
+  const mode = proseMode(effective);
+  if (!compatible(originalMode, mode)) return undefined;
+  // A replacement must carry its own evidence, not inherit a notes marker from an older edit.
+  if (shown && proseMode(getLatestMessageContent(event, shown)) !== mode) return undefined;
   const sidecar = getLongTextSource(effective);
-  if (sidecar && hidden(sidecar.previewContent)) return undefined;
+  const previewMode = sidecar ? proseMode(sidecar.previewContent) : mode;
+  if (previewMode === 'omit' || (!sidecar && hasLongTextMetadata(effective))) return undefined;
   if (!sidecar && !textType(effective) && !mediaCaption(effective)) return undefined;
   const fromAgent = isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);
   const build = (hydrated?: Record<string, unknown>): RecallDocument | undefined => {
-    const content = hydrated ?? sidecar?.previewContent ?? effective;
+    // Preview HTML can be regenerated from fallback which carries transcripts only marked in JSON.
+    if (sidecar && !hydrated) return undefined;
+    const content = hydrated ?? effective;
+    const hydratedMode = hydrated ? proseMode(hydrated) : mode;
     if (
+      !compatible(mode, hydratedMode) ||
+      !compatible(previewMode, hydratedMode) ||
       !eligibleText(content, event.getTs()) ||
       (hydrated && content.msgtype !== undefined && !textType(content))
     )
       return undefined;
-    const rawBody = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-    const body =
-      sidecar && !hydrated && rawBody.endsWith(LONG_TEXT_CONTINUATION_NOTE)
-        ? rawBody.slice(0, -LONG_TEXT_CONTINUATION_NOTE.length)
-        : rawBody;
-    const display = fromAgent ? withTextBodyHtmlFallback({ ...content, body }, true) : content;
-    const html =
-      display.format === 'org.matrix.custom.html' && typeof display.formatted_body === 'string'
-        ? display.formatted_body
-        : undefined;
-    const text = clean(html ? visibleHtml(parseHtml(html), fromAgent) : body);
+    const text = visibleProse(content, hydratedMode, fromAgent);
     if (!text) return undefined;
     return {
       kind: 'message',
@@ -262,13 +312,13 @@ export function projectRecallTitle(
   if (
     !readable(root, room, ignored) ||
     !readable(notice, room, ignored) ||
-    hidden(root.getOriginalContent()) ||
-    hidden(notice.getOriginalContent()) ||
+    proseMode(root.getOriginalContent()) === 'omit' ||
+    proseMode(notice.getOriginalContent()) !== 'ordinary' ||
     !isThreadSummaryContent(notice.getOriginalContent())
   )
     return undefined;
   const { shown, content } = resolveMessageEdits(notice, replacements(room, notice, edits, mx));
-  if (hidden(content) || !isThreadSummaryContent(content)) return undefined;
+  if (proseMode(content) !== 'ordinary' || !isThreadSummaryContent(content)) return undefined;
   const info = getThreadSummaryEventInfo({
     getContent: () => content,
     getId: () => notice.getId(),

@@ -4,8 +4,16 @@ import {
   buildCanvasResponseContent,
   buildCanvasResponsePreview,
 } from '../messages/canvas/canvasMessages';
+import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
+import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
+import {
+  WORKFLOW_QUESTION_CONTENT_KEY,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
 import { withLongTextSidecarMetadata } from '../matrix/protocol/longText';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { RecallIndex } from './recallIndex';
+import { getSearchResultBodySnippet } from './searchResultPreview';
 import { projectRecallMessage, projectRecallTitle, splitRecallText } from './recallSources';
 
 const roomId = '!r:example.test';
@@ -163,7 +171,7 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
   expect((await apply('$root')).find((item) => item.kind === 'title')).toBeUndefined();
 });
 
-it('indexes visible submission captions and validated long-text previews, not file names', () => {
+it('indexes visible captions and ordinary prose, not unhydrated previews or file names', () => {
   const caption = event('$caption', 'Caption prose', { 'io.mindroom.submission': {} });
   const file = { msgtype: 'm.file', url: 'mxc://example.test/blob' };
   const preview = event('$long', 'Opening lines', {
@@ -173,8 +181,12 @@ it('indexes visible submission captions and validated long-text previews, not fi
   const text = (item: MatrixEvent) =>
     projectRecallMessage(room, item, [], undefined, new Set())?.text;
   expect(text(caption)).toBe('Caption prose');
-  expect(text(preview)).toBe('Opening lines');
+  expect(text(preview)).toBeUndefined();
+  expect(text(event('$prose', 'Opening lines'))).toBe('Opening lines');
   expect(text(event('$ordinary', 'filename.txt', file))).toBeUndefined();
+  expect(text(event('$file-caption', 'Caption prose', { ...file, filename: 'notes.txt' }))).toBe(
+    'Caption prose'
+  );
 });
 
 it('omits canvas fallback text and rendered tool references', () => {
@@ -270,4 +282,167 @@ it('excludes a marked canvas sidecar before reading it and also excludes a hydra
   expect(read).not.toHaveBeenCalled();
   expect(await project(file({ body: 'Unmarked preview' }))).toBeUndefined();
   expect(read).toHaveBeenCalledOnce();
+});
+
+const turn = 'quartz handoff number';
+const heading = '📞 Voice call · 2 min';
+const transcript = {
+  duration_seconds: 120,
+  turns: [{ sender, text: turn, offset_seconds: 12 }],
+};
+const format = 'org.matrix.custom.html';
+const voice = {
+  msgtype: 'm.text',
+  body: `${heading}\n\nTranscript\n\n[0:12] Speaker: ${turn}`,
+  format,
+  formatted_body: `<p>${heading}</p><details><summary>Transcript</summary><p>[0:12] <strong>Speaker</strong>: ${turn}</p></details>`,
+  [CALL_TRANSCRIPT_KEY]: transcript,
+};
+const externalNotes = {
+  msgtype: 'm.notice',
+  body: `Release notes\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
+  format,
+  formatted_body: '<p>Release notes</p>',
+  [CALL_NOTES_KEY]: { call_id: 'call-1' },
+  [CALL_TRANSCRIPT_KEY]: {
+    ...transcript,
+    source: 'external',
+    turns: [{ ...transcript.turns[0], speaker: 'others' }],
+  },
+};
+const project = (content: Record<string, unknown> & { body: string }, edits: MatrixEvent[] = []) =>
+  projectRecallMessage(room, event('$reply', content.body, content), edits, undefined, new Set());
+
+it('omits voice writebacks and uses only formatted call notes in keyword hits and snippets', () => {
+  const index = new RecallIndex();
+  const docs = [voice, externalNotes].flatMap((content) => project(content) ?? []);
+  docs.forEach(({ text }, i) => index.put(String(i), [{ start: 0, text }]));
+  expect(docs).toHaveLength(1);
+  expect(index.search('quartz')).toEqual([]);
+  const hit = index.search('release')[0]!;
+  expect(getSearchResultBodySnippet(docs[Number(hit.key)]!.text, ['release'])).toBe(
+    'Release notes'
+  );
+});
+
+it('only reads the first direct summary of a closed disclosure and preserves open surrounding prose', () => {
+  const content = {
+    body: 'Plain fallback',
+    format,
+    formatted_body:
+      '<p>Before</p><details><p><summary>Nested</summary></p><summary>Label <span data-mx-spoiler>Secret</span></summary><summary>Duplicate</summary><p>Closed</p></details><details open><summary>Open</summary><p>Visible</p></details><p>After</p>',
+  };
+  expect(project(content)?.text).toBe('Before Label Open Visible After');
+  expect(
+    project({ ...content, formatted_body: '<details><p>Only hidden prose</p></details>' })
+  ).toBeUndefined();
+  expect(
+    project({
+      ...content,
+      formatted_body: '<think>Plan</think><span data-mindroom-paste-marker>Payload</span>Prose',
+    })?.text
+  ).toBe('Prose');
+});
+
+it('fails closed for malformed structured content, no usable HTML, and edits that strip a marker', () => {
+  const { [CALL_TRANSCRIPT_KEY]: _sidecarOnly, ...fallback } = voice;
+  for (const content of [
+    { ...fallback, formatted_body: undefined },
+    { ...voice, formatted_body: undefined },
+    { ...voice, formatted_body: '' },
+    { ...voice, formatted_body: `<p>${voice.body}</p>` },
+    { ...voice, [CALL_TRANSCRIPT_KEY]: {} },
+    { ...externalNotes, formatted_body: undefined },
+    { ...externalNotes, formatted_body: `<p>${externalNotes.body}</p>` },
+    { ...externalNotes, [CALL_NOTES_KEY]: false },
+    { ...voice, [WORKFLOW_RUN_CONTENT_KEY]: {} },
+    { ...voice, [WORKFLOW_QUESTION_CONTENT_KEY]: null },
+  ])
+    expect(project(content)).toBeUndefined();
+  const asEdit = (content: object) =>
+    event(
+      '$edit',
+      '* Edit',
+      {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', ...content },
+      },
+      sender,
+      2
+    );
+  expect(
+    project(voice, [asEdit({ body: voice.body, format, formatted_body: `<p>${voice.body}</p>` })])
+  ).toBeUndefined();
+  expect(project({ body: 'Before' }, [asEdit(externalNotes)])?.text).toBe('Release notes');
+  expect(project(externalNotes, [asEdit({ body: externalNotes.body })])).toBeUndefined();
+  expect(
+    project({ body: 'Before' }, [asEdit({ body: turn, [WORKFLOW_QUESTION_CONTENT_KEY]: {} })])
+  ).toBeUndefined();
+});
+
+it('does not index a regenerated long-text preview and applies the same policy after hydration', async () => {
+  const preview = withLongTextSidecarMetadata(
+    {
+      body: externalNotes.body,
+      format,
+      formatted_body: `<p>${externalNotes.body}</p>`,
+      [CALL_NOTES_KEY]: externalNotes[CALL_NOTES_KEY],
+      msgtype: 'm.notice',
+      url: 'mxc://example.test/blob',
+      filename: 'message-content.json',
+    },
+    50_000
+  );
+  const read = vi
+    .fn<() => Promise<Record<string, unknown> | undefined>>()
+    .mockResolvedValue(undefined);
+  const item = event('$long', externalNotes.body, preview);
+  const resolve = () => projectRecallMessage(room, item, [], undefined, new Set(), client, read);
+  expect(await resolve()).toBeUndefined();
+  read.mockResolvedValue(externalNotes);
+  expect((await resolve())?.text).toBe('Release notes');
+  read.mockResolvedValue({ ...externalNotes, formatted_body: undefined });
+  expect(await resolve()).toBeUndefined();
+  read.mockResolvedValue({ msgtype: 'm.notice', body: externalNotes.body });
+  expect(await resolve()).toBeUndefined();
+});
+
+it('keeps the fully downloaded current revision of an ordinary edited sidecar', async () => {
+  const preview = (body: string, url: string) =>
+    withLongTextSidecarMetadata(
+      {
+        body,
+        msgtype: 'm.file',
+        url,
+        filename: 'message-content.json',
+      },
+      50_000
+    );
+  const original = event('$reply', 'Old preview', preview('Old preview', 'mxc://example.test/old'));
+  const replacement = event(
+    '$edit',
+    '* Updated',
+    {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': preview('New preview', 'mxc://example.test/new'),
+    },
+    sender,
+    2
+  );
+  const result = await projectRecallMessage(
+    room,
+    original,
+    [replacement],
+    undefined,
+    new Set(),
+    client,
+    async (source) => {
+      expect(source).toMatchObject({
+        mxcUri: 'mxc://example.test/new',
+        owner: { eventId: '$reply', revisionTs: 2 },
+      });
+      return { msgtype: 'm.text', body: 'The fully downloaded edit' };
+    }
+  );
+  expect(result).toMatchObject({ text: 'The fully downloaded edit', revision: '$edit' });
 });

@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { createClient, SyncState } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/eventRepository';
 import type { RecallEntry } from './recallHistory';
+import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
+import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
+import { projectRecallMessage } from './recallSources';
 import { createRecallMeaning } from './recallMeaning';
 import { RecallProviderError, type RecallProvider } from './recallProvider';
 
@@ -135,3 +138,51 @@ it.each(['read', 'quota'])(
     }
   }
 );
+
+it('sends only projected prose through the document input shared by both providers', async () => {
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  const { runtime, entry, embed } = documentRuntime();
+  const mx = createClient({ baseUrl: 'https://matrix.example', userId: entry.sender });
+  const room = new Room(entry.roomId, mx, entry.sender);
+  const turn = 'Hidden spoken words';
+  const call = {
+    duration_seconds: 120,
+    turns: [{ sender: entry.sender, text: turn, offset_seconds: 12 }],
+  };
+  const put = (content: object) => {
+    const event = new MatrixEvent({
+      event_id: entry.eventId,
+      room_id: room.roomId,
+      sender: entry.sender,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', format: 'org.matrix.custom.html', ...content },
+    });
+    const projected = projectRecallMessage(room, event, [], undefined, new Set());
+    if (projected) runtime.put(Object.assign(entry, projected));
+  };
+  try {
+    put({
+      body: `📞 Voice call · 2 min\n\nTranscript\n\n[0:12] Speaker: ${turn}`,
+      formatted_body: `<p>📞 Voice call · 2 min</p><details><summary>Transcript</summary><p>[0:12] <strong>Speaker</strong>: ${turn}</p></details>`,
+      [CALL_TRANSCRIPT_KEY]: call,
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(embed).not.toHaveBeenCalled();
+    put({
+      msgtype: 'm.notice',
+      body: `Visible notes\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
+      formatted_body: '<p>Visible notes</p>',
+      [CALL_NOTES_KEY]: { call_id: 'call-1' },
+      [CALL_TRANSCRIPT_KEY]: { ...call, source: 'external' },
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(embed).toHaveBeenCalledExactlyOnceWith(
+      'document',
+      ['Visible notes'],
+      expect.any(AbortSignal),
+      expect.any(Function)
+    );
+  } finally {
+    runtime.stop();
+  }
+});
