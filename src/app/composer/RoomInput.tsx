@@ -149,10 +149,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
-import {
-  claimPendingUpload,
-  pendingUploadSendsAtom,
-} from './pendingUploadSend';
+import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { missingOnBoard } from './roomInputAttachmentAccess';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';

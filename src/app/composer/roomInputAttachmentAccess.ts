@@ -64,8 +64,7 @@ const createFileState = () => {
 
 // Withdrawal can reach a detached send, including across Fast Refresh or another store.
 const hot = import.meta.hot?.data as
-  | { files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>> }
-  | undefined;
+  { files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>> } | undefined;
 const files = hot?.files ?? new WeakMap<TUploadContent, ReturnType<typeof createFileState>>();
 if (hot) hot.files = files;
 
@@ -142,14 +141,20 @@ export const claimAttachmentBatch = (
   mode?: 'retain-unready'
 ) => {
   const member = (item: TUploadItem, rollbackOnly = false): BatchMember => ({ item, rollbackOnly });
-  const initial = items.map((item) => member(item, mode === 'retain-unready' && !isUploadItemReady(item)));
+  const initial = items.map((item) =>
+    member(item, mode === 'retain-unready' && !isUploadItemReady(item))
+  );
   const entries = atom(initial);
   const members = atom((get) => get(entries).map(({ item }) => item));
   let active = true;
   const update = (next: BatchMember[]) => {
     if (!active) return;
     // Cross-store subscribers can run during publication. Move the reservation first.
-    const notify = reserveFiles(batch, batch.items, next.map(({ item }) => item));
+    const notify = reserveFiles(
+      batch,
+      batch.items,
+      next.map(({ item }) => item)
+    );
     try {
       store.set(entries, next);
     } finally {
@@ -168,16 +173,29 @@ export const claimAttachmentBatch = (
     },
     /** Admitted members, including any whose preparation later failed. */
     get sendItems() {
-      return store.get(entries).flatMap(({ item, rollbackOnly }) => rollbackOnly ? [] : [item]);
+      return store.get(entries).flatMap(({ item, rollbackOnly }) => (rollbackOnly ? [] : [item]));
     },
     update: (next: TUploadItem[]) => {
-      const excluded = new Set(store.get(entries).filter(({ rollbackOnly }) => rollbackOnly).map(({ item }) => item.file));
+      const excluded = new Set(
+        store
+          .get(entries)
+          .filter(({ rollbackOnly }) => rollbackOnly)
+          .map(({ item }) => item.file)
+      );
       update(next.map((item) => member(item, excluded.has(item.file))));
     },
     replace: (file: TUploadContent, replacement?: TUploadItem) => {
       const current = store.get(entries);
       if (current.some(({ item }) => item.file === file))
-        update(current.flatMap((entry) => entry.item.file !== file ? entry : replacement ? member(replacement, entry.rollbackOnly) : []));
+        update(
+          current.flatMap((entry) =>
+            entry.item.file !== file
+              ? entry
+              : replacement
+                ? member(replacement, entry.rollbackOnly)
+                : []
+          )
+        );
     },
     settle: () => {
       if (!active) return;
@@ -199,7 +217,10 @@ export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadIte
 export const hasSendableStagedFiles = ({
   staged,
   uploads,
-}: { staged: TUploadItem[]; uploads: Upload[] }): boolean => {
+}: {
+  staged: TUploadItem[];
+  uploads: Upload[];
+}): boolean => {
   if (staged.length === 0) return false;
   const uploadByFile = new Map(uploads.map((upload) => [upload.file, upload]));
   return staged.some(
@@ -213,7 +234,11 @@ export type RoomInputAttachmentAccess = {
   /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
   snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
   upload: (file: TUploadContent) => Upload | undefined;
-  append: (roomId: string, items: TUploadItem[], scope?: { from?: StagedList; draftKey?: string }) => void;
+  append: (
+    roomId: string,
+    items: TUploadItem[],
+    scope?: { from?: StagedList; draftKey?: string }
+  ) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;

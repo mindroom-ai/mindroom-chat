@@ -576,10 +576,17 @@ export const startDetachedDictationSend = (
         const changed = new Set(toPrepare.map(({ originalFile }) => originalFile));
         const preparedFiles = new Set(prepared.map(({ file }) => file));
         const current = batch.sendItems;
-        if (current.some(({ originalFile, file }) => changed.has(originalFile) && !preparedFiles.has(file)))
+        if (
+          current.some(
+            ({ originalFile, file }) => changed.has(originalFile) && !preparedFiles.has(file)
+          )
+        )
           return { status: 'failedUpload' } as const;
         for (const item of current) {
-          if (preparedFiles.has(item.file) && store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle)
+          if (
+            preparedFiles.has(item.file) &&
+            store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle
+          )
             void uploadItem?.(item).catch(() => undefined);
         }
         ready = current.filter(isUploadItemReady);
@@ -678,7 +685,9 @@ export const startDetachedDictationSend = (
     }
 
     const effectiveRootModel =
-      skipsRootModel(textContent) && preparedStaged.items.length === 0 ? undefined : input.rootModel;
+      skipsRootModel(textContent) && preparedStaged.items.length === 0
+        ? undefined
+        : input.rootModel;
     if (input.rootModel && !effectiveRootModel) {
       input.restoreRootModelDraft?.(liveRoom, input.rootModel);
     }
@@ -850,7 +859,13 @@ export const startDetachedDictationSend = (
         settleJournal(session.completeVoiceFallback().journalId ?? journalId, isDeferredSend);
       };
 
-      if (hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.sendItems.filter(isUploadItemReady)))
+      if (
+        hasMissingPasteAttachmentForText(
+          textContent,
+          batch.pastes,
+          batch.sendItems.filter(isUploadItemReady)
+        )
+      )
         return markFailed('Could not upload pasted attachment.');
       if (!isDeferredSend) {
         if (isClientDeactivated(mx)) {

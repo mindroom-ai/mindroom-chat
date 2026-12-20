@@ -577,7 +577,10 @@ export const useRoomInputVoice = ({
               context: liveContext,
               completeWithinCall: true,
               capturedDraft: composerBundle.draft,
-              composerContext: { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId },
+              composerContext: {
+                roomId: composerBundle.roomId,
+                threadId: composerBundle.composerThreadId,
+              },
               composerAlreadyReset: composerBundle.composerReset,
               onUploadSent: (item) => {
                 if (item.file === fileItem.file) {

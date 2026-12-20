@@ -1973,7 +1973,9 @@ describe('RoomInput', () => {
     const session = createDictationSession({});
     vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file, duration: 900, waveform: [] });
     vi.spyOn(session, 'finish').mockResolvedValue({
-      status: 'failed', failedSegments: 1, completedSegments: 0,
+      status: 'failed',
+      failedSegments: 1,
+      completedSegments: 0,
     });
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
@@ -1993,7 +1995,10 @@ describe('RoomInput', () => {
     await retarget('$other-thread');
     await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/dictation' }));
     expect(sentBodies()).toEqual(['first.txt', 'second.txt', file.name]);
-    expect(mxState.sendMessage.mock.calls.at(-1)?.[1]).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+    expect(mxState.sendMessage.mock.calls.at(-1)?.[1]).toHaveProperty(
+      ['m.relates_to', 'event_id'],
+      sdk.threadId
+    );
     expect(owner.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
     await retarget(sdk.threadId);
     expect(owner.root.findByType(UploadCardRenderer).props.fileItem.file).toBe(file);
@@ -2003,28 +2008,47 @@ describe('RoomInput', () => {
   it.each(['finish', 'retry', 'voice'] as const)(
     'excludes an initially unready adopted companion from dictation delivery (%s)',
     async (action) => {
-      const { store, board, owner, second, send, caption } = await recoveredCompact({ sdkOwns: true });
+      const { store, board, owner, second, send, caption } = await recoveredCompact({
+        sdkOwns: true,
+      });
       const [companion] = store.get(board);
       expect(companion?.file).toBe(second.file);
       const wav = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
       const voice = action === 'voice';
       const compressed = createUploadItem(new File(['prepared'], 'compressed.txt'));
-      const unready = { ...companion!, prepError: toMatrixUploadError(new Error('Preparation refused'), 'create') };
-      await act(async () => store.set(board, { type: 'REPLACE', item: companion!, replacement: unready }));
+      const unready = {
+        ...companion!,
+        prepError: toMatrixUploadError(new Error('Preparation refused'), 'create'),
+      };
+      await act(async () =>
+        store.set(board, { type: 'REPLACE', item: companion!, replacement: unready })
+      );
       stageComposerText(caption);
       const session = createDictationSession({});
       const finish = createDeferred<DictationFinishResult>();
       vi.spyOn(session, 'finish').mockReturnValue(finish.promise);
       const spoken = { status: 'completed', text: 'Spoken words' } as const;
       const retry = vi.spyOn(session, 'retryFailed').mockResolvedValue(spoken);
-      vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({ file: wav, duration: 900, waveform: [] });
+      vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({
+        file: wav,
+        duration: 900,
+        waveform: [],
+      });
       dictationState.getLiveStatus.mockReturnValue('sendable');
       dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
       await act(async () => send(owner));
       dictationState.getLiveStatus.mockReturnValue('idle');
-      await act(async () => finish.resolve(action === 'finish' ? spoken : {
-        status: 'failed', failedSegments: 1, completedSegments: 0,
-      }));
+      await act(async () =>
+        finish.resolve(
+          action === 'finish'
+            ? spoken
+            : {
+                status: 'failed',
+                failedSegments: 1,
+                completedSegments: 0,
+              }
+        )
+      );
       if (action !== 'finish') {
         const [failed] = store.get(detachedDictationSendsAtom).values();
         expect(failed?.status).toBe('failed');
@@ -2138,124 +2162,122 @@ describe('RoomInput', () => {
     }
   );
 
-  it.each(['replace', 'retarget', 'remove last file', 'remove last file then replace', 'close Y with newer reply'])(
-    'returns a discarded dictation batch to its SDK thread (%s)',
-    async (action) => {
-      const {
-        store,
-        mount,
-        close,
-        source,
-        send,
-        owner,
-        sdk,
-        second,
-        draft,
-        doc,
-        key,
-        retarget,
-        caption,
-      } = await recoveredCompact({ sdkOwns: true });
-      const selected = createReplyDraft('$reply-target', {
-        rel_type: RelationType.Thread,
-        event_id: sdk.threadId,
-      });
-      const sourceReply = composerReplyDraftAtom(ROOM_ID, sdk.view);
-      await act(async () => store.set(sourceReply, selected));
-      const session = createDictationSession({});
-      vi.spyOn(session, 'finish').mockResolvedValue({
-        status: 'failed',
-        failedSegments: 1,
-        completedSegments: 0,
-        errorMessage: 'Transcription failed',
-      });
-      dictationState.getLiveStatus.mockReturnValue('sendable');
-      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+  it.each([
+    'replace',
+    'retarget',
+    'remove last file',
+    'remove last file then replace',
+    'close Y with newer reply',
+  ])('returns a discarded dictation batch to its SDK thread (%s)', async (action) => {
+    const {
+      store,
+      mount,
+      close,
+      source,
+      send,
+      owner,
+      sdk,
+      second,
+      draft,
+      doc,
+      key,
+      retarget,
+      caption,
+    } = await recoveredCompact({ sdkOwns: true });
+    const selected = createReplyDraft('$reply-target', {
+      rel_type: RelationType.Thread,
+      event_id: sdk.threadId,
+    });
+    const sourceReply = composerReplyDraftAtom(ROOM_ID, sdk.view);
+    await act(async () => store.set(sourceReply, selected));
+    const session = createDictationSession({});
+    vi.spyOn(session, 'finish').mockResolvedValue({
+      status: 'failed',
+      failedSegments: 1,
+      completedSegments: 0,
+      errorMessage: 'Transcription failed',
+    });
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    await act(async () => {
+      await send(owner);
+      editorOutputState.emptyEditor = true;
+      owner.root.findByType(CustomEditor).props.onChange();
+    });
+    const [failed] = store.get(detachedDictationSendsAtom).values();
+    expect(failed?.status).toBe('failed');
+    const replace = action.endsWith('replace') || action === 'close Y with newer reply';
+    const removeFile = action.startsWith('remove last file');
+    const view = replace ? 'replacement-sdk' : sdk.view;
+    const otherThread = '$other-thread';
+    const yReply = createReplyDraft('$y-reply', {
+      rel_type: RelationType.Thread,
+      event_id: otherThread,
+    });
+    let retry = owner;
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    if (action === 'retarget') {
+      await retarget(otherThread);
       await act(async () => {
-        await send(owner);
-        editorOutputState.emptyEditor = true;
+        stageComposerText('Independent Y');
+        editorOutputState.emptyEditor = false;
         owner.root.findByType(CustomEditor).props.onChange();
       });
-      const [failed] = store.get(detachedDictationSendsAtom).values();
-      expect(failed?.status).toBe('failed');
-      const replace = action.endsWith('replace') || action === 'close Y with newer reply';
-      const removeFile = action.startsWith('remove last file');
-      const view = replace ? 'replacement-sdk' : sdk.view;
-      const otherThread = '$other-thread';
-      const yReply = createReplyDraft('$y-reply', {
-        rel_type: RelationType.Thread,
-        event_id: otherThread,
-      });
-      let retry = owner;
-      dictationState.getLiveStatus.mockReturnValue('idle');
-      if (action === 'retarget') {
-        await retarget(otherThread);
-        await act(async () => {
-          stageComposerText('Independent Y');
-          editorOutputState.emptyEditor = false;
-          owner.root.findByType(CustomEditor).props.onChange();
-        });
-        await act(async () => send(owner));
-        expect.soft(sentBodies().at(-1)).toBe('Independent Y');
-        expect
-          .soft(mxState.sendMessage.mock.calls.at(-1)?.[1])
-          .toHaveProperty(['m.relates_to', 'event_id'], otherThread);
-        editorOutputState.emptyEditor = true;
-      }
-      if (removeFile) {
-        const card = owner.root.findByType(UploadCardRenderer);
-        await act(async () => card.props.onRemove(second.file));
-        expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
-      }
-      if (replace) {
-        if (action === 'close Y with newer reply') {
-          await retarget(otherThread);
-          expect(store.get(sourceReply)).toBeUndefined();
-          await act(async () => store.set(sourceReply, yReply));
-          expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
-        }
-        close(owner);
-        close(source);
-        const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
-          '../dictation/useRoomInputDictation'
-        );
-        const hook = vi
-          .spyOn(dictationHooks, 'useRoomInputDictation')
-          .mockImplementation(useRoomInputDictation);
-        onTestFinished(() => hook.mockRestore());
-        retry = await mount({ ...sdk, view });
-      }
-      await act(async () => failed!.discard());
-      if (action === 'retarget') {
-        expect(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBeUndefined();
-        await retarget(sdk.threadId);
-      }
-      const board = composerUploadItemsAtom(ROOM_ID, view);
+      await act(async () => send(owner));
+      expect.soft(sentBodies().at(-1)).toBe('Independent Y');
       expect
-        .soft(store.get(board).map(({ file }) => file))
-        .toEqual(removeFile ? [] : [second.file]);
-      expect.soft(store.get(draft)).toEqual(doc);
-      if (removeFile) expect.soft(store.get(captionBoardAtomFamily(key))).toBeUndefined();
-      expect.soft(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
-      if (action === 'close Y with newer reply') expect(store.get(sourceReply)).toBe(yReply);
-      await act(async () => {
-        stageComposerText(caption);
-        editorOutputState.emptyEditor = false;
-        retry.root.findByType(CustomEditor).props.onChange();
-      });
-      const beforeRetry = sentBodies().length;
-      await act(async () => send(retry));
-      expect(sentBodies().slice(beforeRetry)).toEqual(
-        removeFile ? [caption] : ['second.txt', caption]
-      );
-      const content = mxState.sendMessage.mock.calls[beforeRetry]?.[1];
-      expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
-      expect(content).toHaveProperty(
-        ['m.relates_to', 'm.in_reply_to', 'event_id'],
-        selected.eventId
-      );
+        .soft(mxState.sendMessage.mock.calls.at(-1)?.[1])
+        .toHaveProperty(['m.relates_to', 'event_id'], otherThread);
+      editorOutputState.emptyEditor = true;
     }
-  );
+    if (removeFile) {
+      const card = owner.root.findByType(UploadCardRenderer);
+      await act(async () => card.props.onRemove(second.file));
+      expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
+    }
+    if (replace) {
+      if (action === 'close Y with newer reply') {
+        await retarget(otherThread);
+        expect(store.get(sourceReply)).toBeUndefined();
+        await act(async () => store.set(sourceReply, yReply));
+        expect(sentBodies()).toEqual(['first.txt', 'second.txt']);
+      }
+      close(owner);
+      close(source);
+      const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
+        '../dictation/useRoomInputDictation'
+      );
+      const hook = vi
+        .spyOn(dictationHooks, 'useRoomInputDictation')
+        .mockImplementation(useRoomInputDictation);
+      onTestFinished(() => hook.mockRestore());
+      retry = await mount({ ...sdk, view });
+    }
+    await act(async () => failed!.discard());
+    if (action === 'retarget') {
+      expect(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBeUndefined();
+      await retarget(sdk.threadId);
+    }
+    const board = composerUploadItemsAtom(ROOM_ID, view);
+    expect.soft(store.get(board).map(({ file }) => file)).toEqual(removeFile ? [] : [second.file]);
+    expect.soft(store.get(draft)).toEqual(doc);
+    if (removeFile) expect.soft(store.get(captionBoardAtomFamily(key))).toBeUndefined();
+    expect.soft(store.get(composerReplyDraftAtom(ROOM_ID, view))).toBe(selected);
+    if (action === 'close Y with newer reply') expect(store.get(sourceReply)).toBe(yReply);
+    await act(async () => {
+      stageComposerText(caption);
+      editorOutputState.emptyEditor = false;
+      retry.root.findByType(CustomEditor).props.onChange();
+    });
+    const beforeRetry = sentBodies().length;
+    await act(async () => send(retry));
+    expect(sentBodies().slice(beforeRetry)).toEqual(
+      removeFile ? [caption] : ['second.txt', caption]
+    );
+    const content = mxState.sendMessage.mock.calls[beforeRetry]?.[1];
+    expect(content).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
+    expect(content).toHaveProperty(['m.relates_to', 'm.in_reply_to', 'event_id'], selected.eventId);
+  });
 
   it.each([
     'plain reject',
@@ -5903,7 +5925,10 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     await act(async () => {
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [removedItem.file] });
+      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
+        type: 'WITHDRAW',
+        files: [removedItem.file],
+      });
       const [addedItem] = await createRoomUploadItems([added], createRoom(ROOM_ID, true));
       if (!addedItem) throw new Error('Expected encrypted attachment item');
       stageUploadItems(store, [addedItem], [addedItem.file]);
@@ -7083,7 +7108,10 @@ describe('RoomInput', () => {
       if (change === 'account exit') {
         await act(async () => {
           // The file is removed while its retry is in flight, so only the recording remains.
-          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [item.file] });
+          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
+            type: 'WITHDRAW',
+            files: [item.file],
+          });
           forgetComposerStateOfSession(store);
         });
       }
@@ -8496,7 +8524,10 @@ describe('RoomInput', () => {
       // The page moves to another room, and the room's composer, shown again, drops the file.
       await updateRoomInput(renderer, store, { roomId: OTHER_ROOM_ID, keyedRoomSubtree: true });
       await act(async () => {
-        store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [staged.file] });
+        store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
+          type: 'WITHDRAW',
+          files: [staged.file],
+        });
       });
       await act(async () => {
         upload.resolve({ content_uri: 'mxc://mindroom/voice' });
@@ -10709,7 +10740,10 @@ describe('RoomInput media compression send and voice invariants', () => {
 
     store.set(settingsAtom, { mediaCompression: 'balanced', autoZipLargeFiles: true } as never);
     await act(async () => {
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [staged().file] });
+      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
+        type: 'WITHDRAW',
+        files: staged().map(({ file }) => file),
+      });
       fileInputState.onDrop?.([largeJson]);
       await Promise.resolve();
     });

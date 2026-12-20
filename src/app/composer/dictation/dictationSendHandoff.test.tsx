@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-import {
-  claimAttachmentBatch,
-  isAttachmentClaimed,
-} from '../roomInputAttachmentAccess';
+import { claimAttachmentBatch, isAttachmentClaimed } from '../roomInputAttachmentAccess';
 import { composerUploadItemsAtom } from '../roomInputDrafts';
 import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -2686,87 +2683,94 @@ describe('dictationSendHandoff', () => {
     }
   );
 
-  it.each([false, true])('never sends a companion that was still compressing at capture (adopted: %s)', async (adopted) => {
-    const store = createStore();
-    const room = makeRoom('!video-room:example.org', 'Video Room', true);
-    const rawVideo = new File(['raw'], 'clip.mov', { type: 'video/quicktime' });
-    const readyShot = new File(['enc'], 'shot.png', { type: 'application/octet-stream' });
-    const placeholder: TUploadItem = {
-      file: rawVideo,
-      originalFile: rawVideo,
-      encInfo: undefined,
-      metadata: { markedAsSpoiler: false },
-      compression: {
-        status: 'compressing',
-        progressAtom: atom(0.4),
-        cancel: vi.fn(),
-        useOriginal: vi.fn(),
-      },
-    };
-    const readyItem: TUploadItem = {
-      file: readyShot,
-      originalFile: new File(['img'], 'shot.png', { type: 'image/png' }),
-      encInfo: { v: 'v2' } as never,
-      metadata: { markedAsSpoiler: false },
-    };
-    const staged: TUploadItem[] = [placeholder, readyItem];
-    const { access: attachments, getEnrolled, replace } = makeAttachmentAccess(staged, store);
+  it.each([false, true])(
+    'never sends a companion that was still compressing at capture (adopted: %s)',
+    async (adopted) => {
+      const store = createStore();
+      const room = makeRoom('!video-room:example.org', 'Video Room', true);
+      const rawVideo = new File(['raw'], 'clip.mov', { type: 'video/quicktime' });
+      const readyShot = new File(['enc'], 'shot.png', { type: 'application/octet-stream' });
+      const placeholder: TUploadItem = {
+        file: rawVideo,
+        originalFile: rawVideo,
+        encInfo: undefined,
+        metadata: { markedAsSpoiler: false },
+        compression: {
+          status: 'compressing',
+          progressAtom: atom(0.4),
+          cancel: vi.fn(),
+          useOriginal: vi.fn(),
+        },
+      };
+      const readyItem: TUploadItem = {
+        file: readyShot,
+        originalFile: new File(['img'], 'shot.png', { type: 'image/png' }),
+        encInfo: { v: 'v2' } as never,
+        metadata: { markedAsSpoiler: false },
+      };
+      const staged: TUploadItem[] = [placeholder, readyItem];
+      const { access: attachments, getEnrolled, replace } = makeAttachmentAccess(staged, store);
 
-    const uploadItem = vi.fn(async () => 'mxc://example.org/shot');
-    const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
-      async (options) => options?.batch?.settle()
-    );
-    const editor = withInlineElements(createEditor());
-    editor.children = makeDoc();
-    const s = makeMockSession();
+      const uploadItem = vi.fn(async () => 'mxc://example.org/shot');
+      const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
+        async (options) => options?.batch?.settle()
+      );
+      const editor = withInlineElements(createEditor());
+      editor.children = makeDoc();
+      const s = makeMockSession();
 
-    const input = makeStartInput({
+      const input = makeStartInput({
         store,
         room,
         session: s.session,
         ownerKey: getRoomInputDraftKey('@alice:example.org', room.roomId),
         attachments,
         sessions: { startSendSession, restoreText: vi.fn() },
-    });
-    handoffComposerDictationSend({
-      ...input,
-      recovery: adopted ? {
-        adopted: true,
-        store,
-        mx: input.mx,
-        key: input.draftKey,
+      });
+      handoffComposerDictationSend({
+        ...input,
+        recovery: adopted
+          ? {
+              adopted: true,
+              store,
+              mx: input.mx,
+              key: input.draftKey,
+              roomId: room.roomId,
+              sameAccount: () => true,
+              mayRecover: () => true,
+            }
+          : undefined,
+        editor,
+        room,
         roomId: room.roomId,
-        sameAccount: () => true,
-        mayRecover: () => true,
-      } : undefined,
-      editor,
-      room,
-      roomId: room.roomId,
-      threadingEnabled: true,
-      commands: {},
-      mindroomCommands: [],
-      takeRootModelDraft: () => undefined,
-      createVoiceUploadItems: defaultCreateVoiceUploadItems(),
-      uploadItem,
-      clearReplyDraft: vi.fn(),
-      resetComposer: vi.fn(),
-      stopTyping: vi.fn(),
-    });
+        threadingEnabled: true,
+        commands: {},
+        mindroomCommands: [],
+        takeRootModelDraft: () => undefined,
+        createVoiceUploadItems: defaultCreateVoiceUploadItems(),
+        uploadItem,
+        clearReplyDraft: vi.fn(),
+        resetComposer: vi.fn(),
+        stopTyping: vi.fn(),
+      });
 
-    expect(getEnrolled()).toEqual(adopted ? [placeholder, readyItem] : [readyItem]);
-    expect(uploadItem).toHaveBeenCalledTimes(1);
-    expect(uploadItem).toHaveBeenCalledWith(readyItem);
+      expect(getEnrolled()).toEqual(adopted ? [placeholder, readyItem] : [readyItem]);
+      expect(uploadItem).toHaveBeenCalledTimes(1);
+      expect(uploadItem).toHaveBeenCalledWith(readyItem);
 
-    const compressed = makeFileItem('clip.mp4');
-    await act(async () => {
-      replace(placeholder, compressed);
-      s.resolveFinish({ status: 'completed', text: 'Check the attachment' });
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.sendItems).toEqual([readyItem]);
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual(adopted ? [compressed, readyItem] : [readyItem]);
-  });
+      const compressed = makeFileItem('clip.mp4');
+      await act(async () => {
+        replace(placeholder, compressed);
+        s.resolveFinish({ status: 'completed', text: 'Check the attachment' });
+        await Promise.resolve();
+      });
+      await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.sendItems).toEqual([readyItem]);
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual(
+        adopted ? [compressed, readyItem] : [readyItem]
+      );
+    }
+  );
 
   it('sends failed detached dictation as voice with companion text, missingAudioPartialText, attachment, rootModel, and midTurnMode, settling journal on composer handoff', async () => {
     const store = createStore();
@@ -3519,10 +3523,18 @@ describe('dictationSendHandoff', () => {
       options?.batch?.settle();
     });
     const speech = makeMockSession();
-    startDetachedDictationSend(makeStartInput({
-      store, room, session: speech.session, stagedSnapshot: items, attachments: access,
-      prepareAttachmentsForSend, uploadItem, sessions: { startSendSession, restoreText: vi.fn() },
-    }));
+    startDetachedDictationSend(
+      makeStartInput({
+        store,
+        room,
+        session: speech.session,
+        stagedSnapshot: items,
+        attachments: access,
+        prepareAttachmentsForSend,
+        uploadItem,
+        sessions: { startSendSession, restoreText: vi.fn() },
+      })
+    );
     await act(async () => speech.resolveFinish({ status: 'completed', text: 'Send files' }));
     expect(prepareAttachmentsForSend).toHaveBeenCalledOnce();
     const spoiler = { ...prepared[0]!, metadata: { markedAsSpoiler: true } };

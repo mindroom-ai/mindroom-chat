@@ -676,7 +676,10 @@ const createUploadListAtom = (): StagedList => {
               item,
               key: source
                 ? source.key
-                : (action.key ?? (item.metadata.mindroomPasteAttachment ? action.pasteKey : undefined)),
+                : (action.key ??
+                  (action.pasteKey !== undefined && item.metadata.mindroomPasteAttachment
+                    ? action.pasteKey
+                    : undefined)),
             };
           });
         if (added.length) set(rows, [...current, ...added]);
@@ -772,13 +775,17 @@ export const parkUploadDraft = (
     : !fragment.length
       ? earlierCaption
       : [...earlierCaption, ...fragment];
-  const nextItems = previous && items.length ? [...previous.items, ...items] : (previous?.items ?? items);
+  const nextItems =
+    previous && items.length ? [...previous.items, ...items] : (previous?.items ?? items);
   const nextReply = !earlierCaption.length
-    ? (fragment.length ? reply : undefined)
+    ? fragment.length
+      ? reply
+      : undefined
     : !fragment.length && previous?.fragment === earlierCaption
       ? previous.reply
       : undefined;
-  if (nextItems.length || nextReply) store.set(parked, { items: nextItems, fragment: merged, reply: nextReply });
+  if (nextItems.length || nextReply)
+    store.set(parked, { items: nextItems, fragment: merged, reply: nextReply });
   else if (previous) store.set(parked, undefined);
   if (fragment.length)
     store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
@@ -787,8 +794,10 @@ export const parkUploadDraft = (
 // Reading a retired slot by key would recreate it in the atom family.
 const isRetiredReplySlot = (roomId: string, reply: RecoverableReply): boolean => {
   const sourceKey = composerStateKey(roomId, reply.view);
-  return ![...roomIdToReplyDraftAtomFamily.getParams()].includes(sourceKey) ||
-    roomIdToReplyDraftAtomFamily(sourceKey) !== reply.atom;
+  return (
+    ![...roomIdToReplyDraftAtomFamily.getParams()].includes(sourceKey) ||
+    roomIdToReplyDraftAtomFamily(sourceKey) !== reply.atom
+  );
 };
 
 /** Bind the cards before publishing their shared caption. */
@@ -807,9 +816,7 @@ export const adoptUploadDraft = (
   if (
     typeof roomId === 'string' &&
     reply &&
-    (reply.taken ||
-      (store.get(reply.atom) === reply.value &&
-        isRetiredReplySlot(roomId, reply)))
+    (reply.taken || (store.get(reply.atom) === reply.value && isRetiredReplySlot(roomId, reply)))
   ) {
     // A reply left on a live source still belongs to that composer.
     store.set(composerReplyDraftAtom(roomId, view), (current) => current ?? reply.value);

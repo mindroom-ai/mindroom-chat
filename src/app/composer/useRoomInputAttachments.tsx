@@ -287,8 +287,7 @@ export const useRoomInputAttachments = ({
   );
 
   const visibleOnBoard = useCallback(
-    (board: StagedList) =>
-      uploadItemsForDraft(store.get, board, current.current.draftKey),
+    (board: StagedList) => uploadItemsForDraft(store.get, board, current.current.draftKey),
     [store]
   );
 
@@ -894,7 +893,10 @@ export const useRoomInputAttachments = ({
         store.set(getTargetAtom(pasteRoomId), {
           type: 'PUT',
           item: items,
-          pasteKey: !durable && pasteRoomId === current.current.roomId ? (pasteDraftKey ?? null) : undefined,
+          pasteKey:
+            !durable && pasteRoomId === current.current.roomId
+              ? (pasteDraftKey ?? null)
+              : undefined,
         });
         keepNames(pasteRoomId);
         if (destination) {
