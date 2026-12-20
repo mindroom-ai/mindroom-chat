@@ -365,9 +365,12 @@ test('clicking a partially clipped Effort action opens its levels without moving
   const scroll = grid.locator('..');
   const viewport = (await scroll.boundingBox())!;
   // Clip the upper half of the row so that showing the whole row would move Effort down.
-  await scroll.evaluate((element, offset) => {
-    element.scrollTop += offset;
-  }, row.y + row.height / 2 - viewport.y);
+  await scroll.evaluate(
+    (element, offset) => {
+      element.scrollTop += offset;
+    },
+    row.y + row.height / 2 - viewport.y
+  );
   const box = (await action.boundingBox())!;
   expect(box.y).toBeLessThan(viewport.y);
   const point = { x: box.x + box.width / 2, y: viewport.y + 3 };
