@@ -327,10 +327,15 @@ test.describe('persistent thread navigation', () => {
     const panel = page.getByTestId('resizable-page-nav');
     await panel.locator('[role="separator"][aria-orientation="vertical"]').press('Home');
     await expect(panel).toHaveCSS('width', '200px');
+    const outsideTitle = 'Abertos em outros lugares';
     const outside = dock(page).getByRole('link', {
-      name: 'Precisam de você em outros lugares 1',
+      name: `${outsideTitle} 1`,
       exact: true,
     });
+    const title = outside.getByText(outsideTitle, { exact: true });
+    await expect
+      .poll(() => title.evaluate(textFits), 'the localized title exceeds its available width')
+      .toBe(false);
     const digitIsHittable = await outside.getByText(/1$/).evaluate((label) => {
       const text = label.lastChild!;
       const end = text.textContent!.length;
