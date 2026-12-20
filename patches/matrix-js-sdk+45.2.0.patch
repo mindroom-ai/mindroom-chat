@@ -13143,7 +13143,7 @@ index 1c0d544..bceb7f5 100644
       * Set whether to trust other user's signatures of their devices.
       *
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
-index 08426ee..4e58e28 100644
+index 08426ee..766add7 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
 @@ -1,4 +1,4 @@
@@ -13156,19 +13156,19 @@ index 08426ee..4e58e28 100644
      private readonly logger;
      private readonly olmMachine;
      private readonly http;
-+    private keyQueryTail;
++    private readonly pendingKeyQueries;
      constructor(logger: Logger, olmMachine: OlmMachine, http: MatrixHttpApi<IHttpOpts & {
          onlyData: true;
      }>);
      makeOutgoingRequest<T>(msg: OutgoingRequest | UploadSigningKeysRequest | PutDehydratedDeviceRequest, uiaCallback?: UIAuthCallback<T>): Promise<void>;
 +    refreshDeviceIdentityKey(query: KeysQueryRequest, userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined>;
-+    private serializeKeyQuery;
++    private trackKeyQuery;
 +    private markRequestAsSent;
      /**
       * Send the HTTP request for a `ToDeviceRequest`
       *
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
-index 2813aee..0568b2a 100644
+index 2813aee..b5e4cf5 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
 @@ -19,6 +19,7 @@ import { KeysBackupRequest, KeysClaimRequest, KeysQueryRequest, KeysUploadReques
@@ -13183,31 +13183,45 @@ index 2813aee..0568b2a 100644
      this.logger = logger;
      this.olmMachine = olmMachine;
      this.http = http;
-+    this.keyQueryTail = Promise.resolve();
++    this.pendingKeyQueries = new Map();
    }
    async makeOutgoingRequest(msg, uiaCallback) {
      let resp;
-@@ -48,7 +50,10 @@ export class OutgoingRequestProcessor {
+@@ -48,7 +50,11 @@ export class OutgoingRequestProcessor {
      if (msg instanceof KeysUploadRequest) {
        resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/upload", {}, msg.body);
      } else if (msg instanceof KeysQueryRequest) {
 -      resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
-+      return this.serializeKeyQuery(async () => {
-+        const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
++      const body = msg.body;
++      return this.trackKeyQuery(userId => Object.hasOwn(JSON.parse(body).device_keys, userId), async () => {
++        const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, body);
 +        await this.markRequestAsSent(msg, response);
 +      });
      } else if (msg instanceof KeysClaimRequest) {
        resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/claim", {}, msg.body);
      } else if (msg instanceof SignatureUploadRequest) {
-@@ -75,6 +80,31 @@ export class OutgoingRequestProcessor {
+@@ -75,6 +81,48 @@ export class OutgoingRequestProcessor {
        this.logger.warn("Unsupported outgoing message", Object.getPrototypeOf(msg));
        resp = "";
      }
 +    await this.markRequestAsSent(msg, resp);
 +  }
-+  refreshDeviceIdentityKey(query, userId, deviceId, signal) {
-+    return this.serializeKeyQuery(async () => {
-+      signal.throwIfAborted();
++  async refreshDeviceIdentityKey(query, userId, deviceId, signal) {
++    const aborted = Promise.withResolvers();
++    const wake = () => aborted.resolve();
++    signal.addEventListener("abort", wake, { once: true });
++    try {
++      // Ordinary requests never wait here. Drain only overlapping writes before dispatching the refresh.
++      while (!signal.aborted) {
++        const earlier = [...this.pendingKeyQueries].filter(([, includes]) => includes(userId));
++        if (earlier.length === 0) break;
++        await Promise.race([Promise.all(earlier.map(([done]) => done)), aborted.promise]);
++      }
++    } finally {
++      signal.removeEventListener("abort", wake);
++    }
++    signal.throwIfAborted();
++    return this.trackKeyQuery(target => target === userId, async () => {
 +      const raw = await this.rawJsonRequest(Method.Post, "/_matrix/client/v3/keys/query", {}, query.body, signal);
 +      signal.throwIfAborted();
 +      const response = JSON.parse(raw);
@@ -13221,17 +13235,21 @@ index 2813aee..0568b2a 100644
 +    });
 +  }
 +
-+  // An older query must not finish applying after a fresh query. Only /keys/query uses this lane.
-+  serializeKeyQuery(task) {
-+    const pending = this.keyQueryTail.then(task);
-+    this.keyQueryTail = pending.then(() => undefined, () => undefined);
-+    return pending;
++  async trackKeyQuery(includes, task) {
++    const done = Promise.withResolvers();
++    this.pendingKeyQueries.set(done.promise, includes);
++    try {
++      return await task();
++    } finally {
++      this.pendingKeyQueries.delete(done.promise);
++      done.resolve();
++    }
 +  }
 +  async markRequestAsSent(msg, resp) {
      if (msg.id) {
        try {
          await logDuration(this.logger, `Mark Request as sent ${msg.type}`, async () => {
-@@ -146,7 +176,7 @@ export class OutgoingRequestProcessor {
+@@ -146,7 +194,7 @@ export class OutgoingRequestProcessor {
        }
      }
    }
@@ -13240,7 +13258,7 @@ index 2813aee..0568b2a 100644
      const opts = {
        // inhibit the JSON stringification and parsing within HttpApi.
        json: false,
-@@ -161,7 +191,8 @@ export class OutgoingRequestProcessor {
+@@ -161,7 +209,8 @@ export class OutgoingRequestProcessor {
        // request loop (cf https://github.com/element-hq/element-web/issues/29534).
        //
        // (XXX: should we do this in the whole of the js-sdk?)
@@ -13269,7 +13287,7 @@ index 218e6e1..dda9d43 100644
       * Set whether to trust other user's signatures of their devices.
       *
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts b/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
-index 83ae208..5b36fa4 100644
+index 83ae208..77c2bed 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
 +++ b/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
 @@ -33,6 +33,8 @@ import { calculateRetryBackoff, type IHttpOpts, type MatrixHttpApi, Method } fro
@@ -13277,7 +13295,7 @@ index 83ae208..5b36fa4 100644
  import { type AuthDict, type UIAuthCallback } from "../interactive-auth.ts";
  import { ToDeviceMessageId } from "../@types/event.ts";
 +import { isRecord } from "../@types/type-guards.ts";
-+import type { IDownloadKeyResult } from "../client.ts";
++import type { IDownloadKeyResult, IQueryKeysRequest } from "../client.ts";
  import { UnstablePrefix as DehydrationUnstablePrefix } from "./DehydratedDeviceManager.ts";
  
  /**
@@ -13285,38 +13303,55 @@ index 83ae208..5b36fa4 100644
   * @internal
   */
  export class OutgoingRequestProcessor {
-+    private keyQueryTail = Promise.resolve();
++    private readonly pendingKeyQueries = new Map<Promise<void>, (userId: string) => boolean>();
 +
      public constructor(
          private readonly logger: Logger,
          private readonly olmMachine: OlmMachine,
-@@ -66,7 +70,10 @@ export class OutgoingRequestProcessor {
+@@ -66,7 +70,14 @@ export class OutgoingRequestProcessor {
          if (msg instanceof KeysUploadRequest) {
              resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/upload", {}, msg.body);
          } else if (msg instanceof KeysQueryRequest) {
 -            resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
-+            return this.serializeKeyQuery(async () => {
-+                const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
-+                await this.markRequestAsSent(msg, response);
-+            });
++            const body = msg.body;
++            return this.trackKeyQuery(
++                (userId) => Object.hasOwn((JSON.parse(body) as IQueryKeysRequest).device_keys, userId),
++                async () => {
++                    const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, body);
++                    await this.markRequestAsSent(msg, response);
++                },
++            );
          } else if (msg instanceof KeysClaimRequest) {
              resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/claim", {}, msg.body);
          } else if (msg instanceof SignatureUploadRequest) {
-@@ -105,6 +112,41 @@ export class OutgoingRequestProcessor {
+@@ -105,6 +116,58 @@ export class OutgoingRequestProcessor {
              resp = "";
          }
  
 +        await this.markRequestAsSent(msg, resp);
 +    }
 +
-+    public refreshDeviceIdentityKey(
++    public async refreshDeviceIdentityKey(
 +        query: KeysQueryRequest,
 +        userId: string,
 +        deviceId: string,
 +        signal: AbortSignal,
 +    ): Promise<string | undefined> {
-+        return this.serializeKeyQuery(async () => {
-+            signal.throwIfAborted();
++        const aborted = Promise.withResolvers<void>();
++        const wake = () => aborted.resolve();
++        signal.addEventListener("abort", wake, { once: true });
++        try {
++            // Ordinary requests never wait here. Drain only overlapping writes before dispatching the refresh.
++            while (!signal.aborted) {
++                const earlier = [...this.pendingKeyQueries].filter(([, includes]) => includes(userId));
++                if (earlier.length === 0) break;
++                await Promise.race([Promise.all(earlier.map(([done]) => done)), aborted.promise]);
++            }
++        } finally {
++            signal.removeEventListener("abort", wake);
++        }
++        signal.throwIfAborted();
++        return this.trackKeyQuery((target) => target === userId, async () => {
 +            const raw = await this.rawJsonRequest(Method.Post, "/_matrix/client/v3/keys/query", {}, query.body, signal);
 +            signal.throwIfAborted();
 +            const response: IDownloadKeyResult = JSON.parse(raw);
@@ -13333,18 +13368,22 @@ index 83ae208..5b36fa4 100644
 +        });
 +    }
 +
-+    // An older query must not finish applying after a fresh query. Only /keys/query uses this lane.
-+    private serializeKeyQuery<T>(task: () => Promise<T>): Promise<T> {
-+        const pending = this.keyQueryTail.then(task);
-+        this.keyQueryTail = pending.then(() => undefined, () => undefined);
-+        return pending;
++    private async trackKeyQuery<T>(includes: (userId: string) => boolean, task: () => Promise<T>): Promise<T> {
++        const done = Promise.withResolvers<void>();
++        this.pendingKeyQueries.set(done.promise, includes);
++        try {
++            return await task();
++        } finally {
++            this.pendingKeyQueries.delete(done.promise);
++            done.resolve();
++        }
 +    }
 +
 +    private async markRequestAsSent(msg: OutgoingRequest, resp: string): Promise<void> {
          if (msg.id) {
              try {
                  await logDuration(this.logger, `Mark Request as sent ${msg.type}`, async () => {
-@@ -206,7 +248,13 @@ export class OutgoingRequestProcessor {
+@@ -206,7 +269,13 @@ export class OutgoingRequestProcessor {
          }
      }
  
@@ -13359,7 +13398,7 @@ index 83ae208..5b36fa4 100644
          const opts = {
              // inhibit the JSON stringification and parsing within HttpApi.
              json: false,
-@@ -225,6 +273,7 @@ export class OutgoingRequestProcessor {
+@@ -225,6 +294,7 @@ export class OutgoingRequestProcessor {
              //
              // (XXX: should we do this in the whole of the js-sdk?)
              localTimeoutMs: 60000,
