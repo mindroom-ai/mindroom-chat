@@ -45,6 +45,7 @@ import { useRoomPaginationCommandController } from './roomPaginationCommandContr
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
 import { useRoomCachedBackState } from './useRoomCachedBackState';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
+import { useCachedRoomPermalinkRecovery } from './roomCachedPermalink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
 import { type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
@@ -168,12 +169,17 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     useThreadOverviewRefreshCounter(room, undefined, listenedOverview);
   const rederiveRoomRows = useCallback(() => setTimeline((c) => ({ ...c })), [setTimeline]);
   useRoomThreadDeleted(room, rederiveRoomRows);
+  useCachedRoomPermalinkRecovery(
+    room,
+    eventId,
+    timeline,
+    engine.subscribeRoomRecovery,
+    rederiveRoomRows
+  );
 
   const { renderableEventEntries, renderableEvents, windowTimeline } = useRoomRowEntries({
     ...filters,
-    eventId,
     room,
-    subscribeRoomRecovery: engine.subscribeRoomRecovery,
     timeline,
     setTimeline,
     showThreadRepliesInRoom,

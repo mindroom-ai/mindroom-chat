@@ -9,7 +9,7 @@ import {
   RoomEvent,
   SyncState,
 } from 'matrix-js-sdk';
-import { createElement, useRef, useState, type SetStateAction } from 'react';
+import { createElement, useCallback, useRef, useState, type SetStateAction } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -23,6 +23,7 @@ import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelin
 import { receiptReadTs } from '../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
+import { useCachedRoomPermalinkRecovery } from './roomCachedPermalink';
 import { useRoomEventOpenController } from './roomEventOpenController';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomRowEntries } from './roomTimelineRows';
@@ -127,11 +128,17 @@ describe('opening a saved room permalink', () => {
         markLiveExpansionCandidate: () => undefined,
         onStoreThreadSummary: () => undefined,
       });
+      const repaint = useCallback(() => setTimeline((current) => ({ ...current })), []);
+      useCachedRoomPermalinkRecovery(
+        room,
+        routeEventId,
+        timeline,
+        engine.subscribeRoomRecovery,
+        repaint
+      );
       const { renderableEventEntries } = useRoomRowEntries({
         ...filters,
-        eventId: routeEventId,
         room,
-        subscribeRoomRecovery: engine.subscribeRoomRecovery,
         timeline,
         setTimeline,
         showThreadRepliesInRoom: false,
@@ -248,7 +255,13 @@ describe('opening a saved room permalink', () => {
     }
   });
 
-  it.each(['redaction', 'edit', 'edit redaction'] as const)(
+  it.each([
+    'redaction',
+    'edit',
+    'edit redaction',
+    'older edit redaction',
+    'rejected edit redaction',
+  ] as const)(
     'paints a mounted saved message when gap recovery commits a missing %s',
     async (change) => {
       const cacheSessionId = createSessionId('https://example.org', '@reader:example.org');
@@ -266,13 +279,17 @@ describe('opening a saved room permalink', () => {
           'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
         },
       };
-      const redacts = change === 'edit redaction' ? edit.event_id : eventId;
+      const hasEdit = change.endsWith('edit redaction');
+      const rejected = change === 'rejected edit redaction';
+      const redacts =
+        change === 'older edit redaction' ? '$older' : hasEdit ? edit.event_id : eventId;
       const redaction = {
         ...raw,
         event_id: '$missed-redaction',
         type: 'm.room.redaction',
+        sender: rejected ? '@visitor:elsewhere.org' : raw.sender,
         origin_server_ts: 3,
-        redacts,
+        ...(change === 'redaction' ? { redacts } : {}),
         content: { redacts },
       };
       type Page = Awaited<ReturnType<typeof mx.createMessagesRequest>>;
@@ -286,15 +303,12 @@ describe('opening a saved room permalink', () => {
       const liveRedaction = vi.fn();
       room.on(RoomEvent.Redaction, liveRedaction);
       vi.mocked(loadCachedRoomEvent).mockImplementation(readSavedEvent);
-      const cached =
-        change === 'edit redaction'
-          ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } }
-          : raw;
+      const cached = hasEdit ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } } : raw;
       await saveRoomEventsToCache(cacheSessionId, roomId, [cached]);
       try {
         await view.openSaved();
         const displayed = room.getKnownEvent(eventId);
-        const before = change === 'edit redaction' ? editedBody : raw.content.body;
+        const before = hasEdit ? editedBody : raw.content.body;
         expect(view.shownBodies()).toEqual([before]);
         view.setOnline.mockReturnValue(true);
         mx.reEmitter.reEmit(room, [
@@ -323,6 +337,16 @@ describe('opening a saved room permalink', () => {
         expect(view.shownBodies()).toEqual([before]);
 
         const recoveredEvent = change === 'edit' ? edit : redaction;
+        if (rejected) {
+          // A committed page must not reinstate an association rejected by the SDK's live batch.
+          const denied = new MatrixEvent({
+            ...redaction,
+            redacts,
+            content: { ...redaction.content },
+          });
+          await act(async () => room.addLiveEvents([denied], { addToState: false }));
+          expect(denied.getAssociatedId()).toBeUndefined();
+        }
         await act(async () => {
           resolvePage({ start: 'limited', chunk: [recoveredEvent] });
           await vi.waitFor(() =>
@@ -339,15 +363,23 @@ describe('opening a saved room permalink', () => {
         if (change === 'redaction') {
           expect(displayed?.isRedacted()).toBe(true);
           expect(stored?.content).toEqual({});
-        } else if (change === 'edit') {
-          expect(stored?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(edit.event_id);
-        } else {
+        } else if (change === 'edit redaction') {
           expect(stored?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+        } else {
+          expect(stored?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(edit.event_id);
         }
         expect(liveRedaction).not.toHaveBeenCalled();
         expect(room.getTimelineForEvent(eventId)).toBeNull();
         expect(view.shownBodies()).toEqual(
-          change === 'redaction' ? [] : [change === 'edit' ? editedBody : raw.content.body]
+          change === 'redaction'
+            ? []
+            : [
+                change === 'edit'
+                  ? editedBody
+                  : change === 'edit redaction'
+                    ? raw.content.body
+                    : before,
+              ]
         );
       } finally {
         stopObserve();

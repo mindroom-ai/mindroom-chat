@@ -190,20 +190,6 @@ export const createPreferLiveEventMapper =
 
 type ThreadCursorAnchor = ReturnType<typeof getCachedThreadCursorAnchor>;
 
-const displayedPermalinks = new WeakMap<Room, Set<{ event: MatrixEvent }>>();
-
-/** Let recovery resolve the parent of an edit bundled on a displayed standalone row. */
-export const trackDisplayedRoomPermalink = (room: Room, event: MatrixEvent) => {
-  const rows = displayedPermalinks.get(room) ?? new Set();
-  const row = { event };
-  rows.add(row);
-  displayedPermalinks.set(room, rows);
-  return () => {
-    rows.delete(row);
-    if (!rows.size) displayedPermalinks.delete(room);
-  };
-};
-
 type SaveThreadEventsToCache = (
   ...args: Parameters<typeof saveThreadEventsToCacheCommitted>
 ) => Promise<void | boolean>;
@@ -1473,21 +1459,7 @@ export const persistRoomChunkWithPreferLive = async ({
     const targetId = event.isRedaction() ? event.getAssociatedId() : relation?.event_id;
     return targetId ? [{ id: event.getId(), targetId }] : [];
   });
-  const targetIds = observed.map(({ targetId }) => targetId);
-  // A redaction of a bundled edit can arrive without the edit or its original in the gap.
-  // Resolve the parent first so its edit is available to the usual recovery hydrator.
-  const displayed = displayedPermalinks.get(room);
-  if (displayed && targetIds.length) {
-    const parentIds: string[] = [];
-    for (const { event } of displayed) {
-      const id = event.getId();
-      const editId = event.replacingEvent()?.getId();
-      if (id && editId && targetIds.includes(editId) && room.findEventById(id) === event)
-        parentIds.push(id);
-    }
-    if (parentIds.length) await resolve(parentIds);
-  }
-  await resolve(targetIds);
+  await resolve(observed.map(({ targetId }) => targetId));
   // Only relations in the chunk or its pending retries add new durable retry work.
   const unresolved = Object.fromEntries(
     observed.flatMap(({ id, targetId }) => {

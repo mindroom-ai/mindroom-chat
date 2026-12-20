@@ -24,8 +24,6 @@ import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
-import { trackDisplayedRoomPermalink } from '../event-store/cache/eventRepository';
-import type { SyncEngine } from '../event-store/engine';
 import { RoomDayDivider } from './RoomTimeline.css';
 import * as dividerCss from './TimelineDisclosure.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
@@ -100,40 +98,12 @@ const NEVER_HIDDEN = () => false;
  */
 export const useRoomRowEntries = (
   o: Omit<RecalibrateFilterOpts, 'showThreadRepliesInRoom' | 'threadId'> & {
-    eventId?: string;
-    subscribeRoomRecovery?: SyncEngine['subscribeRoomRecovery'];
     timeline: Timeline;
     setTimeline: Dispatch<SetStateAction<Timeline>>;
     showThreadRepliesInRoom: boolean;
   }
 ) => {
-  const {
-    room,
-    timeline,
-    setTimeline,
-    subscribeRoomRecovery,
-    showThreadRepliesInRoom: classic,
-  } = o;
-  const { cachedPermalinkEventId, linkedTimelines } = timeline;
-  const saved =
-    cachedPermalinkEventId === o.eventId && cachedPermalinkEventId
-      ? linkedTimelines[0]?.getEvents()[0]
-      : undefined;
-  useLayoutEffect(() => {
-    if (!saved || !subscribeRoomRecovery) return;
-    const untrack = trackDisplayedRoomPermalink(room, saved);
-    const unsubscribe = subscribeRoomRecovery(room.roomId, (events) => {
-      // Recovery revises the canonical row in place, without announcing a live arrival.
-      if (!events?.includes(saved)) return;
-      setTimeline((current) =>
-        current.linkedTimelines === linkedTimelines ? { ...current } : current
-      );
-    });
-    return () => {
-      unsubscribe();
-      untrack();
-    };
-  }, [linkedTimelines, room, saved, setTimeline, subscribeRoomRecovery]);
+  const { room, timeline, setTimeline, showThreadRepliesInRoom: classic } = o;
   const trustVersion = useAgentTrustVersion(room.roomId);
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
     void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
