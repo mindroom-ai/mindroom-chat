@@ -32,6 +32,7 @@ import {
 } from '../event-store/threads/threadRenderUtils';
 import {
   eventBelongsToThread,
+  isThreadRowSideband,
   isVisibleThreadReplyEvent,
 } from '../event-store/threads/threadUtils';
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
@@ -40,8 +41,6 @@ import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
-import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
@@ -76,11 +75,6 @@ type ThreadFallbackState = {
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
 const NO_IGNORED_USERS = new Set<string>();
-
-// SDK timelines can seed quiet references that look like missing-key messages.
-// Keep them out of ordinary rows; the separate audit projection still adds silent runs.
-const isThreadRowSideband = (event: MatrixEvent, room: Room | undefined) =>
-  isThreadLinkMarker(event) || isSilentScheduledEvent(event, room);
 
 const indexEvents = (events: MatrixEvent[], indexes = new Map<string, number>()) => {
   events.forEach((event, index) => {

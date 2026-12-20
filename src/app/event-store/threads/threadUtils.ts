@@ -12,6 +12,7 @@ import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 
 type ThreadEventLike = {
   getId(): string | undefined;
@@ -86,6 +87,10 @@ export const eventBelongsToThread = (event: ThreadEventLike, threadId: string): 
 
 export const isThreadReplyEvent = (eventId: string, threadRootId?: string): boolean =>
   !!threadRootId && threadRootId !== eventId;
+
+/** SDK thread events that belong to side channels, not the conversation's message rows. */
+export const isThreadRowSideband = (event: MatrixEvent, room?: Room): boolean =>
+  isThreadLinkMarker(event) || isSilentScheduledEvent(event, room);
 
 /**
  * @returns true if the Matrix event TYPE is a renderable message envelope.

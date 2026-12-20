@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
@@ -52,7 +53,8 @@ export function indexMessageConversations(
       if (!thread) continue;
       const relations = thread.getUnfilteredTimelineSet();
       for (const reply of getThreadTimelineEvents(thread)) {
-        if (reply.getId() !== root) index(reply, relations, root);
+        if (reply.getId() === root || isThreadRowSideband(reply, thread.room)) continue;
+        index(reply, relations, root);
       }
     }
   }
