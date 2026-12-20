@@ -1094,10 +1094,22 @@ test('narrow Members modal withdraws an open reading note and keeps the native r
         .toBe(true);
       await expect(reply).toContainText('The native timeline answer.');
       expect(await reply.evaluate((el, previous) => el === previous, original)).toBe(true);
+      const heading = page.getByRole('heading', { name: 'Plugin room', level: 1 });
+      const expectReturn = async () => {
+        await expect(members).toHaveCount(0);
+        await expect(heading).toBeFocused();
+        await expect(edit).toBeVisible();
+        await expect(note).toHaveCount(0);
+        expect(await reply.evaluate((el, previous) => el === previous, original)).toBe(true);
+      };
       await page.keyboard.press('Escape');
-      await expect(members).toHaveCount(0);
-      await expect(edit).toBeVisible();
-      await expect(note).toHaveCount(0);
+      await expectReturn();
+
+      await edit.press('Enter');
+      await note.getByRole('textbox').focus();
+      await page.keyboard.press('ControlOrMeta+Shift+M');
+      await members.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+      await expectReturn();
     },
     { viewport: { width: 800, height: 800 } }
   ));

@@ -56,6 +56,7 @@ import { mxcUrlToHttp } from '../matrix/mediaUrl';
 import { getMemberDisplayName } from '../matrix/room';
 import { JoinRequestItem } from './JoinRequestItem';
 import { MembersInviteSection } from './MembersInviteSection';
+import { markMembersKeyboardDismissed } from './membersFocus';
 import * as css from './MembersDrawer.css';
 
 const InviteUserPrompt = lazy(() =>
@@ -419,7 +420,8 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
                   fill="None"
                   aria-label={t('featureUi.room.membersDrawer.close')}
                   onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                    markOverlayDismissed(event.currentTarget);
+                    if (event.detail === 0) markMembersKeyboardDismissed(event.currentTarget);
+                    else markOverlayDismissed(event.currentTarget);
                     setDrawerOpen(false);
                   }}
                 >

@@ -52,6 +52,7 @@ import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../../matrix/protocol/transcribingPlaceholder';
 import { attachmentSendRows } from '../attachmentSendRows';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import { indexMessageConversations } from './useMessageConversation';
@@ -1598,6 +1599,20 @@ describe('timeline message feature', () => {
         );
         expect(nativeCaption?.props.getContent().body).toBe('Reading guide');
         expect(nativeCaption?.props.messageConversation).toBeUndefined();
+        const transcribing = await message('$caption', {
+          msgtype: 'm.text',
+          body: MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY,
+          'com.mindroom.visible_router_voice_echo': true,
+        });
+        lookup.mockImplementation(
+          indexMessageConversations([transcribing, file], undefined, { ...options, room })
+        );
+        update();
+        expect(
+          renderedContent(renderer).find(({ props }) => props.eventId === '$caption')?.props
+            .messageConversation
+        ).toBeUndefined();
+
         lookup.mockImplementation(indexMessageConversations([caption, file], undefined, options));
         update();
         await expectCaption(

@@ -4,11 +4,11 @@ import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import { markOverlayDismissed } from '../lib/overlayFocus';
 import { ResizablePanel } from '../ui/panels/ResizablePanel';
 import { DialogFrame } from '../ui/noticeSlots';
 import { usePanelForm } from '../ui/panels/panelPresence';
 import { useMembersOverlay } from './PanelRow';
+import { markMembersKeyboardDismissed } from './membersFocus';
 import { PhoneMembersSheet, usePhoneSheetSlot } from './PhoneMembersSheet';
 import * as css from './ResizableMembersPanel.css';
 import { membersWidthStorageKey } from '../preferences/accountStorageKeys';
@@ -61,7 +61,7 @@ export function ResizableMembersPanel({
           escapeDeactivates: (event) => {
             event.preventDefault();
             event.stopPropagation();
-            markOverlayDismissed(overlayRef.current);
+            markMembersKeyboardDismissed(overlayRef.current);
             onClose();
             return false;
           },

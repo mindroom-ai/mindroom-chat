@@ -623,7 +623,8 @@ An SDK thread's `replyToEvent` can point to a bundled summary reply that is not 
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
 Ordinary notices can advance it, but agent progress notices, native streaming thinking placeholders, thread titles, silent scheduled wakes, and thread link markers do not.
-Structured model-picker commands and matching applied receipts from the trusted router do not advance it, but typed `!model` or `/model` commands still count at their own event, even when the timeline folds them into a marker.
+Structured model-picker commands whose effective body still expresses the selection, and applied receipts from trusted agents paired to a loaded command in the same thread, are neither decoration targets nor conversation advances.
+Typed `!model` and `/model` commands still count at their own event, even when the timeline folds them into a marker.
 A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.

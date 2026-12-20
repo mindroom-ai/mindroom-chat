@@ -6,6 +6,7 @@ import {
   MODEL_RESULT,
   MODEL_SELECTION,
   MODEL_TIMEOUT,
+  isModelPickerSelection,
   parseModelSelectionResult,
   type ModelSelectionResult,
 } from '../models/modelProtocol';
@@ -83,6 +84,25 @@ type CommandSelection = {
   runtime_device_id?: unknown;
 };
 
+const matchesCommandBody = (
+  content: Record<string, unknown>,
+  { operation, model }: Pick<ModelSelectionResult, 'operation' | 'model'>
+) => {
+  const argument = argumentOf(content);
+  if (argument === undefined) return false;
+  return operation === 'set' ? argument === model : RESET_ARGUMENTS.has(argument.toLowerCase());
+};
+
+export const isModelPickerCommand = (event: MatrixEvent, content: Record<string, unknown>) => {
+  const original = event.getOriginalContent();
+  const selection: unknown = original[MODEL_SELECTION];
+  return (
+    original.msgtype === 'm.text' &&
+    isModelPickerSelection(selection) &&
+    matchesCommandBody(content, selection)
+  );
+};
+
 /**
  * Whether a message, as its row shows it, is the change `result` says was applied and
  * nothing else: its text is the command with its one argument (the model's exact reference for a
@@ -106,11 +126,46 @@ const isAppliedCommand = (
     )
       return false;
   }
-  const argument = argumentOf(content);
-  if (argument === undefined) return false;
-  return result.operation === 'set'
-    ? argument === result.model
-    : RESET_ARGUMENTS.has(argument.toLowerCase());
+  return matchesCommandBody(content, result);
+};
+
+/** The wire acknowledgement and its loaded command, independent of the way the rows draw. */
+export const readModelChangePair = (
+  ack: MatrixEvent,
+  findCommand: (id: string) => MatrixEvent | undefined,
+  getContent: (event: MatrixEvent) => Record<string, unknown>,
+  ignored: ReadonlySet<string>,
+  fromAgent: (sender: string, roomId: string) => boolean | undefined
+) => {
+  const ackId = ack.getId();
+  const result = parseModelSelectionResult(getContent(ack)[MODEL_RESULT]);
+  const threadId = result?.thread_id;
+  if (
+    !ackId ||
+    !result ||
+    !threadId ||
+    result.room_id !== ack.getRoomId() ||
+    threadId !== threadRootOf(ack) ||
+    result.runtime_user_id !== ack.getSender() ||
+    result.command_event_id === ackId
+  )
+    return undefined;
+  const command = findCommand(result.command_event_id);
+  const senderId = command?.getSender();
+  if (
+    !command ||
+    !senderId ||
+    command.getType() !== 'm.room.message' ||
+    command.isRedacted() ||
+    command.getRoomId() !== result.room_id ||
+    ignored.has(senderId) ||
+    fromAgent(senderId, result.room_id) ||
+    (command.isEncrypted() && !ack.isEncrypted()) ||
+    threadRootOf(command) !== threadId ||
+    !isAppliedCommand(command, getContent(command), result)
+  )
+    return undefined;
+  return { ackId, result, command, senderId, threadId };
 };
 
 const pendingChange = (
@@ -249,35 +304,9 @@ export const planModelChanges = (
         pending.delete(replyId);
       return;
     }
-    const ackId = ack.getId();
-    const ackContent = getContent(ack);
-    const result = parseModelSelectionResult(ackContent[MODEL_RESULT]);
-    if (
-      !ackId ||
-      !result ||
-      !result.thread_id ||
-      result.room_id !== ack.getRoomId() ||
-      result.thread_id !== threadRootOf(ack) ||
-      result.runtime_user_id !== ack.getSender() ||
-      result.command_event_id === ackId ||
-      hiddenEventIds.has(result.command_event_id)
-    )
-      return;
-    const command = byId.get(result.command_event_id);
-    const senderId = command?.getSender();
-    if (
-      !command ||
-      !senderId ||
-      command.getType() !== 'm.room.message' ||
-      command.isRedacted() ||
-      command.getRoomId() !== result.room_id ||
-      ignored.has(senderId) ||
-      fromAgent(senderId, result.room_id) ||
-      (command.isEncrypted() && !ack.isEncrypted()) ||
-      threadRootOf(command) !== result.thread_id ||
-      !isAppliedCommand(command, getContent(command), result)
-    )
-      return;
+    const pair = readModelChangePair(ack, (id) => byId.get(id), getContent, ignored, fromAgent);
+    if (!pair || hiddenEventIds.has(pair.result.command_event_id)) return;
+    const { ackId, result, command, senderId, threadId } = pair;
     pending.delete(result.command_event_id);
     if (result.status !== 'applied' || keeps(ackId) || keeps(result.command_event_id)) return;
     hiddenEventIds.add(result.command_event_id);
@@ -286,7 +315,7 @@ export const planModelChanges = (
       operation: result.operation,
       model: result.model,
       senderId,
-      threadId: result.thread_id,
+      threadId,
       runtimeUserId: result.runtime_user_id,
       runtimeDeviceId: result.runtime_device_id,
     });

@@ -137,7 +137,12 @@ const scope = (v: Record<string, unknown>): boolean =>
   v.version === 1 && str(v.room_id) && (v.thread_id === undefined || str(v.thread_id));
 
 /** Structured selection sent by the picker, not a message that merely spells the command. */
-export const isModelPickerSelection = (v: unknown): boolean =>
+export const isModelPickerSelection = (
+  v: unknown
+): v is Pick<
+  ModelSelectionResult,
+  'version' | 'operation' | 'model' | 'runtime_user_id' | 'runtime_device_id'
+> =>
   record(v) &&
   v.version === 1 &&
   str(v.runtime_user_id) &&

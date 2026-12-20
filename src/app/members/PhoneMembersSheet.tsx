@@ -19,8 +19,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { markOverlayDismissed } from '../lib/overlayFocus';
 import { usePanelPresence } from '../ui/panels/panelPresence';
 import { NoticeSlot } from '../ui/noticeSlots';
-import { mainContentFocusTarget } from '../ui/page/mainContentFocus';
-import { PAGE_MAIN_ID } from '../ui/page/Page';
+import { markMembersKeyboardDismissed } from './membersFocus';
 import * as css from './PhoneMembersSheet.css';
 
 const isPanelTransformTransitionRunning = (panel: HTMLElement): boolean =>
@@ -111,16 +110,7 @@ export function PhoneMembersSheet({
       if (event.key !== 'Escape' || hasOpenOverlay(panelRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
-      const href = window.location.href;
-      const main = document.getElementById(PAGE_MAIN_ID);
-      markOverlayDismissed(panelRef.current, () => {
-        if (main?.id !== PAGE_MAIN_ID || window.location.href !== href || hasOpenOverlay())
-          return undefined;
-        const heading = mainContentFocusTarget(document);
-        return heading?.tagName === 'H1' && main.contains(heading) && !heading.isContentEditable
-          ? heading
-          : undefined;
-      });
+      markMembersKeyboardDismissed(panelRef.current);
       onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown, true);

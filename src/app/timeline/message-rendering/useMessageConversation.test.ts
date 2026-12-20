@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
-import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, Direction, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
+import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../../matrix/protocol/transcribingPlaceholder';
 import { MODEL_RESULT, MODEL_SELECTION } from '../../models/modelProtocol';
 import { indexMessageConversations, useMessageConversation } from './useMessageConversation';
 
@@ -96,9 +101,13 @@ it('tracks a restored root through reply arrival and older linked thread history
     keepHistoryReplies(room, room.getLiveTimeline(), [redacted]);
     redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$zulu' }), room);
     redacted.setThreadId('$root');
+    const unredacted = message('$zulu', 'm.thread');
     const copies = vi.spyOn(thread, 'events', 'get');
-    copies.mockReturnValue([message('$zulu', 'm.thread'), reply]);
+    copies.mockReturnValue([unredacted, reply]);
     expect(latest()?.latestEventId).toBe('$retained');
+    expect(
+      indexMessageConversations([root], undefined, { room, historyTimelines })(unredacted, '$zulu')
+    ).toBeUndefined();
     copies.mockRestore();
     await room.addLiveEvents([message('$tail', 'm.thread')], {
       fromCache: true,
@@ -308,6 +317,38 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
       expect(latest([...rows, notice('$wake', wake)])).toBe('$notice');
       expect(latest([...rows, notice('$lookalike', wake, USER)])).toBe('$lookalike');
     }
+    const longText = {
+      msgtype: 'm.file',
+      url: 'mxc://example.org/status',
+      info: { mimetype: 'application/json' },
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    };
+    for (const status of [
+      { 'io.mindroom.trigger_health': { status: 'failed', trigger_id: 'example' } },
+      {
+        msgtype: 'm.text',
+        body: MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY,
+        'com.mindroom.visible_router_voice_echo': true,
+      },
+      {
+        ...longText,
+        'com.mindroom.source_kind': 'reactive_trigger',
+        'io.mindroom.reactive_trigger.id': 'example',
+      },
+      {
+        ...longText,
+        'io.mindroom.todo_poke': {
+          version: 1,
+          items: [{ id: 'task', title: 'Example', priority: 'high' }],
+        },
+      },
+    ]) {
+      const event = notice('$status', status);
+      const index = indexMessageConversations([...rows, event], undefined, { room });
+      expect(index(answer, '$answer')?.latestEventId).toBe('$notice');
+      expect(index(event, '$status')).toBeUndefined();
+      expect(latest([...rows, notice('$lookalike', status, USER)])).toBe('$lookalike');
+    }
     expect(latest([...rows, notice('$legacy', { 'io.mindroom.ai_run': { version: 1 } })])).toBe(
       '$notice'
     );
@@ -321,18 +362,30 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
   }
 });
 
-it('counts typed model commands but not picker traffic or matching router receipts', () => {
+it('counts typed commands and unpaired model receipts, but not proven picker traffic', () => {
   const room = new Room(
     '!room:example.org',
     createClient({ baseUrl: 'https://example.org' }),
     USER
   );
   const router = '@mindroom_router:example.org';
+  const helper = '@helper:example.org';
+  const state = (type: string, state_key: string, content: Record<string, unknown>) =>
+    new MatrixEvent({ type, room_id: room.roomId, sender: router, state_key, content });
+  room.currentState.setStateEvents([
+    state('m.room.create', '', { room_version: '11' }),
+    state('m.room.power_levels', '', { users: { [router]: 100 } }),
+    state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
+    state(MINDROOM_ACCOUNTS_STATE_EVENT, router, {
+      accounts: [router, helper],
+      owner_user_id: router,
+    }),
+  ]);
   const selection = {
     version: 1,
     operation: 'set',
     model: 'example',
-    runtime_user_id: router,
+    runtime_user_id: helper,
     runtime_device_id: 'DEVICE',
   };
   const result = {
@@ -345,25 +398,65 @@ it('counts typed model commands but not picker traffic or matching router receip
   };
   const inThread = (id: string, content: Record<string, unknown>, sender = USER) =>
     message(id, 'm.thread', '$root', undefined, content, sender);
-  const answer = inThread('$answer', { body: 'Answer' }, AGENT);
-  const receipt = inThread('$zz-receipt', { [MODEL_RESULT]: result }, router);
+  const answer = inThread('$answer', { body: 'Answer' }, helper);
+  const receipt = inThread('$zz-receipt', { [MODEL_RESULT]: result }, helper);
+  const picker = inThread('$z-command', { body: '!model example', [MODEL_SELECTION]: selection });
   const latest = (...events: MatrixEvent[]) =>
     indexMessageConversations([answer, ...events], undefined, { room, threadId: '$root' })(
       answer,
       '$answer'
     )?.latestEventId;
-  expect(latest(inThread('$z-command', { [MODEL_SELECTION]: selection }), receipt)).toBe('$answer');
+  expect(latest(picker, receipt)).toBe('$answer');
+  const classic = indexMessageConversations([answer, picker, receipt], undefined, {
+    room,
+    includeSdkThreads: false,
+  });
+  expect(classic(answer, '$answer')?.latestEventId).toBe('$answer');
+  expect(classic(receipt, '$zz-receipt')).toBeUndefined();
+  expect(classic(picker, '$z-command')).toBeUndefined();
+  picker.setStatus(EventStatus.SENDING);
+  expect(latest(picker, receipt)).toBe('$zz-receipt');
+  picker.setStatus(null);
+  const ignored = indexMessageConversations([answer, picker, receipt], undefined, {
+    room,
+    ignoredUsersSet: new Set([USER]),
+  });
+  expect(ignored(answer, '$answer')?.latestEventId).toBe('$zz-receipt');
+  const rejected = { ...result, status: 'rejected', override: undefined };
+  expect(latest(picker, inThread('$zz-receipt', { [MODEL_RESULT]: rejected }, helper))).toBe(
+    '$zz-receipt'
+  );
+  expect(latest(receipt)).toBe('$zz-receipt');
+  expect(
+    latest(
+      picker,
+      inThread(
+        '$zz-receipt',
+        {
+          [MODEL_RESULT]: { ...result, runtime_device_id: 'OTHER' },
+        },
+        helper
+      )
+    )
+  ).toBe('$zz-receipt');
   for (const body of ['!model example', '/model example']) {
     expect(latest(inThread('$z-command', { body }), receipt)).toBe('$z-command');
   }
   for (const event of [
     inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, runtime_user_id: USER } }, USER),
-    inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, runtime_user_id: AGENT } }, AGENT),
+    inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, runtime_user_id: router } }, router),
     inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, thread_id: '$other' } }, router),
     inThread('$zz-receipt', { body: 'Model is set.' }, router),
   ]) {
-    expect(latest(event)).toBe(event.getId());
+    expect(latest(picker, event)).toBe(event.getId());
   }
+  picker.makeReplaced(
+    message('$edit', 'm.replace', '$z-command', undefined, {
+      'm.new_content': { msgtype: 'm.text', body: 'An ordinary edit' },
+    })
+  );
+  expect(latest(picker)).toBe('$z-command');
+  expect(latest(picker, receipt)).toBe('$zz-receipt');
 });
 
 it('skips trusted thinking text until a finished edit counts at its original position', () => {
@@ -397,17 +490,18 @@ it('skips trusted thinking text until a finished edit counts at its original pos
     AGENT
   );
   const rows = [root, answer, waiting, edit];
-  const lookup = (events: MatrixEvent[]) =>
+  const lookup = (events: MatrixEvent[], target = answer) =>
     indexMessageConversations(events, undefined, { room, includeSdkThreads: false })(
-      answer,
-      '$answer'
+      target,
+      target.getId()!
     );
   try {
-    expect(lookup(rows)?.latestEventId).toBe('$root');
+    expect(lookup(rows)).toBeUndefined();
+    expect(lookup(rows, root)?.latestEventId).toBe('$root');
     const partial = checkpoint('$partial', 'Some answer prose');
-    expect(lookup([...rows, partial])?.latestEventId).toBe('$partial');
+    expect(lookup([...rows, partial], root)?.latestEventId).toBe('$partial');
     const lookalike = checkpoint('$lookalike', 'Thinking...', USER);
-    expect(lookup([...rows, lookalike])?.latestEventId).toBe('$lookalike');
+    expect(lookup([...rows, lookalike], root)?.latestEventId).toBe('$lookalike');
     answer.makeReplaced(edit);
     expect(lookup(rows)).toEqual({
       threadId: '$root',

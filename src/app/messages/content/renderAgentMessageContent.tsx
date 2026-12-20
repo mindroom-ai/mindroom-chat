@@ -83,10 +83,8 @@ import { WorkflowQuestionCard } from '../workflow-run/WorkflowQuestionCard';
 import { WorkflowRunCard } from '../workflow-run/WorkflowRunCard';
 import { workflowRunCardUpdatedAt } from '../workflow-run/workflowRunLabels';
 import { readAgentNoticeMarker } from '../agentNoticeMarker';
-import { readTriggerHealth } from '../../matrix/protocol/triggerHealth';
+import { readResolvedAgentNotice } from '../../matrix/protocol/agentNotices';
 import { TriggerHealthNotice } from '../TriggerHealthNotice';
-import { readTriggerWake } from '../../matrix/protocol/triggerWake';
-import { readTodoPoke } from '../../matrix/protocol/todoPoke';
 import { TriggerWakeMarker } from '../TriggerWakeMarker';
 import { TodoPokeMarker } from '../TodoPokeMarker';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
@@ -632,19 +630,18 @@ function AgentTextMessage({
 
   if (!options.passive && !options.highlightRegex && fromMindroomAgent && kind !== 'emote') {
     const roomId = options.roomId ?? mEvent?.getRoomId();
-    const triggerHealth = readTriggerHealth(resolved.content);
-    if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
-    const triggerWake = readTriggerWake(resolved.content);
-    if (triggerWake) {
+    const notice = readResolvedAgentNotice(resolved.content);
+    if (notice?.kind === 'trigger-health')
+      return <TriggerHealthNotice health={notice.health} roomId={roomId} />;
+    if (notice?.kind === 'trigger-wake') {
       return (
-        <TriggerWakeMarker wake={triggerWake} ts={options.ts ?? mEvent?.getTs()} roomId={roomId} />
+        <TriggerWakeMarker wake={notice.wake} ts={options.ts ?? mEvent?.getTs()} roomId={roomId} />
       );
     }
-    const todoPoke = readTodoPoke(resolved.content);
-    if (todoPoke) {
+    if (notice?.kind === 'todo-poke') {
       return (
         <TodoPokeMarker
-          poke={todoPoke}
+          poke={notice.poke}
           ts={options.ts ?? mEvent?.getTs()}
           senderDisplayName={options.displayName}
           senderId={mEvent?.getSender()}
