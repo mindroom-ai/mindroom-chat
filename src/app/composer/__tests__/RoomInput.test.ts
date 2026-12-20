@@ -5036,15 +5036,20 @@ describe('RoomInput', () => {
     });
     await act(async () => fileInputState.onDrop?.([first]));
     await act(async () => {
-      await customEditorState.props!.onPaste?.(createTextPasteEvent('Synthetic paste\n'.repeat(4000)));
+      await customEditorState.props!.onPaste?.(
+        createTextPasteEvent('Synthetic paste\n'.repeat(4000))
+      );
     });
     const [ordinary, paste] = store.get(board);
     expect(ordinary?.file).toBe(first);
     expect(paste?.metadata.mindroomPasteAttachment).toBeDefined();
-    const chip = editorMocks.insertNode.mock.lastCall![0] as ReturnType<typeof createRoomInputPasteMarkerElement>;
+    const chip = editorMocks.insertNode.mock.lastCall![0] as ReturnType<
+      typeof createRoomInputPasteMarkerElement
+    >;
     expect(chip.marker).toBeTruthy();
     stageComposerText(caption);
-    customEditorState.editor!.children[0]!.children.push(chip);
+    // Slate normalizes a trailing inline void by adding a text leaf after it.
+    customEditorState.editor!.children[0]!.children.push(chip, { text: '' });
     editorOutputState.emptyEditor = false;
     resetEditorOnNextSend();
     mxState.sendMessage.mockReturnValueOnce(gate.promise);
@@ -5063,7 +5068,9 @@ describe('RoomInput', () => {
       waveform: [],
       missingAudioPartialText: partial,
     });
-    const committed = vi.spyOn(session, 'completeVoiceFallback').mockReturnValue({ journalId: journal });
+    const committed = vi
+      .spyOn(session, 'completeVoiceFallback')
+      .mockReturnValue({ journalId: journal });
     dictationState.canSend = true;
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
@@ -5076,18 +5083,21 @@ describe('RoomInput', () => {
     const remove = renderer.root.findByProps({ 'aria-label': `Remove upload ${paste!.file.name}` });
     await act(async () => remove.props.onClick());
     expect(store.get(board).map(({ file }) => file)).toEqual([first]);
-    expect(renderer.root.findAllByProps({ 'aria-label': `Remove upload ${paste!.file.name}` })).toHaveLength(0);
+    expect(
+      renderer.root.findAllByProps({ 'aria-label': `Remove upload ${paste!.file.name}` })
+    ).toHaveLength(0);
     expect(sentBodies()).toEqual([first.name]);
     expect(committed).not.toHaveBeenCalled();
     await act(async () => gate.resolve({ event_id: '$first' }));
     await vi.waitFor(() => expect(entry()).toBeUndefined());
     expect(committed).toHaveBeenCalledOnce();
     expect(deleteCapture).toHaveBeenCalledExactlyOnceWith(journal);
-    expect(sentBodies().filter((body) => body === first.name || body === voice.name)).toEqual([first.name, voice.name]);
-    expect(sentBodies().join(' ')).not.toContain(chip.marker);
-    const restored = editorMocks.restoreEditorContent.mock.lastCall?.[1] as Descendant[] | undefined;
-    const draft = roomIdToMsgDraftAtomFamily(stagedDraftKey);
-    const words = [...sentBodies(), messageBody(restored ?? store.get(draft), false)].join(' ');
+    expect(sentBodies()).toEqual([first.name, voice.name]);
+    expect(store.get(board)).toEqual([]);
+    expect(store.get(spaceThreadsDestinationAtomFamily(stagedDraftKey))).toBe(room.roomId);
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledOnce();
+    const restored = editorMocks.restoreEditorContent.mock.lastCall![1] as Descendant[];
+    const words = messageBody(restored, false);
     expect.soft(words).toContain(caption);
     expect(words).toContain(partial);
   });

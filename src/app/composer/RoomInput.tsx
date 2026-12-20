@@ -1069,9 +1069,10 @@ export function RoomInput({
           deferredDraft,
           prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
-          recovery: preExistingContent
-            ? captureAdoptedUploadRecovery(captured, attachments.access)
-            : undefined,
+          recovery:
+            !deferredDraft && !ask && preExistingContent
+              ? captureAdoptedUploadRecovery(captured, attachments.access)
+              : undefined,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
           dismissLostNotices: () => {

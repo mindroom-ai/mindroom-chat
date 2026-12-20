@@ -38,7 +38,7 @@ import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/room
 import { deferred } from '../../threads/open/test-utils/deferred';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
-import { pendingUploadSendsAtom } from '../pendingUploadSend';
+import { pendingUploadSendsAtom, takeSendDraftSnapshot } from '../pendingUploadSend';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   useRoomInputSendSessionController,
@@ -1348,6 +1348,7 @@ describe('dictationSendHandoff', () => {
     ['voice', 'voice', 'ambiguous owner'],
     ['voice', 'voice', 'different homeserver'],
     ['voice', 'voice', 'replacement device'],
+    ['voice', 'voice', 'revoked'],
   ] as const)(
     'only restores unsent draft content after a dictation %s send exits (last delivery: %s, owner change: %s)',
     async (mode, lastDelivery, ownerChange) => {
@@ -1378,7 +1379,10 @@ describe('dictationSendHandoff', () => {
           options?.onTextConsumed?.();
           return;
         }
-        options?.onTextConsumed?.(options.capturedDraft?.fragment, 'dispose');
+        options?.onTextConsumed?.(
+          takeSendDraftSnapshot(options.capturedDraft, 'dispose'),
+          'dispose'
+        );
         if (mode === 'voice') throw new Error('Account left before the send was complete');
       });
       startDetachedDictationSend(
@@ -1413,7 +1417,9 @@ describe('dictationSendHandoff', () => {
       }
       await vi.waitFor(() => expect(handoff).toHaveBeenCalledOnce());
       expect(handoff.mock.calls[0]![0]?.batch?.items).toContain(item);
-      if (ownerChange === 'replacement device') {
+      if (ownerChange === 'revoked') {
+        removeSession(createSessionId(aliceLogin.baseUrl, aliceLogin.userId));
+      } else if (ownerChange === 'replacement device') {
         putSession({ ...aliceLogin, deviceId: 'REPLACEMENT' });
       } else if (ownerChange) {
         putSession({ ...aliceLogin, baseUrl: 'https://another.example.org' });
@@ -1426,7 +1432,7 @@ describe('dictationSendHandoff', () => {
       expect(store.get(draft)).toEqual([]);
       await act(async () => put.resolve());
       const restored = store.get(draft);
-      const typed = lastDelivery === 'caption' ? '' : 'Typed note ';
+      const typed = lastDelivery === 'caption' || ownerChange === 'revoked' ? '' : 'Typed note ';
       const missingAudio = lastDelivery === 'voice' && !ownerChange ? transcript : '';
       expect(restored.map(Node.string).join('')).toBe(typed + missingAudio);
       expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(
@@ -1435,6 +1441,7 @@ describe('dictationSendHandoff', () => {
       expect(
         store.get(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(bobId, room.roomId)))
       ).toEqual([]);
+      if (ownerChange === 'revoked') return;
       const baseUrl =
         ownerChange === 'different homeserver' ? 'https://another.example.org' : aliceLogin.baseUrl;
       expect(setActiveSession(createSessionId(baseUrl, aliceLogin.userId))).toBeDefined();
@@ -3041,11 +3048,14 @@ describe('dictationSendHandoff', () => {
       bar: 250,
     });
 
-    // Part A: voiceItem succeeds (onUploadSent), then trailing companion text throws -> journal deleted + text restored.
+    // The send controller restores the handed-off caption before propagating a text rejection.
     const s1 = makeMockSession('recording', 'j-trailing-text-fail', voiceAudio);
     const restoreText = vi.fn();
     const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
       opts?.onUploadSent?.(voiceItem);
+      const caption = takeSendDraftSnapshot(opts?.capturedDraft);
+      restoreText(opts?.composerContext, caption);
+      opts?.onTextConsumed?.(caption);
       throw new Error('Trailing caption failed');
     });
     startDetachedDictationSend(
@@ -3119,13 +3129,15 @@ describe('dictationSendHandoff', () => {
       const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture();
       const journalId = 'journal-all-threads-voice-caption';
       const send = makeMockSession('recording', journalId, voiceAudio);
+      // The mounted editor does not flush the controller's restored text to the draft atom immediately.
+      const restoreText = vi.fn();
       const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
         options?.onUploadSent?.(voiceItem);
         await captionGate.promise;
-        if (outcome === 'failure') throw new Error('Trailing caption failed');
+        const restored = takeSendDraftSnapshot(options?.capturedDraft);
+        if (outcome === 'failure') restoreText(restored);
+        options?.onTextConsumed?.(outcome === 'failure' ? restored : undefined);
       });
-      // The mounted editor does not flush the restored text to the draft atom immediately.
-      const restoreText = vi.fn();
       const unregister = registerMountedDictationOwner(store, ownerKey, {
         insertDictatedText: vi.fn(),
         restoreText,

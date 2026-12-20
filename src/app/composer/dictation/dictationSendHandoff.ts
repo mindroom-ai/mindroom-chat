@@ -890,7 +890,6 @@ export const startDetachedDictationSend = (
         const capturedDraft = {
           fragment: isDeferredSend ? [] : mergedFallback,
           recovery: input.recovery,
-          externalVoice: isDeferredSend ? readyVoiceItem.originalFile : undefined,
         };
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
@@ -899,14 +898,15 @@ export const startDetachedDictationSend = (
           completeWithinCall: isDeferredSend,
           capturedDraft,
           onTextConsumed: isDeferredSend
-            ? (unsent, stop) => {
-                // On exit the empty fallback still distinguishes an unsent caption from a sent one.
-                if (stop !== 'dispose' || unsent === undefined) return;
-                sendSessionOwnsDraft = false;
-                // Once the WAV is delivered, the caption is the only copy of those missing words.
-                restoreDocOnAccountSwitch(
-                  voiceCommitted && !input.recovery?.adopted ? mergedFallback : undefined
-                );
+            ? (caption, stop) => {
+                if (!caption) return;
+                if (stop) {
+                  sendSessionOwnsDraft = false;
+                  restoreDocOnAccountSwitch(voiceCommitted ? caption : undefined);
+                } else if (destinationAtom && hasDocContent(caption) && isLive()) {
+                  restoredCaption = true;
+                  store.set(destinationAtom, roomId);
+                }
               }
             : undefined,
           onUploadSent: isDeferredSend
@@ -915,7 +915,8 @@ export const startDetachedDictationSend = (
                   createdThreadId = rootEventId;
                 }
                 if (item.file === readyVoiceItem.file) {
-                  if (input.recovery?.adopted) capturedDraft.fragment = mergedFallback;
+                  // The journal no longer owns any of the words missing from the WAV.
+                  capturedDraft.fragment = mergedFallback;
                   commitVoice();
                 } else {
                   const paste = item.metadata.mindroomPasteAttachment;
@@ -945,7 +946,7 @@ export const startDetachedDictationSend = (
           } else {
             cleanupInterruptedVoiceSend();
           }
-        } else if (textContent && isLive() && !input.recovery?.adopted) {
+        } else if (!isDeferredSend && textContent && isLive() && !input.recovery?.adopted) {
           restoredCaption = true;
           restoreTextFragment(mergedFallback);
         }
