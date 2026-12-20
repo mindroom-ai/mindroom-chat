@@ -1,11 +1,12 @@
 import { isRecord } from '../../lib/isRecord';
+import { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY } from './editMetadata';
 import { isToolMarkerOnlyBody } from './toolPositions';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
+export { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY };
+
 export const MINDROOM_THINKING_PLACEHOLDER_BODY = 'Thinking...';
 const TEAM_THINKING_PLACEHOLDER_BODY = '🤝 Team Response: Thinking...';
-export const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
-export const VISIBLE_BODY_KEY = 'io.mindroom.visible_body';
 
 export const DEFAULT_MINDROOM_THINKING_PLACEHOLDER_MESSAGES = [
   'Making progress',

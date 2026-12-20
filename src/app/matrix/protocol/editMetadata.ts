@@ -11,6 +11,10 @@ export const STREAM_STATUS_TS_KEY = 'io.mindroom.stream_status_ts';
 /** Client-only: the shown edit borrowed its run metadata from another revision. */
 export const BORROWED_AI_RUN_KEY = 'io.mindroom.borrowed_ai_run';
 
+/** Wire keys for the reply text and warm-up lines specific to one revision. */
+export const VISIBLE_BODY_KEY = 'io.mindroom.visible_body';
+export const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 

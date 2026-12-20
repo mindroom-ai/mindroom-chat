@@ -28,6 +28,8 @@ import {
   BORROWED_AI_RUN_KEY,
   copyResolvedEditMetadata,
   STREAM_STATUS_TS_KEY,
+  VISIBLE_BODY_KEY,
+  WARMUP_SUFFIX_KEY,
 } from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
@@ -38,7 +40,6 @@ import {
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
-import { VISIBLE_BODY_KEY, WARMUP_SUFFIX_KEY } from './protocol/thinkingPlaceholder';
 import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
 import { matchesEnum } from '../lib/matchesEnum';
