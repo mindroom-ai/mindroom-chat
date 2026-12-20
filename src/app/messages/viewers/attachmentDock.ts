@@ -11,6 +11,7 @@ export type AttachmentDescriptor = Readonly<{
   kind: DockedAttachmentKind;
   name: string;
   langName?: string;
+  size?: number;
   source: AttachmentSource;
 }>;
 
@@ -18,13 +19,15 @@ export const describeAttachment = (
   source: AttachmentSource,
   kind: DockedAttachmentKind,
   name: string,
-  langName?: string
+  langName?: string,
+  size?: number
 ): AttachmentDescriptor => ({
   key: JSON.stringify([sourceKey(source), kind]),
   source,
   kind,
   name,
   langName,
+  size,
 });
 
 export const AttachmentDockContext = createContext<
