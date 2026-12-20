@@ -2190,12 +2190,10 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     expect(session.getSnapshot()).toMatchObject({ phase: 'recording', recovered: false });
     await flushMicrotasks();
     pushSpeechAndPause(rig.pushFrame);
-    await flushMicrotasks(25);
-    await waitForJournalSettled();
-
-    const row = await readJournalRow(journal.id);
-    const persistedSegments = (row.recording?.segments ?? []) as Array<{ index: number }>;
-    expect(persistedSegments.map((s) => s.index)).toEqual([0, 1]);
+    await vi.waitFor(async () => {
+      const { recording } = await readJournalRow(journal.id);
+      expect(recording?.segments).toMatchObject([{ index: 0 }, { index: 1 }]);
+    });
 
     const finished = await session.finish();
     expect(finished).toEqual({
