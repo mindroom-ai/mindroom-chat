@@ -17,7 +17,7 @@ import {
   type IContent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { Transforms, type Descendant } from 'slate';
+import { Transforms, type BaseRange, type Descendant } from 'slate';
 import * as idb from 'idb';
 import { CustomEditor } from '../../editor/Editor';
 import * as editorOutput from '../../editor/output';
@@ -271,7 +271,9 @@ const {
   dictationState: {
     canSend: false,
     getLiveStatus: vi.fn<() => 'idle' | 'sendable' | 'blocked'>(() => 'idle'),
-    detachForSend: vi.fn<() => { session: any; savedSelection: null } | undefined>(() => undefined),
+    detachForSend: vi.fn<() => { session: any; savedSelection: BaseRange | null } | undefined>(
+      () => undefined
+    ),
   },
 }));
 
@@ -5021,7 +5023,9 @@ describe('RoomInput', () => {
       .mockRejectedValueOnce(new Error('Attachment delivery refused'))
       .mockRejectedValueOnce(new Error('Caption delivery refused'));
     const { renderer } = await renderRoomInput(store, { ...appThreadProps, room });
-    onTestFinished(() => act(() => renderer.unmount()));
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
     const caption = 'Please review both files';
     stageComposerText(caption);
     editorOutputState.emptyEditor = false;
