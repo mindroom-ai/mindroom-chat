@@ -228,7 +228,8 @@ final class AgentScreenPublisher: NSObject {
         guard let video, !closed, audienceIsCurrent else { return stop("audience") }
         do {
             let publication = try await room.localParticipant.publish(videoTrack: video, options:
-                VideoPublishOptions(encoding: VideoEncoding(maxBitrate: 1_500_000, maxFps: 5), simulcast: false, preferredCodec: .vp8))
+                VideoPublishOptions(screenShareEncoding: VideoEncoding(maxBitrate: 1_500_000, maxFps: 5),
+                                    simulcast: false, preferredCodec: .vp8))
             guard !closed, audienceIsCurrent, captureIsHealthy, publication.kind == .video,
                   publication.source == .screenShareVideo, publication.name == trackName,
                   publication.encryptionType == (encrypted ? .gcm : .none) else { return stop("capture_failed") }
