@@ -223,7 +223,7 @@ export const useThreadPagination = (
               .reverse()
               .map(mx.getEventMapper());
             const repeats = page.next_batch === continuation.token;
-            const nextToken = repeats ? null : page.next_batch || null;
+            const nextToken = repeats ? undefined : page.next_batch || null;
             const committed = session.commitPage(lease, {
               kind: 'back-cache-continuation',
               continuation,
@@ -231,13 +231,8 @@ export const useThreadPagination = (
               nextToken,
             });
             if (committed) {
-              if (events.length)
-                persistThreadEventCache(
-                  lease.threadId,
-                  events,
-                  thread?.rootEvent,
-                  repeats ? undefined : nextToken
-                );
+              if (!repeats && events.length)
+                persistThreadEventCache(lease.threadId, events, thread?.rootEvent, nextToken);
               countCacheProbe('threadPaginateBackNetworkCommits');
             }
             return committed;

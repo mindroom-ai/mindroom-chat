@@ -402,7 +402,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             ...current,
             cacheBackwardGap: false,
             hasOlderCachedPages: false,
-            confirmedBackwardStart: page.continuation.start,
+            ...(page.nextToken === null ? { confirmedBackwardStart: page.continuation.start } : {}),
             timelineRevision: current.timelineRevision + 1,
           }));
           return true;

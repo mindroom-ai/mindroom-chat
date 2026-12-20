@@ -2890,7 +2890,7 @@ index 34ffb71..e740c33 100644
 +    private mayRedact;
 +    /** MindRoom: a redaction its sender may not make loses its target, so no copy of the room's events takes it. */
 +    private rejectRedaction;
-+    readonly tryApplyRedaction: (event: MatrixEvent, batch?: MatrixEvent[], emitRedaction?: boolean) => void;
++    readonly tryApplyRedaction: (event: MatrixEvent, batch?: MatrixEvent[], emitRedaction?: boolean, fromCache?: boolean) => void;
      private processLiveEvent;
      /**
       * Add an event to the end of this room's live timelines. Will fire
@@ -2985,7 +2985,7 @@ index 4dd18d1..d6453df 100644
 -    _defineProperty(this, "tryApplyRedaction", event => {
 +    // MindRoom: `batch` is the sync batch the redaction came in; a caller without one (a page of events, the
 +    // retention policy's own redaction) passes none, and its redactions are not judged.
-+    _defineProperty(this, "tryApplyRedaction", (event, batch = [], emitRedaction = true) => {
++    _defineProperty(this, "tryApplyRedaction", (event, batch = [], emitRedaction = true, fromCache = false) => {
        // FIXME: apply redactions to notification list
  
        // NB: We continue to add the redaction event to the timeline at the
@@ -2993,7 +2993,7 @@ index 4dd18d1..d6453df 100644
 -        const redactId = event.event.redacts;
 +        const legacyTarget = event.event.redacts;
 +        const candidate = legacyTarget ?? event.getWireContent().redacts;
-+        const mounts = batch.length && typeof candidate === "string" ? [...this.mountedRedactionTargets].flatMap(([lookup, notify]) => {
++        const mounts = !fromCache && batch.length && typeof candidate === "string" ? [...this.mountedRedactionTargets].flatMap(([lookup, notify]) => {
 +          const mounted = lookup(candidate);
 +          return mounted ? [{ mounted, notify }] : [];
 +        }) : [];
@@ -3492,8 +3492,8 @@ index 4dd18d1..d6453df 100644
 +    delete redaction.event.redacts;
 +    delete redaction.event.content?.redacts;
 +  }
-+  processLiveEvent(event, batch) {
-+    this.tryApplyRedaction(event, batch);
++  processLiveEvent(event, batch, fromCache) {
++    this.tryApplyRedaction(event, batch, true, fromCache);
  
      // Implement MSC3531: hiding messages.
      if (event.isVisibilityEvent()) {
@@ -3569,7 +3569,7 @@ index 4dd18d1..d6453df 100644
 +    try {
 +      for (const event of events) {
 +        // TODO: We should have a filter to say "only add state event types X Y Z to the timeline".
-+        this.processLiveEvent(event, events);
++        this.processLiveEvent(event, events, fromCache);
 +        if (event.getUnsigned().transaction_id) {
 +          const existingEvent = this.txnToEvent.get(event.getUnsigned().transaction_id);
 +          if (existingEvent) {
@@ -9703,7 +9703,7 @@ index f01b44c..e57870f 100644
 +    // MindRoom: `batch` is the sync batch the redaction came in; a caller without one (a page of events, the
 +    // retention policy's own redaction) passes none, and its redactions are not judged.
 +    // Cache recovery passes emitRedaction=false so a committed redaction is not saved as a new live event.
-+    public readonly tryApplyRedaction = (event: MatrixEvent, batch: MatrixEvent[] = [], emitRedaction = true): void => {
++    public readonly tryApplyRedaction = (event: MatrixEvent, batch: MatrixEvent[] = [], emitRedaction = true, fromCache = false): void => {
          // FIXME: apply redactions to notification list
  
          // NB: We continue to add the redaction event to the timeline at the
@@ -9711,7 +9711,7 @@ index f01b44c..e57870f 100644
 -            const redactId = event.event.redacts;
 +            const legacyTarget = event.event.redacts;
 +            const candidate = legacyTarget ?? event.getWireContent().redacts;
-+            const mounts = batch.length && typeof candidate === "string" ? [...this.mountedRedactionTargets].flatMap(([lookup, notify]) => {
++            const mounts = !fromCache && batch.length && typeof candidate === "string" ? [...this.mountedRedactionTargets].flatMap(([lookup, notify]) => {
 +                const mounted = lookup(candidate);
 +                return mounted ? [{ mounted, notify }] : [];
 +            }) : [];
@@ -9765,8 +9765,8 @@ index f01b44c..e57870f 100644
  
 -    private processLiveEvent(event: MatrixEvent): void {
 -        this.tryApplyRedaction(event);
-+    private processLiveEvent(event: MatrixEvent, batch: MatrixEvent[]): void {
-+        this.tryApplyRedaction(event, batch);
++    private processLiveEvent(event: MatrixEvent, batch: MatrixEvent[], fromCache: boolean): void {
++        this.tryApplyRedaction(event, batch, true, fromCache);
  
          // Implement MSC3531: hiding messages.
          if (event.isVisibilityEvent()) {
@@ -9842,7 +9842,7 @@ index f01b44c..e57870f 100644
 +        try {
 +            for (const event of events) {
 +                // TODO: We should have a filter to say "only add state event types X Y Z to the timeline".
-+                this.processLiveEvent(event, events);
++                this.processLiveEvent(event, events, fromCache);
 +
 +                if (event.getUnsigned().transaction_id) {
 +                    const existingEvent = this.txnToEvent.get(event.getUnsigned().transaction_id!);

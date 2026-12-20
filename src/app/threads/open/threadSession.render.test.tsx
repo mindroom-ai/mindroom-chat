@@ -136,11 +136,13 @@ const mountThreadSession = async ({
   mx,
   room,
   eventId,
+  beginCacheWrite,
   ...workOptions
 }: {
   mx: ReturnType<typeof createClient>;
   room: Room;
   eventId?: string;
+  beginCacheWrite?: ThreadOpenRuntime['beginCacheWrite'];
 } & OpenWorkOptions) => {
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
@@ -152,6 +154,7 @@ const mountThreadSession = async ({
       threadId,
       eventId,
       publishSyncGapRecovery: true,
+      beginCacheWrite,
       ...workOptions,
     });
     const { history } = session.snapshot;
@@ -378,6 +381,23 @@ it.each(['open', 'pagination', 'late open'] as const)(
     expect(view.bodies()).toContain('Older server reply');
   }
 );
+
+it('keeps useful rows but does not persist a repeated cache continuation', async () => {
+  const f = partialHistoryFixture('open');
+  const persist = vi.fn();
+  const view = await mountThreadSession({ ...f, beginCacheWrite: () => persist });
+  expect(view.backwardBoundaryConfirmed()).toBe(false);
+  persist.mockClear();
+  f.relations.mockClear().mockResolvedValueOnce({ chunk: [f.older], next_batch: 'cached-older' });
+
+  await act(async () => view.paginateBack());
+  expect(view.bodies()).toContain('Older server reply');
+  expect(view.showsOlder()).toBe(false);
+  expect(f.start.getBackwardPaginationTokenForCache()).toBeNull();
+  expect(persist).not.toHaveBeenCalled();
+  await act(async () => view.paginateBack());
+  expect(f.relations).toHaveBeenCalledOnce();
+});
 
 it.each(['clear', 'new SDK cursor', 'replaced SDK window', 'thread switch'] as const)(
   'rejects a late cache cursor response after %s',

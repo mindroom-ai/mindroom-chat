@@ -110,7 +110,7 @@ export type ThreadPageCommit =
       kind: 'back-cache-continuation';
       continuation: ThreadCacheContinuation;
       events: MatrixEvent[];
-      nextToken: string | null;
+      nextToken: string | null | undefined; // Undefined means the server repeated its token.
     };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;

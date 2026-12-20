@@ -17,6 +17,7 @@ import {
   saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import * as repository from '../event-store/cache/eventRepository';
+import { insertCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
@@ -324,6 +325,24 @@ it.each([false, true])(
     expect(room.findEventById(eventId)).toBeUndefined();
   }
 );
+
+it('does not adjudicate cached room replay against mounted thread rows', async () => {
+  const { mount, mx, room, sync } = await prepare();
+  const view = await mount();
+  await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+  const cached = redaction('$cached-redaction', eventId, alice, true);
+  await act(async () => {
+    await insertCachedRoomTimeline({ mx, room, events: [cached] });
+  });
+  expect(cached.getAssociatedId()).toBeUndefined();
+  expect(cached.getWireContent().redacts).toBe(eventId);
+  expect(view.bodies()).toContain(eventId);
+
+  const live = redaction('$live-redaction', eventId, alice, true);
+  await act(() => sync([live]));
+  expect(live.getAssociatedId()).toBe(eventId);
+  expect(view.bodies()).not.toContain(eventId);
+});
 
 it('does not replay an unadjudicated content-only redaction on opening cached history', async () => {
   const { mount, sync, engine } = await prepare();
