@@ -15,7 +15,7 @@ import {
   IReplyDraft,
   threadViewVoiceComposersAtom,
 } from './roomInputDrafts';
-import { roomUploadAtomFamily } from './roomInputAttachmentState';
+import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentState';
 import { claimPendingUpload, type PendingUploadSend } from './pendingUploadSend';
 import { settleUploadDraft } from './recoverUploadDraft';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
@@ -29,7 +29,6 @@ import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
 import {
   claimAttachmentBatch,
   isAttachmentClaimed,
-  updateClaimedItem,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';

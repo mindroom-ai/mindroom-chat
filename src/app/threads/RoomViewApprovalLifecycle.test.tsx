@@ -19,9 +19,9 @@ import type { TUploadItem } from '../matrix/state/upload';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import {
   claimAttachmentBatch,
-  updateClaimedItem,
   type RoomInputAttachmentAccess,
 } from '../composer/roomInputAttachmentAccess';
+import { updateClaimedItem } from '../composer/roomInputAttachmentState';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 
