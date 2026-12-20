@@ -976,6 +976,7 @@
         "shareSelecting": "Kies desgevraagd met de muis of het trackpad van deze Mac wat je wilt delen.",
         "shareCancel": "Deelverzoek annuleren",
         "shareAgentError": "Schermdeling gestopt. De schermverbinding met de agent kon niet worden geverifieerd. Wacht tot de agent deelneemt en probeer het opnieuw.",
+        "shareLiveUnconfirmed": "De agent heeft de liveweergave niet bevestigd. Gebruik een GPT-Live 1.2-profiel met native video ingeschakeld of kies ‘Share stills’ om stilstaande beelden te delen.",
         "shareWithAgent": "Delen met {{agent}}",
         "shareWaitingForMedia": "Wacht op de gespreksaudio van de agent en de beveiligingscontroles voor media.",
         "shareUnavailable": "Schermdeling vereist de Mac-app op macOS 15.2 of hoger, een privégesprek met de agent en een ondersteund venster.",

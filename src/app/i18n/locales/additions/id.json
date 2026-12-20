@@ -959,6 +959,7 @@
         "shareSelecting": "Saat diminta, pilih apa yang ingin dibagikan dengan tetikus atau trackpad Mac ini.",
         "shareCancel": "Batalkan permintaan berbagi",
         "shareAgentError": "Berbagi layar dihentikan. Koneksi layar dengan agen tidak dapat diverifikasi. Tunggu hingga agen bergabung, lalu coba lagi.",
+        "shareLiveUnconfirmed": "Agen tidak mengonfirmasi tampilan langsung. Gunakan profil GPT-Live 1.2 dengan video asli diaktifkan, atau pilih “Share stills” untuk berbagi gambar diam.",
         "shareWithAgent": "Bagikan dengan {{agent}}",
         "shareWaitingForMedia": "Menunggu audio panggilan agen dan pemeriksaan keamanan media.",
         "shareUnavailable": "Berbagi layar memerlukan aplikasi Mac di macOS 15.2 atau lebih baru, panggilan pribadi dengan agen dan jendela yang didukung.",

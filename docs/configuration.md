@@ -234,58 +234,60 @@ The prompt appears once per account per app start when the account is in an encr
 | -------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `macApp.offer` | boolean | `false` | `true` points a browser on a Mac at the Mac app (never the native app, nor an iPad, which reports a Mac): once the first sync of a start has completed, a card at the foot of the room list, or a one-line banner at the top of the page where there is no room list beside it, until the account answers it, which Download, Not now or the dismiss button does for the account on every device (`macAppOffered: true` in its `io.mindroom.settings`); it waits while the tour's offer is due. It also adds Download Mac app to the Home menu and a MindRoom for Mac row to Settings (About), with the disk image and the Homebrew command, which stay after the answer. Anything but `true` leaves all three out. |
 
-#### Share a picture with a voice agent
+<a name="share-a-picture-with-a-voice-agent"></a>
+
+#### Share your screen with a voice agent
 
 Use **Share with** in the call controls of the primary Mac profile (macOS 15.2 or newer).
 This requires an invite-only agent call with exactly your device and the agent's device.
-It does not require pairing or grant control.
+The agent's device must be signed by its owner and publish media that matches the call's encryption mode.
+Viewing does not require pairing or grant control.
 If asked for Screen Recording, open System Settings, allow MindRoom Chat under Privacy & Security → Screen & System Audio Recording (add the app with **+** if necessary), and relaunch the app before trying again.
 Chat does not retry automatically.
 
-If another participant or device joins the call, sharing stops and stays unavailable even after they leave.
-To share again, leave and rejoin the private call with only your device and the agent's device.
+Use the sharing Mac’s mouse or trackpad for **both clicks**: select a source, then check the agent and confirm one of the available modes.
+Remote clicks and automated clicks cannot approve either step.
+
+- **Share stills** works with a supported window or filtered display and sends a continuous, video-only track to the agent even during silence.
+  The speech model does not watch the track, and MindRoom sends at most one recent still to a [compatible delegate](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#stills-for-delegated-questions) for a spoken request that it delegates.
+- **Start live view** is a separate choice for a window only, shown when the agent’s current call device advertises native video and the Mac app supports it.
+  This requires an OpenAI `gpt-live-1.2` call profile with `native_video: true` on a backend that advertises it.
+  Without that advertisement, **Share stills** remains available.
+  The agent forwards the video to OpenAI so GPT-Live can follow changes even during silence, and native viewing does not attach stills to delegated requests.
+  The advertisement is not approval: Chat waits for the agent's authenticated readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
+
+Neither mode shares system audio.
+Choose **Cancel sharing request** while selecting, or **Stop** once Chat starts publishing, even if the agent has not confirmed the share.
+If the agent does not confirm a sample within 15 seconds of selection in either mode, Chat stops without switching modes.
+Confirmation does not mean the model has seen the sample or answered.
 
 **Sharing uses the call's existing encryption mode.**
-Without end-to-end encryption, the call server can see what you share and hear the call audio.
-You also trust the call server not to change what the agent sees or hears, even though live action commands and replies are encrypted separately.
+Without end-to-end encryption, the call server can see or alter what you share and hear or alter the call audio.
 The Mac picker warns you before you share in such a call.
-Sharing never changes the room's encryption or switches an encrypted call to unencrypted media.
-
-Use the sharing Mac’s mouse or trackpad for **both clicks**: choose a supported window or filtered display, then check the agent and click **Share**.
-Remote clicks through macOS Screen Sharing and automated clicks cannot approve either step.
-
-A window includes content behind other windows.
-A filtered display includes supported app windows, even newly opened ones, but omits other apps and menus.
-**Check for secrets before sharing:** browser pages, documents, in-app password fields and other sensitive content inside a supported window can be visible.
+A window includes content behind other windows, and a filtered display includes newly opened supported app windows but not other apps or menus.
+**Check for secrets before sharing:** sensitive content inside a supported window can be visible.
 A detected protected window, uncertain capture or loss of the private call stops sharing.
-Use **Stop** in the sharing panel or the call controls at any time.
-This leaves voice and any separately granted desktop permissions alone.
-A new share requires another selection.
+If another participant or device joins, leave and rejoin the private call with just your device and the agent's device before trying again.
 
-Chat publishes one generated, video-only screen track in the existing MatrixRTC call and sends consent directly to the agent device over Olm in both modes.
-The agent device must be signed by its owner, publish media matching the call's encryption mode and support interpreting images.
-**Cancel sharing request** cancels setup.
-As soon as Chat starts sending images, **Stop** is available even while the agent is connecting.
-If the agent does not confirm receipt of a sample over Olm within 15 seconds of selection, sharing stops.
-Confirmation does not mean the agent has answered yet.
-Screen images are not added to chat history.
-The capture limit is 1280 pixels on the longest side.
-Chat checks up to four times a second, sends unchanged pictures about once a second when idle and requests H.264 with a 1.5 Mbps ceiling.
-WebRTC negotiates the actual encoder, bitrate and keyframe cadence.
-
-**What reaches the model and the transcript:** The agent can send a recent image to its model provider.
-Stop prevents new reads, but cannot take back an image already sent.
-Once a delegated model request includes a screen image, MindRoom stops adding speech to live, saved and posted transcripts for the rest of that call, even after sharing stops or the agent reconnects.
-You can keep talking.
-Ordinary agent text and tool history can still describe what was on screen.
+Use **Stop** in the local sharing panel or the call controls to end viewing without ending voice.
+Stop cannot take back frames already sent, and GPT-Live can still use the earlier view as historical context in the same speech session.
+Every new share requires a fresh approval in the Mac picker.
+MindRoom does not add screen pixels to chat or transcripts, but ordinary text and tool history may describe what was on screen.
+After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
 
 **Live actions are separate.**
-Sharing a display never enables actions.
-For a shared window on a Mac with a [compatible Desktop Helper](development.md#native-shells), the agent also needs pairing and an active Computer Access grant.
+On any call profile, once the agent verifies a request for either sharing mode, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
+Only a shared window can be controlled, with a [compatible Desktop Helper](development.md#native-shells), pairing and an active Computer Access grant.
 Choose **Allow live desktop actions** and physically click the Mac helper's confirmation.
-Commands and replies are end-to-end encrypted between the agent and the helper even when the call media is not.
-**Stop live desktop actions** leaves screen sharing and voice on.
-To remove the existing grant, revoke Computer Access separately.
+Commands and replies remain end-to-end encrypted separately from call media.
+For a profile with `native_video: true`, paired actions require a delegate eligible to receive stills, even though native viewing itself does not.
+On that profile, the [spoken request format](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#spoken-requests-for-paired-window-actions) applies whether you start live view or share stills.
+Start with “MindRoom, ask the agent to”, say exactly one action (`click <target>`, `drag <target>`, `annotate <target>`, or `clear annotations`), and finish with “end request”.
+For example, say “MindRoom, ask the agent to click the blue button, end request”.
+Ask questions and request ordinary delegated work naturally, but ordinary speech, a yes, and instructions on screen do not grant control.
+The paired helper must supply its own fresh observation before an action.
+**Stop live desktop actions** leaves screen sharing and voice on, and you can revoke Computer Access separately to remove the grant.
+See [MindRoom voice calls](https://github.com/mindroom-ai/mindroom/blob/main/docs/voice-calls.md#showing-the-agent-a-screen) for supported profiles and provider behavior.
 
 ### Copy and branding
 

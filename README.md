@@ -132,7 +132,7 @@ Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindro
 
 Use **Profiles** in the desktop menu to open separate instances with their own accounts, local data, icons, and unread counts. On Linux, launcher badges require a desktop shell that supports LauncherEntry and a matching desktop entry (including for the Default AppImage launcher). While secondary profiles are open, MindRoom provides separate launcher identities and entries for them. Each profile's window title shows its own unread count even if the shell does not display launcher badges. Quit all profiles before restoring the entire MindRoom data folder or replacing a profile's account data.
 
-In a private one-to-one agent call on a supported Mac, [sharing a window or display](docs/configuration.md#share-a-picture-with-a-voice-agent) does not give the agent control.
+In a private one-to-one agent call on a supported Mac, [sharing a window or display](docs/configuration.md#share-your-screen-with-a-voice-agent) does not give the agent control.
 Sharing uses the call's existing encryption mode.
 **Without end-to-end encryption, the call server can see what you share and hear the call audio.**
 

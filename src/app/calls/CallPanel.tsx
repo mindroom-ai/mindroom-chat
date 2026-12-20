@@ -194,6 +194,7 @@ const SHARE_PROBLEM_KEYS = {
   protected: 'featureUi.calls.panel.shareProtected',
   stopped: 'featureUi.calls.panel.nativeScreenShareStopped',
   agent: 'featureUi.calls.panel.shareAgentError',
+  'live-unconfirmed': 'featureUi.calls.panel.shareLiveUnconfirmed',
 } as const;
 
 /** MindRoom starts its notices with "Voice call error:"; the panel names the error itself. */

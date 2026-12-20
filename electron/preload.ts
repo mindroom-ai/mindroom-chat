@@ -7,6 +7,7 @@ import type {
   MeetingInputDevices,
 } from '../src/app/lib/meetingCaptureTypes';
 import type {
+  CopilotCaptureBridge,
   CopilotStop,
   DesktopBridge,
   DesktopPasteSource,
@@ -146,6 +147,7 @@ const bridge = {
   ...(process.argv.includes('--mindroom-copilot-capture=1')
     ? {
         copilotCapture: {
+          nativeVideo: true,
           start: (request) =>
             navigator.userActivation.isActive
               ? ipcRenderer.invoke('desktop:copilot-start', request)
@@ -154,7 +156,8 @@ const bridge = {
             navigator.userActivation.isActive
               ? ipcRenderer.invoke('desktop:copilot-settings')
               : Promise.reject(new Error('User activation required')),
-          ready: (id) => ipcRenderer.invoke('desktop:copilot-ready', id),
+          ready: (id): ReturnType<CopilotCaptureBridge['ready']> =>
+            ipcRenderer.invoke('desktop:copilot-ready', id),
           frame: (id) => ipcRenderer.invoke('desktop:copilot-frame', id),
           stop: (id) => ipcRenderer.invoke('desktop:copilot-stop', id),
           onStop(listener) {

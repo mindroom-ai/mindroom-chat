@@ -2,6 +2,7 @@ import type { CallMembership, MatrixRTCSession } from 'matrix-js-sdk/lib/matrixr
 
 export const SCREEN_ONLY_MEMBER_KEY = 'chat.mindroom.screen_only';
 export const SCREEN_PARENT_DEVICE_KEY = 'chat.mindroom.screen_parent_device_id';
+const NATIVE_VIDEO_MEMBER_KEY = 'io.mindroom.native_video';
 
 /** The devices of a call, as a room shows them before and while one takes part. */
 export type CallMember = {
@@ -10,6 +11,7 @@ export type CallMember = {
   createdTs: number;
   screenOnly?: boolean;
   screenParentDeviceId?: string;
+  nativeVideo?: true;
 };
 
 /** A membership's media identity on LiveKit, `<user id>:<device id>` for state-event memberships. */
@@ -30,6 +32,7 @@ export const activeMemberships = (session: Pick<MatrixRTCSession, 'memberships'>
         userId: membership.userId,
         deviceId: membership.deviceId,
         createdTs: membership.createdTs(),
+        ...(appData?.[NATIVE_VIDEO_MEMBER_KEY] === true ? { nativeVideo: true } : {}),
         ...(screenOnly ? { screenOnly: true } : {}),
         ...(screenParentDeviceId ? { screenParentDeviceId } : {}),
       };
