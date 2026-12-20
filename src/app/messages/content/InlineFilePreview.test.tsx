@@ -13,7 +13,10 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
+import { AttachmentDockContext, describeAttachment } from '../viewers/attachmentDock';
+import { AttachmentViewer } from '../viewers/AttachmentViewer';
 import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
+import { DockAttachmentButton, ViewerOverlay } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { MessageRowBoundary } from './MessageRowBoundary';
 
@@ -62,17 +65,19 @@ const diff = '--- a/orbit.txt\n+++ b/orbit.txt\n@@ -1,3 +1,3 @@\n-old\n+new\u202
 const brokenPeekSource = '{"station":"North","reading":42}';
 
 const card = (size: number | undefined, autoPreview = true, sourceUrl = url) => (
-  <InlineFilePreview
-    client={client}
-    body={body}
-    mimeType="application/octet-stream"
-    url={sourceUrl}
-    size={size}
-    autoPreview={autoPreview}
-    renderRow={(actions) => <div>{actions}</div>}
-  >
-    <button type="button">{downloadName}</button>
-  </InlineFilePreview>
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body={body}
+      mimeType="application/octet-stream"
+      url={sourceUrl}
+      size={size}
+      autoPreview={autoPreview}
+      renderRow={(actions) => <div>{actions}</div>}
+    >
+      <button type="button">{downloadName}</button>
+    </InlineFilePreview>
+  </MatrixClientProvider>
 );
 
 const embedded = (container: HTMLElement) => container.querySelector('[data-code-block-embedded]');
@@ -402,6 +407,7 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
   const viewer = within(opened);
   expect(opened.querySelector('pre code')?.textContent).toBe(diff.replace('\u202e', '<U+202E>'));
   expect(viewer.getByRole('button', { name: 'Copy All' })).toBeTruthy();
+  expect(viewer.getByRole('button', { name: 'Download' })).toBeTruthy();
   expect(viewer.queryByRole('tablist')).toBeNull();
   fireEvent.click(viewer.getByRole('button', { name: 'Close' }));
 
@@ -459,11 +465,13 @@ it('aborts on replacement and unmount, discarding a late result', async () => {
   expect(secondSignal?.aborted).toBe(true);
 });
 
+const peekOwner = { roomId: '!room:example.org', eventId: '$report', revisionTs: 1 };
 const peekCard = (name = 'report.csv', mimeType = 'text/csv', autoPreview = false) => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
       body={name}
+      owner={peekOwner}
       mimeType={mimeType}
       url={url}
       size={400}
@@ -499,6 +507,55 @@ it('renders five bidi-safe CSV rows and opens the complete viewer from the foote
   const viewer = within(await screen.findByRole('dialog', { name }));
   expect(await viewer.findByRole('searchbox')).toBeTruthy();
   expect(download).toHaveBeenCalledOnce();
+});
+
+it('docks the CSV in its selected mode from the full viewer header', async () => {
+  provideFile('name,amount\nSample,12');
+  const dock = vi.fn();
+  render(
+    <AttachmentDockContext value={{ roomId: peekOwner.roomId, dock }}>
+      {peekCard()}
+    </AttachmentDockContext>
+  );
+  click('Open report.csv');
+  const dialog = await screen.findByRole('dialog', { name: 'report.csv' });
+  fireEvent.click(await within(dialog).findByRole('tab', { name: 'Raw' }));
+  const copy = within(dialog).getByRole('button', { name: 'Copy All' });
+  const openInPanel = within(dialog).getByRole('button', { name: 'Open in side panel' });
+  expect(openInPanel.closest('header')).toBe(copy.closest('header'));
+  fireEvent.click(openInPanel);
+  expect(dock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'csv' }), 'raw');
+  expect(screen.queryByRole('dialog', { name: 'report.csv' })).toBeNull();
+});
+
+it('keeps a labelled Dock button when a popped-out text preview cannot load', async () => {
+  download.mockRejectedValueOnce(new Error('Preview unavailable'));
+  const descriptor = describeAttachment(
+    { owner: peekOwner, url, mimeType: 'text/csv' },
+    'csv',
+    'report.csv'
+  );
+  const dock = vi.fn();
+  const close = vi.fn();
+  render(
+    <MatrixClientProvider value={client}>
+      <AttachmentDockContext value={{ roomId: peekOwner.roomId, dock }}>
+        <ViewerOverlay label={descriptor.name} onClose={close}>
+          <AttachmentViewer
+            descriptor={descriptor}
+            requestClose={close}
+            headerActions={<DockAttachmentButton descriptor={descriptor} />}
+          />
+        </ViewerOverlay>
+      </AttachmentDockContext>
+    </MatrixClientProvider>
+  );
+  await screen.findByRole('alert');
+  const openInPanel = screen.getByRole('button', { name: 'Open in side panel' });
+  expect(within(openInPanel).getByText('Open in side panel')).toBeTruthy();
+  fireEvent.click(openInPanel);
+  expect(dock).toHaveBeenCalledExactlyOnceWith(descriptor, undefined);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it.each([
@@ -644,7 +701,7 @@ it('enforces a hard structured-text download cap and still offers an original do
   click('Open report.csv');
   const opened = await screen.findByRole('dialog', { name: 'report.csv' });
   expect(within(opened).getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
-  expect(within(opened).getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(within(opened).getByRole('button', { name: 'Download' }).textContent).toBe('Download');
   expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
     signal: expect.any(AbortSignal),
     maxBytes: 10 * 1024 * 1024,

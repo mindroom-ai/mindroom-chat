@@ -7,17 +7,26 @@ const surfaceOf = (tone: typeof color.Surface) => ({
   color: tone.OnContainer,
 });
 
-export const Toolbar = style({ flexShrink: 0 });
-
-export const StripBar = style({
-  ...surfaceOf(color.SurfaceVariant),
+const stripLayout = {
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: config.space.S200,
+} as const;
+
+export const StripBar = style({
+  ...stripLayout,
+  ...surfaceOf(color.SurfaceVariant),
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+});
+
+export const ModeBar = style({
+  ...stripLayout,
+  flexShrink: 0,
+  paddingInline: config.space.S400,
+  paddingBlockEnd: config.space.S200,
 });
 
 export const Tabs = style([
@@ -48,6 +57,7 @@ export const Tab = style([
 
 export const LargeFileBanner = style({
   ...surfaceOf(color.Warning),
+  flexShrink: 0,
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.Warning.ContainerLine}`,

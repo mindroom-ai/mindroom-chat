@@ -14,6 +14,8 @@ import { KitButton } from '../../ui/kit/Button';
 import { Chip, IconButton, Modal } from '../../ui/glass/GlassPrimitives';
 import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
+import { SplitIcon } from '../../ui/panels/panelIcons';
+import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -82,16 +84,26 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
   const closeForDock = useContext(DockCloseContext);
   const owner = descriptor.source.owner;
   if (!context || !closeForDock || owner?.roomId !== context.roomId || owner.redacted) return null;
+  const label = t('sharedUi.attachmentViewer.dock');
+  const dock = () => {
+    context.dock(descriptor, mode);
+    closeForDock();
+  };
+  const compactInHeader = descriptor.kind !== 'pdf' && descriptor.kind !== 'xlsx';
   return (
     <Chip
+      type="button"
+      data-compact-dock={compactInHeader || undefined}
+      aria-label={compactInHeader ? label : undefined}
+      title={compactInHeader ? label : undefined}
       radii="300"
       variant="Primary"
-      onClick={() => {
-        context.dock(descriptor, mode);
-        closeForDock();
-      }}
+      onClick={dock}
     >
-      <Text size="B300">{t('sharedUi.attachmentViewer.dock')}</Text>
+      {compactInHeader && <Icon src={SplitIcon} size="200" aria-hidden="true" data-directional />}
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </Chip>
   );
 }
@@ -272,9 +284,12 @@ export function ReadTextFile({
             text,
             langName,
             headerActions: (
-              <DockAttachmentButton
-                descriptor={describeAttachment(source, 'text', body, langName)}
-              />
+              <>
+                <AttachmentDownloadChip source={source} name={body} iconOnly />
+                <DockAttachmentButton
+                  descriptor={describeAttachment(source, 'text', body, langName)}
+                />
+              </>
             ),
             requestClose: close,
           })}

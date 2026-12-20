@@ -107,7 +107,6 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
     const scrollTop = () => panel.evaluate((el) => el.scrollTop);
     for (const mode of [rendered, raw]) {
       await mode.click();
-      await page.keyboard.press('Tab'); // Download button.
       await page.keyboard.press('Tab');
       await expect(panel).toBeFocused();
       await expect(panel).toHaveCSS('outline-style', 'solid');
