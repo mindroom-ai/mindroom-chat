@@ -7,6 +7,7 @@ import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { ParkedConversationContext } from '../../navigation/conversationCover';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary';
+import { hasTaskListMarker } from '../../rich-text/TaskList';
 import { registeredPlugins } from '../../plugins/registry';
 import type { MessageDecorationProps } from '../../plugins/messageDecoration';
 import { getReplySlot, topLevelParts } from '../agent-run/replyDomNodes';
@@ -33,6 +34,13 @@ const isProse = (node: ChildNode, linkifyOpts: LinkifyOpts): boolean =>
     : isDomElementNode(node) &&
       PROSE.has(node.name) &&
       !getReplySlot(node) &&
+      !(
+        node.name === 'li' &&
+        node.parent &&
+        isDomElementNode(node.parent) &&
+        node.parent.name === 'ul' &&
+        hasTaskListMarker(node.children)
+      ) &&
       Object.keys(node.attribs).length === 0 &&
       node.children.every((child) => isProse(child, linkifyOpts));
 
@@ -97,6 +105,7 @@ function renderSlots({ children, ...props }: MessageDecorationProps, slots: Slot
       <PluginSlotBoundary
         key={`${props.event.roomId}:${props.event.eventId}:${tag}:${index}`}
         tag={tag}
+        resetKeys={[props.event.effectiveEventId]}
         fallback={children}
         reportFailure={reportBoundaryError}
       >

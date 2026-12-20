@@ -11,16 +11,19 @@ export function PluginSlotBoundary({
   tag,
   children,
   fallback = null,
+  resetKeys,
   reportFailure,
 }: {
   tag: string;
   children: ReactNode;
   fallback?: ReactNode;
+  resetKeys?: unknown[];
   reportFailure: ReportFailure;
 }) {
   return (
     <ErrorBoundary
       fallback={fallback}
+      resetKeys={resetKeys}
       onError={(thrown: unknown, info) =>
         reportFailure(pluginFailure(tag, thrown), info.componentStack)
       }

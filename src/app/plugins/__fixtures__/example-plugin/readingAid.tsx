@@ -48,8 +48,8 @@ export function ReadingAnswer({ event, conversation, children }: MessageDecorati
       <Box alignItems="Center" gap="100" wrap="Wrap">
         <span>
           {conversation.isLatestInConversation
-            ? 'Latest in conversation'
-            : 'Conversation continued'}
+            ? 'Latest in loaded conversation'
+            : 'A later message is loaded'}
         </span>
         <Button onClick={() => setEditing(true)}>Edit reading note</Button>
       </Box>

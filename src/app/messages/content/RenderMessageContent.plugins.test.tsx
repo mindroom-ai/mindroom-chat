@@ -298,6 +298,33 @@ describe('RenderMessageContent with client plugins', () => {
     expect(renderer!.root.findAllByType('button')).not.toHaveLength(0);
   });
 
+  it('keeps a native checklist even when the decorator replaces prose', () => {
+    const shown = render(
+      AGENT,
+      text({
+        decoration: 'alternate',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>Read the checklist.</p><ul><li>[x] Done</li><li>[ ] Next</li></ul>',
+      }),
+      { timelineAnswer: true }
+    );
+    expect(shown).toContain('Done');
+    expect(shown).toContain('Next');
+    expect(shown).toContain('checkbox');
+    expect(shown).not.toContain('Alternate prose');
+  });
+
+  it('retries a failed decorator on a corrected revision', () => {
+    const original = text({ decoration: 'throw' });
+    expect(render(AGENT, original, { timelineAnswer: true })).toContain('Fallback body');
+    const fixed = update(AGENT, text({ decoration: 'append' }), {
+      timelineAnswer: true,
+      original,
+      editedEvent: new MatrixEvent({ event_id: '$edit' }),
+    });
+    expect(fixed).toContain('Reading detail');
+  });
+
   it('keeps a link the native renderer makes from a bare URL while replacing trailing prose', () => {
     const url = 'https://example.org/field-guide';
     const shown = render(

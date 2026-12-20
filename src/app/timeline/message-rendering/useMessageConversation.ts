@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 import type { EventTimeline, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
-import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
+import {
+  compareThreadRenderOrder,
+  pickPreferredThreadRenderEvent,
+} from '../../event-store/threads/threadRenderUtils';
 import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
@@ -29,7 +32,7 @@ export function indexMessageConversations(
   timelineSet?: EditRelations,
   { threadId, room, includeSdkThreads = true, historyTimelines }: ConversationSource = {}
 ) {
-  const latest = new Map<string | undefined, string>();
+  const byRoot = new Map<string | undefined, MatrixEvent[]>();
   // A detached thread permalink can render a row without adding it to the loaded thread history.
   const loadedThreadIds = threadId ? new Set(events.map((event) => event.getId())) : undefined;
   // Seed thread roots so a root also belongs to its thread when the SDK hasn't attached it yet.
@@ -53,24 +56,31 @@ export function indexMessageConversations(
     if (kind === 'message') {
       const content = getLatestMessageContent(event, getEditedEvent(id, event, relations));
       if (isThreadSummaryContent(content)) return;
-      if (
-        content.msgtype === 'm.notice' &&
-        owner &&
-        isTrustedMindroomAgent(event.getSender(), owner.myUserId, owner)
-      ) {
+      if (owner && isTrustedMindroomAgent(event.getSender(), owner.myUserId, owner)) {
         const phase = readReplyPhase(content);
-        if (phase === 'live' || phase === 'paused' || readAgentNotice(content, event.getTs()))
+        if (
+          readAgentNotice(content, event.getTs()) ||
+          (content.msgtype === 'm.notice' && (phase === 'live' || phase === 'paused'))
+        )
           return;
       }
     }
     return id;
   };
   for (const event of events) {
-    const id = confirmedMessageId(event, timelineSet, room);
-    if (id) latest.set(scope(event, id), id);
+    const id = event.getId();
+    if (!id) continue;
+    const root = scope(event, id);
+    const loaded = byRoot.get(root);
+    if (loaded) loaded.push(event);
+    else byRoot.set(root, [event]);
   }
+  const latestRoomId = byRoot
+    .get(undefined)
+    ?.findLast((event) => confirmedMessageId(event, timelineSet, room))
+    ?.getId();
   // Resolve only requested roots, including listed roots outside the room's own timeline.
-  const threads = new Map<string, { latestReplyId?: string } | undefined>();
+  const threads = new Map<string, { latestId?: string } | undefined>();
   let historyByRoot: Map<string | undefined, MatrixEvent[]> | undefined;
   const historyFor = (rootId: string) => {
     if (!historyTimelines) return undefined;
@@ -89,33 +99,34 @@ export function indexMessageConversations(
     if (loadedThreadIds && !loadedThreadIds.has(eventId)) return undefined;
     const root = scope(event, eventId);
     const target = root ?? eventId;
-    if (((includeSdkThreads && room) || historyTimelines) && !threads.has(target)) {
+    if (!threads.has(target)) {
       const thread = includeSdkThreads ? room?.getThread(target) : undefined;
       const relations = thread?.getUnfilteredTimelineSet();
-      const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
-      let reply: MatrixEvent | undefined;
-      const consider = (candidate: MatrixEvent, edits?: EditRelations) => {
-        if (
-          candidate.getId() !== target &&
-          (!reply || compareThreadRenderOrder(reply, candidate, target) < 0) &&
-          confirmedMessageId(candidate, edits, room)
-        )
-          reply = candidate;
-      };
-      for (const candidate of sdkEvents) consider(candidate, relations);
+      const sdkEvents = new Set(thread ? getThreadTimelineEvents(thread) : []);
       const retained = historyFor(target);
-      if (retained) {
-        // The SDK's copy wins duplicates; both sources follow the open thread's reply order.
-        const sdkIds = new Set(sdkEvents.map((candidate) => candidate.getId()));
-        for (const candidate of retained) {
-          if (!sdkIds.has(candidate.getId())) consider(candidate, timelineSet);
+      const loaded = byRoot.get(target);
+      const byId = new Map<string, MatrixEvent>();
+      for (const source of [sdkEvents, loaded, retained]) {
+        for (const candidate of source ?? []) {
+          const id = candidate.getId();
+          if (!id) continue;
+          const before = byId.get(id);
+          byId.set(id, before ? pickPreferredThreadRenderEvent(before, candidate) : candidate);
         }
       }
-      threads.set(target, thread || retained ? { latestReplyId: reply?.getId() } : undefined);
+      let last: MatrixEvent | undefined;
+      for (const candidate of byId.values()) {
+        if (
+          (!last || compareThreadRenderOrder(last, candidate, target) < 0) &&
+          confirmedMessageId(candidate, sdkEvents.has(candidate) ? relations : timelineSet, room)
+        )
+          last = candidate;
+      }
+      threads.set(target, thread || loaded || retained ? { latestId: last?.getId() } : undefined);
     }
     const conversation = threads.get(target);
     const conversationRoot = root ?? (conversation ? target : undefined);
-    const latestEventId = conversation?.latestReplyId ?? latest.get(conversationRoot) ?? eventId;
+    const latestEventId = (conversationRoot ? conversation?.latestId : latestRoomId) ?? eventId;
     return {
       threadId: conversationRoot,
       latestEventId,

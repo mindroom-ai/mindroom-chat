@@ -79,14 +79,20 @@ it('tracks a restored root through reply arrival and older linked thread history
     expect(latest()).toEqual(continued);
 
     // An equal-time retained reply follows the SDK reply by ID, even after an older page joins.
-    const duplicate = message('$reply', 'm.thread');
-    duplicate.event.origin_server_ts = 99;
     keepHistoryReplies(room, room.getLiveTimeline(), [
       message('$retained', 'm.thread'),
       message('$earlier', 'm.thread'),
-      duplicate,
+      message('$reply', 'm.thread'),
     ]);
     expect(latest()?.latestEventId).toBe('$retained');
+    const redacted = message('$zulu', 'm.thread');
+    keepHistoryReplies(room, room.getLiveTimeline(), [redacted]);
+    redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$zulu' }), room);
+    redacted.setThreadId('$root');
+    const copies = vi.spyOn(thread, 'events', 'get');
+    copies.mockReturnValue([message('$zulu', 'm.thread'), reply]);
+    expect(latest()?.latestEventId).toBe('$retained');
+    copies.mockRestore();
     await room.addLiveEvents([message('$tail', 'm.thread')], {
       fromCache: true,
       addToState: false,
@@ -148,7 +154,9 @@ it('advances only for a later real message in the same loaded conversation', () 
     message('$room'),
     message('~pending', 'm.thread'),
   ];
-  const rows = [message('$older', 'm.thread'), root, answer, ...noise];
+  const older = message('$older', 'm.thread');
+  older.event.origin_server_ts = 0;
+  const rows = [older, root, answer, ...noise];
   expect(indexMessageConversations(rows)(answer, '$answer')).toEqual({
     threadId: '$root',
     latestEventId: '$answer',
@@ -163,6 +171,26 @@ it('advances only for a later real message in the same loaded conversation', () 
   });
   expect(lookup(root, '$root')?.threadId).toBe('$root');
   expect(lookup(continued, '$continued')?.isLatestInConversation).toBe(true);
+});
+
+it('counts supplemental history only where that history is loaded', () => {
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  const room = new Room('!room:example.org', mx, USER);
+  const root = message('$root');
+  const reply = message('$answer', 'm.thread');
+  const thread = { threadId: '$root', includeSdkThreads: false, room };
+  const roomView = { room, historyTimelines: [room.getLiveTimeline()] };
+  expect(indexMessageConversations([root], undefined, roomView)(root, '$root')?.latestEventId).toBe(
+    '$root'
+  );
+  const lookup = indexMessageConversations([reply, root], undefined, thread);
+  expect(lookup(root, '$root')?.latestEventId).toBe('$answer');
+  keepHistoryReplies(room, room.getLiveTimeline(), [reply]);
+  for (const rows of [[root], [root, reply]]) {
+    expect(indexMessageConversations(rows, undefined, roomView)(root, '$root')).toEqual(
+      lookup(root, '$root')
+    );
+  }
 });
 
 it('gives a display-only thread permalink no decoration until its reply is loaded', () => {
@@ -229,6 +257,15 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
     ];
     const latest = (events: MatrixEvent[]) =>
       indexMessageConversations(events, undefined, { room })(answer, '$answer')?.latestEventId;
+    for (const msgtype of ['m.text', 'm.notice']) {
+      const wake = {
+        msgtype,
+        'com.mindroom.source_kind': 'reactive_trigger',
+        'io.mindroom.reactive_trigger.id': 'example',
+      };
+      expect(latest([...rows, notice('$wake', wake)])).toBe('$notice');
+      expect(latest([...rows, notice('$lookalike', wake, USER)])).toBe('$lookalike');
+    }
     expect(latest(rows)).toBe('$notice');
     expect(latest([...rows, notice('$human', progress, USER)])).toBe('$human');
     expect(latest([...rows, notice('$agent-notice', { body: 'A visible note' })])).toBe(

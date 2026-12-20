@@ -617,7 +617,8 @@ An unedited message uses its nonce twice.
 The nonces are not passed to plugins, and this proof neither replaces Matrix end-to-end encryption nor exports keys.
 If the proof is unavailable, including when WebCrypto is unavailable, the native answer renders without decoration.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
-`conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message among that conversation's loaded timeline events, not whether the client has just received one.
+`conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation's history loaded by the current timeline.
+Room and open-thread views agree for the same loaded history, but a supplemental reply loaded only by a mounted thread is not part of the room timeline's history.
 An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
@@ -626,7 +627,7 @@ A completed streaming reply counts at its original row, and loading older pages 
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.
 `children` holds only complete trailing prose blocks the app can safely separate, and may be absent if none is separable.
-Native work, links, approvals, and other controls stay in the host, outside the decoration.
+Native work, links, approvals, checklists, and other controls stay in the host, outside the decoration.
 Plain answers with native links stay together in the host.
 If a component throws or suspends, its children render instead.
 Decorations can unmount and remount when an answer or its proof changes or when the timeline pauses or is parked, including behind Members or the navigation drawer, without unmounting the native timeline.

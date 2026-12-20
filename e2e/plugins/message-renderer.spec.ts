@@ -1251,7 +1251,7 @@ for (const { phone, device, layout } of readingAidDevices) {
         await expect(reply).toContainText('Birds migrate to find food.');
         await expect(reply).not.toContainText('A long explanation');
         await expect(reply.locator(`a[href="${url}"]`)).toBeVisible();
-        await expect(reply.getByText('Latest in conversation')).toBeVisible();
+        await expect(reply.getByText('Latest in loaded conversation')).toBeVisible();
 
         const account = activeAccountButton(page);
         await activate(account, phone);
@@ -1325,7 +1325,7 @@ for (const { phone, device, layout } of readingAidDevices) {
             body: JSON.stringify({ ...poll, ...inThread }),
           }
         );
-        await expect(reply.getByText('Conversation continued')).toBeVisible();
+        await expect(reply.getByText('A later message is loaded')).toBeVisible();
 
         const submission = { id: 'reading-guide', version: 2, total: 2 };
         const file = await send(data.agent, 'guide.pdf', {
