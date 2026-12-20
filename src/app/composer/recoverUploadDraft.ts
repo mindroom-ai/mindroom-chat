@@ -54,7 +54,7 @@ export const captureAdoptedUploadRecovery = (
 ): UploadDraftRecovery | undefined => {
   const { store, key } = recovery;
   const { held } = store.get(uploadRecoveryAtomFamily(key));
-  return held && held.board === origin.board && held.batch.items.length
+  return held?.fragment.length && held.board === origin.board && held.batch.items.length
     ? { ...recovery, adopted: true }
     : undefined;
 };
@@ -95,10 +95,10 @@ export const settleUploadDraft = (
         key,
         fragment,
         reply: adopted && live ? reply : undefined,
-        batch: batch ?? claimAttachmentBatch(store, []),
+        batch: live ? batch : undefined,
       };
-      offer.batch.update(live ? items : []);
-      offer.batch.settle();
+      offer.batch?.update(items);
+      offer.batch?.settle();
       if (
         live &&
         adopted &&
@@ -114,7 +114,11 @@ export const settleUploadDraft = (
         ) === 'empty' &&
         (!fragment.length || !readStoredMsgDraft(key).length)
       ) {
-        if (fragment.length) publishAdoptedCaption(store, board, offer);
+        if (fragment.length)
+          publishAdoptedCaption(store, board, {
+            ...offer,
+            batch: offer.batch ?? claimAttachmentBatch(store, []),
+          });
         return;
       }
       if (live) origin.release(roomId, [...files]);

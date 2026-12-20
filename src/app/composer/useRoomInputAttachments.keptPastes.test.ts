@@ -15,8 +15,10 @@ import {
   getBlockedCaptionDraftKey,
   getHomeAskDraftKey,
   getRoomInputDraftKey,
+  parkUploadDraft,
   readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
+  uploadRecoveryAtomFamily,
 } from './roomInputDrafts';
 import * as keptPastes from './keptPastes';
 import {
@@ -223,7 +225,15 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(kept).toBe(LOG);
   });
 
-  it.each(['in memory', 'before remount', 'during preparation', 'consumed during preparation'])(
+  const pasteRecoveryScenarios = [
+    'in memory',
+    'before remount',
+    'during preparation',
+    'consumed during preparation',
+    'beside parked files',
+  ];
+
+  it.each(pasteRecoveryScenarios)(
     'recovers exact paste bytes without overwriting a newer draft (%s)',
     async (scenario) => {
       shareLocalStorage();
@@ -243,6 +253,14 @@ describe('large pastes in a draft restored after a reload', () => {
       // The former account's board is gone. The only surviving bytes are in the captured batch.
       const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
       const pastesClient = { getUserId: () => USER } as MatrixClient;
+      const independentlyParked =
+        scenario === 'beside parked files'
+          ? claimAttachmentBatch(store, await prepare([new File(['other'], 'other.txt')]))
+          : undefined;
+      if (independentlyParked) {
+        independentlyParked.settle();
+        parkUploadDraft(store, { key: threadKey, batch: independentlyParked, fragment: [] });
+      }
       settleUploadDraft(
         {
           fragment: draftWithPaste(),
@@ -254,9 +272,11 @@ describe('large pastes in a draft restored after a reload', () => {
         { key: threadKey, confirmed: true }
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
+      expect(store.get(uploadRecoveryAtomFamily(threadKey)).parked?.batch).toBe(independentlyParked);
       const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
       const other = createStore();
-      if (scenario !== 'in memory') {
+      const inMemory = scenario === 'in memory' || scenario === 'beside parked files';
+      if (!inMemory) {
         const consumed = scenario === 'consumed during preparation';
         const readOriginal = keptPastes.readKeptPasteTexts;
         const read = vi.spyOn(keptPastes, 'readKeptPasteTexts');
@@ -284,11 +304,7 @@ describe('large pastes in a draft restored after a reload', () => {
         if (consumed) return;
       }
       const reloaded = createStore();
-      const reopened = await openRestoredDraft(
-        scenario === 'in memory' ? newer : null,
-        reloaded,
-        threadId
-      );
+      const reopened = await openRestoredDraft(inMemory ? newer : null, reloaded, threadId);
       expect(reloaded.get(draft)).toEqual(newer);
       expect(reopened.feature.access.snapshot().staged).toEqual([]);
       await act(async () => {

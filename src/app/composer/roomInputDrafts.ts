@@ -330,10 +330,15 @@ const createMsgDraftAtom = (
 
   return atom<Descendant[], [MsgDraftUpdate], void>(
     (get) => get(valueAtom) ?? asDraft(readStoredJson(storageKey)),
-    (_get, set, draft) => {
+    (get, set, draft) => {
       if (draft === refreshBlockedCaption) return;
-      if (draft.length === 0)
-        set(uploadRecoveryAtomFamily(draftKey), (state) => ({ ...state, held: undefined }));
+      if (!draft.length) {
+        const recovery = uploadRecoveryAtomFamily(draftKey);
+        const { held, parked } = get(recovery);
+        // Clearing text unbinds the caption, not the surviving files from their target.
+        if (held?.fragment.length)
+          set(recovery, { parked, held: { ...held, fragment: [], reply: undefined } });
+      }
       set(valueAtom, draft);
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
@@ -644,7 +649,11 @@ const createUploadListAtom = () => {
         // A board transfer or teardown does not withdraw an in-flight delivery.
         if (action.type !== 'DETACH' && action.type !== 'RESET')
           updateClaimedItem(file, replacement);
-        holds.forEach(({ batch }) => updateBatchItem(batch, file, replacement));
+        holds.forEach(({ key, batch }) => {
+          updateBatchItem(batch, file, replacement);
+          if (!batch.items.length)
+            set(uploadRecoveryAtomFamily(key), (state) => ({ ...state, held: undefined }));
+        });
       };
       if (action.type === 'REPLACE') {
         set(
@@ -712,30 +721,36 @@ export const filesHeldForOtherDrafts = (get: Getter, board: StagedList, key?: st
     )
   );
 
-export const parkUploadDraft = (store: JotaiStore, offer: RecoveredUpload) => {
+export const parkUploadDraft = (
+  store: JotaiStore,
+  offer: Omit<RecoveredUpload, 'batch'> & { batch?: AttachmentBatch }
+) => {
   const { key, batch, fragment } = offer;
   const state = uploadRecoveryAtomFamily(key);
   const previous = store.get(state).parked;
   const earlierCaption = readBlockedCaption(store, key);
-  if (previous) batch.update([...previous.batch.items, ...batch.items]);
+  if (batch && previous) batch.update([...previous.batch.items, ...batch.items]);
   const merged =
     earlierCaption.length && fragment.length
       ? [...earlierCaption, ...fragment]
       : earlierCaption.length
         ? earlierCaption
         : fragment;
-  store.set(state, (current) => ({
-    ...current,
-    parked: {
-      ...offer,
-      fragment: merged,
-      reply: !earlierCaption.length
-        ? offer.reply
-        : !fragment.length && previous?.fragment === earlierCaption
-          ? previous.reply
-          : undefined,
-    },
-  }));
+  const remaining = batch ?? previous?.batch;
+  if (remaining)
+    store.set(state, (current) => ({
+      ...current,
+      parked: {
+        key,
+        batch: remaining,
+        fragment: merged,
+        reply: !earlierCaption.length
+          ? offer.reply
+          : !fragment.length && previous?.fragment === earlierCaption
+            ? previous.reply
+            : undefined,
+      },
+    }));
   if (fragment.length)
     store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
 };

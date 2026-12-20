@@ -244,7 +244,12 @@ export const useRoomInputAttachments = ({
     () =>
       atom((get) => {
         const owner = draftKey && get(uploadRecoveryAtomFamily(draftKey)).held;
-        return !!(owner && owner.board !== itemsAtom && get(owner.batch.members).length);
+        return !!(
+          owner &&
+          owner.fragment.length &&
+          owner.board !== itemsAtom &&
+          get(owner.batch.members).length
+        );
       }),
     [draftKey, itemsAtom]
   );
@@ -508,7 +513,13 @@ export const useRoomInputAttachments = ({
         (item) => !item.prepError && stillMissing.has(pasteFileNameOf(item) ?? '')
       );
       const held = restoreDraftKey && store.get(uploadRecoveryAtomFamily(restoreDraftKey)).held;
-      if (held && held.board === itemsAtom && held.batch.items.length && usable.length)
+      if (
+        held &&
+        held.fragment.length &&
+        held.board === itemsAtom &&
+        held.batch.items.length &&
+        usable.length
+      )
         held.batch.update([...held.batch.items, ...usable]);
       access.append(activeRoomId, usable);
       usable.forEach((item) => stillMissing.delete(pasteFileNameOf(item) ?? ''));
@@ -1185,7 +1196,7 @@ export const useRoomInputAttachments = ({
     if (passive) return undefined;
     const pasteName = deferUpload ? undefined : pasteFileNameOf(item);
     const canRetry = deferUpload
-      ? !!uploadItem && !isClaimed(item)
+      ? !!uploadItem && (!!item.prepError || !isClaimed(item))
       : pasteName === undefined
         ? needsUploadEncryption(room, item)
         : !!item.prepError && failedPasteChips?.has(pasteName);
