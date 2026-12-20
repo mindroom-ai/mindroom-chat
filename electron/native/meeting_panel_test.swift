@@ -81,6 +81,25 @@ private enum MeetingPanelTests {
                    "Disabled Resume must have a softer fill than an available action")
         }
         window.appearance = nil
+
+        let longMic = MeetingInput(object: 1, uid: "synthetic-mic", label: String(repeating: "Wide microphone ", count: 5), transport: 0)
+        let inventory = MeetingInputInventory(topology: .init(input: 1, output: nil, available: [1]), inputs: [longMic],
+                                              unresolvedUIDs: [], outputTransport: nil, directions: [:])
+        let menu = MeetingMicMenu(inventory, selected: longMic.pin, suggested: nil)
+        for captureState in [MeetingPanel.CaptureState.paused, .recording] {
+            recorder.tick(state: captureState, elapsed: 6, menu: menu, pin: longMic.pin, note: nil,
+                          proposal: captureState == .paused ? "Use this mic?" : nil, sleeping: false)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let fields = views(window.contentView).compactMap { $0 as? NSTextField }
+            expect(fields.contains { $0.stringValue == longMic.label }, "Expected the long mic name in the meter row")
+            for text in ["Mic", "App"] {
+                let caption = fields.first { $0.stringValue == text }
+                expect(caption.map { field in
+                    guard let font = field.font else { return false }
+                    return field.visibleRect.width >= (text as NSString).size(withAttributes: [.font: font]).width
+                } == true, "The \(text) meter caption must stay onscreen after refit with a long mic name")
+            }
+        }
         stop?.performClick(nil)
         expect(stopped, "Stop did not call the real panel action")
 

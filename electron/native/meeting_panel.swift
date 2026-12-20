@@ -225,6 +225,13 @@ final class MeetingPanel {
             $0.heightAnchor.constraint(equalToConstant: 4).isActive = true
             $0.setAccessibilityElement(false)
         }
+        func meterCaption(_ title: String) -> NSTextField {
+            let caption = NSTextField(labelWithString: title)
+            caption.font = .systemFont(ofSize: 11)
+            caption.textColor = .secondaryLabelColor
+            caption.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return caption
+        }
         let micName = NSTextField(labelWithString: "")
         micName.font = .systemFont(ofSize: 11)
         micName.lineBreakMode = .byTruncatingTail
@@ -281,7 +288,7 @@ final class MeetingPanel {
         }
         show([row([brand, indicator, state, NSView(), duration, toggleButton, stopButton]),
               row([appLabel, NSView(), capsule("Open room", symbol: "arrow.up.right.square", open)]),
-              row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack]),
+              row([meterCaption("Mic"), micTrack, micName, NSView(), meterCaption("App"), appTrack]),
               micPicker, note, confirmation, hints], width: 384, remember: true)
     }
 
