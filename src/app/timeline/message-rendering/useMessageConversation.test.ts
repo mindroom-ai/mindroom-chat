@@ -1,6 +1,7 @@
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
+import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
@@ -22,6 +23,7 @@ const message = (
     room_id: '!room:example.org',
     type,
     sender,
+    origin_server_ts: 1,
     content: {
       msgtype: 'm.text',
       body: 'Example',
@@ -40,9 +42,11 @@ it('tracks a restored root through reply arrival and older linked thread history
   const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
   mx.store.storeRoom(room);
   const root = message('$root');
+  const historyTimelines = [room.getLiveTimeline()];
   const latest = () =>
     indexMessageConversations(room.getLiveTimeline().getEvents(), room.getUnfilteredTimelineSet(), {
       room,
+      historyTimelines,
     })(root, '$root');
   try {
     await room.addLiveEvents([root], { fromCache: true, addToState: false });
@@ -69,6 +73,18 @@ it('tracks a restored root through reply arrival and older linked thread history
     thread.liveTimeline.setNeighbouringTimeline(older, Direction.Backward);
     threadSet.addEventsToTimeline([message('$older', 'm.thread')], true, false, older, null);
     expect(latest()).toEqual(continued);
+
+    // An equal-time retained reply follows the SDK reply by ID, even after an older page joins.
+    keepHistoryReplies(room, room.getLiveTimeline(), [
+      message('$retained', 'm.thread'),
+      message('$earlier', 'm.thread'),
+    ]);
+    expect(latest()?.latestEventId).toBe('$retained');
+    await room.addLiveEvents([message('$tail', 'm.thread')], {
+      fromCache: true,
+      addToState: false,
+    });
+    expect(latest()?.latestEventId).toBe('$tail');
     expect(fetchFn).not.toHaveBeenCalled();
   } finally {
     Thread.hasServerSideSupport = previousSupport;
@@ -138,8 +154,20 @@ it('advances only for a later real message in the same loaded conversation', () 
     latestEventId: '$continued',
     isLatestInConversation: false,
   });
-  expect(lookup(root, '$root').threadId).toBe('$root');
-  expect(lookup(continued, '$continued').isLatestInConversation).toBe(true);
+  expect(lookup(root, '$root')?.threadId).toBe('$root');
+  expect(lookup(continued, '$continued')?.isLatestInConversation).toBe(true);
+});
+
+it('gives a display-only thread permalink no decoration until its reply is loaded', () => {
+  const options = { threadId: '$root', includeSdkThreads: false };
+  const root = message('$root');
+  const reply = message('$reply', 'm.thread');
+  expect(indexMessageConversations([root], undefined, options)(reply, '$reply')).toBeUndefined();
+  expect(indexMessageConversations([root, reply], undefined, options)(reply, '$reply')).toEqual({
+    threadId: '$root',
+    latestEventId: '$reply',
+    isLatestInConversation: true,
+  });
 });
 
 it('does not advance a chronological conversation for a link marker shown by Show hidden', () => {
@@ -193,7 +221,7 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
       notice('$title', { 'io.mindroom.thread_summary': { summary: 'Title' } }),
     ];
     const latest = (events: MatrixEvent[]) =>
-      indexMessageConversations(events, undefined, { room })(answer, '$answer').latestEventId;
+      indexMessageConversations(events, undefined, { room })(answer, '$answer')?.latestEventId;
     expect(latest(rows)).toBe('$notice');
     expect(latest([...rows, notice('$human', progress, USER)])).toBe('$human');
     expect(latest([...rows, notice('$agent-notice', { body: 'A visible note' })])).toBe(
@@ -240,7 +268,7 @@ it('counts a finished streaming answer at its original position and ID', () => {
       '$answer'
     );
   try {
-    expect(lookup(rows).latestEventId).toBe('$root');
+    expect(lookup(rows)?.latestEventId).toBe('$root');
     answer.makeReplaced(edit);
     expect(lookup(rows)).toEqual({
       threadId: '$root',
@@ -248,7 +276,7 @@ it('counts a finished streaming answer at its original position and ID', () => {
       isLatestInConversation: true,
     });
     const reply = message('$reply', 'm.thread');
-    expect(lookup([root, answer, waiting, reply, edit]).latestEventId).toBe('$reply');
+    expect(lookup([root, answer, waiting, reply, edit])?.latestEventId).toBe('$reply');
   } finally {
     setKnownMindroomAgents(USER, new Set());
   }

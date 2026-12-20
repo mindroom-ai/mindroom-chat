@@ -1059,6 +1059,46 @@ test('the phone Members shortcut withdraws the reading note without remounting i
     devices['iPhone 13']
   ));
 
+test('narrow Members modal withdraws an open reading note and keeps the native row', ({
+  browser,
+}) =>
+  onBuild(
+    browser,
+    {},
+    async (page, data) => {
+      const send = sendTextIn(data.roomId);
+      const rootId = await send(data.person, 'Show a note in a narrow room.');
+      const answer = await send(data.agent, 'The native answer.', {
+        ...threadRelation(rootId),
+        'com.example.reading_aid': 'Alternate prose.',
+      });
+      await signIn(page, data);
+      await page.goto(threadPath({ ...data, rootId }));
+      const reply = row(page, answer);
+      const edit = reply.getByRole('button', { name: 'Edit reading note' });
+      const note = page.getByRole('dialog', { name: 'Edit reading note', includeHidden: true });
+      const members = page.getByRole('dialog', { name: 'Members', exact: true });
+      await edit.press('Enter');
+      await expect(note).toBeFocused();
+      const original = await reply.elementHandle();
+      await page.keyboard.press('ControlOrMeta+Shift+M');
+      await expect(members).toBeVisible();
+      await expect(members).toHaveAttribute('aria-modal', 'true');
+      await expect(page.getByTestId('phone-members-sheet')).toHaveCount(0);
+      await expect(note).toHaveCount(0);
+      await expect
+        .poll(() => members.evaluate((el) => el.contains(document.activeElement)))
+        .toBe(true);
+      await expect(reply).toContainText('The native answer.');
+      expect(await reply.evaluate((el, previous) => el === previous, original)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(members).toHaveCount(0);
+      await expect(edit).toBeVisible();
+      await expect(note).toHaveCount(0);
+    },
+    { viewport: { width: 800, height: 800 } }
+  ));
+
 test('the short account popout keeps both native footer controls clickable with a tall plugin', async ({
   browser,
 }) => {

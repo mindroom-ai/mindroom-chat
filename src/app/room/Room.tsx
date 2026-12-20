@@ -69,6 +69,7 @@ import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
+import { usePhoneSheetSlot } from '../members/PhoneMembersSheet';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
 import { PanelRow, useMembersOverlay } from '../members/PanelRow';
 import {
@@ -1500,6 +1501,15 @@ function RoomContent() {
   );
 
   const panelExiting = !shown && !!sidePanel;
+  const phoneSheetSlot = usePhoneSheetSlot();
+  const wasMembersModal = useRef(false);
+  // Park decorations, not the conversation layout, while the Members modal (not the sheet) covers it.
+  const membersModal =
+    (shownId === 'members' && membersOverPage && !phoneSheetSlot) ||
+    (panelExiting && wasMembersModal.current);
+  useLayoutEffect(() => {
+    wasMembersModal.current = membersModal;
+  }, [membersModal]);
   const hostedCanvasId = shownId === 'canvas' ? openCanvasId : undefined;
   const lastHostedCanvas = useRef<{ roomId: string; eventId: string }>(undefined);
   useLayoutEffect(() => {
@@ -1577,7 +1587,7 @@ function RoomContent() {
               )}
               <MessageLinkCards roomId={room.roomId}>
                 <AttachmentDockContext value={attachmentDock}>
-                  <ParkedConversationContext value={parked || pageParked}>
+                  <ParkedConversationContext value={parked || pageParked || membersModal}>
                     <RoomView
                       room={room}
                       eventId={eventId}

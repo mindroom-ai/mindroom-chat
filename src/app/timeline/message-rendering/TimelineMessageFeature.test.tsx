@@ -1620,8 +1620,10 @@ describe('timeline message feature', () => {
       messageContentMock.render = (id, props) =>
         id === '$caption' ? renderRealReply(id, props) : null;
       decorateAnswer.mockClear();
-      const conversation = { latestEventId: '$file', isLatestInConversation: false };
-      const lookup = vi.fn(() => conversation);
+      const threadId = '$thread';
+      const options = { threadId, includeSdkThreads: false };
+      const conversation = { threadId, latestEventId: '$file', isLatestInConversation: false };
+      const lookup = vi.fn(indexMessageConversations([file], undefined, options));
       const expectCaption = async (body: string, effectiveEventId: string, proof: string) => {
         if (sealed)
           await vi.waitFor(async () => {
@@ -1636,7 +1638,7 @@ describe('timeline message feature', () => {
       };
       vi.stubGlobal('crypto', webcrypto);
       try {
-        const { renderer, update } = await mountFeature([rowFor(file)], undefined, undefined, {
+        const { renderer, update } = await mountFeature([rowFor(file)], threadId, undefined, {
           room,
           messageConversation: lookup,
           attachmentSends: {
@@ -1646,6 +1648,14 @@ describe('timeline message feature', () => {
           },
         });
         expect(lookup).toHaveBeenCalledWith(caption, '$caption');
+        expect(decorateAnswer).not.toHaveBeenCalled();
+        const nativeCaption = renderedContent(renderer).find(
+          ({ props }) => props.eventId === '$caption'
+        );
+        expect(nativeCaption?.props.getContent().body).toBe('Reading guide');
+        expect(nativeCaption?.props.messageConversation).toBeUndefined();
+        lookup.mockImplementation(indexMessageConversations([caption, file], undefined, options));
+        update();
         await expectCaption(
           'Reading guide',
           '$caption',

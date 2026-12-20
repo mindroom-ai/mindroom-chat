@@ -298,7 +298,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   });
 
-  it('keeps a Classic history-only reply latest when an older page is added', async () => {
+  it('keeps a Classic history-only reply latest across pagination and a switch to Threads', async () => {
     const root = makeEvent('$root', {
       sender: '@mindroom_sample:example.org',
       ts: 2,
@@ -355,6 +355,18 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       await showLoadedWindow(4);
       expect(getRenderedEventIds(renderer)).toContain('$older-reply');
       expectContinued();
+
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const { props } = renderer.root.findByType(RoomTimeline);
+      await act(async () => {
+        renderer.update(
+          wrapWithSyncEngine(React.createElement(RoomTimeline, { ...props, viewMode: 'threaded' }))
+        );
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).not.toContain('$loaded-reply');
+      const shown = renderer.root.findByProps({ 'data-conversation-row': '$root' });
+      expect(shown.props['data-latest-thread-event']).toBe('$loaded-reply');
     } finally {
       paginate.mockRestore();
       act(() => renderer.unmount());
