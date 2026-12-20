@@ -268,20 +268,23 @@ test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', asy
   const { back, done: doneLabel, keepGoing } = quickFinalLabels;
   const done = dialog.getByRole('button', { name: doneLabel, exact: true });
   const more = dialog.getByRole('button', { name: keepGoing, exact: true });
+  const buttons = done.locator('..').getByRole('button');
+  const stacked = [back, doneLabel, keepGoing];
+  const inline = [back, keepGoing, doneLabel];
+  await expect(buttons).toHaveText(inline);
   const [end, middle] = await Promise.all([bounds(done), bounds(more)]);
   expect(end.right).toBeCloseTo(previous.right, 0);
   expect(end.top).toBeCloseTo(previous.top, 0);
   expect(middle.top).toBeCloseTo(end.top, 0);
   expect(middle.right).toBeLessThanOrEqual(end.left);
+  // Wait for the new action to be stable and receive events before navigating to it.
+  await more.click({ trial: true });
   await expect(done).toBeFocused();
   await pressTab(page, true);
   await expect(more).toBeFocused();
   await pressTab(page);
   await expect(done).toBeFocused();
 
-  const buttons = done.locator('..').getByRole('button');
-  const stacked = [back, doneLabel, keepGoing];
-  const inline = [back, keepGoing, doneLabel];
   await page.setViewportSize({ width: 375, height: 667 });
   await setInlinePageZoom(page, 150);
   await expect(buttons).toHaveText(stacked);
@@ -361,16 +364,19 @@ test.describe('zoomed coarse Quick tour', () => {
         lang === 'ar'
           ? { back: 'رجوع', done: 'تم', keepGoing: 'متابعة (4 خطوات أخرى)' }
           : quickFinalLabels;
-      await expect(back).toHaveText(labels.back);
-      await expect(done).toHaveText(labels.done);
-      await expect(more).toHaveText(labels.keepGoing);
+      const actions = back.or(done).or(more);
+      await expect(actions).toHaveText([labels.back, labels.done, labels.keepGoing]);
+      // Require all three hits without scrolling the footer into view first.
+      await expect.poll(() => measureHitAreas(page, actions)).toEqual({ checked: 3, misses: [] });
+      for (const action of [back, done, more]) await expect(action).toBeInViewport({ ratio: 1 });
       const [start, end, wide] = await Promise.all([bounds(back), bounds(done), bounds(more)]);
+      for (const { width, height } of [start, end, wide]) {
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      }
       expect(start.top).toBeCloseTo(end.top, 0);
       expect(wide.top).toBeGreaterThanOrEqual(Math.max(start.bottom, end.bottom));
       expect(wide.left).toBeCloseTo(direction === 'rtl' ? end.left : start.left, 0);
       expect(wide.right).toBeCloseTo(direction === 'rtl' ? start.right : end.right, 0);
-      const actions = back.or(done).or(more);
-      expect(await measureHitAreas(page, actions)).toEqual({ checked: 3, misses: [] });
       await expectNoCompetingHits(actions);
       await pressTab(page, true);
       await expect(back).toBeFocused();
