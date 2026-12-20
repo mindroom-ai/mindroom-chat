@@ -121,6 +121,10 @@ export class AgentCameraCapture {
         return undefined;
       }
       this.stream = stream;
+      if (track.muted && this.mayInterrupt()) {
+        this.lost('muted');
+        return undefined;
+      }
       track.addEventListener('ended', this.ended);
       track.addEventListener('mute', this.mute);
       track.addEventListener('unmute', this.unmute);
@@ -151,15 +155,7 @@ export class AgentCameraCapture {
       return false;
     }
     if (this.opening || !stream) return false;
-    if (this.mayInterrupt()) {
-      const [track] = stream.getVideoTracks();
-      if (track?.muted) {
-        // A replacement track can arrive muted before its listeners are attached.
-        if (track.readyState === 'live') this.mute();
-        else this.ended();
-        return false;
-      }
-    }
+    if (this.mayInterrupt() && stream.getVideoTracks()[0]?.muted) return false;
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return false;
     const { videoWidth, videoHeight } = video;
     if (!videoWidth || !videoHeight) return false;

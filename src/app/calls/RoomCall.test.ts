@@ -4215,30 +4215,26 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it('times out an already-muted flipped camera that emits no mute or unmute event', async () => {
-    const { call, camera, open, publishTrack, track } = await acknowledgedNativeCamera();
-    const binding = call.getState().copilotShare;
+  it('rejects a muted native flip even if the camera unmutes before the next draw', async () => {
+    const { call, camera, open, publishTrack, unpublishTrack, track } =
+      await acknowledgedNativeCamera();
     const next = syntheticCamera('user');
     next.track.muted = true;
     open.mockResolvedValueOnce(next.stream);
 
     await call.flipAgentCamera();
-    await vi.advanceTimersByTimeAsync(250);
-    expect(camera.track.stop).toHaveBeenCalledOnce();
-    expect(call.getState().cameraPreview).toBe(next.stream);
-    expect(call.getState().copilotShare).toBe(binding);
-    expect(track.requestFrame).toHaveBeenCalledOnce();
-
     next.track.muted = false;
+    next.track.dispatchEvent(new Event('unmute'));
     await vi.advanceTimersByTimeAsync(250);
     expect(track.requestFrame).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1750);
+    expect(vi.mocked(HTMLMediaElement.prototype.play)).toHaveBeenCalledOnce();
+    expect(camera.track.stop).toHaveBeenCalledOnce();
     expect(next.track.stop).toHaveBeenCalledOnce();
     expect(call.getState().copilotShare).toBeUndefined();
     expect(call.getState().cameraPreview).toBeUndefined();
-    expect(track.requestFrame).toHaveBeenCalledOnce();
     expect(open).toHaveBeenCalledTimes(2);
     expect(publishTrack).toHaveBeenCalledOnce();
+    expect(unpublishTrack).toHaveBeenCalledOnce();
     await call.leave();
   });
 
