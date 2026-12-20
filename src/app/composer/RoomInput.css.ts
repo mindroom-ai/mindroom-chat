@@ -1,11 +1,12 @@
 import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import {
   compactControlGap,
   compactControlPadding,
   inlineControlSize,
   Editor,
   EditorFrame,
+  EditorSlotAfter,
   tinyFrame,
 } from '../editor/Editor.css';
 import {
@@ -135,8 +136,18 @@ export const ComposerPickerButton = style([
   },
 ]);
 
+const loneReach = '6px';
 /** Send on a phone, alone beside the text box: 44 px wide to a finger too. */
-export const ComposerLoneButton = style([touchTarget('6px'), noSelect]);
+export const ComposerLoneButton = style([touchTarget(loneReach), noSelect]);
+
+// With 8px block padding, the 44px square reaches within 2px of the card's block edge.
+// Leave 9px beyond its inline end to clear the 16px radius without raising the control row.
+const loneInset = `calc(${loneReach} + ${toRem(9)})`;
+globalStyle(`${ConversationTools} ${EditorSlotAfter}:has(${ComposerLoneButton})`, {
+  '@media': {
+    '(pointer: coarse)': { paddingInlineEnd: `max(${config.space.S200}, ${loneInset})` },
+  },
+});
 
 export const ComposerSendMenu = style(noSelect);
 

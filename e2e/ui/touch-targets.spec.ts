@@ -114,6 +114,11 @@ const openThread = async (page: Page, world: World) => {
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(REPLIES[2], { exact: true })).toBeVisible({ timeout: 60_000 });
+  // The banner can be visible while it still slides into place behind the swipe shield.
+  const liveSlide = page.locator(
+    '[data-swipe-thread-stage], [data-swipe-stage], [data-swipe-hold-shield], [data-swipe-dim]'
+  );
+  await expect(liveSlide).toHaveCount(0);
   return banner;
 };
 
@@ -187,6 +192,11 @@ const measureRow = async (row: Locator[]) => {
           probe(`start ${where}`, -x, 0, inside);
           probe(`end ${where}`, x, 0, inside);
           probe(`corner ${where}`, x, y, inside);
+          if (name === 'Send message') {
+            probe(`top start corner ${where}`, -x, -y, inside);
+            probe(`top end corner ${where}`, x, -y, inside);
+            probe(`bottom start corner ${where}`, -x, y, inside);
+          }
         }
       });
       return { hits, widths: rects.map((rect) => rect.width), pitch };
