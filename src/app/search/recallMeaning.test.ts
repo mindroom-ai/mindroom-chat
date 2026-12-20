@@ -6,6 +6,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
+import {
+  reportCacheWriteError,
+  resetCacheHealthForTesting,
+} from '../event-store/cache/cacheHealth';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
   readRecallVectorBlock,
@@ -222,6 +226,23 @@ it.each(['read', 'quota'])(
     }
   }
 );
+
+it('does not embed unsavable documents in a read-only cache, but still accepts a question', async () => {
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  const { runtime, entry, embed } = documentRuntime();
+  try {
+    runtime.put(entry);
+    reportCacheWriteError('test', new DOMException('Full', 'QuotaExceededError'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(readRecallVectorBlock).not.toHaveBeenCalled();
+    expect(embed).not.toHaveBeenCalled();
+    expect(await runtime.query('a question', new AbortController().signal)).toBeDefined();
+    expect(embed).toHaveBeenCalledOnce();
+  } finally {
+    runtime.stop();
+    resetCacheHealthForTesting();
+  }
+});
 
 it.each(['native', 'external'])(
   'sends only projected %s call notes to the shared document input',

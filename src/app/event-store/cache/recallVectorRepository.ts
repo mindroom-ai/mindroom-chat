@@ -1,4 +1,5 @@
 import type { IEvent } from 'matrix-js-sdk';
+import { isCacheWritable } from './cacheHealth';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
 import { isCacheStoreWriteLeaseCurrent, type CacheStoreWriteLease } from './db/cacheStoreDb';
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
@@ -95,7 +96,10 @@ export async function writeRecallVectors(
   authorize: () => boolean
 ) {
   const current = () =>
-    authorize() && isCacheStoreWriteLeaseCurrent(lease) && !isEncryptedRoom(sessionId, roomId);
+    isCacheWritable() &&
+    authorize() &&
+    isCacheStoreWriteLeaseCurrent(lease) &&
+    !isEncryptedRoom(sessionId, roomId);
   if (
     !rows.length ||
     !evidence.size ||
@@ -107,6 +111,7 @@ export async function writeRecallVectors(
     return false;
   const db = await openRecallVectorStore(sessionId);
   await pendingRecallVectorPurge(sessionId);
+  if (!current()) return false;
   const changed = await new Promise<boolean>((resolve, reject) => {
     const transaction = db.transaction(
       [RECALL_VECTORS_STORE, EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE],

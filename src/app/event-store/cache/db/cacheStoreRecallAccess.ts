@@ -16,6 +16,7 @@ import {
   openCacheStore,
 } from './cacheStoreDb';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { isCacheWritable } from '../cacheHealth';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
@@ -70,26 +71,34 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
   const member = recallMembership(mx, room);
   const memberId = member?.getId();
   if (!member || !memberId) return null;
-  const access = await updateAccess(sessionId, room.roomId, (previous) => {
-    if (
-      isClientDeactivated(mx) ||
-      mx.getRoom(room.roomId) !== room ||
-      recallMembership(mx, room) !== member
-    )
-      return previous;
-    if (previous?.memberId === memberId && previous.generation) return previous;
-    // A stale sync snapshot in another tab must not replace a newer authenticated membership.
-    if (previous && member.getTs() < previous.memberTs) return previous;
-    const profileUpdate = previous && isRecallProfileUpdate(member, previous);
-    return {
-      memberId,
-      memberTs: member.getTs(),
-      // Legacy caches have no proof linking their rows to this membership.
-      generation: (profileUpdate && previous?.generation) || randomUuid(),
-      verification: profileUpdate && previous?.generation ? previous.verification : undefined,
-    };
-  });
-  return access?.memberId === memberId ? (access.generation ?? null) : null;
+  const current = () =>
+    !isClientDeactivated(mx) &&
+    mx.getRoom(room.roomId) === room &&
+    recallMembership(mx, room) === member;
+  const access = await updateAccess(
+    sessionId,
+    room.roomId,
+    (previous) => {
+      if (!current() || !isCacheWritable()) return previous;
+      if (previous?.memberId === memberId && previous.generation) return previous;
+      // A stale sync snapshot in another tab must not replace a newer authenticated membership.
+      if (previous && member.getTs() < previous.memberTs) return previous;
+      const profileUpdate = previous && isRecallProfileUpdate(member, previous);
+      return {
+        memberId,
+        memberTs: member.getTs(),
+        // Legacy caches have no proof linking their rows to this membership.
+        generation: (profileUpdate && previous?.generation) || randomUuid(),
+        verification: profileUpdate && previous?.generation ? previous.verification : undefined,
+      };
+    },
+    isCacheWritable()
+  );
+  return current() &&
+    access &&
+    (access.memberId === memberId || isRecallProfileUpdate(member, access))
+    ? (access.generation ?? null)
+    : null;
 }
 
 /** Called by the sync owner even if recall is disabled. Keep downloaded rows, not old receipts. */
@@ -107,11 +116,14 @@ export const revokeRecallAccess = (sessionId: string, roomId: string) =>
 async function updateAccess(
   sessionId: string,
   roomId: string,
-  update: (previous?: RecallAccessRecord) => RecallAccessRecord | undefined
+  update: (previous?: RecallAccessRecord) => RecallAccessRecord | undefined,
+  write = true
 ) {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   const db = await open(sessionId);
-  const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE], 'readwrite');
+  const txn = write
+    ? db.transaction([META_STORE, ROOM_LEDGER_STORE], 'readwrite')
+    : db.transaction(META_STORE);
   const done = transactionComplete(txn);
   const meta = txn.objectStore(META_STORE);
   const metaKey = buildMetaKey(roomId, ACCESS);
@@ -120,7 +132,7 @@ async function updateAccess(
   const request = meta.get(metaKey);
   request.onsuccess = () => {
     const previous = (request.result as CachedMetaRecord | undefined)?.recallAccess;
-    next = isCacheStoreWriteLeaseCurrent(lease) ? update(previous) : previous;
+    next = write && isCacheStoreWriteLeaseCurrent(lease) ? update(previous) : previous;
     changed = next?.generation !== previous?.generation;
     if (!next || next === previous) return;
     const record = { ...next, receiptBytes: changed ? undefined : previous?.receiptBytes };
@@ -180,14 +192,14 @@ export const scheduleRecallReceipts = (
   request.onsuccess = () => {
     const row = request.result as CachedMetaRecord | undefined;
     const access = accessForGeneration(row, generation);
-    if (!current() || !row || !access) {
+    if (!isCacheWritable() || !current() || !row || !access) {
       complete();
       return;
     }
     let pending = ids.length;
     let added = 0;
     const finish = () => {
-      if (!current()) {
+      if (!isCacheWritable() || !current()) {
         meta.transaction.abort();
         return;
       }
@@ -245,8 +257,9 @@ export async function recordRecallSync(
   roomId: string,
   observation: RecallObservation | undefined
 ) {
-  if (!observation?.ids.length || !observation.current()) return;
+  if (!isCacheWritable() || !observation?.ids.length || !observation.current()) return;
   const db = await open(sessionId);
+  if (!isCacheWritable()) return;
   const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE], 'readwrite');
   const done = transactionComplete(txn);
   let admitted: string[] | undefined;

@@ -1,5 +1,20 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { RecallIndex, fuseRecallRanks, quantizeRecallVector, recallCosine } from './recallIndex';
+
+it('loads and matches whole folded terms without Intl.Segmenter', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')!;
+  vi.resetModules();
+  Object.defineProperty(Intl, 'Segmenter', { ...descriptor, value: undefined });
+  try {
+    const { RecallIndex: CompatibleIndex } = await import('./recallIndex');
+    const index = new CompatibleIndex();
+    index.put('note', [{ start: 0, text: '検索結果 Café' }]);
+    expect(index.search('検索結果 cafe')[0]?.key).toBe('note');
+  } finally {
+    Object.defineProperty(Intl, 'Segmenter', descriptor);
+    vi.resetModules();
+  }
+});
 
 it('keeps independent replies and the best passage of a long message', () => {
   const index = new RecallIndex();

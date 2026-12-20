@@ -25,6 +25,7 @@ import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
+import { isCacheWritable } from '../cache/cacheHealth';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -309,6 +310,7 @@ export const createSyncEngine = ({
   };
 
   const handleSyncTimeline: ClientEventHandlerMap[ClientEvent.SyncTimeline] = (room, events) => {
+    if (!isCacheWritable()) return;
     void captureRecallObservation(sessionId, mx, room)
       .then(({ forEvents }) => {
         if (started) return recordRecallSync(sessionId, room.roomId, forEvents(events));

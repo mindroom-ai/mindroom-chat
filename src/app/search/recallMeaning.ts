@@ -1,5 +1,6 @@
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
+import { isCacheWritable } from '../event-store/cache/cacheHealth';
 import {
   readRecallVectorBlock,
   writeRecallVectors,
@@ -56,6 +57,7 @@ export function createRecallMeaning(
   const active = () => baseAuthority() && !!provider;
   const background = () =>
     active() &&
+    isCacheWritable() &&
     !cacheLimited &&
     !document.hidden &&
     !metered()?.saveData &&

@@ -89,12 +89,6 @@ const PASTE_MARKER_ATTRIBUTES = [
   'data-mindroom-paste-file',
 ];
 
-/**
- * What MindRoom messages need on top of the Matrix formatting tags: the agents' block tags
- * (`<think>`, `<plan>`, ...; rendered as collapsible blocks), Matrix math (`data-mx-maths`), and
- * the paste attachment markers the composer writes. Styles, URL schemes and the link
- * transformers stay the base rules'.
- */
 /** The renderer discards these elements together with their text. */
 export const nonTextTags = [
   'style',
@@ -106,6 +100,12 @@ export const nonTextTags = [
   'mx-reply',
 ];
 
+/**
+ * What MindRoom messages need on top of the Matrix formatting tags: the agents' block tags
+ * (`<think>`, `<plan>`, ...; rendered as collapsible blocks), Matrix math (`data-mx-maths`), and
+ * the paste attachment markers the composer writes. Styles, URL schemes and the link
+ * transformers stay the base rules'.
+ */
 export const customHtmlSanitizerPolicy: {
   allowedTags: string[];
   allowedAttributes: Record<string, string[]>;

@@ -6,11 +6,14 @@ export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: 
 
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-const cjkWords = new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' });
+const cjkWords =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
+    : undefined;
 export const recallTerms = (text: string) =>
   (text.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu) ?? []).flatMap(
     (term) =>
-      cjk.test(term)
+      cjkWords && cjk.test(term)
         ? Array.from(cjkWords.segment(term), ({ segment, isWordLike }) =>
             isWordLike ? segment.toLowerCase() : ''
           ).filter(Boolean)

@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { persistRoomChunkWithPreferLive } from '../eventRepository';
 import {
   captureCacheStoreWriteLease,
+  openCacheStore,
   readRoomTextBytes,
   readSessionTotalCachedBytes,
   resetCacheStoreForTesting,
@@ -13,7 +15,11 @@ import {
   readRoomOfflineProgress,
   updateRoomOfflineProgress,
 } from './cacheStoreMeta';
-import { recallRawEvidence, writeRecallVectors } from '../recallVectorRepository';
+import {
+  readRecallVectorBlock,
+  recallRawEvidence,
+  writeRecallVectors,
+} from '../recallVectorRepository';
 import { purgeRecallVectors } from './cacheStoreRecall';
 import { __setCacheStoreByteBudgetForTests } from './cacheStoreSchema';
 import {
@@ -231,5 +237,64 @@ it('evicts a receipt-only room when its wire receipts exceed the existing budget
     });
   } finally {
     __setCacheStoreByteBudgetForTests(undefined);
+  }
+});
+
+it('keeps authorized reads and revocation working without writing new recall data in read-only cache', async () => {
+  const sessionId = 'recall-read-only';
+  const initial = joined('$join', 1);
+  const observed = await captureRecallObservation(sessionId, initial.mx, initial.room);
+  const page = message('$page');
+  await persistRoomChunkWithPreferLive({
+    sessionId,
+    ...initial,
+    chunk: [page],
+    recallObservation: observed.forEvents([page]),
+  });
+  const writeVector = (key: string) =>
+    writeRecallVectors(
+      sessionId,
+      roomId,
+      captureCacheStoreWriteLease(sessionId, roomId),
+      new Map([[page.event_id, recallRawEvidence(page)!]]),
+      [
+        {
+          roomId,
+          key,
+          signature: 'test',
+          revision: '1',
+          sourceIds: [page.event_id],
+          scale: 1,
+          vector: Int8Array.of(1),
+        },
+      ],
+      () => true
+    );
+  expect(await writeVector('existing')).toBe(true);
+  const db = await openCacheStore(sessionId);
+  const transactions = vi.spyOn(db!, 'transaction');
+  reportCacheWriteError('test', new DOMException('Full', 'QuotaExceededError'));
+  try {
+    expect(await bindRecallAccess(sessionId, initial.mx, initial.room)).toBe(observed.generation);
+    const rejoin = joined('$next-join', 2);
+    expect.soft(await bindRecallAccess(sessionId, rejoin.mx, rejoin.room)).toBeNull();
+    await recordRecallSync(sessionId, roomId, observed.forEvents([message('$skipped')]));
+    expect.soft(await writeVector('skipped')).toBe(false);
+    expect.soft(transactions.mock.calls.filter(([, mode]) => mode === 'readwrite')).toEqual([]);
+    expect
+      .soft(
+        await filterRecallObservations(sessionId, roomId, observed.generation, [
+          '$page',
+          '$skipped',
+        ])
+      )
+      .toEqual(new Set(['$page']));
+    await revokeRecallAccess(sessionId, roomId);
+    expect(await readMetaRecord(sessionId, roomId, '__recall_access|$page')).toBeUndefined();
+    expect((await readRecallVectorBlock(sessionId, [[roomId, 'existing']])).rows).toEqual([]);
+    expect(await bindRecallAccess(sessionId, initial.mx, initial.room)).toBeNull();
+  } finally {
+    transactions.mockRestore();
+    resetCacheHealthForTesting();
   }
 });
