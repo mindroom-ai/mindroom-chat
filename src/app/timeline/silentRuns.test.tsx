@@ -1,3 +1,4 @@
+import { captureCacheStoreWriteLease } from '../event-store/cache/db';
 // @vitest-environment jsdom
 import {
   act,
@@ -641,6 +642,7 @@ describe('silent scheduled audits', () => {
     act(() =>
       createThreadOpenSeedSession({
         ...options,
+        cacheLease: captureCacheStoreWriteLease('test', room.roomId),
         debugTraceId: undefined,
         setSupplementalThreadEvents: result.current.setSupplementalThreadEvents,
         shouldScrollToLatestOnOpen: true,

@@ -1,4 +1,9 @@
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  type CacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/db';
+import type { ThreadRenderPort } from './threadSessionTypes';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { reactionOrEditEvent } from '../../matrix/room';
@@ -15,7 +20,8 @@ type CreateThreadOpenSeedSessionOptions = {
   debugTraceId: string | undefined;
   room: Room;
   roomTimelineSet: EventTimelineSet;
-  setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
+  setSupplementalThreadEvents: ThreadRenderPort['append'];
+  cacheLease: CacheStoreWriteLease;
   shouldScrollToLatestOnOpen: boolean;
   threadId: string;
 };
@@ -29,6 +35,7 @@ export type ThreadOpenSeedSession = {
 };
 
 export const createThreadOpenSeedSession = ({
+  cacheLease,
   debugTraceId,
   room,
   roomTimelineSet,
@@ -42,7 +49,7 @@ export const createThreadOpenSeedSession = ({
     ? getThreadOpenSeedSnapshot(room, threadId)
     : [];
   const initialThreadModelSeedEvents = shouldScrollToLatestOnOpen
-    ? getLoadedThreadModelSeedEvents(room, threadId, initialThreadMemorySeedEvents)
+    ? getLoadedThreadModelSeedEvents(room, threadId, [])
     : [];
   const initialRoomThreadSeedEvents = hasInitialRoomThreadVisibleEvents
     ? getLoadedRoomThreadSeedEvents(room, initialRoomThreadEvents)
@@ -54,6 +61,7 @@ export const createThreadOpenSeedSession = ({
       mergeThreadBackfillEvents(initialThreadModelSeedEvents, initialRoomThreadSeedEvents)
     );
 
+  const liveSeedEvents = buildUntargetedThreadSeedEvents([]);
   const initialUntargetedThreadSeedEvents = shouldScrollToLatestOnOpen
     ? buildUntargetedThreadSeedEvents(initialThreadMemorySeedEvents)
     : [];
@@ -87,6 +95,11 @@ export const createThreadOpenSeedSession = ({
   const applyUntargetedThreadSeed = ({ reread }: { reread: boolean }): void => {
     if (!shouldScrollToLatestOnOpen || untargetedThreadSeedApplied) return;
 
+    if (!isCacheStoreWriteLeaseCurrent(cacheLease)) {
+      if (liveSeedEvents.length) setSupplementalThreadEvents(threadId, liveSeedEvents);
+      untargetedThreadSeedApplied = true;
+      return;
+    }
     const available = reread
       ? getThreadOpenSeedSnapshot(room, threadId)
       : initialThreadMemorySeedEvents;
@@ -102,7 +115,10 @@ export const createThreadOpenSeedSession = ({
     if (nextUntargetedThreadSeedEvents.length === 0) return;
 
     untargetedThreadSeedApplied = true;
-    setSupplementalThreadEvents(threadId, nextUntargetedThreadSeedEvents);
+    if (liveSeedEvents.length) setSupplementalThreadEvents(threadId, liveSeedEvents);
+    const live = new Set(liveSeedEvents);
+    const cached = nextUntargetedThreadSeedEvents.filter((event) => !live.has(event));
+    if (cached.length) setSupplementalThreadEvents(threadId, cached, cacheLease);
     logTimelineDebug(debugTraceId, 'thread-open-live-seed-applied', {
       memorySeedCount: fromPrewarm ? available.length : initialThreadMemorySeedEvents.length,
       modelSeedVisibleCount: initialThreadModelSeedEvents.length,
@@ -132,7 +148,11 @@ export const createThreadOpenSeedSession = ({
     applyInitialRoomThreadSeed,
     applyUntargetedThreadSeed,
     getPendingInitialEvents: () =>
-      untargetedThreadSeedApplied ? [] : initialUntargetedThreadSeedEvents,
+      untargetedThreadSeedApplied
+        ? []
+        : isCacheStoreWriteLeaseCurrent(cacheLease)
+          ? initialUntargetedThreadSeedEvents
+          : liveSeedEvents,
     hasGap: () => threadSeedHasGap(room, threadId, initialUntargetedThreadSeedEvents),
   };
 };

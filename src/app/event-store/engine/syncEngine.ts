@@ -3,6 +3,7 @@ import {
   ClientEvent,
   RoomEvent,
   RoomStateEvent,
+  MatrixEvent,
   MatrixEventEvent,
   RelationType,
   KnownMembership,
@@ -11,7 +12,6 @@ import {
 import type {
   ClientEventHandlerMap,
   MatrixClient,
-  MatrixEvent,
   Room,
   RoomEventHandlerMap,
   RoomState,
@@ -37,6 +37,8 @@ import { createBackfillScheduler, type BackfillScheduler } from './backfillSched
 import { createGapFillExecutor } from './gapFillExecutor';
 import { DEFAULT_PREFETCH_SCOPE, type PrefetchConfig } from './prefetchPolicy';
 import type { EngineLiveEventMeta, SyncEngine } from './types';
+import { clearRoomThreadOpenSeedSnapshots } from '../cache/threadOpenSeedCache';
+import { getCachedRedactionTargetId } from '../cache/eventCacheEditUtils';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
 import { rememberEventCacheWriteLease, canPersistDecryptedEvent } from '../cache/eventRepository';
 import { createLiveWriteQueue } from './liveWriteQueue';
@@ -125,6 +127,17 @@ export const createSyncEngine = ({
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
+  type RedactionListener = (event: MatrixEvent) => boolean | undefined;
+  const threadRedactions = new Map<string, Set<RedactionListener>>();
+  const subscribeThreadRedactions = (roomId: string, listener: RedactionListener) => {
+    const listeners = threadRedactions.get(roomId) ?? new Set<RedactionListener>();
+    listeners.add(listener);
+    threadRedactions.set(roomId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) threadRedactions.delete(roomId);
+    };
+  };
   const recoveryListeners = new Map<string, Set<(events?: readonly MatrixEvent[]) => void>>();
   const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
     Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
@@ -288,7 +301,27 @@ export const createSyncEngine = ({
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
-    if (!room || !eventId || findPlacedEvent(room, eventId)) return;
+    if (!room || !eventId) return;
+    const placed = findPlacedEvent(room, eventId);
+    const targetId = getCachedRedactionTargetId(event);
+    if (targetId && (!placed || !event.getAssociatedId())) {
+      const results = Array.from(threadRedactions.get(room.roomId) ?? [], (notify) =>
+        notify(event)
+      );
+      if (results.includes(false)) return;
+      if (!event.getAssociatedId()) {
+        if (!results.includes(true)) return;
+        // The SDK only reads the legacy field. Persist a normalized copy after authorization.
+        const normalized = new MatrixEvent({ ...event.event, redacts: targetId });
+        rememberEventCacheWriteLease(
+          normalized,
+          captureCacheStoreWriteLease(sessionId, room.roomId)
+        );
+        dispatchTimelineWrite(normalized, room);
+        return;
+      }
+    }
+    if (placed) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
   };
@@ -364,11 +397,16 @@ export const createSyncEngine = ({
     trackedRooms.set(room.roomId, room);
   };
   const clearKnownRoomEvents = (roomId?: string) => {
+    const clear = (room: Room) => {
+      room.clearKnownEvents?.();
+      clearRoomThreadOpenSeedSnapshots(room);
+    };
     if (roomId !== undefined) {
-      (trackedRooms.get(roomId) ?? mx.getRoom?.(roomId))?.clearKnownEvents?.();
+      const room = trackedRooms.get(roomId) ?? mx.getRoom?.(roomId);
+      if (room) clear(room);
     } else {
       mx.getRooms?.().forEach(trackRoom);
-      trackedRooms.forEach((room) => room.clearKnownEvents?.());
+      trackedRooms.forEach(clear);
     }
   };
   const handleDeleteRoom = (roomId: string) => {
@@ -511,6 +549,7 @@ export const createSyncEngine = ({
     persist: effectivePersist,
     scheduler: effectiveScheduler,
     subscribeRoomRecovery,
+    subscribeThreadRedactions,
     noteRoomFocused,
     setActiveSpace: offline.setActiveSpace,
     offline: offline.controller,

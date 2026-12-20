@@ -13,6 +13,7 @@ export type UseThreadTimelineStateOptions = Omit<
 
 export const useThreadTimelineState = ({
   room,
+  engine,
   threadId,
   onSyncGapRecovered,
   threadInitialCacheHydrated,
@@ -42,6 +43,7 @@ export const useThreadTimelineState = ({
   const lastThreadTimeline = threadLinkedTimelines[threadLinkedTimelines.length - 1];
   const threadRenderState = useThreadRenderState({
     room,
+    engine,
     roomTimelineSet,
     threadTimelineSet,
     threadId,

@@ -18,6 +18,10 @@ import {
   createPreferLiveEventMapper,
   loadThreadCachedPaginationSnapshot,
 } from '../../event-store/cache/eventRepository';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/db';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
@@ -142,6 +146,7 @@ export const useThreadPagination = (
         if (networkError) countCacheProbe('threadPaginateBackNetworkErrors');
         if (!canLoadNetwork || networkError) {
           if (!stillCurrent()) return false;
+          const cacheLease = captureCacheStoreWriteLease(sessionId, room.roomId);
           const cached = await loadThreadCachedPaginationSnapshot({
             sessionId,
             roomId: room.roomId,
@@ -154,8 +159,11 @@ export const useThreadPagination = (
             limit: THREAD_BATCH_SIZE,
             mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
           }).catch(() => undefined);
-          if (!stillCurrent() || !cached) return false;
+          if (!stillCurrent() || !cached || !isCacheStoreWriteLeaseCurrent(cacheLease))
+            return false;
           if (cached.status === 'cache-hit') {
+            await viewport.waitForQuiescence();
+            if (!stillCurrent() || !isCacheStoreWriteLeaseCurrent(cacheLease)) return false;
             const cachedTimeline = timelineSet
               ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
               : undefined;
@@ -174,10 +182,9 @@ export const useThreadPagination = (
             ) {
               cachedTimeline.setPaginationToken(beforeToken ?? null, Direction.Backward);
             }
-            await viewport.waitForQuiescence();
-            if (!stillCurrent()) return false;
             const committed = session.commitPage(lease, {
               kind: 'back-cache',
+              cacheLease,
               events: cached.events,
               unbackedBackwardGap:
                 typeof beforeToken === 'string' &&

@@ -1,3 +1,4 @@
+import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -182,12 +183,17 @@ describe('thread pagination request ownership', () => {
       );
       expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         kind: 'back-cache',
+        cacheLease: expect.objectContaining({ roomId: f.runtime.room.roomId }),
         events: cached.events,
         unbackedBackwardGap: !withModel && typeof beforeToken === 'string',
         hasOlderCachedPages: false,
         confirmedBackwardStart: withModel && beforeToken === null ? live : undefined,
       });
-      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith(
+        '$a',
+        cached.events,
+        expect.objectContaining({ roomId: f.runtime.room.roomId })
+      );
     } finally {
       f.unmount();
     }
@@ -246,7 +252,11 @@ describe('thread pagination request ownership', () => {
         expect(await f.current().paginateBackForFind()).toBe(true);
       });
       expect(f.paginate).toHaveBeenCalledOnce();
-      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith(
+        '$a',
+        cached.events,
+        expect.objectContaining({ roomId: f.runtime.room.roomId })
+      );
       expect(f.current().timelineRevision).toBe(1);
     } finally {
       f.unmount();
@@ -269,7 +279,11 @@ describe('thread pagination request ownership', () => {
         });
         expect(f.paginate).not.toHaveBeenCalled();
         expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledOnce();
-        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith(
+          '$a',
+          cached.events,
+          expect.objectContaining({ roomId: f.runtime.room.roomId })
+        );
         expect(f.current().isPending()).toBe(false);
       } finally {
         f.unmount();
@@ -303,12 +317,17 @@ describe('thread pagination request ownership', () => {
         expect(live.getPaginationToken(Direction.Backward)).toBe(cursor);
         expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
           kind: 'back-cache',
+          cacheLease: expect.objectContaining({ roomId: f.runtime.room.roomId }),
           events: cached.events,
           unbackedBackwardGap: false,
           hasOlderCachedPages: false,
           confirmedBackwardStart: undefined,
         });
-        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith(
+          '$a',
+          cached.events,
+          expect.objectContaining({ roomId: f.runtime.room.roomId })
+        );
       } finally {
         f.unmount();
       }
@@ -333,7 +352,11 @@ describe('thread pagination request ownership', () => {
       await act(async () => {
         await f.current().paginateBack();
       });
-      expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cached.events);
+      expect(f.runtime.render.append).toHaveBeenCalledWith(
+        '$a',
+        cached.events,
+        expect.objectContaining({ roomId: f.runtime.room.roomId })
+      );
     } finally {
       f.unmount();
     }
@@ -499,7 +522,11 @@ describe('thread pagination request ownership', () => {
       await act(async () => {
         await f.current().paginateBack();
       });
-      expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cached.events);
+      expect(f.runtime.render.append).toHaveBeenCalledWith(
+        '$a',
+        cached.events,
+        expect.objectContaining({ roomId: f.runtime.room.roomId })
+      );
       expect(f.current().timelineRevision).toBeGreaterThan(0);
       expect(f.current().isPending()).toBe(false);
     } finally {
@@ -632,6 +659,24 @@ describe('pagination boundaries and commit ordering', () => {
     expect(f.current().isPending()).toBe(false);
     f.unmount();
   });
+  it('drops a cached page revoked while waiting for scroll rest', async () => {
+    const quiet = deferred<void>();
+    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(page('$cached'));
+    vi.mocked(waitForScrollQuiescence).mockReturnValueOnce(quiet.promise);
+    const f = fixture();
+    let request!: Promise<boolean>;
+    await act(async () => {
+      request = f.current().paginateBackForFind();
+    });
+    expect(waitForScrollQuiescence).toHaveBeenCalledOnce();
+    await act(async () => {
+      revokeRoomCacheStoreWrites(f.runtime.sessionId, f.runtime.room.roomId);
+      quiet.resolve();
+      expect(await request).toBe(false);
+    });
+    expect(f.runtime.render.append).not.toHaveBeenCalled();
+    f.unmount();
+  });
   it('keeps same-thread pagination across event-target-only opens', async () => {
     const cached = deferred<Page>();
     const quiet = deferred<void>();
@@ -657,7 +702,11 @@ describe('pagination boundaries and commit ordering', () => {
       quiet.resolve();
       await request;
     });
-    expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cachedPage.events);
+    expect(f.runtime.render.append).toHaveBeenCalledWith(
+      '$a',
+      cachedPage.events,
+      expect.objectContaining({ roomId: f.runtime.room.roomId })
+    );
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1][0]).toBe(cachedPage.events[0]);
     expect(f.current().isPending()).toBe(false);
     f.unmount();
@@ -729,7 +778,11 @@ describe('pagination boundaries and commit ordering', () => {
       next.resolve(page('$new'));
       expect(await replacement).toBe(true);
     });
-    expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$b', expect.any(Array));
+    expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith(
+      '$b',
+      expect.any(Array),
+      expect.objectContaining({ roomId: f.runtime.room.roomId })
+    );
     f.unmount();
   });
   it('preserves a stale backward network result for persistence without UI publication', async () => {

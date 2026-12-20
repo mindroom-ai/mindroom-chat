@@ -1,3 +1,4 @@
+import { captureCacheStoreWriteLease } from '../../event-store/cache/db';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelationType } from 'matrix-js-sdk';
 import { makeEvent, makeRoom } from '../../timeline/test-utils/RoomTimeline.test.shared';
@@ -30,6 +31,7 @@ describe('createThreadOpenSeedSession', () => {
     const supplemental = vi.fn();
 
     const session = createThreadOpenSeedSession({
+      cacheLease: captureCacheStoreWriteLease('test'),
       debugTraceId: 'test',
       threadId: '$root',
       room: room as never,
@@ -60,6 +62,7 @@ describe('createThreadOpenSeedSession', () => {
     const apply = vi.fn();
 
     const session = createThreadOpenSeedSession({
+      cacheLease: captureCacheStoreWriteLease('test'),
       debugTraceId: 'test',
       threadId: '$root',
       room: room as never,
@@ -70,12 +73,15 @@ describe('createThreadOpenSeedSession', () => {
     saveThreadOpenSeedSnapshot(room as never, '$root', (longer ? [cached, late] : [late]) as never);
 
     session.applyUntargetedThreadSeed({ reread: true });
-    expect(apply).toHaveBeenCalledWith(
+    expect(apply).toHaveBeenNthCalledWith(1, '$root', [root, reply]);
+    expect(apply).toHaveBeenNthCalledWith(
+      2,
       '$root',
-      longer ? [root, cached, late, reply] : [root, cached, reply]
+      longer ? [cached, late] : [cached],
+      expect.objectContaining({ sessionId: 'test' })
     );
     session.applyUntargetedThreadSeed({ reread: true });
-    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(2);
   });
 
   it('finds a gap where the first open knows of replies its rows leave out, and none on the next open', () => {
@@ -90,6 +96,7 @@ describe('createThreadOpenSeedSession', () => {
     const room = makeRoom({ liveEvents: [root, latest] });
     const open = () =>
       createThreadOpenSeedSession({
+        cacheLease: captureCacheStoreWriteLease('test'),
         debugTraceId: 'test',
         threadId: '$root',
         room: room as never,

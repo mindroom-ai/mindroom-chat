@@ -1,3 +1,4 @@
+import { captureCacheStoreWriteLease } from '../event-store/cache/db';
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,7 +81,9 @@ describe('anonymous thread diagnostics', () => {
   it('records a failed cache read and each current or departed repair observer with its own open ID', async () => {
     await setDeepTraceEnabled(true);
     let current = 1;
-    const callbacks: Array<(events: never[]) => void> = [];
+    const callbacks: Array<
+      (events: never[], lease: ReturnType<typeof captureCacheStoreWriteLease>) => void
+    > = [];
     const room = { roomId: '!private-room:test', getThread: () => undefined };
     const ids = [1, 2].map(() => createTimelineDebugTrace('thread-open', room.roomId, '$private'));
     const append = vi.fn();
@@ -104,7 +107,7 @@ describe('anonymous thread diagnostics', () => {
         onCacheHydrated: vi.fn(),
       });
     }
-    callbacks.forEach((callback) => callback([]));
+    callbacks.forEach((callback) => callback([], captureCacheStoreWriteLease('test', room.roomId)));
     const events = readDeepTraceMemorySnapshot().events;
     expect(events.filter((event) => event.name === 'thread.cache.error')).toHaveLength(2);
     expect(

@@ -25,7 +25,6 @@ import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/
 import { loadRoomOfflineEventBatch } from '../cache/db/cacheStoreEvents';
 import { readRoomMissingAttachmentEventIds } from '../cache/db/cacheStoreAttachments';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
-import { clearRoomThreadOpenSeedSnapshots } from '../cache/threadOpenSeedCache';
 import { enqueueRoomDeepHistoryJob } from './deepHistoryJob';
 import { createOfflineConnection, type OfflineConnection } from './offlineConnection';
 import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchConfig } from './prefetchPolicy';
@@ -577,8 +576,6 @@ export const createRoomOfflineController = ({
       state(roomId).warmed = false;
       abortOfflineJobs(roomId, true);
       await clearRoomCachedContent(sessionId, roomId);
-      const room = mx.getRoom(roomId);
-      if (room) clearRoomThreadOpenSeedSnapshots(room);
       publish(roomId, {
         ...initialSnapshot(),
         loaded: true,

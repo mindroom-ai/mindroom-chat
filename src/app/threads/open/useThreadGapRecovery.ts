@@ -7,6 +7,11 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { scheduleReconcile, type SyncEngine } from '../../event-store/engine';
+import {
+  isCacheStoreWriteLeaseCurrent,
+  type CacheStoreWriteLease,
+} from '../../event-store/cache/db';
+import type { ThreadRenderPort } from './threadSessionTypes';
 import { hydrateThreadFromCache } from './threadOpenCacheController';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 
@@ -14,7 +19,7 @@ export type ThreadGapRecoveryOptions = {
   engine: SyncEngine;
   room: Room;
   threadId?: string;
-  append: (threadId: string, events: MatrixEvent[]) => void;
+  append: ThreadRenderPort['append'];
   /** The thread events currently rendered, oldest first. */
   getLoadedEvents?: () => readonly MatrixEvent[];
   /** Thread trace that records the gap reconcile in diagnostics. */
@@ -87,15 +92,15 @@ export const useThreadGapRecovery = ({
         },
         threadId
       );
-    const appendInLoadedSpan = (events: MatrixEvent[]) => {
-      if (!active) return;
+    const appendInLoadedSpan = (events: MatrixEvent[], cacheLease: CacheStoreWriteLease) => {
+      if (!active || !isCacheStoreWriteLeaseCurrent(cacheLease)) return;
       const latest = latestRef.current;
       const recoveredEvents = keepRecoveredEventsInLoadedSpan(
         threadId,
         events,
         latest.getLoadedEvents?.() ?? []
       );
-      if (recoveredEvents.length) latest.append(threadId, recoveredEvents);
+      if (recoveredEvents.length) latest.append(threadId, recoveredEvents, cacheLease);
     };
     const refresh = async () => {
       dirty = true;
@@ -108,7 +113,8 @@ export const useThreadGapRecovery = ({
           dirty = false;
           // eslint-disable-next-line no-await-in-loop
           const page = await readCache().catch(() => undefined);
-          if (page?.hydratedEvents?.length) appendInLoadedSpan(page.hydratedEvents);
+          if (page?.hydratedEvents?.length)
+            appendInLoadedSpan(page.hydratedEvents, page.cacheLease);
         }
       } finally {
         reading = false;
@@ -154,9 +160,12 @@ export const useThreadGapRecovery = ({
             roomId: room.roomId,
             room,
             threadId,
-            cachedPage,
+            cachedPage:
+              cachedPage && isCacheStoreWriteLeaseCurrent(cachedPage.cacheLease)
+                ? cachedPage
+                : undefined,
             debugTraceId: latestRef.current.debugTraceId,
-            onRepaired: (events) => appendInLoadedSpan([...events]),
+            onRepaired: (events, lease) => appendInLoadedSpan([...events], lease),
           }).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);

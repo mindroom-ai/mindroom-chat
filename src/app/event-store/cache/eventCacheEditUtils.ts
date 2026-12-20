@@ -101,9 +101,37 @@ export const collectRedactedRelationTargetsFromLookup = (
   }, []);
 };
 
+export const getCachedRedactionTargetId = (event: MatrixEvent): string | undefined => {
+  if (!event.isRedaction()) return undefined;
+  const target: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+  return typeof target === 'string' && target ? target : undefined;
+};
+
+/** A live target outside the SDK's timeline did not go through its redaction check. */
+export const mayRedactSupplementalEvent = (
+  room: Room,
+  redaction: MatrixEvent,
+  target: MatrixEvent
+): boolean => {
+  const sender = redaction.getSender();
+  const author = target.getSender();
+  if (
+    !sender ||
+    !author ||
+    redaction.status ||
+    getCachedRedactionTargetId(redaction) !== target.getId()
+  )
+    return false;
+  const server = (userId: string) => userId.slice(userId.indexOf(':') + 1);
+  return (
+    server(sender) === server(author) || room.currentState.maySendRedactionForEvent(target, sender)
+  );
+};
+
 /** Whether `redaction` still names `target`: one the room rejected names none (Room.rejectRedaction, SDK patch). */
 const mayRedact = (room: Room, redaction: MatrixEvent, target: MatrixEvent): boolean =>
-  (room.findEventById(redaction.getId() ?? '') ?? redaction).getAssociatedId() === target.getId();
+  getCachedRedactionTargetId(room.findEventById(redaction.getId() ?? '') ?? redaction) ===
+  target.getId();
 
 export const applyCachedRedactions = (
   room: Room,
@@ -120,7 +148,7 @@ export const applyCachedRedactions = (
     }
 
     if (!mEvent.isRedaction()) return;
-    const targetEventId = mEvent.getAssociatedId();
+    const targetEventId = getCachedRedactionTargetId(mEvent);
     if (!targetEventId) return;
 
     const currentRedactions = redactionEventsByTarget.get(targetEventId) ?? [];

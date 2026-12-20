@@ -1,3 +1,4 @@
+import { captureCacheStoreWriteLease } from '../../event-store/cache/db';
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
 import { StrictMode } from 'react';
@@ -791,6 +792,7 @@ describe('thread session opening', () => {
       expect(
         view.session.commands.commitPage(lease, {
           kind: 'back-cache',
+          cacheLease: captureCacheStoreWriteLease(fixture.runtime.sessionId, route.roomId),
           events: [fixture.reply],
           unbackedBackwardGap: false,
           hasOlderCachedPages: true,
@@ -1171,10 +1173,17 @@ describe('thread session opening', () => {
     await act(async () => undefined);
     const late = threadReply(route.roomId, '$late-repair', 3);
     const repair = [late];
-    act(() => args.onRepaired!(repair));
+    act(() =>
+      args.onRepaired!(repair, captureCacheStoreWriteLease(fixture.runtime.sessionId, args.roomId))
+    );
     expect(fixture.rendered.has('$late-repair')).toBe(false);
     const [reopened] = vi.mocked(fixture.runtime.reconcile).mock.calls[1]!;
-    act(() => reopened.onRepaired!(repair));
+    act(() =>
+      reopened.onRepaired!(
+        repair,
+        captureCacheStoreWriteLease(fixture.runtime.sessionId, reopened.roomId)
+      )
+    );
     expect(fixture.rendered.get('$late-repair')).toBe(late);
   });
 
@@ -1209,7 +1218,12 @@ describe('thread session opening', () => {
         });
       });
       const { onRepaired } = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];
-      act(() => onRepaired?.([repaired]));
+      act(() =>
+        onRepaired?.(
+          [repaired],
+          captureCacheStoreWriteLease(fixture.runtime.sessionId, fixture.runtime.room.roomId)
+        )
+      );
       expect(fixture.rendered.get('$repaired')).toBe(repaired);
       await vi.waitFor(() => expect(hydrate).toHaveBeenCalledTimes(2));
       expect(hydrate.mock.calls[1]?.[1].mxcUri).toBe('mxc://example.org/repaired-reply');

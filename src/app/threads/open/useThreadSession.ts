@@ -12,6 +12,10 @@ import {
 } from 'matrix-js-sdk';
 import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/db';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { createTimelineDebugTrace, logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -21,7 +25,7 @@ import {
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import type { HydratedThreadCachePage, ThreadCacheCoverage } from '../../event-store/threads/types';
+import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import {
   hasThreadCacheBackwardGap,
   isCompleteThreadCacheCoverage,
@@ -343,7 +347,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
-        if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
+        if (page.kind === 'back-cache') {
+          if (!isCacheStoreWriteLeaseCurrent(page.cacheLease)) return false;
+          runtime.render.append(lease.threadId, page.events, page.cacheLease);
+        }
         const thread = runtime.room.getThread(lease.threadId);
         const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
         const backwardStart = live ? getFirstLinkedTimeline(live, Direction.Backward) : null;
@@ -453,11 +460,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const scheduleWarmContent = () => {
           if (firstPaint.isOpen() && isCurrentThreadOpen()) warmup.schedule();
         };
-        const appendOpenRows: typeof render.append = (id, events) => {
-          render.append(id, events);
+        const appendOpenRows: typeof render.append = (...args) => {
+          render.append(...args);
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
+          cacheLease: captureCacheStoreWriteLease(runtime.sessionId, room.roomId),
           debugTraceId,
           room,
           roomTimelineSet: room.getUnfilteredTimelineSet(),
@@ -500,7 +508,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
         // The first SDK page can rebuild a thread segment without changing the room's sync window.
         const cacheRoomWindow = room.getLiveTimeline();
-        let settledCachePage: HydratedThreadCachePage | undefined;
+        let settledCachePage: Awaited<ReturnType<typeof hydrateThreadFromCache>>;
         let liveProgressed = false;
         let networkLoadError = false;
         let cacheComplete = false;
@@ -511,12 +519,22 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           )?.count;
           return confirmedReplyCount === undefined || cacheReplyCount >= confirmedReplyCount;
         };
+        let hydratedPage: Awaited<ReturnType<typeof hydrateThreadFromCache>>;
+        const cacheIsCurrent = () =>
+          !!hydratedPage && isCacheStoreWriteLeaseCurrent(hydratedPage.cacheLease);
         const cacheCompleteForWindow = () =>
-          cacheComplete && cacheRoomWindow === room.getLiveTimeline() && cacheCoversThreadLength();
-        let hydratedPage: HydratedThreadCachePage | undefined;
+          cacheComplete &&
+          cacheIsCurrent() &&
+          cacheRoomWindow === room.getLiveTimeline() &&
+          cacheCoversThreadLength();
         let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
-          threadSeedHasGap(room, threadId, readRows(), hydratedPage?.cacheCoverage);
+          threadSeedHasGap(
+            room,
+            threadId,
+            readRows(),
+            cacheIsCurrent() ? hydratedPage?.cacheCoverage : undefined
+          );
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -536,10 +554,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 },
                 expectedThreadId
               );
-              if (!page || !isCurrentThreadOpen()) return undefined;
+              if (
+                !page ||
+                !isCurrentThreadOpen() ||
+                !isCacheStoreWriteLeaseCurrent(page.cacheLease)
+              )
+                return undefined;
               hydratedPage = page;
               if (page.hydratedEvents?.length) {
-                appendOpenRows(expectedThreadId, page.hydratedEvents);
+                appendOpenRows(expectedThreadId, page.hydratedEvents, page.cacheLease);
                 cacheChangedRows = true;
               }
               return page;
@@ -700,7 +723,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             liveProgressed = true;
             // The cache can publish rows before it settles. Only the settled page can guide pagination.
             const cachedPage =
-              settledCachePage && cacheComplete && !cacheCompleteForWindow()
+              settledCachePage &&
+              (!cacheIsCurrent() || (cacheComplete && !cacheCompleteForWindow()))
                 ? undefined
                 : settledCachePage;
             const thread = room.getThread(threadId);

@@ -61,7 +61,11 @@ import { countCacheProbe } from '../cache/cacheProbe';
 import { mergeThreadRenderEvents } from '../threads/threadRenderUtils';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import type { BackfillScheduler } from './backfillScheduler';
-import { captureCacheStoreWriteLease } from '../cache/db';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  type CacheStoreWriteLease,
+} from '../cache/db';
 import type { HydratedThreadCachePage } from '../threads/types';
 import {
   collectEmbeddedRelationEventIds,
@@ -121,7 +125,10 @@ export type ScheduleReconcileArgs = {
    * The intent remains a single batched render tick — the caller does
    * not need to distinguish which repair changed what.
    */
-  readonly onRepaired?: (repairedEvents: readonly MatrixEvent[]) => void;
+  readonly onRepaired?: (
+    repairedEvents: readonly MatrixEvent[],
+    cacheLease: CacheStoreWriteLease
+  ) => void;
   /**
    * Optional debug trace id. When present, reconciler observability
    * events (`reconcile-scheduled`, `reconcile-complete`) attach it so
@@ -144,6 +151,7 @@ export type ReconcileResult = {
   readonly aborted: boolean;
   /** Canonical repaired view delivered independently to every observer. */
   readonly repairedEvents?: readonly MatrixEvent[];
+  readonly cacheLease?: CacheStoreWriteLease;
   /** Defined for repaired passes: whether the repaired cache transaction committed. */
   readonly durable?: boolean;
 };
@@ -702,6 +710,9 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
           aborted: false,
         });
       }
+      if (!isCacheStoreWriteLeaseCurrent(writeLease)) {
+        return Promise.resolve({ repaired: false, fetchedCount: 0, iterations: 0, aborted: true });
+      }
       return runThreadReconcilePass({
         mx,
         sessionId,
@@ -713,7 +724,7 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
         debugTraceId,
         persistRepair: (snapshot) => persistRepair({ ...snapshot, writeLease }),
         continuationStore,
-      });
+      }).then((result) => ({ ...result, cacheLease: writeLease }));
     },
   });
 
@@ -724,8 +735,9 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
   // is running therefore lets the new mounted view receive the same
   // repaired batch even if the old callback's mount guard declines it.
   return reconcilePromise.then((result) => {
-    if (result.repaired && result.repairedEvents) {
-      onRepaired(result.repairedEvents);
+    const lease = result.cacheLease;
+    if (result.repaired && result.repairedEvents && lease && isCacheStoreWriteLeaseCurrent(lease)) {
+      onRepaired(result.repairedEvents, lease);
       countCacheProbe('reconcilesOnRepairedFired');
     }
     return result;

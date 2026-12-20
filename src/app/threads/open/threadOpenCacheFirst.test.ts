@@ -1,3 +1,4 @@
+import { captureCacheStoreWriteLease } from '../../event-store/cache/db';
 import { type MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -45,7 +46,9 @@ const makeDefaultOptions = () => {
   };
 };
 
-const makeCompleteCachedPage = (): HydratedThreadCachePage => ({
+const cacheLease = captureCacheStoreWriteLease('test');
+const makeCompleteCachedPage = (): HydratedThreadCachePage & { cacheLease: typeof cacheLease } => ({
+  cacheLease,
   cacheCoverage: buildThreadCacheCoverage({
     eventCount: 2,
     backwardToken: null,
@@ -101,6 +104,7 @@ describe('runThreadOpenCacheFirst', () => {
   it('returns and reconciles a partial cached page without requesting a pin', async () => {
     const opts = makeDefaultOptions();
     const cachedPage = {
+      cacheLease,
       cacheCoverage: buildThreadCacheCoverage({
         eventCount: 2,
         backwardToken: 'next',
@@ -141,10 +145,14 @@ describe('runThreadOpenCacheFirst', () => {
       threadRootId: '$root',
       ts: 3,
     }) as unknown as MatrixEvent;
-    onRepaired?.(hasRows ? [repaired] : []);
+    onRepaired?.(hasRows ? [repaired] : [], cacheLease);
 
     if (hasRows)
-      expect(opts.setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith('$root', [repaired]);
+      expect(opts.setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith(
+        '$root',
+        [repaired],
+        cacheLease
+      );
     else expect(opts.setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(opts.notifyEventsChanged).toHaveBeenCalledOnce();
   });
@@ -176,6 +184,7 @@ describe('runThreadOpenCacheFirst', () => {
       flushPendingTimelineReset: vi.fn().mockRejectedValueOnce(error),
     });
     opts.hydrateThreadFromCache.mockResolvedValue({
+      cacheLease,
       cacheCoverage: buildThreadCacheCoverage({
         eventCount: 2,
         backwardToken: null,

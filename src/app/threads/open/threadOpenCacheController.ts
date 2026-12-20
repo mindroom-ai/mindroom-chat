@@ -6,6 +6,10 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/db';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
@@ -43,7 +47,12 @@ type ThreadCacheRuntime = {
 export const hydrateThreadFromCache = async (
   { mx, room, sessionId, debugTraceId, isCurrentThread }: ThreadCacheRuntime,
   expectedThreadId: string
-): Promise<HydratedThreadCachePage | undefined> => {
+): Promise<
+  | (HydratedThreadCachePage & { cacheLease: ReturnType<typeof captureCacheStoreWriteLease> })
+  | undefined
+> => {
+  const cacheLease = captureCacheStoreWriteLease(sessionId, room.roomId);
+  const isCurrent = () => isCurrentThread() && isCacheStoreWriteLeaseCurrent(cacheLease);
   logTimelineDebug(debugTraceId, 'thread-cache-hydrate-start', {
     limit: THREAD_BATCH_SIZE,
     threadId: expectedThreadId,
@@ -57,7 +66,7 @@ export const hydrateThreadFromCache = async (
     limit: THREAD_BATCH_SIZE,
     maxPages: MAX_THREAD_FETCH_ITERATIONS,
     mapEvent: createPreferLiveEventMapper(room, mapper),
-    shouldContinue: isCurrentThread,
+    shouldContinue: isCurrent,
     onPage: (page, pageIndex, snapshot) => {
       logTimelineDebug(debugTraceId, 'thread-cache-hydrate-page', {
         beforeToken: page.beforeToken ?? null,
@@ -79,7 +88,7 @@ export const hydrateThreadFromCache = async (
   const cachedRelationSnapshotComplete = cachedPage.relationSnapshotComplete === true;
   const tailLoaded = cachedPage.tailLoaded === true;
 
-  if (!isCurrentThread()) return undefined;
+  if (!isCurrent()) return undefined;
 
   const cachedEvents = cachedSnapshot.events;
   const liveRootMatrixEvent = getThreadRootCandidate(room, expectedThreadId) ?? undefined;
@@ -125,6 +134,7 @@ export const hydrateThreadFromCache = async (
   });
   // Reconcile edits and redactions on the same event instances the reader sees, not fresh remaps.
   return {
+    cacheLease,
     cacheCoverage,
     events: cachedPage.events,
     hasMoreBefore: cachedPage.hasMoreBefore,
