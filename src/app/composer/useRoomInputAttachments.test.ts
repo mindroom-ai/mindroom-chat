@@ -3,7 +3,7 @@ import { Provider, atom, createStore, useAtomValue, useStore } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, onTestFinished, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
 import { withWordUndo } from '../editor/history';
@@ -1263,6 +1263,7 @@ describe('attachment staging ownership', () => {
   it('does not release a reacquired replacement when the old attempt settles late', async () => {
     const harness = renderHarness(undefined, { stagedListKey: 'reacquire' });
     const { access } = harness.feature;
+    const detached = renderHarness();
     const item = createUploadItem('report.txt');
     const file = new File(['prepared bytes'], item.file.name);
     vi.spyOn(uploadPreparation, 'createRoomUploadItems').mockResolvedValueOnce([
@@ -1272,8 +1273,13 @@ describe('attachment staging ownership', () => {
     let next!: AttachmentBatch;
     act(() => {
       access.append(ROOM_ID, [item]);
-      old = access.claim([item]);
+      old = detached.feature.access.claim([item]);
     });
+    let duringReplacement: TUploadItem[] | undefined;
+    const listen = detached.store.sub(old.members, () => {
+      if (old.items[0]?.file === file) duringReplacement = access.snapshot().staged;
+    });
+    onTestFinished(listen);
     let replacement!: TUploadItem;
     await act(async () => {
       replacement = (
@@ -1281,6 +1287,7 @@ describe('attachment staging ownership', () => {
       )[0]!;
     });
     expect(replacement.file).toBe(file);
+    expect(duringReplacement).toEqual([]);
     act(() => {
       access.remove(ROOM_ID, [file]);
       access.append(ROOM_ID, [replacement]);

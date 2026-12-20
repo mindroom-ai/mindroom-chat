@@ -2851,7 +2851,7 @@ describe('dictationSendHandoff', () => {
       voiceAudio.waveform,
       room
     );
-    expect(access.append).toHaveBeenCalledWith(room.roomId, [voiceItem]);
+    expect(access.append).toHaveBeenCalledWith(room.roomId, [voiceItem], undefined);
     expect(capturedOpts?.completeWithinCall).toBe(false);
     expect(capturedOpts?.midTurnMode).toBe('steer');
     expect(capturedOpts?.explicitMidTurnMode).toBe(true);
