@@ -44,6 +44,7 @@ import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
+  getRoomInputDraftKey,
   restoreKeptReplyDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
@@ -59,6 +60,7 @@ import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { liveCaptureAtom } from './capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictation/dictationSession';
+import { useRoomInputDictation } from './dictation/useRoomInputDictation';
 import type { VoiceCaptureSession } from './voice/voiceCaptureSession';
 
 type EditorProps = {
@@ -321,7 +323,7 @@ vi.mock('./useRoomInputVoice', () => ({
   }),
 }));
 vi.mock('./dictation/useRoomInputDictation', () => ({
-  useRoomInputDictation: () => ({
+  useRoomInputDictation: vi.fn(() => ({
     available: false,
     blocksSubmit: false,
     canSend: state.dictating,
@@ -334,7 +336,7 @@ vi.mock('./dictation/useRoomInputDictation', () => ({
     start: () => false,
     getLiveStatus: () => (state.dictating ? 'sendable' : 'idle'),
     detachForSend: state.detachDictation,
-  }),
+  })),
 }));
 
 let renderer: ReactTestRenderer | undefined;
@@ -358,6 +360,7 @@ afterEach(() => {
   state.hasVoice = false;
   state.dictating = false;
   state.detachDictation.mockReset();
+  vi.mocked(useRoomInputDictation).mockClear();
   state.isPreparing = false;
   state.sendAtPress.mockReset();
   state.sendAtPress.mockReturnValue(undefined);
@@ -1525,6 +1528,21 @@ describe('composer', () => {
       })
     );
     expect(renderer!.root.findByType(RoomInputReplyPreview).props.replyDraft.eventId).toBe('$view');
+  });
+
+  it('keys dictation by pane for plugin composers in the same thread', async () => {
+    const threadId = '$shared-thread';
+    const textKey = getRoomInputDraftKey('@alice:example.org', '!room:example.org', threadId);
+    for (const pane of ['plugin-pane-a', 'plugin-pane-b']) {
+      const draftView = {
+        pluginThread: { pane, rootId: threadId },
+        composerWork: createComposerWorkSignal(),
+      };
+      await mountComposer([], { threadId, view: pane, draftView });
+      expect(vi.mocked(useRoomInputDictation).mock.lastCall?.[0].ownerKey).toBe(
+        `${textKey}:${pane}`
+      );
+    }
   });
 
   it('leaves Enter to the mention menu while it shows suggestions', async () => {
