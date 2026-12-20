@@ -284,9 +284,27 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   );
   await expectRow(composer.slice(0, 2), `${engine} composer start`);
   await expectRow(composer.slice(2), `${engine} composer end`);
+  // Leave the More actions trigger so the empty composer can collapse before the text tap.
+  await more.blur();
   await setPageZoom(page, 75);
   await expectPageZoom(page, 75);
   await expectRow(composer.slice(2), `${engine} composer end at 75% Page Zoom`);
+
+  // The whole text column must take a tap, not just the line of text.
+  const footer = page.locator('[data-footer-of="room"]');
+  const textBox = footer.locator('[data-editable-name="RoomInput"]');
+  const collapsed = footer.locator('[data-editor-layout="row"]');
+  await expect(collapsed).toBeVisible();
+  await expect(textBox).not.toBeFocused();
+  const field = await textBox.boundingBox();
+  const row = await collapsed.boundingBox();
+  if (!field || !row) throw new Error('no collapsed composer');
+  await page.touchscreen.tap(field.x + field.width / 2, row.y + row.height - 4);
+  await expect(
+    textBox,
+    `${engine}: a tap near the bottom of the text field focuses it`
+  ).toBeFocused();
+
   await setPageZoom(page, 100);
   await expect(page.locator('html')).toHaveCSS('font-size', '16px');
 

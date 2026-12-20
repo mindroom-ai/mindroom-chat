@@ -6,6 +6,8 @@ import {
   inlineControlSize,
   Editor,
   EditorFrame,
+  EditorGrid,
+  editorRowMinHeight,
   EditorSlotAfter,
   EditorSlotBefore,
   tinyFrame,
@@ -145,13 +147,17 @@ export const ComposerLoneButton = style([
 ]);
 
 const loneReach = `calc(${MIN_TARGET} / 2 - ${toRem(16)})`;
-const loneSlot = `${EditorSlotAfter}:has(> ${ComposerLoneButton})`;
-const pairedStart = `${EditorSlotBefore}:has(~ ${EditorSlotAfter} > ${ComposerLoneButton})`;
-// Center both slots when Page Zoom shrinks the controls, keeping 2px above and below the square.
-globalStyle(`${ConversationTools} :is(${loneSlot}, ${pairedStart})`, {
-  '@media': { '(pointer: coarse)': { minBlockSize: '48px' } },
+const loneGrid = `${ConversationTools} ${EditorGrid}:has(> ${EditorSlotAfter} > ${ComposerLoneButton})`;
+// Share the floor with the text field, leaving 2px above and below the square at small zooms.
+globalStyle(loneGrid, {
+  '@media': {
+    '(pointer: coarse)': { vars: { [editorRowMinHeight]: `calc(${MIN_TARGET} + 4px)` } },
+  },
 });
-globalStyle(`${ConversationTools} ${loneSlot}`, {
+globalStyle(`${loneGrid} > :is(${EditorSlotBefore}, ${EditorSlotAfter})`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: editorRowMinHeight } },
+});
+globalStyle(`${loneGrid} > ${EditorSlotAfter}`, {
   '@media': {
     '(pointer: coarse)': {
       paddingInlineStart: `max(${config.space.S200}, ${loneReach})`,
