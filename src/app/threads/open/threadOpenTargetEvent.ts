@@ -8,6 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import {
+  detachedEditHint,
+  loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
   resolveIndexedServerRevision,
 } from '../../event-store/cache/detachedCachedEvent';
@@ -156,7 +158,12 @@ export const createThreadOpenTargetSession = ({
           lease,
           id,
           current,
-          () => loadCachedThreadEvent(sessionId, room.roomId, threadId, id),
+          () => {
+            const hint = !retained && detachedEditHint(mx, room, id);
+            return hint
+              ? loadCanonicalDetachedEvent(lease, id, hint)
+              : loadCachedThreadEvent(sessionId, room.roomId, threadId, id);
+          },
           retained
         )
       : undefined;

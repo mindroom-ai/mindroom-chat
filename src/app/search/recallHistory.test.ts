@@ -26,11 +26,14 @@ import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMet
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import {
   captureRecallObservation,
+  recordRecallSync,
   revokeRecallAccess,
 } from '../event-store/cache/db/cacheStoreRecallAccess';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
+import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
+import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { startRecallHistory } from './recallHistory';
 import { createRecallMeaning } from './recallMeaning';
 import type { RecallWork } from './recall.worker';
@@ -108,28 +111,12 @@ const fixtureProvider = (signature = 'fixture') => ({
   embed: vi.fn<RecallProvider['embed']>(async () => [Float32Array.of(1, 0)]),
 });
 
-it.each(['bundled', 'standalone', 'changed after projection'] as const)(
-  'uses the committed root revision for excerpts and document dispatch (%s)',
+it.each(['bundled', 'standalone', 'unreceipted bundle', 'changed after projection'] as const)(
+  'uses the committed root revision for jumps, excerpts and document dispatch (%s)',
   async (scenario) => {
     const roomId = '!revision:example.test';
     const session = `recall-revision-${scenario}`;
-    const {
-      mx,
-      rooms: [room],
-    } = setup(roomId);
-    vi.mocked(repository.bindRecallAccess).mockRestore();
-    vi.mocked(recallRepository.filterRecallObservations).mockRestore();
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
-    room!.currentState.setStateEvents([
-      new MatrixEvent({
-        ...raw(roomId, '$joined', ''),
-        sender: viewer,
-        state_key: viewer,
-        type: 'm.room.member',
-        content: { membership: 'join' },
-      }),
-    ]);
+    const { mx, room } = coldRoom(roomId);
     const original = raw(roomId, '$root', 'Old root excerpt');
     const next = 'Current root excerpt';
     const edit = {
@@ -148,8 +135,8 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
         : { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } };
     const lease = repository.captureCacheStoreWriteLease(session, roomId);
     const save = async (snapshot: boolean) => {
-      const events = snapshot ? [root, edit] : [original];
-      const observation = await captureRecallObservation(session, mx, room!);
+      const events = snapshot && scenario !== 'unreceipted bundle' ? [root, edit] : [original];
+      const observation = await captureRecallObservation(session, mx, room);
       expect(
         await saveRoomChunkToCacheCommitted({
           sessionId: session,
@@ -178,10 +165,30 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
     expect(
       page.events.find(({ event_id }) => event_id === original.event_id)?.unsigned?.['m.relations']
     ).toBeUndefined();
+    const open = vi.fn(({ release }: { event: MatrixEvent; release?: () => void }) => {
+      release?.();
+      return true;
+    });
+    const jump = () =>
+      openCachedRoomPermalink(
+        mx,
+        room,
+        lease,
+        original.event_id,
+        () => true,
+        () => true,
+        open
+      );
+    if (scenario === 'unreceipted bundle') {
+      // The room row alone was receipted, not the winning replacement in meta.
+      await expect(jump()).resolves.toBe(false);
+      expect(open).not.toHaveBeenCalled();
+      return;
+    }
+    const provider = fixtureProvider();
     const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
     const evidence = vi.spyOn(history, 'evidence');
     const meaning = createRecallMeaning(mx, session, history, () => true, vi.fn(), vi.fn());
-    const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
     try {
       await vi.waitFor(() =>
         expect(history.coverage()).toMatchObject({ warming: false, passages: 1 })
@@ -196,19 +203,10 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
         return;
       }
       expect(entry).toMatchObject({ text: next, revision: edit.event_id });
-      meaning.ready({
-        destination: 'https://example.test',
-        provider: 'fixture',
-        model: 'fixture',
-        tags: [],
-        signature: 'fixture',
-        dimensions: 2,
-        maxBatch: 16,
-        embed,
-      });
+      meaning.ready(provider);
       meaning.put(entry);
       await vi.waitFor(() =>
-        expect(embed).toHaveBeenCalledExactlyOnceWith(
+        expect(provider.embed).toHaveBeenCalledExactlyOnceWith(
           'document',
           [next],
           expect.any(AbortSignal),
@@ -216,6 +214,23 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
         )
       );
       expect(evidence).toHaveBeenCalledWith(entry);
+      await expect(jump()).resolves.toBe(true);
+      expect(open).toHaveBeenCalledOnce();
+      const shown = open.mock.calls[0]?.[0].event;
+      expect(shown?.getContent().body).toBe(next);
+      expect(shown?.replacingEvent()?.getId()).toBe(edit.event_id);
+      expect(room.getTimelineForEvent(original.event_id)).toBeNull();
+      if (scenario === 'standalone') {
+        // A projection from before a receipt change is only a candidate hint.
+        vi.spyOn(cacheChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+        await revokeRecallAccess(session, roomId);
+        const renewed = await captureRecallObservation(session, mx, room);
+        await recordRecallSync(session, roomId, renewed.forEvents([original]));
+        expect(history.current(entry)).toBe(true);
+        open.mockClear();
+        await expect(jump()).resolves.toBe(false);
+        expect(open).not.toHaveBeenCalled();
+      }
     } finally {
       meaning.stop();
       history.stop();
@@ -324,6 +339,59 @@ it.each(['message', 'reply'] as const)(
           text: next,
         }),
       ]);
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      let opened: MatrixEvent | undefined;
+      if (kind === 'message') {
+        await openCachedRoomPermalink(
+          mx,
+          room,
+          lease,
+          original.event_id,
+          () => true,
+          () => true,
+          ({ event, release }) => {
+            opened = event;
+            release?.();
+            return true;
+          }
+        );
+      } else {
+        const queue = vi.fn();
+        const target = createThreadOpenTargetSession({
+          mx,
+          room,
+          sessionId: session,
+          threadId,
+          eventId: original.event_id,
+          isCurrentThreadOpen: () => true,
+          notifyEventsChanged: vi.fn(),
+          readRows: () => [],
+          showDetachedTarget: (event) => {
+            opened = event;
+          },
+          targets: {
+            queue,
+            getPending: () => undefined,
+            complete: vi.fn(),
+            discard: vi.fn(),
+            advanceAttempt: vi.fn(),
+            wakeRetry: vi.fn(),
+          },
+        });
+        try {
+          await target.loadCached();
+          expect(queue).toHaveBeenCalledWith({
+            threadId,
+            eventId: original.event_id,
+            highlight: true,
+          });
+        } finally {
+          target.cleanup();
+        }
+      }
+      expect(room.getTimelineForEvent(original.event_id)).toBeNull();
+      expect(opened?.getContent().body).toBe(next);
+      expect(opened?.replacingEvent()?.getId()).toBe(edit.event_id);
     } finally {
       releasePage();
       meaning?.stop();

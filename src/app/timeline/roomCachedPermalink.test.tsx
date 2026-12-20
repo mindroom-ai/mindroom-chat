@@ -24,7 +24,7 @@ import {
   captureRecallObservation,
   recordRecallSync,
 } from '../event-store/cache/db/cacheStoreRecallAccess';
-import { loadCachedRoomEvent } from '../event-store/cache/eventRepository';
+import * as repository from '../event-store/cache/eventRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
@@ -36,10 +36,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomRowEntries } from './roomTimelineRows';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 
-vi.mock(import('../event-store/cache/eventRepository'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  loadCachedRoomEvent: vi.fn(),
-}));
+const loadCachedRoomEvent = vi.fn<typeof readSavedEvent>();
 
 const roomId = '!room:example.org';
 const eventId = '$old';
@@ -96,6 +93,14 @@ describe('opening a saved room permalink', () => {
     await recordRecallSync(session, roomId, observed.forEvents(events));
   };
   beforeEach(async () => {
+    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (session, room, [id], roomScopeIds) => {
+        const row = id && (await loadCachedRoomEvent(session, room, id));
+        if (!id || !row) return new Map();
+        roomScopeIds?.add(id);
+        return new Map([[id, row]]);
+      }
+    );
     const initial = clientRoom();
     for (const session of [sessionId, createSessionId('https://example.org', reader)]) {
       await clearRoomCachedContent(session, roomId);

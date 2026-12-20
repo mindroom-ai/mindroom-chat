@@ -1,11 +1,12 @@
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
-import { readDetachedCachedEvent } from '../event-store/cache/detachedCachedEvent';
 import {
-  type CacheStoreWriteLease,
-  loadCachedRoomEvent,
-} from '../event-store/cache/eventRepository';
+  detachedEditHint,
+  loadCanonicalDetachedEvent,
+  readDetachedCachedEvent,
+} from '../event-store/cache/detachedCachedEvent';
+import type { CacheStoreWriteLease } from '../event-store/cache/eventRepository';
 import type { SyncEngine } from '../event-store/engine';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
@@ -81,7 +82,6 @@ export const openCachedRoomPermalink = async (
   isRenderable: (event: MatrixEvent) => boolean,
   open: (target: ReturnType<typeof registerScopedKnownEvent>) => boolean
 ): Promise<boolean> => {
-  const { sessionId } = lease;
   const isVisible = (event: MatrixEvent) => {
     const replacementId = event.replacingEvent()?.getId();
     return (
@@ -99,7 +99,7 @@ export const openCachedRoomPermalink = async (
   let release: (() => void) | undefined;
   try {
     const saved = await readDetachedCachedEvent(mx, room, lease, eventId, isCurrentRoute, () =>
-      loadCachedRoomEvent(sessionId, room.roomId, eventId)
+      loadCanonicalDetachedEvent(lease, eventId, detachedEditHint(mx, room, eventId), true)
     );
     if (!saved) return false;
     const { event, permits } = saved;

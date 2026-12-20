@@ -1,16 +1,84 @@
-import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
+import { isEventId } from '../../lib/matrixIds';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import { getSameSenderBundledEdit } from '../../matrix/editEvent';
-import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
-import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../../matrix/editEvent';
+import {
+  isKnownRedactedEventId,
+  mergeRawEventRevisions,
+  mergeSameIdEventRevision,
+  withRawReplacement,
+} from '../../matrix/eventRevision';
+import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
 import {
   bindRecallAccess,
   isCacheStoreWriteLeaseCurrent,
+  loadCachedEventsAcrossRoomScopes,
   recallMembership,
   type CacheStoreWriteLease,
 } from './eventRepository';
 import { readExactRecallEvidence } from './recallRepository';
-import { decryptLoadedEvent, hydrateLoadedEvent } from './useRoomEvent';
+import { decryptLoadedEvent } from './useRoomEvent';
+
+// Discovery only. A search projection can name a standalone row, never authorize it.
+const editHints = new WeakMap<MatrixClient, (room: Room, id: string) => string | undefined>();
+export const registerDetachedEditHint = (
+  mx: MatrixClient,
+  hint: (room: Room, id: string) => string | undefined
+) => {
+  editHints.set(mx, hint);
+  return () => {
+    if (editHints.get(mx) === hint) editHints.delete(mx);
+  };
+};
+export const detachedEditHint = (mx: MatrixClient, room: Room, id: string) =>
+  editHints.get(mx)?.(room, id);
+
+const isReplacementFor = (raw: Partial<IEvent>, roomId: string, edit: MatrixEvent) =>
+  isEventId(edit.getId()) &&
+  edit.getId() !== raw.event_id &&
+  edit.getRoomId() === roomId &&
+  !!raw.sender &&
+  edit.getSender() === raw.sender &&
+  edit.getWireType() === raw.type &&
+  edit.getStateKey() === undefined &&
+  !edit.isRedacted() &&
+  edit.isRelation(RelationType.Replace) &&
+  edit.getRelation()?.event_id === raw.event_id &&
+  isUsableEdit(edit);
+
+export const loadCanonicalDetachedEvent = async (
+  { sessionId, roomId }: CacheStoreWriteLease,
+  id: string,
+  hint?: string,
+  roomScoped = false
+) => {
+  if (!roomId) return undefined;
+  const roomScopeIds = roomScoped ? new Set<string>() : undefined;
+  const rows = await loadCachedEventsAcrossRoomScopes(
+    sessionId,
+    roomId,
+    hint ? [id, hint] : [id],
+    roomScopeIds,
+    true
+  );
+  const raw = rows.get(id);
+  if (!raw || (roomScopeIds && !roomScopeIds.has(id))) return undefined;
+  const edit = hint ? rows.get(hint) : undefined;
+  if (
+    !edit ||
+    edit.event_id !== hint ||
+    !isReplacementFor(raw, roomId, new MatrixEvent({ ...edit, room_id: edit.room_id ?? roomId }))
+  )
+    return raw;
+  // Merge against the independently read bundle, not against the search revision.
+  return mergeRawEventRevisions(raw, withRawReplacement(raw, edit));
+};
 
 const permitsAppliedEdit = (event: MatrixEvent, permits: (id: string) => boolean) => {
   const edit = getAppliedEdit(event);
@@ -57,7 +125,7 @@ export const readDetachedCachedEvent = async (
     isCacheStoreWriteLeaseCurrent(lease) &&
     routeCurrent();
   try {
-    if (!current()) return;
+    if (!isEventId(id) || !current()) return;
     const { sessionId } = lease;
     const generation = await bindRecallAccess(sessionId, mx, room);
     if (!generation || !current()) return;
@@ -89,7 +157,14 @@ export const readDetachedCachedEvent = async (
         return;
     }
     const savedRaw = { ...raw, room_id: room.roomId };
-    const event = indexed ?? (await hydrateLoadedEvent(mx, savedRaw));
+    const event = indexed ?? new MatrixEvent(savedRaw);
+    if (!indexed) {
+      // The SDK mapper can reuse and mutate placed events, including a known edit.
+      const edit = bundle && getSerializedReplacementEvent(event);
+      if (bundle && (!edit || !isReplacementFor(raw, room.roomId, edit))) return;
+      if (edit) event.makeReplaced(edit);
+      await Promise.all([decryptLoadedEvent(mx, event), edit && decryptLoadedEvent(mx, edit)]);
+    }
     const indexedEdit = indexed && getAppliedEdit(indexed);
     const indexedEditId = indexedEdit?.getId();
     const known = room.getKnownEvent(id);
@@ -101,7 +176,9 @@ export const readDetachedCachedEvent = async (
       admitted.has(source) && !redacted.has(source) && !isKnownRedactedEventId(room, source);
     const permitsSaved = () => current() && initial.every(permitsSource);
     const permits = (candidate: MatrixEvent) =>
-      permitsSaved() && permitsAppliedEdit(candidate, permitsSource);
+      permitsSaved() &&
+      permitsAppliedEdit(candidate, permitsSource) &&
+      (indexed !== undefined || !editId || getAppliedEdit(candidate)?.getId() === editId);
     if (
       indexed &&
       indexedEditId &&
