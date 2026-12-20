@@ -368,7 +368,7 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
   const decrypt = (event: MatrixEvent, content: Record<string, unknown>) =>
     event.attemptDecryption({
       decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
-    } as CryptoBackend);
+    } as Pick<CryptoBackend, 'decryptEvent'> as CryptoBackend);
   await decrypt(original, { ...reply('First answer'), [key]: nonce(0) });
   const edits: MatrixEvent[] = [];
   const row = {
@@ -1600,7 +1600,7 @@ describe('timeline message feature', () => {
                 },
               },
             }),
-          } as CryptoBackend);
+          } as Pick<CryptoBackend, 'decryptEvent'> as CryptoBackend);
           return event;
         }
         return new MatrixEvent({

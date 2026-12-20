@@ -154,7 +154,7 @@ describe('RenderMessageContent with client plugins', () => {
           },
         },
       }),
-    } as CryptoBackend);
+    } as Pick<CryptoBackend, 'decryptEvent'> as CryptoBackend);
     return event;
   };
 
