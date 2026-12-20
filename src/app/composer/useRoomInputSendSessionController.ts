@@ -517,10 +517,10 @@ const rollbackSession = (
   mx: MatrixClient,
   session: SendSession,
   stop: PendingUploadStop,
-  settlePending = false
+  ending = false
 ) => {
   const { composer, composerContext } = session;
-  const pending = settlePending && session.pending;
+  const pending = ending && session.pending;
   const root = pending ? confirmedUploadRoot(session) : undefined;
   const live = stop === 'restore';
   const thread = root ?? (live && pending ? session.rootEventId : undefined);
@@ -535,7 +535,9 @@ const rollbackSession = (
     session.draft,
     stop,
     callback,
-    session.batch,
+    // Caption-only rollback leaves the retry with its session. Adopted captions only go out
+    // once their batch is empty, but still need to recover as part of that submission.
+    ending || session.draft?.recovery?.adopted ? session.batch : undefined,
     moved
       ? {
           key: getRoomInputDraftKey(
@@ -1247,39 +1249,42 @@ export const useRoomInputSendSessionController = ({
           forkStart
         );
       const existingSession = activeSlot.session;
+      if (existingSession && completeWithinCall) {
+        if (pending) return pending.finish('restore');
+        restoreResetFallback();
+        throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
+      }
+      if (
+        existingSession &&
+        retryExistingFailures &&
+        hasRoomInputSendFailures(existingSession) &&
+        !composerAlreadyReset
+      ) {
+        // Send again: the attachments whose send failed go out again; text being sent stays
+        // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
+        if (explicitMidTurnMode && resolvedMidTurnMode) {
+          existingSession.midTurnMode = resolvedMidTurnMode;
+        }
+        batch?.settle();
+        existingSession.blockedRoot = false;
+        existingSession.failedFiles.clear();
+        await processSendSession(activeSlot);
+        return;
+      }
+      const staged = (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
+      if (
+        !pending &&
+        (hasFailedPasteMarkerInText(textContent, staged) ||
+          (batch && hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.items)))
+      ) {
+        restoreResetFallback();
+        return;
+      }
       if (existingSession) {
-        if (completeWithinCall) {
-          if (pending) return pending.finish('restore');
-          restoreResetFallback();
-          throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
-        }
-        if (
-          retryExistingFailures &&
-          hasRoomInputSendFailures(existingSession) &&
-          !composerAlreadyReset
-        ) {
-          // Send again: the attachments whose send failed go out again; text being sent stays
-          // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
-          if (explicitMidTurnMode && resolvedMidTurnMode) {
-            existingSession.midTurnMode = resolvedMidTurnMode;
-          }
-          batch?.settle();
-          existingSession.blockedRoot = false;
-          existingSession.failedFiles.clear();
-          await processSendSession(activeSlot);
-          return;
-        }
         // Repeated sends while uploads are still resolving should not create duplicate events.
         if (!textContent && !batch?.items.length) {
           batch?.settle();
           onTextConsumed?.();
-          return;
-        }
-        if (
-          !pending &&
-          hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)
-        ) {
-          restoreResetFallback();
           return;
         }
         // The composer takes the message now, as it does any message; the reply draft the earlier
@@ -1359,15 +1364,6 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      const staged = (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
-      if (
-        !pending &&
-        (hasFailedPasteMarkerInText(textContent, staged) ||
-          (batch && hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.items)))
-      ) {
-        restoreResetFallback();
-        return;
-      }
       const items = (batch?.items ?? staged).filter(
         (item) =>
           pending ||

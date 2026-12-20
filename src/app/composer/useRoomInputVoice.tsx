@@ -545,12 +545,12 @@ export const useRoomInputVoice = ({
           const companionUploadResults = await companionUploadResultsPromise;
           ensureSameAccount();
 
-          const uploadedCompanions = companionUploadResults
-            .map((result) => (result.status === 'fulfilled' ? result.value : undefined))
-            .filter(
-              (item): item is TUploadItem =>
-                item !== undefined && batch.items.some((member) => member.file === item.file)
-            );
+          const uploadedFiles = new Set(
+            companionUploadResults.flatMap((result) =>
+              result.status === 'fulfilled' && result.value ? [result.value.file] : []
+            )
+          );
+          const uploadedCompanions = batch.items.filter(({ file }) => uploadedFiles.has(file));
           if (
             hasMissingPasteAttachmentForText(
               composerBundle.textContent,

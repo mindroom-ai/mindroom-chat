@@ -14,6 +14,7 @@ import {
   PendingEventOrdering,
   RelationType,
   Room,
+  type IContent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
@@ -44,6 +45,8 @@ import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
 import { useCommands } from '../commands/useCommands';
 import { resolveVoiceComposer } from '../voiceHoldShortcut';
 import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
+import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { SUBMISSION_CONTENT_KEY, readSubmissionPart } from '../../matrix/protocol/submission';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MATRIX_AUDIO_DETAILS_PROPERTY_NAME } from '../../matrix/types/common';
 import {
@@ -4945,6 +4948,109 @@ describe('RoomInput', () => {
     }
   });
 
+  it('restores a queued dictation with a withdrawn paste when the earlier send stalls', async () => {
+    const store = createStore();
+    const room = createRoom();
+    mxState.getRoom.mockReturnValue(room);
+    const board = composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
+    const held = createUploadItem(new File(['held'], 'held.txt'));
+    const upload = createDeferred<{ content_uri: string }>();
+    store.set(board, { type: 'PUT', item: held });
+    store.set(roomUploadAtomFamily(held.file), { promise: upload.promise });
+    mxState.sendMessage.mockRejectedValueOnce(new Error('Delivery refused'));
+
+    const { renderer } = await renderRoomInput(store, { ...appThreadProps, room });
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    onTestFinished(async () => {
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/held' });
+        renderer.unmount();
+      });
+      serializer.mockRestore();
+    });
+
+    await finishComposerDictation(store, 'First dictation');
+    const paste = createPasteFixture();
+    await act(async () => {
+      store.set(board, { type: 'PUT', item: paste.item });
+      store.set(roomUploadAtomFamily(paste.file), { mxc: 'mxc://mindroom/paste' });
+    });
+    paste.stageCaption();
+    const selection = { path: [0, 0], offset: 'Paste: '.length };
+    dictationState.detachForSend.mockReturnValueOnce({
+      session: {
+        getJournalId: () => undefined,
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        finish: async () => ({ status: 'completed', text: 'Queued dictation' }),
+      },
+      savedSelection: { anchor: selection, focus: selection },
+    });
+    await submitComposer();
+    expect(dictationState.detachForSend).toHaveBeenCalledTimes(2);
+    expect(sentBodies()).toEqual([]);
+    const card = renderer.root
+      .findAllByType(UploadCardRenderer)
+      .find((entry) => entry.props.fileItem.file === paste.file)!;
+    act(() => card.props.onRemove(paste.file));
+
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/held' }));
+
+    expect(sentBodies()).toEqual(['held.txt', 'First dictation']);
+    expect(store.get(board)).toEqual([held]);
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    const restored = editorMocks.restoreEditorContent.mock.calls[0]![1] as Descendant[];
+    expect(messageBody(restored, false)).toContain('Queued dictation');
+    expect(getRoomInputPasteMarkerFileNames(restored)).toEqual(new Set([paste.file.name]));
+  });
+
+  it('retries only the failed attachment under its original submission after caption rollback', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    room.getEventForTxnId = () => undefined;
+    mxState.getRoom.mockReturnValue(room);
+    const board = composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
+    const first = createUploadItem(new File(['first'], 'first.txt'));
+    const second = createUploadItem(new File(['second'], 'second.txt'));
+    store.set(board, { type: 'PUT', item: [first, second] });
+    for (const { file } of [first, second]) {
+      store.set(roomUploadAtomFamily(file), { mxc: `mxc://mindroom/${file.name}` });
+    }
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: '$first-file' })
+      .mockRejectedValueOnce(new Error('Attachment delivery refused'))
+      .mockRejectedValueOnce(new Error('Caption delivery refused'));
+    const { renderer } = await renderRoomInput(store, { ...appThreadProps, room });
+    onTestFinished(() => act(() => renderer.unmount()));
+    const caption = 'Please review both files';
+    stageComposerText(caption);
+    editorOutputState.emptyEditor = false;
+    resetEditorOnNextSend();
+    editorMocks.restoreEditorContent.mockImplementationOnce(() => stageComposerText(caption));
+
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+
+    const attempted = [first.file.name, second.file.name, caption];
+    expect(sentBodies()).toEqual(attempted);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    expect(renderer.root.findByType(UploadCardRenderer).props.fileItem.file).toBe(second.file);
+    expect(getEditorText()).toBe(caption);
+    const submission = (index: number) =>
+      readSubmissionPart(
+        (mxState.sendMessage.mock.calls[index]?.[1] as IContent | undefined)?.[
+          SUBMISSION_CONTENT_KEY
+        ]
+      );
+    expect(submission(1)).toMatchObject({ index: 1, total: 3, role: 'attachment' });
+
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+
+    expect(sentBodies()).toEqual([...attempted, second.file.name]);
+    expect(submission(3)).toMatchObject({ id: submission(1)?.id, index: 1, total: 3 });
+    expect(store.get(board)).toEqual([]);
+    expect(getEditorText()).toBe(caption);
+  });
+
   it.each([
     'keep sending',
     'withdraw queued dictation attachment',
@@ -5914,6 +6020,44 @@ describe('RoomInput', () => {
     ]);
 
     renderer.unmount();
+  });
+
+  it('uses the latest companion spoiler setting after a pending voice upload', async () => {
+    const store = createStore();
+    const companion = new File(['image'], 'companion.png', { type: 'image/png' });
+    stageUploadItems(store, [createUploadItem(companion)], [companion]);
+    vi.mocked(loadImageElement).mockResolvedValueOnce({ width: 1, height: 1 } as HTMLImageElement);
+    const upload = createDeferred<{ content_uri: string }>();
+    mxState.uploadContent.mockReturnValueOnce(upload.promise);
+    const { renderer } = await renderRoomInput(store);
+    onTestFinished(async () => {
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/voice' });
+        renderer.unmount();
+      });
+    });
+    await openVoiceRecorder(renderer);
+    queuePrimaryVoiceSend(new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }), 550);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(mxState.uploadContent).toHaveBeenCalledOnce();
+    expect(sentBodies()).toEqual([]);
+    const { fileItem, setMetadata } = renderer.root.findByType(UploadCardRenderer).props;
+    expect(fileItem.file).toBe(companion);
+    act(() => setMetadata(fileItem, { ...fileItem.metadata, markedAsSpoiler: true }));
+
+    await act(async () => {
+      upload.resolve({ content_uri: 'mxc://mindroom/voice' });
+      await sending;
+    });
+
+    expect(sentBodies()).toEqual([companion.name, 'voice.m4a']);
+    expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({
+      msgtype: 'm.image',
+      [MEDIA_SPOILER_PROPERTY]: true,
+    });
   });
 
   it('keeps oversized voice standalone even with an eligible staged attachment', async () => {

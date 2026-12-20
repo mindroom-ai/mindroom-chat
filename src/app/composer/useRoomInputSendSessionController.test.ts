@@ -1695,7 +1695,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
     // By identity: on Node 22, Files with the same content and type are deeply equal whatever
     // their names, so `not.toHaveBeenCalledWith(voice)` failed for the call with root.
     expect(onUploadSent).toHaveBeenCalledTimes(1);
-    expect(onUploadSent.mock.calls[0]?.[0]).toMatchObject({ file: root });
+    expect(onUploadSent.mock.calls[0]?.[0]?.file).toBe(root);
     expect(mocks.resetEditor).not.toHaveBeenCalledWith(editor);
     expect(mocks.restoreEditorContent).toHaveBeenCalledWith(editor, composerFallback);
     expect(api.hasActiveSendSession()).toBe(false);
