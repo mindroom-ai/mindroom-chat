@@ -509,6 +509,35 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(trail.readings.count + trail.omittedCount, 51)
     }
 
+    func testOlderMemoryBucketsPreferBreakdownsToReliefAndKeepTheOldestOnTies() throws {
+        let relief = "WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 2097152/1048576/-1048576"
+        let recentSeconds = (1...8).reversed()
+        let samples = recentSeconds.map { log(relief, at: -Double($0), category: "MemoryPressure") }
+        let dump = "WebContent[123] Memory usage info dump\nphys_footprint_mb: 4\njavascript_gc_heap_capacity_mb: "
+        let state = details([
+            log(relief, at: -282, category: "MemoryPressure"),
+            log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
+                "  IOSurface: 2 MB in 1 regions", at: -272, category: "MemoryPressure"),
+            log(relief, at: -260, category: "MemoryPressure"),
+            log(relief, at: -172, category: "MemoryPressure"),
+            log(dump + "2", at: -160, category: "PerformanceLogging"),
+            log(dump + "3", at: -150, category: "PerformanceLogging")
+        ] + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+
+        let trail = try XCTUnwrap(state.webContentMemory)
+        XCTAssertEqual(Array(trail.readings.dropLast(8)), [
+            .init(ageMs: 272_000, source: .warning, metrics: ["dirty_iosurface_mb": 2]),
+            .init(ageMs: 160_000, source: .performance, metrics: ["phys_footprint_mb": 4, "javascript_gc_heap_capacity_mb": 2])
+        ])
+        XCTAssertEqual(Array(trail.readings.suffix(8)), recentSeconds.map {
+            .init(ageMs: $0 * 1_000, source: .relief, metrics: ["res_swap_before_bytes": 2_097_152, "res_swap_after_bytes": 1_048_576])
+        })
+        XCTAssertEqual(trail.omittedCount, 4)
+        XCTAssertEqual(state.webContentFootprintMb, 1)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 1_000)
+        XCTAssertNil(state.webContentJsHeapMb)
+    }
+
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
         let priorLogs = [
             log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42\njavascript_gc_heap_capacity_mb: 12",

@@ -29,7 +29,8 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         "CoreAnimation": "dirty_coreanimation_mb", "malloc (large)": "dirty_malloc_large_mb"
     ]
     private static let reliefMetrics: Set<String> = ["res_swap_before_bytes", "res_swap_after_bytes"]
-    static let metricNames = stats.union(vmTags.values).union(reliefMetrics).union(["post_load_bytes"])
+    private static let totalMetrics = reliefMetrics.union(["phys_footprint_mb", "post_load_bytes"])
+    static let metricNames = stats.union(vmTags.values).union(totalMetrics)
     static let windowSeconds: TimeInterval = 600
     private static let recentLimit = 8
     private static let bucketCount = 5
@@ -89,8 +90,8 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             if recent.count > recentLimit {
                 let row = recent.removeFirst()
                 let bucket = min(bucketCount - 1, row.ageMs / 120_000)
-                func rich(_ reading: Reading) -> Bool { reading.source != .current && reading.source != .shrink }
-                if let previous = older[bucket], rich(previous) || !rich(row) { return }
+                // Keep the oldest reading on ties.
+                if let previous = older[bucket], bucketPriority(row) <= bucketPriority(previous) { return }
                 older[bucket] = row
             }
         }
@@ -166,6 +167,11 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         finish()
         let retained = older.keys.sorted(by: >).compactMap { older[$0] } + recent
         return (evidence.isAttributed ? Self(readings: retained, omittedCount: total - retained.count) : nil, summary)
+    }
+
+    private static func bucketPriority(_ reading: Reading) -> Int {
+        if !totalMetrics.isSuperset(of: reading.metrics.keys) { return 2 }
+        return reading.source == .current || reading.source == .shrink ? 0 : 1
     }
 
     private static func standalone(_ line: Substring, ageMs: Int, performance: Bool) -> Reading? {
