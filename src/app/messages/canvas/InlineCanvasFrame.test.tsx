@@ -1382,16 +1382,17 @@ describe('InlineCanvasFrame as a host', () => {
 
     // Work in a custom control that does not save or submit anything to the host.
     const fresh = frame();
+    const send = sendButton()!;
     act(() => {
       fresh.focus();
       window.dispatchEvent(new Event('blur'));
-      fresh.blur();
+      send.focus();
     });
-    expect(document.activeElement).not.toBe(fresh);
+    expect(document.activeElement).toBe(send);
     vi.spyOn(fixture.mx, 'uploadContent').mockResolvedValueOnce({
       content_uri: 'mxc://example.org/retried',
     });
-    await act(async () => sendButton()!.click());
+    await act(async () => send.click());
     expect(sendMessage).toHaveBeenCalledTimes(1);
     act(() => request.makeReplaced(edit(request, '<p>New revision</p>')));
     expect(buttonNamed('Load update')).toBeDefined();
