@@ -4994,7 +4994,7 @@ describe('RoomInput', () => {
     const card = renderer.root
       .findAllByType(UploadCardRenderer)
       .find((entry) => entry.props.fileItem.file === paste.file)!;
-    act(() => card.props.onRemove(paste.file));
+    await act(async () => card.props.onRemove(paste.file));
 
     await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/held' }));
 
@@ -6050,7 +6050,7 @@ describe('RoomInput', () => {
     expect(sentBodies()).toEqual([]);
     const { fileItem, setMetadata } = renderer.root.findByType(UploadCardRenderer).props;
     expect(fileItem.file).toBe(companion);
-    act(() => setMetadata(fileItem, { ...fileItem.metadata, markedAsSpoiler: true }));
+    await act(async () => setMetadata(fileItem, { ...fileItem.metadata, markedAsSpoiler: true }));
 
     await act(async () => {
       upload.resolve({ content_uri: 'mxc://mindroom/voice' });
