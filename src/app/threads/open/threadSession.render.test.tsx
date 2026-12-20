@@ -73,6 +73,7 @@ const waitForView = (check: () => void) =>
   });
 type OpenWorkOptions = {
   deferWork?: boolean;
+  readGestureGeneration?: () => number;
 };
 
 const useRenderedThreadSession = ({
@@ -83,6 +84,7 @@ const useRenderedThreadSession = ({
   beginCacheWrite = beginUntrackedCacheWrite,
   publishSyncGapRecovery = false,
   deferWork,
+  readGestureGeneration,
 }: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
   OpenWorkOptions & {
     threadId: string;
@@ -109,6 +111,7 @@ const useRenderedThreadSession = ({
       mx,
       room,
       sessionId: sessionFor(mx),
+      readGestureGeneration,
       beginCacheWrite,
       reconcile: vi.fn(async () => ({
         repaired: false,
@@ -126,6 +129,7 @@ const useRenderedThreadSession = ({
       mx,
       room,
       beginCacheWrite,
+      readGestureGeneration,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
@@ -217,6 +221,7 @@ const mountThreadSession = async ({
     return (
       <div
         data-open-settled={session.snapshot.open.settled}
+        data-target-revision={session.snapshot.targetRevision}
         data-sdk-ready={session.snapshot.open.sdkReady}
         data-first-paint-held={session.snapshot.open.firstPaintHeld}
         data-tail-loaded={session.snapshot.history.tailLoaded}
@@ -240,6 +245,7 @@ const mountThreadSession = async ({
   return {
     bodies: () => readBodies(renderer),
     openSettled: () => renderer.root.findByType('div').props['data-open-settled'] === true,
+    targetRevision: () => renderer.root.findByType('div').props['data-target-revision'] as number,
     firstPaintHeld: () => renderer.root.findByType('div').props['data-first-paint-held'] === true,
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     history: () => renderer.root.findByType('div').props['data-history'] as string,
@@ -268,9 +274,9 @@ const placeholderRoot = (room: Room, count: number, latestEvent?: Partial<IEvent
     },
   });
 
-const makeReaderRoom = () => {
+const makeReaderRoom = (timelineSupport = false) => {
   const userId = '@reader:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport });
   const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
   mx.store.storeRoom(room);
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
@@ -727,6 +733,130 @@ it.each([true, false])(
       view.unmount();
       firstPage?.resolve();
       Thread.hasServerSideSupport = support;
+    }
+  }
+);
+
+it.each(['current', 'denied', 'reset', 'gesture'] as const)(
+  'only highlights an authorized unlinked SDK context in the current open (%s)',
+  async (mode) => {
+    const { mx, room } = makeReaderRoom(true);
+    const support = Thread.hasServerSideSupport;
+    const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+    let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
+    try {
+      const root = placeholderRoot(room, 2);
+      const thread = room.createThread('$root', root, [], false);
+      thread.initialEventsFetched = true;
+      thread.replayEvents = null;
+      const timelines = thread.getUnfilteredTimelineSet();
+      const live = timelines.getLiveTimeline();
+      const newer = threadMessage(room.roomId, '$newer', 3, {
+        threadId: '$root',
+        body: 'Live reply',
+      });
+      const older: IEvent = {
+        event_id: '$older',
+        room_id: room.roomId,
+        sender: room.myUserId,
+        type: 'm.room.message',
+        origin_server_ts: 2,
+        unsigned: {},
+        content: {
+          body: 'Context reply',
+          msgtype: 'm.text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      };
+      timelines.addEventsToTimeline([newer, root], true, false, live, 'live-back');
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [], next_batch: 'context-gap' });
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+      const fetch = vi
+        .spyOn(mx, 'fetchRoomEvent')
+        .mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+      const context = deferred<void>();
+      let gesture = 0;
+      const response = context.promise.then(() => {
+        if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+        return {
+          event: older,
+          events_before: [],
+          events_after: [],
+          state: [],
+          start: 'before',
+          end: 'after',
+        };
+      });
+      const request = vi.spyOn(mx, 'getEventContext').mockReturnValue(response);
+      const sdk = mx.getEventTimeline.bind(mx);
+      vi.spyOn(mx, 'getEventTimeline').mockImplementation(async (set, id) => {
+        const resolved = await sdk(set, id);
+        if (mode === 'reset') {
+          timelines.resetLiveTimeline('live-back');
+          timelines.addEventsToTimeline(
+            [newer, root],
+            true,
+            false,
+            timelines.getLiveTimeline(),
+            'live-back'
+          );
+        }
+        return resolved;
+      });
+      view = await mountThreadSession({
+        mx,
+        room,
+        eventId: '$older',
+        readGestureGeneration: () => gesture,
+      });
+      expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
+      expect(view.highlight()).toBeFalsy();
+      const history = view.history();
+      const backward = view.backwardToken();
+      const targetRevision = view.targetRevision();
+      if (mode === 'gesture') gesture += 1;
+      await act(async () => context.resolve());
+      expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+      if (mode === 'reset') expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+      else expect(fetch).not.toHaveBeenCalled();
+      expect(loadCachedThreadEvent).not.toHaveBeenCalled();
+      expect(view.history()).toBe(history);
+      expect(view.backwardToken()).toBe(backward);
+      if (mode === 'current' || mode === 'gesture') {
+        const indexed = timelines.getTimelineForEvent('$older');
+        expect(indexed).toBeDefined();
+        expect(indexed).not.toBe(live);
+        expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+        expect(live.getEvents()).not.toContain(timelines.findEventById('$older'));
+        expect(room.getKnownEvent('$older')).toBeUndefined();
+      }
+      if (mode === 'current') {
+        expect(view.bodies()).toEqual(['Placeholder root', 'Context reply', 'Live reply']);
+        expect(view.highlight()).toBe('$older');
+        expect(view.targetRevision()).toBe(targetRevision + 1);
+        const displayed = timelines.findEventById('$older');
+        const redact = new MatrixEvent({
+          event_id: '$redaction',
+          room_id: room.roomId,
+          sender: older.sender,
+          type: 'm.room.redaction',
+          content: {},
+          origin_server_ts: 4,
+          redacts: '$older',
+        });
+        await act(async () => room.addLiveEvents([redact], { addToState: false }));
+        expect(displayed?.isRedacted()).toBe(true);
+        expect(view.bodies()).not.toContain('Context reply');
+      } else {
+        expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
+        expect(view.highlight()).toBeFalsy();
+      }
+    } finally {
+      view?.unmount();
+      Thread.hasServerSideSupport = support;
+      Thread.hasServerSideFwdPaginationSupport = forwardSupport;
     }
   }
 );

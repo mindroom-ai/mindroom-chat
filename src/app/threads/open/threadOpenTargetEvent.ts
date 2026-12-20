@@ -19,6 +19,7 @@ import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
@@ -61,13 +62,17 @@ export const createThreadOpenTargetSession = ({
   let releaseTarget: (() => void) | undefined;
   let unwatch: (() => void) | undefined;
 
-  const canShowDetached = (id: string) => {
-    if (!canQueue() || !leased() || isForkDraft || room.findTimelineEventById(id)) return false;
+  const canShowTarget = () =>
+    canQueue() &&
+    leased() &&
+    !isForkDraft &&
+    (findThreadRoom(mx.getRooms(), threadId)?.roomId ?? room.roomId) === room.roomId;
+  const isLinkedTarget = (id: string) => {
     const thread = room.getThread(threadId);
-    if (thread && getThreadTimelineEvents(thread).some((event) => event.getId() === id))
-      return false;
-    return (findThreadRoom(mx.getRooms(), threadId)?.roomId ?? room.roomId) === room.roomId;
+    return !!thread && getThreadTimelineEvents(thread).some((event) => event.getId() === id);
   };
+  const canShowDetached = (id: string) =>
+    canShowTarget() && !room.findTimelineEventById(id) && !isLinkedTarget(id);
 
   const isVisibleTarget = (event: MatrixEvent) => {
     const sender = event.getSender();
@@ -147,12 +152,32 @@ export const createThreadOpenTargetSession = ({
         )
     );
   const loadOnline = async (id: string) => {
-    const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-    if (timelineSet) {
+    const thread = room.getThread(threadId);
+    const timelineSet = thread?.getUnfilteredTimelineSet();
+    if (thread && timelineSet) {
       const [error] = await to(mx.getEventTimeline(timelineSet, id));
       if (!isCurrentThreadOpen()) return false;
       if (!error) notifyEventsChanged();
       if (readRows().some(isVisibleTarget)) return true;
+      // Context can be indexed on an SDK timeline disconnected from the rendered live chain.
+      if (
+        !error &&
+        mx.getRoom(room.roomId) === room &&
+        room.getThread(threadId) === thread &&
+        thread.getUnfilteredTimelineSet() === timelineSet
+      ) {
+        const indexed = timelineSet.findEventById(id);
+        if (
+          indexed &&
+          canShowTarget() &&
+          !isLinkedTarget(id) &&
+          !isKnownRedactedEventId(room, id) &&
+          isVisibleTarget(indexed)
+        ) {
+          showDetachedTarget(indexed);
+          return true;
+        }
+      }
       if (error && !(error instanceof ConnectionError) && !isRootHistoryError(error)) return false;
     } else if (readRows().some(isVisibleTarget)) return true;
     return (await showExact(id)) || readRows().some(isVisibleTarget);
