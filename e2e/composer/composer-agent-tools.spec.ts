@@ -287,6 +287,13 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   if (await showMembers.isVisible()) await showMembers.click();
   await checkAtMax(page.getByRole('separator', { name: 'Resize member panel' }));
 
+  // Opening the picker revalidates the cached catalog, but no fixture runtime can answer.
+  // Start the phone check with a fresh subscription.
+  await page.reload();
+  await expectFullControls();
+  await expect(text).toHaveText(`${draft} .`);
+  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.mouse.move(0, 0);
   const clear = 'rgba(0, 0, 0, 0)';
