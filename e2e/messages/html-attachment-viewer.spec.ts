@@ -129,6 +129,7 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
 
   const rendered = viewer.getByRole('tab', { name: 'Rendered' });
   const raw = viewer.getByRole('tab', { name: 'Raw' });
+  const reload = viewer.getByRole('button', { name: 'Reload', exact: true });
   const panel = viewer.getByRole('tabpanel');
   const outer = viewer.locator(`iframe[title="${FILENAME}"]`);
   const inner = outer.contentFrame().locator('iframe');
@@ -158,8 +159,8 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   const details = document.getByText('Exports are ready.');
   const toggle = document.getByRole('button', { name: 'Toggle details' });
   await expect(details).toBeHidden();
-  await rendered.press('Tab'); // Download.
-  await page.keyboard.press('Tab'); // Reload.
+  await rendered.press('Tab');
+  await expect(reload).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(panel).toBeFocused();
   await page.keyboard.press('Tab');
@@ -174,7 +175,7 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   await expect(details).toBeHidden();
   await toggle.click();
   await expect(details).toBeVisible();
-  await viewer.getByRole('button', { name: 'Reload', exact: true }).click();
+  await reload.click();
   await expect(document.getByRole('heading', { name: 'Project metrics' })).toBeVisible();
   await expect(details).toBeHidden();
   await expect(document.locator('#fetch-status')).toHaveText('Blocked');
@@ -184,8 +185,7 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   await expect(raw).toHaveAttribute('aria-selected', 'true');
   await expect(outer).toHaveCount(0);
   expect(await viewer.locator('pre.language-html code').textContent()).toBe(SOURCE);
-  await raw.press('Tab'); // Download.
-  await page.keyboard.press('Tab');
+  await raw.press('Tab');
   await expect(panel).toBeFocused();
   await page.keyboard.press('PageDown');
   await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);

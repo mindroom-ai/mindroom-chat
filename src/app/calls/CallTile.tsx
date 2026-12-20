@@ -1,7 +1,8 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Avatar, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
+import { Avatar, Icon, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../ui/directional';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';

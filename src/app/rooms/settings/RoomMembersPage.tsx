@@ -1,3 +1,4 @@
+import { TextField } from '../../ui/kit/TextField';
 import {
   type ChangeEvent,
   type MouseEvent,
@@ -8,13 +9,13 @@ import {
   useState,
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { Box, Chip, Icon, Icons, Input, Text, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem } from 'folds';
 import { PopOut } from '../../ui/directional';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Room } from 'matrix-js-sdk';
-import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { Menu, MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { MemberSortMenu } from '../../members/MemberSortMenu';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
@@ -239,14 +240,11 @@ export function RoomMembersPage({ room, requestClose }: { room: Room; requestClo
             </PopOut>
           )}
         </Box>
-        <Input
+        <TextField
           value={search}
           onChange={(event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)}
           placeholder={t(`${MEMBERS}.search`)}
           aria-label={t(`${MEMBERS}.search`)}
-          variant="SurfaceVariant"
-          size="400"
-          radii="400"
           before={<Icon size="50" src={Icons.Search} />}
           after={
             needle ? (

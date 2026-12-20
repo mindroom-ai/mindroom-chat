@@ -6,11 +6,13 @@ Choose the smallest surface that fits the task. A menu chooses an option or runs
 
 ## Canonical components
 
-Native paths in the table are relative to `src/app/ui/`. Plugins import the same components and their types from `@mindroom/client-sdk/ui` with API version **83**. Import individual native modules rather than a barrel.
+App paths in the table are relative to `src/app/ui/`.
+Plugins import the shared components and types from `@mindroom/client-sdk/ui`, declaring API version **90** for the newly added controls.
+Import individual app modules rather than a barrel.
 
 | Pattern                            | Native module and component                                                                                                                                                 | SDK names / notes                                                                                            |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Action menu                        | `directional` `PopOut`, `glass/GlassPrimitives` `Menu`, `MenuEntry` `MenuGroup`, `MenuEntry`, `MenuSwitchEntry`                                                             | Same names. Use `ScrollableMenu` and `ScrollableMenuRows` classes natively for long menus.                   |
+| Action menu                        | `directional` `PopOut`, `glass/GlassPrimitives` `Menu` and `Line`, `MenuEntry` `MenuGroup`, `MenuEntry`, `MenuSwitchEntry`                                                  | Same names. Use `ScrollableMenu` and `ScrollableMenuRows` classes natively for long menus.                   |
 | One choice                         | `directional` `PopOut`, `ChoiceMenu` `ChoiceMenu`                                                                                                                           | `PopOut`, `ChoiceMenu`, `Choice`; supports detail and a checkmark.                                           |
 | Anchored dialog popover            | `directional` `PopOut`, `glass/GlassPrimitives` `Menu` with `role="dialog"`                                                                                                 | `PopOut`, `Menu`; use `Surface` for a custom floating panel.                                                 |
 | Confirmation or quick form         | `ActionDialog` `ActionDialog`                                                                                                                                               | `ActionDialog`; owns dimming, focus and Escape.                                                              |
@@ -20,6 +22,7 @@ Native paths in the table are relative to `src/app/ui/`. Plugins import the same
 | Inline title                       | `kit/InlineEditableText` `InlineEditableText`                                                                                                                               | `InlineEditableText`; Enter commits, Escape reverts without closing the sheet.                               |
 | Text and multiline                 | `kit/TextField` `TextField`, `kit/TextAreaField` `TextAreaField`                                                                                                            | Same names. Label and describe fields; callers own count and validation, not truncation.                     |
 | Single select                      | `kit/Select` `Select`                                                                                                                                                       | `Select`; field or ghost trigger with optional search, detail, badges and Clear.                             |
+| Binary choices                     | `kit/Switch` `Switch`, `kit/Checkbox` `Checkbox`                                                                                                                            | `Switch` changes an immediate preference; `Checkbox` is a native form choice.                                |
 | OS picker                          | `kit/NativeSelect` `NativeSelect`                                                                                                                                           | `NativeSelect`; native select menu for compact numeric and time controls.                                    |
 | Tags and people                    | `kit/MultiSelect` `MultiSelect`, `kit/MemberPicker` `MemberPicker`                                                                                                          | Same names. Removable tokens; member avatars or initials from display data.                                  |
 | Date or date and time              | `kit/DateField` `DateField`                                                                                                                                                 | `DateField`; use the native field in a form or a popover with presets in a property row.                     |
@@ -33,6 +36,10 @@ Use the rem-based `ui/styles/corners.ts` roles for new surfaces: at 100% Page Zo
 Where controls visibly nest in a surface, the outside radius should include the inset between their edges. The floating thread filter bar has 8px buttons and a nominal 9px inset (8px padding and a 1px border), giving it a 17px corner. Compact menus keep their 14px shell and 10px rows. Keep one shape across the surface, its glass rim, and any matching swipe or split-control edges.
 
 `<Surface>` defaults to `level="overlay"`, with a 20px (`1.25rem`) radius in all appearances. The radius has zero specificity, so any single class can override it, including with `border-radius: 0`. The `panel` and `control` levels have no default radius.
+
+Use `composerStackGap` from `ui/styles/RoomOverlay.css` for one vertical gap between adjacent visible composer surfaces, including dock bars, recording and dictation bars, notices, and file previews.
+It uses Folds `S200` (nominally 8px) independently of horizontal gutters and viewport or safe-area clearance.
+Hidden and empty anchors do not add a gap.
 
 ## Recipes
 
@@ -127,7 +134,17 @@ export function BoardActions({ onArchive, close }: { onArchive: () => void; clos
 - **Custom floating surface:** Use `Surface` for cards, notices, or custom panels. If a button toggles a trapped popover, have `FocusTrap`'s `clickOutsideDeactivates` return false for the opener and `allowOutsideClick` return true for it, so the button handles the toggle once. Scroll an inner container, not the surface itself, to keep the specular `::before` glass rim in place. `kit/PickerPopover.tsx` is an internal in-app pattern for anchoring a dialog on a `Surface`, not an SDK import.
 - **Modals and sheets:** Use `ActionDialog` for a quick form or confirmation, `FormSheet` for a responsive inspector or sheet, and `ModalLayer` for a custom modal.
 
-New app dialog interiors use `KitButton`, `TextField` / `TextAreaField`, and `SheetActions` for grouped actions. The dialog-interior architecture test checks JSX inside known shells and frames, including `CreateDialogFrame`, `SecurityDialog`, and `RoomDialogFrame`. It follows two named JSX component hops (shell → content → view), then only same-file helpers. It does not follow shared UI implementations or ban buttons elsewhere on the page. Use the shared recipes rather than adding to the legacy counts, and remove an allowance when migrating it.
+New app dialog interiors use `KitButton`, `TextField` / `TextAreaField`, and `SheetActions` for grouped actions.
+The dialog-interior architecture test checks JSX inside known shells and frames, including `CreateDialogFrame`, `SecurityDialog`, and `RoomDialogFrame`.
+It follows two named JSX component hops (shell → content → view), then only same-file helpers.
+It keeps the existing restrictions on dialog action groups and the remaining dialog buttons, without applying those dialog-specific checks to unrelated parts of a page.
+Use `type="submit"` for a shared action that submits a form, since the shared `KitButton`, `IconButton`, `Chip` and `MenuItem` default to `type="button"` when rendering buttons.
+
+### Touch spacing
+
+On coarse pointers, the `Switch` button reserves 44 × 44 CSS px in layout without an extra hit layer; its track remains compact and follows Page Zoom.
+`SettingTile` reserves the same space for a lone trailing button without layering a second hit area over `KitButton` or the self-sized `Switch`.
+A group of controls still owns its own spacing; account for the actual reach of each control, including clipping at scroll edges and minimum Page Zoom.
 
 ### Compact confirmation and alert dialogs
 
@@ -224,10 +241,12 @@ export function BoardInspector({ onClose }: { onClose: () => void }) {
 
 ### Actions, non-modal panes, and status cards
 
-Use `KitButton` from `kit/Button` (`Button` in `@mindroom/client-sdk/ui`) for actions.
-Use `tone="primary"` for the main action, the default neutral tone for secondary actions,
-`fill="None"` for a ghost action, and `tone="critical"` for destructive actions.
-Do not use bare Folds `Button` or `Chip` defaults: a bare `Chip` looks like transparent text.
+Use `KitButton` from `kit/Button` (`Button` in `@mindroom/client-sdk/ui`) for actions, and use a link for navigation.
+Use the app's `InlineAction` for a command inside prose, such as retrying a load from its status message.
+Use `tone="primary"` for the main action, the default neutral tone for secondary actions, `fill="None"` for a ghost action, and `tone="critical"` for destructive actions.
+Use `tone="warning"` or `tone="success"` for status actions, `size="lg"` or `size="xl"` for larger faces, and `pill` or `fullWidth` only when the surrounding layout calls for them.
+On coarse pointers, `KitButton` reserves at least 44 × 44 CSS px on its native root while the painted face follows Page Zoom.
+Do not use a bare Folds `Chip` as a button.
 For pills and tags, use `Chip` from `glass/GlassPrimitives` with an explicit variant, such as
 `variant="SurfaceVariant"`, `variant="Secondary"`, or `variant="Critical"`.
 
@@ -245,7 +264,11 @@ content without making it look like a modal.
 
 ### Plugin SDK
 
-Declare `mindroomClientPlugin.apiVersion: 83` in the plugin manifest. Use the SDK components rather than direct Folds overlay imports or raw controls (except a literal `type="file"` input). The [client plugin guide](../client-plugins.md) describes the SDK boundary and compatibility.
+Declare `mindroomClientPlugin.apiVersion: 90` or newer when using `Switch`, `Checkbox` or `Line`.
+Declare version 91 or newer when using the new `Button` size or tone options, `pill`, or `fullWidth`.
+Plugin lint directs Folds control and overlay imports, including `Button`, and polymorphic Folds control targets to the SDK.
+Use SDK components instead of direct JSX buttons, inputs, selects, textareas and dialogs in production, except literal `type="file"` inputs and justified specialized targets.
+The [client plugin guide](../client-plugins.md) describes the SDK boundary and compatibility.
 
 ```tsx
 import { ActionDialog, Button, SheetActions, TextField } from '@mindroom/client-sdk/ui';
@@ -266,15 +289,12 @@ export function CreateNote({ onClose }: { onClose: () => void }) {
 
 With Vite running, open `/e2e/fixtures/quiet-glass-kit.html?theme=midnight`. Swap `midnight` for any theme name, add `&dir=rtl`, or use a 390 × 844 viewport to try the bottom sheet. The fixture uses only example data and does not need a Matrix account.
 
-## Native legacy backlog
+## Specialized targets
 
-These are the current exceptions, not patterns for new code. A migration removes its file from `scripts/eslint-legacy-ui.mjs` and this table. Files below are relative to `src/app/`.
-
-| Exception                                                     | Existing files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Migration direction                                                                              |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Raw fields in account, desktop profiles and usage             | `account/auth/AuthLayout.tsx`, `account/encryption/NewRecoveryPasswordFields.tsx`, `desktop-profiles/ProfilesDialog.tsx`, `usage/UsagePage.tsx`                                                                                                                                                                                                                                                                                                                                                                | Preserve autofill, native pickers, and specialized controls.                                     |
-| Raw fields in approvals, composer and computer                | `approvals/SecretRequestCard.tsx`, `command-palette/CommandPalette.tsx`, `composer/aiEdit/ComposerAiEdit.tsx`, `computer/ComputerPanel.tsx`, `computer/ComputerScreen.tsx`                                                                                                                                                                                                                                                                                                                                     | Move the fields while preserving shortcuts, draft state, and keyboard capture.                   |
-| Raw fields in messaging and models                            | `messages/content/PollEditorDialog.tsx`, `messages/content/voice/VoiceWaveform.tsx`, `messages/forward/ForwardMessageDialog.tsx`, `models/ModelPicker.tsx`, `rich-text/TaskList.tsx`                                                                                                                                                                                                                                                                                                                           | Use the matching field; keep range and checkbox semantics when extracting specialized controls.  |
-| Raw fields in capture, sidebar and threads                    | `quick-capture/CaptureInput.tsx`, `quick-capture/CaptureList.tsx`, `quick-capture/CaptureRoomPicker.tsx`, `sidebar/home/HomeListControls.tsx`, `threads/InlineThreadTitleEditor.tsx`, `threads/all/AllThreadsComposer.tsx`, `threads/fork/ForkToRoomDialog.tsx`, `threads/overview/SavedViewsPanel.tsx`, `threads/overview/ThreadFilterDropdown.tsx`, `threads/overview/ThreadSearchBar.tsx`, `threads/overview/ThreadTimeFilter.tsx`, `threads/tags/ThreadTagPicker.tsx`, `timeline/find/TimelineFindBar.tsx` | Use inset fields or inline editing; retain combobox and editor behaviors specific to the screen. |
-| Raw overlays in account, approvals, command palette and media | `account/verification/SecurityOverlay.tsx`, `approvals/ApprovalReviewDialog.tsx`, `command-palette/CommandPaletteRenderer.tsx`, `composer/voice/VoiceRecorderDialog.tsx`, `messages/content/FileContent.tsx`, `messages/content/ImageOverlay.tsx`                                                                                                                                                                                                                                                              | Use a shared overlay and preserve the surface's focus and dismissal policy.                      |
-| Raw overlays in directory, rooms and settings                 | `emoji/settings/GlobalPacks.tsx`, `members/ResizableMembersPanel.tsx`, `room/RoomTopicViewer.tsx`, `settings/Settings.tsx`, `sidebar/rail/SettingsTab.tsx`                                                                                                                                                                                                                                                                                                                                                     | Use `ActionDialog`, `ModalLayer`, `BottomSheet` or `FormSheet` according to the surface.         |
+Keep native or low-level markup for interactions whose geometry and behavior is not that of a standard control, such as a calendar cell, waveform scrubber, media gesture surface, or hidden keyboard capture.
+For a specialized target that needs a guarded intrinsic field or polymorphic Folds layout element, explain the exception on the element itself.
+`mindroom/no-raw-button` rejects literal JSX button openings in production, including inside shared UI.
+For a native button that owns specialized behavior, put `eslint-disable-next-line mindroom/no-raw-button -- <reason>` immediately above its opening and name the contract that needs that host.
+Do not suppress a file, bypass the rule with a polymorphic host, or add a second paint or hit area to a specialized control.
+Check the control's focus, hit area, wrapping and keyboard behavior before changing its owner.
+Use `OverlayLayer` inside native owners with a specialized focus or dismissal policy, such as media viewers; for an ordinary modal use `ModalLayer` or `ActionDialog`.

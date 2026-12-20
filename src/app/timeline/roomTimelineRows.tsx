@@ -11,6 +11,7 @@ import {
   type Ref,
   type SetStateAction,
 } from 'react';
+import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityText } from '../plugins/historicalActivity';
@@ -66,6 +67,7 @@ import {
   genuineReplyEventId,
   rowOwnsDate,
   startsTimelineDay,
+  type ThreadAuthorContinuation,
 } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
@@ -275,6 +277,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
   getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
+  continuesAfterMetadata?: ThreadAuthorContinuation;
 };
 
 export type TimelineRowSizing = {
@@ -414,7 +417,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
     const eventIndex = index === undefined ? undefined : index - leadingOffset;
     const event = eventIndex === undefined ? undefined : o.threadEvents[eventIndex];
-    if (!event) {
+    if (eventIndex === undefined || !event) {
       return o.compactLayout
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
@@ -428,7 +431,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
-      eventIndex ?? 0,
+      eventIndex,
       (candidate) => {
         const candidateId = candidate.getId() ?? '';
         return (
@@ -440,7 +443,11 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     );
     if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
-    const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
+    const row = estimateThreadRowHeight(event, above, {
+      ...estimateOpts,
+      ...contentOpts,
+      authorGroupContinues: o.continuesAfterMetadata?.(eventIndex, event),
+    });
     return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
@@ -649,6 +656,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [rowScope]);
   const secretRequestPlan = useContext(InlineSecretRequestsContext);
   const plannedSecrets = secretRequestPlan.byReply.get(p.eventId);
+  const canvasPlacement = useContext(InlineCanvasPlacementContext);
+  const plannedCanvases = canvasPlacement?.byReply.get(p.eventId);
+  useLayoutEffect(() => {
+    if (plannedCanvases) canvasPlacement?.slots.reconcile(plannedCanvases.keys());
+  }, [canvasPlacement, plannedCanvases, row, p.rowDataRevision, p.renderEvent]);
   useLayoutEffect(() => {
     if (plannedSecrets) {
       secretRequestPlan.drawn.reconcile(
@@ -744,11 +756,13 @@ export const renderTimelineTiles = (p: {
   virtualItems: VirtualItem[];
   threadId?: string;
   threadEvents?: MatrixEvent[];
+  continuesAfterMetadata?: ThreadAuthorContinuation;
   threadLoadOlderNode?: ReactNode;
   threadLoadOlderAt?: number;
   /** When set in a room, index 0 holds the intro or leading pins. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
+  hiddenCanvasIds?: ReadonlySet<string>;
   /** Real state notices and view-only annotations that stay inside their owning tile. */
   renderAfterRoomRow?: (eventId: string) => ReactNode;
   hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
@@ -835,6 +849,8 @@ export const renderTimelineTiles = (p: {
       turnFolds?.view.breaks.get(id)?.open === false ||
       messageData.threadSummaryTimeline.hiddenEventIds.has(id) ||
       messageData.secretRequestTimeline.hiddenEventIds.has(id) ||
+      // Parked or embedded notices do not take part in the mounted author walk.
+      !!p.hiddenCanvasIds?.has(id) ||
       isTimelineRowHidden(event, {
         messageData,
         ignoredUsersSet: p.ignoredUsersSet,
@@ -850,6 +866,7 @@ export const renderTimelineTiles = (p: {
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    continuesAfterMetadata: threadId ? p.continuesAfterMetadata : undefined,
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     breaksAuthorGroup:
       !threadId && messageData.readHistoricalActivity
@@ -968,7 +985,10 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
-        {!threadId && (row || fold?.open === false) && p.renderAfterRoomRow?.(id)}
+        {/* Canvas placement hides the message, not annotations already attached to its tile. */}
+        {!threadId &&
+          (row || fold?.open === false || p.hiddenCanvasIds?.has(id)) &&
+          p.renderAfterRoomRow?.(id)}
         {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
           <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
             {p.threadLoadOlderNode}

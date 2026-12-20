@@ -15,6 +15,7 @@ import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThread
 import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyOpenedPanelHeight';
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
+import { clearMeetingDetectionStore } from '../../preferences/meetingDetection';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
@@ -158,6 +159,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
 };
 
 export const clearSessionUiState = (sessionId: string): void => {
+  clearMeetingDetectionStore(sessionId);
   clearRoomViewModeStore(sessionId);
   clearToolCallOverrides(sessionId);
   clearThreadSummarySharedState(sessionId);

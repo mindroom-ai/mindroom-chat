@@ -2,6 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
+import { MIN_TARGET } from '../../ui/styles/touchTarget';
 import { roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
@@ -11,7 +12,12 @@ const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and 
 export const RoomListRowSize = style({
   '@media': {
     [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
-    '(pointer: coarse)': { vars: { [roomRowSpacingVar]: config.space.S100 } },
+    '(pointer: coarse)': {
+      vars: {
+        [navItemMinBlockSizeVar]: `max(${MIN_TARGET}, ${toRem(36)})`,
+        [roomRowSpacingVar]: config.space.S100,
+      },
+    },
   },
 });
 

@@ -90,48 +90,37 @@ export function TextAttachmentViewer({
     tabs.current[next]?.focus();
   };
 
-  const toolbar = (
-    <div className={css.Toolbar}>
-      <div className={css.StripBar}>
-        <div
-          role="tablist"
-          className={css.Tabs}
-          aria-label={t('sharedUi.attachmentViewer.viewMode')}
-        >
-          {MODES.map((tab) => (
-            <button
-              key={tab}
-              ref={(button) => {
-                tabs.current[tab] = button;
-              }}
-              type="button"
-              role="tab"
-              id={tabId(tab)}
-              className={css.Tab}
-              aria-controls={panelId}
-              aria-selected={activeMode === tab}
-              tabIndex={activeMode === tab ? 0 : -1}
-              disabled={rawOnly && tab === 'rendered'}
-              onClick={() => setMode(tab)}
-              onKeyDown={(event) => onTabKeyDown(event, tab)}
-            >
-              {t(
-                tab === 'rendered'
-                  ? 'sharedUi.attachmentViewer.rendered'
-                  : 'sharedUi.attachmentViewer.raw'
-              )}
-            </button>
-          ))}
-        </div>
-        <AttachmentDownloadChip source={source} name={name} />
-        {activeMode === 'rendered' && renderedAction}
+  const modeControls = (
+    <>
+      <div role="tablist" className={css.Tabs} aria-label={t('sharedUi.attachmentViewer.viewMode')}>
+        {MODES.map((tab) => (
+          // eslint-disable-next-line mindroom/no-raw-button -- Rendered and raw modes form a roving tab set with unavailable modes.
+          <button
+            key={tab}
+            ref={(button) => {
+              tabs.current[tab] = button;
+            }}
+            type="button"
+            role="tab"
+            id={tabId(tab)}
+            className={css.Tab}
+            aria-controls={panelId}
+            aria-selected={activeMode === tab}
+            tabIndex={activeMode === tab ? 0 : -1}
+            disabled={rawOnly && tab === 'rendered'}
+            onClick={() => setMode(tab)}
+            onKeyDown={(event) => onTabKeyDown(event, tab)}
+          >
+            {t(
+              tab === 'rendered'
+                ? 'sharedUi.attachmentViewer.rendered'
+                : 'sharedUi.attachmentViewer.raw'
+            )}
+          </button>
+        ))}
       </div>
-      {rawOnly && (
-        <Text as="p" size="T300" className={css.LargeFileBanner}>
-          {fallbackMessage ?? t('sharedUi.attachmentViewer.tooLargeToRender')}
-        </Text>
-      )}
-    </div>
+      {activeMode === 'rendered' && renderedAction}
+    </>
   );
 
   return (
@@ -142,8 +131,23 @@ export function TextAttachmentViewer({
         langName={langName}
         requestClose={requestClose}
         embedded={embedded}
-        headerActions={headerActions}
-        subheader={toolbar}
+        headerActions={
+          <>
+            <AttachmentDownloadChip source={source} name={name} iconOnly />
+            {headerActions}
+          </>
+        }
+        embeddedControls={embedded ? modeControls : undefined}
+        subheader={
+          <>
+            {!embedded && <div className={css.ModeBar}>{modeControls}</div>}
+            {rawOnly && (
+              <Text as="p" size="T300" className={css.LargeFileBanner}>
+                {fallbackMessage ?? t('sharedUi.attachmentViewer.tooLargeToRender')}
+              </Text>
+            )}
+          </>
+        }
         viewportProps={{
           id: panelId,
           role: 'tabpanel',

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -142,9 +142,11 @@ export function ServerAccountDetail({ account, onBack, onChanged }: ServerAccoun
   return (
     <Box direction="Column" gap="500">
       <Box>
-        <Button size="300" variant="Secondary" fill="Soft" radii="300" onClick={onBack}>
-          <Text size="B300">{t('thread.back')}</Text>
-        </Button>
+        <KitButton onClick={onBack}>
+          <Text as="span" size="B300">
+            {t('thread.back')}
+          </Text>
+        </KitButton>
       </Box>
       <Box direction="Column" gap="100">
         <Text size="L400" data-settings-heading="">
@@ -201,16 +203,15 @@ export function ServerAccountDetail({ account, onBack, onChanged }: ServerAccoun
                 key={action}
                 description={t(`serverAccounts.hints.${ACTION_HINT[action]}`)}
                 after={
-                  <Button
-                    size="300"
-                    variant={action === 'deactivate' ? 'Critical' : 'Secondary'}
-                    fill="Soft"
-                    radii="300"
+                  <KitButton
+                    tone={action === 'deactivate' ? 'critical' : 'neutral'}
                     data-account-action={action}
                     onClick={() => setConfirming(action)}
                   >
-                    <Text size="B300">{t(`serverAccounts.actions.${action}`)}</Text>
-                  </Button>
+                    <Text as="span" size="B300">
+                      {t(`serverAccounts.actions.${action}`)}
+                    </Text>
+                  </KitButton>
                 }
               />
             ))}

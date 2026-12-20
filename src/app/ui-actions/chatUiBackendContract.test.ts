@@ -2,11 +2,22 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import { sanitizeCustomHtml } from '../rich-text/sanitize';
+import {
+  getReplySlot,
+  parseRenderedHtml,
+  prepareAgentReplyDom,
+} from '../messages/agent-run/replyDom';
+import {
+  indexCanvasPlacements,
+  projectCanvasPlacements,
+} from '../messages/canvas/inlineCanvasPlacement';
 import {
   readChatUiAction,
   type ChatUiCanvas,
   type ChatUiSettingsSection,
 } from '../matrix/protocol/chatUiProtocol';
+import anchored from './__fixtures__/inline-canvas-placement-v1.json';
 
 type ContractEvent = {
   event_id: string;
@@ -106,27 +117,30 @@ const expectedCases = new Map<string, ExpectedAction>();
   });
 });
 
-const mx = new MatrixClient({ baseUrl: 'https://localhost', userId: contract.viewer_id });
-const room = new Room(contract.room_id, mx, contract.viewer_id);
+const contractRoom = (roomId: string, viewerId: string, others: readonly string[]) => {
+  const mx = new MatrixClient({ baseUrl: 'https://localhost', userId: viewerId });
+  const room = new Room(roomId, mx, viewerId);
+  for (const userId of new Set([viewerId, ...others])) {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        event_id: `$member-${userId}`,
+        room_id: roomId,
+        sender: userId,
+        type: 'm.room.member',
+        state_key: userId,
+        content: { membership: 'join' },
+      }),
+    ]);
+  }
+  return room;
+};
+
 // A member the backend's agent did not answer.
 const otherMemberId = '@bob:localhost';
-const memberIds = new Set([
-  contract.viewer_id,
+const room = contractRoom(contract.room_id, contract.viewer_id, [
   otherMemberId,
   ...contract.cases.map(({ event }) => event.sender),
 ]);
-memberIds.forEach((userId) => {
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      event_id: `$member-${userId}`,
-      room_id: contract.room_id,
-      sender: userId,
-      type: 'm.room.member',
-      state_key: userId,
-      content: { membership: 'join' },
-    }),
-  ]);
-});
 
 describe('MindRoom backend Chat UI wire contract', () => {
   it('contains every supported action in room and thread scope', () => {
@@ -176,4 +190,57 @@ describe('MindRoom backend Chat UI wire contract', () => {
       }
     }
   );
+});
+
+describe('MindRoom backend inline Canvas placement fixture', () => {
+  it('projects the backend Markdown link in the bound collected reply and never parks it', () => {
+    const { requester_id: viewerId } = anchored.event.content['io.mindroom.ui_action'];
+    const room = contractRoom(anchored.event.room_id, viewerId, [anchored.event.sender]);
+    const notice = new MatrixEvent(anchored.event);
+    const binding = {
+      action: 'show_canvas',
+      inline: true,
+      replyId: '0123456789abcdef0123456789abcdef',
+      requesterId: viewerId,
+      threadId: '$thread',
+    };
+    expect(readChatUiAction(notice, viewerId, room)).toMatchObject({
+      ...binding,
+      revisionEventId: anchored.event.event_id,
+      canvas: { title: 'Choose a plan', html: expect.stringContaining('Plan chosen') },
+    });
+    notice.makeReplaced(new MatrixEvent(anchored.replacement));
+    expect(readChatUiAction(notice, viewerId, room)).toMatchObject({
+      ...binding,
+      revisionEventId: anchored.replacement.event_id,
+      canvas: { title: 'Choose a plan', html: expect.stringContaining('Seats chosen') },
+    });
+    const reply = new MatrixEvent(anchored.reply);
+    const projection = projectCanvasPlacements({
+      index: indexCanvasPlacements([reply, notice], room.roomId),
+      room,
+      viewerId,
+      activeRuns: [{ agentId: notice.getSender() ?? '', threadId: notice.threadRootId ?? null }],
+      ignored: new Set(),
+      revealed: new Set(),
+      blocked: () => false,
+      timelineSetFor: () => room.getUnfilteredTimelineSet(),
+    });
+    expect(projection.parked.size).toBe(0);
+    expect(reply.getContent().body).toContain(`\n\n${anchored.place}\n\n`);
+    const canvases = projection.byReply.get(anchored.reply.event_id);
+    if (!canvases) throw new Error('Missing Canvas projection');
+    expect(canvases.get(anchored.event.event_id)).toBe(notice);
+    const plan = prepareAgentReplyDom({
+      canonicalDom: parseRenderedHtml(
+        sanitizeCustomHtml(String(reply.getContent().formatted_body)),
+        {}
+      ),
+      runErrorEnabled: false,
+      canvases: { roomId: room.roomId, ids: canvases },
+    });
+    expect(plan.nodes.flatMap((node) => getReplySlot(node) ?? [])).toEqual([
+      { kind: 'canvas', eventId: anchored.event.event_id, label: 'Canvas: Choose a plan' },
+    ]);
+  });
 });

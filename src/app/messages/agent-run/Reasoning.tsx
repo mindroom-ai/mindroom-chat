@@ -137,6 +137,7 @@ function ReasoningTop({ label, open, thinking, onToggle, bulbRef }: ReasoningTop
   return (
     <div className={css.Reasoning}>
       <div className={css.Line}>
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The reasoning bulb anchors the disclosure ref and ripple in one compact row. */}
         <button
           ref={bulbRef}
           type="button"
@@ -201,7 +202,7 @@ function LiveActivity({ text }: { text: string }) {
   );
 }
 
-export type ReplyReasoningProps = {
+type ReplyReasoningProps = {
   content: Record<string, unknown>;
   /** The HTML the body renders, whose tool markers place the segments. */
   html: string | undefined;
@@ -210,8 +211,8 @@ export type ReplyReasoningProps = {
   /** Already-computed rendered tool call indexes from finished-work splitting. */
   toolCallIndexes?: readonly number[];
   htmlReactParserOptions: HTMLReactParserOptions;
-  /** The reply's body. */
-  children: ReactNode;
+  /** The reply body, or a layout that puts the reasoning chrome in its work slot. */
+  children: ReactNode | ((wrapBody: (body: ReactNode) => ReactNode) => ReactNode);
 };
 
 export function ReplyReasoning({
@@ -362,22 +363,30 @@ export function ReplyReasoning({
           });
   }
 
-  // One shape with or without reasoning, the cog and activity, so the body keeps its place, and the
-  // state inside it such as an open tool-call list, when warm-up lines or reasoning come and go.
+  const top = (
+    <ReasoningTop
+      label={label}
+      open={open}
+      thinking={thinking}
+      onToggle={() => {
+        if (!open) armReveal();
+        setOpen(!open);
+      }}
+      bulbRef={bulbRef}
+    />
+  );
+  const activityLine = activity !== undefined && <LiveActivity text={activity} />;
+  // Reserve the same body slot as the reasoning, cog and activity come and go.
+  const wrapBody = (body: ReactNode) => (
+    <>
+      {top}
+      {body}
+      {activityLine}
+    </>
+  );
   return (
     <ReasoningSegmentsContext value={reasoning}>
-      <ReasoningTop
-        label={label}
-        open={open}
-        thinking={thinking}
-        onToggle={() => {
-          if (!open) armReveal();
-          setOpen(!open);
-        }}
-        bulbRef={bulbRef}
-      />
-      {children}
-      {activity !== undefined && <LiveActivity text={activity} />}
+      {typeof children === 'function' ? children(wrapBody) : wrapBody(children)}
     </ReasoningSegmentsContext>
   );
 }

@@ -89,8 +89,8 @@ describe('canvasIndexStore', () => {
       let respond: () => void = () => undefined;
       const recover = vi.fn(
         () =>
-          new Promise<boolean>((resolve) => {
-            respond = () => resolve(true);
+          new Promise<{ inline: boolean; replyId: string }>((resolve) => {
+            respond = () => resolve({ inline: true, replyId: 'reply-a' });
           })
       );
       const older = () => ({ title: 'Old', revisionId: '$old' });

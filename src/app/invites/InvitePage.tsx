@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type JSX } fr
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ClientEvent, KnownMembership, RoomEvent, type Room } from 'matrix-js-sdk';
-import { Box, Button, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import * as css from '../account/auth/styles.css';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMxIdServer } from '../matrix/matrix';
@@ -161,9 +162,11 @@ export function InvitePage(): JSX.Element {
     <InviteCard>
       <div role="status">{message}</div>
       {action && (
-        <Button variant="Primary" size="400" radii="300" onClick={action.onClick}>
-          <Text size="B400">{t(`mindroomUi.invites.${action.label}`)}</Text>
-        </Button>
+        <KitButton tone="primary" size="lg" onClick={action.onClick}>
+          <Text as="span" size="B400">
+            {t(`mindroomUi.invites.${action.label}`)}
+          </Text>
+        </KitButton>
       )}
     </InviteCard>
   );

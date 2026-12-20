@@ -7,8 +7,9 @@ import {
   useId,
 } from 'react';
 import classNames from 'classnames';
-import { Box, Icon, Switch, Text, config, type IconSrc } from 'folds';
+import { Box, Icon, Text, config, type IconSrc } from 'folds';
 import { MenuItem } from './glass/GlassPrimitives';
+import { SwitchMark } from './kit/Switch';
 import * as css from './MenuEntry.css';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -160,16 +161,7 @@ export function MenuSwitchEntry({
       radii="300"
       variant="Surface"
       fill="None"
-      after={
-        <Switch
-          value={checked}
-          variant="Primary"
-          disabled
-          tabIndex={-1}
-          aria-hidden="true"
-          className={css.DecorativeSwitch}
-        />
-      }
+      after={<SwitchMark checked={checked} />}
       onClick={onToggle}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         onKeyDown?.(event);

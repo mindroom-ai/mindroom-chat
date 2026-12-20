@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
@@ -20,7 +20,7 @@ import {
   getThreadsPath,
   withSearchParam,
 } from '../../routes/pathUtils';
-import { Surface } from '../../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import {
   drawerNoticeSlotAtom,
   pageNoticeSlotAtom,
@@ -120,6 +120,7 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
 
   return (
     <Surface variant="Critical" role="alert" data-cover-notice="" className={css.Card}>
+      {/* eslint-disable-next-line mindroom/no-raw-button -- The wrapping jump target groups the headline and destination beside a separate dismiss button. */}
       <button
         type="button"
         className={css.JumpButton}

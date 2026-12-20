@@ -1,4 +1,5 @@
-import { Box, color, Switch, Text } from 'folds';
+import { Switch } from '../../ui/kit/Switch';
+import { Box, color, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { SettingTile } from '../../ui/SettingTile';
@@ -47,8 +48,7 @@ function SidebarSettingSwitch({
       description={available ? description : t('featureUi.settings.sidebar.tabUnavailable')}
       after={
         <Switch
-          variant="Primary"
-          value={checked}
+          checked={checked}
           aria-disabled={blocked || undefined}
           onChange={blocked ? undefined : setChecked}
         />

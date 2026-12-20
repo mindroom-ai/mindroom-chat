@@ -1,4 +1,4 @@
-import { ReactNode, memo, useContext, useMemo } from 'react';
+import { Fragment, ReactNode, memo, useContext, useMemo, useState } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
@@ -9,7 +9,7 @@ import { MessageEmptyContent } from './FallbackContent';
 import { useClientConfig } from '../../config/useClientConfig';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
-import { cloneDomNodes } from '../agent-run/replyDomNodes';
+import { cloneDomNodes, getReplySlot } from '../agent-run/replyDomNodes';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { InlineMediaContext, type InlineMediaContextValue } from '../html/InlineImage';
@@ -72,6 +72,54 @@ const withHighlight = (
   };
 };
 
+type CanvasKey = { id: string; generation: number };
+
+const reconcileCanvasKeys = (
+  ids: readonly string[],
+  previous: readonly CanvasKey[]
+): CanvasKey[] => {
+  const byId = new Map(previous.map((key, index) => [key.id, { key, index }]));
+  let maxOld = -1;
+  return ids.map((id) => {
+    const old = byId.get(id);
+    if (!old) return { id, generation: 0 };
+    // React would disconnect this destination to move it. Remount it from the saved draft instead.
+    if (old.index < maxOld) return { id, generation: old.key.generation + 1 };
+    maxOld = old.index;
+    return old.key;
+  });
+};
+
+/** Group following prose with its Canvas so moving prose cannot displace a retained destination. */
+const renderReplyDom = (
+  dom: readonly ChildNode[],
+  options: HTMLReactParserOptions,
+  canvasKeys: readonly CanvasKey[]
+): ReactNode => {
+  const nodes = cloneDomNodes(dom);
+  if (canvasKeys.length === 0) return domToReact(nodes, options);
+  const parts: ReactNode[] = [];
+  let start = 0;
+  let next = 0;
+  let canvas: CanvasKey | undefined;
+  const pushRun = (end: number) => {
+    parts.push(
+      <Fragment key={canvas ? `canvas:${canvas.id}:${canvas.generation}` : 'before-canvases'}>
+        {canvas && domToReact(nodes.slice(start, start + 1), options)}
+        {domToReact(nodes.slice(canvas ? start + 1 : start, end), options)}
+      </Fragment>
+    );
+  };
+  for (const [i, node] of nodes.entries()) {
+    if (getReplySlot(node)?.kind !== 'canvas') continue;
+    pushRun(i);
+    canvas = canvasKeys[next++];
+    start = i;
+  }
+  pushRun(nodes.length);
+  return parts;
+};
+
 interface RenderBodyProps {
   body: string;
   /** Sanitized and rendered instead of `body` when it is a non-empty string. */
@@ -109,6 +157,23 @@ export const RenderBody = memo(function RenderBody({
   const sanitizeOptions = useBodySanitizeOptions();
 
   const highlightRoomMention = useContext(ChronologicalRoom) && roomMention;
+  const canvasIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const node of parsedDom ?? []) {
+      const slot = getReplySlot(node);
+      if (slot?.kind === 'canvas') ids.push(slot.eventId);
+    }
+    return ids;
+  }, [parsedDom]);
+  const [previousKeys, setCanvasKeys] = useState<CanvasKey[]>([]);
+  let canvasKeys = previousKeys;
+  if (
+    canvasIds.length !== previousKeys.length ||
+    canvasIds.some((id, i) => id !== previousKeys[i]?.id)
+  ) {
+    canvasKeys = reconcileCanvasKeys(canvasIds, previousKeys);
+    setCanvasKeys(canvasKeys);
+  }
   const customContent = useMemo(() => {
     if (parsedDom === undefined && !customBody) return undefined;
     const options = withHighlight(
@@ -116,10 +181,10 @@ export const RenderBody = memo(function RenderBody({
       highlightRegex
     );
     if (parsedDom !== undefined) {
-      return domToReact(cloneDomNodes(parsedDom), options);
+      return renderReplyDom(parsedDom, options, canvasKeys);
     }
     return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
-  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions]);
+  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions, canvasKeys]);
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;

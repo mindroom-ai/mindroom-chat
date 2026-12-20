@@ -75,6 +75,7 @@ function TitlebarButton({
       }
     >
       {(ref) => (
+        // eslint-disable-next-line mindroom/no-raw-button -- Titlebar controls keep their drag exclusion and shortcut hit area.
         <button
           {...props}
           ref={ref}

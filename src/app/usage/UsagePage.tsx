@@ -178,9 +178,8 @@ export function UsagePage({
 
   const runtimeKey = usage.selectedRuntimeId ?? '__default__';
   const refresh = usage.available && (
-    <button
-      type="button"
-      className={css.ActionButton}
+    <KitButton
+      size="sm"
       aria-label={t('mindroomUi.usage.refresh')}
       title={t('mindroomUi.usage.refresh')}
       disabled={usage.refreshing}
@@ -192,7 +191,7 @@ export function UsagePage({
         <IconRefresh size={15} stroke={1.9} aria-hidden="true" />
       )}
       <span>{t('mindroomUi.usage.refresh')}</span>
-    </button>
+    </KitButton>
   );
 
   return (

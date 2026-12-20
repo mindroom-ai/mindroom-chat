@@ -1,3 +1,4 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import {
   useEffect,
   useId,
@@ -10,7 +11,7 @@ import {
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Box, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { IconCircle, IconCircleDot } from '@tabler/icons-react';
 import { isRecord } from '../lib/isRecord';
 import { isComposingKey } from '../lib/keyboard';
@@ -290,17 +291,22 @@ function SecretRequestAnswer({
             const selected = keep === name;
             const Marker = selected ? IconCircleDot : IconCircle;
             return (
-              <KitButton
+              // eslint-disable-next-line mindroom/no-raw-button -- Keep-for radios lay out their marker and wrapping label directly on the segment.
+              <button
                 key={name}
-                size="sm"
-                tone={selected ? 'primary' : 'neutral'}
-                fill={selected ? 'Soft' : 'None'}
+                type="button"
                 role="radio"
                 aria-checked={selected}
                 data-keep={name}
                 tabIndex={selected ? 0 : -1}
-                className={css.KeepOption}
-                before={<Marker size={14} aria-hidden />}
+                className={classNames(
+                  kitButton({
+                    tone: selected ? 'primary' : 'neutral',
+                    size: 'sm',
+                    fill: selected ? 'Soft' : 'None',
+                  }),
+                  css.KeepOption
+                )}
                 onClick={() => setKeep(name)}
                 onKeyDown={(event) => {
                   if (
@@ -330,10 +336,11 @@ function SecretRequestAnswer({
                     ?.focus();
                 }}
               >
+                <Marker size={14} aria-hidden />
                 {t(KEEP_KEYS[name], {
                   duration: formatLifetime(temporary.keep[name] ?? 0, language),
                 })}
-              </KitButton>
+              </button>
             );
           })}
         </div>
@@ -346,48 +353,50 @@ function SecretRequestAnswer({
         }}
       >
         {!declineOnly && (
-          <TextField
-            ref={field}
-            className={visible ? undefined : css.Masked}
-            type="text"
-            ariaLabel={
-              request.kind === 'temporary'
-                ? t('mindroomUi.messages.secretRequestCard.temporary.field', {
-                    variable: request.env,
-                  })
-                : t('mindroomUi.messages.secretRequestCard.title', { name: request.displayName })
-            }
-            error={error}
-            placeholder={
-              request.placeholder ??
-              (temporary
-                ? t('mindroomUi.messages.secretRequestCard.temporary.placeholder')
-                : t('mindroomUi.messages.secretRequestCard.placeholder'))
-            }
-            onChange={(event) => setHasKey(event.currentTarget.value.trim() !== '')}
-            // Not a sign-in field: browsers and password managers neither fill nor save it.
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            data-1p-ignore
-            data-lpignore="true"
-            data-bwignore
-            data-form-type="other"
-            after={
-              <IconButton
-                type="button"
-                variant="Background"
-                size="300"
-                radii="300"
-                aria-label={visible ? hideLabel : showLabel}
-                aria-pressed={visible}
-                onClick={() => setVisible((current) => !current)}
-              >
-                <Icon size="100" src={visible ? Icons.EyeBlind : Icons.Eye} />
-              </IconButton>
-            }
-          />
+          <div className={sectionCss.DenyField}>
+            <TextField
+              ref={field}
+              className={visible ? undefined : css.Masked}
+              type="text"
+              ariaLabel={
+                request.kind === 'temporary'
+                  ? t('mindroomUi.messages.secretRequestCard.temporary.field', {
+                      variable: request.env,
+                    })
+                  : t('mindroomUi.messages.secretRequestCard.title', { name: request.displayName })
+              }
+              error={error}
+              placeholder={
+                request.placeholder ??
+                (temporary
+                  ? t('mindroomUi.messages.secretRequestCard.temporary.placeholder')
+                  : t('mindroomUi.messages.secretRequestCard.placeholder'))
+              }
+              onChange={(event) => setHasKey(event.currentTarget.value.trim() !== '')}
+              // Not a sign-in field: browsers and password managers neither fill nor save it.
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
+              data-form-type="other"
+              after={
+                <IconButton
+                  type="button"
+                  variant="Background"
+                  size="300"
+                  radii="300"
+                  aria-label={visible ? hideLabel : showLabel}
+                  aria-pressed={visible}
+                  onClick={() => setVisible((current) => !current)}
+                >
+                  <Icon size="100" src={visible ? Icons.EyeBlind : Icons.Eye} />
+                </IconButton>
+              }
+            />
+          </div>
         )}
         <div className={classNames(sectionCss.Actions, error && css.ErrorActions)}>
           <KitButton

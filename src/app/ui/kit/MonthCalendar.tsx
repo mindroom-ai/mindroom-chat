@@ -171,6 +171,7 @@ export function MonthCalendar({
           const isToday = isoDate === today;
           const isTabStop = isoDate === tabStop;
           return (
+            // eslint-disable-next-line mindroom/no-raw-button -- Calendar days keep fixed cells, single-date selection, disabled-day paint and roving focus.
             <button
               key={isoDate}
               ref={isTabStop ? tabStopRef : undefined}

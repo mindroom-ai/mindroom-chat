@@ -74,6 +74,9 @@ function Probe({ menu = false, headerMenu = false }: { menu?: boolean; headerMen
       <div data-pending-submission="row">
         <button type="button">Cancel</button>
       </div>
+      <div data-composer-stack-notice>
+        <button type="button">Retry</button>
+      </div>
       <input data-testid="text" />
       <button type="button" data-testid="button" aria-expanded={menu}>
         b
@@ -149,11 +152,14 @@ describe('useComposerFocus', () => {
     expect(state()).toBe('false|false');
   });
 
-  it('does not expand when the queued upload Cancel button receives focus', () => {
-    render(<Probe />);
-    act(() => screen.getByRole('button', { name: 'Cancel' }).focus());
-    expect(state()).toBe('false|false');
-  });
+  it.each(['Cancel', 'Retry'])(
+    'does not expand when the %s stack button receives focus',
+    (name) => {
+      render(<Probe />);
+      act(() => screen.getByRole('button', { name }).focus());
+      expect(state()).toBe('false|false');
+    }
+  );
 
   it('counts a press until it settles after the pointer lifts', () => {
     vi.useFakeTimers();

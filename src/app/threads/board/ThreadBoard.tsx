@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import type { Room } from 'matrix-js-sdk';
+import { KitButton } from '../../ui/kit/Button';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { localDigits } from '../../lib/localDigits';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
@@ -68,16 +69,11 @@ function BoardColumn({ room, column, rootIds, records, onThreadClick }: ColumnPr
         />
       )}
       {shown.length < rootIds.length && (
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="None"
-          radii="300"
-          className={css.More}
-          onClick={() => setLimit(limit + PAGE)}
-        >
-          <Text size="B300">{t('threadsPage.showMore')}</Text>
-        </Button>
+        <KitButton fill="None" className={css.More} onClick={() => setLimit(limit + PAGE)}>
+          <Text as="span" size="B300">
+            {t('threadsPage.showMore')}
+          </Text>
+        </KitButton>
       )}
     </section>
   );

@@ -1,4 +1,5 @@
-import { Button, Spinner, Text } from 'folds';
+import { Spinner, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { needsDesktopAccessRevoke } from '../lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { SettingTile } from '../ui/SettingTile';
@@ -66,11 +67,9 @@ export function OtherAccountsSection({
             title={accountLabel}
             description={homeserver ?? undefined}
             after={
-              <Button
+              <KitButton
                 type="button"
-                size="300"
-                radii="300"
-                variant="Critical"
+                tone="critical"
                 fill="None"
                 aria-label={dt(
                   'featureUi.desktopAccess.settings.revokeAccessForAccount',
@@ -81,10 +80,10 @@ export function OtherAccountsSection({
                 before={revokingAccountKey === accountKey ? <Spinner size="100" /> : undefined}
                 onClick={() => onRevoke(accountKey)}
               >
-                <Text size="B300">
+                <Text as="span" size="B300">
                   {dt('featureUi.desktopAccess.settings.revokeAccount', 'Revoke Access')}
                 </Text>
-              </Button>
+              </KitButton>
             }
           >
             <Text size="T200" priority="300">

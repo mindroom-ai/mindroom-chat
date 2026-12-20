@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { loginWithPassword } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
+import { boxedTouchPoint, expectNoCompetingHits, expectPageZoom } from '../helpers/hitAreas';
 import { joinRoom, matrixFetch } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -207,6 +210,35 @@ test('Open goes to a joined room and the Explore link to Explore', async ({ page
   await dialog.getByRole('link', { name: 'Browse more on Explore' }).click();
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/explore\//);
+});
+
+test.describe('Join on a touchscreen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('keeps the Join face painted and restores focus to Open @webkit', async ({ page }) => {
+    await seedSettings(page, { pageZoom: PAGE_ZOOM_MIN });
+    const { viewer, listed } = await seed();
+    const [garden] = listed;
+    const dialog = await openDialog(page, viewer);
+    await expectPageZoom(page, PAGE_ZOOM_MIN);
+    const field = dialog.getByRole('searchbox', { name: 'Search rooms or paste an address' });
+    await field.fill(garden.name);
+    await expect(dialog.locator('[data-join-room]')).toHaveCount(1);
+    const row = rowOf(dialog, garden.name);
+    const join = row.getByRole('button', { name: 'Join', exact: true });
+    const face = join.locator(':scope > span');
+    await expect(join).toBeEnabled();
+    await boxedTouchPoint(join);
+    await expectNoCompetingHits(row.getByRole('button'));
+    await expect(face).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const idle = await face.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await field.press('ArrowDown');
+    await expect(join).toBeFocused();
+    await expect(face).not.toHaveCSS('background-color', idle);
+    await expect(join).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await join.press('Enter');
+    await expect(row.getByRole('button', { name: 'Open', exact: true })).toBeFocused();
+  });
 });
 
 test('saves the dialog in dark and light themes and at a phone width', async ({ page }) => {

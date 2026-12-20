@@ -11,7 +11,7 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 const DESKTOP = { viewport: { width: 1280, height: 800 } };
 /** Rows at each end of the scrollbar's strip where an arrow button would draw. */
 const END_ROWS = 14;
-/** Rows at each end the composer's own rim and focus line cover. */
+/** Rows at each end that can contain the frame edge or focus line. */
 const RIM_ROWS = 3;
 
 test.use({
@@ -61,6 +61,8 @@ const readStrip = async (page: Page, scroll: Locator): Promise<Strip> => {
   const png = await page.screenshot({
     clip: { x: geometry.x, y: geometry.y, width: 12, height: geometry.height },
     scale: 'css',
+    // Hide the glass rim only in this capture so its pixels don't count as scrollbar ink.
+    style: 'div:has(> [data-editor-layout])::before { display: none !important; }',
   });
   const inkRows = await page.evaluate(
     async ({ data, rim }) => {
@@ -117,7 +119,7 @@ const checkComposer = async (page: Page, engine: string) => {
   await page.keyboard.type('A short note that fits on one line');
   // The pointer over the text box shows a scrollbar that waits for hover.
   await editable.hover();
-  // Without focus, so only the scrollbar can draw in the strip.
+  // Blur the editor to keep its focus line out of the strip.
   await editable.evaluate((element) => element.blur());
   for (const scheme of SCHEMES) {
     // eslint-disable-next-line no-await-in-loop
@@ -229,8 +231,7 @@ const checkLongDraft = async (page: Page, where: string, touch: boolean) => {
     await page.keyboard.type(`Draft line ${line}`);
   }
   // The pointer rests at the far corner of the page, away from the composer; a touch screen keeps
-  // :hover where it was last tapped, so the finger taps the empty timeline instead. Without
-  // focus, only the scrollbar can draw in the strip.
+  // :hover where it was last tapped, so the finger taps the empty timeline instead.
   if (touch) await page.touchscreen.tap(195, 150);
   else await page.mouse.move(2, 2);
   await editable.evaluate((element) => element.blur());

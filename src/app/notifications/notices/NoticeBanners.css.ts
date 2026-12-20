@@ -75,17 +75,18 @@ export const NoticeTextCollapsed = style({
 });
 
 export const NoticeAction = style({
-  minWidth: 0,
-  overflowWrap: 'anywhere',
-  textAlign: 'start',
-  padding: 0,
-  border: 'none',
-  background: 'none',
-  color: 'inherit',
-  font: 'inherit',
-  cursor: 'pointer',
   textDecoration: 'underline',
   textUnderlineOffset: toRem(2),
+  selectors: {
+    // The optional link is a Text anchor; the disclosure button already uses InlineAction.
+    '&:where(a)': {
+      minWidth: 0,
+      overflowWrap: 'anywhere',
+      textAlign: 'start',
+      color: 'inherit',
+      font: 'inherit',
+    },
+  },
 });
 
 // Inline links keep the banner's own color, which meets contrast on every level.

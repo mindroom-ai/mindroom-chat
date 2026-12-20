@@ -1,6 +1,7 @@
+import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons } from 'folds';
+import { Icon, Icons } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { copyToClipboard } from '../lib/dom';

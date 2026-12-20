@@ -307,6 +307,7 @@ export const SubagentRunCard = memo(function SubagentRunCard({
   const first = node.turns[0].run.meta;
 
   return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The run card opens from the entire progress and status summary.
     <button
       type="button"
       className={css.Card}

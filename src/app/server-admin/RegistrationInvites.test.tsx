@@ -47,11 +47,7 @@ vi.mock('folds', async (original) => {
     IconButton: tag('button'),
     Icons: {},
     Spinner: () => React.createElement('progress'),
-    Switch: ({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) =>
-      React.createElement('input', { type: 'checkbox', checked: value, onChange }),
     Text: tag('span'),
-    TextArea: ({ value, onChange }: { value: string; onChange: () => void }) =>
-      React.createElement('textarea', { value, onChange }),
   };
 });
 vi.mock('./Invites.css', () => ({ Notice: 'Notice', Invitation: 'Invitation' }));
@@ -128,6 +124,8 @@ const click = (node: ReactTestInstance) =>
     (node.props.onClick as () => void)();
   });
 const dialogs = (root: ReactTestInstance) => root.findAllByType('dialog');
+const externalSwitch = (dialog: ReactTestInstance) =>
+  dialog.find((node) => node.type === 'button' && node.props.role === 'switch');
 
 const LOBBY = { roomId: '!lobby:example.com', name: 'Lobby', address: '#lobby:example.com' };
 const CLASS = { roomId: '!class:example.com', name: 'Class', address: '!class:example.com' };
@@ -304,7 +302,7 @@ describe('RegistrationInvites', () => {
     const send = () => withProp(dialog, 'data-invite-send');
 
     // External is on until the administrator turns it off.
-    expect(dialog.findByType('input').props.checked).toBe(true);
+    expect(externalSwitch(dialog).props['aria-checked']).toBe(true);
     expect(send().props.disabled).toBe(true);
 
     await type(dialog, 'Alice@example.com, bob@example.com\nnodomain');
@@ -355,7 +353,7 @@ describe('RegistrationInvites', () => {
     await click(withProp(root, 'data-invite-add'));
     const dialog = dialogs(root)[0]!;
     await act(async () => {
-      (dialog.findByType('input').props.onChange as (on: boolean) => void)(false);
+      externalSwitch(dialog).props.onClick();
     });
     await type(dialog, 'bob@example.com');
     await click(withProp(dialog, 'data-invite-send'));
@@ -425,7 +423,8 @@ describe('RegistrationInvites', () => {
     const lobby = () => withProp(dialog, 'data-invite-room', '!lobby:example.com');
     const external = (on: boolean) =>
       act(async () => {
-        (dialog.findByType('input').props.onChange as (value: boolean) => void)(on);
+        const control = externalSwitch(dialog);
+        if (control.props['aria-checked'] !== on) control.props.onClick();
       });
 
     expect(lobby().props.disabled).toBe(true);

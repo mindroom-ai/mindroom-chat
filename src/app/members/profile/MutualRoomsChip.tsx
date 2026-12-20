@@ -1,10 +1,10 @@
 import { type MouseEvent, useMemo, useState } from 'react';
-import { Box, Chip, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Icon, Icons, Text, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { MenuItem } from '../../ui/glass/GlassPrimitives';
+import { MenuItem, Chip } from '../../ui/glass/GlassPrimitives';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { allRoomsAtom } from '../../matrix/state/roomList';

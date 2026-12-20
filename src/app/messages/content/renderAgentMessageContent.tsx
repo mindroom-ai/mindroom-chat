@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
-import type { HTMLReactParserOptions } from 'html-react-parser';
+import { domToReact, type HTMLReactParserOptions } from 'html-react-parser';
 import { isEventId } from '../../lib/matrixIds';
 import {
   resolveHtmlReactParserOptions,
@@ -55,7 +55,8 @@ import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
-import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
+import { prepareAgentReplyDom } from '../agent-run/replyDom';
+import { firstCanvasSlotIndex, getReplySlot, parseRenderedHtml } from '../agent-run/replyDomNodes';
 import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
 import { TranscribingPlaceholder } from '../agent-run/TranscribingPlaceholder';
@@ -89,7 +90,8 @@ import { readTodoPoke } from '../../matrix/protocol/todoPoke';
 import { TriggerWakeMarker } from '../TriggerWakeMarker';
 import { TodoPokeMarker } from '../TodoPokeMarker';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
-import { InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
+import { InlineCanvasAnswerSlot, InlineCanvasFrame } from '../canvas/InlineCanvasFrame';
+import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
 import { ChatUiActionButton } from '../../ui-actions/ChatUiActionButton';
 import { CHAT_UI_ACTION_KEY, readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import {
@@ -196,6 +198,7 @@ type AgentRenderBodyProps = {
   metadataStatus?: ToolMetadataStatus;
   hasSlots: boolean;
   renderQuestionCard?: (showText: boolean) => JSX.Element;
+  canvases?: ReadonlyMap<string, MatrixEvent>;
 };
 
 /** A body with MindRoom's markers and reply slots, parsed again only when that message changes. */
@@ -207,6 +210,7 @@ function AgentRenderBody({
   metadataStatus,
   hasSlots,
   renderQuestionCard,
+  canvases,
 }: AgentRenderBodyProps) {
   const { mEvent, fromMindroomAgent = false, htmlReactParserOptions } = options;
   const rawInlineMedia = markerContent[INLINE_MEDIA_CONTENT_KEY];
@@ -228,7 +232,16 @@ function AgentRenderBody({
         ...resolved,
         replace: (domNode, index) => {
           const slot = getReplySlot(domNode);
-          if (slot) {
+          if (slot?.kind === 'canvas') {
+            if (canvases?.has(slot.eventId))
+              return (
+                <InlineCanvasAnswerSlot
+                  eventId={slot.eventId}
+                  label={slot.label}
+                  fallback={domToReact([domNode], resolved)}
+                />
+              );
+          } else if (slot) {
             return slot.kind === 'restartSeam' ? (
               <RestartSeam count={slot.count} />
             ) : (
@@ -239,7 +252,7 @@ function AgentRenderBody({
         },
       };
     };
-  }, [hasSlots, toolOptions, renderQuestionCard]);
+  }, [hasSlots, toolOptions, renderQuestionCard, canvases]);
 
   return (
     <RenderBody
@@ -265,6 +278,7 @@ type AgentReplyBodyProps = {
   foldCompactions?: boolean;
   allowFallback?: boolean;
   allowRunError?: boolean;
+  canvasBody?: 'ready' | 'loading';
 };
 
 /**
@@ -282,6 +296,7 @@ function AgentReplyBody({
   foldCompactions = false,
   allowFallback = true,
   allowRunError = true,
+  canvasBody,
 }: AgentReplyBodyProps) {
   const {
     mEvent,
@@ -366,8 +381,25 @@ function AgentReplyBody({
     ]
   );
 
+  const placement = useContext(InlineCanvasPlacementContext);
+  const roomId = mEvent?.getRoomId();
+  const canvases =
+    canvasBody &&
+    foldsWork &&
+    !options.readOnly &&
+    !options.passive &&
+    mEvent?.getId() === foldEventId &&
+    foldEventId &&
+    !mEvent?.isRedacted()
+      ? placement?.byReply.get(foldEventId)
+      : undefined;
+  const canvasTargets = useMemo(
+    () => (roomId && canvases && canvasBody === 'ready' ? { roomId, ids: canvases } : undefined),
+    [roomId, canvases, canvasBody]
+  );
+
   // Layer 2: DOM-native structural transforms on the cached canonical DOM.
-  const plan = useMemo(
+  const prepared = useMemo(
     () =>
       canonicalDom
         ? prepareAgentReplyDom({
@@ -375,10 +407,22 @@ function AgentReplyBody({
             runErrorEnabled,
             runError,
             question,
+            canvases: canvasTargets,
           })
         : undefined,
-    [canonicalDom, runErrorEnabled, runError, question]
+    [canonicalDom, runErrorEnabled, runError, question, canvasTargets]
   );
+  // A same-owner sidecar preview is not a new answer (or a source of binding authority).
+  const lastPlaced = useRef<{ id: string; plan: NonNullable<typeof prepared> }>(undefined);
+  const last = lastPlaced.current;
+  const plan =
+    canvasBody === 'loading' && canvases && last && last.id === foldEventId ? last.plan : prepared;
+  useLayoutEffect(() => {
+    if (canvasBody !== 'loading') {
+      lastPlaced.current =
+        prepared?.canvasPlaced && foldEventId ? { id: foldEventId, plan: prepared } : undefined;
+    }
+  }, [canvasBody, foldEventId, prepared]);
   // Project the whole body before dividing it into work and answer, so both branches agree.
   const chronological = useContext(ChronologicalRoom);
   const mentionBody = hasRoomMention(renderableContent) ? plainBody : undefined;
@@ -398,9 +442,10 @@ function AgentReplyBody({
     return splitFinishedWorkDom(
       displayDom,
       htmlReactParserOptions,
-      compactions.length > 0 && compactions.every(({ status }) => status === 'success')
+      compactions.every(({ status }) => status === 'success') ? compactions : []
     );
   }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
+  const canvasStart = displayDom ? firstCanvasSlotIndex(displayDom) : -1;
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -426,42 +471,46 @@ function AgentReplyBody({
         metadataStatus={metadataStatus}
         hasSlots={plan?.hasSlots ?? false}
         renderQuestionCard={plan?.questionPlaced ? renderQuestionCard : undefined}
+        canvases={canvases}
       />
     );
   };
 
-  const wrapReasoning = (body: ReactNode) => (
-    <ReplyReasoning
-      content={reasoningContent}
-      html={bodyEmpty ? undefined : html}
-      parsedDom={bodyEmpty ? undefined : plan?.nodes}
-      toolCallIndexes={fold?.toolCallIndexes}
-      htmlReactParserOptions={htmlReactParserOptions}
-    >
-      {body}
-    </ReplyReasoning>
-  );
-
-  const main =
-    foldsWork && foldEventId !== undefined ? (
-      <FinishedWorkFold
-        foldKey={`finished-work:${foldEventId}`}
-        durationMs={workDurationMs}
-        whole={wrapReasoning(renderDom(displayDom))}
-        folded={
-          fold?.split && {
-            work: wrapReasoning(renderDom(fold.split.work)),
-            answer: renderDom(fold.split.answer),
-          }
-        }
-      />
-    ) : (
-      wrapReasoning(renderDom(displayDom))
-    );
-
+  const split = fold?.split;
   return (
     <FootnoteScopeProvider>
-      {main}
+      <ReplyReasoning
+        content={reasoningContent}
+        html={bodyEmpty ? undefined : html}
+        parsedDom={bodyEmpty ? undefined : plan?.nodes}
+        toolCallIndexes={fold?.toolCallIndexes}
+        htmlReactParserOptions={htmlReactParserOptions}
+      >
+        {(wrapBody) => {
+          if (!foldsWork || foldEventId === undefined) return wrapBody(renderDom(displayDom));
+          // Work and answer share reasoning anchors. The placed answer stays in the second
+          // sibling slot when the work becomes foldable, so its running iframe is not moved.
+          return (
+            <FinishedWorkFold
+              foldKey={`finished-work:${foldEventId}`}
+              durationMs={workDurationMs}
+              whole={
+                !split && (
+                  <>
+                    {wrapBody(
+                      renderDom(canvasStart < 0 ? displayDom : displayDom?.slice(0, canvasStart))
+                    )}
+                    {canvasStart >= 0 && renderDom(displayDom?.slice(canvasStart))}
+                  </>
+                )
+              }
+              folded={
+                split && { work: wrapBody(renderDom(split.work)), answer: renderDom(split.answer) }
+              }
+            />
+          );
+        }}
+      </ReplyReasoning>
       {!plan?.questionPlaced && renderQuestionCard ? renderQuestionCard(false) : null}
     </FootnoteScopeProvider>
   );
@@ -612,6 +661,16 @@ function AgentTextMessage({
             foldCompactions={foldCompactions}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
+            canvasBody={
+              longTextSource &&
+              resolved.toolMetadataStatus === 'loading' &&
+              !resolved.isCompleteContent
+                ? 'loading'
+                : (!longTextSource || resolved.isCompleteContent) &&
+                    getFormattedMessageBody(longTextSource ? resolved.content : outerContent)
+                  ? 'ready'
+                  : undefined
+            }
           />
         ),
     renderAfterBody: renderRunErrorCard(options, resolved.content),

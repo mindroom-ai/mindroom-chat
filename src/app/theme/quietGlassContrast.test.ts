@@ -18,6 +18,7 @@ const rules = new Map<string, StyleRule>();
 let themeClasses: typeof import('./colors.css').themeClasses;
 let readingPalettes: typeof import('./colors.css').readingPalettes;
 let buttonClass: typeof import('../ui/kit/Button.css').Button;
+let choices: typeof import('../ui/kit/Choices.css');
 let usernameClass: typeof import('../messages/layout/layout.css').Username;
 let pillClass: string;
 let tagHueVar: string;
@@ -32,6 +33,7 @@ beforeAll(async () => {
   try {
     ({ themeClasses, readingPalettes } = await import('./colors.css'));
     ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
+    choices = await import('../ui/kit/Choices.css');
     ({ Username: usernameClass } = await import('../messages/layout/layout.css'));
     ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
       await import('../threads/tags/ThreadTagPill.css'));
@@ -55,15 +57,26 @@ const solidButton = (tone: 'primary' | 'critical', onMain: string) => {
   return solid;
 };
 
+const buttonFill = (paint: StyleRule | undefined, dark?: StyleRule): string => {
+  const ref = dark?.backgroundColor ?? paint?.backgroundColor;
+  if (typeof ref !== 'string' || !ref.startsWith('var(--') || !ref.endsWith(')')) {
+    throw new Error('Missing solid button fill reference');
+  }
+  const name = ref.slice(4, -1);
+  const fill = dark?.vars?.[ref] ?? dark?.vars?.[name] ?? paint?.vars?.[ref] ?? paint?.vars?.[name];
+  if (typeof fill !== 'string') throw new Error(`Missing solid button value for ${ref}`);
+  return fill;
+};
+
 it.each(['primary', 'critical'] as const)(
   'keeps Dark Custom solid %s buttons on the palette',
   (tone) => {
     const { Main, MainHover, MainActive, OnMain } =
       tone === 'primary' ? color.Primary : color.Critical;
     const solid = solidButton(tone, OnMain);
-    expect(solid.backgroundColor).toBe(Main);
-    expect(solid.selectors?.['&:not(:disabled):hover']?.backgroundColor).toBe(MainHover);
-    expect(solid.selectors?.['&:not(:disabled):active']?.backgroundColor).toBe(MainActive);
+    expect(buttonFill(solid)).toBe(Main);
+    expect(buttonFill(solid.selectors?.['&:not(:disabled):hover'])).toBe(MainHover);
+    expect(buttonFill(solid.selectors?.['&:not(:disabled):active'])).toBe(MainActive);
     expect(
       Object.keys(solid.selectors ?? {}).some((selector) =>
         selector.startsWith(`.${CUSTOM_THEME_ID}`)
@@ -96,15 +109,29 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
         const foreground = isDark(name)
           ? (solid.selectors?.[inDarkTheme('&', BUILTIN_DARK_THEMES)]?.color ?? solid.color)
           : solid.color;
-        const fill =
-          dark?.backgroundColor ??
-          (state ? solid.selectors?.[selector]?.backgroundColor : solid.backgroundColor);
-        if (typeof foreground !== 'string' || typeof fill !== 'string')
-          throw new Error(`Missing ${tone} colors`);
+        const fill = buttonFill(state ? solid.selectors?.[selector] : solid, dark);
+        if (typeof foreground !== 'string') throw new Error(`Missing ${tone} foreground`);
         contrast(resolve(foreground), resolve(fill), `${name} ${tone} ${state || 'rest'}`);
       }
     }
   );
+
+  it.each(['Primary', 'Critical'] as const)('keeps the %s checkbox mark legible', (tone) => {
+    const variants = rules.get(choices[tone])?.vars;
+    const paint = choices.Checkbox.split(' ')
+      .map((cls) => rules.get(cls)?.['@media']?.['(forced-colors: none)']?.selectors)
+      .find(Boolean);
+    const fill = paint?.['&:is(:checked, :indeterminate)']?.backgroundColor;
+    const mark = paint?.['&:is(:checked, :indeterminate)::before']?.backgroundColor;
+    if (typeof fill !== 'string' || typeof mark !== 'string')
+      throw new Error('Missing checkbox paint');
+    expect(fill).toBe(choices.accent);
+    expect(mark).toBe(choices.onAccent);
+    const foreground = variants?.[mark] ?? variants?.[mark.slice(4, -1)];
+    const background = variants?.[fill] ?? variants?.[fill.slice(4, -1)];
+    if (!foreground || !background) throw new Error(`Missing ${tone} checkbox colors`);
+    expect(chroma.contrast(resolve(foreground), resolve(background))).toBeGreaterThanOrEqual(3);
+  });
 
   if (isDark(name)) {
     it('keeps all 360 translucent tag hues readable over neutral surfaces', () => {

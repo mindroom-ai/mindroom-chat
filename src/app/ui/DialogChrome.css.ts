@@ -1,7 +1,8 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from './styles/corners';
 import { Viewport } from './InsetScrollbar.css';
+import { ButtonFace } from './kit/Button.css';
 import { touchTarget } from './styles/touchTarget';
 
 export const TouchIcon = style([touchTarget('6px'), { flexShrink: 0 }]);
@@ -20,7 +21,7 @@ export const SheetTitleBar = style({
   paddingInline: config.space.S400,
 });
 
-// Hide browser search cancel mark; fields render their own clear control when needed.
+// Inset surface and focus treatment for the reminder note field.
 export const InsetField = style({
   selectors: {
     '&&': {
@@ -35,7 +36,7 @@ export const InsetField = style({
     },
   },
   '@media': {
-    // Definite height keeps Folds' height:100% inner <input> filling the full 44px touch target.
+    // Keep the note field at least 44px high on touch screens.
     '(pointer: coarse)': {
       selectors: { '&&': { height: 'max(44px, 2.5rem)' } },
     },
@@ -46,8 +47,6 @@ export const InsetField = style({
     },
   },
 });
-globalStyle(`${InsetField} input::-webkit-search-cancel-button`, { display: 'none' });
-globalStyle(`${InsetField} > svg`, { flexShrink: 0, color: color.SurfaceVariant.OnContainer });
 
 export const SheetScrollFrame = style({
   position: 'relative',
@@ -96,26 +95,36 @@ export const SheetRowAction = style({
 
 // Pairs with SheetRow on the parent row so hovering/focusing a row promotes its action button.
 const idleActionBg = `color-mix(in srgb, ${color.Surface.Container} 40%, transparent)`;
+const actionFill = createVar();
+const actionLine = createVar();
+const rowActionPaint = {
+  backgroundColor: actionFill,
+  border: `${config.borderWidth.B300} solid ${actionLine}`,
+};
 const enabledAction = ':not([aria-disabled="true"]):not(:disabled)';
 export const SheetRowActionIdle = style({
   selectors: {
+    // Bare composite rows still paint their native root at every pointer size.
+    [`&&&&:not(:has(> ${ButtonFace}))`]: rowActionPaint,
     '&&': {
-      backgroundColor: idleActionBg,
-      border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+      vars: { [actionFill]: idleActionBg, [actionLine]: color.Surface.ContainerLine },
       color: color.Surface.OnContainer,
     },
-    '&&[aria-disabled="true"], &&:disabled': { backgroundColor: idleActionBg },
     [`${SheetRow}:hover &${enabledAction}, ${SheetRow}:focus-within &${enabledAction}`]: {
-      backgroundColor: color.Primary.Container,
-      borderColor: color.Primary.ContainerLine,
+      vars: { [actionFill]: color.Primary.Container, [actionLine]: color.Primary.ContainerLine },
       color: color.Primary.OnContainer,
     },
     [`&&&${enabledAction}:hover, &&&${enabledAction}:focus-visible`]: {
-      backgroundColor: color.Primary.Main,
-      borderColor: color.Primary.Main,
+      vars: { [actionFill]: color.Primary.Main, [actionLine]: color.Primary.Main },
       color: color.Primary.OnMain,
     },
   },
+  '@media': {
+    'not all and (pointer: coarse)': { selectors: { '&&&&': rowActionPaint } },
+  },
+});
+globalStyle(`${SheetRowActionIdle} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse) and (forced-colors: none)': rowActionPaint },
 });
 
 export const SheetFooter = style({

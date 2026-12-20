@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtom } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, color } from 'folds';
-import { Surface } from '../../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, Text, color } from 'folds';
+import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import { AGENT_CALL_ERROR_KEYS, agentCallFailureAtom } from './agentCaller';
 import * as css from '../IncomingCalls.css';
 

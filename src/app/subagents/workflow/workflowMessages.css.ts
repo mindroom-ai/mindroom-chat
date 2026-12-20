@@ -50,15 +50,8 @@ export const MessageRoute = style({
   minInlineSize: 0,
 });
 export const MessageNodeLink = style({
-  padding: 0,
-  border: 0,
-  backgroundColor: 'transparent',
-  color: color.Primary.Main,
-  font: 'inherit',
-  fontWeight: 600,
-  cursor: 'pointer',
   borderRadius: radii.R300,
-  selectors: { '&:hover': { textDecoration: 'underline' }, '&:focus-visible': focusRing },
+  selectors: { '&&': { color: color.Primary.Main, fontWeight: 600 } },
 });
 export const MessageText = style({ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' });
 export const PeerLinkButton = style({

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { cleanup, fireEvent, render as renderDom, screen } from '@testing-library/react';
 import type { Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -60,6 +61,7 @@ const records = new Map([
 
 let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
+  cleanup();
   act(() => renderer?.unmount());
   renderer = undefined;
   vi.mocked(peopleFilter.buildThreadPeopleActivity).mockClear();
@@ -125,22 +127,23 @@ describe('the People panel', () => {
 
   it('checks and unchecks people in the panel', () => {
     const onToggle = vi.fn();
-    const rerender = render({ onToggle });
-    const [bob] = byData('data-person-option').filter(
-      (node) => node.props['data-person-option'] === '@bob:example.org'
+    const panel = (selected?: string[]) => (
+      <PeoplePanel room={room} records={records} selected={selected} onToggle={onToggle} />
     );
-    if (!bob) throw new Error('no Bob');
+    const { rerender } = renderDom(panel());
+    const checkbox = screen.getByRole('checkbox', { name: 'Bob' });
+    const label = checkbox.closest('label')!;
     // A press on the row must not take the focus out of the panel, which would close it.
-    const preventDefault = vi.fn();
-    one('data-people-filter-list').props.onMouseDown({ preventDefault });
-    expect(preventDefault).toHaveBeenCalled();
-    act(() => {
-      bob.findByProps({ readOnly: true }).props.onClick();
-    });
-    expect(onToggle).toHaveBeenCalledWith('@bob:example.org');
+    expect(fireEvent.mouseDown(label)).toBe(false);
+    fireEvent.click(label);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith('@bob:example.org');
 
-    rerender(['@bob:example.org', '@carol:example.org']);
-    expect(bob.findByProps({ readOnly: true }).props.checked).toBe(true);
+    rerender(panel(['@bob:example.org', '@carol:example.org']));
+    expect(checkbox).toHaveProperty('checked', true);
+    fireEvent.click(label);
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    rerender(panel(['@carol:example.org']));
+    expect(checkbox).toHaveProperty('checked', false);
   });
 
   it('keeps a chosen person listed after their threads are gone', () => {

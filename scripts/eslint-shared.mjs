@@ -11,6 +11,7 @@ import jsxA11yPlugin from 'eslint-plugin-jsx-a11y';
 import reactPlugin from 'eslint-plugin-react';
 import reactHooksPlugin from 'eslint-plugin-react-hooks';
 import globals from 'globals';
+import { noRawFoldsElement } from './eslint-raw-folds-elements.mjs';
 
 export const LINTED_FILES = ['**/*.{ts,tsx,js,jsx,mjs,cjs}'];
 export const RESOLVER_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
@@ -35,6 +36,19 @@ export const RUNTIME_GLOBALS = {
 
 // eslint-plugin-react 7.37.5 still calls RuleContext/SourceCode methods removed in ESLint 10.
 const compatReactPlugin = fixupPluginRules(reactPlugin);
+
+const noRawButton = {
+  meta: { type: 'problem', schema: [{ type: 'string' }] },
+  create(context) {
+    return {
+      JSXOpeningElement(node) {
+        if (node.name.type === 'JSXIdentifier' && node.name.name === 'button') {
+          context.report({ node, message: context.options[0] });
+        }
+      },
+    };
+  },
+};
 
 /** Shared rules applied on top of the recommended presets. */
 export const COMMON_RULES = {
@@ -136,6 +150,9 @@ export const createCommonConfigs = ({
       // Registered as `import` so existing rule IDs (`import/no-restricted-paths`) and
       // disable comments (`import/first`, `import/no-relative-packages`) keep their names.
       import: importX,
+      mindroom: {
+        rules: { 'no-raw-button': noRawButton, 'no-raw-folds-element': noRawFoldsElement },
+      },
     },
     settings: {
       react: { version: '19.3' },
@@ -165,7 +182,25 @@ export const createCommonConfigs = ({
 export const DIRECTIONAL_COMPONENTS = ['PopOut', 'TooltipProvider'];
 
 /** Raw Folds exports that have Quiet Glass or SDK replacements. */
-export const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header', 'Line'];
+export const RAW_FOLDS_SURFACES = [
+  'default',
+  'Menu',
+  'MenuItem',
+  'Modal',
+  'Dialog',
+  'Header',
+  'Line',
+];
+export const RAW_FOLDS_CONTROLS = [
+  'Button',
+  'IconButton',
+  'Chip',
+  'Input',
+  'TextArea',
+  'Switch',
+  'Checkbox',
+  'RadioButton',
+];
 export const RAW_FOLDS_OVERLAYS = ['Overlay', 'OverlayBackdrop', 'OverlayCenter'];
 /** Named (including default) raw imports and all deep imports except the stylesheet. */
 export const rawFoldsRestrictions = (importNames, message) => ({
@@ -330,21 +365,20 @@ const LOGICAL_SIDES_IN_STYLE_FILES = [
  * selectors into every override. Patterns also cover made-up paths used by tests.
  * @param {string} prefix
  * @param {string[]} ignores
- * @param {{ base?: { selector: string, message: string }[], controls: { ignores?: string[], message: string } }} options
+ * @param {{ base?: { selector: string, message: string }[], controls: { message: string } }} options
  */
 export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) => {
-  const { ignores: controlIgnores = [], message } = controls;
-  const syntax = (files, excluded, selectors) => ({
+  const syntax = (files, selectors) => ({
     files: files.map((pattern) => prefix + pattern),
-    ignores: [...ignores, ...excluded],
+    ignores,
     rules: { 'no-restricted-syntax': ['error', ...base, ...selectors] },
   });
-  const raw = RAW_FORM_CONTROL_SYNTAX.map((selector) => ({ selector, message }));
+  const raw = RAW_FORM_CONTROL_SYNTAX.map((selector) => ({ selector, message: controls.message }));
   return [
-    syntax(['**/*.{ts,tsx}'], [], LOGICAL_SIDES_IN_STYLE_PROPS),
+    syntax(['**/*.ts'], LOGICAL_SIDES_IN_STYLE_PROPS),
     // A vanilla-extract file is styles throughout, so `left` and `right` count anywhere in it.
-    syntax(['**/*.css.ts'], [], LOGICAL_SIDES_IN_STYLE_FILES),
-    syntax(['**/*.tsx'], controlIgnores, [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
-    syntax(['**/*.jsx'], controlIgnores, raw),
+    syntax(['**/*.css.ts'], LOGICAL_SIDES_IN_STYLE_FILES),
+    syntax(['**/*.tsx'], [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
+    syntax(['**/*.{js,jsx,mjs,cjs}'], raw),
   ];
 };

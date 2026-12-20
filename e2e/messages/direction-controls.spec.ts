@@ -136,10 +136,10 @@ const expectShown = async (scope: Locator, shown: string) => {
 };
 
 /** Copy All in the open viewer puts text on the clipboard that `matches`, controls and all. */
-const expectCopyAll = async (page: Page, matches: (text: string) => boolean) => {
-  await page.getByText('Copy All', { exact: true }).click();
+const expectCopyAll = async (viewer: Locator, matches: (text: string) => boolean) => {
+  await viewer.getByRole('button', { name: 'Copy All', exact: true }).click();
   await expect
-    .poll(async () => matches(await page.evaluate(() => navigator.clipboard.readText())))
+    .poll(async () => matches(await viewer.page().evaluate(() => navigator.clipboard.readText())))
     .toBe(true);
 };
 
@@ -177,7 +177,7 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
   await expectShown(viewer, FILE_NAME_SHOWN);
   await expectShown(viewer.locator('pre'), FILE_TEXT_SHOWN);
   await shot(page, `${label}-text-viewer`);
-  if (canRead) await expectCopyAll(page, (text) => text === FILE_TEXT);
+  if (canRead) await expectCopyAll(viewer, (text) => text === FILE_TEXT);
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
 
@@ -189,7 +189,7 @@ const check = async (page: Page, world: World, label: string, canRead: boolean) 
   await expect(sourceDialog).toBeVisible({ timeout: 30_000 });
   await expectShown(sourceDialog, `"body": "${PLAIN_SHOWN}"`);
   await shot(page, `${label}-view-source`);
-  if (canRead) await expectCopyAll(page, (text) => text.includes(`"body": "${PLAIN}"`));
+  if (canRead) await expectCopyAll(sourceDialog, (text) => text.includes(`"body": "${PLAIN}"`));
   await sourceDialog.getByRole('button', { name: 'Raw' }).click();
   const rawPre = sourceDialog.locator('pre.language-json');
   await expect(rawPre).toBeVisible({ timeout: 30_000 });

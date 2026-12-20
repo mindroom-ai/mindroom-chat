@@ -111,26 +111,6 @@ globalStyle(`${OptionGroupHeader} ${Name}`, {
   fontWeight: 600,
 });
 
-export const CheckboxIndeterminate = style({
-  selectors: {
-    '&::after': {
-      content: '""',
-      position: 'absolute',
-      width: toRem(8),
-      height: toRem(2),
-      borderRadius: toRem(1),
-      backgroundColor: color.Primary.OnMain,
-      pointerEvents: 'none',
-    },
-  },
-});
-
-globalStyle(`${CheckboxIndeterminate} > input[type="checkbox"]`, {
-  boxShadow: 'none',
-  backgroundColor: color.Primary.Main,
-  opacity: 1,
-});
-
 export const Marker = style({
   flexShrink: 0,
   paddingInline: config.space.S100,

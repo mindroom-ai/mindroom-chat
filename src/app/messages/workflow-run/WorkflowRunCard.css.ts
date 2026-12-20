@@ -1,8 +1,11 @@
 import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { textFieldInset } from '../../ui/kit/Fields.css';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 const { space, radii, borderWidth, fontWeight } = config;
+const coarse = '(pointer: coarse)';
+const nonCoarse = 'not (pointer: coarse)';
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const forcedColors = '(forced-colors: active)';
 const hairline = `${borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 75%, ${color.Surface.Container})`;
@@ -216,7 +219,11 @@ export const ErrorLine = style({
   ...critical,
   overflowWrap: 'anywhere',
 });
-export const FreeTextInput = style({ flex: '1 1 auto', minInlineSize: 0 });
+// Folds sizes its input to one character. Reserve the native default of 20 columns before wrapping.
+export const FreeTextInput = style({
+  flex: `1 1 calc(20ch + 2 * ${textFieldInset})`,
+  minInlineSize: 0,
+});
 
 // Expanded shelves contain real message rows whose hover actions must not be clipped.
 export const Shelf = style([Surface, { overflow: 'visible' }]);
@@ -231,20 +238,47 @@ export const ReceiptHeader = style({
   minInlineSize: 0,
   position: 'relative',
   isolation: 'isolate',
+  '@media': { [coarse]: { alignItems: 'stretch' } },
 });
+const compactAction = {
+  blockSize: 'auto',
+  minBlockSize: toRem(26),
+  paddingBlock: toRem(2),
+  paddingInline: toRem(9),
+  borderRadius: radii.R300,
+  borderWidth: borderWidth.B300,
+  borderStyle: 'solid' as const,
+  borderColor: 'color-mix(in srgb, currentColor 24%, transparent)',
+};
+const receiptEndGutter = space.S200;
+const clipBeforeGutter = `calc(100% - ${receiptEndGutter})`;
+export const GraphAction = style({
+  flexShrink: 0,
+  maxInlineSize: '100%',
+  selectors: {
+    [`${ReceiptHeader} > &`]: { maxInlineSize: '50%', marginInlineEnd: receiptEndGutter },
+  },
+  '@media': {
+    [nonCoarse]: {
+      selectors: { '&&': { ...compactAction, whiteSpace: 'normal', overflowWrap: 'anywhere' } },
+    },
+  },
+});
+const receiptWithGraph = `${ReceiptHeader}:has(> ${GraphAction})`;
 export const Toggle = style([
   disclosure.Header,
   {
     flex: 1,
     minInlineSize: 0,
     selectors: {
-      // Extend the toggle's hit area behind the sibling Graph button.
+      // Keep full-header paint behind both buttons.
       '&::before': {
         content: '""',
         position: 'absolute',
         inset: 0,
         zIndex: -1,
         borderRadius: 'inherit',
+        pointerEvents: 'none',
       },
       // Outrank the shared header in any CSS order so only ::before paints hover and focus.
       [`${ReceiptHeader} > &:hover`]: { background: 'transparent' },
@@ -264,6 +298,26 @@ export const Toggle = style([
           borderEndEndRadius: radii.R400,
         },
     },
+    '@media': {
+      [coarse]: {
+        selectors: {
+          // A narrow box attracts adjusted Graph taps in Chromium, so clip a row-wide box instead.
+          [`${receiptWithGraph} > &::after`]: {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            clipPath: `inset(0 0 0 ${clipBeforeGutter})`,
+          },
+          [`html[dir="rtl"] ${receiptWithGraph} > &::after`]: {
+            clipPath: `inset(0 ${clipBeforeGutter} 0 0)`,
+          },
+        },
+      },
+      [nonCoarse]: {
+        // Let clicks above and below the compact Graph button fall through to the toggle.
+        selectors: { [`${receiptWithGraph} > &::before`]: { pointerEvents: 'auto' } },
+      },
+    },
   },
 ]);
 export const ShelfToggle = style([
@@ -279,12 +333,6 @@ export const ShelfToggle = style([
     },
   },
 ]);
-export const GraphAction = style({
-  flexShrink: 0,
-  selectors: {
-    [`${ReceiptHeader} &`]: { position: 'relative', zIndex: 1, marginInlineEnd: space.S200 },
-  },
-});
 export const HeaderText = style({ flex: 1, minInlineSize: 0 });
 export const ReceiptTitle = style({
   ...ellipsis,
@@ -355,15 +403,19 @@ export const Metric = style({
   ...wrappingText,
 });
 export const Muted = style(muted);
-export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
-export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });
-globalStyle(`${GraphAction}:enabled, ${Actions} button`, {
-  blockSize: 'auto',
-  minBlockSize: toRem(26),
-  paddingBlock: toRem(2),
-  paddingInline: toRem(9),
-  borderRadius: radii.R300,
-  borderWidth: borderWidth.B300,
-  borderStyle: 'solid',
-  borderColor: 'color-mix(in srgb, currentColor 24%, transparent)',
+// Reserve real space between separate touch targets, even at minimum Page Zoom.
+const actionSpacing = (gap: string) => ({
+  gap,
+  '@media': { [coarse]: { gap: `max(${gap}, 12px)` } },
 });
+export const Actions = style([Row, { marginInlineStart: 'auto', ...actionSpacing(space.S100) }]);
+export const ConfirmActions = style([Row, actionSpacing(space.S200)]);
+export const ActionButton = style({
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  selectors: { '&&': { whiteSpace: 'normal', overflowWrap: 'anywhere' } },
+  '@media': {
+    [nonCoarse]: { selectors: { [`${Actions} &&`]: compactAction } },
+  },
+});
+export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });

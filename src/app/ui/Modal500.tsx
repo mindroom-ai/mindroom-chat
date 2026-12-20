@@ -1,7 +1,8 @@
 import { ComponentProps, ReactNode, useContext, useId, useLayoutEffect, useRef } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
+import { PopOutContainerProvider } from 'folds';
+import { OverlayLayer } from './OverlayLayer';
 import { Modal } from './glass/GlassPrimitives';
 import { glassDenseOverBackdrop } from './styles/Glass.css';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -129,32 +130,33 @@ export function Modal500({
   // The glass is tinted nearly opaque: settings and the other large dialogs hold dense text, and
   // the page behind them would otherwise read through their menus and lower their contrast.
   return (
-    <Overlay open backdrop={<OverlayBackdrop />} data-react-aria-top-layer>
-      <OverlayCenter className={classNames(center, fitVisualViewport && ViewportBounds)}>
-        <FocusTrap focusTrapOptions={trapOptions}>
-          <Modal
-            ref={modalRef}
-            role="dialog"
-            aria-modal="true"
-            tabIndex={focusDialog ? -1 : undefined}
-            variant="Background"
-            size="500"
-            flexHeight={fitContent}
-            className={classNames(
-              glassDenseOverBackdrop,
-              css.WithNestedPicker,
-              narrow && css.NarrowModal,
-              fullScreen && css.PhoneModal,
-              className
-            )}
-          >
-            <PopOutContainerProvider value={menus ?? undefined}>
-              {children}
-              <div ref={mountMenus} />
-            </PopOutContainerProvider>
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer
+      data-react-aria-top-layer
+      center={{ className: classNames(center, fitVisualViewport && ViewportBounds) }}
+    >
+      <FocusTrap focusTrapOptions={trapOptions}>
+        <Modal
+          ref={modalRef}
+          role="dialog"
+          aria-modal="true"
+          tabIndex={focusDialog ? -1 : undefined}
+          variant="Background"
+          size="500"
+          flexHeight={fitContent}
+          className={classNames(
+            glassDenseOverBackdrop,
+            css.WithNestedPicker,
+            narrow && css.NarrowModal,
+            fullScreen && css.PhoneModal,
+            className
+          )}
+        >
+          <PopOutContainerProvider value={menus ?? undefined}>
+            {children}
+            <div ref={mountMenus} />
+          </PopOutContainerProvider>
+        </Modal>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }

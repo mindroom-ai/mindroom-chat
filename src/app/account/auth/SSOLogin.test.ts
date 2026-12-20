@@ -8,24 +8,14 @@ import { createMatrixClient, createMatrixFetchFn } from '../../matrix/client/mat
 import { hasCloudflareAccess } from '../../native/cloudflareAccess';
 import { useAutoDiscoveryInfo } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { SSOLogin } from './SSOLogin';
+import { actionByText } from './SSOLogin.test.shared';
 
 const authenticate = vi.fn();
 const signInWithApple = vi.fn();
 
-vi.mock('folds', async () => {
-  const reactModule = await import('react');
-
-  return {
-    Avatar: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('div', props, children),
-    AvatarImage: () => reactModule.createElement('img'),
-    Box: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('div', props, children),
-    Button: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('button', props, children),
-    Text: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('span', props, children),
-  };
+vi.mock('folds', async (importOriginal) => {
+  const { ssoFoldsStubs } = await import('./SSOLogin.test.shared');
+  return { ...(await importOriginal<typeof import('folds')>()), ...ssoFoldsStubs() };
 });
 
 vi.mock('@capacitor/core', () => ({
@@ -60,13 +50,6 @@ vi.mock('../../native/cloudflareAccess', () => ({
 vi.mock('../../matrix/hooks/useAutoDiscoveryInfo', () => ({
   useAutoDiscoveryInfo: vi.fn(),
 }));
-
-const findButtonByText = (renderer: ReturnType<typeof create>, text: string) =>
-  renderer.root
-    .findAllByType('button')
-    .find((node) =>
-      node.findAllByType('span').some((textNode) => textNode.children.join('') === text)
-    );
 
 describe('SSOLogin', () => {
   const originalWindow = globalThis.window;
@@ -119,7 +102,7 @@ describe('SSOLogin', () => {
       );
     });
 
-    const continueButton = findButtonByText(renderer, 'Continue with SSO');
+    const continueButton = actionByText(renderer, 'Continue with SSO');
     const preventDefault = vi.fn();
 
     await act(async () => {
@@ -127,7 +110,7 @@ describe('SSOLogin', () => {
     });
 
     expect(continueButton?.props.href).toBeUndefined();
-    expect(continueButton?.props.as).toBeUndefined();
+    expect(continueButton?.type).toBe('button');
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(vi.mocked(Browser.open)).toHaveBeenCalledWith({
       url: 'https://mindroom.chat/_matrix/client/v3/login/sso/redirect',
@@ -156,7 +139,7 @@ describe('SSOLogin', () => {
         );
       });
       await act(async () => {
-        await findButtonByText(renderer, 'Continue with SSO')?.props.onClick({
+        await actionByText(renderer, 'Continue with SSO')?.props.onClick({
           preventDefault: vi.fn(),
         });
       });
@@ -187,7 +170,7 @@ describe('SSOLogin', () => {
       );
     });
 
-    const continueButton = findButtonByText(renderer, 'Continue with SSO');
+    const continueButton = actionByText(renderer, 'Continue with SSO');
     const preventDefault = vi.fn();
 
     await act(async () => {
@@ -195,7 +178,7 @@ describe('SSOLogin', () => {
     });
 
     expect(continueButton?.props.href).toBeUndefined();
-    expect(continueButton?.props.as).toBeUndefined();
+    expect(continueButton?.type).toBe('button');
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(vi.mocked(Browser.open)).toHaveBeenCalledWith({
       url: 'https://mindroom.chat/_matrix/client/v3/login/sso/redirect',
@@ -220,7 +203,7 @@ describe('SSOLogin', () => {
       );
     });
 
-    const continueButton = findButtonByText(renderer, 'Continue with SSO');
+    const continueButton = actionByText(renderer, 'Continue with SSO');
     const preventDefault = vi.fn();
 
     await act(async () => {
@@ -246,17 +229,17 @@ describe('SSOLogin', () => {
       );
     });
 
-    const continueButton = findButtonByText(renderer, 'Continue with SSO');
+    const continueLink = actionByText(renderer, 'Continue with SSO');
     const preventDefault = vi.fn();
 
     await act(async () => {
-      await continueButton?.props.onClick({ preventDefault });
+      await continueLink?.props.onClick({ preventDefault });
     });
 
-    expect(continueButton?.props.href).toBe(
+    expect(continueLink?.props.href).toBe(
       'https://mindroom.chat/_matrix/client/v3/login/sso/redirect'
     );
-    expect(continueButton?.props.as).toBe('a');
+    expect(continueLink?.type).toBe('a');
     expect(preventDefault).not.toHaveBeenCalled();
     expect(vi.mocked(Browser.open)).not.toHaveBeenCalled();
   });
@@ -305,7 +288,7 @@ describe('SSOLogin', () => {
       );
     });
 
-    const appleButton = findButtonByText(renderer, 'Sign in with Apple');
+    const appleButton = actionByText(renderer, 'Sign in with Apple');
     const preventDefault = vi.fn();
 
     await act(async () => {
@@ -358,7 +341,7 @@ describe('SSOLogin', () => {
           );
         });
         await act(async () => {
-          await findButtonByText(renderer, 'Sign in with Apple')?.props.onClick({
+          await actionByText(renderer, 'Sign in with Apple')?.props.onClick({
             preventDefault: vi.fn(),
           });
         });

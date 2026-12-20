@@ -3,7 +3,8 @@ import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('folds')>()),
   Box: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
   Text: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('span', null, children),

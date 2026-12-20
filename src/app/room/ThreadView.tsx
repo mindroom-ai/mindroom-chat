@@ -274,6 +274,16 @@ export function ThreadView({
     if (forkKey) focusConversation();
   }, [focusConversation, forkKey]);
 
+  const notice = (
+    <ComposerNotice
+      room={room}
+      failedRoot={failedRoot}
+      tombstone={tombstone}
+      canMessage={canMessage}
+      stacked={composerShown}
+    />
+  );
+
   return (
     <PaneCollapsedContext.Provider value={folded || parentCollapsed}>
       <ConversationViewContext value={view}>
@@ -317,14 +327,7 @@ export function ThreadView({
                 readOnly={!!forkFrom}
                 passive={passive}
                 bottomNotice={bottomNotice && !outOfSight}
-                notice={
-                  <ComposerNotice
-                    room={room}
-                    failedRoot={failedRoot}
-                    tombstone={tombstone}
-                    canMessage={canMessage}
-                  />
-                }
+                notice={!composerShown && notice}
                 composer={
                   composerShown && (
                     <RoomInput
@@ -336,6 +339,7 @@ export function ThreadView({
                       passive={passive}
                       onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
+                      stackNotice={failedRoot && notice}
                       fileDropContainerRef={dropTarget}
                     />
                   )

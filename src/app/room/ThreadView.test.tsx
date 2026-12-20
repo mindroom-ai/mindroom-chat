@@ -144,6 +144,7 @@ vi.mock('../composer/RoomInput', () => ({
     forkFrom,
     onRoomMessageSent,
     onPollOpenerChange,
+    stackNotice,
     fileDropContainerRef,
   }: RoomInputProps) => {
     state.composer = {
@@ -164,6 +165,7 @@ vi.mock('../composer/RoomInput', () => ({
     const noop = () => undefined;
     return (
       <>
+        {stackNotice}
         {state.showActionsMenu && (
           <ComposerActionsMenu
             formattingOpen={false}
@@ -367,6 +369,7 @@ it('keeps Retry and Delete for its unsent root after losing permission to post',
   const find = vi.spyOn(room, 'findEventById').mockReturnValue(root);
   render(<ThreadView room={room} threadId="~!room:example.org:m1.1" />);
   expect(screen.getByTestId('failed-root')).toBeDefined();
+  expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByText('You do not have permission to post in this room')).toBeNull();
   find.mockRestore();
 });

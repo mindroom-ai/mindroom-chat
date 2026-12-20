@@ -2,7 +2,8 @@ import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
-import { Button, Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { Icon, Icons, Spinner, Text } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import {
   getNewVersion,
   getReadyVersion,
@@ -12,7 +13,7 @@ import {
 import { PHONE_SLIDE_OUT_MS, phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useNoticePresence } from '../ui/noticeSlots';
 import { PageSlot } from '../ui/noticeSlots.css';
-import { Surface } from '../ui/glass/GlassPrimitives';
+import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
 import * as css from './NewVersionNotice.css';
 
 /** The new version the server publishes, if the page found one (src/app/config/appUpdate.ts). */
@@ -66,11 +67,9 @@ export function NewVersionNotice() {
         <Text as="div" size="T300" className={css.Text({ placement })}>
           {t('sharedUi.appUpdate.available')}
         </Text>
-        <Button
+        <KitButton
           className={css.Action({ placement })}
-          size="300"
-          radii="300"
-          variant="Primary"
+          tone="primary"
           fill="Solid"
           before={
             reloading ? (
@@ -85,7 +84,7 @@ export function NewVersionNotice() {
           <Text as="span" size="B300">
             {reloading ? t('sharedUi.appUpdate.updating') : t('sharedUi.appUpdate.reload')}
           </Text>
-        </Button>
+        </KitButton>
       </div>
       <IconButton
         className={css.Dismiss({ placement })}

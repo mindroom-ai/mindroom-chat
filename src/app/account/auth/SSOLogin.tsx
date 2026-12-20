@@ -1,5 +1,5 @@
 import { MouseEvent, useMemo, useState } from 'react';
-import { Avatar, AvatarImage, Box, Button, Text } from 'folds';
+import { Avatar, AvatarImage, Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Capacitor } from '@capacitor/core';
@@ -24,6 +24,8 @@ import {
   sortIdentityProviders,
   type KnownIdentityProvider,
 } from './ssoProviders';
+import { KitButton } from '../../ui/kit/Button';
+import { actionLinkClass } from '../../ui/styles/actionLink';
 import * as css from './SSOLogin.css';
 import {
   createSsoNonce,
@@ -184,25 +186,36 @@ export function SSOLogin({ action, providers, redirectUrl, saveScreenSpace }: SS
     label: string,
     startNative: () => Promise<void>,
     mark?: ProviderMark
-  ) => (
-    <Button
-      key={key}
-      className={mark?.brand === 'apple' ? css.AppleButton : undefined}
-      // A link styled as a button: no link underline under its label.
-      style={{ width: saveScreenSpace ? undefined : '100%', textDecoration: 'none' }}
-      size="500"
-      variant="Secondary"
-      fill="Soft"
-      outlined
-      {...(inNativeShell ? {} : { as: 'a' as const, href: url })}
-      onClick={(event: MouseEvent) => press(event, url, startNative)}
-      before={mark ? renderMark(mark) : undefined}
-    >
-      <Text align="Center" size="B500" truncate>
+  ) => {
+    const className = classNames(css.ProviderControl, mark?.brand === 'apple' && css.AppleButton);
+    const style = { inlineSize: saveScreenSpace ? undefined : '100%' };
+    const onClick = (event: MouseEvent) => press(event, url, startNative);
+    const before = mark ? renderMark(mark) : undefined;
+    const text = (
+      <Text as="span" align="Center" size="B500" truncate>
         {label}
       </Text>
-    </Button>
-  );
+    );
+    return inNativeShell ? (
+      <KitButton key={key} className={className} style={style} onClick={onClick} before={before}>
+        {text}
+      </KitButton>
+    ) : (
+      <a
+        key={key}
+        href={url}
+        className={classNames(
+          actionLinkClass({ tone: 'neutral', size: 'md', fill: 'Soft' }),
+          className
+        )}
+        style={style}
+        onClick={onClick}
+      >
+        {before}
+        {text}
+      </a>
+    );
+  };
 
   if (orderedProviders.length === 0) {
     const url = ssoUrl();

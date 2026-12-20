@@ -169,6 +169,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   DockRow: 'room-dock-row',
   ComposerInsets: 'composer-insets',
   composerGutter: '16px',
+  composerStackGap: '8px',
   DockBars: 'room-dock-bars',
   Overview: 'room-overview',
   overviewZIndex: 5,

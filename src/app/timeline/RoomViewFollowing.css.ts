@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { DockBars } from '../ui/styles/RoomOverlay.css';
+import { composerStackGap, DockBars } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { touchTarget } from '../ui/styles/touchTarget';
@@ -15,7 +15,7 @@ export const Following = style({
   flex: '0 1 auto',
   maxInlineSize: '50%',
   minWidth: 0,
-  marginBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
   marginInlineStart: 'auto',
   '@media': { [shortViewport]: { display: 'none' } },
   '@container': {

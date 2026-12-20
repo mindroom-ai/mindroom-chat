@@ -1,6 +1,7 @@
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
@@ -276,6 +277,7 @@ export function Canvases() {
                         </td>
                         <td headers={`${tableId}-canvas`} aria-colindex={2}>
                           <Box direction="Column" gap="100" alignItems="Start">
+                            {/* eslint-disable-next-line mindroom/no-raw-button -- The canvas title wraps long directional text within its table cell. */}
                             <button
                               type="button"
                               className={css.Link}
@@ -325,6 +327,7 @@ export function Canvases() {
                           data-label={t('mindroomUi.canvases.thread')}
                         >
                           {room && entry.threadId && (
+                            // eslint-disable-next-line mindroom/no-raw-button -- The source-thread label stays inside the canvas row's title lane.
                             <button
                               type="button"
                               className={css.Link}
@@ -339,6 +342,7 @@ export function Canvases() {
                           )}
                         </td>
                         <td headers={`${tableId}-room`} aria-colindex={4}>
+                          {/* eslint-disable-next-line mindroom/no-raw-button -- The room label retains bidi isolation within the narrow room metadata lane. */}
                           <button
                             type="button"
                             className={css.Link}

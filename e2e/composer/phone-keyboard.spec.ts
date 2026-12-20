@@ -475,6 +475,10 @@ const checkLandscapeBand = async (
     newestRow(page),
     `${engine} (${tag}): tapping Jump to Latest returns to the newest message`
   ).toBeVisible({ timeout: 15_000 });
+  await expect(
+    textBox(page),
+    `${engine} (${tag}): tapping Jump to Latest keeps the composer focused`
+  ).toBeFocused();
   await expect
     .poll(async () => (await newestRowShown(page)).rowShown, {
       timeout: 15_000,
@@ -493,6 +497,20 @@ const checkLandscapeKeyboard = async (page: Page, world: World, engine: string) 
   await openRoom(page, world);
   await page.setViewportSize(LANDSCAPE_SIZE);
   await checkLandscapeBand(page, engine, { tag: 'en', jumpLabel: 'Jump to Latest' });
+
+  // Draft lines scroll without taking the newest message's space or hiding the formatting toggle.
+  const draft = textBox(page);
+  await draft.tap();
+  await page.keyboard.insertText('A sideways draft');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.insertText('Another line of text');
+  await expect(draft).toContainText('Another line of text');
+  await expect(draft).toBeFocused();
+  await expect.poll(async () => (await newestRowShown(page)).rowShown).toBeGreaterThanOrEqual(16);
+  await draft.fill('');
+  await page.getByRole('button', { name: 'Formatting', exact: true }).tap();
+  await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+  await expect(draft).toBeFocused();
 
   // With the sidebar collapsed (room area >= 600 px wide, 98 px tall) and a long German label,
   // compactJumpArea still switches Jump to Latest to the circular arrow so it never wraps or

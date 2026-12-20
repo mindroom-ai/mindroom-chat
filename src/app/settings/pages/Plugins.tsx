@@ -1,5 +1,6 @@
+import { Switch } from '../../ui/kit/Switch';
 import { useRef, useState } from 'react';
-import { Box, Switch, Text, color } from 'folds';
+import { Box, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { useAccountSettings, useSetAccountSettings } from '../../matrix/hooks/useAccountSettings';
@@ -73,9 +74,8 @@ export function Plugins({ requestClose }: SettingsPageProps) {
                   description={plugin.description}
                   after={
                     <Switch
-                      variant="Primary"
                       aria-label={plugin.displayName}
-                      value={isPluginPreferredEnabled(plugin, effectivePrefs)}
+                      checked={isPluginPreferredEnabled(plugin, effectivePrefs)}
                       onChange={(enabled) => handleToggle(plugin.id, enabled)}
                     />
                   }

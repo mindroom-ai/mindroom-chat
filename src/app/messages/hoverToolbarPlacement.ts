@@ -65,13 +65,11 @@ const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > butto
 // An overhanging pill must leave preceding controls reachable, just as it leaves controls
 // within the reply reachable when it moves down (#1022, #1687, #1762).
 const WORKING_TOGGLE = '[data-collapsed-turn] > * > [data-message-disclosure-toggle]';
-const PRECEDING_CONTROLS = `[${INLINE_CANVAS_ATTRIBUTE}], ${WORKING_TOGGLE}`;
-/**
- * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
- * moves down into a row.
- */
-const FILE_ACTIONS = '[data-file-actions]';
-const CONTENT_ACTIONS = `[data-code-block-actions], ${FILE_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
+const CANVAS_CARD = `[${INLINE_CANVAS_ATTRIBUTE}]`;
+const PRECEDING_CONTROLS = `${CANVAS_CARD}, ${WORKING_TOGGLE}`;
+const OBSTRUCTING_ACTIONS = `[data-file-actions], ${CANVAS_CARD}`;
+// Controls within the row that the toolbar must clear as it travels.
+const CONTENT_ACTIONS = `[data-code-block-actions], ${OBSTRUCTING_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
 /**
  * The tight wrapper around a message's sender name and timestamp at the start of its header row.
  * When wide enough to reach under the toolbar (narrow viewports or long names), the toolbar keeps
@@ -80,7 +78,7 @@ const CONTENT_ACTIONS = `[data-code-block-actions], ${FILE_ACTIONS}, [${STICKY_A
 const SENDER_LINE = '[data-message-sender-line]';
 // Reading pills can cover neighboring text, but not links or other hit targets.
 const READING_HIT_TARGETS = `a[href], a[href] img, button, [role="button"], summary, input, textarea, select,
-  [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
+  [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}`;
 // The sender line includes the reading clock, whose own wrapper can be display: contents.
 const READING_NEIGHBOR_TARGETS = `${READING_HIT_TARGETS}, ${SENDER_LINE}, [data-user-id]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
@@ -109,7 +107,7 @@ type FoldSpan = Span & { ownRow: boolean };
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
  * `height` the toolbar's own height, `folds` the fold buttons and preceding controls under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
- * the row's code block and file actions and sticky activity toggles under the span. `currentOffset`
+ * the row's content controls under the span. `currentOffset`
  * is the clearance already applied to the open toolbar, if any.
  */
 export const toolbarOffset = (
@@ -387,7 +385,7 @@ export const useToolbarClearance = (
             (globalThis.matchMedia?.('(hover: hover)').matches ?? true) &&
             top > placeWithFallback([...folds, ...precedingControls.filter((p) => !p.working)]);
           obstructed =
-            Array.from(row.querySelectorAll(FILE_ACTIONS))
+            Array.from(row.querySelectorAll(OBSTRUCTING_ACTIONS))
               .flatMap(controlSpan)
               .some((span) => overlaps(top, span)) ||
             (displacedByWorking &&

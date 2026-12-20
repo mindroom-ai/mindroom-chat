@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Text, as } from 'folds';
+import { Box, Icon, Icons, Text, as } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { Chip, Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { openNativeFile, saveFile } from '../../native/nativeFileSave';
 import { isNativeAndroid } from '../../native/nativeSso';
@@ -121,35 +122,35 @@ export const PdfViewer = as<'div', PdfViewerProps>(
                     {shownName}
                   </Text>
                   <Box gap="200" wrap="Wrap" justifyContent="Center">
-                    <Button
-                      variant={openProgress.failed ? 'Critical' : 'Primary'}
-                      radii="300"
-                      size="400"
+                    <KitButton
+                      fill="Solid"
+                      tone={openProgress.failed ? 'critical' : 'primary'}
+                      size="lg"
                       before={
                         <Icon src={openProgress.failed ? Icons.Warning : Icons.Eye} size="100" />
                       }
                       disabled={busy || !savable}
                       onClick={startOpen}
                     >
-                      <Text size="B300">{t('sharedUi.fileContent.openPdf')}</Text>
-                    </Button>
-                    <Button
-                      variant={failed ? 'Critical' : 'Secondary'}
-                      fill="Soft"
-                      radii="300"
-                      size="400"
+                      <Text as="span" size="B300">
+                        {t('sharedUi.fileContent.openPdf')}
+                      </Text>
+                    </KitButton>
+                    <KitButton
+                      tone={failed ? 'critical' : 'neutral'}
+                      size="lg"
                       before={<Icon src={failed ? Icons.Warning : Icons.Download} size="100" />}
                       disabled={busy || !savable}
                       onClick={startSave}
                     >
-                      <Text size="B300">
+                      <Text as="span" size="B300">
                         {t(
                           failed
                             ? 'sharedUi.pdfViewer.retryDownload'
                             : 'sharedUi.pdfViewer.download'
                         )}
                       </Text>
-                    </Button>
+                    </KitButton>
                   </Box>
                 </Box>
               </Box>

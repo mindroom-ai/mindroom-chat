@@ -1,5 +1,9 @@
+import { KitButton } from '../ui/kit/Button';
+import { Chip } from '../ui/glass/GlassPrimitives';
+import { Switch } from '../ui/kit/Switch';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import { useId, useMemo, useState } from 'react';
-import { Box, Button, Chip, Icon, Icons, Switch, Text, TextArea, color } from 'folds';
+import { Box, Icon, Icons, Text, color } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -145,9 +149,11 @@ export function InviteDialog({
           ))}
         </Box>
         <Box justifyContent="End">
-          <Button type="button" size="300" variant="Primary" radii="300" onClick={onClose}>
-            <Text size="B300">{t('threadActions.done')}</Text>
-          </Button>
+          <KitButton type="button" tone="primary" onClick={onClose}>
+            <Text as="span" size="B300">
+              {t('threadActions.done')}
+            </Text>
+          </KitButton>
         </Box>
       </ActionDialog>
     );
@@ -159,13 +165,10 @@ export function InviteDialog({
         <Text as="label" htmlFor={addressesId} size="L400">
           {t('serverAccounts.invites.addresses')}
         </Text>
-        <TextArea
+        <TextAreaField
           id={addressesId}
           value={pasted}
           onChange={(event) => setPasted(event.currentTarget.value)}
-          variant="Background"
-          size="300"
-          radii="300"
           rows={3}
           autoComplete="off"
           spellCheck={false}
@@ -241,9 +244,8 @@ export function InviteDialog({
         description={t('serverAccounts.invites.externalHint')}
         after={
           <Switch
-            variant="Primary"
             aria-label={t('serverAccounts.invites.external')}
-            value={external}
+            checked={external}
             onChange={setExternalAndRooms}
           />
         }
@@ -253,28 +255,22 @@ export function InviteDialog({
         <Text size="T300">{t('serverAccounts.invites.noEmail')}</Text>
       </div>
       <Box justifyContent="End" gap="200">
-        <Button
+        <KitButton type="button" disabled={busy} onClick={onClose}>
+          <Text as="span" size="B300">
+            {t('threadActions.cancel')}
+          </Text>
+        </KitButton>
+        <KitButton
           type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <Text size="B300">{t('threadActions.cancel')}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          variant="Primary"
-          radii="300"
+          tone="primary"
           disabled={busy || addresses.length === 0}
           data-invite-send=""
           onClick={invite}
         >
-          <Text size="B300">{t('sharedUi.inviteUserPrompt.invite')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('sharedUi.inviteUserPrompt.invite')}
+          </Text>
+        </KitButton>
       </Box>
     </ActionDialog>
   );

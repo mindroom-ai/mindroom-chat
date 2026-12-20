@@ -138,6 +138,7 @@ export function UnifiedFiltersPopover({
       {orQuery && (
         <div className={css.OrNotice}>
           <Text size="T200">{t('threadFilter.orQueryNote')}</Text>
+          {/* eslint-disable-next-line mindroom/no-raw-button -- The notice's clear action returns focus to Visibility within the filter panel's compact layout. */}
           <button
             type="button"
             className={shared.Clear}
@@ -167,6 +168,7 @@ export function UnifiedFiltersPopover({
             </Text>
             <div className={css.Segments}>
               {values.map((value) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- Visibility choices share compound segment paint and set focus before updating.
                 <button
                   key={value}
                   type="button"
@@ -287,6 +289,7 @@ export function UnifiedFiltersPopover({
         // Leave the same SVG in place until its gesture ends, even after the action is gone.
         showClear || retiringClear
           ? (close) => (
+              // eslint-disable-next-line mindroom/no-raw-button -- The split clear control shares half-gap reach with the animated filter opener.
               <button
                 {...clearMotion.bind(() => {
                   if (!showClear) return;
@@ -369,6 +372,7 @@ export function UnifiedFiltersPopover({
               aria-orientation={vertical ? 'vertical' : 'horizontal'}
             >
               {facets.map((facet) => (
+                // eslint-disable-next-line mindroom/no-raw-button -- Facet tabs retain roving focus and selected icons on a single strip.
                 <button
                   key={facet.id}
                   type="button"
@@ -424,6 +428,7 @@ export function UnifiedFiltersPopover({
           {chips.length > 0 && !matchedSavedView && (
             <div className={css.Footer}>
               {savedViewsFacet?.canSave && (
+                // eslint-disable-next-line mindroom/no-raw-button -- Save View transfers focus into the saved facet from the compact footer.
                 <button
                   type="button"
                   className={css.FooterButton}
@@ -440,6 +445,7 @@ export function UnifiedFiltersPopover({
                   {t('threadFilter.saveFilter')}
                 </button>
               )}
+              {/* eslint-disable-next-line mindroom/no-raw-button -- Reset keeps the footer fit and sends focus back to the active facet. */}
               <button
                 type="button"
                 className={css.FooterClear}

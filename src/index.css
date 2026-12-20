@@ -217,14 +217,15 @@ pre {
   border: 0;
 }
 
-/* A folds switch moves its thumb with translateX, which reads left to right. In right-to-left
-   languages the thumb starts at the right edge instead, so it moves the other way: 5 px in while
-   off, and over to the left while on. */
-html[dir='rtl'] [role='switch'] > :first-child {
+/* Legacy Folds switches, including those in plugins, translate their thumbs from the right edge
+   in RTL. Quiet Glass tracks (span[data-checked]) already use logical alignment. */
+html[dir='rtl'] [role='switch'] > :first-child:where(:not(span[data-checked])) {
   transform: translateX(-0.3125rem);
 }
 
-html[dir='rtl'] [role='switch'][aria-checked='true'] > :first-child {
+html[dir='rtl']
+  [role='switch'][aria-checked='true']
+  > :first-child:where(:not(span[data-checked])) {
   transform: translateX(-1.4375rem);
 }
 

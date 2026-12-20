@@ -2,8 +2,8 @@ import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import classNames from 'classnames';
-import { Badge, Box, Chip, Icon, Icons, Spinner, Text, as } from 'folds';
-import { Header } from '../../ui/glass/GlassPrimitives';
+import { Badge, Box, Icon, Icons, Spinner, Text, as } from 'folds';
+import { Chip, Header } from '../../ui/glass/GlassPrimitives';
 import {
   type TUploadFamilyObserverAtom,
   type Upload,
@@ -62,6 +62,7 @@ export function UploadBoardHeader(props: UploadBoardHeaderProps) {
   return (
     <Header size="400">
       <Box className={css.UploadBoardHeaderContent} grow="Yes" alignItems="Center">
+        {/* eslint-disable-next-line mindroom/no-raw-folds-element -- The whole upload summary toggles the list; the title, spinner and failure badge keep their flex layout. */}
         <Box
           as="button"
           type="button"

@@ -1,5 +1,6 @@
-import { Icon, IconButton, Text, Tooltip, type IconSrc } from 'folds';
+import { Icon, Text, Tooltip, type IconSrc } from 'folds';
 import { useNavigate } from 'react-router-dom';
+import { IconButton } from '../glass/GlassPrimitives';
 import { TooltipProvider } from '../directional';
 import { LoneTouchTarget } from '../styles/TouchTarget.css';
 

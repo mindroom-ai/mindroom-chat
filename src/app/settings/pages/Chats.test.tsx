@@ -15,6 +15,16 @@ import {
 import { threadLayoutAtom } from '../../room/threadLayout';
 import { Chats } from './Chats';
 
+vi.mock('../../calls/transcription/meetingCaptureState', () => ({
+  useMeetingCapture: () => ({
+    state: { status: { supported: true, permissions: {} } },
+    controller: {},
+  }),
+}));
+vi.mock('../../calls/transcription/MeetingDetectionSettings', () => ({
+  MeetingDetectionSettings: () => <div data-focus-id="meetingDetection" />,
+}));
+
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
     focusId,
@@ -135,6 +145,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => renderer.unmount());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('Chats settings page', () => {
@@ -203,6 +214,13 @@ describe('Chats settings page', () => {
 
     expect(renderer.root.findAllByProps(microphoneSwitch)).toEqual([]);
     expect(renderer.root.findAllByProps({ 'data-focus-id': 'iosMicrophonePriority' })).toEqual([]);
+  });
+
+  it('keeps Meeting detection off Chats even on a desktop that supports it', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    renderChats();
+    expect(renderer.root.findAllByProps({ 'data-focus-id': 'meetingDetection' })).toEqual([]);
+    expect(renderer.root.findAllByProps({ 'data-section-title': 'Meeting detection' })).toEqual([]);
   });
 
   it('places Media compression in the Editor section right after Markdown Formatting with Off, Balanced, and Small presets', () => {

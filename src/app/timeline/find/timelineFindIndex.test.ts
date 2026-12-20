@@ -103,6 +103,31 @@ const agent = { sender: '@mindroom_helper:example.org' };
 const viewer = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
 const formatted = (html: string) => ({ format: 'org.matrix.custom.html', formatted_body: html });
 
+it('projects placed Canvas titles in order without replacing repeat links or caching old titles', () => {
+  const link = (id: string, label: string) =>
+    `<p><a href="https://matrix.to/#/%21room%3Aexample.org/%24${id}">${label}</a></p>`;
+  const first = link('framed', 'Authored label');
+  const html = `<p>Before</p>${first}<p>Between</p>${link('plain', 'Plain label')}${first}`;
+  const event = message('$answer', { ...formatted(html), body: 'Before' }, agent);
+  const text = (title: string) =>
+    extractSearchableFields(
+      {
+        event,
+        canvasTitles: new Map([
+          ['$framed', [title, true]],
+          ['$plain', ['label', false]],
+        ]),
+      },
+      viewer
+    );
+  expect(text('Basin [east]')).toEqual([
+    { field: 'body', text: 'Before Basin [east] Between Plain label Authored label' },
+  ]);
+  expect(text('New title')).toEqual([
+    { field: 'body', text: 'Before New title Between Plain label Authored label' },
+  ]);
+});
+
 it.each([undefined, agent])(
   'indexes the chronological mention label, not the raw HTML label',
   (sender) => {

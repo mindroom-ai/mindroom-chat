@@ -1,10 +1,10 @@
 import { ReactNode, useEffect, useId, useState } from 'react';
-import { Box, Button, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { getSettingDefinition } from '../../preferences/settingsRegistry';
 import { useSettingsTarget } from '../../preferences/settingsTarget';
-import { LoneTouchTarget } from '../styles/TouchTarget.css';
-import { AdvancedTrigger } from './frame.css';
+import { KitButton } from '../kit/Button';
+import { AdvancedTrigger, AdvancedTriggerLabel } from './frame.css';
 
 type AdvancedFoldProps = {
   children: ReactNode;
@@ -29,12 +29,8 @@ export function AdvancedFold({ children }: AdvancedFoldProps) {
   return (
     <Box direction="Column" gap="300">
       <Box className={AdvancedTrigger}>
-        <Button
-          variant="Secondary"
+        <KitButton
           fill="None"
-          size="300"
-          radii="300"
-          className={LoneTouchTarget}
           aria-expanded={open}
           aria-controls={contentId}
           before={
@@ -42,12 +38,15 @@ export function AdvancedFold({ children }: AdvancedFoldProps) {
               size="100"
               src={open ? Icons.ChevronBottom : Icons.ChevronRight}
               data-directional={open ? undefined : true}
+              aria-hidden
             />
           }
           onClick={() => setOpen((shown) => !shown)}
         >
-          <Text size="B300">{t('featureUi.settings.advanced')}</Text>
-        </Button>
+          <Text as="span" size="B300" className={AdvancedTriggerLabel}>
+            {t('featureUi.settings.advanced')}
+          </Text>
+        </KitButton>
       </Box>
       {open && (
         <Box id={contentId} direction="Column" gap="700">

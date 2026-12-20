@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Text } from 'folds';
+import { Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
 import { revealDirectionControls } from '../../ui/directional';
 import type { StructuredTextKind } from '../content/fileTextPreview';
 import { parseDelimitedText } from './delimitedText';
@@ -128,20 +129,17 @@ export default function InlineAttachmentPeek({
               : t('sharedUi.attachmentViewer.peekTotalRows', { rows })}
           </Text>
         )}
-        <Button
+        <KitButton
           ref={opener}
           type="button"
-          size="300"
-          radii="300"
           fill="None"
-          variant="Secondary"
           className={css.FullView}
           aria-label={shownName ? `${fullViewLabel}: ${shownName}` : fullViewLabel}
           data-message-disclosure-toggle=""
           onClick={() => onOpenFull(opener)}
         >
           {fullViewLabel}
-        </Button>
+        </KitButton>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { FileDownloadButton } from './FileHeader';
 
 const save = vi.hoisted(() => ({
@@ -8,13 +9,15 @@ const save = vi.hoisted(() => ({
   download: vi.fn(() => Promise.resolve(undefined)),
 }));
 
-vi.mock('folds', () => ({
-  Icon: (props: Record<string, unknown>) => React.createElement('i', props),
-  IconButton: ({ children, ...props }: { children?: React.ReactNode }) =>
-    React.createElement('button', { ...props, 'data-icon-button': true }, children),
-  Icons: { Download: 'download' },
-  Spinner: (props: Record<string, unknown>) => React.createElement('span', props),
-}));
+vi.mock('folds', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('folds')>();
+  return {
+    ...actual,
+    Icon: (props: Record<string, unknown>) => React.createElement('i', props),
+    Icons: { ...actual.Icons, Download: 'download' },
+    Spinner: (props: Record<string, unknown>) => React.createElement('span', props),
+  };
+});
 
 vi.mock('./attachmentDownload', () => ({
   useAttachmentSave: () => [save.status, save.download],
@@ -66,10 +69,10 @@ describe('FileDownloadButton', () => {
   });
 
   it('stays an icon button without a label', () => {
-    const button = render().root.findByType('button');
+    const button = render().root.findByType(IconButton);
 
-    expect(button.props['data-icon-button']).toBe(true);
     expect(button.props.className).toBeUndefined();
     expect(button.props.variant).toBe('SurfaceVariant');
+    expect(button.findByType('button').props['aria-label']).toBe('Download clip.ogg');
   });
 });

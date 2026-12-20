@@ -45,7 +45,8 @@ vi.mock('folds', async (importOriginal) => ({
   Spinner: 'span',
   Text: 'span',
 }));
-vi.mock('../ui/glass/GlassPrimitives', () => ({
+vi.mock('../ui/glass/GlassPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ui/glass/GlassPrimitives')>()),
   Dialog: 'div',
   Menu: 'div',
   MenuItem: 'div',

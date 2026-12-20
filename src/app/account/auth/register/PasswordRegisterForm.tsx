@@ -1,5 +1,8 @@
+import { KitButton } from '../../../ui/kit/Button';
+import { Checkbox } from '../../../ui/kit/Checkbox';
+import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Button, Checkbox, Input, Spinner, Text } from 'folds';
+import { Box, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type { AuthDict, IAuthData, MatrixClient } from 'matrix-js-sdk';
 import { PasswordInput } from '../../../ui/PasswordInput';
@@ -20,6 +23,7 @@ import {
   useRegisterComplete,
 } from './registerUtil';
 import { AuthField } from '../AuthField';
+import { actionLinkClass } from '../../../ui/styles/actionLink';
 
 const REGISTER_ERROR_KEYS = {
   [RegisterError.UserTaken]: 'sharedUi.passwordRegisterForm.thisUsernameIsAlreadyTaken',
@@ -96,33 +100,30 @@ function WaitingPanel({
       ) : (
         <>
           <Text size="T300">{t('sharedUi.reCaptchaStage.pleaseCheckTheBoxBelowToProceed')}</Text>
-          <Button
-            as="a"
+          <a
             href={step.url}
             target="_blank"
             rel="noreferrer"
-            variant="Secondary"
-            fill="Soft"
-            size="400"
+            className={actionLinkClass({ size: 'md', tone: 'neutral', fill: 'Soft' })}
           >
             {/* A brand name, the same in every language. */}
             <Text as="span" size="B400">
               reCAPTCHA
             </Text>
-          </Button>
+          </a>
         </>
       )}
       <Box gap="200">
-        <Button type="button" variant="Primary" size="400" onClick={onContinue}>
+        <KitButton type="button" tone="primary" size="lg" onClick={onContinue}>
           <Text as="span" size="B400">
             {t('sharedUi.emailStage.continue')}
           </Text>
-        </Button>
-        <Button type="button" variant="Secondary" fill="Soft" size="400" onClick={onCancel}>
+        </KitButton>
+        <KitButton type="button" size="lg" onClick={onCancel}>
           <Text as="span" size="B400">
             {t('sharedUi.emailStage.cancel')}
           </Text>
-        </Button>
+        </KitButton>
       </Box>
     </Box>
   );
@@ -311,15 +312,13 @@ export function PasswordRegisterForm(props: {
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <AuthField caption={t('sharedUi.passwordRegisterForm.username')}>
-        <Input
+        <TextField
           ref={usernameRef}
           {...fieldErrorProps('username')}
           autoComplete="username"
           name="usernameInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'username' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('username')}
       </AuthField>
@@ -329,10 +328,8 @@ export function PasswordRegisterForm(props: {
           {...fieldErrorProps('password')}
           autoComplete="new-password"
           name="passwordInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'password' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('password')}
       </AuthField>
@@ -342,10 +339,8 @@ export function PasswordRegisterForm(props: {
           {...fieldErrorProps('confirm')}
           autoComplete="new-password"
           name="confirmPasswordInput"
-          outlined
           required
-          size="500"
-          variant={invalidField === 'confirm' ? 'Critical' : 'Background'}
+          size="lg"
         />
         {fieldError('confirm')}
       </AuthField>
@@ -357,14 +352,12 @@ export function PasswordRegisterForm(props: {
               : t('sharedUi.passwordRegisterForm.registrationTokenOptional')
           }
         >
-          <Input
+          <TextField
             name="tokenInput"
             defaultValue={inviteToken}
             autoComplete="off"
-            outlined
             required={plan.token === 'required'}
-            size="500"
-            variant="Background"
+            size="lg"
           />
         </AuthField>
       )}
@@ -376,21 +369,19 @@ export function PasswordRegisterForm(props: {
               : t('sharedUi.passwordRegisterForm.emailOptional')
           }
         >
-          <Input
+          <TextField
             name="emailInput"
             type="email"
             autoComplete="email"
-            outlined
             required={plan.email === 'required'}
-            size="500"
-            variant="Background"
+            size="lg"
           />
         </AuthField>
       )}
       {firstPolicy && (
         <Box direction="Column" gap="100">
           <Box as="label" alignItems="Center" gap="200">
-            <Checkbox name="termsInput" required={plan?.termsRequired} variant="Primary" />
+            <Checkbox name="termsInput" required={plan?.termsRequired} />
             <Text size="T300">
               <Trans
                 i18nKey="sharedUi.passwordRegisterForm.acceptTerms"
@@ -420,17 +411,18 @@ export function PasswordRegisterForm(props: {
           onCancel={() => resume(false)}
         />
       ) : (
-        <Button
+        <KitButton
+          fullWidth
           type="submit"
-          variant="Primary"
-          size="500"
+          tone="primary"
+          size="xl"
           disabled={busy}
           before={busy ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
         >
           <Text as="span" size="B500">
             {t('sharedUi.passwordRegisterForm.register')}
           </Text>
-        </Button>
+        </KitButton>
       )}
     </Box>
   );

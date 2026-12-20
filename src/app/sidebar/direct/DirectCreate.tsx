@@ -1,5 +1,7 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Switch } from '../../ui/kit/Switch';
 import { FormEvent, useEffect, useState } from 'react';
-import { Box, Button, Spinner, Switch, Text, color, config } from 'folds';
+import { Box, Spinner, Text, color, config } from 'folds';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -81,8 +83,7 @@ export function DirectCreate() {
         }}
         disabled={creating}
         autoFocus={!requestedUserId}
-        radii="400"
-        variant={invalid ? 'Critical' : 'SurfaceVariant'}
+        invalid={invalid}
         menuLabel={t('featureUi.createChat.userSuggestions')}
       />
       {invalid ? (
@@ -94,7 +95,7 @@ export function DirectCreate() {
   );
 
   const encryptionToggle = (
-    <Switch disabled={creating} value={encryption} variant="Primary" onChange={setEncryption} />
+    <Switch disabled={creating} checked={encryption} onChange={setEncryption} />
   );
 
   return (
@@ -149,16 +150,18 @@ export function DirectCreate() {
               {t('featureUi.createChat.failed')}
             </Text>
           )}
-          <Button
+          <KitButton
+            fullWidth
             type="submit"
-            variant="Primary"
-            size="500"
-            radii="400"
+            tone="primary"
+            size="xl"
             disabled={creating}
             before={creating ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
           >
-            <Text size="B500">{t('featureUi.createChat.create')}</Text>
-          </Button>
+            <Text as="span" size="B500">
+              {t('featureUi.createChat.create')}
+            </Text>
+          </KitButton>
         </Box>
       </Box>
     </Page>

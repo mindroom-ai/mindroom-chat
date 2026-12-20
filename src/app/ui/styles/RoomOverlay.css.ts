@@ -51,6 +51,8 @@ export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'n
 const normalComposerGap = config.space.S300;
 const composerGutterVar = createVar();
 export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);
+// One vertical gap between visible composer surfaces, independent of gutters and safe areas.
+export const composerStackGap = config.space.S200;
 // Share the footer's usual bottom gap on desktop; keep wider gutters on narrow or touch screens.
 export const ComposerInsets = style({
   '@media': {

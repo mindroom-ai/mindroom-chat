@@ -1,10 +1,8 @@
 import { keyframes, style } from '@vanilla-extract/css';
-import { config } from 'folds';
 
 // Save for a moment after a write: full color though it cannot be pressed, as Invite sent does.
 export const Saved = style({
-  vars: { [config.opacity.Disabled]: '1' },
-  selectors: { '&[disabled]': { cursor: 'default' } },
+  selectors: { '&&:disabled': { opacity: 1, cursor: 'default' } },
 });
 
 const CheckPop = keyframes({

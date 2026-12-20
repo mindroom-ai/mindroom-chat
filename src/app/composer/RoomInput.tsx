@@ -13,10 +13,11 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { ReactEditor } from 'slate-react';
 import { useAtomValue, useStore } from 'jotai';
+import { KitButton } from '../ui/kit/Button';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
-import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { Box, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
@@ -38,7 +39,7 @@ import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
-import { composerGutter } from '../ui/styles/RoomOverlay.css';
+import { composerGutter, composerStackGap } from '../ui/styles/RoomOverlay.css';
 import { ComposerForkDraft, ConversationTools } from './RoomInput.css';
 import {
   getAudioMsgContent,
@@ -189,6 +190,8 @@ export type RoomInputProps = {
   stagedDraftKey?: string;
   /** A swipe preview shows the composer without taking over its draft work. */
   passive?: boolean;
+  /** A notice above the editor, kept below the attachment anchor. */
+  stackNotice?: ReactNode;
   /** Optional header inside the editor surface. Its controls don't expand the editor. */
   top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
@@ -242,13 +245,13 @@ const dropZoneStyle = (): React.CSSProperties => ({
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
   borderRadius: corner.composer,
   padding: config.space.S400,
-  marginBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 // The reason a slash command did not run, and any follow-up action, above the composer.
 const commandProblemStyle = (): React.CSSProperties => ({
   flexWrap: 'wrap',
   paddingInline: config.space.S200,
-  paddingBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 const commandProblemTextStyle = (): React.CSSProperties => ({
   color: color.Critical.Main,
@@ -259,7 +262,7 @@ const commandProblemTextStyle = (): React.CSSProperties => ({
 const lostFilesStyle = (): React.CSSProperties => ({
   color: color.Warning.Main,
   paddingInlineStart: config.space.S200,
-  paddingBlockEnd: config.space.S200,
+  marginBlockEnd: composerStackGap,
 });
 
 /** A warning above the composer about what a reload could not keep, until dismissed. */
@@ -330,6 +333,7 @@ export function RoomInput({
   stagedDraftKey,
   passive = false,
   onRestoreDestination,
+  stackNotice,
   top,
   ask,
   ref,
@@ -1755,7 +1759,12 @@ export function RoomInput({
           </Box>
         </Box>
       )}
-      {/* After the panels' anchor, so they float above the drop hint, not over it. */}
+      {/* After the panels' anchor, so they float above the notices, not over them. */}
+      {stackNotice && (
+        <div data-composer-stack-notice style={{ display: 'contents' }}>
+          {stackNotice}
+        </div>
+      )}
       {attachments.dropZoneVisible && (
         <Box direction="Column" alignItems="Center" gap="100" role="status" style={dropZoneStyle()}>
           <Icon size="400" src={Icons.File} />
@@ -1775,12 +1784,7 @@ export function RoomInput({
             {commandProblem.message}
           </Text>
           {commandProblem.allowSendAnyway && (
-            <Button
-              type="button"
-              variant="Secondary"
-              fill="Soft"
-              size="300"
-              radii="300"
+            <KitButton
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;
@@ -1789,8 +1793,10 @@ export function RoomInput({
                 });
               }}
             >
-              <Text size="B300">{t('featureUi.room.commandAutocomplete.sendAnyway')}</Text>
-            </Button>
+              <Text as="span" size="B300">
+                {t('featureUi.room.commandAutocomplete.sendAnyway')}
+              </Text>
+            </KitButton>
           )}
         </Box>
       )}

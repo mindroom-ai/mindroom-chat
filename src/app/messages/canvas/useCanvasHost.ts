@@ -28,6 +28,7 @@ import {
   readCanvasState,
   readCanvasSubmission,
   type CanvasSubmission,
+  type CanvasTarget,
 } from './canvasMessages';
 import type { CanvasTheme } from './canvasTheme';
 import { useLocalEchoStatus } from '../useLocalEchoStatus';
@@ -64,11 +65,22 @@ export type CanvasView = {
 
 export type StagedPhase = 'arming' | 'countdown' | 'paused' | 'ready';
 
+type CanvasUploadRetry = { target: CanvasTarget; page: symbol };
+
 export type Staged = {
   submission: CanvasSubmission;
   phase: StagedPhase;
+  /** A refused upload can be retried even after the canvas page or revision changes. */
+  retry?: CanvasUploadRetry;
   /** The page submitted again while this answer waited; only then does the user need to hear how to change it. */
   resubmitted?: true;
+};
+
+export type RefusedCanvasUpload = Staged & { retry: CanvasUploadRetry; phase: 'paused' | 'ready' };
+
+export type CanvasUploadRecovery = {
+  next?: RefusedCanvasUpload;
+  record: (submission: CanvasSubmission, refused?: RefusedCanvasUpload) => void;
 };
 
 export const inUndoFlow = (staged?: Staged): boolean =>
@@ -117,9 +129,18 @@ export type CanvasHostOptions = {
   agentName: string;
   colorScheme: CanvasColorScheme;
   theme: CanvasTheme;
-  /** Builds the document of the page shown, again only when it or `buildKey` changes. */
+  /** Builds a fresh document for a new page, restart or portal destination. */
   build: (shown: CanvasShown) => string;
   buildKey: string;
+  placement?: {
+    /** Changing the portal target remounts the iframe, not the answer transaction. */
+    destination?: HTMLElement;
+    canSend: () => boolean;
+    onUploadPendingChange: (pending: boolean) => void;
+  };
+  uploadRecovery?: CanvasUploadRecovery;
+  /** A confirmed upload does not need a destination, but may still need authority to send. */
+  canFinishUpload?: (retry: boolean) => boolean;
   /** `byUser` is false for what the page saves before the user has worked in it. */
   onSaveState?: (change: CanvasSaved, byUser: boolean) => void;
 };
@@ -139,9 +160,15 @@ export function useCanvasHost({
   theme,
   build,
   buildKey,
+  placement,
+  uploadRecovery,
+  canFinishUpload,
   onSaveState,
 }: CanvasHostOptions) {
   const { t } = useTranslation();
+  const placementNow = useLatestRef(placement);
+  const canFinishUploadNow = useLatestRef(canFinishUpload);
+  const destination = placement?.destination;
   const frameRef = useRef<HTMLIFrameElement>(null);
   // The theme is fixed when a revision is shown, so switching themes cannot discard unsent work.
   const [displayed, setDisplayed] = useState<CanvasShown>(() => ({
@@ -152,8 +179,11 @@ export function useCanvasHost({
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const buildNow = useLatestRef(build);
   // Saving never rebuilds the page; every page shown, and every reload, starts from the latest saved state.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const doc = useMemo(() => buildNow.current(displayed), [buildNow, displayed, buildKey]);
+  const doc = useMemo(
+    () => buildNow.current(displayed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [buildNow, displayed, buildKey, destination]
+  );
   const docKey = useMemo(() => canvasDocumentKey(doc), [doc]);
   const frameKey = `${displayed.revisionEventId}:${docKey}:${buildKey}`;
   const [escapedFrame, setEscapedFrame] = useState<string>();
@@ -173,17 +203,32 @@ export function useCanvasHost({
   // The answer being uploaded; Discard clears it, which cancels sending it.
   const uploadingSubmission = useRef<CanvasSubmission>(undefined);
   const stagedNow = useRef<Staged>(undefined);
+  const setUploadPending = useCallback(
+    (pending: boolean) => {
+      setUploading(pending);
+      placementNow.current?.onUploadPendingChange(pending);
+    },
+    [placementNow]
+  );
   const reportUnsavedAnswer = useReportUnsavedAnswer(stagedNow);
+  const answerVisible = !placement || !!destination;
+  useLayoutEffect(() => {
+    // The standalone notice may be offscreen when an edit removes the answer slot.
+    reportUnsavedAnswer(answerVisible && !!stagedNow.current);
+  }, [answerVisible, reportUnsavedAnswer]);
   const updateStaged = useCallback(
     (next: Staged | undefined | ((current: Staged | undefined) => Staged | undefined)) => {
       const current = stagedNow.current;
       const resolved = typeof next === 'function' ? next(current) : next;
       if (resolved === current) return;
       stagedNow.current = resolved;
-      if (!!resolved !== !!current) reportUnsavedAnswer(!!resolved);
+      if (!!resolved !== !!current) {
+        const where = placementNow.current;
+        reportUnsavedAnswer(!!resolved && (!where || !!where.destination));
+      }
       setStaged(resolved);
     },
-    [reportUnsavedAnswer]
+    [placementNow, reportUnsavedAnswer]
   );
   const pauseCountdown = useCallback(
     (only?: CanvasSubmission, resubmitted?: true) => {
@@ -201,14 +246,28 @@ export function useCanvasHost({
   const busy = answerOpen || uploading;
   const busyNow = useLatestRef(busy);
   const countingDown = staged?.phase === 'countdown' && !busy;
+  // A layout can hide a destination without removing it, such as while switching row views.
+  useLayoutEffect(() => {
+    if (countingDown && placementNow.current?.canSend() === false) pauseCountdown();
+  });
   // A refused send or an upload happen only while no answer is open, so they take priority.
   let footer: CanvasFooter = answer ?? 'idle';
   if (uploading) footer = 'sending';
-  if (sendError) footer = 'refused';
+  if (sendError || (staged?.retry && !busy)) footer = 'refused';
+  const nextRefusedUpload = uploadRecovery?.next;
+  const recordUpload = uploadRecovery?.record;
+  useLayoutEffect(() => {
+    // Use the existing bar as soon as it is free, without replacing a newer answer.
+    if (nextRefusedUpload && !staged && !busy) {
+      updateStaged((current) => current ?? nextRefusedUpload);
+    }
+  }, [busy, nextRefusedUpload, staged, updateStaged]);
   // Blocks follow-up auto-sends within the same transient browser activation window.
   const gestureCooldownUntil = useRef(0);
   const loads = useRef({ frameKey, count: 0 });
   const currentFrameKey = useLatestRef(frameKey);
+  // A fresh document can show the same revision without sharing the same unsent work.
+  const page = useRef(Symbol());
   // Whether the frame may hold work the user has not sent since it loaded or since their last send.
   const touched = useRef(false);
   // Whether the user has worked in this page since it loaded; what the page saves before that is not theirs.
@@ -222,9 +281,10 @@ export function useCanvasHost({
   // The update held behind Load update; its page finishing its download is not a new update.
   const heldRevisionId = useRef<string>(undefined);
 
-  const shownRevisionId = displayed.revisionEventId;
-  const frameRevisionId = useRef(shownRevisionId);
+  const frameRevisionId = useRef(displayed.revisionEventId);
+  // A portal move starts a fresh document, but is not a new page or restart of the answer flow.
   useEffect(() => {
+    const shownRevisionId = displayed.revisionEventId;
     // The same revision starting again (a restart after an escape) keeps an answer the user already
     // sent from it and that is still uploading, with its Discard and, if the upload fails, Send.
     const sameRevision = frameRevisionId.current === shownRevisionId;
@@ -234,25 +294,26 @@ export function useCanvasHost({
       sameRevision && current && current.submission === uploadingSubmission.current
         ? current
         : undefined;
-    touched.current = !!sending;
-    used.current = false;
+    touched.current = !!sending && !sending.retry;
     lastStageAt.current = 0;
     gestureCooldownUntil.current = 0;
-    updateStaged(sending);
+    updateStaged(current?.retry ? current : sending);
     setSendError(false);
     // An answer still sending or failed stays, with its Retry and Delete, across a new page.
     setLastAnswer((current) => (isUnresolved(current) ? current : undefined));
     // An update held behind Load update stays held when the same page starts again.
-  }, [frameKey, shownRevisionId, updateStaged]);
+  }, [buildKey, displayed, updateStaged]);
 
   // Reset error state in layout phase so the previous alert unmounts before paint and before the
   // new iframe can post errors that would race with a passive effect.
   useLayoutEffect(() => {
+    page.current = Symbol();
+    used.current = false;
     pageErrorsNow.current = NO_PAGE_ERRORS;
     seenErrors.current = new Set();
     setPageErrors(NO_PAGE_ERRORS);
     setLinkRequest(undefined);
-  }, [frameKey]);
+  }, [frameKey, destination]);
 
   // An update loads at once unless it would discard work the user has not sent.
   const incomingRevision = revisionKey(canvas, incomingHtmlKey);
@@ -280,9 +341,11 @@ export function useCanvasHost({
       });
     } else if (heldRevisionId.current !== latest.current.canvas.revisionEventId) {
       heldRevisionId.current = latest.current.canvas.revisionEventId;
-      // An answer the user is already sending stays until it is sent or its upload fails.
+      // Confirmed uploads belong to their original page, even if another revision is shown.
       updateStaged((current) =>
-        current && current.submission === uploadingSubmission.current ? current : undefined
+        current && (current.retry || current.submission === uploadingSubmission.current)
+          ? current
+          : undefined
       );
       setUpdateAvailable(true);
     }
@@ -323,7 +386,13 @@ export function useCanvasHost({
             document.activeElement === frameRef.current &&
             now >= gestureCooldownUntil.current;
           if (canAutoSend) {
-            return { submission, phase: busyNow.current ? 'paused' : 'countdown' };
+            return {
+              submission,
+              phase:
+                busyNow.current || placementNow.current?.canSend() === false
+                  ? 'paused'
+                  : 'countdown',
+            };
           }
           return { submission, phase: 'arming' };
         }
@@ -393,7 +462,7 @@ export function useCanvasHost({
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('message', handleMessage);
     };
-  }, [busyNow, currentFrameKey, latest, mx, pauseCountdown, updateStaged]);
+  }, [busyNow, currentFrameKey, latest, mx, pauseCountdown, placementNow, updateStaged]);
 
   const target = useMemo(
     () => ({
@@ -431,13 +500,14 @@ export function useCanvasHost({
       sending.catch(() => undefined);
       const echo = room.getEventForTxnId(txnId);
       // A newer snapshot staged during an upload stays.
-      if (stagedNow.current?.submission === submission) {
+      const sent = stagedNow.current;
+      if (sent?.submission === submission) {
         if (submission.userGesture === true) {
           gestureCooldownUntil.current = Date.now() + CANVAS_GESTURE_COOLDOWN_MS;
         }
         updateStaged(undefined);
-        // Work in the frame after this answer marks it again.
-        touched.current = false;
+        // A replay from another page does not account for the work in this one.
+        if (!sent.retry || sent.retry.page === page.current) touched.current = false;
       }
       setLastAnswer(echo ? { echo, label } : undefined);
       return true;
@@ -448,10 +518,15 @@ export function useCanvasHost({
   const handleSend = useCallback((): boolean => {
     const currentStaged = stagedNow.current;
     if (!currentStaged || currentStaged.phase === 'arming' || busyNow.current) return false;
-    const { submission } = currentStaged;
+    const { submission, retry } = currentStaged;
+    const where = placementNow.current;
+    if (where ? !where.canSend() : retry && canFinishUploadNow.current?.(true) === false) {
+      pauseCountdown(submission);
+      return false;
+    }
     if (uploadingSubmission.current === submission) return false;
     const label = submission.label ?? t('mindroomUi.canvas.unlabeled');
-    const content = buildCanvasResponseContent(target, submission);
+    const content = buildCanvasResponseContent(retry?.target ?? target, submission);
     setSendError(false);
     // Until the answer is handed to the SDK, the frame still holds the user's work, so an update
     // during an upload waits for "Load update" and a failed upload can be tried again.
@@ -471,25 +546,62 @@ export function useCanvasHost({
     }
     // Too large for one event: upload the whole answer and send a preview that points at it,
     // as MindRoom sends long replies. The snapshot stays until the preview is handed to the SDK,
-    // and Discard until then cancels the answer.
+    // and Discard until then cancels the answer. Leaving the timeline does not cancel it.
     uploadingSubmission.current = submission;
-    setUploading(true);
+    setUploadPending(true);
     pauseCountdown(submission);
+    if (retry) recordUpload?.(submission);
+    const originalPage = page.current;
+    const uploadRefused = () => {
+      if (!recordUpload) {
+        refused();
+        return;
+      }
+      const failed: RefusedCanvasUpload = {
+        submission,
+        retry: retry ?? { target, page: originalPage },
+        phase: inUndoFlow(currentStaged) ? 'paused' : 'ready',
+      };
+      // This callback reaches the inline owner even after a handoff or row eviction.
+      recordUpload(submission, failed);
+      updateStaged((current) =>
+        current?.submission === submission ? { ...current, ...failed } : current
+      );
+    };
     const current = () => uploadingSubmission.current === submission;
     uploadLongTextSidecar(mx, room, content, buildCanvasResponsePreview(content))
       .then((preview) => {
-        if (current() && !deliver(preview, label, submission)) refused();
+        if (!current()) return;
+        if (
+          canFinishUploadNow.current?.(!!retry) === false ||
+          !deliver(preview, label, submission)
+        ) {
+          uploadRefused();
+        }
       })
       .catch(() => {
-        if (current()) refused();
+        if (current()) uploadRefused();
       })
       .finally(() => {
         if (!current()) return;
         uploadingSubmission.current = undefined;
-        setUploading(false);
+        setUploadPending(false);
       });
     return true;
-  }, [busyNow, deliver, mx, pauseCountdown, room, t, target]);
+  }, [
+    busyNow,
+    canFinishUploadNow,
+    deliver,
+    mx,
+    pauseCountdown,
+    placementNow,
+    recordUpload,
+    room,
+    setUploadPending,
+    t,
+    target,
+    updateStaged,
+  ]);
 
   const sendNow = useLatestRef(handleSend);
   const stagedSubmission = staged?.submission;
@@ -551,10 +663,11 @@ export function useCanvasHost({
   const handleDiscard = useCallback(() => {
     const current = stagedNow.current;
     // Discarding the answer being uploaded cancels it; a newer snapshot leaves that upload alone.
-    if (uploadingSubmission.current === current?.submission) {
+    if (current && uploadingSubmission.current === current.submission) {
       uploadingSubmission.current = undefined;
-      setUploading(false);
+      setUploadPending(false);
     }
+    if (current?.retry) recordUpload?.(current.submission);
     if (inUndoFlow(current)) {
       gestureCooldownUntil.current = Date.now() + CANVAS_GESTURE_COOLDOWN_MS;
       if (frameRef.current && document.activeElement === frameRef.current) {
@@ -563,7 +676,7 @@ export function useCanvasHost({
     }
     updateStaged(undefined);
     setSendError(false);
-  }, [updateStaged]);
+  }, [recordUpload, setUploadPending, updateStaged]);
 
   const handleLoad = useCallback(() => {
     if (loads.current.frameKey !== frameKey) loads.current = { frameKey, count: 0 };
@@ -593,6 +706,12 @@ export function useCanvasHost({
         }
       : undefined;
 
+  const canYield = useCallback(
+    () =>
+      !touched.current && !stagedNow.current && !uploadingSubmission.current && !busyNow.current,
+    [busyNow]
+  );
+
   return {
     frameRef,
     displayed,
@@ -605,7 +724,8 @@ export function useCanvasHost({
     busy,
     footer,
     send: handleSend,
-    pause: () => pauseCountdown(),
+    pause: pauseCountdown,
+    canYield,
     discard: handleDiscard,
     pageErrors,
     reportState,

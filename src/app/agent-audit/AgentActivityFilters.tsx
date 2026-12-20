@@ -1,6 +1,7 @@
+import { Switch } from '../ui/kit/Switch';
 import { useTranslation } from 'react-i18next';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, Icons, Switch } from 'folds';
+import { Icon, Icons } from 'folds';
 import { IconAdjustmentsHorizontal, IconRefresh } from '@tabler/icons-react';
 import { isComposingKey } from '../lib/keyboard';
 import { KitButton } from '../ui/kit/Button';
@@ -115,7 +116,7 @@ export function AgentActivityFilters({
         </div>
         <label className={css.Toggle}>
           <span>{t('featureUi.agentAudit.timeline.everyCall')}</span>
-          <Switch variant="Primary" value={everyCall} onChange={setEveryCall} />
+          <Switch checked={everyCall} onChange={setEveryCall} />
         </label>
       </div>
       <div className={css.Toolbar}>

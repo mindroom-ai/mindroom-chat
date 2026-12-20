@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
+import { KitButton } from '../ui/kit/Button';
 import {
   FULL_ACCESS_REVIEW_REQUIRED,
   fullAccessControlState,
@@ -19,7 +20,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { SettingTile } from '../ui/SettingTile';
 import { AdvancedFold } from '../ui/settings/AdvancedFold';
-import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
@@ -53,18 +53,20 @@ type StatusPillInfo = {
 const actionSlot = (stacked: boolean, actions: ReactNode) =>
   stacked ? { children: actions } : { after: actions };
 
-/** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
-export function ThisMacSettingsPage(props: SettingsPageProps) {
+/** Account-scoped controls and device-wide permissions and revoke-all. */
+export function ThisMacDesktopAccessSections() {
   const mx = useMatrixClient();
   const accountKey = activeDesktopAccountKey(mx);
-  return <ThisMacSettings key={accountKey} {...props} mx={mx} accountKey={accountKey} />;
+  return <ThisMacDesktopAccessContent key={accountKey} mx={mx} accountKey={accountKey} />;
 }
 
-function ThisMacSettings({
-  requestClose,
+function ThisMacDesktopAccessContent({
   mx,
   accountKey,
-}: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
+}: {
+  mx: MatrixClient;
+  accountKey: string | null;
+}) {
   const dt = useDesktopT();
   const screenSize = useScreenSizeContext();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
@@ -217,10 +219,7 @@ function ThisMacSettings({
   );
 
   return (
-    <SettingsPageFrame
-      title={dt('featureUi.desktopAccess.settings.title', 'This Mac')}
-      requestClose={requestClose}
-    >
+    <>
       <SettingsSection>
         <SettingTile
           focusId="thisMacAccess"
@@ -469,12 +468,9 @@ function ThisMacSettings({
                     }
                     description={`${handle.state} (${handle.handle})`}
                     after={
-                      <Button
+                      <KitButton
                         type="button"
-                        size="300"
-                        radii="300"
-                        variant="Critical"
-                        fill="Soft"
+                        tone="critical"
                         disabled={busyKey !== null}
                         before={busyKey === killKey ? <Spinner size="100" /> : undefined}
                         onClick={() =>
@@ -488,10 +484,10 @@ function ThisMacSettings({
                           )
                         }
                       >
-                        <Text size="B300">
+                        <Text as="span" size="B300">
                           {dt('featureUi.desktopAccess.settings.stopCommand', 'Stop')}
                         </Text>
-                      </Button>
+                      </KitButton>
                     }
                   />
                 );
@@ -535,6 +531,6 @@ function ThisMacSettings({
           </AdvancedFold>
         </>
       )}
-    </SettingsPageFrame>
+    </>
   );
 }

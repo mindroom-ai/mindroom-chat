@@ -1,7 +1,7 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchTarget } from '../ui/styles/touchTarget';
-import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
+import { ButtonFace } from '../ui/kit/Button.css';
+import { ACTION_TOUCH_ROW_GAP } from './approvalTouchSpacing';
 
 export const approvalArgumentsArea = createContainer();
 const narrow = `${approvalArgumentsArea} (inline-size < ${toRem(360)})`;
@@ -77,25 +77,23 @@ export const Code = style({
 });
 
 // In narrow lists (Activity) the label wraps and the button grows with it.
-export const Toggle = style([
-  {
-    flex: '0 0 auto',
-    marginInlineEnd: 'auto',
-    selectors: {
-      '&&': {
-        height: 'auto',
-        minBlockSize: toRem(32),
-        paddingBlock: toRem(6),
-        textAlign: 'start',
-      },
-    },
-    '@media': {
-      // The 1px border resolves to the same width at different pixel ratios.
-      '(pointer: coarse)': { selectors: { '&&': { borderWidth: config.borderWidth.B300 } } },
+export const Toggle = style({
+  flex: '0 0 auto',
+  maxInlineSize: '100%',
+  marginInlineEnd: 'auto',
+  gap: config.space.S100,
+  selectors: {
+    '&&': {
+      paddingBlock: toRem(6),
+      textAlign: 'start',
+      overflowWrap: 'anywhere',
+      whiteSpace: 'normal',
     },
   },
-  touchTarget('22px', '', { blockReach: actionTouchBlockReach(config.borderWidth.B300) }),
-]);
+});
+globalStyle(`.${Toggle} > .${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { paddingBlock: toRem(6) } },
+});
 
 export const Count = style({
   opacity: config.opacity.P400,
@@ -121,3 +119,5 @@ export const Expanded = style({
   flexDirection: 'column',
   gap: config.space.S200,
 });
+
+export const Retry = style({ textDecoration: 'underline' });

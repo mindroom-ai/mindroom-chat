@@ -1,6 +1,8 @@
+import { KitButton } from '../../ui/kit/Button';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Chip, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
   CryptoEvent,
@@ -169,9 +171,11 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
           </span>
         }
         after={
-          <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={recheck}>
-            <Text size="B300">{t('sharedUi.clientRoot.retry')}</Text>
-          </Button>
+          <KitButton onClick={recheck}>
+            <Text as="span" size="B300">
+              {t('sharedUi.clientRoot.retry')}
+            </Text>
+          </KitButton>
         }
       />
     );
@@ -191,15 +195,11 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
         }
         after={
           offerTurnOn && !turningOn ? (
-            <Button
-              size="300"
-              radii="300"
-              variant="Primary"
-              fill="Solid"
-              onClick={() => setTurningOn(true)}
-            >
-              <Text size="B300">{t('sharedUi.recoveryPassword.turnOnBackup')}</Text>
-            </Button>
+            <KitButton tone="primary" fill="Solid" onClick={() => setTurningOn(true)}>
+              <Text as="span" size="B300">
+                {t('sharedUi.recoveryPassword.turnOnBackup')}
+              </Text>
+            </KitButton>
           ) : undefined
         }
       >
@@ -261,19 +261,17 @@ export function KeyBackupTile({ canTurnOn = false }: { canTurnOn?: boolean }) {
         </span>
       }
       after={
-        <Button
-          size="300"
-          radii="300"
-          variant="Secondary"
-          fill="Soft"
+        <KitButton
           // Only a session holding the backup's decryption key can read it: one that created the
           // backup, received the key from a verified session, or unlocked secret storage.
           disabled={!!restoring || !state.trust?.matchesDecryptionKey}
           before={restoring ? <Spinner size="50" variant="Secondary" /> : undefined}
           onClick={() => void restore()}
         >
-          <Text size="B300">{restoreLabel}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {restoreLabel}
+          </Text>
+        </KitButton>
       }
     >
       <Box direction="Column" gap="200" alignItems="Start">

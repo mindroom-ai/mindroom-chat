@@ -8,9 +8,10 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import type { UIAuthCallback } from 'matrix-js-sdk';
 import type { ImportRoomKeyProgressData } from 'matrix-js-sdk/lib/crypto-api';
+import { KitButton } from '../../ui/kit/Button';
 import { PasswordInput } from '../../ui/PasswordInput';
 import { ErrorDetail } from '../../ui/ErrorDetail';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -181,11 +182,11 @@ export function RecoveryUnlock({
           <Status tone="Critical">{t(`${KEY}.restoreFailed`)}</Status>
         )}
         {!hasPassphrase && onSetPassword && (
-          <Button type="button" variant="Secondary" fill="Soft" onClick={onSetPassword}>
+          <KitButton size="lg" fullWidth type="button" onClick={onSetPassword}>
             <Text as="span" size="B400">
               {t(`${KEY}.setPassword`)}
             </Text>
-          </Button>
+          </KitButton>
         )}
       </Box>
     );
@@ -212,9 +213,6 @@ export function RecoveryUnlock({
           <PasswordInput
             id={inputId}
             name="recoveryInput"
-            size="400"
-            variant="Background"
-            outlined
             required
             autoFocus
             autoComplete="off"
@@ -229,9 +227,11 @@ export function RecoveryUnlock({
         {mismatch && (
           <Box direction="Column" gap="200">
             <Text size="T200">{t(`${KEY}.repairIntro`)}</Text>
-            <Button
+            <KitButton
+              size="lg"
+              fullWidth
               type="button"
-              variant="Warning"
+              tone="warning"
               fill="Solid"
               disabled={loading}
               before={
@@ -244,7 +244,7 @@ export function RecoveryUnlock({
               <Text as="span" size="B400">
                 {t(`${KEY}.repairButton`)}
               </Text>
-            </Button>
+            </KitButton>
             {repairFailure && (
               <Status tone="Critical" detailOf={repairFailure.detailOf}>
                 {repairFailure.text}
@@ -252,16 +252,18 @@ export function RecoveryUnlock({
             )}
           </Box>
         )}
-        <Button
+        <KitButton
+          size="lg"
+          fullWidth
           type="submit"
-          variant="Primary"
+          tone="primary"
           disabled={loading}
           before={loading ? <Spinner size="200" variant="Primary" fill="Solid" /> : undefined}
         >
           <Text as="span" size="B400">
             {t(`${KEY}.unlock`)}
           </Text>
-        </Button>
+        </KitButton>
       </Box>
       {/* Outside the form: the prompt holds a form of its own. */}
       {prompt}

@@ -64,7 +64,7 @@ vi.mock('./desktopComputerManagement', () => ({
 
 import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { CHROME_WEB_STORE_URL } from './ExtensionStoreButton';
-import { ThisMacSettingsPage } from './ThisMacSettingsPage';
+import { ThisMacDesktopAccessSections } from './ThisMacDesktopAccessSections';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
 const STORE_INSTALL = 'Install from Chrome Web Store';
@@ -332,7 +332,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('ThisMacSettingsPage', () => {
+describe('ThisMacDesktopAccessSections', () => {
   it('shows other slot state without exposing its controls, and revokes only the chosen account', async () => {
     const mine = makeSnapshot();
     const myStatus = mine.status!;
@@ -437,7 +437,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -522,7 +522,7 @@ describe('ThisMacSettingsPage', () => {
       render(
         <Provider store={createStore()}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
+            <ThisMacDesktopAccessSections />
           </ScreenSizeProvider>
         </Provider>
       );
@@ -597,7 +597,7 @@ describe('ThisMacSettingsPage', () => {
       render(
         <Provider store={store}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
+            <ThisMacDesktopAccessSections />
           </ScreenSizeProvider>
         </Provider>
       );
@@ -645,7 +645,7 @@ describe('ThisMacSettingsPage', () => {
       render(
         <Provider store={store}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
+            <ThisMacDesktopAccessSections />
           </ScreenSizeProvider>
         </Provider>
       );
@@ -671,7 +671,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -730,7 +730,7 @@ describe('ThisMacSettingsPage', () => {
     const page = (
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -771,7 +771,7 @@ describe('ThisMacSettingsPage', () => {
     const page = (
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -823,7 +823,7 @@ describe('ThisMacSettingsPage', () => {
     const page = (
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -869,7 +869,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -903,7 +903,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -933,7 +933,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -951,7 +951,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -968,7 +968,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1108,7 +1108,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1136,7 +1136,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1187,7 +1187,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1249,7 +1249,7 @@ describe('ThisMacSettingsPage', () => {
       render(
         <Provider store={store}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
+            <ThisMacDesktopAccessSections />
           </ScreenSizeProvider>
         </Provider>
       );
@@ -1325,7 +1325,7 @@ describe('ThisMacSettingsPage', () => {
       render(
         <Provider store={createStore()}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
+            <ThisMacDesktopAccessSections />
           </ScreenSizeProvider>
         </Provider>
       );
@@ -1449,7 +1449,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1546,7 +1546,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1603,7 +1603,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1659,7 +1659,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1769,7 +1769,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1838,7 +1838,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1888,7 +1888,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -1960,7 +1960,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -2009,7 +2009,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );
@@ -2075,7 +2075,7 @@ describe('ThisMacSettingsPage', () => {
     render(
       <Provider store={createStore()}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
+          <ThisMacDesktopAccessSections />
         </ScreenSizeProvider>
       </Provider>
     );

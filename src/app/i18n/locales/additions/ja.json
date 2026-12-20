@@ -811,6 +811,38 @@
         "restartToUpdate": "再起動してアップデート",
         "updateInstallFailed": "アップデートをインストールするための再起動に失敗しました。もう一度試してください。"
       },
+      "meetingDetection": {
+        "section": "会議の検出",
+        "title": "会議の文字起こしを提案",
+        "description": "このMacで別のアプリがマイクを使い始めると、フローティング通知が表示されます。文字起こしを選んだ場合にのみ録音が始まります。",
+        "keywords": "マイク、会議、ミーティング、文字起こし、自動、検出、通話、録音、macOS",
+        "destination": "文字起こしの保存先",
+        "private": "非公開: {{name}} に保存します。",
+        "shared": "共有: {{name}} の参加者は文字起こしを読めます。録音前にフローティング通知で会話を確認してください。",
+        "unlisted": "保存した会話は一覧にありません。そのままにするか、選択を解除するか、別の会話を選べます。",
+        "phase": {
+          "off": "オフ",
+          "noRoom": "会話を選択",
+          "checking": "確認中…",
+          "ready": "保存先の準備完了",
+          "unavailable": "利用不可"
+        },
+        "reason": {
+          "roomMissing": "この会話はまだ利用できません。",
+          "encrypted": "暗号化された会話には会議の文字起こしを保存できません。",
+          "notJoined": "この会話にはすでに参加していません。",
+          "verificationFailed": "MindRoomはこの会話で文字起こしができることを確認できませんでした。",
+          "unsupported": "このMacは会議の検出に対応していません。"
+        },
+        "retry": "再試行",
+        "systemAudio": "システムオーディオ",
+        "permission": {
+          "granted": "許可済み",
+          "denied": "拒否",
+          "restricted": "制限あり",
+          "unknown": "未確認"
+        }
+      },
       "iosMicrophonePriority": {
         "title": "内蔵マイクを優先",
         "description": "音声入力や音声メッセージの録音には、ヘッドホンのマイクではなく、このデバイスのマイクを使います（通話を除く）。"

@@ -9,20 +9,13 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap, type FocusTrapProps } from 'focus-trap-react';
-import {
-  Box,
-  Button,
-  Icon,
-  IconButton,
-  Icons,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-} from 'folds';
-import { Chip, Modal } from '../../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
+import { KitButton } from '../../ui/kit/Button';
+import { Chip, IconButton, Modal } from '../../ui/glass/GlassPrimitives';
+import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
+import { SplitIcon } from '../../ui/panels/panelIcons';
+import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -60,7 +53,7 @@ type AttachmentProps = AttachmentSource & { body: string };
 type ButtonOptions = {
   buttonText?: string;
   errorButtonText?: string;
-  buttonSize?: '300' | '400';
+  buttonSize?: 'md' | 'lg';
 };
 
 type TrapOptions = NonNullable<FocusTrapProps['focusTrapOptions']>;
@@ -91,16 +84,26 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
   const closeForDock = useContext(DockCloseContext);
   const owner = descriptor.source.owner;
   if (!context || !closeForDock || owner?.roomId !== context.roomId || owner.redacted) return null;
+  const label = t('sharedUi.attachmentViewer.dock');
+  const dock = () => {
+    context.dock(descriptor, mode);
+    closeForDock();
+  };
+  const compactInHeader = descriptor.kind !== 'pdf' && descriptor.kind !== 'xlsx';
   return (
     <Chip
+      type="button"
+      data-compact-dock={compactInHeader || undefined}
+      aria-label={compactInHeader ? label : undefined}
+      title={compactInHeader ? label : undefined}
       radii="300"
       variant="Primary"
-      onClick={() => {
-        context.dock(descriptor, mode);
-        closeForDock();
-      }}
+      onClick={dock}
     >
-      <Text size="B300">{t('sharedUi.attachmentViewer.dock')}</Text>
+      {compactInHeader && <Icon src={SplitIcon} size="200" aria-hidden="true" data-directional />}
+      <Text as="span" size="B300">
+        {label}
+      </Text>
     </Chip>
   );
 }
@@ -137,27 +140,25 @@ export function ViewerOverlay({
   };
   const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();
   return (
-    <Overlay backdrop={<OverlayBackdrop />} open>
-      <OverlayCenter className={centerClassName}>
-        <FocusTrap focusTrapOptions={trapOptions}>
-          <Modal
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={revealDirectionControls(label)}
-            tabIndex={focusDialog ? -1 : undefined}
-            size="500"
-            appearance={modalAppearance}
-            className={modalClassName}
-            style={modalStyle}
-            // The message under the viewer has its own context menu; keep right-clicks here.
-            onContextMenu={(evt: React.MouseEvent) => evt.stopPropagation()}
-          >
-            <DockCloseContext value={closeForDock}>{children}</DockCloseContext>
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+    <OverlayLayer center={{ className: centerClassName }}>
+      <FocusTrap focusTrapOptions={trapOptions}>
+        <Modal
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={revealDirectionControls(label)}
+          tabIndex={focusDialog ? -1 : undefined}
+          size="500"
+          appearance={modalAppearance}
+          className={modalClassName}
+          style={modalStyle}
+          // The message under the viewer has its own context menu; keep right-clicks here.
+          onContextMenu={(evt: React.MouseEvent) => evt.stopPropagation()}
+        >
+          <DockCloseContext value={closeForDock}>{children}</DockCloseContext>
+        </Modal>
+      </FocusTrap>
+    </OverlayLayer>
   );
 }
 
@@ -181,7 +182,7 @@ function OpenButton({
   onOpen,
   buttonText,
   errorButtonText,
-  buttonSize = '400',
+  buttonSize = 'lg',
 }: OpenButtonProps) {
   const { t } = useTranslation();
   const busy = status === 'loading';
@@ -213,19 +214,19 @@ function OpenButton({
     ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed'))
     : (buttonText ?? defaultText);
   return (
-    <Button
+    <KitButton
       ref={buttonRef}
       size={buttonSize}
-      radii="300"
-      variant={failed ? 'Critical' : 'Secondary'}
-      fill="Soft"
+      tone={failed ? 'critical' : 'neutral'}
       before={icon}
       data-message-disclosure-toggle=""
       disabled={busy}
       onClick={onOpen}
     >
-      <Text size="B300">{label}</Text>
-    </Button>
+      <Text as="span" size="B300">
+        {label}
+      </Text>
+    </KitButton>
   );
 }
 
@@ -283,9 +284,12 @@ export function ReadTextFile({
             text,
             langName,
             headerActions: (
-              <DockAttachmentButton
-                descriptor={describeAttachment(source, 'text', body, langName)}
-              />
+              <>
+                <AttachmentDownloadChip source={source} name={body} iconOnly />
+                <DockAttachmentButton
+                  descriptor={describeAttachment(source, 'text', body, langName)}
+                />
+              </>
             ),
             requestClose: close,
           })}
@@ -426,7 +430,7 @@ export function DownloadFile({
   info,
   buttonText,
   errorButtonText,
-  buttonSize = '400',
+  buttonSize = 'lg',
 }: DownloadFileProps) {
   const { t } = useTranslation();
   const [status, save] = useAttachmentSave({ owner, url, mimeType, encInfo }, body);
@@ -435,11 +439,9 @@ export function DownloadFile({
   const failed = status === 'error';
 
   return (
-    <Button
+    <KitButton
       size={buttonSize}
-      radii="300"
-      variant={failed ? 'Critical' : 'Secondary'}
-      fill="Soft"
+      tone={failed ? 'critical' : 'neutral'}
       before={
         busy ? (
           <Spinner size="100" variant="Secondary" />
@@ -452,12 +454,12 @@ export function DownloadFile({
         save().catch(() => undefined);
       }}
     >
-      <Text size="B300">
+      <Text as="span" size="B300">
         {failed
           ? (errorButtonText ?? t('sharedUi.fileContent.retryDownload', { size }))
           : (buttonText ?? t('sharedUi.fileContent.downloadSize', { size }))}
       </Text>
-    </Button>
+    </KitButton>
   );
 }
 

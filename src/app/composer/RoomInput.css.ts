@@ -1,11 +1,15 @@
 import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import {
   compactControlGap,
   compactControlPadding,
   inlineControlSize,
   Editor,
   EditorFrame,
+  EditorGrid,
+  editorRowMinHeight,
+  EditorSlotAfter,
+  EditorSlotBefore,
   tinyFrame,
 } from '../editor/Editor.css';
 import {
@@ -13,8 +17,7 @@ import {
   Trigger as ModelPickerTrigger,
   TriggerDivider,
 } from '../models/ModelPicker.css';
-import { glassExpanded } from '../ui/styles/Glass.css';
-import { touchTarget } from '../ui/styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
   userSelect: 'none',
@@ -62,13 +65,12 @@ export const ComposerPrimarySend = style({
 // Controls outside the editor card, such as recording, opt in explicitly.
 export const ConversationTools = style({});
 export const ConversationTool = style({});
-const cardTool = `${ConversationTools}${ConversationTools} ${Editor} button:is(${ComposerIconButton}, ${ModelPickerTrigger}, ${ConversationTool})`;
+const cardTool = `${ConversationTools}${ConversationTools} ${Editor} button:is(${ComposerIconButton}, ${ModelPickerTrigger})`;
 const optedInTool = `${ConversationTools}${ConversationTools} button${ConversationTool}`;
 // Outrank the opaque glass variant too, without changing the ::after touch target.
 const conversationTool = `:is(${cardTool}, ${optedInTool}):not(${ComposerPrimarySend})`;
 globalStyle(conversationTool, {
   background: 'transparent',
-  border: 0,
   boxShadow: 'none',
   outline: 'none',
   backdropFilter: 'none',
@@ -92,15 +94,12 @@ globalStyle(`${conversationTool}:hover:not(:disabled)`, {
     [`${hover} and ${forced}`]: systemHighlight,
   },
 });
-// The model's expanded glass rule repeats its class six times. Hide formatting is not a popover.
 const open = `[aria-haspopup][aria-expanded="true"]`;
-globalStyle(
-  `${conversationTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
-  {
-    backgroundColor: color.SurfaceVariant.ContainerActive,
-    '@media': { [contrast]: stateLine, [forced]: systemHighlight },
-  }
-);
+// This (0,8,1) outranks glassExpanded (0,7,1); Hide formatting is not a popover.
+globalStyle(`${conversationTool}:is(:active, [aria-pressed="true"], ${open}):not(:disabled)`, {
+  backgroundColor: color.SurfaceVariant.ContainerActive,
+  '@media': { [contrast]: stateLine, [forced]: systemHighlight },
+});
 globalStyle(`${conversationTool}:focus-visible`, {
   outline: `2px solid ${color.Primary.Main}`,
   '@media': { [forced]: { outlineColor: 'Highlight' } },
@@ -141,7 +140,34 @@ export const ComposerPickerButton = style([
 ]);
 
 /** Send on a phone, alone beside the text box: 44 px wide to a finger too. */
-export const ComposerLoneButton = style([touchTarget('6px'), noSelect]);
+export const ComposerLoneButton = style([
+  touchTarget('6px'),
+  touchTarget(MIN_TARGET, `${ConversationTools} `),
+  noSelect,
+]);
+
+const loneReach = `calc(${MIN_TARGET} / 2 - ${toRem(16)})`;
+const loneGrid = `${ConversationTools} ${EditorGrid}:has(> ${EditorSlotAfter} > ${ComposerLoneButton})`;
+// Share the floor with the text field, leaving 2px above and below the square at small zooms.
+globalStyle(loneGrid, {
+  '@media': {
+    '(pointer: coarse)': { vars: { [editorRowMinHeight]: `calc(${MIN_TARGET} + 4px)` } },
+  },
+});
+globalStyle(`${loneGrid} > :is(${EditorSlotBefore}, ${EditorSlotAfter})`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: editorRowMinHeight } },
+});
+globalStyle(`${loneGrid} > ${EditorSlotAfter}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      paddingInlineStart: `max(${config.space.S200}, ${loneReach})`,
+      // Clear the rounded card corner without changing the card's clip.
+      paddingInlineEnd: `max(${config.space.S200}, calc(${loneReach} + ${toRem(9)}))`,
+      // Make room for AI edit without moving Send; the extra pixel covers hit test rounding.
+      columnGap: `max(${config.space.S100}, calc(2 * ${loneReach} + 1px))`,
+    },
+  },
+});
 
 export const ComposerSendMenu = style(noSelect);
 

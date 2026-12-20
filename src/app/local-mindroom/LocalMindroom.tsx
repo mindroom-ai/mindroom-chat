@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
+import { KitButton } from '../ui/kit/Button';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
 import { SettingsPageFrame } from '../ui/settings/SettingsPageFrame';
@@ -92,39 +93,23 @@ function ConnectionRow({ connection, index, onRevoke }: ConnectionRowProps) {
           <Box gap="200" alignItems="Center" shrink="No">
             {confirming ? (
               <>
-                <Button
-                  size="300"
-                  variant="Critical"
-                  fill="Solid"
-                  radii="300"
-                  disabled={revoking}
-                  onClick={revoke}
-                >
-                  <Text size="B300">
+                <KitButton tone="critical" fill="Solid" disabled={revoking} onClick={revoke}>
+                  <Text as="span" size="B300">
                     {t('mindroomUi.local-mindroom.localMindroom.confirmRevoke')}
                   </Text>
-                </Button>
-                <Button
-                  size="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  radii="300"
-                  disabled={revoking}
-                  onClick={() => setConfirming(false)}
-                >
-                  <Text size="B300">{t('mindroomUi.local-mindroom.localMindroom.cancel')}</Text>
-                </Button>
+                </KitButton>
+                <KitButton disabled={revoking} onClick={() => setConfirming(false)}>
+                  <Text as="span" size="B300">
+                    {t('mindroomUi.local-mindroom.localMindroom.cancel')}
+                  </Text>
+                </KitButton>
               </>
             ) : (
-              <Button
-                size="300"
-                variant="Critical"
-                fill="Soft"
-                radii="300"
-                onClick={() => setConfirming(true)}
-              >
-                <Text size="B300">{t('mindroomUi.local-mindroom.localMindroom.revoke')}</Text>
-              </Button>
+              <KitButton tone="critical" onClick={() => setConfirming(true)}>
+                <Text as="span" size="B300">
+                  {t('mindroomUi.local-mindroom.localMindroom.revoke')}
+                </Text>
+              </KitButton>
             )}
           </Box>
         )}
@@ -193,18 +178,16 @@ function LinkedInstallations({ provisioningBaseUrl }: { provisioningBaseUrl: str
         <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
           {state.message}
         </Text>
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
+        <KitButton
           onClick={() => {
             setState({ status: 'loading' });
             void load();
           }}
         >
-          <Text size="B300">{t('mindroomUi.local-mindroom.localMindroom.tryAgain')}</Text>
-        </Button>
+          <Text as="span" size="B300">
+            {t('mindroomUi.local-mindroom.localMindroom.tryAgain')}
+          </Text>
+        </KitButton>
       </Box>
     );
   }

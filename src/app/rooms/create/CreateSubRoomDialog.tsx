@@ -1,5 +1,7 @@
+import { KitButton } from '../../ui/kit/Button';
+import { TextField } from '../../ui/kit/TextField';
 import { type FormEvent, useId, useState } from 'react';
-import { Box, Button, Input, Spinner, Text, color } from 'folds';
+import { Box, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
@@ -87,11 +89,9 @@ export function CreateSubRoomDialog({ parent, spaceId, requestClose }: CreateSub
           <Text as="label" htmlFor={nameId} size="L400">
             {t('featureUi.createRoom.name')}
           </Text>
-          <Input
+          <TextField
             id={nameId}
-            variant="SurfaceVariant"
-            size="500"
-            radii="400"
+            size="lg"
             disabled={creating}
             autoComplete="off"
             autoFocus
@@ -111,16 +111,18 @@ export function CreateSubRoomDialog({ parent, spaceId, requestClose }: CreateSub
             <ErrorDetail error={error.reason} />
           </Text>
         )}
-        <Button
+        <KitButton
+          fullWidth
           type="submit"
-          variant="Primary"
-          size="500"
-          radii="400"
+          tone="primary"
+          size="xl"
           disabled={creating || !!refusal}
           before={creating ? <Spinner variant="Primary" fill="Solid" size="200" /> : undefined}
         >
-          <Text size="B500">{t('featureUi.createRoom.create')}</Text>
-        </Button>
+          <Text as="span" size="B500">
+            {t('featureUi.createRoom.create')}
+          </Text>
+        </KitButton>
       </Box>
     </CreateDialogFrame>
   );
