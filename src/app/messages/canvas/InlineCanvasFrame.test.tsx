@@ -824,7 +824,7 @@ describe('InlineCanvasFrame as a host', () => {
     renderRow(true);
     return { request, evict, renderRow, location: () => slots.locationOf(eventId) };
   };
-  const startLongAnswer = async (label = 'Draft') => {
+  const holdUpload = () => {
     let finishUpload: ((error?: Error) => void) | undefined;
     const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementationOnce(
       () =>
@@ -835,6 +835,10 @@ describe('InlineCanvasFrame as a host', () => {
           };
         }) as never
     );
+    return { upload, finish: (error?: Error) => act(async () => finishUpload!(error)) };
+  };
+  const startLongAnswer = async (label = 'Draft') => {
+    const { upload, finish } = holdUpload();
     const previousUploads = upload.mock.calls.length;
     post(submit(true, label, { text: 'A long paragraph. '.repeat(4000) }));
     await later(CANVAS_SEND_ARM_DELAY_MS + CANVAS_UNDO_DELAY_MS);
@@ -843,7 +847,7 @@ describe('InlineCanvasFrame as a host', () => {
     expect(upload).toHaveBeenCalledTimes(previousUploads + 1);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(status()).not.toMatch(/^Sent to /);
-    return (error?: Error) => act(async () => finishUpload!(error));
+    return finish;
   };
   const edit = (request: MatrixEvent, html: string, width?: number) =>
     new MatrixEvent({
@@ -1364,6 +1368,36 @@ describe('InlineCanvasFrame as a host', () => {
     );
   });
 
+  it('recovers offscreen refusals without releasing work in the new page', async () => {
+    const { request, evict, renderRow } = boundCanvas();
+    const finish = await startLongAnswer();
+    evict();
+    await finish(new Error('File too large'));
+    expect(frame()).toBeNull();
+    renderRow(true);
+    expect(status()).toBe('Could not send your response. Try again.');
+    evict();
+    renderRow(true);
+    expect(status()).toBe('Could not send your response. Try again.');
+
+    // Work in a custom control that does not save or submit anything to the host.
+    const fresh = frame();
+    act(() => {
+      fresh.focus();
+      window.dispatchEvent(new Event('blur'));
+      fresh.blur();
+    });
+    expect(document.activeElement).not.toBe(fresh);
+    vi.spyOn(fixture.mx, 'uploadContent').mockResolvedValueOnce({
+      content_uri: 'mxc://example.org/retried',
+    });
+    await act(async () => sendButton()!.click());
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    act(() => request.makeReplaced(edit(request, '<p>New revision</p>')));
+    expect(buttonNamed('Load update')).toBeDefined();
+    expect(frame()).toBe(fresh);
+  });
+
   it('lets thread shortcuts step while a removed placement waits for its offscreen notice', async () => {
     const { renderRow } = boundCanvas();
     const next = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
@@ -1466,6 +1500,31 @@ describe('InlineCanvasFrame as a host', () => {
     renderRow(true, true, { panel: true });
     renderRow(true);
     expect(sendButton()).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('rechecks standalone retry authority before upload and before SDK send', async () => {
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    const request = event();
+    render(request);
+    const fail = await startLongAnswer();
+    render(request, true, false, { openCanvasId: '$request' });
+    await fail(new Error('File too large'));
+    render(request);
+    expect(status()).toBe('Could not send your response. Try again.');
+
+    const { upload, finish } = holdUpload();
+    fixture.room.updateMyMembership(KnownMembership.Leave);
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(1);
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(2);
+
+    const redaction = makeUiEvent({}, { type: 'm.room.redaction', event_id: '$redact' });
+    await act(async () => request.makeRedacted(redaction, fixture.room));
+    expect(frame()).toBeNull();
+    await finish();
     expect(sendMessage).not.toHaveBeenCalled();
   });
 

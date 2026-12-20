@@ -63,7 +63,23 @@ type CanvasPortal = {
   slots: CanvasSlots;
   slot?: CanvasSlot;
   onUploadPendingChange: (host: symbol, pending: boolean) => void;
+  uploadRecovery: CanvasUploadRecovery;
 };
+
+/** Refusals can outlive this page, but never the original inline owner. */
+function useCanvasUploadRecovery(): CanvasUploadRecovery {
+  const [refusals, setRefusals] = useState<Map<CanvasSubmission, RefusedCanvasUpload>>();
+  const record: CanvasUploadRecovery['record'] = useCallback((submission, refused) => {
+    setRefusals((current) => {
+      if (!refused && !current?.has(submission)) return current;
+      const next = new Map(current);
+      if (refused) next.set(submission, refused);
+      else next.delete(submission);
+      return next;
+    });
+  }, []);
+  return { next: refusals?.values().next().value, record };
+}
 
 const inSlot = (portal: CanvasPortal | undefined, body: ReactNode) => {
   if (!portal) return body;
@@ -265,10 +281,11 @@ function InteractiveInlineCanvas({
           authorized()
         );
       },
-      canFinishUpload: authorized,
       onUploadPendingChange: (pending) => portal.onUploadPendingChange(uploadOwner, pending),
     },
     uploadRecovery,
+    // Initial standalone uploads keep their existing detached send behavior.
+    canFinishUpload: (retry) => (!portal && !retry) || authorized(),
     onSaveState: (change, byUser) => {
       saved.save(change);
       // What the page saves before the user works in it is not theirs to share.
@@ -554,28 +571,17 @@ function InlineCanvas({
   props,
   readOnly,
   portal,
+  uploadRecovery,
 }: {
   props: InlineCanvasProps;
   readOnly?: boolean;
   portal?: CanvasPortal;
+  uploadRecovery: CanvasUploadRecovery;
 }) {
   const { t } = useTranslation();
   const { room, action } = props;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const inPanel = actions?.openCanvasId === action.eventId;
-  // The page and its saved-state hooks unmount for the panel, but refused uploads stay here.
-  const [refusedUploads, setRefusedUploads] = useState(
-    () => new Map<CanvasSubmission, RefusedCanvasUpload>()
-  );
-  const recordUpload: CanvasUploadRecovery['record'] = useCallback((submission, refused) => {
-    setRefusedUploads((current) => {
-      if (!refused && !current.has(submission)) return current;
-      const next = new Map(current);
-      if (refused) next.set(submission, refused);
-      else next.delete(submission);
-      return next;
-    });
-  }, []);
   const agentName =
     getMemberDisplayName(room, action.agentUserId) ??
     getMxIdLocalPart(action.agentUserId) ??
@@ -615,12 +621,23 @@ function InlineCanvas({
             agentName={agentName}
             controlsRef={controlsRef}
             portal={portal}
-            uploadRecovery={{ next: refusedUploads.values().next().value, record: recordUpload }}
+            uploadRecovery={uploadRecovery}
           />
         )
       }
     </InlineCanvasControlsFocus>
   );
+}
+
+function StandaloneInlineCanvas({
+  props,
+  readOnly,
+}: {
+  props: InlineCanvasProps;
+  readOnly?: boolean;
+}) {
+  const uploadRecovery = useCanvasUploadRecovery();
+  return <InlineCanvas props={props} readOnly={readOnly} uploadRecovery={uploadRecovery} />;
 }
 
 function useInlineCanvasProps(event: MatrixEvent): InlineCanvasProps | undefined {
@@ -661,6 +678,8 @@ function OwnedInlineCanvas({
   slots: CanvasSlots;
 }) {
   const location = useSyncExternalStore(slots.subscribe, () => slots.locationOf(eventId));
+  // The answer or notice row may scroll away without removing its keyed owner.
+  const uploadRecovery = useCanvasUploadRecovery();
   const uploading = useRef<symbol>(undefined);
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const onUploadPendingChange = useCallback((host: symbol, pending: boolean) => {
@@ -679,6 +698,7 @@ function OwnedInlineCanvas({
         slots,
         slot: typeof location === 'object' ? location : undefined,
         onUploadPendingChange,
+        uploadRecovery,
       }}
     />
   );
@@ -696,10 +716,17 @@ function InlineCanvasForEvent({
   fallback?: ReactNode;
 }) {
   const props = useInlineCanvasProps(event);
-  return props ? (
-    <InlineCanvas key={props.action.eventId} props={props} readOnly={readOnly} portal={portal} />
+  if (!props) return fallback;
+  const { eventId } = props.action;
+  return portal ? (
+    <InlineCanvas
+      key={eventId}
+      props={props}
+      portal={portal}
+      uploadRecovery={portal.uploadRecovery}
+    />
   ) : (
-    fallback
+    <StandaloneInlineCanvas key={eventId} props={props} readOnly={readOnly} />
   );
 }
 
