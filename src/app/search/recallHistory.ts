@@ -28,6 +28,7 @@ import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { sha256 } from '../lib/sha256';
+import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import {
@@ -42,7 +43,30 @@ import { readDownloadedLongText } from '../event-store/cache/attachmentRepositor
 import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 
-export type RecallEntry = RecallDocument & { key: string; stamp: string };
+export type RecallEntry = RecallDocument & { key: string; stamp: string; evidenceStamp?: string };
+const stamp = async (value: unknown) => {
+  const hash = await sha256(new TextEncoder().encode(JSON.stringify(value)));
+  return btoa(String.fromCharCode(...hash));
+};
+const revisionProof = (doc: RecallDocument, get: (id: string) => Partial<IEvent> | undefined) => {
+  const proof = new Map<string, string>();
+  for (const id of doc.sourceIds) {
+    const raw = get(id);
+    const evidence = recallRawEvidence(raw);
+    if (evidence) proof.set(id, evidence);
+    // The edit can be included in its owner's committed bundle rather than its own row.
+    else if (
+      raw ||
+      id !== doc.revision ||
+      !doc.sourceIds.some((owner) => {
+        const parent = get(owner);
+        return parent && getSameSenderBundledEdit(parent)?.event_id === id;
+      })
+    )
+      return undefined;
+  }
+  return proof;
+};
 type RoomScan = {
   room: Room;
   lease: CacheStoreWriteLease;
@@ -200,14 +224,9 @@ export function startRecallHistory(
     schedule();
     changed();
   };
-  const process = async (
-    scan: RoomScan,
-    ids: string[],
-    initialRaw?: Map<string, Partial<IEvent>>
-  ) => {
+  const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
-    const raw = initialRaw ?? (await scan.sources.read(ids));
-    const initial = await scan.sources.adapt(ids, raw);
+    const initial = await scan.sources.adapt(ids, await scan.sources.read(ids));
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     const { dirty, candidates } = await projectRecallBatch(
       scan.projection,
@@ -231,13 +250,16 @@ export function startRecallHistory(
       candidates
         .filter((doc) => doc.sourceIds.every((id) => sources.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
-          const hash = await sha256(
-            new TextEncoder().encode(JSON.stringify([1, doc.sourceIds, doc.revision, doc.text]))
-          );
+          const proof = !doc.encrypted && revisionProof(doc, (id) => initial.get(id)?.event);
+          const [textStamp, evidenceStamp] = await Promise.all([
+            stamp([1, doc.sourceIds, doc.revision, doc.text]),
+            proof ? stamp([...proof]) : undefined,
+          ]);
           return {
             ...doc,
             key: documentKey(doc),
-            stamp: btoa(String.fromCharCode(...hash)),
+            stamp: textStamp,
+            evidenceStamp,
           };
         })
     );
@@ -316,12 +338,14 @@ export function startRecallHistory(
             PAGE,
             true
           );
-          const raw = new Map(
-            page.events.flatMap((event) =>
-              event.event_id ? [[event.event_id, event] as const] : []
-            )
-          );
-          if (roomCurrent(scan) && (await process(scan, [...raw.keys()], raw))) {
+          // The cursor enumerates IDs; only the cross-scope reader resolves their revisions.
+          if (
+            roomCurrent(scan) &&
+            (await process(
+              scan,
+              page.events.map(({ event_id }) => event_id)
+            ))
+          ) {
             scan.cursor = page.nextEventId ?? null;
           }
         }
@@ -465,27 +489,17 @@ export function startRecallHistory(
     }),
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
-      if (!scan || !current(entry) || entry.encrypted) return undefined;
+      if (!scan || !current(entry) || entry.encrypted || !entry.evidenceStamp) return undefined;
       const [raw, sources] = await Promise.all([
         scan.sources.read(entry.sourceIds),
         scan.sources.admit(entry.sourceIds),
       ]);
       if (!current(entry) || entry.sourceIds.some((id) => !sources.has(id))) return undefined;
-      const proof = new Map<string, string>();
-      for (const id of entry.sourceIds) {
-        const source = recallRawEvidence(raw.get(id));
-        if (source) proof.set(id, source);
-        // The edit can be included in its owner's committed bundle rather than its own row.
-        else if (
-          id !== entry.revision ||
-          ![...raw.values()].some(
-            (event) =>
-              (event.unsigned?.['m.relations']?.['m.replace'] as Partial<IEvent> | undefined)
-                ?.event_id === id
-          )
-        )
-          return undefined;
-      }
+      const proof = revisionProof(entry, (id) => raw.get(id));
+      // The post-write guard compares this read to the eventual commit; compare it
+      // to the displayed sources first, before any document can leave the device.
+      if (!proof || (await stamp([...proof])) !== entry.evidenceStamp || !current(entry))
+        return undefined;
       return { lease: scan.lease, proof };
     },
   };

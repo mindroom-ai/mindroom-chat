@@ -9,6 +9,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  SyncState,
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
@@ -20,6 +21,7 @@ import {
   markRoomTailDiscontinuity,
   clearRoomTailDiscontinuity,
 } from '../event-store/cache/db';
+import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import {
@@ -30,6 +32,7 @@ import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
 import { startRecallHistory } from './recallHistory';
+import { createRecallMeaning } from './recallMeaning';
 import type { RecallWork } from './recall.worker';
 
 vi.mock('./recallWorkerClient', () => ({
@@ -71,6 +74,121 @@ const setup = (...roomIds: string[]) => {
   );
   return { mx, rooms };
 };
+
+it.each(['bundled', 'standalone', 'changed after projection'] as const)(
+  'uses the committed root revision for excerpts and document dispatch (%s)',
+  async (scenario) => {
+    const roomId = '!revision:example.test';
+    const session = `recall-revision-${scenario}`;
+    const {
+      mx,
+      rooms: [room],
+    } = setup(roomId);
+    vi.mocked(repository.bindRecallAccess).mockRestore();
+    vi.mocked(recallRepository.filterRecallObservations).mockRestore();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    room!.currentState.setStateEvents([
+      new MatrixEvent({
+        ...raw(roomId, '$joined', ''),
+        sender: viewer,
+        state_key: viewer,
+        type: 'm.room.member',
+        content: { membership: 'join' },
+      }),
+    ]);
+    const original = raw(roomId, '$root', 'Old root excerpt');
+    const next = 'Current root excerpt';
+    const edit = {
+      ...raw(roomId, '$edit', `* ${next}`),
+      origin_server_ts: 2,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${next}`,
+        'm.new_content': { msgtype: 'm.text', body: next },
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+      },
+    };
+    const root =
+      scenario === 'standalone'
+        ? original
+        : { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    const lease = repository.captureCacheStoreWriteLease(session, roomId);
+    const save = async (snapshot: boolean) => {
+      const events = snapshot ? [root, edit] : [original];
+      const observation = await captureRecallObservation(session, mx, room!);
+      expect(
+        await saveRoomChunkToCacheCommitted({
+          sessionId: session,
+          roomId,
+          writeLease: lease,
+          roomSave: snapshot ? undefined : { rawEvents: events },
+          threadSaves: snapshot
+            ? [
+                {
+                  threadId: original.event_id,
+                  rootEvent: root,
+                  rawEvents: scenario === 'standalone' ? [edit] : [],
+                },
+              ]
+            : [],
+          recallObservation: observation.forEvents(events),
+        })
+      ).toBe(true);
+    };
+    await save(false);
+    if (scenario !== 'changed after projection') await save(true);
+    const page = await repository.loadRoomOfflineEventBatch(session, roomId, undefined, 10, true);
+    expect(page.events.find(({ event_id }) => event_id === original.event_id)).toMatchObject(
+      original
+    );
+    expect(
+      page.events.find(({ event_id }) => event_id === original.event_id)?.unsigned?.['m.relations']
+    ).toBeUndefined();
+    const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
+    const evidence = vi.spyOn(history, 'evidence');
+    const meaning = createRecallMeaning(mx, session, history, () => true, vi.fn(), vi.fn());
+    const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
+    try {
+      await vi.waitFor(() =>
+        expect(history.coverage()).toMatchObject({ warming: false, passages: 1 })
+      );
+      const entry = [...history.entries.values()][0]!;
+      if (scenario === 'changed after projection') {
+        expect(entry.text).toBe(original.content.body);
+        // Simulate another tab's commit before its invalidation reaches this projection.
+        vi.spyOn(cacheChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+        await save(true);
+        await expect(history.evidence(entry)).resolves.toBeUndefined();
+        return;
+      }
+      expect(entry).toMatchObject({ text: next, revision: edit.event_id });
+      meaning.ready({
+        destination: 'https://example.test',
+        provider: 'fixture',
+        model: 'fixture',
+        tags: [],
+        signature: 'fixture',
+        dimensions: 2,
+        maxBatch: 16,
+        embed,
+      });
+      meaning.put(entry);
+      await vi.waitFor(() =>
+        expect(embed).toHaveBeenCalledExactlyOnceWith(
+          'document',
+          [next],
+          expect.any(AbortSignal),
+          expect.any(Function)
+        )
+      );
+      expect(evidence).toHaveBeenCalledWith(entry);
+    } finally {
+      meaning.stop();
+      history.stop();
+    }
+  }
+);
 
 it.each(['key', 'superseded'] as const)(
   'projects an admitted encrypted writer bundle without indexing old text (%s)',
@@ -219,6 +337,9 @@ it('retries only the failed room scan without discarding other downloaded rooms'
   const b = '!b:example.test';
   const { mx } = setup(a, b);
   vi.stubGlobal('crypto', { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+    async (_session, id, ids) => new Map(ids.map((eventId) => [eventId, raw(id, eventId, id)]))
+  );
   const read = vi
     .spyOn(repository, 'loadRoomOfflineEventBatch')
     .mockRejectedValueOnce(new Error('Transient IndexedDB read'))
