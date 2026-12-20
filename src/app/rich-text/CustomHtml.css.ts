@@ -165,6 +165,10 @@ export const CodeBlockAction = style([
         minBlockSize: 44,
         minInlineSize: 44,
         selectors: {
+          // The unpadded header is flush with the frame, which clips an outer ring.
+          [`${CodeBlockHeader} > ${CodeBlockActions} > &:focus-visible`]: {
+            outlineOffset: `calc(-1px - ${config.borderWidth.B600})`,
+          },
           [wrapTint]: {
             position: 'relative',
             isolation: 'isolate',
