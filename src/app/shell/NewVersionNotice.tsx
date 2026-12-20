@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { Icon, Icons, Spinner, Text } from 'folds';
+import classNames from 'classnames';
+import { SquareButton } from '../ui/kit/Button.css';
 import { KitButton } from '../ui/kit/Button';
 import {
   getNewVersion,
@@ -13,7 +15,7 @@ import {
 import { PHONE_SLIDE_OUT_MS, phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useNoticePresence } from '../ui/noticeSlots';
 import { PageSlot } from '../ui/noticeSlots.css';
-import { Surface, IconButton } from '../ui/glass/GlassPrimitives';
+import { Surface } from '../ui/glass/GlassPrimitives';
 import * as css from './NewVersionNotice.css';
 
 /** The new version the server publishes, if the page found one (src/app/config/appUpdate.ts). */
@@ -68,6 +70,7 @@ export function NewVersionNotice() {
           {t('sharedUi.appUpdate.available')}
         </Text>
         <KitButton
+          size="sm"
           className={css.Action({ placement })}
           tone="primary"
           fill="Solid"
@@ -86,17 +89,15 @@ export function NewVersionNotice() {
           </Text>
         </KitButton>
       </div>
-      <IconButton
-        className={css.Dismiss({ placement })}
-        variant="Secondary"
+      <KitButton
+        className={classNames(SquareButton, css.Dismiss({ placement }))}
         fill="None"
-        size="300"
-        radii="300"
+        size="sm"
         aria-label={t('sharedUi.appUpdate.dismiss')}
         onClick={dismiss}
       >
         <Icon src={Icons.Cross} size="100" />
-      </IconButton>
+      </KitButton>
     </Surface>
   );
 

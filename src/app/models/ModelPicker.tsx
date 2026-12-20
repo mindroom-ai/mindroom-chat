@@ -23,7 +23,6 @@ import { getUsagePath } from '../routes/pathUtils';
 import { useOpenConnections } from '../routes/useOpenConnections';
 import { mobileOrTablet } from '../lib/user-agent';
 import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
-import { glassExpanded } from '../ui/styles/Glass.css';
 import { IconTooltip } from '../ui/IconTooltip';
 import { KitButton } from '../ui/kit/Button';
 import { Select } from '../ui/kit/Select';
@@ -914,7 +913,7 @@ export function ModelPicker({
             variant="SurfaceVariant"
             radii="300"
             size="300"
-            className={`${css.Trigger} ${glassExpanded}`}
+            className={css.Trigger}
             // Named "Choose model" and then the model it stands for, as its tooltip reads.
             aria-label={chooseModel}
             aria-labelledby={label ? `${triggerId} ${triggerLabelId}` : undefined}

@@ -531,6 +531,10 @@ if (params.has('buttonRollout')) {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)
   );
+} else if (params.has('roomAddresses')) {
+  void import('./quiet-glass-consumer-layout').then(({ RoomAddressesLayout }) =>
+    root.render(<RoomAddressesLayout />)
+  );
 } else if (params.has('consumerLayout')) {
   void import('./quiet-glass-consumer-layout').then(({ ConsumerLayout }) =>
     root.render(<ConsumerLayout />)

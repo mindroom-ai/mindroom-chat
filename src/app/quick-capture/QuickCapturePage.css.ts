@@ -7,6 +7,7 @@ import {
 } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
 import { ButtonFace } from '../ui/kit/Button.css';
+import { MIN_TARGET } from '../ui/styles/touchTarget';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -238,6 +239,11 @@ export const EntryRow = style({
   columnGap: toRem(8),
 });
 
+const entryHeight = toRem(34);
+const touchEntryHeight = `max(${MIN_TARGET}, ${toRem(44)})`;
+const entryLineHeight = toRem(20);
+const centerEntryLine = (height: string) => `calc((${height} - ${entryLineHeight}) / 2)`;
+
 export const EntryField = style({
   ...selectable,
   fieldSizing: 'content',
@@ -247,26 +253,33 @@ export const EntryField = style({
     // Beat the kit's font and multiline sizing without replacing the inset chrome.
     '&&&&': {
       resize: 'none',
-      lineHeight: toRem(20),
+      lineHeight: entryLineHeight,
       fontSize: toRem(14),
-      paddingBlock: toRem(6),
-      minBlockSize: toRem(34),
+      paddingBlock: centerEntryLine(entryHeight),
+      minBlockSize: entryHeight,
     },
   },
-  '@media': { '(pointer: coarse)': { selectors: { '&&&&': { minBlockSize: toRem(44) } } } },
+  '@media': {
+    '(pointer: coarse)': {
+      selectors: {
+        '&&&&': { minBlockSize: touchEntryHeight, paddingBlock: centerEntryLine(touchEntryHeight) },
+      },
+    },
+  },
 });
 
 export const EntryTools = style({
   ...strip,
-  minBlockSize: toRem(34),
+  minBlockSize: entryHeight,
   columnGap: toRem(4),
+  '@media': { '(pointer: coarse)': { minBlockSize: touchEntryHeight } },
 });
 
 export const EntryButton = style({
   selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
   '@media': {
     '(pointer: coarse)': {
-      selectors: { '&&&': { inlineSize: toRem(44), minBlockSize: toRem(44) } },
+      selectors: { '&&&': { inlineSize: touchEntryHeight, minBlockSize: touchEntryHeight } },
     },
   },
 });

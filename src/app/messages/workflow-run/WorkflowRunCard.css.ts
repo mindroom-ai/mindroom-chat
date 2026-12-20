@@ -403,13 +403,15 @@ export const Metric = style({
   ...wrappingText,
 });
 export const Muted = style(muted);
-// Reserve real space between separate touch targets, even at minimum Page Zoom.
-const actionSpacing = (gap: string) => ({
-  gap,
-  '@media': { [coarse]: { gap: `max(${gap}, 12px)` } },
-});
-export const Actions = style([Row, { marginInlineStart: 'auto', ...actionSpacing(space.S100) }]);
-export const ConfirmActions = style([Row, actionSpacing(space.S200)]);
+// WebKit can retarget a tap on the disabled Stop button to a nearby Graph button.
+export const Actions = style([
+  Row,
+  {
+    marginInlineStart: 'auto',
+    gap: space.S100,
+    '@media': { [coarse]: { gap: `max(${space.S100}, 12px)` } },
+  },
+]);
 export const ActionButton = style({
   minInlineSize: 0,
   maxInlineSize: '100%',

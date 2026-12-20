@@ -124,7 +124,7 @@ describe('RenderMessageContent with client plugins', () => {
   const mx = {
     getUserId: () => VIEWER,
     getSafeUserId: () => VIEWER,
-    getHomeserverUrl: () => 'https://example.org',
+    getHomeserverUrl: () => 'https://matrix.example.org',
   } as unknown as MatrixClient;
 
   afterEach(() => {
@@ -476,7 +476,7 @@ describe('RenderMessageContent with client plugins', () => {
             timelineAnswer: true,
             event,
             effectiveEventId: '$message',
-            config: { plugins: { example: { enabled: false } } },
+            config: { plugins: { example: { enabled: false } } } as unknown as ClientConfig,
           })
         );
       });

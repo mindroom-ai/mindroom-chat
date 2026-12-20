@@ -2,7 +2,6 @@ import React, {
   ReactNode,
   createContext,
   useContext,
-  useCallback,
   useRef,
   useState,
   type RefObject,
@@ -15,7 +14,6 @@ import { Chip, IconButton, Modal } from '../../ui/glass/GlassPrimitives';
 import { OverlayLayer } from '../../ui/OverlayLayer';
 import { revealDirectionControls } from '../../ui/directional';
 import { SplitIcon } from '../../ui/panels/panelIcons';
-import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { useViewerFrame } from './viewerFrame';
 import { bytesToSize } from '../../lib/common';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
@@ -26,11 +24,9 @@ import {
   type AttachmentActionStatus,
   type AttachmentSource,
   toPdfObjectUrl,
-  useAttachmentAction,
   useAttachmentObjectUrl,
   useAttachmentSave,
 } from './attachmentDownload';
-import { getFileLanguageName } from './fileTextPreview';
 
 import {
   AttachmentDockContext,
@@ -162,10 +158,10 @@ export function ViewerOverlay({
   );
 }
 
-type OpenButtonProps = ButtonOptions & {
+type OpenButtonProps = Omit<ButtonOptions, 'buttonText'> & {
   body: string;
   status: AttachmentActionStatus;
-  /** The label without `buttonText`, such as "Open File". */
+  /** The non-error label, such as "Open File". */
   defaultText: string;
   iconOnly?: boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
@@ -173,14 +169,13 @@ type OpenButtonProps = ButtonOptions & {
 };
 
 /** Opens a viewer; shows a spinner while the file loads and turns red when that failed. */
-function OpenButton({
+export function OpenButton({
   body,
   status,
   defaultText,
   iconOnly,
   buttonRef,
   onOpen,
-  buttonText,
   errorButtonText,
   buttonSize = 'lg',
 }: OpenButtonProps) {
@@ -210,9 +205,7 @@ function OpenButton({
     );
   }
 
-  const label = failed
-    ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed'))
-    : (buttonText ?? defaultText);
+  const label = failed ? (errorButtonText ?? t('sharedUi.fileContent.loadFailed')) : defaultText;
   return (
     <KitButton
       ref={buttonRef}
@@ -230,84 +223,6 @@ function OpenButton({
   );
 }
 
-/** What a text viewer is rendered with; matches the TextViewer component's props. */
-export type RenderTextViewerProps = {
-  name: string;
-  text: string;
-  langName: string;
-  requestClose: () => void;
-  headerActions?: ReactNode;
-};
-
-type ReadTextFileProps = AttachmentProps &
-  ButtonOptions & {
-    iconOnly?: boolean;
-    renderViewer: (props: RenderTextViewerProps) => ReactNode;
-  };
-
-/** Loads a text attachment and shows it in a viewer, with syntax highlighting by file type. */
-export function ReadTextFile({
-  body,
-  mimeType,
-  url,
-  encInfo,
-  owner,
-  iconOnly,
-  renderViewer,
-  ...buttonOptions
-}: ReadTextFileProps) {
-  const { t } = useTranslation();
-  const opener = useRef<HTMLButtonElement>(null);
-  const [text, setText] = useState<string>();
-  const readText = useCallback((blob: Blob) => blob.text(), []);
-  const source = { owner, url, mimeType, encInfo };
-  const langName = getFileLanguageName(body, mimeType);
-  const [status, read] = useAttachmentAction(source, readText);
-  const close = useCallback(() => setText(undefined), []);
-
-  // The file is fetched once; opening it again reads the kept bytes.
-  const open = () => {
-    read().then(
-      (loaded) => {
-        if (loaded !== undefined) setText(loaded);
-      },
-      () => undefined
-    );
-  };
-
-  return (
-    <>
-      {text !== undefined && (
-        <ViewerOverlay label={body} onClose={close} returnFocusTo={opener}>
-          {renderViewer({
-            name: body,
-            text,
-            langName,
-            headerActions: (
-              <>
-                <AttachmentDownloadChip source={source} name={body} iconOnly />
-                <DockAttachmentButton
-                  descriptor={describeAttachment(source, 'text', body, langName)}
-                />
-              </>
-            ),
-            requestClose: close,
-          })}
-        </ViewerOverlay>
-      )}
-      <OpenButton
-        {...buttonOptions}
-        body={body}
-        status={status}
-        defaultText={t('sharedUi.fileContent.openFile')}
-        iconOnly={iconOnly}
-        buttonRef={opener}
-        onOpen={open}
-      />
-    </>
-  );
-}
-
 /** What a PDF viewer is rendered with; matches the PdfViewer component's props. */
 type RenderPdfViewerProps = {
   name: string;
@@ -317,11 +232,10 @@ type RenderPdfViewerProps = {
   headerActions?: ReactNode;
 };
 
-type ReadPdfFileProps = AttachmentProps &
-  ButtonOptions & {
-    iconOnly?: boolean;
-    renderViewer: (props: RenderPdfViewerProps) => ReactNode;
-  };
+type ReadPdfFileProps = AttachmentProps & {
+  iconOnly?: boolean;
+  renderViewer: (props: RenderPdfViewerProps) => ReactNode;
+};
 
 /** Loads a PDF attachment into an object URL and shows it in a viewer until it closes. */
 export function ReadPdfFile({
@@ -332,7 +246,6 @@ export function ReadPdfFile({
   owner,
   iconOnly,
   renderViewer,
-  ...buttonOptions
 }: ReadPdfFileProps) {
   const { t } = useTranslation();
   const opener = useRef<HTMLButtonElement>(null);
@@ -355,7 +268,6 @@ export function ReadPdfFile({
         </ViewerOverlay>
       )}
       <OpenButton
-        {...buttonOptions}
         body={body}
         status={status}
         defaultText={t('sharedUi.fileContent.openPdf')}

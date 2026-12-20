@@ -1,3 +1,4 @@
+import { floatingChipSurface } from '../../ui/glass/Surface.css';
 import React, {
   ReactNode,
   useCallback,
@@ -362,6 +363,7 @@ export const ImageContent = as<'div', ImageContentProps>(
         {!spoilerRevealed && src && !loadFailed && (
           <CenteredLayer>
             <Chip
+              className={floatingChipSurface({ variant: 'Secondary' })}
               variant="Secondary"
               radii="Pill"
               data-message-disclosure-toggle=""

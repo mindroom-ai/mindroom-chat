@@ -15,6 +15,7 @@ import { PowerLevelsContextProvider } from '../../src/app/matrix/hooks/usePowerL
 import { Sidebar, SidebarStack } from '../../src/app/ui/sidebar/SidebarItem';
 import { ActiveCallTab } from '../../src/app/calls/ActiveCallTab';
 import { CallPanel } from '../../src/app/calls/CallPanel';
+import { CALL_FAILURE_CONTENT_KEY } from '../../src/app/calls/agent/callFailureNotice';
 import { activeCallAtom, type ActiveCall } from '../../src/app/calls/callStore';
 import type { CallParticipant, CallState, RoomCall } from '../../src/app/calls/RoomCall';
 
@@ -24,6 +25,7 @@ import type { CallParticipant, CallState, RoomCall } from '../../src/app/calls/R
 // connected state. Query parameters: `lang` (default en) and `theme` (default light).
 
 const params = new URLSearchParams(window.location.search);
+const showNotices = params.has('notices');
 applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 
 const ROOM_ID = '!payroll-call:matrix.localhost';
@@ -61,6 +63,21 @@ room.currentState.setStateEvents([
 // The room's name comes from its state only once it is recalculated.
 room.recalculate();
 client.store.storeRoom(room);
+if (showNotices) {
+  void room.addLiveEvents(
+    [
+      new MatrixEvent({
+        room_id: ROOM_ID,
+        sender: '@mindroom_helper:matrix.localhost',
+        type: 'm.room.message',
+        event_id: '$voice-failure',
+        origin_server_ts: Date.now(),
+        content: { msgtype: 'm.notice', body: 'No audio device', [CALL_FAILURE_CONTENT_KEY]: {} },
+      }),
+    ],
+    { addToState: false }
+  );
+}
 
 const participant = (userId: string, local: boolean): CallParticipant => ({
   key: `${userId}:DEVICE`,
@@ -81,6 +98,12 @@ const state: CallState = {
   audioBlocked: false,
   devices: {},
   participants: [participant(ME, true), participant(MEMBER, false)],
+  ...(showNotices && {
+    copilotStatus: 'permission',
+    microphoneStopped: true,
+    screenShareStoppedInBackground: true,
+    nativeScreenShareStatus: 'failed',
+  }),
 };
 
 const ignore = async () => undefined;
@@ -94,6 +117,10 @@ const call = {
   setSound: () => undefined,
   setDevice: ignore,
   resumeAudio: ignore,
+  dismissCopilotNotice: () => undefined,
+  dismissStoppedInput: () => undefined,
+  dismissScreenShareNotice: () => undefined,
+  dismissNativeScreenShareStatus: () => undefined,
 } as unknown as RoomCall;
 
 // Everyone may join the room's call: the panel shows no notice about who may.

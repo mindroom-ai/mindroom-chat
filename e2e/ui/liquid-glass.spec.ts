@@ -159,6 +159,12 @@ test('keeps glass buttons at scale none on hover and active under reduced motion
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await button.hover();
   await expect(button).not.toHaveCSS('scale', 'none');
+  await page.mouse.down();
+  try {
+    await expect(button).toHaveCSS('scale', '0.98');
+  } finally {
+    await page.mouse.up();
+  }
 });
 
 test('matches asymmetric corner radii in the optical displacement map', async ({ page }) => {

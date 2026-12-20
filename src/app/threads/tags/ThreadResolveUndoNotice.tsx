@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { SquareButton } from '../../ui/kit/Button.css';
 import { KitButton } from '../../ui/kit/Button';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ShortcutKeys, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { revealDirectionControls } from '../../ui/directional';
-import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
+import { Surface } from '../../ui/glass/GlassPrimitives';
 import {
   NOTICE_LEAVE_MS,
   bottomNoticeSlotAtom,
@@ -121,6 +122,7 @@ export function ThreadResolveUndoNotice() {
         </Text>
       )}
       <KitButton
+        size="sm"
         pill
         fill="Soft"
         tone="primary"
@@ -134,17 +136,16 @@ export function ThreadResolveUndoNotice() {
         </Text>
         {shortcut && <ShortcutKeys id={shortcut} />}
       </KitButton>
-      <IconButton
-        type="button"
-        size="300"
-        radii="Pill"
+      <KitButton
+        size="sm"
+        pill
         fill="None"
-        className={css.Control}
+        className={SquareButton}
         aria-label={t('mindroomUi.notices.dismiss')}
         onClick={dismiss}
       >
         <Icon size="100" src={Icons.Cross} aria-hidden="true" />
-      </IconButton>
+      </KitButton>
     </Surface>,
     slot
   );

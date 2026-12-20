@@ -169,7 +169,7 @@ const register = ({
   const details = source?.threadDetails;
   const threadSlot = source?.threadHeaderSlot;
   registerPluginTranslations(id, source?.translations);
-  return Object.freeze({
+  return Object.freeze<RegisteredPlugin>({
     id,
     tag: `${id}@${version}`,
     displayName,

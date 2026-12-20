@@ -269,8 +269,7 @@ export const CancelBar = style({
   ...flexCol(config.space.S200),
   ...toneSurface(color.Critical),
 });
-const wideColGap = { columnGap: `max(${config.space.S300}, 12px)` } as const;
-export const CancelBarActions = style([actionRowBase, wideColGap]);
+export const CancelBarActions = style([actionRowBase, { gap: config.space.S200 }]);
 export const CancelError = style({
   color: color.Critical.OnContainer,
   fontWeight: config.fontWeight.W600,
@@ -283,9 +282,12 @@ export const CancelSentBar = style({
 export const NoticeBar = style({ ...panelBoxBase, ...toneSurface(color.Warning) });
 
 export const ActionsRow = style([actionRowBase, { justifyContent: 'space-between' }]);
-export const ActionsPrimary = style(actionRowBase);
+export const ActionsPrimary = CancelBarActions;
 // The native icon still reaches into the fixed gaps, even when rems shrink at low zoom.
-export const ActionsSecondary = style([actionRowBase, wideColGap, { marginInlineStart: 'auto' }]);
+export const ActionsSecondary = style([
+  actionRowBase,
+  { columnGap: `max(${config.space.S300}, 12px)`, marginInlineStart: 'auto' },
+]);
 
 export const CompactAction = style({
   maxInlineSize: '100%',

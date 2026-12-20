@@ -1,9 +1,25 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
+import { ButtonFace } from '../../ui/kit/Button.css';
+import { MIN_TARGET } from '../../ui/styles/touchTarget';
 import { corner } from '../../ui/styles/corners';
 
-export const PasswordSubmit = style({ minBlockSize: toRem(40) });
+const coarse = '(pointer: coarse)';
+const signInHeight = toRem(44);
+const coarseSignInHeight = `max(${MIN_TARGET}, ${signInHeight})`;
+
+/** The sign-in screen uses a taller control than a compact toolbar action. */
+export const SignInAction = style({
+  maxInlineSize: '100%',
+  selectors: { '&&': { minBlockSize: signInHeight, paddingInline: '1rem' } },
+  '@media': {
+    [coarse]: { selectors: { '&&&&&': { minBlockSize: coarseSignInHeight } } },
+  },
+});
+globalStyle(`button.${SignInAction} > .${ButtonFace}`, {
+  '@media': { [coarse]: { minBlockSize: coarseSignInHeight, paddingInline: '1rem' } },
+});
 
 const mist = (strength: number) =>
   `color-mix(in srgb, ${color.Background.Container} ${strength}%, transparent)`;

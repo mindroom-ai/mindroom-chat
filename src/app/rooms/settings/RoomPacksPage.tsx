@@ -1,11 +1,12 @@
 import { KitButton } from '../../ui/kit/Button';
 import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
+import { FieldCompanionButton, SquareButton } from '../../ui/kit/Button.css';
+import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import React, { type FormEvent, useMemo, useState } from 'react';
 import { Box, Icon, Icons, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { PackAvatar } from '../../emoji/packs/PackMetaEditor';
 import { SettingTile } from '../../ui/SettingTile';
@@ -79,8 +80,9 @@ function NewPackForm({
       description={t(`${PACKS}.addYourOwnEmojiAndStickerPack`)}
     >
       <Box as="form" gap="200" alignItems="Center" onSubmit={create}>
-        <Box grow="Yes" direction="Column">
+        <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
           <TextField
+            className={FieldCompanion}
             value={name}
             onChange={(evt) => setName(evt.currentTarget.value)}
             aria-label={t(`${PACKS}.name`)}
@@ -88,7 +90,12 @@ function NewPackForm({
             size="sm"
           />
         </Box>
-        <KitButton type="submit" tone="success" disabled={!trimmed || creating}>
+        <KitButton
+          className={FieldCompanionButton}
+          type="submit"
+          tone="success"
+          disabled={!trimmed || creating}
+        >
           <Text as="span" size="B300">
             {t(`${PACKS}.create`)}
           </Text>
@@ -127,7 +134,7 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
       after={
         <Box gap="200" alignItems="Center">
           {!marked && (
-            <KitButton onClick={onView}>
+            <KitButton className={FieldCompanionButton} onClick={onView}>
               <Text as="span" size="B300">
                 {t(`${PACKS}.view`)}
               </Text>
@@ -135,22 +142,22 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
           )}
           {canEdit &&
             (marked ? (
-              <KitButton onClick={onToggleMark}>
+              <KitButton className={FieldCompanionButton} onClick={onToggleMark}>
                 <Text as="span" size="B300">
                   {t('sharedUi.imageTile.undo')}
                 </Text>
               </KitButton>
             ) : (
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Critical"
+              <KitButton
+                className={`${FieldCompanionButton} ${SquareButton}`}
+                tone="critical"
+                fill="None"
                 aria-label={t(`${PACKS}.deletePack`, { name })}
                 title={t(`${PACKS}.delete`)}
                 onClick={onToggleMark}
               >
                 <Icon size="50" src={Icons.Delete} />
-              </IconButton>
+              </KitButton>
             ))}
         </Box>
       }

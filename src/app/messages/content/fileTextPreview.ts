@@ -127,7 +127,8 @@ const isGenericTextMime = (mime: string): boolean =>
 
 export type StructuredTextKind = 'csv' | 'tsv' | 'json' | 'jsonl';
 export const MAX_XLSX_PREVIEW_BYTES = 25 * 1024 * 1024;
-export const MAX_STRUCTURED_TEXT_BYTES = 10 * 1024 * 1024;
+// All full text previews, including raw fallbacks, must enforce this limit before decoding.
+export const MAX_TEXT_PREVIEW_BYTES = 10 * 1024 * 1024;
 
 export function getStructuredTextKind(
   fileName: unknown,

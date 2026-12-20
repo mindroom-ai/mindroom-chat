@@ -72,7 +72,7 @@ import {
   SidebarItemBadge,
   SidebarStack,
 } from '../ui/sidebar/SidebarItem';
-import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { glassDenseOverBackdrop, glassSurface } from '../ui/styles/Glass.css';
 import {
   SAMPLE_ROOM_ID,
   sampleActivityTs,
@@ -560,6 +560,7 @@ function Composer({ scene, phone, live }: Omit<RoomProps, 'now'>) {
               label={t('composer.sendMessage')}
               icon={Icons.Send}
               variant="Primary"
+              className={glassSurface({ level: 'control', variant: 'Primary' })}
               directional
               onPress={nothing}
             />
