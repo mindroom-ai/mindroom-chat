@@ -1,5 +1,11 @@
 import { RoomEvent, Track, type LocalTrackPublication } from 'livekit-client';
-import { ClientEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  ConnectionError,
+  HTTPError,
+  RoomStateEvent,
+  safeGetRetryAfterMs,
+} from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import {
@@ -43,6 +49,12 @@ export type CopilotStatus =
   | 'camera-paused'
   | 'live-unconfirmed'
   | 'stopped';
+
+const CONSENT_STARTUP_MS = 15_000;
+const retryableStart = (error: unknown) =>
+  error instanceof ConnectionError ||
+  (error instanceof HTTPError &&
+    (error.httpStatus === 429 || (error.httpStatus !== undefined && error.httpStatus >= 500)));
 
 const pickerFailure = (code: string | boolean) => {
   if (code === 'live-timeout') return 'live-unconfirmed';
@@ -291,7 +303,7 @@ export class CopilotShare {
       this.nativeVideoSelected = mode === 'openai_live_video';
       if (!this.id || !this.check()) return;
       if (this.nativeVideoSelected) this.startupFailure = 'live-unconfirmed';
-      this.setDeadline(ios ? 60_000 : 15_000);
+      this.setDeadline(ios ? 60_000 : CONSENT_STARTUP_MS);
       this.options.publishing(mode, kind);
       // Discovering a previously untracked agent can itself emit device and trust updates.
       // Pin the signed device, then recheck it under the listeners before publishing.
@@ -320,7 +332,7 @@ export class CopilotShare {
           : await this.publishCanvas();
       if (!this.check()) return;
       if (!trackSid || !visualTrackSid.test(trackSid)) return this.lost();
-      if (ios) this.setDeadline(15_000);
+      if (ios) this.setDeadline(CONSENT_STARTUP_MS);
       const consent = {
         roomId: room.roomId,
         deviceId: pair.device,
@@ -340,10 +352,6 @@ export class CopilotShare {
             }
           : consent;
       await this.sendConsent(request);
-      if (this.check()) {
-        this.consentSent = true;
-        this.pull();
-      }
     } catch {
       this.lost();
     }
@@ -383,6 +391,7 @@ export class CopilotShare {
     const current = () => this.ack === 'waiting' && this.check();
     const { mx, media, ios, encrypted } = this.options;
     if (!current()) return;
+    let retryIn = 2000;
     try {
       if (ios && encrypted && this.readiness === 'waiting') {
         const { runtime } = this;
@@ -422,10 +431,18 @@ export class CopilotShare {
       await (this.sending = this.nativeStart
         ? sendScreenConsent(mx, consent, current, this.nativeStart.signal)
         : sendScreenConsent(mx, consent, current));
-      if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), 2000);
-    } catch {
-      if (current()) this.stop('agent');
+      if (!this.consentSent && this.check()) {
+        this.consentSent = true;
+        this.pull();
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (!this.nativeStart || !retryableStart(error)) return this.stop('agent');
+      retryIn = Math.max(retryIn, safeGetRetryAfterMs(error, retryIn));
+      // An undelivered Start is not a peer that failed to confirm. Keep the same grant.
+      if (!this.consentSent) this.setDeadline(retryIn + CONSENT_STARTUP_MS);
     }
+    if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), retryIn);
   }
 
   private onReply = (event: ReceivedToDeviceMessage) => {

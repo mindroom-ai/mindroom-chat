@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   ClientEvent,
+  ConnectionError,
+  HTTPError,
   RoomStateEvent,
   SyncState,
   type MatrixClient,
@@ -4298,7 +4300,7 @@ describe('agent-only screen publishing', () => {
   it.each(['resume', 'Stop'])(
     'does not block %s on a stalled revocation after backgrounding',
     async (action) => {
-      const { call, grant, open, reply, tick, acknowledge, unpublishTrack } =
+      const { call, events, grant, open, reply, tick, acknowledge, unpublishTrack } =
         await acknowledgedNativeCamera();
       const old = grant();
       const revocation = pending<void>();
@@ -4326,6 +4328,9 @@ describe('agent-only screen publishing', () => {
 
       setVisibility('visible');
       setAppActive(true);
+      events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+        nextSyncToken: 'foreground',
+      });
       await tick(10_000);
       expect(open).toHaveBeenCalledOnce(); // The LiveKit release still fences a new capture.
       expect(call.getState().agentScreenAvailable).toBe(false);
@@ -4426,10 +4431,48 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
+  it('does not reopen on the old Matrix snapshot after foregrounding', async () => {
+    const { call, events, open, publishTrack, roomEvents, rules, tick } =
+      await acknowledgedNativeCamera();
+    setAppActive(false);
+    setVisibility('hidden');
+    await tick(180_000);
+    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+      nextSyncToken: 'while-hidden',
+    });
+    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
+    setVisibility('visible');
+    setAppActive(true);
+    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+      nextSyncToken: 'cached',
+      fromCache: true,
+    });
+    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+      nextSyncToken: 'catching-up',
+      catchingUp: true,
+    });
+    await tick(5000);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    expect(open).toHaveBeenCalledOnce();
+    expect(publishTrack).toHaveBeenCalledOnce();
+
+    // The pending server sync applies room state before announcing its completed batch.
+    rules.mockReturnValue({ join_rule: 'public' });
+    roomEvents.emit(RoomStateEvent.Events);
+    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+      nextSyncToken: 'foreground',
+    });
+    await tick(5000);
+    expect(call.getState().visualSource).toBeUndefined();
+    expect(open).toHaveBeenCalledOnce();
+    expect(publishTrack).toHaveBeenCalledOnce();
+    await call.leave();
+  });
+
   it.each([true, false])(
     'resumes the exact flipped lens after minutes hidden (visible first: %s)',
     async (visibleFirst) => {
-      const { call, open, tick, acknowledge, mute } = await acknowledgedNativeCamera();
+      const { call, events, open, tick, acknowledge, mute } = await acknowledgedNativeCamera();
       const front = syntheticCamera('user');
       open.mockResolvedValueOnce(front.stream);
       await call.flipAgentCamera();
@@ -4451,6 +4494,11 @@ describe('agent-only screen publishing', () => {
       open.mockResolvedValueOnce(next.stream);
       if (visibleFirst) setAppActive(true);
       else setVisibility('visible');
+      await tick(1000);
+      expect(open).toHaveBeenCalledTimes(2);
+      events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+        nextSyncToken: 'foreground',
+      });
       await tick(1000);
       await acknowledge();
       expect(open).toHaveBeenLastCalledWith({
@@ -4711,6 +4759,39 @@ describe('agent-only screen publishing', () => {
       await tick(1000);
       if (reason === 'interrupt') await acknowledge();
       else expect(open).toHaveBeenCalledTimes(2);
+      await call.leave();
+    }
+  );
+
+  it.each([
+    { error: new ConnectionError('network changed'), failures: 1 },
+    { error: new HTTPError('temporarily unavailable', 503), failures: 9 },
+  ])(
+    'retries a transient resumed Start on the same grant ($failures failed sends)',
+    async ({ error, failures }) => {
+      const { call, canvases, grant, open, publishTrack, tick, acknowledge } =
+        await acknowledgedNativeCamera();
+      setAppActive(false);
+      await tick();
+      open.mockResolvedValueOnce(syntheticCamera('environment').stream);
+      const send = vi.mocked(sendScreenConsent);
+      for (let n = 0; n < failures; n += 1) send.mockRejectedValueOnce(error);
+      setAppActive(true);
+      await tick(1000);
+      const fresh = grant();
+      const canvas = defined(canvases.at(-1), 'resume canvas');
+      expect(call.getState().visualSource).toBe('camera');
+      expect(call.getState().copilotShare).toBeUndefined();
+      expect(canvas.requestFrame).not.toHaveBeenCalled();
+
+      await tick(failures * 2000);
+      const starts = send.mock.calls.filter(([, consent]) => consent.active).map(([, c]) => c);
+      expect(starts.slice(1)).toEqual(Array.from({ length: failures + 1 }, () => fresh));
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(publishTrack).toHaveBeenCalledTimes(2);
+      expect(canvas.requestFrame).not.toHaveBeenCalled();
+      await acknowledge();
+      expect(canvas.requestFrame).toHaveBeenCalledOnce();
       await call.leave();
     }
   );
