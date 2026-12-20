@@ -8,6 +8,7 @@ import {
   signedModelDevices,
   type ModelRuntime,
 } from '../matrix/runtimeDeviceTrust';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import type { CopilotCaptureBridge, CopilotCaptureMode } from '../lib/desktopBridge';
 import type { LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
@@ -89,9 +90,12 @@ export class CopilotShare {
   private sourceAdmission: 'waiting' | 'admitting' | 'admitted' = 'waiting';
 
   private sending?: Promise<void>;
+  private readonly nativeStart?: AbortController;
   released?: Promise<unknown>;
 
-  constructor(private readonly options: CopilotShareOptions) {}
+  constructor(private readonly options: CopilotShareOptions) {
+    if (options.nativeCamera) this.nativeStart = new AbortController();
+  }
 
   check = (): boolean => {
     if (this.closed || (this.options.nativeCamera && !this.options.nativeCamera.current()))
@@ -415,7 +419,9 @@ export class CopilotShare {
         this.consent = consent;
         mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
       }
-      await (this.sending = sendScreenConsent(mx, consent, current));
+      await (this.sending = this.nativeStart
+        ? sendScreenConsent(mx, consent, current, this.nativeStart.signal)
+        : sendScreenConsent(mx, consent, current));
       if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), 2000);
     } catch {
       if (current()) this.stop('agent');
@@ -567,22 +573,28 @@ export class CopilotShare {
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     window.removeEventListener('pagehide', this.lost);
     if (this.id && !this.camera && !this.sender) void capture?.stop(this.id).catch(() => undefined);
-    const release = () => this.publication && this.unpublish(this.publication);
-    const revoke = () => {
-      if (!this.consent) return undefined;
-      const { parentKeyIndex: _index, ...revocation } = this.consent;
-      return sendScreenConsent(mx, { ...revocation, active: false }).catch(() => undefined);
-    };
-    if (this.options.nativeCamera) {
-      // Stop pixels now. Drain publication and order the revocation behind any in-flight Start.
-      this.released = Promise.all([
-        release(),
-        this.sending ? this.sending.catch(() => undefined).then(revoke) : revoke(),
-      ]);
-    } else {
-      void release();
-      void revoke();
-    }
+    const release = this.publication && this.unpublish(this.publication);
+    const revoke = this.revokeConsent().catch(() => undefined);
+    if (this.options.nativeCamera) this.released = Promise.all([release, revoke]);
     ended(reason, cause);
+  }
+
+  private async revokeConsent() {
+    if (!this.consent) return;
+    const { mx } = this.options;
+    const { parentKeyIndex: _index, ...consent } = this.consent;
+    const revoke = { ...consent, active: false };
+    if (!this.nativeStart) return sendScreenConsent(mx, revoke);
+
+    // Cancel Start before Stop so it cannot dispatch later from Olm or token refresh.
+    // The agent tombstones Stop's exact tuple even if an already-dispatched Start is in flight.
+    this.nativeStart.abort();
+    await this.sending?.catch(() => undefined);
+    const deadline = abortDeadline(3000);
+    try {
+      await sendScreenConsent(mx, revoke, undefined, deadline.signal);
+    } finally {
+      deadline.stop();
+    }
   }
 }

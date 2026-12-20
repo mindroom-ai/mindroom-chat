@@ -35,7 +35,7 @@ export class NativeAgentCamera {
     private readonly stamp: string,
     private readonly device: string,
     private selection: MediaTrackConstraints,
-    private readonly showPaused: () => void,
+    private readonly showPending: (status: 'camera-paused' | 'publishing') => void,
     private readonly ended: (reason?: CopilotStatus, drain?: Promise<unknown>) => void
   ) {}
 
@@ -137,13 +137,11 @@ export class NativeAgentCamera {
     await attempt.start(this.selection);
   }
 
-  switchCamera(selection: MediaTrackConstraints) {
-    const attempt = this.attempt;
-    const { facingMode } = selection;
-    if (!attempt || this.work || typeof facingMode !== 'object' || !('exact' in facingMode))
-      return undefined;
-    this.selection = selection;
-    return this.run(() => attempt.switchCamera(selection));
+  flipCamera(facing: 'user' | 'environment') {
+    if (!this.attempt) return;
+    this.selection = { facingMode: { exact: facing } };
+    this.retire();
+    if (!this.closed && !this.paused) this.showPending('publishing');
   }
 
   private run<T>(task: () => Promise<T>) {
@@ -180,7 +178,7 @@ export class NativeAgentCamera {
     if (!this.paused) recordDeepTraceEvent('calls.agent_camera.interrupted');
     this.paused = true;
     this.retire();
-    if (changed && !this.closed) this.showPaused();
+    if (changed && !this.closed) this.showPending('camera-paused');
   }
 
   private pageHidden = () => this.stop(undefined, 'hidden');

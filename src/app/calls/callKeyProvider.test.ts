@@ -321,6 +321,45 @@ describe('screen consent', () => {
     );
   });
 
+  const cameraConsent = { ...consent, mode: 'openai_live_video', source: 'camera' } as const;
+
+  it('cancels a stalled authenticated send without changing the Olm recipient or wire format', async () => {
+    const { mx, sendToDevice } = clientKnowing(true);
+    const authedRequest = vi.fn(() => new Promise(() => undefined));
+    Object.assign(mx, { http: { authedRequest }, makeTxnId: () => 'txn/one' });
+    const controller = new AbortController();
+    const { signal } = controller;
+    const sending = sendScreenConsent(mx, cameraConsent, undefined, signal);
+    await vi.waitFor(() => expect(authedRequest).toHaveBeenCalledOnce());
+    expect(authedRequest).toHaveBeenCalledWith(
+      'PUT',
+      '/sendToDevice/m.room.encrypted/txn%2Fone',
+      undefined,
+      { messages: { [agent.userId]: { [agent.deviceId]: { ciphertext: 'olm' } } } },
+      { abortSignal: signal }
+    );
+    const cancelled = expect(sending).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    await cancelled;
+    expect(sendToDevice).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch consent when Olm completes after cancellation', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    const controller = new AbortController();
+    let finish!: (batch: ReturnType<typeof batchFor>) => void;
+    encryptToDeviceMessages.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const authedRequest = vi.fn();
+    Object.assign(mx, { http: { authedRequest }, makeTxnId: () => 'txn' });
+    const sending = sendScreenConsent(mx, cameraConsent, undefined, controller.signal);
+    controller.abort();
+    await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
+    finish(batchFor(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(authedRequest).not.toHaveBeenCalled();
+    expect(sendToDevice).not.toHaveBeenCalled();
+  });
+
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
     const { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice } = clientKnowing(
       false,

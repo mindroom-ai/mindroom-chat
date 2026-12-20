@@ -1,7 +1,8 @@
 import { BaseKeyProvider, createKeyMaterialFromBuffer } from 'livekit-client';
-import { EventType, type MatrixClient } from 'matrix-js-sdk';
+import { EventType, Method, type MatrixClient } from 'matrix-js-sdk';
 import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { isRecord } from '../lib/isRecord';
+import { untilAborted } from '../lib/mindroomRequestError';
 import type { IosScreenSource } from './nativeScreenShare';
 
 /**
@@ -150,12 +151,13 @@ export const sendScreenConsent = (
     active,
     parentKeyIndex,
   }: ScreenConsent,
-  current?: () => boolean
+  current?: () => boolean,
+  signal?: AbortSignal
 ) => {
   const derived = active && mediaE2EE && (source === 'ios_app' || source === 'ios_screen');
   if (derived && !validMediaKeyIndex(parentKeyIndex))
     return Promise.reject(new Error('Invalid parent key index'));
-  return sendCallDeviceEvent(
+  const delivery = sendCallDeviceEvent(
     mx,
     to,
     mode ? 'io.mindroom.screen_share.v2' : 'io.mindroom.screen_share.v1',
@@ -170,8 +172,10 @@ export const sendScreenConsent = (
       // Omitting media_e2ee always means encrypted media.
       ...(mediaE2EE === false ? { media_e2ee: false } : {}),
     },
-    current
+    current,
+    signal
   );
+  return untilAborted(delivery, signal);
 };
 
 export const validMediaKeyIndex = (index: number | undefined): index is number =>
@@ -182,7 +186,8 @@ async function sendCallDeviceEvent(
   to: CallKeyDelivery['to'],
   type: string,
   payload: Record<string, unknown>,
-  current?: () => boolean
+  current?: () => boolean,
+  signal?: AbortSignal
 ) {
   const cryptoApi = mx.getCrypto();
   if (!cryptoApi) throw new Error('No crypto for a call event');
@@ -198,6 +203,7 @@ async function sendCallDeviceEvent(
   };
 
   const requireCurrent = () => {
+    signal?.throwIfAborted();
     if (current && !current()) throw new Error('Call ended');
   };
   requireCurrent();
@@ -212,9 +218,20 @@ async function sendCallDeviceEvent(
     requireCurrent();
   }
   if (!encrypted) throw new Error(`No known device ${to.deviceId} of ${to.userId} for a call key`);
-  await mx.sendToDevice(
-    encrypted.eventType,
-    new Map([[to.userId, new Map([[to.deviceId, encrypted.content]])]])
-  );
+  if (signal) {
+    // sendToDevice does not expose cancellation, including for requests delayed by token refresh.
+    await mx.http.authedRequest(
+      Method.Put,
+      `/sendToDevice/${encrypted.eventType}/${encodeURIComponent(mx.makeTxnId())}`,
+      undefined,
+      { messages: { [to.userId]: { [to.deviceId]: encrypted.content } } },
+      { abortSignal: signal }
+    );
+  } else {
+    await mx.sendToDevice(
+      encrypted.eventType,
+      new Map([[to.userId, new Map([[to.deviceId, encrypted.content]])]])
+    );
+  }
   requireCurrent();
 }

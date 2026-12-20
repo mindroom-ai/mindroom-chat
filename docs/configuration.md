@@ -261,6 +261,7 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   Camera sharing has no stills fallback.
   In the native iOS app, choose the front or rear camera before sharing.
   If iOS interrupts the camera or you switch apps, Chat pauses camera sharing and automatically resumes the same camera when it is available again in the same private call.
+  Flipping the camera in the native iOS app clears the old preview and waits for the agent to acknowledge video from the newly selected lens before showing it as live.
   Chat does not send camera video in the iOS background.
   **Stop Camera** is available while paused and cancels automatic resume.
   Ending or rejoining the call, reloading, or losing the private sharing conditions also cancels automatic resume.

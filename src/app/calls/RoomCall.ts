@@ -1567,6 +1567,7 @@ export class RoomCall {
     if (!share || !this.state.copilotShare || (facing !== 'user' && facing !== 'environment'))
       return;
     const target = facing === 'user' ? 'environment' : 'user';
+    if (share instanceof NativeAgentCamera) return share.flipCamera(target);
     const settings = await share.switchCamera({ facingMode: { exact: target } });
     if (!settings || this.copilot !== share || !this.state.copilotShare) return;
     const videoinput = settings.deviceId || undefined;
@@ -1657,9 +1658,9 @@ export class RoomCall {
             binding.stamp,
             binding.peer.deviceId,
             camera,
-            () =>
+            (copilotStatus) =>
               this.update({
-                copilotStatus: 'camera-paused',
+                copilotStatus,
                 copilotShare: undefined,
                 cameraPreview: undefined,
                 cameraFacing: undefined,
@@ -1780,7 +1781,7 @@ export class RoomCall {
     if (kind === 'videoinput' && this.isAgentCall()) {
       if (this.state.visualSource === 'camera') {
         const share = this.copilot;
-        if (!share || !this.state.copilotShare) return;
+        if (!(share instanceof CopilotShare) || !this.state.copilotShare) return;
         if (
           !(await share.switchCamera(cameraConstraints({ videoinput: deviceId }))) ||
           this.copilot !== share
