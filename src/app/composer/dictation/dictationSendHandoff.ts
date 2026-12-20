@@ -247,10 +247,7 @@ export const handoffComposerDictationSend = (
   const pendingMarks = editor.marks ? { ...editor.marks } : null;
   const savedSelection =
     params.savedSelection ?? (editor.selection ? structuredClone(editor.selection) : null);
-  const staged = attachments.snapshot().staged;
-  const batch = params.recovery?.adopted
-    ? attachments.claim(staged, 'retain-unready')
-    : attachments.claim(staged.filter(isUploadItemReady));
+  const batch = attachments.claim(attachments.snapshot().staged, { captionKey: params.recovery?.key });
   const rootModel =
     !ask &&
     !params.forkFrom &&
@@ -679,10 +676,7 @@ export const startDetachedDictationSend = (
       restoreAndSettle(preparedStaged.status === 'ready' ? input.docSnapshot : mergedFallback);
       return;
     }
-    if (isDeferredSend) {
-      const rejected = batch.sendItems.filter((item) => !preparedStaged.items.includes(item));
-      batch.update(batch.items.filter((item) => !rejected.includes(item)));
-    }
+    if (isDeferredSend) batch.retainPrepared(new Set(preparedStaged.items.map(({ file }) => file)));
 
     const effectiveRootModel =
       skipsRootModel(textContent) && preparedStaged.items.length === 0
@@ -893,23 +887,26 @@ export const startDetachedDictationSend = (
           sendCommitted = true;
           setEntryStatus('sending');
         }
+        const capturedDraft = {
+          fragment: isDeferredSend ? [] : mergedFallback,
+          recovery: input.recovery,
+          externalVoice: isDeferredSend ? readyVoiceItem.originalFile : undefined,
+        };
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
           rootModel: createdThreadId ? null : (input.rootModel ?? null),
           batch,
           completeWithinCall: isDeferredSend,
-          capturedDraft: {
-            fragment: isDeferredSend ? [] : mergedFallback,
-            recovery: input.recovery,
-            externalVoice: isDeferredSend ? readyVoiceItem.originalFile : undefined,
-          },
+          capturedDraft,
           onTextConsumed: isDeferredSend
             ? (unsent, stop) => {
                 // On exit the empty fallback still distinguishes an unsent caption from a sent one.
                 if (stop !== 'dispose' || unsent === undefined) return;
                 sendSessionOwnsDraft = false;
                 // Once the WAV is delivered, the caption is the only copy of those missing words.
-                restoreDocOnAccountSwitch(voiceCommitted ? mergedFallback : undefined);
+                restoreDocOnAccountSwitch(
+                  voiceCommitted && !input.recovery?.adopted ? mergedFallback : undefined
+                );
               }
             : undefined,
           onUploadSent: isDeferredSend
@@ -918,6 +915,7 @@ export const startDetachedDictationSend = (
                   createdThreadId = rootEventId;
                 }
                 if (item.file === readyVoiceItem.file) {
+                  if (input.recovery?.adopted) capturedDraft.fragment = mergedFallback;
                   commitVoice();
                 } else {
                   const paste = item.metadata.mindroomPasteAttachment;
@@ -938,15 +936,16 @@ export const startDetachedDictationSend = (
         if (isDeferredSend && !voiceCommitted) {
           sendSessionOwnsDraft = false;
           if (isLive()) {
+            const retry = batch.reclaim(readyVoiceItem.file);
             batch.settle();
-            batch = attachments.claim(batch.items.filter((item) => item !== readyVoiceItem));
+            batch = retry;
             keepFailedOnError = true;
             sendCommitted = false;
             markFailed(describeVoiceFallbackError(error));
           } else {
             cleanupInterruptedVoiceSend();
           }
-        } else if (textContent && isLive()) {
+        } else if (textContent && isLive() && !input.recovery?.adopted) {
           restoredCaption = true;
           restoreTextFragment(mergedFallback);
         }

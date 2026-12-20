@@ -470,7 +470,7 @@ export const useRoomInputVoice = ({
         }
         const { room } = liveContext;
         const batch = composerBundle?.batch;
-        const toPrepare = (batch?.items ?? []).filter(
+        const toPrepare = (batch?.sendItems ?? []).filter(
           (item) => deferredDraft || needsUploadEncryption(room, item)
         );
         if (toPrepare.length) {
@@ -486,7 +486,7 @@ export const useRoomInputVoice = ({
           Boolean(item.encInfo) === liveRoomEncrypted &&
           store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
           item.file.size < allowUploadSize;
-        const getEligibleCompanionItems = () => (batch?.items ?? []).filter(canSendCompanion);
+        const getEligibleCompanionItems = () => (batch?.sendItems ?? []).filter(canSendCompanion);
         let eligibleCompanionItems = getEligibleCompanionItems();
         const hasWorkBesideVoice = () =>
           composerBundle &&
@@ -550,7 +550,7 @@ export const useRoomInputVoice = ({
               result.status === 'fulfilled' && result.value ? [result.value.file] : []
             )
           );
-          const uploadedCompanions = batch.items.filter(({ file }) => uploadedFiles.has(file));
+          const uploadedCompanions = batch.sendItems.filter(({ file }) => uploadedFiles.has(file));
           if (
             hasMissingPasteAttachmentForText(
               composerBundle.textContent,
@@ -563,10 +563,8 @@ export const useRoomInputVoice = ({
               'upload'
             );
           }
-          batch.update([
-            ...(composerBundle.draft?.recovery?.adopted ? batch.items : uploadedCompanions),
-            fileItem,
-          ]);
+          batch.retainPrepared(uploadedFiles);
+          batch.update([...batch.items, fileItem]);
           try {
             composerBundle.handedOff = true;
             await startSendSession({
@@ -688,7 +686,7 @@ export const useRoomInputVoice = ({
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
       const recovery = content ? captureAdopted?.() : undefined;
-      const companionItems = recovery?.adopted ? staged : staged.filter(isUploadItemReady);
+      const batch = attachmentAccess.claim(staged, { captionKey: recovery?.key });
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
@@ -696,10 +694,10 @@ export const useRoomInputVoice = ({
         textContent: content,
         midTurnMode,
         draft: content ? { fragment: snapshotText(), recovery } : undefined,
-        batch: attachmentAccess.claim(companionItems),
+        batch,
         stagedList,
         hasVisibleFiles,
-        releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
+        releasePasteProtection: attachmentAccess.protectPasteItems(batch.sendItems),
         composerReset: false,
         handedOff: false,
         pastesMissing,

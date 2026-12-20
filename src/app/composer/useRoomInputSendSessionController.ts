@@ -82,7 +82,7 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import { settleUploadDraft } from './recoverUploadDraft';
+import { companionRemainder, settleUploadDraft } from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -792,8 +792,18 @@ export const useRoomInputSendSessionController = ({
 
   const sendSessionText = useCallback(
     async (session: SendSession, sendSlot?: SendSlot) => {
-      if (!session.textContent) return;
+      if (!session.textContent) {
+        if (!sendSlot) session.batch?.settle();
+        return;
+      }
       if (!canSendSession(session)) throw new BeforeSendRefusedError();
+
+      if (session.draft?.recovery?.adopted && companionRemainder(session.batch, session.draft.externalVoice).length) {
+        if (session.pending) session.pending.finish('restore');
+        else if (sendSlot) clearSendSession(mx, sendSlot, 'restore');
+        else rollbackSession(mx, session, 'restore', true);
+        return;
+      }
 
       const processing = sendSlot?.processing;
       const { content, relation, settleFork } = await placeMessage(session, session.textContent);
@@ -875,6 +885,7 @@ export const useRoomInputSendSessionController = ({
       session.textPending = false;
       consumeSessionText(session);
       if (canSendSession(session)) clearReplyDraftForSession(session);
+      if (!sendSlot) session.batch?.settle();
     },
     [mx]
   );
@@ -1035,12 +1046,11 @@ export const useRoomInputSendSessionController = ({
               const batch = session.batch;
               if (
                 batch &&
-                ((recovery?.adopted && batch.sendItems.length > 0) ||
-                  hasMissingPasteAttachmentForText(
-                    session.textContent,
-                    batch.pastes,
-                    batch.pastes.filter((item) => session.sentFiles.has(item.originalFile))
-                  ))
+                hasMissingPasteAttachmentForText(
+                  session.textContent,
+                  batch.pastes,
+                  batch.pastes.filter((item) => session.sentFiles.has(item.originalFile))
+                )
               ) {
                 if (session.pending) session.pending.finish('restore');
                 else clearSendSession(mx, sendSlot, 'restore');
@@ -1294,12 +1304,12 @@ export const useRoomInputSendSessionController = ({
         if (!pending && isSessionStalled(existingSession)) {
           // The session waits for the person to retry an attachment; the text does not wait
           // with it and gets its row at once.
-          batch?.settle();
           const session = createSendSession(nextContext, [], {
             textContent,
             midTurnMode: resolvedMidTurnMode,
             rootModel: nextRootModel,
             draft,
+            batch,
             composerContext: targetComposerContext,
             failFast: false,
             beforeSend,
@@ -1309,7 +1319,7 @@ export const useRoomInputSendSessionController = ({
           });
           const sending = activeSlot.textsBeside.then(() =>
             sendSessionText(session).catch(() => {
-              rollbackSession(mx, session, canSendSession(session) ? 'restore' : 'dispose');
+              rollbackSession(mx, session, canSendSession(session) ? 'restore' : 'dispose', true);
             })
           );
           activeSlot.textsBeside = sending;

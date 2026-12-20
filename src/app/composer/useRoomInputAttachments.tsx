@@ -346,7 +346,7 @@ export const useRoomInputAttachments = ({
         const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
         store.set(getTargetAtom(target), { type: 'REPLACE', item, replacement: next });
       },
-      claim: (items, mode) => claimAttachmentBatch(store, items, boardAccess, mode),
+      claim: (items, companions) => claimAttachmentBatch(store, items, boardAccess, companions),
       protectPasteItems,
       subscribe: (listener) => {
         let subscribed = true;
@@ -551,7 +551,7 @@ export const useRoomInputAttachments = ({
     const ready = atom((get) => {
       if (get(pendingUploadRecoveryWritesAtom).some(({ key }) => key === draftKey)) return false;
       if (get(blockedCaption).length) return get(eligibility) === 'empty';
-      return !!get(parked) && (!durable || get(eligibility) === 'empty');
+      return Boolean(get(parked)?.items.length) && (!durable || get(eligibility) === 'empty');
     });
     let disposed = false;
     const sameGeneration = captureDraftGeneration(userId);

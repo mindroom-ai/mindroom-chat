@@ -37,9 +37,11 @@ export type AttachmentSnapshot = {
   staged: TUploadItem[];
 };
 
-export type AttachmentBatch = ReturnType<typeof claimAttachmentBatch>;
+export type AttachmentBatch = ReturnType<typeof createAttachmentBatch>;
 
-type BatchMember = { item: TUploadItem; rollbackOnly: boolean };
+type BatchMember = { item: TUploadItem; rollbackOnly?: boolean; bound?: boolean };
+// A companion capture enrolls only ready files and the exact caption's rollback remainder.
+type CompanionCapture = { captionKey?: string };
 
 const createFileState = () => {
   const reservation = atom(0);
@@ -138,12 +140,26 @@ export const claimAttachmentBatch = (
   store: ReturnType<typeof createStore>,
   items: TUploadItem[],
   origin?: RoomInputAttachmentAccess,
-  mode?: 'retain-unready'
+  companions?: CompanionCapture
+): AttachmentBatch => {
+  const key = companions?.captionKey;
+  const boundFiles = key !== undefined && origin?.board
+    ? new Set(store.get(origin.board.rows).flatMap((row) => row.key === key && row.caption ? [row.item.file] : []))
+    : undefined;
+  const members = items.flatMap((item): BatchMember[] => {
+    if (!companions) return [{ item }];
+    const bound = boundFiles?.has(item.file);
+    const rollbackOnly = !isUploadItemReady(item);
+    return bound || !rollbackOnly ? [{ item, bound, rollbackOnly }] : [];
+  });
+  return createAttachmentBatch(store, members, origin);
+};
+
+const createAttachmentBatch = (
+  store: ReturnType<typeof createStore>,
+  initial: BatchMember[],
+  origin?: RoomInputAttachmentAccess
 ) => {
-  const member = (item: TUploadItem, rollbackOnly = false): BatchMember => ({ item, rollbackOnly });
-  const initial = items.map((item) =>
-    member(item, mode === 'retain-unready' && !isUploadItemReady(item))
-  );
   const entries = atom(initial);
   const members = atom((get) => get(entries).map(({ item }) => item));
   let active = true;
@@ -176,14 +192,17 @@ export const claimAttachmentBatch = (
       return store.get(entries).flatMap(({ item, rollbackOnly }) => (rollbackOnly ? [] : [item]));
     },
     update: (next: TUploadItem[]) => {
-      const excluded = new Set(
-        store
-          .get(entries)
-          .filter(({ rollbackOnly }) => rollbackOnly)
-          .map(({ item }) => item.file)
-      );
-      update(next.map((item) => member(item, excluded.has(item.file))));
+      const current = new Map(store.get(entries).map((entry) => [entry.item.file, entry]));
+      update(next.map((item) => ({ ...current.get(item.file), item })));
     },
+    retainPrepared: (files: ReadonlySet<TUploadContent>) => {
+      update(store.get(entries).flatMap((entry) => files.has(entry.item.file)
+        ? [entry]
+        : entry.bound ? [{ ...entry, rollbackOnly: true }] : []));
+    },
+    reclaim: (excluding: TUploadContent): AttachmentBatch => createAttachmentBatch(
+      store, store.get(entries).filter(({ item }) => item.file !== excluding), batch.origin
+    ),
     replace: (file: TUploadContent, replacement?: TUploadItem) => {
       const current = store.get(entries);
       if (current.some(({ item }) => item.file === file))
@@ -192,7 +211,7 @@ export const claimAttachmentBatch = (
             entry.item.file !== file
               ? entry
               : replacement
-                ? member(replacement, entry.rollbackOnly)
+                ? { ...entry, item: replacement }
                 : []
           )
         );
@@ -203,7 +222,7 @@ export const claimAttachmentBatch = (
       reserveFiles(batch, batch.items, [])();
     },
   };
-  reserveFiles(batch, [], items)();
+  reserveFiles(batch, [], batch.items)();
   return batch;
 };
 
@@ -243,7 +262,7 @@ export type RoomInputAttachmentAccess = {
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, item: TUploadItem, error: unknown) => void;
-  claim: (items: TUploadItem[], mode?: 'retain-unready') => AttachmentBatch;
+  claim: (items: TUploadItem[], companions?: CompanionCapture) => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
 };

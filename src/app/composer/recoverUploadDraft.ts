@@ -1,5 +1,6 @@
 import type { createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
+import type { TUploadContent } from '../matrix/matrix';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getActiveSession } from '../matrix/session/sessions';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
@@ -55,6 +56,9 @@ export const captureAdoptedUploadRecovery = (
     : undefined;
 };
 
+export const companionRemainder = (batch: AttachmentBatch | undefined, externalVoice?: TUploadContent) =>
+  (batch?.items ?? []).filter(({ file, originalFile }) => file !== externalVoice && originalFile !== externalVoice);
+
 /** Rollback before or after delivery starts. Non-batch text keeps its usual restore path. */
 export const settleUploadDraft = (
   draft: SendDraftSnapshot | undefined,
@@ -76,10 +80,7 @@ export const settleUploadDraft = (
   const key = destination?.key ?? recovery.key;
   const fragment = caption && !isEmptyEditor({ children: caption }) ? caption : [];
   const reply = key === recovery.key && !sent ? recovery.reply : undefined;
-  const survivors = () =>
-    (batch?.items ?? []).filter(
-      (item) => item.originalFile !== draft?.externalVoice && item.file !== draft?.externalVoice
-    );
+  const survivors = () => companionRemainder(batch, draft?.externalVoice);
   const publish = () => {
     if (!mayRecover()) return;
     const items = survivors();

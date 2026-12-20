@@ -1035,7 +1035,7 @@ export const composerOfferAtom = (
     const busy =
       (adoptingView === undefined &&
         threadId !== undefined &&
-        get(parkedUploadAtomFamily(draftKey)) !== undefined) ||
+        (get(parkedUploadAtomFamily(draftKey))?.items.length ?? 0) > 0) ||
       (adoptingView !== undefined &&
         (get(liveCaptureAtom) !== undefined ||
           (registered.some(({ view }) => view === adoptingView) &&
@@ -1073,7 +1073,7 @@ export const composerOfferAtom = (
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   hasPendingUploadWork(store) ||
-  [...parkedUploadAtomFamily.getParams()].some((key) => store.get(parkedUploadAtomFamily(key))) ||
+  [...parkedUploadAtomFamily.getParams()].some((key) => store.get(parkedUploadAtomFamily(key))?.items.length) ||
   store.get(liveCaptureAtom) !== undefined ||
   store.get(pendingVoiceSendDraftAtom) !== undefined ||
   store.get(captureDiscardsInFlightAtom) > 0 ||

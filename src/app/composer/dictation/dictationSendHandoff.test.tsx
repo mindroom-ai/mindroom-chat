@@ -323,6 +323,7 @@ const makeAttachmentAccess = (
   store.set(board, { type: 'PUT', item: staged });
   const batches: ReturnType<typeof claimAttachmentBatch>[] = [];
   const access: RoomInputAttachmentAccess = {
+    board,
     snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
       staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
     }),
@@ -2726,6 +2727,9 @@ describe('dictationSendHandoff', () => {
         ownerKey: getRoomInputDraftKey('@alice:example.org', room.roomId),
         attachments,
         sessions: { startSendSession, restoreText: vi.fn() },
+      });
+      if (adopted && attachments.board) store.set(attachments.board, {
+        type: 'ADOPT', key: input.draftKey, items: [placeholder, readyItem], caption: true,
       });
       handoffComposerDictationSend({
         ...input,
