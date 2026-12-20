@@ -24,8 +24,12 @@ Require the agent's `io.mindroom.native_video` and `io.mindroom.native_ios_scree
 Extend the authenticated v2 live-video tuple with `source: ios_app` or `source: ios_screen` on Start, Stop, Ready and Ack.
 Use a fresh canonical UUIDv4 share ID and derive the only additional SFU identity as `<caller user ID>:<caller device ID>-ios-<share ID>`.
 Bind the exact LiveKit video SID, screen-share source and name `mindroom.screen.v1:<share ID>` to that consent.
-Only encrypted Start includes `ios_key`, a fresh 32-byte sender key in standard padded base64 for the existing LiveKit GCM provider at index zero.
-Never send that key to another participant, echo it, log it or retain it in replay records.
+Only encrypted iOS Start includes `parent_key_index`, the current caller MatrixRTC key index as an integer from 0 through 255.
+Do not send any key in consent, replies or Stop, since sync can retain decrypted events.
+Derive a 32-byte sender key with standard HKDF-SHA256 using the current raw caller frame key, the canonical share ID as UTF-8 salt and `io.mindroom.ios-screen.v1` as UTF-8 info.
+Install it only for the exact ephemeral publisher at LiveKit GCM index zero.
+Require the caller key to stay exclusive to the verified agent, retain the existing resend restrictions after Stop and revoke on key change even if the index is reused.
+Keep key material out of logs, persisted state and replay records.
 Plain calls still require authenticated Olm consent and explicit `media_e2ee: false`.
 Reject unrelated participants, memberships, tracks, media modes or device changes and keep existing camera, desktop and human sharing contracts unchanged.
 
