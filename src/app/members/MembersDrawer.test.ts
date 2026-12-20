@@ -98,13 +98,6 @@ vi.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 
-vi.mock('../ui/page/style.css', () => ({
-  PageNavHeader: 'nav-header',
-  PageNavHeaderScroll: 'nav-scroll',
-  PageNavContent: 'nav-content',
-  PageNavScrollbar: 'nav-scrollbar',
-}));
-
 vi.mock('./MembersDrawer.css', () => ({
   DrawerVirtualItem: 'DrawerVirtualItem',
   MemberDrawerContentBase: 'MemberDrawerContentBase',
