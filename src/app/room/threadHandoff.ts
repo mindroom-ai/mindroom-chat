@@ -81,6 +81,7 @@ const createDraft = (
   const draft: AppThreadDraft = {
     client: mx,
     view,
+    board: uploads,
     getDraftKey: () => (stop ? draftKey() : undefined),
     mount: () => {
       readers += 1;

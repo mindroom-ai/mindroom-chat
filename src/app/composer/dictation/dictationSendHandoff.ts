@@ -31,6 +31,7 @@ import {
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  adoptedCaptionOf,
   draftRecoveryEligibility,
   parseSpaceThreadsDraftKey,
   restoreTextToDraft,
@@ -42,6 +43,7 @@ import {
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { settleUploadDraft, type UploadDraftRecovery } from '../recoverUploadDraft';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
 import type { AgentCommandItem } from '../commands/agentCommands';
 import {
@@ -70,6 +72,7 @@ export {
 };
 
 type JotaiStore = ReturnType<typeof createStore>;
+
 type ComposerContext = { roomId: string; threadId: string | undefined };
 
 export type MountedDictationOwner = {
@@ -172,6 +175,7 @@ export type StartDetachedDictationSendInput = {
     onUnconfirmed: () => boolean;
   };
   docSnapshot: Descendant[];
+  recovery?: UploadDraftRecovery;
   savedSelection: BaseRange | null;
   pendingMarks: Record<string, unknown> | null;
   stagedSnapshot: TUploadItem[];
@@ -272,13 +276,26 @@ export const handoffComposerDictationSend = (
   const tracksEnrollment =
     stagedSnapshot.length > 0 &&
     attachments.snapshot(roomId).enrolled.some((entry) => entry.file === stagedSnapshot[0]!.file);
-  // A model wait can outlive this account's composer. Leave the reply kept until delivery.
-  if (replyDraft && !params.modelChange) params.clearReplyDraft({ roomId, replyDraft });
+  let recovery = params.recovery;
+  const reply = recovery?.reply;
+  if (
+    recovery?.adopted &&
+    reply &&
+    reply.value === replyDraft &&
+    store.get(reply.atom) === reply.value
+  ) {
+    // The view can move to a different thread while this attempt owns its reply.
+    store.set(reply.atom, undefined);
+    recovery = { ...recovery, replyTaken: true };
+  } else if (replyDraft && !params.modelChange && !recovery?.adopted) {
+    params.clearReplyDraft({ roomId, replyDraft });
+  }
   params.resetComposer();
   params.stopTyping();
   ask?.onSendingChange?.(true);
   return startDetachedDictationSend({
     ...params,
+    recovery,
     sendContext: {
       roomId,
       room,
@@ -405,6 +422,12 @@ export const startDetachedDictationSend = (
     }
   };
 
+  const restoreAdopted = (fragment: Descendant[], stop: 'restore' | 'dispose') =>
+    settleUploadDraft({ fragment, recovery: input.recovery }, stop, {
+      origin: attachments,
+      files: getActiveStaged().map(({ file }) => file),
+    });
+
   const restoreDocOnAccountSwitch = (lateCaption?: Descendant[]) => {
     if (discarded || accountRestored || sendSessionOwnsDraft || !input.ownUserId) return;
     const eligibility = draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
@@ -413,13 +436,15 @@ export const startDetachedDictationSend = (
     if (!hasDocContent(fragment)) return;
     accountRestored = true;
     if (destinationAtom) store.set(destinationAtom, roomId);
-    restoreTextToDraft(store, input.draftKey, fragment);
+    if (input.recovery) restoreAdopted(fragment, 'dispose');
+    else restoreTextToDraft(store, input.draftKey, fragment);
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
-    if (owner) owner.restoreText(fragment);
+    if (input.recovery) restoreAdopted(fragment, 'restore');
+    else if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
   };
 
@@ -427,7 +452,7 @@ export const startDetachedDictationSend = (
     try {
       if (hasDocContent(fragment)) restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
-      if (replyDraft && !modelChange) {
+      if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);
         else input.restoreReplyDraft(replyDraft);
       }
@@ -435,7 +460,7 @@ export const startDetachedDictationSend = (
         input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
       }
       const activeStaged = getActiveStaged();
-      if (activeStaged.length > 0 && owner) {
+      if (!input.recovery && activeStaged.length > 0 && owner) {
         if (destinationAtom) store.set(destinationAtom, roomId);
         owner.restoreAttachments(roomId, activeStaged);
       }
@@ -465,9 +490,9 @@ export const startDetachedDictationSend = (
   };
 
   const abortDetachedSend = () => {
-    clearEnrollments();
     session.reset();
     restoreDocOnAccountSwitch();
+    clearEnrollments();
     removeEntry();
   };
 
@@ -805,7 +830,7 @@ export const startDetachedDictationSend = (
         !stop && restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
       if (stop) {
         sendSessionOwnsDraft = false;
-        restoreDocOnAccountSwitch();
+        if (!input.recovery) restoreDocOnAccountSwitch();
         if (journalId) releaseCapture(journalId);
         return;
       }
@@ -847,7 +872,11 @@ export const startDetachedDictationSend = (
         batch: { fileItems: sendStaged },
         completeWithinCall:
           isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
-        composerFallback: mergedFallback,
+        capturedDraft: {
+          fragment: mergedFallback,
+          fragmentOnDispose: input.recovery && journalId ? input.docSnapshot : undefined,
+          recovery: input.recovery,
+        },
         onUploadSent: (file) => {
           const paste = sendStaged.find((item) => item.file === file)?.metadata
             .mindroomPasteAttachment;
@@ -995,6 +1024,7 @@ export const startDetachedDictationSend = (
         if (hasMissingPasteAttachmentForText(textContent, input.stagedSnapshot, sendStaged)) {
           return markFailed('Could not upload pasted attachment.');
         }
+        if (input.recovery?.adopted) adoptedCaptionOf.set(readyVoiceItem, input.recovery.adopted);
         attachments.append(roomId, [readyVoiceItem]);
         commitVoice();
       } else if (sendStaged && sendStaged.length > 0) {
@@ -1022,7 +1052,11 @@ export const startDetachedDictationSend = (
           rootModel: createdThreadId ? null : (input.rootModel ?? null),
           batch: { fileItems: [...(sendStaged ?? []), readyVoiceItem] },
           completeWithinCall: isDeferredSend,
-          composerFallback: isDeferredSend ? [] : mergedFallback,
+          capturedDraft: {
+            fragment: isDeferredSend ? [] : mergedFallback,
+            recovery: input.recovery,
+            externalVoice: isDeferredSend ? readyVoiceItem.originalFile : undefined,
+          },
           onTextConsumed: isDeferredSend
             ? (unsent, stop) => {
                 // On exit the empty fallback still distinguishes an unsent caption from a sent one.
@@ -1154,8 +1188,8 @@ export const startDetachedDictationSend = (
     if (aborted || discarded) return;
     aborted = true;
     session.reset();
-    clearEnrollments();
     restoreDocOnAccountSwitch();
+    clearEnrollments();
   }
 
   if (destinationAtom && sameAccount()) {

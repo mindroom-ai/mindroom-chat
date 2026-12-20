@@ -148,6 +148,10 @@ const keptAtoms = (): Map<object, string> =>
       'lists the mounted thread views, each taken out as its composer goes',
     ],
     [
+      loaded.pendingUpload.pendingUploadRecoveryWritesAtom,
+      'tracks paste recovery claims by account draft key, each taken out as its write settles',
+    ],
+    [
       loaded.liveCapture.liveCaptureCapsulesShownAtom,
       'counts the composers showing the live capture, each taken out as it goes',
     ],

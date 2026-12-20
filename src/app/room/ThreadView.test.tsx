@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  Activity,
   useContext,
   useEffect,
   type ComponentProps,
@@ -9,12 +10,20 @@ import {
 import { getDefaultStore } from 'jotai';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type RoomMember } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
 import { Editable, ReactEditor, Slate } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { ComposerActionsMenu } from '../composer/ComposerActionsMenu';
 import type { RoomInputProps } from '../composer/RoomInput';
-import { composerReplyDraftAtom, composerUploadItemsAtom } from '../composer/roomInputDrafts';
+import {
+  adoptedCaptionBoardAtomFamily,
+  composerReplyDraftAtom,
+  composerUploadItemsAtom,
+  getRoomInputDraftKey,
+  publishAdoptedCaption,
+  roomIdToMsgDraftAtomFamily,
+} from '../composer/roomInputDrafts';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
   ConversationViewContext,
@@ -375,35 +384,60 @@ it('focuses the composer only as a thread opens or changes', () => {
   focus.mockRestore();
 });
 
-it('is a conversation view of its own, apart from the room page and from another view of the thread, whose reply and staged files go with it', () => {
-  const store = getDefaultStore();
-  const { unmount } = render(
-    <>
-      <ThreadView room={room} threadId={THREAD} />
-      <ThreadView room={room} threadId={THREAD} />
-    </>
-  );
-  const [first, second] = state.composerViews;
-  expect(first).toBeDefined();
-  expect(second).toBeDefined();
-  expect(first).not.toBe(second);
+it.each(['visible', 'hidden'] as const)(
+  'keeps an adopted SDK board through Activity and forgets it on %s close',
+  async (closing) => {
+    const store = getDefaultStore();
+    const onUnmount = vi.fn();
+    const views = (mode: 'visible' | 'hidden') => (
+      <>
+        <Activity mode={mode}>
+          <ThreadView room={room} threadId={THREAD} onUnmount={onUnmount} />
+        </Activity>
+        <ThreadView room={room} threadId={THREAD} />
+      </>
+    );
+    const { unmount, rerender } = render(views('visible'));
+    const [first, second] = state.composerViews;
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first).not.toBe(second);
 
-  const reply = { userId: '@bob:example.org', eventId: '$reply', body: 'Reply' };
-  const file = new File(['x'], 'notes.txt');
-  const item = {
-    file,
-    originalFile: file,
-    encInfo: undefined,
-    metadata: { markedAsSpoiler: false },
-  };
-  act(() => {
-    store.set(composerReplyDraftAtom(room.roomId, first), reply);
-    store.set(composerUploadItemsAtom(room.roomId, first), { type: 'PUT', item });
-  });
-  unmount();
-  expect(store.get(composerReplyDraftAtom(room.roomId, first))).toBeUndefined();
-  expect(store.get(composerUploadItemsAtom(room.roomId, first))).toEqual([]);
-});
+    const reply = { userId: '@bob:example.org', eventId: '$reply', body: 'Reply' };
+    const file = new File(['x'], 'notes.txt');
+    const item = {
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    };
+    const key = getRoomInputDraftKey(mx.getSafeUserId(), room.roomId, THREAD);
+    const board = composerUploadItemsAtom(room.roomId, first);
+    const binding = adoptedCaptionBoardAtomFamily(key);
+    const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'With notes' }] }];
+    act(() => {
+      store.set(composerReplyDraftAtom(room.roomId, first), reply);
+      store.set(board, { type: 'PUT', item });
+      publishAdoptedCaption(store, key, board, [item], caption, first);
+    });
+    const claimed = store.get(binding);
+    rerender(views('hidden'));
+    expect.soft(onUnmount).not.toHaveBeenCalled();
+    expect.soft(store.get(binding)).toBe(claimed);
+    rerender(views('visible'));
+    expect.soft(composerUploadItemsAtom(room.roomId, first)).toBe(board);
+    expect.soft(store.get(board)).toEqual([item]);
+    expect.soft(store.get(binding)).toBe(claimed);
+    if (closing === 'hidden') rerender(views('hidden'));
+    await act(async () => unmount());
+    expect(onUnmount).toHaveBeenCalledExactlyOnceWith(THREAD);
+    expect(store.get(binding)).toBeUndefined();
+    expect(store.get(composerReplyDraftAtom(room.roomId, first))).toBeUndefined();
+    expect(store.get(composerUploadItemsAtom(room.roomId, first))).toEqual([]);
+    expect(store.get(board)).toEqual([item]); // A send can still hold the retired board.
+    store.set(roomIdToMsgDraftAtomFamily(key), []);
+  }
+);
 
 it('counts its thread as on screen for notifications while it is mounted', () => {
   const store = getDefaultStore();
@@ -444,7 +478,7 @@ it('counts its thread as off screen while hidden', () => {
   ]);
 });
 
-it('tells onUnmount the thread it showed last, and the page its load errors', () => {
+it('tells onUnmount the thread it showed last, and the page its load errors', async () => {
   const onThreadLoadError = vi.fn();
   const onUnmount = vi.fn();
   const props = { room, onThreadLoadError, onUnmount };
@@ -452,7 +486,7 @@ it('tells onUnmount the thread it showed last, and the page its load errors', ()
   expect(state.timeline?.onThreadLoadError).toBe(onThreadLoadError);
   rerender(<ThreadView {...props} threadId="$other" />);
   expect(onUnmount).not.toHaveBeenCalled();
-  unmount();
+  await act(async () => unmount());
   expect(onUnmount).toHaveBeenCalledOnce();
   expect(onUnmount).toHaveBeenCalledWith('$other');
 });

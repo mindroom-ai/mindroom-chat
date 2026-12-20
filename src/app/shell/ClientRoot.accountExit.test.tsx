@@ -9,12 +9,20 @@ import { useActiveSession } from '../matrix/session/useSessionStore';
 import { putSession, type StoredSession } from '../matrix/session/sessions';
 import {
   composersHoldUnsavedWork,
+  getBlockedCaptionDraftKey,
+  getRoomInputDraftKey,
+  roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   voiceAutoSendPendingAtom,
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
+import { captureUploadRecovery, settleUploadDraft } from '../composer/recoverUploadDraft';
+import * as keptPastes from '../composer/keptPastes';
+import { createRoomInputPasteMarkerElement } from '../composer/RoomInputExtensions';
+import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
+import type { Descendant } from 'slate';
 import { startDetachedDictationSend } from '../composer/dictation/dictationSendHandoff';
 import type { DictationSession } from '../composer/dictation/dictationSession';
 import type { TUploadItem } from '../matrix/state/upload';
@@ -215,6 +223,89 @@ describe('ClientRoot when an account session ends', () => {
     renderer = undefined;
     expect(leave()).toBe(true);
     pending.finish();
+  });
+
+  it('warns before reload until failed upload recovery saves the paste and caption', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page));
+    await showPagesOf('alice');
+    const leave = () => page.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const file = new File(['paste'], 'mindroom-paste-a3f19c.txt');
+    const marker = { id: 'paste-a3f19c', chars: 5, fileName: file.name };
+    const paste = {
+      ...stagedFile(),
+      file,
+      originalFile: file,
+      metadata: {
+        markedAsSpoiler: false,
+        mindroomPasteAttachment: marker,
+      },
+    };
+    const caption: Descendant[] = [
+      {
+        type: 'paragraph',
+        children: [
+          { text: 'Details: ' },
+          createRoomInputPasteMarkerElement({ ...marker, raw: createPasteMarker(marker) }),
+          { text: '' },
+        ],
+      },
+    ];
+    const { userId } = active!;
+    const key = getRoomInputDraftKey(userId, ROOM_ID, '$confirmed');
+    const originKey = getRoomInputDraftKey(userId, ROOM_ID);
+    let finishWriting!: () => void;
+    const write = vi.spyOn(keptPastes, 'keepPasteTexts').mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishWriting = resolve;
+      })
+    );
+    try {
+      const recovery = captureUploadRecovery(
+        store,
+        { getUserId: () => userId } as never,
+        originKey,
+        ROOM_ID
+      );
+      const pending = claimPendingUpload(
+        store,
+        originKey,
+        createClient() as never,
+        {
+          room: { roomId: ROOM_ID } as never,
+          items: [paste],
+          rollback: (_pending, stop) => {
+            settleUploadDraft(
+              { fragment: caption, recovery },
+              stop,
+              {
+                origin: {
+                  snapshot: () => ({ staged: [], enrolled: [paste], uploads: [] }),
+                  release: vi.fn(),
+                },
+                files: [paste.file],
+              },
+              { key, confirmed: true }
+            );
+          },
+        },
+        vi.fn()
+      )!;
+      pending.finish('restore');
+      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(pending.active()).toBe(false);
+      expect.soft(leave()).toBe(false);
+      await showPagesOf('bob');
+      expect(leave()).toBe(false);
+      finishWriting();
+      await vi.waitFor(() => expect(leave()).toBe(true));
+      const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key));
+      expect(createStore().get(blocked)).toEqual(caption);
+    } finally {
+      finishWriting();
+      write.mockRestore();
+    }
   });
 
   it('warns before reload after Matrix accepts the model command but before its result', async () => {
