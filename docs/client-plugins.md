@@ -609,6 +609,7 @@ The field is always present and is `undefined` for ephemeral frames and provisio
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
+Silent scheduled wakes and thread link markers do not advance it either.
 A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.

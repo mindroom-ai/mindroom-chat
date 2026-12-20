@@ -6,6 +6,8 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { workflowContent } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
@@ -211,25 +213,34 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   );
 
-  it('updates the latest event for a visible thread root when its hidden reply loads', async () => {
-    const root = makeEvent('$root', {
-      sender: '@mindroom_sample:example.org',
-      isThreadRoot: true,
-      ts: 1,
-    });
-    const room = makeRoom({ liveEvents: [root] });
+  it('ignores a loaded silent wake but advances a visible thread root for a real reply', async () => {
+    const viewer = '@alice:example.org';
+    const agent = '@mindroom_sample:example.org';
+    const root = makeEvent('$root', { sender: agent, isThreadRoot: true, ts: 1 });
+    const room = Object.assign(makeRoom({ liveEvents: [root] }), { myUserId: viewer });
     const thread = room.createThread('$root', root) as { events: ReturnType<typeof makeEvent>[] };
-    const reply = makeEvent('$reply', {
-      ts: 2,
+    Object.assign(thread, { room });
+    const inThread = {
       threadRootId: '$root',
       relation: { rel_type: 'm.thread', event_id: '$root' },
+    };
+    const wake = makeEvent('$wake', {
+      ...inThread,
+      sender: agent,
+      ts: 2,
+      content: { msgtype: 'm.text', body: 'Scheduled wake', 'io.mindroom.silent_scheduled': true },
     });
+    const reply = makeEvent('$reply', { ...inThread, ts: 3 });
+    thread.events.push(wake);
     messageContentMock.render = (_id, { messageConversation }) =>
       React.createElement('span', {
         'data-latest-thread-event': messageConversation?.latestEventId,
       });
-    const renderer = await renderThreadedView(true, undefined, { room });
+    setKnownMindroomAgents(viewer, new Set([agent]));
+    let renderer: Awaited<ReturnType<typeof renderThreadedView>> | undefined;
     try {
+      expect(isSilentScheduledEvent(wake, room as unknown as Room)).toBe(true);
+      renderer = await renderThreadedView(true, undefined, { room });
       expect(renderer.root.findByProps({ 'data-latest-thread-event': '$root' })).toBeTruthy();
       await act(async () => {
         thread.events.push(reply);
@@ -239,7 +250,8 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       expect(getRenderedEventIds(renderer)).toEqual(['$root']);
       expect(renderer.root.findByProps({ 'data-latest-thread-event': '$reply' })).toBeTruthy();
     } finally {
-      act(() => renderer.unmount());
+      act(() => renderer?.unmount());
+      setKnownMindroomAgents(viewer, new Set());
     }
   });
 
