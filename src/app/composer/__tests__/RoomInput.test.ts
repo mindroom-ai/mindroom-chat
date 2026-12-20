@@ -1976,6 +1976,7 @@ describe('RoomInput', () => {
       status: 'failed',
       failedSegments: 1,
       completedSegments: 0,
+      errorMessage: 'Transcription failed',
     });
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
@@ -2046,6 +2047,7 @@ describe('RoomInput', () => {
                 status: 'failed',
                 failedSegments: 1,
                 completedSegments: 0,
+                errorMessage: 'Transcription failed',
               }
         )
       );

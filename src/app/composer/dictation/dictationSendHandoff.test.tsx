@@ -2735,6 +2735,8 @@ describe('dictationSendHandoff', () => {
               store,
               mx: input.mx,
               key: input.draftKey,
+              owner: undefined,
+              reply: undefined,
               roomId: room.roomId,
               sameAccount: () => true,
               mayRecover: () => true,
