@@ -35,6 +35,7 @@ export const renderAttachmentSendContent = ({
   openThreadId,
   template,
   CaptionContent,
+  captionConversation,
   pasteAttachments,
   renderedEvents,
   editDraft,
@@ -48,6 +49,7 @@ export const renderAttachmentSendContent = ({
   openThreadId?: string;
   template: ComponentProps<typeof RenderMessageContent>;
   CaptionContent: typeof RenderMessageContent;
+  captionConversation?: ComponentProps<typeof RenderMessageContent>['messageConversation'];
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
   editDraft?: MessageEditDraft;
@@ -96,6 +98,7 @@ export const renderAttachmentSendContent = ({
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
         groupedAttachment={event !== group.caption}
+        messageConversation={event === group.caption ? captionConversation : undefined}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />

@@ -886,6 +886,18 @@ export const useTimelineMessageFeature = ({
         linkifyOpts: rowLinkifyOpts,
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
+      const conversationFor = (target: MatrixEvent | undefined) => {
+        if (!data.messageConversation || !target || readOnly || shelved) return undefined;
+        const id = target.getId();
+        return isConfirmedMatrixEventId(id) &&
+          !target.status &&
+          !target.isRedacted() &&
+          (target === event
+            ? isAgentReply
+            : isTrustedMindroomAgent(target.getSender(), userId, eventRoom))
+          ? data.messageConversation(target, id)
+          : undefined;
+      };
       const attachmentContent =
         attachmentSend &&
         renderAttachmentSendContent({
@@ -895,6 +907,7 @@ export const useTimelineMessageFeature = ({
           openThreadId: threadId,
           template: contentProps,
           CaptionContent: Content,
+          captionConversation: conversationFor(attachmentSend.caption),
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
           editDraft: rowEditDraft,
@@ -922,16 +935,7 @@ export const useTimelineMessageFeature = ({
               !threadId && {
                 getReaderScrollWait,
               })}
-            messageConversation={
-              isAgentReply &&
-              !readOnly &&
-              !shelved &&
-              isConfirmedMatrixEventId(eventId) &&
-              !event.status &&
-              !event.isRedacted()
-                ? data.messageConversation?.(event, eventId)
-                : undefined
-            }
+            messageConversation={conversationFor(event)}
             hydrateLongText={hydrateLongText}
           />
         </PasteAttachmentsContext>

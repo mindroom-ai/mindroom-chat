@@ -36,6 +36,7 @@ import {
 import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
 import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
+import { SUBMISSION_CONTENT_KEY } from '../../src/app/matrix/protocol/submission';
 
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. A MindRoom agent's reply that
@@ -1108,6 +1109,24 @@ for (const phone of [false, true]) {
           }
         );
         await expect(reply.getByText('Conversation continued')).toBeVisible();
+
+        const submission = { id: 'reading-guide', version: 2, total: 2 };
+        const file = await send(data.agent, 'guide.pdf', {
+          ...inThread,
+          [SUBMISSION_CONTENT_KEY]: { ...submission, index: 0, more: true, role: 'attachment' },
+          msgtype: 'm.file',
+          url: 'mxc://example.org/guide',
+          info: { mimetype: 'application/pdf', size: 128 },
+        });
+        const caption = await send(data.agent, 'Read the attached guide.', {
+          ...inThread,
+          [SUBMISSION_CONTENT_KEY]: { ...submission, index: 1, more: false, role: 'caption' },
+          'com.example.reading_aid': 'A field guide for returning birds.',
+        });
+        const grouped = row(page, file);
+        await expect(row(page, caption)).toHaveCount(0);
+        await expect(grouped.getByText('A field guide for returning birds.')).toBeVisible();
+        await expect(grouped.getByRole('button', { name: 'Download guide.pdf' })).toBeVisible();
       },
       layout
     ));

@@ -2,6 +2,7 @@ import { use, type ContextType, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type { PluginEvent } from '../../plugins/messageRenderers';
@@ -112,6 +113,11 @@ const text = (fields: IContent): IContent => ({
 
 describe('RenderMessageContent with client plugins', () => {
   let renderer: ReactTestRenderer | undefined;
+  const mx = {
+    getUserId: () => VIEWER,
+    getSafeUserId: () => VIEWER,
+    getHomeserverUrl: () => 'https://example.org',
+  } as unknown as MatrixClient;
 
   afterEach(() => {
     act(() => renderer?.unmount());
@@ -150,7 +156,6 @@ describe('RenderMessageContent with client plugins', () => {
       origin_server_ts: 1,
       content: original,
     });
-    const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
     return (
       <PasteAttachmentsContext value={pasteContext}>
         <MatrixClientProvider value={mx}>
@@ -277,6 +282,45 @@ describe('RenderMessageContent with client plugins', () => {
     if (trailing) expect(shown).toContain('Alternate prose');
     else expect(shown).not.toContain('Alternate prose');
     expect(shown).toContain('Reading detail');
+  });
+
+  it.each([
+    ['alternate', 'Plain hydrated prose'],
+    ['throw', 'Plain hydrated prose'],
+    ['wait', 'Plain hydrated prose'],
+    ['alternate', 'Read https://example.org/guide for details.'],
+  ] as const)('handles a hydrated body-only sidecar with %s: %s', async (decoration, body) => {
+    const preview = {
+      msgtype: 'm.file',
+      body: 'Preview response',
+      decoration,
+      url: `mxc://example.org/${decoration}-${body.startsWith('Read') ? 'link' : 'plain'}`,
+      info: { mimetype: 'application/json' },
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    };
+    await hydrateLongTextSource(
+      getLongTextSource(preview)!,
+      async () => JSON.stringify(text({ body })),
+      mx
+    );
+    await act(async () => {
+      renderer = create(message(AGENT, preview, { timelineAnswer: true }));
+    });
+    const shown = JSON.stringify(renderer!.toJSON());
+    const link = body.startsWith('Read');
+    expect(shown).not.toContain('Preview response');
+    if (decoration === 'alternate' && !link) {
+      expect(shown).toContain('Alternate prose');
+      expect(shown).not.toContain(body);
+    } else {
+      expect(shown).not.toContain('Alternate prose');
+      expect(shown).toContain(link ? ' for details.' : body);
+    }
+    if (link) {
+      expect(
+        renderer!.root.findAllByType('a').map((item) => (item.props as { href: string }).href)
+      ).toContain('https://example.org/guide');
+    }
   });
 
   it('keeps the native disclosure mounted when a streaming notice becomes a decorated answer', () => {

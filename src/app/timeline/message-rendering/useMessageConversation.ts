@@ -1,17 +1,21 @@
 import { useMemo } from 'react';
-import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
+import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 
+type ConversationSource = { threadId?: string; room?: Pick<Room, 'getThread'> };
+type EditRelations = Pick<EventTimelineSet, 'relations'>;
+
 /** Index once in loaded timeline order, independent of folds, viewport and display order. */
 export function indexMessageConversations(
   events: readonly MatrixEvent[],
-  timelineSet?: Pick<EventTimelineSet, 'relations'>,
-  threadId?: string
+  timelineSet?: EditRelations,
+  { threadId, room }: ConversationSource = {}
 ) {
   const latest = new Map<string | undefined, string>();
   // Seed thread roots so a root also belongs to its thread when the SDK hasn't attached it yet.
@@ -20,7 +24,7 @@ export function indexMessageConversations(
     threadId ??
     event.threadRootId ??
     (event.isThreadRoot || roots.has(eventId) ? eventId : undefined);
-  for (const event of events) {
+  const index = (event: MatrixEvent, relations?: EditRelations, thread?: string) => {
     const id = event.getId();
     const kind = getTimelineMessageKind(event.getType());
     if (
@@ -31,14 +35,26 @@ export function indexMessageConversations(
       kind === 'approval' ||
       reactionOrEditEvent(event)
     )
-      continue;
+      return;
     // A streaming notice can become an answer through an edit, but keeps the original row's place.
     if (
       kind === 'message' &&
-      getLatestMessageContent(event, getEditedEvent(id, event, timelineSet)).msgtype === 'm.notice'
+      getLatestMessageContent(event, getEditedEvent(id, event, relations)).msgtype === 'm.notice'
     )
-      continue;
-    latest.set(scope(event, id), id);
+      return;
+    latest.set(thread ?? scope(event, id), id);
+  };
+  for (const event of events) index(event, timelineSet);
+  if (room) {
+    // Threads view omits replies from its room rows, but the known roots still own those replies.
+    for (const root of latest.keys()) {
+      const thread = root && room.getThread(root);
+      if (!thread) continue;
+      const relations = thread.getUnfilteredTimelineSet();
+      for (const reply of getThreadTimelineEvents(thread)) {
+        if (reply.getId() !== root) index(reply, relations, root);
+      }
+    }
   }
   return (event: MatrixEvent, eventId: string): MessageConversation => {
     const root = scope(event, eventId);
@@ -51,7 +67,7 @@ export function useMessageConversation(
   events: readonly MatrixEvent[],
   timelineSet: EventTimelineSet,
   rowDataRevision: unknown,
-  threadId?: string
+  { threadId, room }: ConversationSource
 ) {
   const config = usePluginClientConfig();
   const enabled = registeredPlugins.some(
@@ -60,6 +76,6 @@ export function useMessageConversation(
   return useMemo(() => {
     // The SDK can apply a replacement or decrypt a row without changing the window array.
     void rowDataRevision;
-    return enabled ? indexMessageConversations(events, timelineSet, threadId) : undefined;
-  }, [enabled, events, timelineSet, rowDataRevision, threadId]);
+    return enabled ? indexMessageConversations(events, timelineSet, { threadId, room }) : undefined;
+  }, [enabled, events, timelineSet, rowDataRevision, threadId, room]);
 }

@@ -246,6 +246,7 @@ const mountFeature = async (
     tilePlacement?: { start: number };
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
+    messageConversation?: TimelineMessageData['messageConversation'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
     getReaderScrollWait?: GetReaderScrollWait;
   }
@@ -272,6 +273,7 @@ const mountFeature = async (
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
     attachmentSends: options?.attachmentSends,
+    messageConversation: options?.messageConversation,
     pasteAttachments: options?.pasteAttachments,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
@@ -1430,6 +1432,36 @@ describe('timeline message feature', () => {
       ).toMatchObject({ groupedAttachment: true });
     }
   );
+
+  it('passes the grouped answer conversation to its caption, not to its file anchor', async () => {
+    const sender = '@mindroom_agent:example.org';
+    const file = makeEvent('$file', {
+      sender,
+      content: { msgtype: 'm.file', body: 'guide.pdf', url: 'mxc://example.org/guide' },
+    }) as unknown as MatrixEvent;
+    const caption = makeEvent('$caption', {
+      sender,
+      content: { msgtype: 'm.text', body: 'Reading guide' },
+    }) as unknown as MatrixEvent;
+    const conversation = { latestEventId: '$file', isLatestInConversation: false };
+    const lookup = vi.fn(() => conversation);
+    const { renderer } = await mountFeature([rowFor(file)], undefined, undefined, {
+      messageConversation: lookup,
+      attachmentSends: {
+        byAnchor: new Map([['$file', { anchor: file, caption, members: [file, caption] }]]),
+        hiddenEventIds: new Set(['$caption']),
+        anchorByTail: new Map([['$caption', '$file']]),
+      },
+    });
+    expect(lookup).toHaveBeenCalledWith(caption, '$caption');
+    expect(renderer.root.findByType(LiveReplyMessageContent).props).toMatchObject({
+      eventId: '$caption',
+      messageConversation: conversation,
+    });
+    const fileContent = renderedContent(renderer).find(({ props }) => props.eventId === '$file');
+    expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
+    expect(fileContent?.props.messageConversation).toBeUndefined();
+  });
 
   it('uses a block fold for text-anchored related attachments', async () => {
     const room = new Room(

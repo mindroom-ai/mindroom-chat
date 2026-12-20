@@ -18,7 +18,12 @@ import {
   HtmlReactParserOptionsSource,
   resolveHtmlReactParserOptions,
 } from '../../rich-text/htmlReactParserOptions';
-import { answerProseStart, DecoratedAnswer, type AnswerDecoration } from './DecoratedAnswer';
+import {
+  answerProseStart,
+  DecoratedAnswer,
+  isPlainAnswerProse,
+  type AnswerDecoration,
+} from './DecoratedAnswer';
 
 // Read only while highlighting: tests replace folds with partial doubles.
 const highlightStyle = () => ({
@@ -223,16 +228,27 @@ export const RenderBody = memo(function RenderBody({
     linkifyOpts,
   ]);
 
-  const plainContent = useMemo(() => {
-    if (customContent !== undefined || body === '') return undefined;
-    return renderTextWithLatex(body, {
+  const [plainContent, plainProse] = useMemo((): [ReactNode, ReactNode] => {
+    if (customContent !== undefined || body === '') return [undefined, null];
+    const plain = renderTextWithLatex(body, {
       linkify: true,
       linkifyOpts,
       highlightRegex,
       roomMention: highlightRoomMention,
       noninteractive,
     });
-  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention, noninteractive]);
+    return decorate && !highlightRoomMention && isPlainAnswerProse(body, linkifyOpts)
+      ? [null, plain]
+      : [plain, null];
+  }, [
+    body,
+    customContent,
+    decorate,
+    highlightRegex,
+    linkifyOpts,
+    highlightRoomMention,
+    noninteractive,
+  ]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;
@@ -242,7 +258,7 @@ export const RenderBody = memo(function RenderBody({
         <InlineMediaContext value={inlineMedia}>
           {content}
           {answerDecoration && (
-            <DecoratedAnswer {...answerDecoration}>{answerProse}</DecoratedAnswer>
+            <DecoratedAnswer {...answerDecoration}>{answerProse ?? plainProse}</DecoratedAnswer>
           )}
         </InlineMediaContext>
       </LinkFaviconContext>
