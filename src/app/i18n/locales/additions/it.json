@@ -3262,7 +3262,7 @@
       "snoozed": "Posticipato"
     },
     "workflow": {
-      "needsYou": "Serve il tuo intervento",
+      "needsYou": "Aperti",
       "working": "In corso",
       "later": "Più tardi",
       "quiet": "Tranquilli",
@@ -3664,7 +3664,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Nulla richiede la tua attenzione",
+    "emptyNeedsYou": "Nessuna discussione aperta",
     "emptyNeedsYouFiltered": "Nessuna discussione corrispondente",
     "moreThreads_one": "{{count}} altro thread",
     "moreThreads_many": "{{count}} di altri thread",
@@ -3684,9 +3684,9 @@
       "groupHint": "Raggruppa le discussioni attive per stato",
       "empty": "Nessuna discussione attiva qui.",
       "emptyForMe": "Nessuna discussione attiva per te qui.",
-      "outsideTitle": "Ti aspettano altrove",
+      "outsideTitle": "Aperti altrove",
       "outsideSpace": "Fuori da {{spaceName}}",
-      "outsideEmpty": "Nessuna discussione ti aspetta altrove.",
+      "outsideEmpty": "Non ci sono discussioni aperte altrove.",
       "tools": "Strumenti",
       "toolsRunning_one": "{{count}} in esecuzione",
       "toolsRunning_many": "{{count}} in esecuzione",

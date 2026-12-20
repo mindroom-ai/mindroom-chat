@@ -273,8 +273,11 @@ export const EntryContent = style({ selectors: { '&&': { paddingInlineStart: toR
 export const EntryStatus = style({
   fontSize: toRem(16),
   flexShrink: 0,
-  color: `color-mix(in srgb, ${color.Warning.Main} 82%, ${color.Background.OnContainer})`,
+  color: quietNavInk,
   selectors: {
+    '&[data-waiting]': {
+      color: `color-mix(in srgb, ${color.Warning.Main} 82%, ${color.Background.OnContainer})`,
+    },
     '&[data-working]': {
       color: `color-mix(in srgb, ${color.Success.Main} 82%, ${color.Primary.Main})`,
     },

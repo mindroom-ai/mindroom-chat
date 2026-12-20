@@ -3262,7 +3262,7 @@
       "snoozed": "Pospuesto"
     },
     "workflow": {
-      "needsYou": "Te necesita",
+      "needsYou": "Abiertos",
       "working": "En curso",
       "later": "Más tarde",
       "quiet": "En calma",
@@ -3664,7 +3664,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Nada requiere tu atención",
+    "emptyNeedsYou": "No hay hilos abiertos",
     "emptyNeedsYouFiltered": "No hay hilos que coincidan",
     "moreThreads_one": "{{count}} hilo más",
     "moreThreads_many": "{{count}} de hilos más",
@@ -3684,9 +3684,9 @@
       "groupHint": "Agrupar los hilos activos por estado",
       "empty": "Aquí no hay hilos activos.",
       "emptyForMe": "Aquí no hay hilos activos para ti.",
-      "outsideTitle": "Te necesitan en otros lugares",
+      "outsideTitle": "Abiertos en otros lugares",
       "outsideSpace": "Fuera de {{spaceName}}",
-      "outsideEmpty": "Ningún hilo te necesita en otros lugares.",
+      "outsideEmpty": "No hay hilos abiertos en otros lugares.",
       "tools": "Herramientas",
       "toolsRunning_one": "{{count}} en ejecución",
       "toolsRunning_many": "{{count}} en ejecución",

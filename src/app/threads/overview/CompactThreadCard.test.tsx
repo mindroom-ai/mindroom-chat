@@ -27,13 +27,14 @@ vi.mock('./CompactRoomView.css', () => ({
   MessageText: 'MessageText',
   MetadataRow: 'MetadataRow',
   Chips: 'Chips',
+  WaitingBadge: 'WaitingBadge',
   ParticipantAvatar: 'ParticipantAvatar',
   ParticipantAvatarFrame: 'ParticipantAvatarFrame',
   ParticipantModelBadge: 'ParticipantModelBadge',
   Participants: 'Participants',
   ReplyCount: 'ReplyCount',
   ResolutionByline: 'ResolutionByline',
-  ResolutionBylineLabel: 'ResolutionBylineLabel',
+  ChipLabel: 'ChipLabel',
   ResolvedBadge: 'ResolvedBadge',
   ResolveCueBadge: 'ResolveCueBadge',
   ScheduledIndicator: 'ScheduledIndicator',
@@ -120,6 +121,33 @@ const makeViewModel = (
   isUnread: false,
   isStreaming: false,
   ...overrides,
+});
+
+describe('structured waiting cues', () => {
+  afterEach(cleanup);
+
+  it.each([
+    ['approval', 'Waiting for approval', 'alert-circle'],
+    ['question', 'Waiting for an answer', 'help-circle'],
+  ] as const)(
+    'shows a %s pill and names it, but not for an ordinary thread',
+    (waitingKind, label, icon) => {
+      const onClick = vi.fn();
+      const { rerender } = render(
+        <CompactThreadCard viewModel={makeViewModel({ waitingKind })} onClick={onClick} />
+      );
+      const card = screen.getByRole('button', { name: new RegExp(label) });
+      const pill = card.querySelector(`[data-compact-card-waiting-badge="${waitingKind}"]`);
+      expect(pill?.textContent).toBe(label);
+      expect(pill?.closest('.Chips')).not.toBeNull();
+      expect(pill?.querySelector(`svg.tabler-icon-${icon}`)?.getAttribute('aria-hidden')).toBe(
+        'true'
+      );
+      rerender(<CompactThreadCard viewModel={makeViewModel()} onClick={onClick} />);
+      expect(card.querySelector('[data-compact-card-waiting-badge]')).toBeNull();
+      expect(card.getAttribute('aria-label')).not.toContain(label);
+    }
+  );
 });
 
 describe('opening a card with a modifier click', () => {

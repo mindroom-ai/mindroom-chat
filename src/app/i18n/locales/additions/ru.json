@@ -3359,7 +3359,7 @@
       "snoozed": "Отложена"
     },
     "workflow": {
-      "needsYou": "Нужно ваше участие",
+      "needsYou": "Открытые",
       "working": "В работе",
       "later": "Позже",
       "quiet": "Тихие",
@@ -3774,7 +3774,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Ничто не требует вашего внимания",
+    "emptyNeedsYou": "Нет открытых веток",
     "emptyNeedsYouFiltered": "Нет подходящих обсуждений",
     "moreThreads_one": "Ещё {{count}} ветка",
     "moreThreads_few": "Ещё {{count}} ветки",
@@ -3795,9 +3795,9 @@
       "groupHint": "Сгруппировать активные ветки по статусу",
       "empty": "Здесь нет активных веток.",
       "emptyForMe": "Здесь нет активных веток для вас.",
-      "outsideTitle": "Ждут вас в других местах",
+      "outsideTitle": "Открытые в других местах",
       "outsideSpace": "Вне {{spaceName}}",
-      "outsideEmpty": "В других местах вас не ждёт ни одна ветка.",
+      "outsideEmpty": "В других местах нет открытых веток.",
       "tools": "Инструменты",
       "toolsRunning_one": "{{count}} выполняется",
       "toolsRunning_few": "{{count}} выполняются",

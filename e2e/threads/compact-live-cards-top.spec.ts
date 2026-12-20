@@ -483,7 +483,7 @@ test('a sync batch larger than the Compact window does not displace a held card 
   });
 });
 
-test('Chromium keeps a held Done card under the pointer when Needs you arrives above it', async ({
+test('Chromium keeps a held Done card under the pointer when Open arrives above it', async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -533,5 +533,5 @@ test('Chromium keeps a held Done card under the pointer when Needs you arrives a
       agentPosts(seeded, 'A newly opened ticket')
     )
   );
-  await expect(view.getByRole('button', { name: 'Needs you · 1', exact: true })).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Open · 1', exact: true })).toBeVisible();
 });

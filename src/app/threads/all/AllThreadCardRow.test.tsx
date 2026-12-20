@@ -45,7 +45,10 @@ vi.mock('../../plugins/pluginEntries', () => ({
   ],
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const NOW = 3000;
 const disabled = {
@@ -108,6 +111,50 @@ it('shows the DM tile with its disambiguated room name only when the room badge 
   expect(badge?.textContent).toContain('DM · Studio');
   view.rerender(card(entry, {}, undefined, false));
   expect(view.container.querySelector('[data-space-thread-room-badge]')).toBeNull();
+});
+
+it('shows a detached approval only to its approver and clears the pill at expiry', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  const { room, userId, card } = makeCardFixture();
+  const entry = makeSpaceThreadEntry({
+    roomId: room.roomId,
+    threadRootId: '$root',
+    isInvolved: false,
+  });
+  const approval = (approver: string) =>
+    new MatrixEvent({
+      ...reply('$approval', NOW - 100, '').event,
+      type: 'io.mindroom.tool_approval',
+      sender: '@mindroom_helper:example.org',
+      content: {
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        tool_name: 'example_tool',
+        arguments: {},
+        agent_name: 'helper',
+        requester_id: userId,
+        approver_user_id: approver,
+        approvable: true,
+        status: 'pending',
+        approval_id: 'example-approval',
+        requested_at: new Date(NOW - 100).toISOString(),
+        expires_at: new Date(NOW + 100).toISOString(),
+        thread_id: '$root',
+      },
+    });
+  const row = (approver: string) => card(entry, disabled, { waiting: [approval(approver)] });
+  const view = render(row('@other:example.org'));
+  const badge = () => view.container.querySelector('[data-compact-card-waiting-badge="approval"]');
+  expect(badge()).toBeNull();
+  view.rerender(row(userId));
+  expect(badge()?.textContent).toBe('Waiting for approval');
+  expect(screen.getByRole('button', { name: /Open thread: .*Waiting for approval/ })).toBeTruthy();
+
+  act(() => {
+    vi.advanceTimersByTime(100);
+  });
+  expect(badge()).toBeNull();
+  expect(screen.queryByRole('button', { name: /Waiting for approval/ })).toBeNull();
 });
 
 it('refreshes a mounted room badge when its avatar or join rule changes', () => {

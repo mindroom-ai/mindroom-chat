@@ -43,7 +43,7 @@ for (const width of [1280, 390]) {
         body,
       });
       roots.push(root);
-      // Keep the scheduled thread read, so it belongs in Later rather than Needs you.
+      // Keep the scheduled thread read, so it belongs in Later rather than Open.
       const replySender = body === 'Scheduled check-in' ? reader : agent;
       // eslint-disable-next-line no-await-in-loop
       await sendRoomMessage(HOMESERVER, replySender.accessToken, roomId, {
@@ -156,7 +156,7 @@ for (const width of [1280, 390]) {
     await expect(section('later').getByRole('button')).toHaveAccessibleName(/· 2$/);
     await expect(section('done').getByRole('button')).toHaveAccessibleName(/· 1$/);
     // A room-level running job must not occupy a thread section. Removing the thread's job
-    // moves it back to Needs you while the job awaiting approval stays there.
+    // moves it back to Open while the job awaiting approval stays there.
     await publishJobs([job(roots[2]!, 'awaiting_approval'), job(null, 'running')]);
     await expect(section('working')).toHaveCount(0);
     await expect(section('needsYou').getByRole('button')).toHaveAccessibleName(/· 3$/);

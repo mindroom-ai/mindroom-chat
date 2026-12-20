@@ -3165,7 +3165,7 @@
       "snoozed": "Ertelendi"
     },
     "workflow": {
-      "needsYou": "Sizi bekliyor",
+      "needsYou": "Açık",
       "working": "Çalışıyor",
       "later": "Sonra",
       "quiet": "Sakin",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "İlginizi gerektiren bir şey yok",
+    "emptyNeedsYou": "Açık ileti dizisi yok",
     "emptyNeedsYouFiltered": "Eşleşen konu yok",
     "moreThreads_one": "{{count}} konu daha",
     "moreThreads_other": "{{count}} konu daha",
@@ -3573,9 +3573,9 @@
       "groupHint": "Etkin ileti dizilerini duruma göre grupla",
       "empty": "Burada etkin ileti dizisi yok.",
       "emptyForMe": "Burada sizinle ilgili etkin ileti dizisi yok.",
-      "outsideTitle": "Başka yerlerde sizi bekleyenler",
+      "outsideTitle": "Başka yerlerde açık",
       "outsideSpace": "{{spaceName}} dışında",
-      "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",
+      "outsideEmpty": "Başka yerlerde açık ileti dizisi yok.",
       "tools": "Araçlar",
       "toolsRunning_one": "{{count}} çalışıyor",
       "toolsRunning_other": "{{count}} çalışıyor",

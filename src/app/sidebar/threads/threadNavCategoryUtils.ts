@@ -39,7 +39,7 @@ export function buildLiveThreadDockRows(
   const pinnedRanks = new Map(pinnedThreadKeys.map((threadKey, index) => [threadKey, index]));
   const totals = { idle: 0, working: 0 };
   for (const { section } of scoped) totals[section] += 1;
-  // Pins reserve space first; running work takes priority over unpinned Needs you rows.
+  // Pins reserve space first; running work takes priority over unpinned Open rows.
   const capped = [...scoped]
     .sort(pinnedFirst(pinnedRanks, byWorkflowPriority))
     .slice(0, Math.max(0, limit));

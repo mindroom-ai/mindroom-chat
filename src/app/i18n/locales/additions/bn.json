@@ -3165,7 +3165,7 @@
       "snoozed": "স্নুজ করা"
     },
     "workflow": {
-      "needsYou": "আপনাকে প্রয়োজন",
+      "needsYou": "খোলা",
       "working": "কাজ চলছে",
       "later": "পরে",
       "quiet": "নীরব",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "কিছুই আপনার মনোযোগ চাইছে না",
+    "emptyNeedsYou": "কোনো খোলা থ্রেড নেই",
     "emptyNeedsYouFiltered": "মিলে যায় এমন কোনো থ্রেড নেই",
     "moreThreads_one": "আরও {{count}}টি থ্রেড",
     "moreThreads_other": "আরও {{count}}টি থ্রেড",
@@ -3573,9 +3573,9 @@
       "groupHint": "অবস্থা অনুযায়ী সক্রিয় থ্রেড সাজান",
       "empty": "এখানে সক্রিয় থ্রেড নেই।",
       "emptyForMe": "এখানে আপনার জন্য সক্রিয় থ্রেড নেই।",
-      "outsideTitle": "অন্যত্র আপনাকে দরকার",
+      "outsideTitle": "অন্যত্র খোলা",
       "outsideSpace": "{{spaceName}}-এর বাইরে",
-      "outsideEmpty": "অন্যত্র কোনো থ্রেডে আপনাকে দরকার নেই।",
+      "outsideEmpty": "অন্যত্র কোনো খোলা থ্রেড নেই।",
       "tools": "টুল",
       "toolsRunning_one": "{{count}}টি চলছে",
       "toolsRunning_other": "{{count}}টি চলছে",

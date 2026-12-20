@@ -3262,7 +3262,7 @@
       "snoozed": "Reporté"
     },
     "workflow": {
-      "needsYou": "À vous de jouer",
+      "needsYou": "Ouverts",
       "working": "En cours",
       "later": "Plus tard",
       "quiet": "Calme",
@@ -3664,7 +3664,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Rien ne requiert votre attention",
+    "emptyNeedsYou": "Aucun fil ouvert",
     "emptyNeedsYouFiltered": "Aucun fil correspondant",
     "moreThreads_one": "{{count}} autre fil",
     "moreThreads_many": "{{count}} de fils supplémentaires",
@@ -3684,9 +3684,9 @@
       "groupHint": "Regrouper les fils actifs par état",
       "empty": "Aucun fil actif ici.",
       "emptyForMe": "Aucun fil actif pour vous ici.",
-      "outsideTitle": "On vous attend ailleurs",
+      "outsideTitle": "Ouverts ailleurs",
       "outsideSpace": "En dehors de {{spaceName}}",
-      "outsideEmpty": "Aucun fil ne vous attend ailleurs.",
+      "outsideEmpty": "Aucun fil ouvert ailleurs.",
       "tools": "Outils",
       "toolsRunning_one": "{{count}} en cours",
       "toolsRunning_many": "{{count}} en cours",

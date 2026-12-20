@@ -59,7 +59,8 @@ describe('language overlays (locales/additions/<code>.json)', () => {
         values.get('home.recent.allThreads')?.toLocaleLowerCase(code)
       );
       expect(values.get('threadNav.live.title')).toBeTruthy();
-      expect(values.get('thread.workflow.needsYou')).toBeTruthy();
+      expect(values.get('threadBoard.open')).toBeTruthy();
+      expect(values.get('thread.workflow.needsYou')).toBe(values.get('threadBoard.open'));
       expect(values.get('thread.workflow.working')).toBeTruthy();
     }
   );
