@@ -16,6 +16,7 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
+  type CacheStoreWriteLease,
 } from '../../event-store/cache/eventRepository';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { createTimelineDebugTrace, logTimelineDebug } from '../../diagnostics/timelineDebug';
@@ -55,6 +56,7 @@ import {
 } from './threadOpenFirstPaint';
 import type {
   PendingThreadTarget,
+  ThreadCacheContinuation,
   ThreadOpenRuntime,
   ThreadRoute,
   ThreadSession,
@@ -123,6 +125,20 @@ const readBackwardStart = (thread: Thread | null | undefined) =>
         Direction.Backward
       )
     : null;
+
+const readCacheContinuation = (
+  continuation: ThreadCacheContinuation | undefined,
+  thread: Thread | null | undefined
+) =>
+  continuation &&
+  thread &&
+  hasLoadedFirstThreadPage(thread) &&
+  thread.getUnfilteredTimelineSet().getLiveTimeline() === continuation.live &&
+  readBackwardStart(thread) === continuation.start &&
+  continuation.start.getBackwardPaginationTokenForCache() === null &&
+  isCacheStoreWriteLeaseCurrent(continuation.cacheLease)
+    ? continuation
+    : undefined;
 
 const confirmedBackwardPatch = (
   reported: EventTimeline | undefined,
@@ -233,11 +249,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const routeRef = useRef(route);
   const lifetime = useRef({ generation: 0, alive: true });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
+  const cacheContinuation = useRef<ThreadCacheContinuation>(undefined);
   const threadChanged =
     routeRef.current.roomId !== route.roomId || routeRef.current.threadId !== route.threadId;
   if (threadChanged) {
     lifetime.current.generation += 1;
     runtimeRef.current = undefined;
+    cacheContinuation.current = undefined;
   }
   // Each permalink visit has its own identity without invalidating same-thread history leases.
   if (threadChanged || routeRef.current.eventId !== route.eventId) {
@@ -332,6 +350,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       }));
       return true;
     };
+    const rememberCacheContinuation = (
+      thread: Thread | null | undefined,
+      token: string,
+      cacheLease: CacheStoreWriteLease
+    ) => {
+      const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
+      if (!thread || !live || !hasLoadedFirstThreadPage(thread)) return false;
+      const start = getFirstLinkedTimeline(live, Direction.Backward);
+      if (start.getBackwardPaginationTokenForCache() !== null) return false;
+      cacheContinuation.current = { token, cacheLease, live, start };
+      return true;
+    };
     const commands: ThreadSessionCommands = {
       captureLease: () => {
         const current = routeRef.current;
@@ -351,14 +381,44 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       notifyEventsChanged,
       readEditResetEpoch: () => editResetEpoch,
       refreshLatest,
+      readCacheContinuation: (lease) =>
+        commands.isCurrent(lease)
+          ? readCacheContinuation(
+              cacheContinuation.current,
+              runtimeRef.current!.room.getThread(lease.threadId)
+            )
+          : undefined,
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
+        const thread = runtime.room.getThread(lease.threadId);
+        if (page.kind === 'back-cache-continuation') {
+          if (commands.readCacheContinuation(lease) !== page.continuation) return false;
+          cacheContinuation.current = page.nextToken
+            ? { ...page.continuation, token: page.nextToken }
+            : undefined;
+          if (page.events.length) runtime.render.append(lease.threadId, page.events);
+          publish((current) => ({
+            ...current,
+            cacheBackwardGap: false,
+            hasOlderCachedPages: false,
+            confirmedBackwardStart: page.continuation.start,
+            timelineRevision: current.timelineRevision + 1,
+          }));
+          return true;
+        }
+        let unbackedCacheGap = false;
         if (page.kind === 'back-cache') {
           if (!isCacheStoreWriteLeaseCurrent(page.cacheLease)) return false;
+          const backed =
+            !!page.beforeToken &&
+            rememberCacheContinuation(thread, page.beforeToken, page.cacheLease);
+          if (page.beforeToken === null) cacheContinuation.current = undefined;
+          unbackedCacheGap = page.unbackedBackwardGap && !backed;
           runtime.render.append(lease.threadId, page.events, page.cacheLease);
+        } else {
+          cacheContinuation.current = undefined;
         }
-        const thread = runtime.room.getThread(lease.threadId);
         const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
         const backwardStart = live ? getFirstLinkedTimeline(live, Direction.Backward) : null;
         const hasForwardGap =
@@ -372,7 +432,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             ...next,
             ...(page.kind === 'back-cache'
               ? {
-                  cacheBackwardGap: page.unbackedBackwardGap,
+                  cacheBackwardGap: unbackedCacheGap,
                   cacheBackwardStart: page.confirmedBackwardStart,
                   hasOlderCachedPages: page.hasOlderCachedPages,
                 }
@@ -391,6 +451,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (!thread || !hasLoadedFirstThreadPage(thread)) return;
         const backwardStart = readBackwardStart(thread);
         if (backwardStart?.getBackwardPaginationTokenForCache() !== null) return;
+        cacheContinuation.current = undefined;
         publish((current) => ({
           ...current,
           unbackedBackwardGap: false,
@@ -426,6 +487,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           ports.debugTraceId ?? createTimelineDebugTrace('thread-open', openRoute.roomId, threadId);
         const runtime = { ...ports, debugTraceId };
         runtimeRef.current = runtime;
+        cacheContinuation.current = undefined;
         const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
@@ -551,6 +613,27 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             cacheIsCurrent() ? hydratedPage?.cacheCoverage : undefined
           );
         let cacheChangedRows = false;
+        const rememberInitialCacheContinuation = () => {
+          const page = hydratedPage;
+          const token = page?.cacheCoverage.backwardToken;
+          if (
+            !page ||
+            !token ||
+            !cacheIsCurrent() ||
+            cacheContinuation.current ||
+            cacheRoomWindow !== room.getLiveTimeline()
+          )
+            return;
+          const thread = room.getThread(threadId);
+          const start = readBackwardStart(thread);
+          if (
+            start &&
+            thread &&
+            start.getBackwardPaginationTokenForCache() === null &&
+            cachePageReachesSdkBackwardEdge(start, page, getThreadTimelineEvents(thread), threadId)
+          )
+            rememberCacheContinuation(thread, token, page.cacheLease);
+        };
         const startCache = () =>
           runThreadOpenCacheFirst({
             debugTraceId,
@@ -587,9 +670,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ? (buildThreadReplyCountMap(hydratedPage.hydratedEvents).get(threadId) ?? 0)
                 : 0;
               cacheComplete = complete;
+              // The cache may settle after the SDK has already published its terminal edge.
+              if (liveProgressed) rememberInitialCacheContinuation();
               const coverage = hydratedPage?.cacheCoverage;
               const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
-              const cacheBackwardGap = !!coverage && hasThreadCacheBackwardGap(coverage);
+              const cacheBackwardGap =
+                !cacheContinuation.current && !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
                 (complete ||
                   (!!coverage &&
@@ -736,6 +822,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) return;
             liveProgressed = true;
+            rememberInitialCacheContinuation();
             // The cache can publish rows before it settles. Only the settled page can guide pagination.
             const cachedPage =
               settledCachePage &&
@@ -836,6 +923,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         // keeps its event priority through microtasks. Start work after the slide's first frame.
         const unsubscribeCache = subscribeCacheStoreRevocation(runtime.sessionId, (roomId) => {
           if (!isCurrentThreadOpen() || (roomId !== undefined && roomId !== room.roomId)) return;
+          cacheContinuation.current = undefined;
           publish((current) => ({
             ...current,
             cacheCoverage: undefined,
@@ -960,15 +1048,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     timelineRevision,
     !confirmedByBoundary && (cacheCanProveBoundary || (!hasSdkBackwardCursor && !loadError))
   );
+  const hasCacheContinuation =
+    !loadError && !!readCacheContinuation(cacheContinuation.current, thread);
   const backwardBoundaryConfirmed =
-    confirmedByBoundary ||
-    (cacheCanProveBoundary &&
-      (confirmedSdkReplyCount === undefined ||
-        completeCacheProof.replyCount >= confirmedSdkReplyCount));
+    !hasCacheContinuation &&
+    (confirmedByBoundary ||
+      (cacheCanProveBoundary &&
+        (confirmedSdkReplyCount === undefined ||
+          completeCacheProof.replyCount >= confirmedSdkReplyCount)));
   const hasMoreCachedBack =
     !backwardBoundaryConfirmed &&
     (((sdkReady || !hasMatchingCompleteCache) && hasSdkBackwardCursor) ||
       hasOlderCachedPages ||
+      hasCacheContinuation ||
       cacheBackwardGap === true ||
       unbackedBackwardGap);
   return {

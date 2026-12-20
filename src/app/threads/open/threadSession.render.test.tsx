@@ -16,7 +16,14 @@ import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
-import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
+import {
+  loadThreadCachedPaginationSnapshot,
+  loadThreadCachedSnapshot,
+  normalizeCachedThreadEvents,
+  type ThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
+import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db';
+import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
@@ -35,6 +42,7 @@ const rendererCleanup = createRendererCleanup();
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadThreadCachedSnapshot: vi.fn(() => new Promise(() => {})),
+  loadThreadCachedPaginationSnapshot: vi.fn(),
 }));
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -50,6 +58,7 @@ afterEach(() => {
 });
 
 const beginUntrackedCacheWrite = () => vi.fn();
+const renderEngine = { sessionId: 'pending-storage' };
 type OpenWorkOptions = {
   deferWork?: boolean;
 };
@@ -76,6 +85,7 @@ const useRenderedThreadSession = ({
       ? session.commands.confirmBackwardRecovery
       : undefined,
     room,
+    engine: renderEngine,
     threadId,
     threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,
     threadInitialSdkLoaded: session.snapshot.open.sdkReady,
@@ -87,7 +97,7 @@ const useRenderedThreadSession = ({
     () => ({
       mx,
       room,
-      sessionId: 'pending-storage',
+      sessionId: renderEngine.sessionId,
       beginCacheWrite,
       reconcile: vi.fn(async () => ({
         repaired: false,
@@ -253,6 +263,171 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
+
+const partialHistoryFixture = (source: 'open' | 'pagination' | 'late open') => {
+  const { mx, room } = makeReaderRoom();
+  const root = placeholderRoot(room, 3);
+  const reply = (id: string, ts: number, body: string) =>
+    threadMessage(room.roomId, id, ts, { body, threadId: '$root' });
+  const latest = reply('$latest', 4, 'SDK reply');
+  const cached = reply('$cached', 3, 'Cached reply');
+  const older: IEvent = {
+    event_id: '$older',
+    room_id: room.roomId,
+    sender: room.myUserId,
+    type: 'm.room.message',
+    origin_server_ts: 2,
+    unsigned: {},
+    content: {
+      body: 'Older server reply',
+      msgtype: 'm.text',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  };
+  const thread = room.createThread('$root', root, [], false, true);
+  thread.initialEventsFetched = true;
+  thread.replayEvents = null;
+  const start = thread.liveTimeline;
+  thread.timelineSet.addEventsToTimeline([latest, root], true, false, start, null);
+  const cachedPage = { events: [], hasMoreBefore: false, beforeToken: 'cached-older' };
+  const cache = vi.mocked(loadThreadCachedPaginationSnapshot);
+  cache.mockResolvedValue({
+    status: 'cache-miss',
+    events: [],
+    cachedPage: { events: [], hasMoreBefore: false },
+  });
+  const initialReplies = source === 'pagination' ? [latest] : [cached, latest];
+  const initial: ThreadCachedSnapshot = {
+    events: [root, ...initialReplies],
+    cachedPage: {
+      ...cachedPage,
+      beforeToken: source === 'pagination' ? 'cached-tail' : cachedPage.beforeToken,
+      hasMoreBefore: source === 'pagination',
+      events: normalizeCachedThreadEvents(initialReplies.map((event) => event.event)),
+      rootEvent: root.event,
+    },
+  };
+  const storage = deferred<typeof initial>();
+  if (source === 'late open')
+    vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(storage.promise);
+  else vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(initial);
+  if (source === 'pagination')
+    cache.mockResolvedValueOnce({ status: 'cache-hit', cachedPage, events: [cached] });
+  const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  const paginateSdk = vi.spyOn(mx, 'paginateEventTimeline').mockResolvedValue(false);
+  return {
+    mx,
+    room,
+    start,
+    older,
+    relations,
+    paginateSdk,
+    loadCache: () => storage.resolve(initial),
+  };
+};
+
+it.each(['open', 'pagination', 'late open'] as const)(
+  'reaches server history from a cache cursor learned during %s without lending it to the SDK',
+  async (source) => {
+    const f = partialHistoryFixture(source);
+    const view = await mountThreadSession(f);
+    f.relations.mockClear();
+    if (source === 'pagination') {
+      expect(view.showsOlder()).toBe(true);
+      await act(async () => view.paginateBack());
+      expect(f.relations).not.toHaveBeenCalled();
+    }
+    if (source === 'late open') await act(async () => f.loadCache());
+    expect(view.bodies()).toContain('Cached reply');
+    expect(view.showsOlder()).toBe(true);
+    expect(view.backwardToken()).toBeNull();
+
+    f.relations
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ chunk: [f.older], next_batch: 'server-older' });
+    await act(async () => view.paginateBack());
+    expect(view.showsOlder()).toBe(true);
+    expect(view.bodies()).not.toContain('Older server reply');
+    await act(async () => view.paginateBack());
+    expect(f.relations.mock.calls.map((call) => call[4]?.from)).toEqual([
+      'cached-older',
+      'cached-older',
+    ]);
+    expect(view.bodies()).toContain('Older server reply');
+    expect(view.showsOlder()).toBe(true);
+    if (source === 'pagination')
+      f.relations.mockResolvedValueOnce({ chunk: [], next_batch: 'server-older' });
+    await act(async () => view.paginateBack());
+    expect(f.relations).toHaveBeenLastCalledWith(
+      f.room.roomId,
+      '$root',
+      null,
+      null,
+      expect.objectContaining({
+        dir: Direction.Backward,
+        from: 'server-older',
+        limit: THREAD_BATCH_SIZE,
+      })
+    );
+    expect(view.showsOlder()).toBe(false);
+    expect(f.paginateSdk).not.toHaveBeenCalled();
+    expect(f.start.getBackwardPaginationTokenForCache()).toBeNull();
+
+    act(() => revokeRoomCacheStoreWrites(renderEngine.sessionId, f.room.roomId));
+    expect(view.bodies()).not.toContain('Cached reply');
+    expect(view.bodies()).toContain('Older server reply');
+  }
+);
+
+it.each(['clear', 'new SDK cursor', 'replaced SDK window', 'thread switch'] as const)(
+  'rejects a late cache cursor response after %s',
+  async (change) => {
+    const f = partialHistoryFixture('open');
+    const view = await mountThreadSession(f);
+    const response = deferred<Awaited<ReturnType<typeof f.mx.fetchRelations>>>();
+    f.relations.mockImplementation((_roomId, _threadId, _relationType, _eventType, options) =>
+      options?.from === 'cached-older' ? response.promise : Promise.resolve({ chunk: [] })
+    );
+    const requests = () =>
+      f.relations.mock.calls.filter((call) => call[4]?.from === 'cached-older');
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = view.paginateBack();
+    });
+    expect(requests()).toHaveLength(1);
+    if (change === 'clear')
+      act(() => revokeRoomCacheStoreWrites(renderEngine.sessionId, f.room.roomId));
+    else if (change === 'thread switch') {
+      vi.spyOn(f.mx, 'getEventTimeline').mockReturnValue(new Promise(() => {}));
+      view.switchTo('$other');
+    } else if (change === 'new SDK cursor') {
+      f.start.setPaginationToken('genuine', Direction.Backward);
+    } else {
+      act(() => f.room.getThread('$root')!.getUnfilteredTimelineSet().resetLiveTimeline());
+    }
+    await act(async () => {
+      response.resolve({ chunk: [f.older], next_batch: 'late-cursor' });
+      await pending;
+    });
+    expect(view.bodies()).not.toContain('Older server reply');
+    if (change === 'clear') {
+      expect(view.bodies()).not.toContain('Cached reply');
+      expect(view.showsOlder()).toBe(false);
+      await act(async () => view.paginateBack());
+      expect(f.relations.mock.calls.some((call) => call[4]?.from === 'late-cursor')).toBe(false);
+    }
+    if (change === 'new SDK cursor') {
+      expect(view.showsOlder()).toBe(true);
+      await act(async () => view.paginateBack());
+      expect(f.paginateSdk).toHaveBeenCalledExactlyOnceWith(
+        f.start,
+        expect.objectContaining({ backwards: true })
+      );
+      expect(f.start.getPaginationToken(Direction.Backward)).toBe('genuine');
+    }
+    expect(requests()).toHaveLength(1);
+  }
+);
 
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();

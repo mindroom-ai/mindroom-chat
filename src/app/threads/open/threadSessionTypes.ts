@@ -89,20 +89,34 @@ export type ThreadOpenRuntime = {
   onThreadHistoryUnavailable?: () => void;
   readInitialPlace?: () => InitialThreadPlace | undefined;
 };
+export type ThreadCacheContinuation = Readonly<{
+  token: string;
+  cacheLease: CacheStoreWriteLease;
+  live: EventTimeline;
+  start: EventTimeline;
+}>;
 export type ThreadPageCommit =
   | {
       kind: 'back-cache';
       events: MatrixEvent[];
       cacheLease: CacheStoreWriteLease;
       unbackedBackwardGap: boolean;
+      beforeToken?: string | null;
       hasOlderCachedPages: boolean;
       confirmedBackwardStart?: EventTimeline;
     }
-  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline };
+  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline }
+  | {
+      kind: 'back-cache-continuation';
+      continuation: ThreadCacheContinuation;
+      events: MatrixEvent[];
+      nextToken: string | null;
+    };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
   refreshLatest(threadId: string, runtime: ThreadOpenRuntime): Promise<boolean>;
   commitPage(lease: ThreadOpenLease, page: ThreadPageCommit): boolean;
+  readCacheContinuation(lease: ThreadOpenLease): ThreadCacheContinuation | undefined;
   markBackwardExhausted(lease: ThreadOpenLease): void;
   observeLiveTail(threadId: string): void;
   confirmBackwardRecovery(thread: Thread): void;

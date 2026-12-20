@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
+import { getRelationsThreadFilter } from 'matrix-js-sdk/lib/thread-utils';
+import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import to from 'await-to-js';
 import {
   confirmBackwardStart,
   hasLoadedFirstThreadPage,
   readSdkBackwardToken,
 } from '../../event-store/sdk/threadBootstrapSdk';
+import { fetchThreadRelationPage } from '../../event-store/engine/threadRelationsFetcher';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import {
   getFirstLinkedTimeline,
@@ -159,9 +162,8 @@ export const useThreadPagination = (
             limit: THREAD_BATCH_SIZE,
             mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
           }).catch(() => undefined);
-          if (!stillCurrent() || !cached || !isCacheStoreWriteLeaseCurrent(cacheLease))
-            return false;
-          if (cached.status === 'cache-hit') {
+          if (!stillCurrent() || !isCacheStoreWriteLeaseCurrent(cacheLease)) return false;
+          if (cached?.status === 'cache-hit') {
             await viewport.waitForQuiescence();
             if (!stillCurrent() || !isCacheStoreWriteLeaseCurrent(cacheLease)) return false;
             const cachedTimeline = timelineSet
@@ -178,6 +180,7 @@ export const useThreadPagination = (
               kind: 'back-cache',
               cacheLease,
               events: cached.events,
+              ...(beforeToken !== undefined ? { beforeToken } : {}),
               unbackedBackwardGap:
                 typeof beforeToken === 'string' &&
                 cachedTimeline?.getPaginationToken(Direction.Backward) == null,
@@ -188,6 +191,59 @@ export const useThreadPagination = (
             return committed;
           }
 
+          // A verified SDK cursor always wins, including on retry after a network error.
+          const continuation =
+            !current.loadError && !canLoadNetwork
+              ? session.readCacheContinuation(lease)
+              : undefined;
+          if (continuation) {
+            const signal = mx.getBackgroundAbortSignal?.();
+            const canApply = () =>
+              !signal?.aborted &&
+              stillCurrent() &&
+              isCacheStoreWriteLeaseCurrent(cacheLease) &&
+              session.readCacheContinuation(lease) === continuation;
+            const [error, page] = await to(
+              fetchThreadRelationPage(mx, room.roomId, lease.threadId, null, {
+                from: continuation.token,
+                signal,
+                limit: THREAD_BATCH_SIZE,
+              })
+            );
+            if (!canApply()) return false;
+            if (error || !page) {
+              countCacheProbe('threadPaginateBackNetworkErrors');
+              return false;
+            }
+            await viewport.waitForQuiescence();
+            if (!canApply()) return false;
+            const events = page.chunk
+              .filter(noUnsafeEventProps)
+              .filter(getRelationsThreadFilter(lease.threadId))
+              .reverse()
+              .map(mx.getEventMapper());
+            const repeats = page.next_batch === continuation.token;
+            const nextToken = repeats ? null : page.next_batch || null;
+            const committed = session.commitPage(lease, {
+              kind: 'back-cache-continuation',
+              continuation,
+              events,
+              nextToken,
+            });
+            if (committed) {
+              if (events.length)
+                persistThreadEventCache(
+                  lease.threadId,
+                  events,
+                  thread?.rootEvent,
+                  repeats ? undefined : nextToken
+                );
+              countCacheProbe('threadPaginateBackNetworkCommits');
+            }
+            return committed;
+          }
+
+          if (!cached) return false;
           countCacheProbe('threadPaginateBackCacheMisses');
           if (!thread) countCacheProbe('threadPaginateBackNoThread');
           else if (!serverCursor && first?.getBackwardPaginationTokenForCache() === null) {
