@@ -1,3 +1,4 @@
+import { claimAttachmentBatch } from './roomInputAttachmentAccess';
 import 'fake-indexeddb/auto';
 import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
@@ -16,7 +17,9 @@ import {
   getRoomInputDraftKey,
   readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
+  parkedUploadAtomFamily,
 } from './roomInputDrafts';
+import { parkUploadDraft } from './uploadDraftOffers';
 import * as keptPastes from './keptPastes';
 import {
   clearKeptPastes,
@@ -200,7 +203,13 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(items.map((item) => item.metadata.mindroomPasteAttachment)).toEqual([marker]);
     let pending!: ReturnType<typeof claimPendingUpload>;
     act(() => {
-      pending = claimPendingUpload(store, keptDraftKey, mx, { room, items }, () => undefined);
+      pending = claimPendingUpload(
+        store,
+        keptDraftKey,
+        mx,
+        { room, batch: claimAttachmentBatch(store, items) },
+        () => undefined
+      );
       renderers.pop()!.unmount();
     });
     expect(pending).toBeDefined();
@@ -216,7 +225,15 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(kept).toBe(LOG);
   });
 
-  it.each(['in memory', 'before remount', 'during preparation', 'consumed during preparation'])(
+  const pasteRecoveryScenarios = [
+    'in memory',
+    'before remount',
+    'during preparation',
+    'consumed during preparation',
+    'beside parked files',
+  ];
+
+  it.each(pasteRecoveryScenarios)(
     'recovers exact paste bytes without overwriting a newer draft (%s)',
     async (scenario) => {
       shareLocalStorage();
@@ -236,19 +253,28 @@ describe('large pastes in a draft restored after a reload', () => {
       // The former account's board is gone. The only surviving bytes are in the captured batch.
       const blocked = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(threadKey));
       const pastesClient = { getUserId: () => USER } as MatrixClient;
+      const independentlyParked =
+        scenario === 'beside parked files'
+          ? await prepare([new File(['other'], 'other.txt')])
+          : undefined;
+      if (independentlyParked)
+        parkUploadDraft(store, { key: threadKey, items: independentlyParked, fragment: [] });
       settleUploadDraft(
         {
           fragment: draftWithPaste(),
           recovery: captureUploadRecovery(store, pastesClient, originKey, ROOM_ID),
         },
         'dispose',
-        { origin: feature.access, files: items.map(({ file }) => file) },
+        feature.access,
+        claimAttachmentBatch(store, items),
         { key: threadKey, confirmed: true }
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
+      expect(store.get(parkedUploadAtomFamily(threadKey))?.items).toBe(independentlyParked);
       const newer: Descendant[] = [{ type: 'paragraph', children: [{ text: 'Newer draft' }] }];
       const other = createStore();
-      if (scenario !== 'in memory') {
+      const inMemory = scenario === 'in memory' || scenario === 'beside parked files';
+      if (!inMemory) {
         const consumed = scenario === 'consumed during preparation';
         const readOriginal = keptPastes.readKeptPasteTexts;
         const read = vi.spyOn(keptPastes, 'readKeptPasteTexts');
@@ -276,11 +302,7 @@ describe('large pastes in a draft restored after a reload', () => {
         if (consumed) return;
       }
       const reloaded = createStore();
-      const reopened = await openRestoredDraft(
-        scenario === 'in memory' ? newer : null,
-        reloaded,
-        threadId
-      );
+      const reopened = await openRestoredDraft(inMemory ? newer : null, reloaded, threadId);
       expect(reloaded.get(draft)).toEqual(newer);
       expect(reopened.feature.access.snapshot().staged).toEqual([]);
       await act(async () => {
@@ -332,12 +354,9 @@ describe('large pastes in a draft restored after a reload', () => {
           { fragment: doc(text), recovery },
           'dispose',
           {
-            origin: {
-              snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
-              release: () => undefined,
-            },
-            files: [],
+            release: () => undefined,
           },
+          undefined,
           { key, confirmed: true }
         );
       const write = vi.spyOn(localStorage, 'setItem');
