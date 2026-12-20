@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { isDesktopApp } from '../lib/nativeShell';
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { APP_BUILD_VERSION } from '../config/appVersion';
+import { withoutEventNonce } from '../matrix/protocol/eventNonce';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
 import { getDebugModeEnabled } from '../diagnostics/debugMode';
@@ -58,7 +59,7 @@ export type BugReport = {
  * edit's m.new_content (which has no m.relates_to) instead of the original content.
  */
 const getOriginalEvent = (event: MatrixEvent): RawEvent => {
-  const content: RawEvent = { ...event.getOriginalContent() };
+  const content: RawEvent = { ...withoutEventNonce(event.getOriginalContent()) };
   // Encrypted events keep m.relates_to in the wire content, outside the ciphertext.
   const wireRelation = event.getWireContent()['m.relates_to'];
   if (content['m.relates_to'] === undefined && wireRelation !== undefined) {
@@ -67,13 +68,16 @@ const getOriginalEvent = (event: MatrixEvent): RawEvent => {
   return { ...(event.getEffectiveEvent() as unknown as RawEvent), content };
 };
 
-const serializeEvent = (event: MatrixEvent): BugReportEvent => ({
-  eventId: event.getId() ?? null,
-  status: event.status ?? null,
-  decryptionFailure: event.isDecryptionFailure(),
-  event: getOriginalEvent(event),
-  latestEdit: (event.replacingEvent()?.getEffectiveEvent() as RawEvent | undefined) ?? null,
-});
+const serializeEvent = (event: MatrixEvent): BugReportEvent => {
+  const edit = event.replacingEvent()?.getEffectiveEvent();
+  return {
+    eventId: event.getId() ?? null,
+    status: event.status ?? null,
+    decryptionFailure: event.isDecryptionFailure(),
+    event: getOriginalEvent(event),
+    latestEdit: edit ? { ...edit, content: withoutEventNonce(edit.content ?? {}) } : null,
+  };
+};
 
 const isEditEvent = (event: MatrixEvent): boolean =>
   event.getRelation()?.rel_type === RelationType.Replace;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { webcrypto } from 'node:crypto';
 import { useContext, type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
@@ -347,6 +348,148 @@ importBeforeTests(async () => {
   ({ RenderMessageContent: ReplyBody } = await vi.importActual<
     typeof import('../../messages/content/RenderMessageContent')
   >('../../messages/content/RenderMessageContent'));
+});
+
+it('proves only the encrypted revision shown, including a held checkpoint', async () => {
+  const key = 'io.mindroom.event_nonce';
+  const nonce = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
+  const sender = '@mindroom_helper:example.org';
+  const relation = { rel_type: 'm.replace', event_id: '$answer' };
+  const original = encryptedEvent(
+    '$answer',
+    { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+    sender
+  );
+  const reply = (body: string) => ({
+    msgtype: 'm.text',
+    body,
+    'io.mindroom.stream_status': 'streaming',
+  });
+  const decrypt = (event: MatrixEvent, content: Record<string, unknown>) =>
+    event.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
+    } as CryptoBackend);
+  await decrypt(original, { ...reply('First answer'), [key]: nonce(0) });
+  const edits: MatrixEvent[] = [];
+  const row = {
+    ...rowFor(original),
+    timelineSet: {
+      relations: {
+        getChildEventsForEvent: (_: string, type: string) =>
+          type === 'm.replace' ? { getRelations: () => edits } : undefined,
+      },
+    } as unknown as EventTimelineSet,
+  };
+  const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+  const resolveEdit = vi
+    .spyOn(roomEdits, 'getEditedEvent')
+    .mockImplementation(actual.getEditedEvent);
+  const resolveContent = vi
+    .spyOn(roomEdits, 'getLatestMessageContent')
+    .mockImplementation(actual.getLatestMessageContent);
+  matrixClientMock.getUserId.mockReturnValue('@viewer:example.org');
+  vi.stubGlobal('crypto', webcrypto);
+  messageContentMock.render = (_, props) => (
+    <ClientConfigProvider value={{}}>
+      <ReplyBody {...props} />
+    </ClientConfigProvider>
+  );
+  let scrollWait: ReturnType<GetReaderScrollWait>;
+  const event = () => decorateAnswer.mock.lastCall?.[0].event;
+  const expectProof = async (effectiveEventId: string, revisionProof: string) => {
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(event()?.revisionProof).toBe(revisionProof);
+      },
+      { timeout: 750 }
+    );
+    expect(event()).toMatchObject({ eventId: '$answer', effectiveEventId, revisionProof });
+    expect(event()?.content).not.toHaveProperty([key]);
+  };
+  try {
+    decorateAnswer.mockClear();
+    const { data, update } = await mountFeature([row], undefined, undefined, {
+      getReaderScrollWait: () => scrollWait,
+    });
+    data.messageConversation = indexMessageConversations([original], row.timelineSet);
+    update();
+    // Python hashlib.sha256 and urlsafe_b64encode, with each synthetic nonce made from 32 equal bytes.
+    await expectProof('$answer', 'HWkAHRuZndYuGBUddjIm7aoSzdwIVYZUqe0bBKhpHZ4');
+    const newest = encryptedEvent('$edit-b', { 'm.relates_to': relation }, sender);
+    newest.event.origin_server_ts = 2;
+    edits.push(newest);
+    update();
+    expect(event()?.content.body).toBe('First answer');
+    expect(event()?.effectiveEventId).toBeUndefined();
+    expect(event()).not.toHaveProperty('revisionProof');
+
+    let finishScroll!: () => void;
+    const rest = new Promise<void>((resolve) => {
+      finishScroll = resolve;
+    });
+    scrollWait = { rest, preserveLiveEnd: vi.fn() };
+    await decrypt(newest, {
+      ...reply('* Updated answer'),
+      [key]: nonce(2),
+      'm.new_content': { ...reply('Updated answer'), [key]: nonce(1) },
+    });
+    update();
+    expect(event()?.content.body).toBe('First answer');
+    await expectProof('$answer', 'HWkAHRuZndYuGBUddjIm7aoSzdwIVYZUqe0bBKhpHZ4');
+    scrollWait = undefined;
+    await act(async () => {
+      finishScroll();
+      await rest;
+    });
+    await expectProof('$edit-b', '2EOAXatw7hkCx7emD4OsF63TEWDb_CYVhRNLA8EmhyE');
+    expect(event()?.content.body).toBe('Updated answer');
+
+    vi.stubGlobal('crypto', undefined);
+    update();
+    expect(event()?.effectiveEventId).toBeUndefined();
+    expect(event()).not.toHaveProperty('revisionProof');
+    vi.stubGlobal('crypto', webcrypto);
+
+    const invalid = encryptedEvent(
+      '$invalid',
+      { 'm.relates_to': relation, [key]: nonce(2) },
+      sender
+    );
+    invalid.event.origin_server_ts = 3;
+    await decrypt(invalid, {
+      ...reply('* Nested only'),
+      'm.new_content': { ...reply('Nested only'), [key]: nonce(2) },
+    });
+    edits.push(invalid);
+    update();
+    expect(event()?.content.body).toBe('Nested only');
+    expect(event()?.effectiveEventId).toBeUndefined();
+    expect(event()).not.toHaveProperty('revisionProof');
+    expect(event()?.content).not.toHaveProperty([key]);
+
+    const clearEdit = new MatrixEvent({
+      ...invalid.event,
+      event_id: '$clear-edit',
+      origin_server_ts: 4,
+      type: 'm.room.message',
+      content: {
+        ...reply('* Plain edit'),
+        'm.relates_to': relation,
+        'm.new_content': reply('Plain edit'),
+      },
+    });
+    edits.push(clearEdit);
+    update();
+    expect(event()?.content.body).toBe('Plain edit');
+    expect(event()?.effectiveEventId).toBeUndefined();
+    expect(event()).not.toHaveProperty('revisionProof');
+  } finally {
+    matrixClientMock.getUserId.mockReturnValue('@alice:example.org');
+    vi.unstubAllGlobals();
+    resolveEdit.mockRestore();
+    resolveContent.mockRestore();
+  }
 });
 
 it.each(['thread', 'Classic'] as const)(

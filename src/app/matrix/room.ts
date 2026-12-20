@@ -655,6 +655,19 @@ export const hasUndecryptedNewerEdit = (
       isUndecryptable(candidate) && (!shownEdit || isEventOrderedAfter(candidate, shownEdit))
   );
 
+/** The newest unresolved replacement, for callers that must identify the revision they show. */
+export const getUnresolvedMessageEdit = (
+  eventId: string,
+  event: MatrixEvent,
+  timelineSet: Pick<EventTimelineSet, 'relations'>
+): MatrixEvent | undefined =>
+  getLatestEdit(
+    event,
+    collectMessageEdits(eventId, event, timelineSet, getSyncedEdit(eventId)).filter(
+      (edit) => edit.status || isUnreadableEdit(edit)
+    )
+  );
+
 /**
  * The edits of `mEvent` by its sender still waiting to decrypt, or that failed to and may once
  * their key arrives. Its row repaints once each one decrypts or fails to, so the newer text, the

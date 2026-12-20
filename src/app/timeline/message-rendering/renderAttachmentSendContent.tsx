@@ -5,6 +5,7 @@ import {
   getEditedEvent,
   getLatestMessageContent,
   getPendingEdits,
+  getUnresolvedMessageEdit,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
@@ -80,6 +81,10 @@ export const renderAttachmentSendContent = ({
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const edited = !!edit || !!event.replacingEvent();
     const Content = event === group.caption ? CaptionContent : RenderMessageContent;
+    const messageConversation = event === group.caption ? captionConversation : undefined;
+    const unresolvedEdit = messageConversation
+      ? getUnresolvedMessageEdit(id, event, memberSet)
+      : undefined;
     const body = (hydrateLongText: boolean, albumMore?: number, withinFileGroup?: boolean) => (
       <Content
         {...template}
@@ -100,7 +105,8 @@ export const renderAttachmentSendContent = ({
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
         groupedAttachment={event !== group.caption}
-        messageConversation={event === group.caption ? captionConversation : undefined}
+        messageConversation={messageConversation}
+        unresolvedEdit={unresolvedEdit}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />

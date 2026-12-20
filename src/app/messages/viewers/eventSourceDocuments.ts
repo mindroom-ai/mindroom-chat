@@ -1,3 +1,4 @@
+import { EVENT_NONCE_KEY } from '../../matrix/protocol/eventNonce';
 import type { MatrixEvent } from 'matrix-js-sdk';
 
 export type EventSourceDocKind =
@@ -45,6 +46,7 @@ export const sanitizeJsonValue = (value: unknown, ancestors: Set<object> = new S
     }
     const out = nullProto();
     for (const key of Object.keys(value)) {
+      if (key === EVENT_NONCE_KEY) continue;
       let entry: unknown;
       try {
         entry = (value as Record<string, unknown>)[key];

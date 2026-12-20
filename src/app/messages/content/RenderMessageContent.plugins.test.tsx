@@ -1,5 +1,9 @@
+// @vitest-environment jsdom
 import { use, type ContextType } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act as domAct } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
@@ -29,7 +33,7 @@ vi.mock('../../plugins/pluginEntries', () => {
     return (
       <>
         {event.content.decoration === 'alternate' && children ? 'Alternate prose' : children}
-        <span data-effective-event-id={event.effectiveEventId}>
+        <span data-effective-event-id={event.effectiveEventId} data-proof={event.revisionProof}>
           Reading detail for {event.eventId}
         </span>
       </>
@@ -143,6 +147,10 @@ describe('RenderMessageContent with client plugins', () => {
       timelineAnswer = false,
       passive = false,
       effectiveEventId,
+      event,
+      editedEvent,
+      client = mx,
+      threadId,
     }: {
       config?: ClientConfig;
       original?: IContent;
@@ -152,26 +160,37 @@ describe('RenderMessageContent with client plugins', () => {
       timelineAnswer?: boolean;
       passive?: boolean;
       effectiveEventId?: string;
+      event?: MatrixEvent;
+      editedEvent?: MatrixEvent;
+      client?: MatrixClient;
+      threadId?: string;
     } = {}
   ) => {
-    const mEvent = new MatrixEvent({
-      type: 'm.room.message',
-      room_id: '!room:example.org',
-      event_id: '$message',
-      sender,
-      origin_server_ts: 1,
-      content: original,
-    });
+    const mEvent =
+      event ??
+      new MatrixEvent({
+        type: 'm.room.message',
+        room_id: '!room:example.org',
+        event_id: '$message',
+        sender,
+        origin_server_ts: 1,
+        content: original,
+      });
     return (
       <PasteAttachmentsContext value={pasteContext}>
-        <MatrixClientProvider value={mx}>
+        <MatrixClientProvider value={client}>
           <ClientConfigProvider value={config}>
             <RenderMessageContent
               {...(timelineAnswer && {
-                messageConversation: { latestEventId: '$message', isLatestInConversation: true },
+                messageConversation: {
+                  threadId,
+                  latestEventId: '$message',
+                  isLatestInConversation: true,
+                },
               })}
               passive={passive}
               effectiveEventId={effectiveEventId}
+              editedEvent={editedEvent}
               mEvent={mEvent}
               displayName="Sender"
               msgType={String(content.msgtype)}
@@ -376,6 +395,90 @@ describe('RenderMessageContent with client plugins', () => {
     expect(updated).not.toContain('First full response');
     expect(updated).toContain('Reading detail');
     expect(renderer!.root.findByProps({ 'data-effective-event-id': '$edit' })).toBeTruthy();
+  });
+
+  it('withdraws a proof before repainting an edit or another account or scope, retaining native focus', async () => {
+    const content = text({
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<details open><summary>Source notes</summary>Native notes</details><p>Answer.</p>',
+    });
+    const encrypted = async (eventId: string, edited = false) => {
+      const event = new MatrixEvent({
+        event_id: eventId,
+        room_id: '!room:example.org',
+        sender: AGENT,
+        type: 'm.room.encrypted',
+        content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+      });
+      await event.attemptDecryption({
+        decryptEvent: async () => ({
+          clearEvent: {
+            type: 'm.room.message',
+            content: {
+              ...content,
+              'io.mindroom.event_nonce': Buffer.alloc(32, +edited).toString('base64url'),
+              ...(edited && { 'm.new_content': content }),
+            },
+          },
+        }),
+      } as CryptoBackend);
+      return event;
+    };
+    const event = await encrypted('$message');
+    const edit = await encrypted('$edit', true);
+    const finishes: Array<(data: ArrayBuffer) => void> = [];
+    const digest = vi.fn(() => new Promise<ArrayBuffer>((resolve) => finishes.push(resolve)));
+    vi.stubGlobal('crypto', { subtle: { digest } });
+    const container = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(container);
+    const render = (editedEvent?: MatrixEvent, client = mx, threadId?: string) =>
+      domAct(() => {
+        root.render(
+          message(AGENT, content, {
+            timelineAnswer: true,
+            event,
+            editedEvent,
+            effectiveEventId: editedEvent?.getId() ?? event.getId(),
+            client,
+            threadId,
+          })
+        );
+      });
+    const finish = (index: number) =>
+      domAct(async () => {
+        finishes[index]?.(new Uint8Array(32).fill(index).buffer);
+      });
+    const proof = () => container.querySelector<HTMLElement>('[data-proof]')?.dataset.proof;
+    try {
+      render();
+      const summary = container.querySelector('summary')!;
+      summary.tabIndex = 0;
+      summary.focus();
+      expect(document.activeElement).toBe(summary);
+      expect(container.querySelector('[data-effective-event-id]')).toBeNull();
+      await finish(0);
+      expect(proof()).toBe(Buffer.alloc(32).toString('base64url'));
+
+      render(edit);
+      expect(container.querySelector('[data-effective-event-id]')).toBeNull();
+      const account = { ...mx, getUserId: () => '@other:example.org' } as MatrixClient;
+      render(edit, account);
+      await finish(1);
+      expect(proof()).toBeUndefined();
+      await finish(2);
+      expect(proof()).toBe(Buffer.alloc(32, 2).toString('base64url'));
+      render(edit, account, '$thread');
+      expect(proof()).toBeUndefined();
+      expect(container.querySelector('summary')).toBe(summary);
+      expect(document.activeElement).toBe(summary);
+      expect(container.textContent).toContain('Answer.');
+    } finally {
+      domAct(() => root.unmount());
+      await finish(3);
+      container.remove();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps the native disclosure mounted when a streaming notice becomes a decorated answer', () => {

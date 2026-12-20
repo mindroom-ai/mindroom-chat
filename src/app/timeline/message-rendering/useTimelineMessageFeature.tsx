@@ -67,6 +67,7 @@ import {
   getEventReactions,
   getLatestMessageContent,
   getPendingEdits,
+  getUnresolvedMessageEdit,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
@@ -915,6 +916,10 @@ export const useTimelineMessageFeature = ({
           consumeLiveExpansion,
           isAgentReply,
         });
+      const messageConversation = !attachmentSend ? conversationFor(event) : undefined;
+      const unresolvedEdit = messageConversation
+        ? getUnresolvedMessageEdit(eventId, event, timelineSet)
+        : undefined;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
           value={
@@ -935,7 +940,8 @@ export const useTimelineMessageFeature = ({
               !threadId && {
                 getReaderScrollWait,
               })}
-            messageConversation={conversationFor(event)}
+            messageConversation={messageConversation}
+            unresolvedEdit={unresolvedEdit}
             hydrateLongText={hydrateLongText}
           />
         </PasteAttachmentsContext>

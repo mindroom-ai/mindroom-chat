@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react';
+import { useContext, type ComponentType, type ReactNode } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { find as findLinks, type Opts as LinkifyOpts } from 'linkifyjs';
 import { revealDirectionControls } from '../../ui/directional';
@@ -11,13 +11,16 @@ import { registeredPlugins } from '../../plugins/registry';
 import type { MessageDecorationProps } from '../../plugins/messageDecoration';
 import { getReplySlot, topLevelParts } from '../agent-run/replyDomNodes';
 import { isDomElementNode } from '../agent-run/toolRefDom';
+import { useRevisionProof, type EncryptedRevision } from './useRevisionProof';
 import { MINDROOM_TOOL_REF_ICON } from '../html/blocks';
 
 const PROSE = new Set(
   'p br strong em b i s del u ul ol li blockquote h1 h2 h3 h4 h5 h6'.split(' ')
 );
 
-export type AnswerDecoration = Omit<MessageDecorationProps, 'children'>;
+export type AnswerDecoration = Omit<MessageDecorationProps, 'children'> & {
+  encryptedRevision?: EncryptedRevision;
+};
 
 export const isPlainAnswerProse = (text: string, linkifyOpts: LinkifyOpts): boolean =>
   !text.includes(MINDROOM_TOOL_REF_ICON) &&
@@ -48,6 +51,7 @@ export function answerProseStart(nodes: readonly ChildNode[], linkifyOpts: Linki
 /** A leaf around the prose only; native controls never become children of a plugin. */
 export function DecoratedAnswer({
   children,
+  encryptedRevision,
   ...props
 }: AnswerDecoration & { children: ReactNode }) {
   const config = usePluginClientConfig();
@@ -59,6 +63,42 @@ export function DecoratedAnswer({
       ? (messageDecoration ?? []).map((Component, index) => ({ Component, tag, index }))
       : []
   );
+  if (!slots.length) return children;
+  if (encryptedRevision)
+    return (
+      <EncryptedAnswer {...props} revision={encryptedRevision} slots={slots}>
+        {children}
+      </EncryptedAnswer>
+    );
+  return renderSlots({ ...props, children }, slots);
+}
+
+type Slots = { Component: ComponentType<MessageDecorationProps>; tag: string; index: number }[];
+
+function EncryptedAnswer({
+  event,
+  conversation,
+  revision,
+  slots,
+  children,
+}: MessageDecorationProps & {
+  revision: EncryptedRevision;
+  slots: Slots;
+}) {
+  const revisionProof = useRevisionProof(event, revision, conversation.threadId);
+  return renderSlots(
+    {
+      event: revisionProof
+        ? { ...event, revisionProof }
+        : { ...event, effectiveEventId: undefined },
+      conversation,
+      children,
+    },
+    slots
+  );
+}
+
+function renderSlots({ children, ...props }: MessageDecorationProps, slots: Slots) {
   return slots.reduceRight<ReactNode>(
     (children, { Component, tag, index }) => (
       <PluginSlotBoundary

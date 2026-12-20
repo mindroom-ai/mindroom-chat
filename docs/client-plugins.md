@@ -604,7 +604,14 @@ Quotes, previews, pinned cards, read-only fork history, and answers taken by a `
 `event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
 `event.effectiveEventId` identifies the confirmed Matrix event whose revision is shown, which is `eventId` for an unedited message.
 It follows the displayed revision even when a newer edit has identical text or is still held back during a scroll.
-The field is always present and is `undefined` for ephemeral frames and provisional or otherwise unprovable revisions.
+The field is always present and is `undefined` for ephemeral frames and unresolved, provisional, or otherwise unprovable revisions.
+For an encrypted message, `effectiveEventId` is available only alongside the optional `event.revisionProof` for the signed-in account.
+Both the original and the displayed revision must be encrypted and successfully decrypted, with no unresolved newer replacement or pending send.
+The proof is unpadded base64url of WebCrypto SHA-256 over the UTF-8 encoding of the following values in order, joined by one NUL byte with no trailing NUL: `mindroom.e2ee.revision.v1`, room ID, original event ID, effective event ID, sender ID, authenticated user ID, original nonce, and displayed revision nonce.
+Each nonce is a 43-character ASCII base64url string in the top-level decrypted event content, not in `m.new_content` or the attachment body.
+An unedited message uses its nonce twice.
+The nonces are not passed to plugins, and this proof neither replaces Matrix end-to-end encryption nor exports keys.
+If the proof is unavailable, including when WebCrypto is unavailable, both identifiers for the revision are withheld and the native answer remains available.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message in that conversation among the loaded timeline, not whether the client has just received one.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.

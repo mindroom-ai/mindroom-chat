@@ -2,6 +2,7 @@ import { MatrixEvent, type IContent } from 'matrix-js-sdk';
 import { isMindroomAgentUserId, isMindroomAgentUserIdForViewer } from './agentIdentity';
 import { isRecord } from '../../lib/isRecord';
 import { eventTrustContext, getAgentTrustVersion, isTrustedMindroomAgent } from './agentTrustStore';
+import { EVENT_NONCE_KEY, withoutEventNonce } from './eventNonce';
 import { hasToolPositions, withToolMarkersRestored } from './toolPositions';
 
 /**
@@ -103,18 +104,18 @@ type Layer = (content: Record<string, unknown>) => Record<string, unknown>;
 /** `content` in the shapes the app reads, `read` applied to it and to its `m.new_content`. */
 const sanitizeLayers = (content: unknown, read: Layer): IContent => {
   if (!isRecord(content)) return {};
-  let result = content;
+  let result = withoutEventNonce(content);
   const edit = (key: string, value: unknown) => {
     if (result === content) result = { ...content };
     if (value === undefined) delete result[key];
     else result[key] = value;
   };
-  if ('m.relates_to' in content) {
-    const relation = sanitizeRelation(content['m.relates_to']);
-    if (relation !== content['m.relates_to']) edit('m.relates_to', relation);
+  if ('m.relates_to' in result) {
+    const relation = sanitizeRelation(result['m.relates_to']);
+    if (relation !== result['m.relates_to']) edit('m.relates_to', relation);
   }
-  if ('m.new_content' in content) {
-    const newContent = content['m.new_content'];
+  if ('m.new_content' in result) {
+    const newContent = result['m.new_content'];
     if (!isRecord(newContent)) edit('m.new_content', undefined);
     else {
       const readContent = read(newContent);
@@ -153,11 +154,15 @@ export const sanitizeContentForSender = (
 
 /** Whether the content needs no change, checked without copying: the common case. */
 const isClean = (content: unknown, event: MatrixEvent): boolean => {
-  if (!isRecord(content)) return false;
+  if (!isRecord(content) || Object.hasOwn(content, EVENT_NONCE_KEY)) return false;
   const relation = content['m.relates_to'];
   if (relation !== undefined && sanitizeRelation(relation) !== relation) return false;
   const newContent = content['m.new_content'];
-  if (newContent !== undefined && !isRecord(newContent)) return false;
+  if (
+    newContent !== undefined &&
+    (!isRecord(newContent) || Object.hasOwn(newContent, EVENT_NONCE_KEY))
+  )
+    return false;
   if (!hasAgentKeys(content) && !(isRecord(newContent) && hasAgentKeys(newContent))) return true;
   const positions =
     hasToolPositions(content) || (isRecord(newContent) && hasToolPositions(newContent));

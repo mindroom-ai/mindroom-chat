@@ -14,8 +14,6 @@ import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
   getReaderScrollWait?: GetReaderScrollWait;
-  /** The resolved replacement behind getContent, if any. */
-  editedEvent?: MatrixEvent;
 };
 
 const isEditRedacted = (
@@ -56,6 +54,7 @@ export function LiveReplyMessageContent({
   const latest = useLiveReplyContent(mx, mEvent, durableContent, props.passive);
   const committed = useRef<
     LiveReplyContent & {
+      client: MatrixClient;
       identity: string;
       edit?: MatrixEvent;
       effectiveEventId: string | undefined;
@@ -66,10 +65,13 @@ export function LiveReplyMessageContent({
   const replyId = mEvent?.getId();
   const identity =
     getReaderScrollWait && roomId && replyId && !mEvent?.isRedacted()
-      ? `${roomId}\0${replyId}`
+      ? `${roomId}\0${replyId}\0${props.threadId ?? ''}`
       : undefined;
   const before = committed.current;
-  const rest = identity && before?.identity === identity ? getReaderScrollWait?.() : undefined;
+  const rest =
+    identity && before?.identity === identity && before.client === mx
+      ? getReaderScrollWait?.()
+      : undefined;
   const hold =
     rest &&
     before &&
@@ -98,7 +100,7 @@ export function LiveReplyMessageContent({
   // Remember only committed presentation, not intermediate renders or store frames.
   useLayoutEffect(() => {
     committed.current = identity
-      ? { identity, content, live, ephemeral, edit, effectiveEventId }
+      ? { client: mx, identity, content, live, ephemeral, edit, effectiveEventId }
       : undefined;
     if (!hold) return;
     let current = true;
@@ -110,7 +112,7 @@ export function LiveReplyMessageContent({
     return () => {
       current = false;
     };
-  }, [identity, content, live, ephemeral, edit, effectiveEventId, hold, deferred]);
+  }, [mx, identity, content, live, ephemeral, edit, effectiveEventId, hold, deferred]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (
@@ -120,6 +122,7 @@ export function LiveReplyMessageContent({
       getContent={getLiveContent}
       urlPreview={urlPreview && !live}
       effectiveEventId={effectiveEventId}
+      editedEvent={edit}
     />
   );
 }

@@ -58,6 +58,8 @@ import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import { useMessageLinkMatcher } from '../../plugins/messageLinks';
 import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
+import { isEventOrderedAfter } from '../../matrix/editEvent';
+import { withoutEventNonce } from '../../matrix/protocol/eventNonce';
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { PluginMessageContent } from './PluginMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
@@ -128,6 +130,9 @@ type RenderMessageContentProps = BodyOptions & {
   passive?: boolean;
   messageConversation?: MessageConversation;
   effectiveEventId?: string;
+  /** The edit behind the exact displayed content, including a held checkpoint. */
+  editedEvent?: MatrixEvent;
+  unresolvedEdit?: MatrixEvent;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
@@ -188,6 +193,8 @@ function CoreMessageContent({
   disableRunErrorUi,
   messageConversation,
   effectiveEventId,
+  editedEvent,
+  unresolvedEdit,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
   content: Content;
@@ -264,6 +271,9 @@ function CoreMessageContent({
     ? (urls: string[]) => <UrlPreviewList urls={urls} sentAt={ts} />
     : undefined;
 
+  const revisionUnresolved =
+    unresolvedEdit && (!editedEvent || isEventOrderedAfter(unresolvedEdit, editedEvent));
+  const encryptedRevision = mEvent && (mEvent.isEncrypted?.() || editedEvent?.isEncrypted?.());
   const agentContent = renderAgentMessageContent({
     mEvent,
     attachmentOwner: owner,
@@ -306,9 +316,16 @@ function CoreMessageContent({
               ...pluginEvent,
               eventId: pluginEvent.eventId,
               roomId: pluginEvent.roomId,
-              effectiveEventId,
+              effectiveEventId:
+                revisionUnresolved || (encryptedRevision && (pendingSend || failedSend))
+                  ? undefined
+                  : effectiveEventId,
             },
             conversation: messageConversation,
+            encryptedRevision:
+              mEvent && encryptedRevision
+                ? { original: mEvent, winner: editedEvent ?? mEvent, threadId }
+                : undefined,
           }
         : undefined,
   });
@@ -555,7 +572,7 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
           roomId: roomId ?? mEvent?.getRoomId(),
           type,
           sender,
-          content,
+          content: withoutEventNonce(content),
         }
       : undefined;
   const plugin = useMessageRenderer(event, viewerId);
