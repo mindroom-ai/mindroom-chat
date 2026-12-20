@@ -63,7 +63,8 @@ vi.mock('../../matrix/state/upload', async (importOriginal) => ({
   },
 }));
 
-vi.mock('../roomInputDrafts', () => ({
+vi.mock('../roomInputAttachmentState', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../roomInputAttachmentState')>()),
   roomUploadAtomFamily: uploadMock.roomUploadAtomFamily,
 }));
 

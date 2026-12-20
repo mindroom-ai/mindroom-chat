@@ -5,11 +5,8 @@ import { getAudioMsgContent } from '../matrix/send/msgContent';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
 import { isMidTurnMode, type MidTurnMode } from '../preferences/midTurnModes';
-import {
-  type PendingVoiceSendContext,
-  type StagedList,
-  roomUploadAtomFamily,
-} from './roomInputDrafts';
+import { type PendingVoiceSendContext, type StagedList } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { isUploadItemReady, type TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { toMatrixUploadError, uploadContent } from '../matrix/matrix';
 import { getRoomInputVoiceUploadRelation } from './RoomInputExtensions';

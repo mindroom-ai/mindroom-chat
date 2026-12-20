@@ -1,5 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMemo, useRef } from 'react';
+import { useAtomValue } from 'jotai';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { EventType, MsgType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
@@ -15,8 +16,14 @@ import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import {
   canTrackSignals,
   getThreadChangeVersion,
+  getThreadSignalsReader,
   useThreadSignalsVersion,
 } from '../cross-room/threadSignalsReader';
+import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
+import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
+import type { ThreadSignals } from '../cross-room/threadSignals';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
@@ -35,9 +42,12 @@ import {
 } from './compactThreadCardUtils';
 import {
   classifyThreadWorkflow,
+  threadWaitingKind,
+  type ThreadWaitingKind,
   type ThreadWorkflowBucket,
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
+import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import {
@@ -234,6 +244,7 @@ type BuildCompactThreadCardViewModelFromRecordOptions = {
   participantModels?: ReturnType<typeof resolveCompactThreadParticipantModels>;
   now?: number;
   currentUserId?: string;
+  waitingKind?: ThreadWaitingKind;
   mx: MatrixClient;
   useAuthentication: boolean;
   t?: TFunction;
@@ -251,12 +262,14 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   participantModels,
   now,
   currentUserId,
+  waitingKind,
   mx,
   useAuthentication,
   t,
   locale,
 }: BuildCompactThreadCardViewModelFromRecordOptions): CompactThreadCardViewModel => {
   const { presentation, status } = record;
+  const resolvedWaitingKind = waitingKind ?? threadWaitingKind(undefined, status);
   const messageCount = displayThreadMessageCount(record);
   const titleText = getCompactThreadTitleText(room, presentation, t);
   const replyPreviewText = localizeThreadPreview(
@@ -311,7 +324,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     !status.activeTriggerCount &&
     !status.isStreaming &&
     !status.hasBackgroundJob &&
-    !status.hasBackgroundApproval &&
+    !resolvedWaitingKind &&
     !status.hasWaitingSignal &&
     !status.hasPendingSend &&
     !status.hasFailedSend &&
@@ -372,6 +385,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     isUnread: status.isUnread,
     ...(status.isIgnored ? { isIgnored: true } : {}),
     isStreaming: status.isStreaming,
+    ...(resolvedWaitingKind ? { waitingKind: resolvedWaitingKind } : {}),
     hasPendingSend: status.hasPendingSend === true,
     hasFailedSend: status.hasFailedSend === true,
     // A resolved thread shows as resolved only.
@@ -407,6 +421,7 @@ type UseCompactThreadCardViewModelsOptions = {
 type CachedCardViewModel = {
   record: ThreadRecord;
   workflow: ThreadWorkflowBucket;
+  waitingKind: ThreadWaitingKind | undefined;
   threadVersion: number;
   eventsLength: number;
   lastEventId: string | undefined;
@@ -432,6 +447,8 @@ export const useCompactThreadCardViewModels = ({
   const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
   const roomModels = useRoomModels(mx, room);
   const signalsVersion = useThreadSignalsVersion(mx, room?.roomId);
+  const entries = useAtomValue(room ? roomEntriesAtom(room.roomId) : noEntriesAtom);
+  const [deadlineVersion, refreshWaiting] = useForceUpdate();
   const roomState = room?.currentState;
   const memberVersion = getMemberVersion(roomState);
   const now = useSnoozeNow(
@@ -452,9 +469,15 @@ export const useCompactThreadCardViewModels = ({
   }>(undefined);
 
   const trustVersion = useAgentTrustVersion(room?.roomId);
-  return useMemo(() => {
-    if (!room) return EMPTY_VIEW_MODELS;
+  const { viewModels, nextExpiryTs } = useMemo(() => {
+    void deadlineVersion;
+    if (!room) return { viewModels: EMPTY_VIEW_MODELS, nextExpiryTs: undefined };
     const previousCache = viewModelCacheRef.current;
+    const reader =
+      currentUserId && typeof mx.on === 'function' ? getThreadSignalsReader(mx) : undefined;
+    const signalNow = Date.now();
+    let expiry: number | undefined;
+    let tagSnapshots: ReturnType<typeof getRoomThreadTagSnapshotMap> | undefined;
     // SDK member objects mutate in place, including people only named in the preview text.
     const members =
       memberVersion ??
@@ -494,6 +517,27 @@ export const useCompactThreadCardViewModels = ({
       const record = threadRecordMap.get(threadRootId);
       if (!record) return;
 
+      let signals: ThreadSignals | undefined;
+      if (reader && currentUserId) {
+        const indexedEntry = entries.get(threadRootId);
+        if (!indexedEntry && record.status.isResolved && typeof room.getLiveTimeline === 'function')
+          tagSnapshots ??= getRoomThreadTagSnapshotMap(room);
+        const signalsEntry =
+          indexedEntry ??
+          buildRoomThreadSignalsEntry(
+            room,
+            threadRootId,
+            currentUserId,
+            record,
+            tagSnapshots?.get(threadRootId)?.resolvedTs
+          );
+        if (signalsEntry) signals = reader.read(room, signalsEntry, currentUserId, signalNow);
+      }
+      const waitingKind = threadWaitingKind(signals, record.status);
+      const waitsUntil = signals?.waitsUntil;
+      if (waitsUntil !== undefined && waitsUntil > signalNow)
+        expiry = Math.min(expiry ?? Infinity, waitsUntil);
+
       const thread = room.getThread(threadRootId);
       const events = thread?.events;
       const eventsLength = events?.length ?? 0;
@@ -510,6 +554,7 @@ export const useCompactThreadCardViewModels = ({
         canReuseRevisions &&
         cached?.record === record &&
         cached.workflow === workflow &&
+        cached.waitingKind === waitingKind &&
         cached.threadVersion === threadVersion &&
         cached.eventsLength === eventsLength &&
         cached.lastEventId === lastEventId &&
@@ -524,6 +569,7 @@ export const useCompactThreadCardViewModels = ({
       const revision = {
         record,
         workflow,
+        waitingKind,
         threadVersion,
         eventsLength,
         lastEventId,
@@ -540,6 +586,7 @@ export const useCompactThreadCardViewModels = ({
         record.foldedAttachmentReplies ?? 0,
         record.status,
         workflow,
+        waitingKind,
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
         isHookAlertRoot(rootEvent),
@@ -573,6 +620,7 @@ export const useCompactThreadCardViewModels = ({
         ),
         now,
         currentUserId,
+        waitingKind,
         mx,
         useAuthentication,
         t,
@@ -598,9 +646,11 @@ export const useCompactThreadCardViewModels = ({
       models: nextCache,
       viewModels,
     };
-    return viewModels;
+    return { viewModels, nextExpiryTs: expiry };
   }, [
     currentUserId,
+    deadlineVersion,
+    entries,
     trustVersion,
     language,
     memberVersion,
@@ -616,4 +666,6 @@ export const useCompactThreadCardViewModels = ({
     timezoneOffset,
     useAuthentication,
   ]);
+  useWorkflowDeadline(refreshWaiting, nextExpiryTs);
+  return viewModels;
 };

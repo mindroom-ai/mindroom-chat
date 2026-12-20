@@ -3262,7 +3262,7 @@
       "snoozed": "Adiado"
     },
     "workflow": {
-      "needsYou": "Precisa de você",
+      "needsYou": "Abertos",
       "working": "Em andamento",
       "later": "Mais tarde",
       "quiet": "Calmos",
@@ -3664,7 +3664,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "Nada precisa da sua atenção",
+    "emptyNeedsYou": "Nenhum tópico aberto",
     "emptyNeedsYouFiltered": "Nenhum tópico correspondente",
     "moreThreads_one": "Mais {{count}} tópico",
     "moreThreads_many": "Mais {{count}} de tópicos",
@@ -3684,9 +3684,9 @@
       "groupHint": "Agrupar tópicos ativos por estado",
       "empty": "Não há tópicos ativos aqui.",
       "emptyForMe": "Não há tópicos ativos para você aqui.",
-      "outsideTitle": "Precisam de você em outros lugares",
+      "outsideTitle": "Abertos em outros lugares",
       "outsideSpace": "Fora de {{spaceName}}",
-      "outsideEmpty": "Nenhum tópico precisa de você em outros lugares.",
+      "outsideEmpty": "Não há tópicos abertos em outros lugares.",
       "tools": "Ferramentas",
       "toolsRunning_one": "{{count}} em execução",
       "toolsRunning_many": "{{count}} em execução",

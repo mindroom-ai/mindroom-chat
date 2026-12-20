@@ -19,6 +19,7 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { threadIgnoreUndoAtom } from '../../threads/ignore/threadIgnoreUndo';
 import { ThreadNavItem } from './ThreadNavItem';
+import type { ThreadWaitingKind } from '../../event-store/threads/threadWorkflow';
 
 const {
   buildViewModelMock,
@@ -240,7 +241,11 @@ describe('ThreadNavItem', () => {
     vi.restoreAllMocks();
   });
 
-  const renderItem = (shown = entry, section: 'working' | 'idle' = 'idle') => {
+  const renderItem = (
+    shown = entry,
+    section: 'working' | 'idle' = 'idle',
+    waitingKind?: ThreadWaitingKind
+  ) => {
     act(() => {
       renderer = create(
         React.createElement(
@@ -252,6 +257,7 @@ describe('ThreadNavItem', () => {
             React.createElement(ThreadNavItem, {
               entry: shown,
               section,
+              waitingKind,
               focusDockHeading: vi.fn(),
               selected: false,
             })
@@ -288,8 +294,29 @@ describe('ThreadNavItem', () => {
     renderItem(entry, 'working');
     const button = getOpenButton();
     expect(button.props['aria-label']).toContain('Working');
-    expect(button.props['aria-label']).not.toContain('Needs you');
+    expect(button.props['aria-label']).not.toContain('. Open.');
+    const icon = button.findByType('svg');
+    expect(icon.props.className).toContain('tabler-icon-activity');
+    expect(icon.props['data-working']).toBe(true);
     expect(button.findAllByProps({ className: 'EntryUnreadDot' })).toHaveLength(1);
+  });
+
+  it.each([
+    ['idle', undefined, 'message-circle', 'Open'],
+    ['idle', 'approval', 'alert-circle', 'Open. Waiting for approval'],
+    ['working', 'question', 'help-circle', 'Working. Waiting for an answer'],
+  ] as const)('shows %s with waiting kind %s as %s', (section, waitingKind, icon, label) => {
+    buildViewModelMock.mockReturnValue({ ...viewModel, isStreaming: section === 'working' });
+    renderItem(entry, section, waitingKind);
+    const button = getOpenButton();
+    const status = button.findByType('svg');
+    expect(status.props.className).toContain(`tabler-icon-${icon}`);
+    expect(status.props['data-waiting']).toBe(waitingKind);
+    expect(status.props['data-working']).toBeUndefined();
+    expect(button.props['aria-label']).toContain(`. ${label}.`);
+    expect(button.findAllByProps({ 'data-streaming-dot': true })).toHaveLength(
+      Number(section === 'working')
+    );
   });
 
   it('keeps the row compact without an inline room icon or activity time', () => {

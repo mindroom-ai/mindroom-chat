@@ -37,6 +37,38 @@ const openColumns = async (page: Page, flag: string) => {
   await page.goto(`/e2e/fixtures/compact-thread-cards.html?${flag}=1`);
 };
 
+test('a long trigger cannot push the approval icon out of a crowded Working column', async ({
+  page,
+}) => {
+  await openColumns(page, 'waitingColumn');
+  // A desktop board squeezed by the sidebar fits three 280px columns and two 10px gaps.
+  await page.addStyleTag({ content: '[data-compact-columns-board] { max-inline-size: 860px; }' });
+  const working = page.locator('[data-compact-column="working"]');
+  await expect(working).toHaveCSS('width', '280px');
+  const card = working.locator('[data-thread-root-id="$thread-24"]');
+  await expect(card).toHaveAccessibleName(/Waiting for approval/);
+  const pill = card.locator('[data-compact-card-waiting-badge="approval"]');
+  const geometry = await pill.evaluate((badge) => {
+    const row = badge.closest('[data-compact-card-metadata]')!.getBoundingClientRect();
+    const icon = badge.querySelector('svg')!;
+    const rect = icon.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return {
+      iconWidth: rect.width,
+      iconOnFirstLine: rect.top >= row.top && rect.bottom <= row.bottom,
+      iconPainted: badge.contains(hit),
+    };
+  });
+  expect(geometry).toEqual({ iconWidth: 12, iconOnFirstLine: true, iconPainted: true });
+  expect(
+    await pill.locator(':scope > span').evaluate((el) => el.scrollWidth > el.clientWidth)
+  ).toBe(true);
+  const triggerText = card
+    .locator('[data-thread-triggers="true"]')
+    .getByText('Watch for new release notes in the documentation project');
+  expect(await triggerText.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+});
+
 const jumpToBottom = (column: Locator) =>
   column.evaluate((el) => {
     el.scrollTop = el.scrollHeight;

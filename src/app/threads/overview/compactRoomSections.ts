@@ -17,7 +17,7 @@ const COMPACT_ROOM_SECTIONS = 'compactRoomSections';
 const COMPACT_ROOM_SECTIONS_VERSION = 3;
 
 /**
- * Whether Compact rooms show their cards in sections (Needs you, Working, Later, Quiet, Done),
+ * Whether Compact rooms show their cards in sections (Open, Working, Later, Quiet, Done),
  * whether wide views transpose those sections into columns, which sections are folded, and their
  * display order. One choice for the account in every room, where the filters and the sort the
  * filter bar sets are kept per room.

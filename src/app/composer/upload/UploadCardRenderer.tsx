@@ -20,7 +20,7 @@ import {
   getTooLargeError,
   MEDIA_UPLOAD_SIZE_KEY,
 } from '../roomInputAttachmentAccess';
-import { roomUploadAtomFamily } from '../roomInputDrafts';
+import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import {
   getMatrixUploadErrorMessage,
   isTooLargeError,

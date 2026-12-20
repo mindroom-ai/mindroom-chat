@@ -3068,7 +3068,7 @@
       "snoozed": "スヌーズ中"
     },
     "workflow": {
-      "needsYou": "あなたの対応待ち",
+      "needsYou": "未完了",
       "working": "作業中",
       "later": "後で",
       "quiet": "休止中",
@@ -3444,7 +3444,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "対応が必要なスレッドはありません",
+    "emptyNeedsYou": "未完了のスレッドはありません",
     "emptyNeedsYouFiltered": "条件に一致するスレッドはありません",
     "moreThreads_other": "ほかに {{count}} 件のスレッド",
     "forMe": "自分向け",
@@ -3462,9 +3462,9 @@
       "groupHint": "進行中のスレッドを状態でグループ化",
       "empty": "ここには進行中のスレッドがありません。",
       "emptyForMe": "ここにはあなたに関連する進行中のスレッドがありません。",
-      "outsideTitle": "他の場所で対応待ち",
+      "outsideTitle": "他の場所で未完了",
       "outsideSpace": "{{spaceName}} の外",
-      "outsideEmpty": "他の場所に対応待ちのスレッドはありません。",
+      "outsideEmpty": "他の場所に未完了のスレッドはありません。",
       "tools": "ツール",
       "toolsRunning_other": "{{count}} 件実行中",
       "toolsRunningNamed_other": "{{count}} 件実行中: {{names}}",

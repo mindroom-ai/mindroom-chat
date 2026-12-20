@@ -120,7 +120,9 @@ Its menus, and the profile card its rows open, take their Escape at the document
 #### `ThreadBoard`
 
 `ThreadBoard` (`{ room, onOpenThread? }`) is the threads of `room` as a board, for a plugin's own surface such as its side panel: a column for each state, left to right Working, Later, Open and Done.
-It follows the [shared workflow rules](thread-workflow-tabs.md), with Open as the label for Needs you. A resolved thread stays in Done even if it streams again or has a pending schedule.
+It follows the [shared workflow rules](thread-workflow-tabs.md), including the Open label shared by Compact, All threads, and the Live threads sidebar.
+Its Compact cards show a waiting badge only for a structured approval or question waiting on the signed-in person, using the same signals as the Live threads status icons.
+A resolved thread stays in Done even if it streams again or has a pending schedule.
 Passive managed services remain visible and stoppable in the thread but do not put it in Working.
 Its threads are the room's threads with at least one reply (or one of the signed-in user's still sending), as the app's thread index holds them and the Threads page lists them: a top-level message nobody replied to is no card, nor is a pinned event without a thread, and a thread whose first reply is still on its way shows once that reply does. It shows them in any view of the room, while a thread fills the room's page, and with no room page behind it, and builds no index of its own. While the board shows, the room's whole thread list loads; until it is in, and until the index has looked at the rooms once, one line above the columns says it is loading threads, and a room without a thread known yet shows only that line, never that it has none.
 Each thread shows as its Compact card, with its title, preview, tags, people, unread mark, badges (client plugins' `threadCardBadges` too) and actions (resolve, snooze and the thread's menu), and choosing a card, also with Enter, opens the thread in the room's page.

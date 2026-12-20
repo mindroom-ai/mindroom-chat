@@ -3165,7 +3165,7 @@
       "snoozed": "स्नूज़ किया गया"
     },
     "workflow": {
-      "needsYou": "आपकी ज़रूरत है",
+      "needsYou": "खुले",
       "working": "काम जारी है",
       "later": "बाद में",
       "quiet": "शांत",
@@ -3554,7 +3554,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "किसी चीज़ पर आपका ध्यान देने की ज़रूरत नहीं है",
+    "emptyNeedsYou": "कोई खुला थ्रेड नहीं है",
     "emptyNeedsYouFiltered": "कोई मेल खाने वाला थ्रेड नहीं",
     "moreThreads_one": "{{count}} और थ्रेड",
     "moreThreads_other": "{{count}} और थ्रेड",
@@ -3573,9 +3573,9 @@
       "groupHint": "स्थिति के अनुसार सक्रिय थ्रेड समूहित करें",
       "empty": "यहाँ कोई सक्रिय थ्रेड नहीं है।",
       "emptyForMe": "यहाँ आपके लिए कोई सक्रिय थ्रेड नहीं है।",
-      "outsideTitle": "दूसरी जगह आपकी ज़रूरत है",
+      "outsideTitle": "दूसरी जगह खुले",
       "outsideSpace": "{{spaceName}} के बाहर",
-      "outsideEmpty": "दूसरी जगह किसी थ्रेड को आपकी ज़रूरत नहीं है।",
+      "outsideEmpty": "दूसरी जगह कोई खुला थ्रेड नहीं है।",
       "tools": "टूल",
       "toolsRunning_one": "{{count}} चल रहा है",
       "toolsRunning_other": "{{count}} चल रहे हैं",

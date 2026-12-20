@@ -8,6 +8,7 @@ import {
   QUIET_AFTER_MS,
   threadQuietActivityTs,
   threadReturnTs,
+  threadWaitingKind,
   type ThreadWorkflowStatus,
 } from './threadWorkflow';
 import sharedCases from './fixtures/thread-workflow-cases.json';
@@ -60,19 +61,25 @@ describe('classifyThreadWorkflow', () => {
   });
 });
 
-describe('isWaitingOnYou', () => {
-  const resolved = { isResolved: true, threadRecord: { status: {} } };
-
-  it('keeps waiting for a foreground approval after resolve', () => {
-    expect(isWaitingOnYou({ pendingApproval: true }, resolved)).toBe(true);
-  });
-
-  it('stops waiting for questions and background approvals once resolved', () => {
-    expect(isWaitingOnYou({ pendingQuestion: true }, resolved)).toBe(false);
-    expect(
-      isWaitingOnYou({}, { ...resolved, threadRecord: { status: { hasBackgroundApproval: true } } })
-    ).toBe(false);
-  });
+describe('threadWaitingKind', () => {
+  it.each([
+    [undefined, false, false, undefined],
+    [undefined, false, true, 'approval'],
+    [{ pendingQuestion: true }, false, true, 'question'],
+    [{ pendingApproval: true, pendingQuestion: true }, false, true, 'approval'],
+    [{ pendingApproval: true }, true, false, 'approval'],
+    [{ pendingQuestion: true }, true, false, undefined],
+    [undefined, true, true, undefined],
+  ] as const)(
+    'classifies %j (resolved: %s, background approval: %s) as %s',
+    (signals, isResolved, hasBackgroundApproval, kind) => {
+      const status = { isResolved, hasBackgroundApproval };
+      expect(threadWaitingKind(signals, status)).toBe(kind);
+      expect(isWaitingOnYou(signals ?? {}, { isResolved, threadRecord: { status } })).toBe(
+        Boolean(kind)
+      );
+    }
+  );
 });
 
 describe('threadReturnTs', () => {

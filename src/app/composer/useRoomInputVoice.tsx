@@ -19,11 +19,11 @@ import {
   getRoomInputDraftKey,
   pendingVoiceSendDraftAtom,
   restoreTextToDraft,
-  roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceAutoSendPendingAtom,
   voiceComposerKey,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { isUploadItemReady, TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { pauseAllMediaElements } from '../lib/dom';
 import {
@@ -55,6 +55,7 @@ import { hasFailedPasteMarkerInText, skipsRootModel } from './useRoomInputSendSe
 import type { useRoomInputSendSessionController } from './useRoomInputSendSessionController';
 import {
   hasMissingPasteAttachmentForText,
+  type AttachmentBatch,
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
@@ -148,7 +149,7 @@ type PendingVoiceComposerBundle = {
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   draft?: SendDraftSnapshot;
-  companionItems: TUploadItem[];
+  batch: AttachmentBatch;
   /** The list they were staged in, which a thread view drops from its family as it closes. */
   stagedList: StagedList;
   hasVisibleFiles: UseRoomInputVoiceOptions['hasVisibleFiles'];
@@ -344,17 +345,11 @@ export const useRoomInputVoice = ({
 
     const bundle = pendingVoiceComposerBundleRef.current;
     if (bundle?.composerReset && !bundle.handedOff && bundle.draft) {
-      const originals = new Set(bundle.companionItems.map(({ originalFile }) => originalFile));
       const { caption, moved } = settleUploadDraft(
         bundle.draft,
         sameAccount ? 'restore' : 'dispose',
-        {
-          origin: attachmentAccess,
-          files: store
-            .get(bundle.stagedList)
-            .filter(({ originalFile }) => originals.has(originalFile))
-            .map(({ file }) => file),
-        }
+        attachmentAccess,
+        bundle.batch
       );
       const userId = mx.getUserId();
       if (!moved && caption) {
@@ -367,7 +362,7 @@ export const useRoomInputVoice = ({
           );
         }
       }
-    }
+    } else if (!bundle?.handedOff) bundle?.batch.settle();
     voiceRootModelRef.current = undefined;
     bundle?.releasePasteProtection();
     pendingVoiceComposerBundleRef.current = undefined;
@@ -474,39 +469,24 @@ export const useRoomInputVoice = ({
           );
         }
         const { room } = liveContext;
-        const capturedCompanions = composerBundle?.companionItems ?? [];
-        let companionItems = capturedCompanions;
-        const toPrepare = deferredDraft
-          ? capturedCompanions
-          : capturedCompanions.filter((item) => needsUploadEncryption(room, item));
-        if (toPrepare.length > 0) {
-          const prepared = await prepareAttachmentsForSend(room, toPrepare, {
+        const batch = composerBundle?.batch;
+        const toPrepare = (batch?.sendItems ?? []).filter(
+          (item) => deferredDraft || needsUploadEncryption(room, item)
+        );
+        if (toPrepare.length) {
+          await prepareAttachmentsForSend(room, toPrepare, {
+            batch,
             isAborted: () => !sameAccount(),
           });
           ensureSameAccount();
-          if (deferredDraft) {
-            companionItems = prepared;
-          } else {
-            // Preparation replaces the upload File, not its original File (or paste lease).
-            const replacedFiles = new Set(toPrepare.map((item) => item.file));
-            const byOriginal = new Map(prepared.map((item) => [item.originalFile, item]));
-            companionItems = capturedCompanions.flatMap((item) =>
-              replacedFiles.has(item.file) ? (byOriginal.get(item.originalFile) ?? []) : item
-            );
-          }
         }
         const liveRoomEncrypted = room.hasEncryptionStateEvent();
-        // A file removed from the composer before it goes is left out.
-        const stillStaged = (item: TUploadItem): boolean =>
-          !!composerBundle &&
-          store.get(composerBundle.stagedList).some((staged) => staged.file === item.file);
         const canSendCompanion = (item: TUploadItem) =>
           isUploadItemReady(item) &&
           Boolean(item.encInfo) === liveRoomEncrypted &&
           store.get(roomUploadAtomFamily(item.file)).status !== UploadStatus.Error &&
           item.file.size < allowUploadSize;
-        const getEligibleCompanionItems = () =>
-          companionItems.filter((item) => stillStaged(item) && canSendCompanion(item));
+        const getEligibleCompanionItems = () => (batch?.sendItems ?? []).filter(canSendCompanion);
         let eligibleCompanionItems = getEligibleCompanionItems();
         const hasWorkBesideVoice = () =>
           composerBundle &&
@@ -534,7 +514,7 @@ export const useRoomInputVoice = ({
         if (
           hasMissingPasteAttachmentForText(
             composerBundle?.textContent,
-            capturedCompanions,
+            batch?.pastes ?? [],
             shouldCombineWithCompanions ? eligibleCompanionItems : []
           )
         ) {
@@ -551,7 +531,7 @@ export const useRoomInputVoice = ({
         ) {
           throw new Error(t('mindroomUi.voice.errors.sendFailed'));
         }
-        if (shouldCombineWithCompanions) {
+        if (shouldCombineWithCompanions && batch) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
               uploadItemWhileStaged(composerBundle.stagedList, item)
@@ -565,13 +545,16 @@ export const useRoomInputVoice = ({
           const companionUploadResults = await companionUploadResultsPromise;
           ensureSameAccount();
 
-          const uploadedCompanions = companionUploadResults
-            .map((result) => (result.status === 'fulfilled' ? result.value : undefined))
-            .filter((item): item is TUploadItem => item !== undefined && stillStaged(item));
+          const uploadedFiles = new Set(
+            companionUploadResults.flatMap((result) =>
+              result.status === 'fulfilled' && result.value ? [result.value.file] : []
+            )
+          );
+          const uploadedCompanions = batch.sendItems.filter(({ file }) => uploadedFiles.has(file));
           if (
             hasMissingPasteAttachmentForText(
               composerBundle.textContent,
-              capturedCompanions,
+              batch.pastes,
               uploadedCompanions
             )
           ) {
@@ -580,28 +563,25 @@ export const useRoomInputVoice = ({
               'upload'
             );
           }
-          const readyItems = [...uploadedCompanions, fileItem];
+          batch.retainPrepared(uploadedFiles);
+          batch.update([...batch.items, fileItem]);
           try {
-            if (composerBundle) {
-              composerBundle.handedOff = true;
-            }
+            composerBundle.handedOff = true;
             await startSendSession({
-              textContent: composerBundle?.textContent,
+              textContent: composerBundle.textContent,
               midTurnMode,
               rootModel: rootModel ?? null,
-              batch: {
-                fileItems: readyItems,
-                uploads: readyItems.map((item) => store.get(roomUploadAtomFamily(item.file))),
-              },
+              batch,
               context: liveContext,
               completeWithinCall: true,
-              capturedDraft: composerBundle?.draft,
-              composerContext: composerBundle
-                ? { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId }
-                : undefined,
-              composerAlreadyReset: composerBundle?.composerReset,
-              onUploadSent: (sentFile) => {
-                if (sentFile === fileItem.file) {
+              capturedDraft: composerBundle.draft,
+              composerContext: {
+                roomId: composerBundle.roomId,
+                threadId: composerBundle.composerThreadId,
+              },
+              composerAlreadyReset: composerBundle.composerReset,
+              onUploadSent: (item) => {
+                if (item.file === fileItem.file) {
                   voiceSent = true;
                 }
               },
@@ -705,18 +685,19 @@ export const useRoomInputVoice = ({
       const content = pastesMissing ? undefined : takeText(midTurnMode);
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
       if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
-      const companionItems = staged.filter(isUploadItemReady);
+      const recovery = content ? captureAdopted?.() : undefined;
+      const batch = attachmentAccess.claim(pastesMissing ? [] : { captionKey: recovery?.key });
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
         composerThreadId: context.threadId,
         textContent: content,
         midTurnMode,
-        draft: content ? { fragment: snapshotText(), recovery: captureAdopted?.() } : undefined,
-        companionItems,
+        draft: content ? { fragment: snapshotText(), recovery } : undefined,
+        batch,
         stagedList,
         hasVisibleFiles,
-        releasePasteProtection: attachmentAccess.protectPasteItems(companionItems),
+        releasePasteProtection: attachmentAccess.protectPasteItems(batch.sendItems),
         composerReset: false,
         handedOff: false,
         pastesMissing,
@@ -732,6 +713,7 @@ export const useRoomInputVoice = ({
           // Drop only that untouched snapshot; claimed requests clear through
           // releaseVoiceAutoSend after send, failure, or retry settlement.
           if (!voiceAutoSendClaimedRef.current) {
+            pendingVoiceComposerBundleRef.current?.batch.settle();
             pendingVoiceComposerBundleRef.current?.releasePasteProtection();
             pendingVoiceComposerBundleRef.current = undefined;
           }

@@ -18,7 +18,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // A pending Thinking placeholder counts as Working, but the card stays in its shown section
-// while the reader holds the order. With Needs you above Working, moving down immediately
+// while the reader holds the order. With Open above Working, moving down immediately
 // would pull the card it leaves behind out from under the pointer.
 const PASSWORD = 'thinking-placeholder-spec-password';
 const RUN = Date.now().toString(36);

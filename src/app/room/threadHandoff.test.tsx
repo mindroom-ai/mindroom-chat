@@ -1,3 +1,4 @@
+import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import { EventEmitter } from 'node:events';
 import { Provider, atom, createStore } from 'jotai';
 import {
@@ -13,16 +14,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
 import {
   appThreadDraftsAtom,
-  composerOfferAtom,
   composerReplyDraftAtom,
   composersHoldUnsavedWork,
   composerUploadItemsAtom,
   forgetComposerStateOfSession,
   getRoomInputDraftKey,
   roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
   type TUploadItem,
 } from '../composer/roomInputDrafts';
+import { composerOfferAtom } from '../composer/uploadDraftOffers';
+import { roomUploadAtomFamily } from '../composer/roomInputAttachmentState';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { UploadStatus } from '../matrix/state/upload';
 import { composerStateKey } from '../navigation/conversationView';
@@ -194,10 +195,10 @@ it('keeps only work, not the large file or a series of empty closed views after 
     store,
     getRoomInputDraftKey(userId, roomId, rootId),
     client,
-    { room, items: [item] },
+    { room, batch: claimAttachmentBatch(store, [item]) },
     vi.fn()
   );
-  store.set(files, { type: 'DELETE', item });
+  store.set(files, { type: 'WITHDRAW', files: [item.file] });
   await Promise.resolve();
   expect(store.get(files)).toEqual([]);
   expect(store.get(appThreadDraftsAtom).size).toBe(1);
@@ -231,7 +232,7 @@ it.each([true, false])(
       store,
       getRoomInputDraftKey(userId, roomId, rootId),
       client,
-      { room, items: [item] },
+      { room, batch: claimAttachmentBatch(store, [item]) },
       finish
     );
     await show([]);

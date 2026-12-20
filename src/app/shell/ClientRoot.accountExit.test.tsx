@@ -18,6 +18,7 @@ import {
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
 import { claimPendingUpload } from '../composer/pendingUploadSend';
+import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import { captureUploadRecovery, settleUploadDraft } from '../composer/recoverUploadDraft';
 import * as keptPastes from '../composer/keptPastes';
 import { createRoomInputPasteMarkerElement } from '../composer/RoomInputExtensions';
@@ -211,7 +212,7 @@ describe('ClientRoot when an account session ends', () => {
       createClient() as never,
       {
         room: { roomId: ROOM_ID } as never,
-        items: [stagedFile()],
+        batch: claimAttachmentBatch(store, [stagedFile()]),
       },
       vi.fn()
     )!;
@@ -268,26 +269,19 @@ describe('ClientRoot when an account session ends', () => {
         originKey,
         ROOM_ID
       );
+      const batch = claimAttachmentBatch(store, [paste]);
       const pending = claimPendingUpload(
         store,
         originKey,
         createClient() as never,
         {
           room: { roomId: ROOM_ID } as never,
-          items: [paste],
-          rollback: (_pending, stop) => {
-            settleUploadDraft(
-              { fragment: caption, recovery },
-              stop,
-              {
-                origin: {
-                  snapshot: () => ({ staged: [], enrolled: [paste], uploads: [] }),
-                  release: vi.fn(),
-                },
-                files: [paste.file],
-              },
-              { key, confirmed: true }
-            );
+          batch,
+          rollback: (stop) => {
+            settleUploadDraft({ fragment: caption, recovery }, stop, { release: vi.fn() }, batch, {
+              key,
+              confirmed: true,
+            });
           },
         },
         vi.fn()
@@ -357,8 +351,7 @@ describe('ClientRoot when an account session ends', () => {
       docSnapshot: [{ type: 'paragraph', children: [{ text: 'Explain this' }] }],
       savedSelection: null,
       pendingMarks: null,
-      stagedSnapshot: [],
-      tracksEnrollment: false,
+      batch: claimAttachmentBatch(store, []),
       midTurnMode: 'queue',
       explicitMidTurnMode: false,
       isMarkdown: false,
@@ -367,12 +360,12 @@ describe('ClientRoot when an account session ends', () => {
       commandsSnapshot: {},
       mindroomCommands: [],
       attachments: {
-        snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
+        snapshot: () => ({ staged: [] }),
+        upload: () => undefined,
         append: vi.fn(),
         remove: vi.fn(),
         release: vi.fn(),
-        enroll: vi.fn(),
-        clearEnrollment: vi.fn(),
+        claim: (items) => claimAttachmentBatch(store, items),
         protectPasteItems: () => vi.fn(),
         subscribe: () => vi.fn(),
       },

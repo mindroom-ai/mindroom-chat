@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import { useObjectURL } from '../lib/hooks/useObjectURL';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
-import { roomUploadAtomFamily } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import * as css from './PendingSubmissionPane.css';
@@ -55,7 +55,8 @@ export function usePendingThread(context: string | undefined, open: (id: string)
 }
 
 function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
-  const upload = useAtomValue(roomUploadAtomFamily(file));
+  const uploadAtom = useMemo(() => roomUploadAtomFamily(file), [file]);
+  const upload = useAtomValue(uploadAtom);
   const mimeType = originalFile.type || file.type;
   const previewUrl = useObjectURL(
     mimeType.startsWith('image/') && originalFile instanceof Blob ? originalFile : undefined
@@ -98,6 +99,8 @@ export function PendingSubmissionPane({
   inline?: boolean;
 }) {
   const { t } = useTranslation();
+  const liveItems = useAtomValue(pending.batch.members);
+  const items = pending.admittedPreview ?? liveItems;
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const status = (
     <>
@@ -118,9 +121,9 @@ export function PendingSubmissionPane({
           </Text>
         </div>
       )}
-      {pending.items.length > 0 && (
+      {items.length > 0 && (
         <div>
-          {pending.items.map((item, index) => (
+          {items.map((item, index) => (
             <PendingCard key={index} item={item} />
           ))}
         </div>

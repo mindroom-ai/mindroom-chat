@@ -1,4 +1,4 @@
-import React, { MutableRefObject, useEffect, useMemo, useRef } from 'react';
+import React, { MutableRefObject, useEffect, useId, useMemo, useRef } from 'react';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -10,8 +10,14 @@ import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk'
 import { beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
-import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
-import { claimPendingUpload } from './pendingUploadSend';
+import {
+  composerUploadItemsAtom,
+  IReplyDraft,
+  threadViewVoiceComposersAtom,
+} from './roomInputDrafts';
+import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentState';
+import { claimPendingUpload, type PendingUploadSend } from './pendingUploadSend';
+import { settleUploadDraft } from './recoverUploadDraft';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
 import {
   ConversationDraftViewContext,
@@ -20,7 +26,11 @@ import {
 } from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
-import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  claimAttachmentBatch,
+  isAttachmentClaimed,
+  type RoomInputAttachmentAccess,
+} from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { parseLongTextJsonSidecar } from '../matrix/protocol/longText';
 import { threadForkContent, type ThreadForkRef } from '../event-store/threads/threadFork';
@@ -56,10 +66,10 @@ vi.mock('../editor/utils', async (importOriginal) => ({
 
 type HarnessApi = {
   selectedFilesRef: MutableRefObject<TUploadItem[]>;
-  sendSessionUploadItemsRef: MutableRefObject<TUploadItem[]>;
+  claim: (items: TUploadItem[], uploads?: Upload[]) => ReturnType<typeof claimAttachmentBatch>;
+  remove: (file: TUploadContent) => void;
   uploadsRef: MutableRefObject<Upload[]>;
   mountedRef: MutableRefObject<boolean>;
-  clearEnrollment: Mock;
   hasActiveSendSession: () => boolean;
   joinedSendPending: boolean;
   startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
@@ -68,8 +78,8 @@ type HarnessApi = {
 
 const createFile = (name: string) => new File(['content'], name, { type: 'text/plain' });
 
-const enrolledFiles = ({ sendSessionUploadItemsRef }: HarnessApi) =>
-  sendSessionUploadItemsRef.current.map(({ file }) => file);
+const enrolledFiles = ({ selectedFilesRef }: HarnessApi) =>
+  selectedFilesRef.current.filter((item) => isAttachmentClaimed(item)).map(({ file }) => file);
 
 const createUploadItem = (file: File, prepError?: MatrixError): TUploadItem => ({
   file,
@@ -186,65 +196,49 @@ const TestHarness = ({
   roomId?: string;
   buildUploadMessageContent?: BuildUploadMessageContent;
 }) => {
-  const selectedFilesRef = useRef<TUploadItem[]>([]);
-  const sendSessionUploadItemsRef = useRef<TUploadItem[]>([]);
-  const uploadsRef = useRef<Upload[]>([]);
-  const mountedRef = useRef(true);
-  const clearEnrollmentSpy = useMemo(
-    () =>
-      vi.fn((files: TUploadContent[]) => {
-        const dropped = new Set(files);
-        sendSessionUploadItemsRef.current = sendSessionUploadItemsRef.current.filter(
-          (item) => !dropped.has(item.file)
-        );
-      }),
-    []
-  );
-
-  const attachments = useMemo<RoomInputAttachmentAccess>(
+  const store = getDefaultStore();
+  const board = composerUploadItemsAtom('!send-harness:example.org', useId());
+  const selectedFilesRef = useMemo<MutableRefObject<TUploadItem[]>>(
     () => ({
-      snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
-        staged: unclaimedOnly
-          ? selectedFilesRef.current.filter(
-              (item) => !sendSessionUploadItemsRef.current.some((held) => held.file === item.file)
-            )
-          : selectedFilesRef.current,
-        enrolled: sendSessionUploadItemsRef.current,
-        uploads: uploadsRef.current,
-      }),
-      append: (_roomId, items) => {
-        selectedFilesRef.current = [...selectedFilesRef.current, ...items];
+      get current() {
+        return store.get(board);
       },
-      enroll: (items) => {
-        const known = new Set(sendSessionUploadItemsRef.current.map((item) => item.file));
-        sendSessionUploadItemsRef.current = [
-          ...sendSessionUploadItemsRef.current,
-          ...items.filter((item) => !known.has(item.file)),
-        ];
-      },
-      clearEnrollment: clearEnrollmentSpy,
-      protectPasteItems: () => () => {},
-      subscribe: () => () => {},
-      release: (_roomId, files) => {
-        selectedFilesRef.current = selectedFilesRef.current.filter(
-          (item) => !files.includes(item.file)
-        );
-        sendSessionUploadItemsRef.current = sendSessionUploadItemsRef.current.filter(
-          (item) => !files.includes(item.file)
-        );
-      },
-      remove: (_roomId, uploadList) => {
-        selectedFilesRef.current = selectedFilesRef.current.filter(
-          (item) => !uploadList.includes(item.file)
-        );
-        sendSessionUploadItemsRef.current = sendSessionUploadItemsRef.current.filter(
-          (item) => !uploadList.includes(item.file)
-        );
-        uploadsRef.current = uploadsRef.current.filter((item) => !uploadList.includes(item.file));
+      set current(items) {
+        store.set(board, { type: 'RESET' });
+        store.set(board, { type: 'PUT', item: items });
       },
     }),
-    [clearEnrollmentSpy]
+    [board, store]
   );
+  const uploadsRef = useRef<Upload[]>([]);
+  const mountedRef = useRef(true);
+  const attachments = useMemo<RoomInputAttachmentAccess>(() => {
+    const access: RoomInputAttachmentAccess = {
+      board,
+      snapshot: (targetRoomId, unclaimedOnly = targetRoomId === undefined) => ({
+        staged: unclaimedOnly
+          ? selectedFilesRef.current.filter((item) => !isAttachmentClaimed(item))
+          : selectedFilesRef.current,
+      }),
+      upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
+      append: (_roomId, items, scope) =>
+        store.set(board, {
+          type: 'PUT',
+          item: items,
+          from: scope?.from?.rows,
+          accepted: scope?.accepted,
+        }),
+      claim: (items) => claimAttachmentBatch(getDefaultStore(), items, access),
+      protectPasteItems: () => () => {},
+      subscribe: () => () => {},
+      release: (_roomId, files) => store.set(board, { type: 'DETACH', files }),
+      remove: (_roomId, files, reason) => {
+        store.set(board, { type: reason === 'acknowledged' ? 'DETACH' : 'WITHDRAW', files });
+        uploadsRef.current = uploadsRef.current.filter((item) => !files.includes(item.file));
+      },
+    };
+    return access;
+  }, [board, selectedFilesRef, store]);
 
   const controller = useRoomInputSendSessionController({
     mx: mx as never,
@@ -276,13 +270,16 @@ const TestHarness = ({
   useEffect(() => {
     onReady({
       selectedFilesRef,
-      sendSessionUploadItemsRef,
       uploadsRef,
       mountedRef,
-      clearEnrollment: clearEnrollmentSpy,
+      claim: (items, uploads) => {
+        if (uploads) uploadsRef.current = uploads;
+        return attachments.claim(items);
+      },
+      remove: (file) => attachments.remove(roomId, [file]),
       ...controller,
     });
-  }, [clearEnrollmentSpy, controller, onReady]);
+  }, [attachments, controller, onReady, roomId, selectedFilesRef]);
 
   return null;
 };
@@ -292,7 +289,7 @@ const claimTestUpload = (
   mx: Parameters<typeof TestHarness>[0]['mx'],
   items: TUploadItem[],
   onFinish: Parameters<typeof claimPendingUpload>[4],
-  captionDraft?: Descendant[]
+  recovery?: Pick<PendingUploadSend, 'captionDraft' | 'rollback'>
 ) =>
   claimPendingUpload(
     getDefaultStore(),
@@ -300,8 +297,8 @@ const claimTestUpload = (
     mx as never,
     {
       room: { roomId: '!room:example.org' } as never,
-      items,
-      captionDraft: captionDraft && { fragment: captionDraft },
+      batch: claimAttachmentBatch(getDefaultStore(), items),
+      ...recovery,
     },
     onFinish
   );
@@ -860,6 +857,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     const slow = createFile('slow.txt');
     const first = createUploadItem(slow);
     const finished = vi.fn();
+    const restoreCaption = vi.fn();
     api.selectedFilesRef.current = [first];
     api.uploadsRef.current = [loadingUpload(slow)];
     await act(async () => {
@@ -867,15 +865,24 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
       for (const key of ['cancelled-first', 'cancelled-second']) {
         const items = [createUploadItem(createFile(`${key}.txt`))];
         const captionDraft: Descendant[] = [{ type: 'paragraph', children: [{ text: key }] }];
-        const pending = claimTestUpload(key, mx, items, finished, captionDraft)!;
+        const draft = { fragment: captionDraft };
+        const pending = claimTestUpload(key, mx, items, finished, {
+          captionDraft: draft,
+          rollback: (stop) => {
+            const { caption } = settleUploadDraft(draft, stop, { release: vi.fn() }, pending.batch);
+            if (caption) restoreCaption(caption);
+          },
+        })!;
         await api.startSendSession({
           pending,
-          batch: { fileItems: items },
           textContent: { msgtype: 'm.text', body: key },
         });
         expect(pending.active()).toBe(true);
         pending.cancel();
-        expect(finished).toHaveBeenLastCalledWith('restore', captionDraft);
+        expect(finished).toHaveBeenLastCalledWith('restore');
+        expect(restoreCaption).toHaveBeenLastCalledWith(captionDraft);
+        expect(draft.fragment).toBeUndefined();
+        expect(pending.batch.active()).toBe(false);
       }
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'text only' } });
     });
@@ -894,7 +901,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await current().startSendSession({
         textContent: { msgtype: 'm.text', body: 'text in B' },
-        batch: { fileItems: [] },
+        batch: api.claim([]),
       });
     });
     changeThread('$a');
@@ -925,7 +932,9 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await act(async () => {
       await api.startSendSession();
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'queued text' } });
-      await api.startSendSession({ batch: { fileItems: [createUploadItem(queued)] } });
+      const item = createUploadItem(queued);
+      api.selectedFilesRef.current = [...api.selectedFilesRef.current, item];
+      await api.startSendSession({ batch: api.claim([item]) });
     });
     unmount();
     const again = mountAgain();
@@ -942,7 +951,9 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     });
     await vi.waitFor(() => expect(enrolledFiles(again.api)).toEqual([queued]));
     expect(sentBodies(mx)).toEqual(['first.txt', 'queued text']);
-    again.api.uploadsRef.current[1] = successUpload(queued);
+    again.api.uploadsRef.current = again.api.uploadsRef.current.map((upload) =>
+      upload.file === queued ? successUpload(queued) : upload
+    );
     await act(async () => {
       await again.api.processSendSession();
     });
@@ -960,7 +971,10 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     });
     // Marked as a spoiler on the board after Send.
     const spoiler = { ...createUploadItem(file), metadata: { markedAsSpoiler: true } };
-    api.selectedFilesRef.current = [spoiler];
+    act(() => {
+      api.selectedFilesRef.current = [spoiler];
+      updateClaimedItem(file, spoiler);
+    });
     unmount();
     const again = mountAgain();
     expect(again.api.selectedFilesRef.current).toEqual([spoiler]);
@@ -1209,8 +1223,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     expect(enrolledFiles(again.api)).toEqual([file]);
 
     // Cancelled there, as the card's cancel removes it.
-    again.api.selectedFilesRef.current = [];
-    again.api.sendSessionUploadItemsRef.current = [];
+    act(() => again.api.remove(file));
     again.api.uploadsRef.current = [];
     await act(async () => {
       await again.api.processSendSession();
@@ -1307,7 +1320,7 @@ describe('useRoomInputSendSessionController active session query', () => {
       await act(async () => {
         try {
           await api.startSendSession({
-            batch: { fileItems, uploads: [successUpload(root), successUpload(voice)] },
+            batch: api.claim(fileItems, [successUpload(root), successUpload(voice)]),
             completeWithinCall: true,
           });
         } catch (error) {
@@ -1319,7 +1332,7 @@ describe('useRoomInputSendSessionController active session query', () => {
       expect(mx.sendMessage).toHaveBeenCalledTimes(expectedBodies.length);
       expect(sentBodies(mx)).toEqual([...expectedBodies]);
       expect(api.hasActiveSendSession()).toBe(false);
-      expect(api.sendSessionUploadItemsRef.current).toEqual([]);
+      expect(fileItems.some((item) => isAttachmentClaimed(item))).toBe(false);
     }
   );
 
@@ -1560,10 +1573,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
       await expect(
         api.startSendSession({
           textContent: { msgtype: 'm.text', body: 'New caption' },
-          batch: {
-            fileItems: [createUploadItem(attachment)],
-            uploads: [successUpload(attachment)],
-          },
+          batch: api.claim([createUploadItem(attachment)], [successUpload(attachment)]),
           context: {
             roomId: '!room:example.org',
             room: {
@@ -1602,7 +1612,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
     act(() => {
       sending = api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'Original caption' },
-        batch: { fileItems: [createUploadItem(attachment)], uploads: [successUpload(attachment)] },
+        batch: api.claim([createUploadItem(attachment)], [successUpload(attachment)]),
         completeWithinCall: true,
         capturedDraft: { fragment: composerFallback },
         composerAlreadyReset: true,
@@ -1696,10 +1706,10 @@ describe('useRoomInputSendSessionController caption send failures', () => {
       try {
         await api.startSendSession({
           textContent: { msgtype: 'm.text', body: 'captured caption' },
-          batch: {
-            fileItems: [createUploadItem(root), createUploadItem(failed), createUploadItem(voice)],
-            uploads: [successUpload(root), successUpload(failed), successUpload(voice)],
-          },
+          batch: api.claim(
+            [createUploadItem(root), createUploadItem(failed), createUploadItem(voice)],
+            [successUpload(root), successUpload(failed), successUpload(voice)]
+          ),
           completeWithinCall: true,
           capturedDraft: { fragment: composerFallback },
           composerAlreadyReset: true,
@@ -1715,7 +1725,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
     // By identity: on Node 22, Files with the same content and type are deeply equal whatever
     // their names, so `not.toHaveBeenCalledWith(voice)` failed for the call with root.
     expect(onUploadSent).toHaveBeenCalledTimes(1);
-    expect(onUploadSent.mock.calls[0]?.[0]).toBe(root);
+    expect(onUploadSent.mock.calls[0]?.[0]?.file).toBe(root);
     expect(mocks.resetEditor).not.toHaveBeenCalledWith(editor);
     expect(mocks.restoreEditorContent).toHaveBeenCalledWith(editor, composerFallback);
     expect(api.hasActiveSendSession()).toBe(false);
@@ -1735,10 +1745,7 @@ describe('useRoomInputSendSessionController caption send failures', () => {
       await expect(
         api.startSendSession({
           textContent: { msgtype: 'm.text', body: 'durable caption' },
-          batch: {
-            fileItems: [createUploadItem(attachment)],
-            uploads: [successUpload(attachment)],
-          },
+          batch: api.claim([createUploadItem(attachment)], [successUpload(attachment)]),
           completeWithinCall: true,
           capturedDraft: { fragment: composerFallback },
           composerAlreadyReset: true,
@@ -2734,7 +2741,6 @@ describe('useRoomInputSendSessionController submission markers', () => {
       const pending = claimTestUpload('cancel-build', mx, items, vi.fn())!;
       const sending = api.startSendSession({
         pending,
-        batch: { fileItems: items },
         textContent: { msgtype: 'm.text', body: 'Caption' },
       });
       return { pending, sending };
@@ -2782,7 +2788,6 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await act(async () => {
         imageSend = api.startSendSession({
           pending,
-          batch: { fileItems: items },
           textContent: { msgtype: 'm.text', body: 'Caption' },
         });
         for (const body of queued) await sendText(body);
@@ -2825,7 +2830,6 @@ describe('useRoomInputSendSessionController submission markers', () => {
     await act(async () => {
       sending = api.startSendSession({
         pending,
-        batch: { fileItems: items },
         textContent: { msgtype: 'm.text', body: 'Long caption '.repeat(4_000) },
         beforeSend: () => true,
       });
@@ -2908,12 +2912,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(mx.sendMessage).not.toHaveBeenCalled();
 
-    api.selectedFilesRef.current = api.selectedFilesRef.current.filter(
-      (item) => item.file !== second
-    );
-    api.sendSessionUploadItemsRef.current = api.sendSessionUploadItemsRef.current.filter(
-      (item) => item.file !== second
-    );
+    act(() => api.remove(second));
     api.uploadsRef.current = [successUpload(first)];
     await act(async () => {
       await api.processSendSession();
@@ -2952,7 +2951,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     await act(async () => {
       await api.processSendSession();
     });
-    expect(api.clearEnrollment).toHaveBeenCalledWith([second]);
+    expect(isAttachmentClaimed(createUploadItem(second))).toBe(false);
     if (all) {
       expect(sentBodies(mx)).toEqual(['Caption']);
       expect(markerOf(mx, 0)).toBeUndefined();
@@ -3112,8 +3111,7 @@ describe('useRoomInputSendSessionController root thread model stamping', () => {
     });
     expect(mx.sendMessage).not.toHaveBeenCalled();
 
-    api.selectedFilesRef.current = [];
-    api.sendSessionUploadItemsRef.current = [];
+    act(() => api.remove(file));
     api.uploadsRef.current = [];
     await act(async () => {
       await api.processSendSession();
@@ -3158,8 +3156,7 @@ describe('useRoomInputSendSessionController root thread model stamping', () => {
     });
     expect(takeRootModelDraft).not.toHaveBeenCalled();
 
-    api.selectedFilesRef.current = [];
-    api.sendSessionUploadItemsRef.current = [];
+    act(() => api.remove(file));
     api.uploadsRef.current = [];
     await act(async () => {
       await api.processSendSession();
@@ -3231,7 +3228,6 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     const { api, mx, unmount, mountAgain } = renderHarness();
     const file = createFile('post-unmount.png');
     const item = createUploadItem(file);
-    api.sendSessionUploadItemsRef.current = [item];
     api.uploadsRef.current = [loadingUpload(file)];
     unmount();
 
@@ -3241,7 +3237,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'dictated caption' },
-        batch: { fileItems: [item] },
+        batch: api.claim([item]),
         composerContext: { roomId: '!room:example.org', threadId: undefined },
         composerAlreadyReset: true,
       });
@@ -3263,7 +3259,8 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     const fileA = createFile('thread-a.png');
     const itemA = createUploadItem(fileA);
     api.selectedFilesRef.current = [itemA];
-    api.sendSessionUploadItemsRef.current = [itemA];
+    const held = api.claim([itemA]);
+    onTestFinished(() => held.settle());
     api.uploadsRef.current = [successUpload(fileA)];
 
     changeThread('$threadB');
@@ -3314,7 +3311,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'caption' },
-        batch: { fileItems: [item] },
+        batch: api.claim([item]),
         beforeSend: () => false,
         composerAlreadyReset: true,
       });
@@ -3335,7 +3332,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       .mockRejectedValueOnce(new Error('attachment send failed'));
     const pending = claimTestUpload('thread-retry', mx, items, vi.fn())!;
     await act(async () => {
-      await api.startSendSession({ pending, batch: { fileItems: items } });
+      await api.startSendSession({ pending });
     });
     expect(pending.active()).toBe(false);
     expect(enrolledFiles(api)).toEqual([failed]);
@@ -3343,7 +3340,8 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'Follow-up' },
-        batch: { fileItems: [], retryExistingFailures: false },
+        batch: api.claim([]),
+        retryExistingFailures: false,
         composerContext: { roomId: '!room:example.org', threadId: '$thread' },
       });
     });
@@ -3365,7 +3363,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'dictated only' },
-        batch: { fileItems: [] },
+        batch: api.claim([]),
         composerAlreadyReset: true,
       });
     });
@@ -3385,7 +3383,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'caption after upload' },
-        batch: { fileItems: [item] },
+        batch: api.claim([item]),
         capturedDraft: {
           fragment: [{ type: 'paragraph', children: [{ text: 'caption after upload' }] }] as never,
         },
@@ -3401,7 +3399,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'queued behind upload' },
-        batch: { fileItems: [] },
+        batch: api.claim([]),
         capturedDraft: {
           fragment: [{ type: 'paragraph', children: [{ text: 'queued behind upload' }] }] as never,
         },
@@ -3437,7 +3435,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: { msgtype: 'm.text', body: 'restored caption' },
-        batch: { fileItems: [blockedItem] },
+        batch: api.claim([blockedItem]),
         capturedDraft: { fragment: fallbackDoc },
         composerAlreadyReset: true,
         beforeSend: () => false,
@@ -3465,7 +3463,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     await act(async () => {
       await api.startSendSession({
         textContent: undefined,
-        batch: { fileItems: [itemOnly] },
+        batch: api.claim([itemOnly]),
         composerAlreadyReset: true,
         onTextConsumed: onConsumedNoText,
       });
@@ -3496,13 +3494,12 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     const onConsumed = vi.fn();
 
     api.selectedFilesRef.current = [item];
-    api.sendSessionUploadItemsRef.current = [item];
     api.uploadsRef.current = [{ file, status: UploadStatus.Error, error: err413 }];
 
     await act(async () => {
       await api.startSendSession({
         textContent: caption ? { msgtype: 'm.text', body: caption } : undefined,
-        batch: { fileItems: [item] },
+        batch: api.claim([item]),
         composerAlreadyReset: true,
         onTextConsumed: onConsumed,
       });
@@ -3519,11 +3516,9 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     }
     expect(api.selectedFilesRef.current).toEqual([item]);
     if (released) {
-      expect(api.clearEnrollment).toHaveBeenCalledWith([file]);
       expect(enrolledFiles(api)).toEqual([]);
       expect(onConsumed).toHaveBeenCalledTimes(1);
     } else {
-      expect(api.clearEnrollment).not.toHaveBeenCalledWith([file]);
       expect(enrolledFiles(api)).toEqual([file]);
     }
   });

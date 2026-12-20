@@ -3068,7 +3068,7 @@
       "snoozed": "已延后"
     },
     "workflow": {
-      "needsYou": "需要你处理",
+      "needsYou": "未完成",
       "working": "处理中",
       "later": "稍后",
       "quiet": "安静",
@@ -3444,7 +3444,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "没有需要你处理的讨论串",
+    "emptyNeedsYou": "没有未完成的话题",
     "emptyNeedsYouFiltered": "没有符合条件的讨论串",
     "moreThreads_other": "另有 {{count}} 个讨论串",
     "forMe": "与我相关",
@@ -3462,9 +3462,9 @@
       "groupHint": "按状态对活跃话题分组",
       "empty": "这里没有活跃话题。",
       "emptyForMe": "这里没有与你相关的活跃话题。",
-      "outsideTitle": "其他位置待你处理",
+      "outsideTitle": "其他位置未完成",
       "outsideSpace": "{{spaceName}} 之外",
-      "outsideEmpty": "其他位置没有待你处理的话题。",
+      "outsideEmpty": "其他位置没有未完成的话题。",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 个运行中",
       "toolsRunningNamed_other": "{{count}} 个运行中：{{names}}",

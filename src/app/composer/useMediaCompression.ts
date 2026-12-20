@@ -1,7 +1,7 @@
 import { useMemo, useRef, type RefObject } from 'react';
 import { atom, type createStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
+import { toMatrixUploadError } from '../matrix/matrix';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import {
   isUploadItemReady,
@@ -11,7 +11,7 @@ import {
   UploadStatus,
   type ZipFailureReason,
 } from '../matrix/state/upload';
-import { canZipUploadItem } from './roomInputAttachmentAccess';
+import { isAttachmentClaimed, canZipUploadItem } from './roomInputAttachmentAccess';
 import {
   isEligibleFileForAutoZip,
   isEligibleImageForCompression,
@@ -23,7 +23,8 @@ import {
   type MediaCompressionPreset,
 } from '../preferences/mediaCompression';
 import { getMediaCompressionGeneration, registerMediaCompressionJob } from './mediaCompressionJobs';
-import { roomUploadAtomFamily, type StagedList } from './roomInputDrafts';
+import { type StagedList } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 
 const IMAGE_COMPRESSION_CONCURRENCY = 2;
 const DEFAULT_META = { markedAsSpoiler: false };
@@ -46,12 +47,8 @@ export type UseMediaCompressionOptions = {
   deferUpload: boolean;
   sendingDeferred?: boolean;
   maxUploadSize: number | undefined;
-  owners: RefObject<WeakMap<TUploadContent, string | undefined>>;
-  isClaimed: (item: TUploadItem) => boolean;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;
-  syncUploadWatches: () => void;
-  notify: () => void;
 };
 
 type OptsRef = RefObject<UseMediaCompressionOptions>;
@@ -80,11 +77,7 @@ const replaceStagedItem = (
   liveItem: TUploadItem,
   replacement: TUploadItem
 ): void => {
-  const { store, owners } = opts;
-  if (replacement.file !== liveItem.file) {
-    const owner = owners.current.get(liveItem.file);
-    if (owners.current.delete(liveItem.file)) owners.current.set(replacement.file, owner);
-  }
+  const { store } = opts;
   const nextUploadAtom = roomUploadAtomFamily(replacement.file);
   const { status } = store.get(nextUploadAtom);
   if (replacement.prepError) {
@@ -99,8 +92,6 @@ const replaceStagedItem = (
   store.set(targetAtom, { type: 'REPLACE', item: liveItem, replacement });
   if (replacement.file !== liveItem.file) roomUploadAtomFamily.remove(liveItem.file);
   opts.keepNames(roomId);
-  opts.syncUploadWatches();
-  opts.notify();
 };
 
 const createPendingJob = (
@@ -379,7 +370,7 @@ const createPendingAutoZip = (
 
 const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.isClaimed(item)) return;
+  if (opts.sendingDeferred || isAttachmentClaimed(item)) return;
   if (item.compression?.status === 'compressing') {
     item.compression.useOriginal?.();
     return;
@@ -423,7 +414,7 @@ const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise
 
 const compressItemToZip = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.isClaimed(item)) return;
+  if (opts.sendingDeferred || isAttachmentClaimed(item)) return;
 
   const { roomId, room } = opts.current.current;
   const targetAtom = opts.getTargetAtom(roomId);

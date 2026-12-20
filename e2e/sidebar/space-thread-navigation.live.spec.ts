@@ -70,7 +70,7 @@ test('thread navigation retains the selected space', async ({ page }, testInfo) 
   const group = dock.getByRole('button', { name: 'Group', exact: true });
   if ((await group.getAttribute('aria-pressed')) === 'false') await group.click();
   await expect(thread).toBeVisible();
-  const needsYou = dock.getByRole('button', { name: 'Needs you · 1', exact: true });
+  const needsYou = dock.getByRole('button', { name: 'Open · 1', exact: true });
   await needsYou.click();
   await expect(thread).toHaveCount(0);
   await expect(roomLink).toHaveAttribute('aria-current', 'page');

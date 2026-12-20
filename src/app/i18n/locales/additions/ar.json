@@ -3553,7 +3553,7 @@
       "snoozed": "مؤجلة"
     },
     "workflow": {
-      "needsYou": "بحاجة إليك",
+      "needsYou": "مفتوحة",
       "working": "قيد العمل",
       "later": "لاحقًا",
       "quiet": "هادئة",
@@ -3994,7 +3994,7 @@
     }
   },
   "threadNav": {
-    "emptyNeedsYou": "لا شيء يحتاج إلى انتباهك",
+    "emptyNeedsYou": "لا توجد مواضيع مفتوحة",
     "emptyNeedsYouFiltered": "لا توجد سلاسل محادثات مطابقة",
     "moreThreads_zero": "⁨{{count}}⁩ سلسلة محادثة أخرى",
     "moreThreads_one": "⁨{{count}}⁩ سلسلة محادثة أخرى",
@@ -4017,9 +4017,9 @@
       "groupHint": "تجميع المواضيع النشطة حسب الحالة",
       "empty": "لا توجد مواضيع نشطة هنا.",
       "emptyForMe": "لا توجد مواضيع نشطة تخصّك هنا.",
-      "outsideTitle": "تحتاج إليك في أماكن أخرى",
+      "outsideTitle": "مفتوحة في أماكن أخرى",
       "outsideSpace": "خارج ⁨{{spaceName}}⁩",
-      "outsideEmpty": "لا توجد مواضيع تحتاج إليك في أماكن أخرى.",
+      "outsideEmpty": "لا توجد مواضيع مفتوحة في أماكن أخرى.",
       "tools": "الأدوات",
       "toolsRunning_zero": "⁨{{count}}⁩ قيد التشغيل",
       "toolsRunning_one": "⁨{{count}}⁩ قيد التشغيل",

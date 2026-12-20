@@ -173,6 +173,7 @@ export function ThreadNavCategory({
         key={row.entry.key}
         entry={row.entry}
         section={row.section}
+        waitingKind={row.waitingKind}
         selected={row === visibleSelected}
         focusDockHeading={focusDockHeading}
         rootFallback={

@@ -34,7 +34,7 @@ import {
   liveCaptureCapsulesShownAtom,
   restoreLiveCapture,
 } from '../capture/liveCapture';
-import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
+import { claimAttachmentBatch, type RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
   composersHoldUnsavedWork,
   detachedDictationSendsAtom,
@@ -358,6 +358,20 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   cleanup();
+});
+
+const makeEmptyAttachments = (
+  store: ReturnType<typeof createStore>,
+  append = vi.fn<RoomInputAttachmentAccess['append']>()
+): RoomInputAttachmentAccess => ({
+  snapshot: () => ({ staged: [] }),
+  append,
+  remove: vi.fn(),
+  release: vi.fn(),
+  upload: () => undefined,
+  claim: (items) => claimAttachmentBatch(store, items),
+  protectPasteItems: () => () => undefined,
+  subscribe: () => () => undefined,
 });
 
 describe('insertDictatedText', () => {
@@ -2515,16 +2529,7 @@ describe('useRoomInputDictation', () => {
       getRoom: (id: string) => (id === roomNoDictId ? mockRoomNoDict : null),
     } as unknown as MatrixClient;
     const startSendSession = vi.fn(async () => undefined);
-    const emptyAttachments: RoomInputAttachmentAccess = {
-      snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
-      append: vi.fn(),
-      remove: vi.fn(),
-      release: vi.fn(),
-      enroll: vi.fn(),
-      clearEnrollment: vi.fn(),
-      protectPasteItems: () => () => undefined,
-      subscribe: () => () => undefined,
-    };
+    const emptyAttachments = makeEmptyAttachments(store);
 
     let latest!: RoomInputDictationFeature;
     function RoomComposer({ roomId, editor }: { roomId: string; editor: Editor }) {
@@ -2575,8 +2580,7 @@ describe('useRoomInputDictation', () => {
         docSnapshot: structuredClone(editorNoDict.children),
         savedSelection: detached!.savedSelection,
         pendingMarks: null,
-        stagedSnapshot: [],
-        tracksEnrollment: false,
+        batch: emptyAttachments.claim([]),
         midTurnMode: 'auto',
         explicitMidTurnMode: false,
         isMarkdown: true,
@@ -2699,7 +2703,7 @@ describe('useRoomInputDictation', () => {
     const { getFeature } = renderHarness(editor, store, mock.session, undefined, {
       ownerKey: 'composer-attach',
       prepareVoiceUploadItems,
-      appendAttachments,
+      attachments: makeEmptyAttachments(store, appendAttachments),
       saveDraft,
     });
 
@@ -2768,7 +2772,7 @@ describe('useRoomInputDictation', () => {
       ownerKey: 'home-ask',
       sendKey: 'home-ask',
       prepareVoiceUploadItems,
-      appendAttachments,
+      attachments: makeEmptyAttachments(store, appendAttachments),
     });
 
     const clickAttach = () =>

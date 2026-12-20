@@ -145,14 +145,14 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
-  it('keeps empty Needs you in the board, supports both drag surfaces, and restores its hint on expand', async () => {
+  it('keeps empty Open in the board, supports both drag surfaces, and restores its hint on expand', async () => {
     const onReorder = vi.fn();
     const onToggleFold = vi.fn();
     const board = (props: Partial<CompactThreadColumnsProps> = {}) => (
       <CompactThreadColumns
         sections={[{ id: 'needsYou', rootIds: [] }, SECTIONS[1]!]}
         folded={[]}
-        emptyNeedsYouLabel="Nothing needs you"
+        emptyNeedsYouLabel="No open threads"
         onToggleFold={onToggleFold}
         onReorder={onReorder}
         renderCard={() => null}
@@ -167,7 +167,7 @@ describe('CompactThreadColumns', () => {
     const openCount = () =>
       container.querySelector('[data-compact-columns-board]')?.getAttribute('data-open-count');
     expect(openCount()).toBe('2');
-    expect(message()?.textContent).toBe('Nothing needs you');
+    expect(message()?.textContent).toBe('No open threads');
     rerender(board({ emptyNeedsYouLabel: 'No matching threads' }));
     expect(message()?.textContent).toBe('No matching threads');
     rerender(board({ getCount: () => 1 }));
@@ -194,7 +194,7 @@ describe('CompactThreadColumns', () => {
       expect(onToggleFold).toHaveBeenLastCalledWith('needsYou');
       rerender(board({ folded: kind === 'header' ? ['needsYou'] : [] }));
       expect(openCount()).toBe(kind === 'header' ? '1' : '2');
-      expect(message()?.textContent).toBe(kind === 'header' ? undefined : 'Nothing needs you');
+      expect(message()?.textContent).toBe(kind === 'header' ? undefined : 'No open threads');
     };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -223,7 +223,7 @@ describe('CompactThreadColumns', () => {
     expect(grip?.style.height).toBe('0.75rem');
   });
 
-  it('places each time band immediately before its card in Needs you only', () => {
+  it('places each time band immediately before its card in Open only', () => {
     const sections: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: ['$pin', '$new', '$old'] },
       { id: 'working', rootIds: ['$job'] },

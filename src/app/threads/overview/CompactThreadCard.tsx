@@ -31,6 +31,7 @@ import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
 import { CompactThreadParticipants } from './CompactThreadParticipants';
+import { THREAD_WAITING_CUES } from '../threadWaitingCue';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -144,6 +145,7 @@ function CompactThreadCardBase({
     messageCountText,
     attentionState,
     attentionStatusText,
+    waitingKind,
     participants,
     tags,
     isResolved,
@@ -192,11 +194,14 @@ function CompactThreadCardBase({
     isResolved && resolvedByDisplayName
       ? t('thread.resolvedBy', { name: resolvedByDisplayName })
       : undefined;
+  const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
+  const waitingLabel = waitingCue ? t(waitingCue.labelKey) : undefined;
   const ariaLabel = [
     t('thread.aria.openThread', { title: titleText }),
     roomName,
     forkedFromLabel,
     attentionStatusText,
+    waitingLabel,
     previewText,
     hasReplies ? messageCountLabel : undefined,
     isResolved
@@ -314,11 +319,20 @@ function CompactThreadCardBase({
           matches={matches}
           otherMatchingParticipants={otherMatchingParticipants}
         />
-        {/* The marks that can run out of room on a phone: each shows whole or, wrapped onto the
-        row's hidden second line, not at all, so none is squeezed to a blob and none pushes the
-        count under the menu button. A plugin's badges come before the tags, so on a phone the
-        pull request a thread works on keeps its place. */}
+        {/* Waiting cues keep their icon and truncate their label before other marks take space.
+        Plugin badges come before tags, so on a phone a thread's pull request keeps its place. */}
         <span className={css.Chips}>
+          {waitingCue && (
+            <Text
+              as="span"
+              size="T200"
+              className={css.WaitingBadge}
+              data-compact-card-waiting-badge={waitingKind}
+            >
+              <waitingCue.Icon style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
+              <span className={css.ChipLabel}>{waitingLabel}</span>
+            </Text>
+          )}
           {isIgnored && (
             <Text
               as="span"
@@ -337,7 +351,7 @@ function CompactThreadCardBase({
               data-compact-card-resolution-byline="true"
               size="T200"
             >
-              <span className={css.ResolutionBylineLabel}>{resolvedByLabel}</span>
+              <span className={css.ChipLabel}>{resolvedByLabel}</span>
             </Text>
           )}
           {forkedFromLabel && <ThreadForkedBadge label={forkedFromLabel} />}

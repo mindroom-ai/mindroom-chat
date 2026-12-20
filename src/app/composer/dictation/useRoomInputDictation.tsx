@@ -31,7 +31,6 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { prepareNativeIOSSpeech, shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
-import type { TUploadItem } from '../../matrix/state/upload';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { openOverlay } from '../../shortcuts/shortcutDom';
@@ -62,6 +61,7 @@ import {
   voiceAutoSendPendingAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import { focusOwnsTyping } from '../typeToCompose';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
@@ -115,8 +115,7 @@ export type UseRoomInputDictationOptions = {
   createSession?: (opts: DictationSessionOptions) => DictationSession;
   onCommandProblem?: (problem: CommandProblem) => void;
   prepareVoiceUploadItems?: CreateVoiceUploadItems;
-  appendAttachments?: (roomId: string, items: TUploadItem[]) => void;
-  restoreAttachments?: (roomId: string, items: TUploadItem[]) => void;
+  attachments?: RoomInputAttachmentAccess;
   restoreReplyDraft?: (replyDraft: IReplyDraft) => void;
   saveDraft?: () => void;
   onSendKey?: (event: KeyboardEvent) => boolean;
@@ -277,8 +276,7 @@ export const useRoomInputDictation = ({
   createSession,
   onCommandProblem,
   prepareVoiceUploadItems,
-  appendAttachments,
-  restoreAttachments,
+  attachments,
   restoreReplyDraft,
   saveDraft,
   onSendKey,
@@ -343,8 +341,7 @@ export const useRoomInputDictation = ({
     createSession,
     onCommandProblem,
     prepareVoiceUploadItems,
-    appendAttachments,
-    restoreAttachments,
+    attachments,
     restoreReplyDraft,
     saveDraft,
     t,
@@ -481,8 +478,9 @@ export const useRoomInputDictation = ({
         callbacksRef.current.saveDraft?.();
       },
       restoreReplyDraft: (reply) => callbacksRef.current.restoreReplyDraft?.(reply),
-      restoreAttachments: (targetRoomId, items) =>
-        callbacksRef.current.restoreAttachments?.(targetRoomId, items),
+      get attachments() {
+        return callbacksRef.current.attachments;
+      },
       onCommandProblem: (unknownCommand, explicitMode) => {
         callbacksRef.current.onCommandProblem?.(
           unknownCommandProblem(callbacksRef.current.t, unknownCommand, explicitMode)
@@ -701,7 +699,7 @@ export const useRoomInputDictation = ({
   const handleAttachAsVoice = async () => {
     if (voiceFallbackPendingRef.current) return;
     const prepareItems = callbacksRef.current.prepareVoiceUploadItems;
-    const appendItems = callbacksRef.current.appendAttachments;
+    const appendItems = callbacksRef.current.attachments?.append;
     if (!prepareItems || !appendItems) return;
     const current = getLiveDictationSession();
     if (!current || current.getSnapshot().phase !== 'failed') return;
@@ -982,7 +980,7 @@ export const useRoomInputDictation = ({
             onFinish={handleFinish}
             onRetry={handleRetry}
             onVoiceFallback={
-              prepareVoiceUploadItems && appendAttachments
+              prepareVoiceUploadItems && attachments
                 ? () => {
                     void handleAttachAsVoice();
                   }
