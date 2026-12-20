@@ -8,52 +8,130 @@ final class MeetingPanelWindow: NSPanel {
 
 @MainActor
 final class MeetingButton: NSButton {
+    enum CapsuleStyle { case secondary, primary, critical }
+
     var perform: (() -> Void)?
-    var capsule = false
-    var critical = false
+    var capsuleStyle: CapsuleStyle?
     private var hover = false { didSet { needsDisplay = true } }
+    private static let capsuleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
     @objc func invoke() { perform?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { true }
 
+    private static func capsuleMetrics(_ title: String, _ image: NSImage?) -> (text: NSSize, icon: NSSize, gap: CGFloat) {
+        let text = (title as NSString).size(withAttributes: [.font: capsuleFont])
+        return (NSSize(width: ceil(text.width), height: ceil(text.height)), image?.size ?? .zero,
+                !title.isEmpty && image != nil ? 5 : 0)
+    }
+
+    static func capsuleWidth(_ title: String, image: NSImage?) -> CGFloat {
+        let (text, icon, gap) = capsuleMetrics(title, image)
+        return max(26, ceil(text.width + icon.width + gap) + (title.isEmpty ? 12 : 20))
+    }
+
     override var intrinsicContentSize: NSSize {
-        let size = super.intrinsicContentSize
-        return capsule ? NSSize(width: max(26, size.width + 12), height: 25) : size
+        guard capsuleStyle != nil else { return super.intrinsicContentSize }
+        return NSSize(width: Self.capsuleWidth(title, image: image), height: 25)
+    }
+
+    func capsuleContentRects(in bounds: NSRect) -> (image: NSRect, title: NSRect) {
+        let (text, icon, gap) = Self.capsuleMetrics(title, image)
+        let x = bounds.midX - (text.width + icon.width + gap) / 2
+        let rtl = userInterfaceLayoutDirection == .rightToLeft
+        return (NSRect(x: x + (rtl ? text.width + gap : 0), y: bounds.midY - icon.height / 2,
+                       width: icon.width, height: icon.height),
+                NSRect(x: x + (rtl ? 0 : icon.width + gap), y: bounds.midY - text.height / 2,
+                       width: text.width, height: text.height))
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        guard capsule else { return }
+        guard capsuleStyle != nil else { return }
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
                                       owner: self, userInfo: nil))
     }
     override func mouseEntered(with event: NSEvent) {
-        if capsule { hover = true } else { super.mouseEntered(with: event) }
+        if capsuleStyle != nil { hover = true } else { super.mouseEntered(with: event) }
     }
     override func mouseExited(with event: NSEvent) {
-        if capsule { hover = false } else { super.mouseExited(with: event) }
+        if capsuleStyle != nil { hover = false } else { super.mouseExited(with: event) }
     }
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
         needsDisplay = true
     }
-    override var focusRingMaskBounds: NSRect { capsule ? bounds : super.focusRingMaskBounds }
+    override var focusRingMaskBounds: NSRect { capsuleStyle != nil ? bounds : super.focusRingMaskBounds }
     override func drawFocusRingMask() {
-        if capsule { pill.fill() } else { super.drawFocusRingMask() }
+        if capsuleStyle != nil { pill.fill() } else { super.drawFocusRingMask() }
     }
     private var pill: NSBezierPath {
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
     }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    var capsuleColors: (foreground: NSColor, fill: NSColor) {
+        guard isEnabled else { return (.disabledControlTextColor, NSColor.labelColor.withAlphaComponent(0.04)) }
+        switch capsuleStyle {
+        case .primary:
+            return (.white, NSColor(srgbRed: 0.15, green: isHighlighted ? 0.28 : hover ? 0.38 : 0.34, blue: 0.73, alpha: 1))
+        case .critical:
+            return (.white, NSColor(srgbRed: isHighlighted ? 0.50 : hover ? 0.72 : 0.65, green: 0.10, blue: 0.14, alpha: 1))
+        default:
+            let ink = NSColor.labelColor
+            return (ink.withAlphaComponent(1), ink.withAlphaComponent(isHighlighted ? 0.20 : hover ? 0.15 : 0.10))
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if capsule {
-            // White text stays legible on the Stop capsule in both appearances.
-            let fill = critical
-                ? NSColor(srgbRed: isHighlighted ? 0.50 : hover ? 0.72 : 0.65, green: 0.10, blue: 0.14, alpha: 1)
-                : NSColor.labelColor.withAlphaComponent(!isEnabled ? 0.04 : isHighlighted ? 0.19 : hover ? 0.13 : 0.07)
-            fill.setFill()
-            pill.fill()
+        guard capsuleStyle != nil else { return super.draw(dirtyRect) }
+        // Keep the native button behavior, but don't let an inactive cell dim enabled controls.
+        let (foreground, fill) = capsuleColors
+        fill.setFill()
+        pill.fill()
+        let rects = capsuleContentRects(in: bounds)
+        if let image {
+            let palette = NSImage.SymbolConfiguration(paletteColors: [foreground])
+            let tinted = image.withSymbolConfiguration(image.symbolConfiguration.applying(palette)) ?? image
+            tinted.draw(in: rects.image, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        (title as NSString).draw(in: rects.title, withAttributes: [.font: Self.capsuleFont, .foregroundColor: foreground])
+    }
+}
+
+@MainActor
+final class MeetingBrand: NSImageView {
+    private let hasIcon: Bool
+
+    init(icon: NSImage?) {
+        hasIcon = icon != nil
+        super.init(frame: .zero)
+        image = icon ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
+        imageScaling = .scaleProportionallyUpOrDown
+        widthAnchor.constraint(equalToConstant: 22).isActive = true
+        heightAnchor.constraint(equalToConstant: 22).isActive = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var rimColor: NSColor? {
+        guard hasIcon, effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return nil }
+        return NSColor.white.withAlphaComponent(0.25)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let rimColor {
+            rimColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
         }
         super.draw(dirtyRect)
     }
@@ -194,20 +272,14 @@ extension MeetingPanel {
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
     }
 
-    func capsule(_ title: String, symbol name: String, critical: Bool = false, _ action: @escaping () -> Void) -> MeetingButton {
+    func capsule(_ title: String, symbol name: String, style: MeetingButton.CapsuleStyle = .secondary,
+                 _ action: @escaping () -> Void) -> MeetingButton {
         let view = button(title, action)
-        view.capsule = true
-        view.critical = critical
+        view.capsuleStyle = style
         view.isBordered = false
         view.focusRingType = .exterior
-        let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        view.font = font
         view.image = symbol(name)
         view.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-        if critical {
-            view.contentTintColor = .white
-            view.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.white, .font: font])
-        }
         return view
     }
 

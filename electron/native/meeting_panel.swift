@@ -194,26 +194,23 @@ final class MeetingPanel {
         let state = label("", size: 14, bold: true)
         let indicator = label("●", size: 12)
         indicator.setAccessibilityElement(false)
-        let brand = NSImageView(image: icon ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: nil) ?? NSImage())
-        brand.imageScaling = .scaleProportionallyUpOrDown
-        brand.widthAnchor.constraint(equalToConstant: 19).isActive = true
-        brand.heightAnchor.constraint(equalToConstant: 19).isActive = true
-        brand.setAccessibilityElement(false)
+        let brand = MeetingBrand(icon: icon)
         state.maximumNumberOfLines = 1
         state.lineBreakMode = .byTruncatingTail
         state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let duration = NSTextField(labelWithString: "00:00")
         duration.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         duration.textColor = .secondaryLabelColor
+        duration.alignment = .right
+        duration.setContentCompressionResistancePriority(.required, for: .horizontal)
         duration.setAccessibilityLabel("Elapsed recording time")
         duration.widthAnchor.constraint(equalToConstant: 52).isActive = true
-        let stopButton = capsule("Stop", symbol: "stop.fill", critical: true, stop)
+        let stopButton = capsule("Stop", symbol: "stop.fill", style: .critical, stop)
         let toggleButton = capsule("Pause", symbol: "pause.fill", toggle)
         let pauseIcon = toggleButton.image
         let resumeIcon = symbol("play.fill")
-        let toggleWidth = toggleButton.intrinsicContentSize.width
-        toggleButton.title = "Resume"
-        toggleButton.widthAnchor.constraint(equalToConstant: max(toggleWidth, toggleButton.intrinsicContentSize.width)).isActive = true
+        let toggleWidth = max(toggleButton.intrinsicContentSize.width, MeetingButton.capsuleWidth("Resume", image: resumeIcon))
+        toggleButton.widthAnchor.constraint(equalToConstant: toggleWidth).isActive = true
         let appLabel = NSTextField(labelWithString: "\(personal ? "Private" : "Shared") · \(app)")
         appLabel.font = .systemFont(ofSize: 11.5)
         appLabel.textColor = .secondaryLabelColor
@@ -280,10 +277,10 @@ final class MeetingPanel {
             settingsButton.isHidden = !checkSystemAudio
             self?.refit()
         }
-        show([row([brand, indicator, state, duration, NSView(), toggleButton, stopButton]),
+        show([row([brand, indicator, state, NSView(), duration, toggleButton, stopButton]),
               row([appLabel, NSView(), capsule("Open room", symbol: "arrow.up.right.square", open)]),
               row([label("Mic", size: 11), micTrack, micName, NSView(), label("App", size: 11), appTrack]),
-              micPicker, note, confirmation, hints], width: 369, remember: true)
+              micPicker, note, confirmation, hints], width: 384, remember: true)
     }
 
     func tick(state: CaptureState, elapsed: Int, menu: MeetingMicMenu, pin: MeetingInputPin?,
@@ -349,7 +346,7 @@ final class MeetingPanel {
         ended = nil
         guard progressDetail != nil else { return }
         clearContent()
-        let title = text(stage == .empty ? "empty" : stage.rawValue)
+        let title = text(stage.rawValue)
         completionCard(title: title)
         announce(title)
         expire(after: 6)
@@ -359,7 +356,7 @@ final class MeetingPanel {
         guard let ended, ended.id == session, ended.destination.id == room, !event.isEmpty else { return }
         hide()
         let title = text(partial ? "savedWithGaps" : "saved")
-        let action = capsule(text("open"), symbol: "arrow.up.right.square") {}
+        let action = capsule(text("open"), symbol: "arrow.up.right.square", style: .primary) {}
         let icon = NSImageView(image: symbol(partial ? "exclamationmark.triangle.fill" : "checkmark.circle.fill") ?? NSImage())
         icon.contentTintColor = partial ? .systemOrange : .systemGreen
         icon.setAccessibilityElement(false)
