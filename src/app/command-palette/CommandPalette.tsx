@@ -410,16 +410,18 @@ export function CommandPalette({
   );
   const highlightedId = visibleItems[highlightIndex]?.id;
   const isHistoryAction = (id?: string) => recall?.actions.some((item) => item.id === id);
-  const implicitAction = highlightedId !== highlight.id && isHistoryAction(highlightedId);
-  const matchIndex = implicitAction
-    ? visibleItems.findIndex((item) => item.kind !== 'search-page' && !isHistoryAction(item.id))
-    : -1;
-  const selectedIndex =
-    matchIndex >= 0
-      ? matchIndex
-      : implicitAction && tab !== 'threads' && messages.status === 'loading'
-        ? -1
-        : highlightIndex;
+  let selectedIndex = highlightIndex;
+  if (highlightedId !== highlight.id && isHistoryAction(highlightedId)) {
+    const matchIndex = visibleItems.findIndex(
+      (item) => item.kind !== 'search-page' && !isHistoryAction(item.id)
+    );
+    if (matchIndex >= 0) selectedIndex = matchIndex;
+    else {
+      const searchPageIndex = visibleItems.findIndex((item) => item.kind === 'search-page');
+      if (searchPageIndex >= 0) selectedIndex = searchPageIndex;
+      else if (tab !== 'threads' && messages.status === 'loading') selectedIndex = -1;
+    }
+  }
   const selectedItem = visibleItems[selectedIndex];
 
   useEffect(() => {

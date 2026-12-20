@@ -774,6 +774,73 @@ describe('CommandPalette', () => {
     }
   );
 
+  it.each(['done', 'error'] as const)(
+    'opens full search on Enter when Messages settles %s without a hit',
+    async (status) => {
+      const settings = vi.fn();
+      const download = vi.fn();
+      const requestClose = vi.fn();
+      const props = {
+        initialTab: 'messages' as const,
+        requestClose,
+        useRecall: (query: string) =>
+          query
+            ? {
+                items: [],
+                notes: [],
+                actions: [
+                  {
+                    id: 'recall-settings',
+                    kind: 'action' as const,
+                    title: 'History search settings',
+                    onSelect: settings,
+                  },
+                  {
+                    id: 'recall-download-room',
+                    kind: 'action' as const,
+                    title: 'Download history',
+                    onSelect: download,
+                  },
+                ],
+              }
+            : undefined,
+      };
+      setMessages({ status: 'loading' });
+      const renderer = renderPalette(props);
+      await type(renderer, ' walrus ');
+      await press(renderer, 'Enter');
+      expect(requestClose).not.toHaveBeenCalled();
+      expect(settings).not.toHaveBeenCalled();
+
+      setMessages({ status });
+      await act(async () => renderer.update(paletteElement(props)));
+      await press(renderer, 'Enter');
+      expect(settings).not.toHaveBeenCalled();
+      expect(messageState.current.openSearchPage).toHaveBeenCalledExactlyOnceWith('walrus');
+      expect(requestClose).toHaveBeenCalledOnce();
+
+      await type(renderer, 'walrus');
+      await press(renderer, 'ArrowDown');
+      await press(renderer, 'Enter');
+      expect(settings).toHaveBeenCalledOnce();
+      await type(renderer, 'walrus');
+      await press(renderer, 'ArrowUp');
+      await press(renderer, 'Enter');
+      expect(download).toHaveBeenCalledOnce();
+      expect(messageState.current.openSearchPage).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('does not open full message search from an empty Threads query result', async () => {
+    setMessages({ status: 'done' });
+    const renderer = renderPalette({ initialTab: 'threads' });
+    await type(renderer, 'walrus');
+    await press(renderer, 'Enter');
+    expect(selectedId(renderer)).toBeUndefined();
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', false);
+    expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
+  });
+
   it('ends the messages with See all results, which opens the search page', async () => {
     const requestClose = vi.fn();
     const renderer = renderPalette({ initialTab: 'messages', requestClose });
