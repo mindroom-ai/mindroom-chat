@@ -546,7 +546,7 @@ const runThreadReconcilePass = async ({
       roomId,
       threadId,
     });
-    return { repaired: false, fetchedCount, iterations, aborted: false };
+    return { repaired: false, fetchedCount, iterations, aborted: false, fetchedEvents: allMapped };
   }
 
   // Inject the fetched tail before hydration so SDK thread indices and the

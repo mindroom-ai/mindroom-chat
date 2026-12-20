@@ -511,6 +511,7 @@ describe('scheduleReconcile (ISSUE-207 P5.1)', () => {
     } as unknown as MatrixClient;
     const scheduler = createBackfillScheduler({ mx });
     const onRepaired = vi.fn();
+    const persistRepair = vi.fn();
 
     const result = await scheduleReconcile({
       mx,
@@ -520,10 +521,13 @@ describe('scheduleReconcile (ISSUE-207 P5.1)', () => {
       threadId: '$thread',
       cachedPage: makeCachedPage(['$reply-1', '$reply-2']),
       onRepaired,
+      persistRepair,
     });
 
     expect(fetchRelations).toHaveBeenCalledTimes(1);
     expect(onRepaired).not.toHaveBeenCalled();
+    expect(persistRepair).not.toHaveBeenCalled();
+    expect(result.fetchedEvents?.map((event) => event.getId())).toEqual(['$reply-1', '$reply-2']);
     expect(result.repaired).toBe(false);
     expect(result.fetchedCount).toBe(2);
   });

@@ -370,7 +370,7 @@ describe('thread session opening', () => {
   });
 
   it.each([true, false])(
-    'joins complete cache coverage with a stale server backward cursor (relations proven: %s)',
+    'uses complete cache coverage without changing the server cursor (relations proven: %s)',
     async (relationSnapshotComplete) => {
       const fixture = openFixture();
       const bootstrap = deferred<boolean>();
@@ -388,7 +388,8 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
       await act(async () => bootstrap.resolve(false));
-      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBeNull();
+      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('stale-older');
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
       expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
     }
   );
@@ -475,7 +476,7 @@ describe('thread session opening', () => {
         expect(view.session.snapshot.open.sdkReady).toBe(true);
         if (mode === 'settled') {
           expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
-          expect(live.getPaginationToken(Direction.Backward)).toBeNull();
+          expect(live.getPaginationToken(Direction.Backward)).toBe('partial-first-page');
           expect(fixture.bootstrap).not.toHaveBeenCalled();
           // Bootstrap persists once. Refreshing the tail would persist again even without a cursor.
           expect(fixture.persist).toHaveBeenCalledOnce();
@@ -1335,10 +1336,16 @@ describe('thread session opening', () => {
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
         expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
       }
-      await act(async () => sdk.resolve(false));
-      expect(view.session.snapshot.history.tailLoaded).toBe(true);
       const live = threadTimelines.getLiveTimeline();
-      if (mode === 'partial') expect(live.getPaginationToken(Direction.Backward)).toBe('older');
+      await act(async () => {
+        if (mode === 'partial') live.setPaginationToken('server-older', Direction.Backward);
+        sdk.resolve(false);
+      });
+      expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      if (mode === 'partial') {
+        expect(live.getPaginationToken(Direction.Backward)).toBe('server-older');
+        expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
+      }
       expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
       expect(view.session.targets.getPending()?.eventId).toBe('$reply');
       view.unmount();
@@ -1605,7 +1612,7 @@ describe('thread session opening', () => {
   });
 
   it.each([false, true])(
-    'restores only a cache-owned SDK cursor (replaced: %s)',
+    'revokes the visit boundary without restoring an SDK cursor (advanced: %s)',
     async (replaced) => {
       const f = openFixture();
       const bootstrap = deferred<boolean>();
@@ -1614,7 +1621,8 @@ describe('thread session opening', () => {
       vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(f.cache());
       const view = renderOpen(f.runtime);
       await act(async () => bootstrap.resolve(false));
-      expect(f.timeline.getPaginationToken(Direction.Backward)).toBeNull();
+      expect(f.timeline.getPaginationToken(Direction.Backward)).toBe('sdk-older');
+      expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
       if (replaced) f.timeline.setPaginationToken('newer-sdk-older', Direction.Backward);
       act(() => revokeRoomCacheStoreWrites(f.runtime.sessionId, f.runtime.room.roomId));
       expect(f.timeline.getPaginationToken(Direction.Backward)).toBe(

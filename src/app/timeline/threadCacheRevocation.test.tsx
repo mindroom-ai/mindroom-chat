@@ -17,7 +17,10 @@ import {
   saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import * as repository from '../event-store/cache/eventRepository';
-import { getThreadOpenSeedSnapshot } from '../event-store/cache/threadOpenSeedCache';
+import {
+  getThreadOpenSeedSnapshot,
+  saveThreadOpenSeedSnapshot,
+} from '../event-store/cache/threadOpenSeedCache';
 import { createSyncEngine, scheduleReconcile } from '../event-store/engine';
 import { deferred } from '../threads/open/test-utils/deferred';
 import type { ThreadOpenRuntime } from '../threads/open/threadSessionTypes';
@@ -97,14 +100,16 @@ const prepare = async () => {
   engine.start();
   mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
 
-  const mount = async () => {
+  const mount = async (target: string | null = eventId) => {
+    const commits: string[][] = [];
+    let reconciliation: ReturnType<typeof scheduleReconcile> | undefined;
     let current!: ReturnType<typeof useThreadTimelineState>;
     let detached: MatrixEvent | undefined;
     const Row = memo(({ event }: { event: MatrixEvent }) => (
       <span>{event.getContent<{ body?: string }>().body}</span>
     ));
     const View = () => {
-      const session = useThreadSession({ roomId, threadId, eventId });
+      const session = useThreadSession({ roomId, threadId, eventId: target ?? undefined });
       detached = session.snapshot.open.detachedTarget;
       current = useThreadTimelineState({
         room,
@@ -124,7 +129,12 @@ const prepare = async () => {
           sessionId,
           beginCacheWrite: () => engine.persist.forRoom(room).persistThreadEventCache,
           reconcile: (args) =>
-            scheduleReconcile({ ...args, mx, sessionId, scheduler: engine.scheduler }),
+            (reconciliation = scheduleReconcile({
+              ...args,
+              mx,
+              sessionId,
+              scheduler: engine.scheduler,
+            })),
           render: {
             append: (...args) => currentRef.current.setSupplementalThreadEvents(...args),
             reset: (id) => currentRef.current.resetThreadRenderState(id),
@@ -156,6 +166,11 @@ const prepare = async () => {
         showHiddenEvents: false,
         timelineAtLiveEnd: false,
       });
+      useLayoutEffect(() => {
+        commits.push(
+          current.threadEvents.map((event) => event.getContent<{ body?: string }>().body ?? '')
+        );
+      }, [current.threadEvents]);
       return (
         <>
           {current.threadEvents.map((event) => (
@@ -168,10 +183,17 @@ const prepare = async () => {
     await act(async () => {
       renderer = create(<View />);
     });
-    onTestFinished(async () => {
+    let mounted = true;
+    const unmount = async () => {
+      if (!mounted) return;
+      mounted = false;
       await act(async () => renderer.unmount());
-    });
+    };
+    onTestFinished(unmount);
     return {
+      commits,
+      reconciliation: () => reconciliation,
+      unmount,
       bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
       detached: () => detached,
       append: (event: MatrixEvent) => current.setSupplementalThreadEvents(threadId, [event]),
@@ -307,7 +329,8 @@ it('does not replay an unadjudicated content-only redaction on opening cached hi
   const { mount, sync, engine } = await prepare();
   const unadjudicated = redaction('$unadjudicated', eventId, stranger, true);
   await sync([unadjudicated]);
-  expect(unadjudicated.getWireContent().redacts).toBeUndefined();
+  expect(unadjudicated.getWireContent().redacts).toBe(eventId);
+  expect(unadjudicated.getAssociatedId()).toBeUndefined();
   engine.stop(); // Drain live writes before opening a cache view (no redaction target was mounted).
   const view = await mount();
   await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
@@ -334,4 +357,64 @@ it('retains replies actually fetched by opening reconciliation without an SDK th
   await act(() => engine.offline.clear(roomId));
   expect(view.bodies()).toContain('$reconciled');
   expect(view.bodies()).not.toContain(eventId);
+});
+
+it.each([false, true])(
+  'never commits plaintext from the memory seed on offline remount (rewrite: %s)',
+  async (rewrite) => {
+    const { mount, room, sync } = await prepare();
+    const view = await mount();
+    await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+    const seed = getThreadOpenSeedSnapshot(room, threadId);
+    expect(seed.find((event) => event.getId() === eventId)?.isRedacted()).toBe(false);
+    await act(() => sync([redaction('$allowed', eventId, alice, true)]));
+    expect(view.bodies()).not.toContain(eventId);
+    await view.unmount();
+    if (rewrite)
+      saveThreadOpenSeedSnapshot(
+        room,
+        threadId,
+        seed.map((event) => reply(event.getId()!, event.getTs()))
+      );
+
+    const held = deferred<undefined>();
+    const read = vi.spyOn(repository, 'loadThreadCachedSnapshot').mockReturnValueOnce(held.promise);
+    onTestFinished(() => {
+      held.resolve(undefined);
+      read.mockRestore();
+    });
+    const reopened = await mount(null);
+    await vi.waitFor(() => expect(reopened.bodies()).toContain('$cache-1'));
+    expect(read).toHaveBeenCalled();
+    expect(reopened.commits.flat()).not.toContain(eventId);
+    expect(reopened.bodies()).not.toContain(eventId);
+  }
+);
+
+it('retains only fetched confirmations on a no-op reconcile without an SDK model', async () => {
+  const { engine, mount, mx, room } = await prepare();
+  const getThread = vi.spyOn(room, 'getThread').mockReturnValue(null);
+  onTestFinished(() => getThread.mockRestore());
+  const response = deferred<{ chunk: IEvent[] }>();
+  const fetch = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockImplementation((_room, _event, relation) =>
+      relation === null ? response.promise : Promise.resolve({ chunk: [] })
+    );
+  onTestFinished(() => fetch.mockRestore());
+  const view = await mount();
+  await vi.waitFor(() => expect(view.bodies()).toContain(eventId));
+  await vi.waitFor(() => expect(view.reconciliation()).toBeDefined());
+  const previousRows = view.bodies();
+  const previousCommits = view.commits.length;
+  await act(async () => {
+    response.resolve({ chunk: [reply(eventId, 2).event as IEvent] });
+    expect(await view.reconciliation()).toMatchObject({ repaired: false, fetchedCount: 1 });
+  });
+  expect(view.bodies()).toEqual(previousRows);
+  expect(view.commits).toHaveLength(previousCommits);
+  expect(room.getThread(threadId)).toBeFalsy();
+  await act(() => engine.offline.clear(roomId));
+  expect(view.bodies()).toContain(eventId);
+  expect(view.bodies()).not.toContain('$cache-1');
 });

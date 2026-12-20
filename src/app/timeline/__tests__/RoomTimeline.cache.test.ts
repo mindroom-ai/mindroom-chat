@@ -4359,7 +4359,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       }
     });
 
-    it('clears stale sdk backward tokens when complete cache arrives before bootstrap', async () => {
+    it('hides Load Older without touching the SDK cursor when complete cache arrives before bootstrap', async () => {
       let finishBootstrap!: () => void;
       const bootstrap = new Promise<void>((resolve) => {
         finishBootstrap = resolve;
@@ -4452,12 +4452,9 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           finishBootstrap();
           await flushAsyncWork(30);
         });
-        await waitForCondition(
-          () => staleThreadTimeline.getPaginationToken(Direction.Backward) === null,
-          50
+        expect(staleThreadTimeline.getPaginationToken(Direction.Backward)).toBe(
+          'stale-backward-token'
         );
-
-        expect(staleThreadTimeline.getPaginationToken(Direction.Backward)).toBeNull();
         expect(() => getClickableByText(renderer!, 'Load Older Messages')).toThrow();
       } finally {
         await act(async () => {

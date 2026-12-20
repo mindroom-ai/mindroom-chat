@@ -101,11 +101,10 @@ export const useThreadGapRecovery = ({
       const latest = latestRef.current;
       const loaded = latest.getLoadedEvents?.() ?? [];
       const recoveredEvents = keepRecoveredEventsInLoadedSpan(threadId, events, loaded);
-      if (recoveredEvents.length) {
-        const fetched =
-          fetchedEvents && keepRecoveredEventsInLoadedSpan(threadId, [...fetchedEvents], loaded);
+      const fetched =
+        fetchedEvents && keepRecoveredEventsInLoadedSpan(threadId, [...fetchedEvents], loaded);
+      if (recoveredEvents.length || fetched?.length)
         latest.append(threadId, recoveredEvents, cacheLease, fetched);
-      }
     };
     const refresh = async () => {
       dirty = true;
@@ -158,7 +157,7 @@ export const useThreadGapRecovery = ({
           const cachedPage = await readCache().catch(() => undefined);
           if (!active) return;
           // eslint-disable-next-line no-await-in-loop
-          await scheduleReconcile({
+          const result = await scheduleReconcile({
             mx: engine.mx,
             sessionId: engine.sessionId,
             scheduler: engine.scheduler,
@@ -176,6 +175,8 @@ export const useThreadGapRecovery = ({
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);
           });
+          if (result && !result.repaired && result.cacheLease && result.fetchedEvents?.length)
+            appendInLoadedSpan([], result.cacheLease, result.fetchedEvents);
         }
       } finally {
         reconciling = false;

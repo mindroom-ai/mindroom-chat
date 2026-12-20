@@ -65,6 +65,7 @@ export type ThreadTargetCommands = {
 };
 export type ThreadRenderPort = {
   reset(threadId: string): void;
+  /** An empty batch with fetched events confirms ownership without publishing new render rows. */
   append(
     threadId: string,
     events: MatrixEvent[],

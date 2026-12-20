@@ -9,7 +9,11 @@ import { collectKnownRedactedEventIds, createIsKnownRedacted } from '../../matri
 import { getReleasableEdits } from '../../matrix/room';
 import { isStandaloneSameSenderReplace } from './eventCacheEditUtils';
 
-type Seed = { events: MatrixEvent[]; measurement?: { capture: symbol; bodyUnits: number } };
+type Seed = {
+  events: MatrixEvent[];
+  measurement?: { capture: symbol; bodyUnits: number };
+  redactions?: Map<string, MatrixEvent>;
+};
 let threadOpenSeedSnapshots = new WeakMap<Room, Map<string, Seed>>();
 export const clearRoomThreadOpenSeedSnapshots = (room: Room): void => {
   threadOpenSeedSnapshots.delete(room);
@@ -49,6 +53,28 @@ const getRoomThreadOpenSeedStore = (room: Room): Map<string, Seed> => {
 
 export const getThreadOpenSeedSnapshot = (room: Room, threadId: string): MatrixEvent[] =>
   getRoomThreadOpenSeedStore(room).get(threadId)?.events.slice() ?? [];
+
+export const getThreadOpenSeedRedaction = (room: Room, threadId: string, eventId: string) =>
+  threadOpenSeedSnapshots.get(room)?.get(threadId)?.redactions?.get(eventId);
+
+export const redactThreadOpenSeed = (room: Room, threadId: string, redaction: MatrixEvent) => {
+  const id = redaction.getAssociatedId();
+  const seed = threadOpenSeedSnapshots.get(room)?.get(threadId);
+  if (!id || !seed?.events.some((event) => event.getId() === id)) return;
+  (seed.redactions ??= new Map()).set(id, redaction);
+  saveThreadOpenSeedSnapshot(room, threadId, seed.events);
+};
+
+export const copyWithAcceptedRedaction = (
+  room: Room,
+  event: MatrixEvent,
+  redaction: MatrixEvent
+): MatrixEvent => {
+  if (event.status || event.isRedacted()) return event;
+  const copy = new MatrixEvent({ ...event.event });
+  copy.makeRedacted(redaction, room, false);
+  return copy;
+};
 
 const bodySize = (event: MatrixEvent): number => {
   const body: unknown = event.getContent().body;
@@ -107,7 +133,24 @@ export const saveThreadOpenSeedSnapshot = (
     isDeepTraceRecording() && isNativeIOSDiagnosticsAvailable()
       ? getNativeResourceCapture()
       : undefined;
-  getRoomThreadOpenSeedStore(room).set(threadId, buildSeed(room, events, capture));
+  const store = getRoomThreadOpenSeedStore(room);
+  const previous = store.get(threadId)?.redactions;
+  const redactions = new Map<string, MatrixEvent>();
+  const seed = buildSeed(
+    room,
+    previous?.size
+      ? events.map((event) => {
+          const id = event.getId();
+          const redaction = id && previous.get(id);
+          if (!id || !redaction) return event;
+          redactions.set(id, redaction);
+          return copyWithAcceptedRedaction(room, event, redaction);
+        })
+      : events,
+    capture
+  );
+  if (redactions.size) seed.redactions = redactions;
+  store.set(threadId, seed);
 };
 
 export const clearThreadOpenSeedSnapshotsForTests = (): void => {

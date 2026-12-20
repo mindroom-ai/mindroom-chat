@@ -41,7 +41,7 @@ import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun'
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
-  reconcileCachedThreadBackwardToken,
+  cachePageReachesSdkBackwardEdge,
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
 import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
@@ -82,7 +82,11 @@ type ThreadSessionState = typeof initialState & {
   cacheBackwardStart?: EventTimeline;
   detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
-  completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
+  completeCacheProof?: {
+    roomWindow: EventTimeline;
+    replyCount: number;
+    sdkEdge?: { start: EventTimeline; token: string };
+  };
   /** The oldest segment that proved exhaustion, or null for an empty root without a model. */
   confirmedBackwardStart?: EventTimeline | null;
   failedBackward?: {
@@ -374,6 +378,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 }
               : {
                   unbackedBackwardGap: false,
+                  cacheBackwardStart: undefined,
                   ...confirmedBackwardPatch(page.confirmedBackwardStart, backwardStart),
                 }),
           };
@@ -472,7 +477,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const appendOpenRows: typeof render.append = (...args) => {
           render.append(...args);
-          scheduleWarmContent();
+          if (args[1].length) scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
           cacheLease: captureCacheStoreWriteLease(runtime.sessionId, room.roomId),
@@ -743,18 +748,27 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               ? getFirstLinkedTimeline(liveTimeline, Direction.Backward)
               : undefined;
             const cacheOnly = cachedPage !== undefined && cacheComplete;
-            if (cacheOnly && cachedPage.cacheCoverage.relationSnapshotComplete) {
-              if (firstTimeline?.getBackwardPaginationTokenForCache() !== undefined)
-                firstTimeline.setCachedBackwardPaginationToken(null);
-            } else if (firstTimeline && cachedPage && thread) {
-              // A complete cache page reaching past the SDK's loaded replies proves the start.
-              reconcileCachedThreadBackwardToken(
+            // Cache can prove a visit's boundary without moving the SDK's transport edge.
+            const cachePageCoversSdkEdge =
+              !!firstTimeline &&
+              !!cachedPage &&
+              !!thread &&
+              cachePageReachesSdkBackwardEdge(
                 firstTimeline,
                 cachedPage,
                 getThreadTimelineEvents(thread),
                 threadId
               );
-            }
+            const sdkToken = firstTimeline?.getPaginationToken(Direction.Backward);
+            const sdkEdge =
+              cacheOnly &&
+              firstTimeline &&
+              typeof sdkToken === 'string' &&
+              (cachePageCoversSdkEdge ||
+                (cachedPage.cacheCoverage.relationSnapshotComplete &&
+                  firstTimeline.getBackwardPaginationTokenForCache() !== undefined))
+                ? { start: firstTimeline, token: sdkToken }
+                : undefined;
             const hasForwardGap =
               !cacheOnly && !!liveTimeline?.getPaginationToken(Direction.Forward);
             const tailReady = !cacheOnly && !hasForwardGap;
@@ -763,15 +777,23 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               ...current,
               sdkReady: true,
               tailLoaded: tailReady || current.tailLoaded,
+              completeCacheProof:
+                sdkEdge && current.completeCacheProof
+                  ? { ...current.completeCacheProof, sdkEdge }
+                  : current.completeCacheProof,
               timelineRevision: current.timelineRevision + 1,
             }));
             if (cacheOnly) return;
             if (shouldScrollToLatestOnOpen) {
-              await refreshLatest(threadId, {
-                ...runtime,
-                render: { ...render, append: appendOpenRows },
-                beginCacheWrite: () => persistThreadEventCache,
-              });
+              // A settled cache already covers at least this much history. Keep the SDK cursor
+              // for Load Older instead of forcing it to replay overlap during the open.
+              if (!cachePageCoversSdkEdge || hasForwardGap) {
+                await refreshLatest(threadId, {
+                  ...runtime,
+                  render: { ...render, append: appendOpenRows },
+                  beginCacheWrite: () => persistThreadEventCache,
+                });
+              }
               if (!isCurrentThreadOpen()) return;
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -814,10 +836,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         // keeps its event priority through microtasks. Start work after the slide's first frame.
         const unsubscribeCache = subscribeCacheStoreRevocation(runtime.sessionId, (roomId) => {
           if (!isCurrentThreadOpen() || (roomId !== undefined && roomId !== room.roomId)) return;
-          const timelines = room.getThread(threadId)?.getUnfilteredTimelineSet();
-          timelines?.getTimelines().forEach((timeline) => {
-            timeline.restoreBackwardPaginationTokenAfterCache();
-          });
           publish((current) => ({
             ...current,
             cacheCoverage: undefined,
@@ -901,8 +919,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       thread.removeListener(ThreadEvent.Update, acceptFirstPage);
     };
   }, [failedBackward, generation, publish, thread]);
-  const hasSdkBackwardCursor =
-    typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
+  const sdkBackwardToken = backwardStart?.getPaginationToken(Direction.Backward);
+  const hasSdkBackwardCursor = typeof sdkBackwardToken === 'string';
   const canBindBoundary =
     !backwardStart || backwardStart.getBackwardPaginationTokenForCache() === null;
   // Bind a confirmed no-model open only if its first SDK window has an anchored boundary.
@@ -930,21 +948,23 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     (confirmedBackwardStart === null ||
       confirmedBackwardStart === backwardStart ||
       cacheBackwardStart === backwardStart);
-  const needsConfirmedSdkReplyCount =
-    !hasSdkBackwardCursor && !confirmedByBoundary && (hasMatchingCompleteCache || !loadError);
+  const cacheCanProveBoundary =
+    hasMatchingCompleteCache &&
+    (!hasSdkBackwardCursor ||
+      (completeCacheProof.sdkEdge?.start === backwardStart &&
+        completeCacheProof.sdkEdge.token === sdkBackwardToken));
   const confirmedSdkReplyCount = useConfirmedSdkThreadReplyCount(
     room,
     thread,
     route.threadId,
     timelineRevision,
-    needsConfirmedSdkReplyCount
+    !confirmedByBoundary && (cacheCanProveBoundary || (!hasSdkBackwardCursor && !loadError))
   );
-  const completeCacheValid =
-    !hasSdkBackwardCursor &&
-    hasMatchingCompleteCache &&
-    (confirmedSdkReplyCount === undefined ||
-      completeCacheProof.replyCount >= confirmedSdkReplyCount);
-  const backwardBoundaryConfirmed = confirmedByBoundary || completeCacheValid;
+  const backwardBoundaryConfirmed =
+    confirmedByBoundary ||
+    (cacheCanProveBoundary &&
+      (confirmedSdkReplyCount === undefined ||
+        completeCacheProof.replyCount >= confirmedSdkReplyCount));
   const hasMoreCachedBack =
     !backwardBoundaryConfirmed &&
     (((sdkReady || !hasMatchingCompleteCache) && hasSdkBackwardCursor) ||

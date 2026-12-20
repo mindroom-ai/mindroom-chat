@@ -88,6 +88,9 @@ export const runThreadOpenCacheFirst = async ({
     },
   })
     .then((result) => {
+      const { cacheLease, fetchedEvents } = result;
+      if (!result.repaired && cacheLease && fetchedEvents?.length && isCurrentThreadOpen())
+        setSupplementalThreadEvents(threadId, [], cacheLease, [...fetchedEvents]);
       logTimelineDebug(debugTraceId, 'thread-reconcile-settled', {
         current: isCurrentThreadOpen(),
         fetchedCount: result.fetchedCount,

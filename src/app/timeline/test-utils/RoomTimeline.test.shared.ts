@@ -1478,9 +1478,6 @@ const makeTimeline = (
   return {
     __paginationTokens: paginationTokens,
     getBackwardPaginationTokenForCache: () => paginationTokens.backward,
-    setCachedBackwardPaginationToken: (token: string | null) => {
-      paginationTokens.backward = token;
-    },
     getEvents: () => events,
     getNeighbouringTimeline: () => null,
     getPaginationToken: (direction: Direction) =>

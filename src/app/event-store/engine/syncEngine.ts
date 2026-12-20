@@ -290,8 +290,6 @@ export const createSyncEngine = ({
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
     if (!room || !eventId || findPlacedEvent(room, eventId)) return;
-    // Rejected redactions have no target after SDK batch processing.
-    if (event.isRedaction() && !event.getAssociatedId()) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
   };

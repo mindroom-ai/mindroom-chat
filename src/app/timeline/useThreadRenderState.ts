@@ -28,6 +28,11 @@ import {
   subscribeCacheStoreRevocation,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
+import {
+  copyWithAcceptedRedaction,
+  getThreadOpenSeedRedaction,
+  redactThreadOpenSeed,
+} from '../event-store/cache/threadOpenSeedCache';
 import type { SyncEngine } from '../event-store/engine/types';
 import { findPlacedEvent } from '../matrix/room';
 import { removeAggregatedReactionByEventId } from '../event-store/engine/redactionCacheLifecycle';
@@ -149,13 +154,9 @@ const buildThreadEvents = ({
     if (!eventId) return;
     if (requireThreadMatch && eventId !== threadId && !eventBelongsToThread(mEvent, threadId))
       return;
-    const redaction = redactions.get(eventId);
-    if (redaction && !mEvent.isRedacted()) {
-      // Keep an accepted live redaction ahead of a stale SDK or network copy without placing it.
-      const copy = new MatrixEvent({ ...mEvent.event });
-      applyCachedRedactions(room, [copy, redaction]);
-      collectedEvents.push(copy);
-    } else collectedEvents.push(mEvent);
+    const redaction =
+      redactions.get(eventId) ?? getThreadOpenSeedRedaction(room, threadId, eventId);
+    collectedEvents.push(redaction ? copyWithAcceptedRedaction(room, mEvent, redaction) : mEvent);
   };
 
   if (sdkEvents.length > 0 || initializationComplete) {
@@ -322,6 +323,25 @@ export const useThreadRenderState = ({
         fallbackState.threadId === expectedThreadId
           ? fallbackState.liveEvents
           : EMPTY_THREAD_EVENTS;
+      // Confirm only held rows on a no-op pass. Update provenance, not the rendered batch.
+      if (!events.length && cacheLease && liveSeedEvents?.length) {
+        const heldIds = new Set(currentEvents.map((event) => event.getId()));
+        const confirmed = liveSeedEvents.filter(
+          (event) => !event.status && heldIds.has(event.getId())
+        );
+        if (confirmed.length) {
+          fallbackThreadEventsRef.current = {
+            ...fallbackState,
+            liveEvents: mergeThreadRenderEvents(
+              currentLive,
+              confirmed,
+              buildResolveConfirmedEventId(room, currentLive),
+              expectedThreadId
+            ),
+          };
+        }
+        return;
+      }
       const cancelledEvents = ownEvents.filter((mEvent) => mEvent.status === EventStatus.CANCELLED);
       const cancelledEventIds = new Set(
         cancelledEvents
@@ -335,10 +355,6 @@ export const useThreadRenderState = ({
         );
       const retainedCurrentEvents = retained(currentEvents);
       const activeEvents = ownEvents.filter((mEvent) => mEvent.status !== EventStatus.CANCELLED);
-      for (const event of activeEvents) {
-        const redaction = acceptedRedactions.current.byTarget.get(event.getId() ?? '');
-        if (redaction) applyCachedRedactions(room, [event, redaction]);
-      }
       const resolveConfirmedId = buildResolveConfirmedEventId(room, [
         ...retainedCurrentEvents,
         ...activeEvents,
@@ -457,6 +473,7 @@ export const useThreadRenderState = ({
           if (!id) return;
           const current = fallbackThreadEventsRef.current;
           acceptedRedactions.current.byTarget.set(id, redaction);
+          redactThreadOpenSeed(room, threadId, redaction);
           const copies = new Map<MatrixEvent, MatrixEvent>();
           const redact = (event: MatrixEvent) => {
             if (event.getId() !== id || event.isRedacted()) return event;

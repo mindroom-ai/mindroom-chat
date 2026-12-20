@@ -168,28 +168,19 @@ export const useThreadPagination = (
               ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
               : undefined;
             const beforeToken = cached.cachedPage.beforeToken;
-            const liveSdkCursor = cachedTimeline?.getPaginationToken(Direction.Backward);
-            const canUpdateSdkCursor =
-              !current.loadError && cachedTimeline?.getBackwardPaginationTokenForCache() === null;
             const backwardBoundaryConfirmed =
-              canUpdateSdkCursor &&
+              !current.loadError &&
+              cachedTimeline?.getBackwardPaginationTokenForCache() === null &&
               !!thread &&
               hasLoadedFirstThreadPage(thread) &&
               beforeToken === null;
-            if (
-              canUpdateSdkCursor &&
-              (typeof beforeToken === 'string' || backwardBoundaryConfirmed)
-            ) {
-              cachedTimeline.setCachedBackwardPaginationToken(beforeToken ?? null);
-            }
             const committed = session.commitPage(lease, {
               kind: 'back-cache',
               cacheLease,
               events: cached.events,
               unbackedBackwardGap:
                 typeof beforeToken === 'string' &&
-                liveSdkCursor == null &&
-                (!cachedTimeline || !canUpdateSdkCursor),
+                cachedTimeline?.getPaginationToken(Direction.Backward) == null,
               hasOlderCachedPages: cached.cachedPage.hasMoreBefore,
               confirmedBackwardStart: backwardBoundaryConfirmed ? cachedTimeline : undefined,
             });

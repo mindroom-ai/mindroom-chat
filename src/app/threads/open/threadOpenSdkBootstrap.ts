@@ -316,22 +316,20 @@ export const runThreadOpenSdkBootstrap = async ({
   return true;
 };
 
-export const reconcileCachedThreadBackwardToken = (
+export const cachePageReachesSdkBackwardEdge = (
   firstThreadTimeline: EventTimeline,
   page: HydratedThreadCachePage,
   threadEvents: MatrixEvent[],
   threadId: string
-): void => {
+): boolean => {
   const { backwardToken } = page.cacheCoverage;
   const cachedEarliestAnchor = getThreadCursorAnchor(page.events[0]);
   const threadTimelineAnchor = getEarliestLoadedReplyAnchor(threadEvents, threadId);
-  if (
+  return (
     backwardToken !== undefined &&
     firstThreadTimeline.getBackwardPaginationTokenForCache() !== undefined &&
-    cachedEarliestAnchor &&
+    !!cachedEarliestAnchor &&
     (!threadTimelineAnchor ||
       compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)
-  ) {
-    firstThreadTimeline.setCachedBackwardPaginationToken(backwardToken);
-  }
+  );
 };

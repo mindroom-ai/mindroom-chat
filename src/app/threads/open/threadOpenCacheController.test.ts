@@ -2,7 +2,7 @@ import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
-import { reconcileCachedThreadBackwardToken } from './threadOpenSdkBootstrap';
+import { cachePageReachesSdkBackwardEdge } from './threadOpenSdkBootstrap';
 import {
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
@@ -220,11 +220,11 @@ describe('refreshLatestThreadSlice', () => {
   });
 });
 
-describe('reconcileCachedThreadBackwardToken', () => {
+describe('cachePageReachesSdkBackwardEdge', () => {
   it.each([null, 'cached-older'])('preserves a live barrier when cache has %s', (backwardToken) => {
     const timeline = makeTimeline(null);
     timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
-    reconcileCachedThreadBackwardToken(
+    const reachesEdge = cachePageReachesSdkBackwardEdge(
       timeline,
       {
         cacheCoverage: {
@@ -239,6 +239,7 @@ describe('reconcileCachedThreadBackwardToken', () => {
       [],
       THREAD_ID
     );
+    expect(reachesEdge).toBe(false);
     expect(timeline.setPaginationToken).not.toHaveBeenCalled();
   });
 });
@@ -329,7 +330,9 @@ describe('hydrateThreadFromCache', () => {
     });
 
     expect(hydrated).toBeDefined();
-    reconcileCachedThreadBackwardToken(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID);
+    expect(
+      cachePageReachesSdkBackwardEdge(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID)
+    ).toBe(false);
 
     expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
   });

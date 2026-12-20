@@ -138,6 +138,10 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     thread,
     order,
     paginate,
+    setRendered: (events: MatrixEvent[]) => {
+      renderedEvents = events;
+      rerender('$a');
+    },
     useNetwork: () => {
       withThread = true;
       rerender('$a');
@@ -178,14 +182,12 @@ describe('thread pagination request ownership', () => {
         expect(await f.current().paginateBackForFind()).toBe(true);
       });
       expect(f.paginate).not.toHaveBeenCalled();
-      expect(live.getPaginationToken(Direction.Backward)).toBe(
-        withModel ? (beforeToken ?? null) : 'room-older'
-      );
+      expect(live.getPaginationToken(Direction.Backward)).toBe(withModel ? null : 'room-older');
       expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         kind: 'back-cache',
         cacheLease: expect.objectContaining({ roomId: f.runtime.room.roomId }),
         events: cached.events,
-        unbackedBackwardGap: !withModel && typeof beforeToken === 'string',
+        unbackedBackwardGap: typeof beforeToken === 'string',
         hasOlderCachedPages: false,
         confirmedBackwardStart: withModel && beforeToken === null ? live : undefined,
       });
@@ -237,6 +239,67 @@ describe('thread pagination request ownership', () => {
         if (ending === 'older') expect(f.thread.events).toContain(older);
       } finally {
         f.unmount();
+      }
+    }
+  );
+
+  it.each(['close then clear', 'network then clear'] as const)(
+    'preserves genuine SDK history after a cached page (%s)',
+    async (order) => {
+      const reply = (id: string, ts: number) =>
+        new MatrixEvent({
+          event_id: id,
+          origin_server_ts: ts,
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$a' } },
+        });
+      const currentReply = reply('$tail', 300);
+      const cachedOlder = reply('$cached-older', 100);
+      const missingMiddle = reply('$missing-middle', 200);
+      const older = reply('$older', 50);
+      const f = fixture([currentReply]);
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      f.thread.events.push(currentReply);
+      f.paginate.mockRejectedValueOnce(new Error('Offline'));
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
+        ...page('$cached-older'),
+        events: [cachedOlder],
+        cachedPage: { events: [], hasMoreBefore: false, beforeToken: 'below-cache' },
+      });
+      let closed = false;
+      try {
+        await act(async () => expect(await f.current().paginateBackForFind()).toBe(true));
+        expect(live.getPaginationToken(Direction.Backward)).toBe('older');
+        if (order === 'close then clear') {
+          f.unmount();
+          closed = true;
+          revokeRoomCacheStoreWrites(f.runtime.sessionId, f.room.roomId);
+          expect(live.getPaginationToken(Direction.Backward)).toBe('older');
+        } else {
+          f.setRendered([cachedOlder, currentReply]);
+          f.paginate
+            .mockImplementationOnce(async () => {
+              expect(live.getPaginationToken(Direction.Backward)).toBe('older');
+              f.thread.events.push(missingMiddle);
+              live.setPaginationToken('middle', Direction.Backward);
+              return true;
+            })
+            .mockImplementationOnce(async () => {
+              expect(live.getPaginationToken(Direction.Backward)).toBe('middle');
+              f.thread.events.push(cachedOlder, older);
+              live.setPaginationToken('below-network', Direction.Backward);
+              return true;
+            });
+          await act(async () => f.current().paginateBack());
+          expect(f.paginate).toHaveBeenCalledTimes(3);
+          await act(async () => revokeRoomCacheStoreWrites(f.runtime.sessionId, f.room.roomId));
+          expect(f.thread.events).toEqual(
+            expect.arrayContaining([missingMiddle, cachedOlder, older])
+          );
+          expect(live.getPaginationToken(Direction.Backward)).toBe('below-network');
+        }
+      } finally {
+        if (!closed) f.unmount();
       }
     }
   );
