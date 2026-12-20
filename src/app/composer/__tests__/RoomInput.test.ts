@@ -2055,7 +2055,11 @@ describe('RoomInput', () => {
       });
       dictationState.getLiveStatus.mockReturnValue('sendable');
       dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
-      await act(async () => send(owner));
+      await act(async () => {
+        await send(owner);
+        editorOutputState.emptyEditor = true;
+        owner.root.findByType(CustomEditor).props.onChange();
+      });
       dictationState.getLiveStatus.mockReturnValue('idle');
       await act(async () =>
         finish.resolve(
@@ -2087,6 +2091,7 @@ describe('RoomInput', () => {
       expect.soft(store.get(draft)).toMatchObject([
         { children: [{ text: voice ? caption : expect.stringContaining(caption) }] },
       ]);
+      if (!voice) expect(JSON.stringify(store.get(draft))).toContain(spoken.text);
       expect(store.get(board)).toEqual([unready]);
     }
   );
