@@ -642,11 +642,13 @@ export const mergeSameIdEventRevision = ({
   rawEvent,
   mapEvent,
   room,
+  acceptsReplacement,
 }: {
   liveEvent: MatrixEvent;
   rawEvent: Partial<IEvent>;
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent;
   room: Room;
+  acceptsReplacement?: (edit: MatrixEvent) => boolean;
 }): MatrixEvent => {
   const mapDetached = (raw: Partial<IEvent>): MatrixEvent => mapEventDetached(room, mapEvent, raw);
 
@@ -683,7 +685,8 @@ export const mergeSameIdEventRevision = ({
     return (
       isSameSenderEditEvent(liveEvent, candidate) &&
       typeof eventId === 'string' &&
-      !redactedReplacementIds.has(eventId)
+      !redactedReplacementIds.has(eventId) &&
+      (acceptsReplacement?.(candidate) ?? true)
     );
   });
   const latestReplacement = getLatestEdit(liveEvent, validCandidates);
@@ -710,7 +713,9 @@ export const mergeSameIdEventRevision = ({
   if (latestReplacement && latestReplacement !== currentReplacement) {
     const mappedReplacement = mapDetached(latestReplacement.event);
     resolvedReplacement =
-      isSameSenderEditEvent(liveEvent, mappedReplacement) && !isKnownRedacted(mappedReplacement)
+      isSameSenderEditEvent(liveEvent, mappedReplacement) &&
+      !isKnownRedacted(mappedReplacement) &&
+      (acceptsReplacement?.(mappedReplacement) ?? true)
         ? mappedReplacement
         : undefined;
   }

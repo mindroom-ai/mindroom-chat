@@ -1,7 +1,8 @@
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   bindRecallAccess,
   filterRecallObservations,
@@ -9,7 +10,7 @@ import {
   recallMembership,
   type CacheStoreWriteLease,
 } from './eventRepository';
-import { hydrateLoadedEvent } from './useRoomEvent';
+import { decryptLoadedEvent, hydrateLoadedEvent } from './useRoomEvent';
 
 /** Disk alone is not evidence that an explicit detached permalink is still readable. */
 export const readDetachedCachedEvent = async (
@@ -50,27 +51,48 @@ export const readDetachedCachedEvent = async (
     const editId = bundle?.event_id;
     if (bundle && !editId) return;
     const initial = editId ? [id, editId] : [id];
+    const redacted = new Set<string>();
     const admit = (ids: string[]) =>
-      filterRecallObservations(sessionId, room.roomId, generation, ids, { excludeRedacted: true });
+      filterRecallObservations(sessionId, room.roomId, generation, ids, redacted);
     if ((await admit(initial)).size !== initial.length || !current()) return;
-    // Keep the current SDK projection intact; disk authorizes its display, not its content.
-    const event = indexed ?? (await hydrateLoadedEvent(mx, { ...raw, room_id: room.roomId }));
-    const edits = [
-      event.replacingEvent()?.getId(),
-      room.getKnownEvent(id)?.replacingEvent()?.getId(),
-    ];
+    const savedRaw = { ...raw, room_id: room.roomId };
+    const event = indexed ?? (await hydrateLoadedEvent(mx, savedRaw));
+    const indexedEdit = indexed && getAppliedEdit(indexed);
+    const indexedEditId = indexedEdit?.getId();
+    const known = room.getKnownEvent(id);
+    const edits = [getAppliedEdit(event)?.getId(), known && getAppliedEdit(known)?.getId()];
     const admitted = await admit([...initial, ...edits.flatMap((edit) => edit ?? [])]);
+    const permitsSource = (source: string) =>
+      admitted.has(source) && !isKnownRedactedEventId(room, source);
+    const permitsSaved = () =>
+      current() &&
+      !isKnownRedactedEventId(room, id) &&
+      initial.every((source) => admitted.has(source));
     const permits = (candidate: MatrixEvent) => {
-      const revision = candidate.replacingEvent();
+      const revision = getAppliedEdit(candidate);
       const revisionId = revision?.getId();
-      return (
-        current() &&
-        !isKnownRedactedEventId(room, id) &&
-        initial.every((source) => admitted.has(source)) &&
-        (!revision ||
-          (!!revisionId && admitted.has(revisionId) && !isKnownRedactedEventId(room, revisionId)))
-      );
+      return permitsSaved() && (!revision || (!!revisionId && permitsSource(revisionId)));
     };
+    if (
+      indexed &&
+      indexedEditId &&
+      redacted.has(indexedEditId) &&
+      permitsSaved() &&
+      (!editId || !isKnownRedactedEventId(room, editId)) &&
+      getAppliedEdit(indexed) === indexedEdit
+    ) {
+      // Only a committed redaction can displace the retained SDK edit, and only
+      // the independently authorized saved revision may take its place.
+      mergeSameIdEventRevision({
+        liveEvent: indexed,
+        rawEvent: savedRaw,
+        mapEvent: mx.getEventMapper({ decrypt: false }),
+        room,
+        acceptsReplacement: (edit) => editId !== undefined && edit.getId() === editId,
+      });
+      const replacement = getAppliedEdit(indexed);
+      if (replacement) await decryptLoadedEvent(mx, replacement);
+    }
     return permits(event) ? { event, permits } : undefined;
   } catch {
     return undefined;

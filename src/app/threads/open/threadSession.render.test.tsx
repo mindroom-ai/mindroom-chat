@@ -39,6 +39,7 @@ import {
 } from '../../event-store/cache/db/cacheStoreSchema';
 import * as detachedCache from '../../event-store/cache/detachedCachedEvent';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -839,6 +840,7 @@ it.each([
   'edited reopen',
   'unobserved edit reopen',
   'redacted edit reopen',
+  'redacted edit with saved bundle reopen',
   'withdrawn reopen',
   'linked reopen',
 ] as const)('only highlights an authorized SDK context target (%s)', async (mode) => {
@@ -846,7 +848,8 @@ it.each([
   const connectivity = { onLine: true };
   vi.stubGlobal('navigator', connectivity);
   const reopen = mode.endsWith(' reopen');
-  const scrubbedEdit = mode === 'redacted edit reopen';
+  const survivingBundle = mode === 'redacted edit with saved bundle reopen';
+  const scrubbedEdit = mode === 'redacted edit reopen' || survivingBundle;
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
   Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -873,21 +876,33 @@ it.each([
     };
     const edit: IEvent = {
       ...older,
-      event_id: scrubbedEdit ? '$scrubbed-context-edit' : '$edit',
+      event_id: scrubbedEdit ? `$edit-${mode.replaceAll(' ', '-')}` : '$edit',
       origin_server_ts: 4,
       content: {
         'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
         'm.new_content': { ...older.content, body: 'Edited context reply' },
       },
     };
-    const cached = scrubbedEdit
-      ? { ...older, unsigned: { 'm.relations': { 'm.replace': edit } } }
-      : older;
+    const olderEdit: IEvent = {
+      ...edit,
+      event_id: '$earlier-context-edit',
+      origin_server_ts: 3,
+      content: {
+        ...edit.content,
+        'm.new_content': { ...older.content, body: 'Earlier saved edit' },
+      },
+    };
+    const withEdit = (revision: IEvent) => ({
+      ...older,
+      unsigned: { 'm.relations': { 'm.replace': revision } },
+    });
+    const contextEvent = scrubbedEdit ? withEdit(edit) : older;
+    const cached = survivingBundle ? withEdit(olderEdit) : contextEvent;
     const sessionId = sessionFor(mx);
     if (reopen) {
       joinReaderRoom(mx, room, `$join-${mode.replaceAll(' ', '-')}`);
       const grant = await captureRecallObservation(sessionId, mx, room);
-      const observed = mode === 'edited reopen' ? [cached, edit] : [cached];
+      const observed = mode === 'edited reopen' || survivingBundle ? [cached, edit] : [cached];
       await saveThreadEventsToCache(sessionId, room.roomId, '$root', [cached]);
       await recordRecallSync(sessionId, room.roomId, grant.forEvents(observed));
       const ids = observed.map((event) => event.event_id);
@@ -922,7 +937,7 @@ it.each([
     const response = context.promise.then(() => {
       if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
       return {
-        event: cached,
+        event: contextEvent,
         events_before: [],
         events_after: [],
         state: [],
@@ -994,14 +1009,18 @@ it.each([
         const replacement = displayed.replacingEvent();
         expect(replacement?.getId()).toBe(edit.event_id);
         const before = await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older');
-        expect(before && getSameSenderBundledEdit(before)?.event_id).toBe(edit.event_id);
+        expect(before && getSameSenderBundledEdit(before)?.event_id).toBe(
+          survivingBundle ? olderEdit.event_id : edit.event_id
+        );
         await recovery.commit();
         recovery.stop();
         const after = await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older');
         expect(after?.content?.body).toBe('Context reply');
-        expect(after && getSameSenderBundledEdit(after)).toBeUndefined();
+        expect(after && getSameSenderBundledEdit(after)?.event_id).toBe(
+          survivingBundle ? olderEdit.event_id : undefined
+        );
         const { generation } = await captureRecallObservation(sessionId, mx, room);
-        const ids = ['$older', edit.event_id];
+        const ids = ['$older', edit.event_id, ...(survivingBundle ? [olderEdit.event_id] : [])];
         expect(await filterRecallObservations(sessionId, room.roomId, generation, ids)).toEqual(
           new Set(ids)
         );
@@ -1029,8 +1048,12 @@ it.each([
         // Wait for the access check before asserting that an unauthorized row stayed hidden.
         await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
       }
-      const body = mode === 'edited reopen' ? 'Edited context reply' : 'Context reply';
-      if (scrubbedEdit || mode === 'withdrawn reopen' || mode === 'unobserved edit reopen') {
+      const body = survivingBundle
+        ? 'Earlier saved edit'
+        : mode === 'edited reopen'
+          ? 'Edited context reply'
+          : 'Context reply';
+      if (mode === 'withdrawn reopen' || mode === 'unobserved edit reopen') {
         expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
         expect(view.highlight()).toBeFalsy();
       } else {
@@ -1059,6 +1082,24 @@ it.each([
       expect(fetch).not.toHaveBeenCalled();
       expect(room.getKnownEvent('$older')).toBeUndefined();
       expect(room.findTimelineEventById('$older')).toBe(displayed);
+      if (scrubbedEdit) {
+        expect(
+          getLatestMessageContent(displayed, getEditedEvent('$older', displayed, timelines)).body
+        ).toBe(body);
+        const redact = new MatrixEvent({
+          event_id: '$original-redaction',
+          room_id: room.roomId,
+          sender: older.sender,
+          type: 'm.room.redaction',
+          content: { redacts: '$older' },
+          origin_server_ts: 7,
+          redacts: '$older',
+        });
+        await act(async () => room.addLiveEvents([redact], { addToState: false }));
+        expect(displayed.isRedacted()).toBe(true);
+        expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
+        expect(view.highlight()).toBeFalsy();
+      }
       return;
     }
     if (mode === 'current') {
