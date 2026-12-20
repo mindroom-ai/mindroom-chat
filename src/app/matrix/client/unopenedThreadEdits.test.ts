@@ -600,6 +600,54 @@ describe('edits of unopened threads', () => {
     }
   });
 
+  it('releases a shown edit when recovery redacts it after replay eviction', async () => {
+    setReplacementRetentionPolicy(getReleasableEdits);
+    let stop: (() => void) | undefined;
+    try {
+      const f = await streamingThread(false);
+      const newerReply = { ...reply(), event_id: '$newer', origin_server_ts: 140 };
+      await f.deliver([newerReply, edit('Shown before the key arrives', 150)]);
+      const thread = f.thread();
+      const target = defined(thread.findEventById('$reply'), 'the older timeline reply');
+      const shown = bufferedEdit(thread, 150);
+      const event = MatrixEventEvent.BeforeRedaction;
+      const sdkListeners = shown.listeners(event);
+      stop = keepUnopenedThreadEditsShown(f.mx);
+      const watchers = shown.listeners(event).filter((fn) => !sdkListeners.includes(fn));
+      const remainingWatchers = () => shown.listeners(event).filter((fn) => watchers.includes(fn));
+      expect(watchers).toHaveLength(1);
+      expect(thread.replyToEvent?.getId()).toBe(newerReply.event_id);
+      expect(target.replacingEvent()).toBe(shown);
+
+      await f.deliver([encryptedEdit(151)]);
+      const pending = bufferedEdit(thread, 151);
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(thread.replayEvents).not.toContain(shown);
+      expect(f.room().findEventById('$edit-150')).toBeUndefined();
+      expect(target.replacingEvent()).toBe(shown);
+      expect(remainingWatchers()).toEqual(watchers);
+
+      const update = vi.fn();
+      thread.on(ThreadEvent.Update, update);
+      // Recovery can clear the reply's replacement without finding or redacting the edit itself.
+      f.room().tryApplyRedaction(new MatrixEvent(redaction('$edit-150', 160)), [], false);
+      await settle();
+      expect(target.replacingEvent()).toBeNull();
+      expect(update).not.toHaveBeenCalled();
+      const watchersAfterRecovery = remainingWatchers();
+
+      const { content } = edit('Readable newer edit', 151);
+      await pending.attemptDecryption({
+        decryptEvent: () => Promise.resolve({ clearEvent: { type: 'm.room.message', content } }),
+      } as never);
+      expect(target.replacingEvent()).toBe(pending);
+      expect(watchersAfterRecovery).toEqual([]);
+    } finally {
+      stop?.();
+      setReplacementRetentionPolicy(undefined);
+    }
+  });
+
   it('releases a deleted thread when the SDK redacts its last reply', async () => {
     const f = fixture(() => [reply()]);
     await f.start(false);
