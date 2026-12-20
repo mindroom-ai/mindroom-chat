@@ -195,10 +195,10 @@ test('startup finds Live and resolved threads without opening their room', async
   const open = row.getByRole('button', { name: /^Open thread:/ });
   const ignore = row.getByRole('button', { name: 'Not for me', exact: true });
   const resolve = row.getByRole('button', { name: 'Resolve', exact: true });
-  await expect(row.getByRole('button', { name: /^(Pin thread|Unpin thread)$/ })).toHaveCount(0);
   const homeUrl = page.url();
   await open.press('Tab');
   await expect(ignore).toBeFocused();
+  await expect(row.getByRole('button', { name: /^(Pin thread|Unpin thread)$/ })).toHaveCount(0);
   await page.keyboard.press('Tab');
   await expect(resolve).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -206,7 +206,9 @@ test('startup finds Live and resolved threads without opening their room', async
   await page.keyboard.press('Enter');
   await expect(row).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
-  await expect(threadsSection.getByRole('button', { name: 'Live threads' })).toBeFocused();
+  await expect(
+    threadsSection.getByRole('button', { name: 'Live threads', exact: true })
+  ).toBeFocused();
 
   const notice = page.locator('[data-thread-ignore-undo="true"]');
   await expect(notice).toContainText('Thread ignored — wakes on @mention or reply');
