@@ -109,22 +109,8 @@ export class CopilotShare {
     }
     const pub = this.publication;
     try {
-      const pair = this.options.nativeCamera
-        ? undefined
-        : agentShareBinding({ ...this.options, iosPublisher: this.sender?.binding });
       if (
-        (this.options.nativeCamera ||
-          (pair &&
-            pair !== 'waiting' &&
-            pair.stamp === this.stamp &&
-            // Recheck the hint until authenticated readiness takes over.
-            (this.camera
-              ? admitsAgentVisual(pair, 'nativeCamera')
-              : this.sender
-                ? admitsAgentVisual(pair, 'nativeIosScreen')
-                : !this.nativeVideoSelected ||
-                  this.readiness === 'verified' ||
-                  pair.peer.nativeVideo))) &&
+        (this.options.nativeCamera || this.matchesAudience()) &&
         (!this.sender ||
           !this.sender.binding.trackSid ||
           !this.consent ||
@@ -147,6 +133,17 @@ export class CopilotShare {
     this.stop('unavailable');
     return false;
   };
+
+  private matchesAudience(): boolean {
+    const pair = agentShareBinding({ ...this.options, iosPublisher: this.sender?.binding });
+    if (!pair || pair === 'waiting' || pair.stamp !== this.stamp) return false;
+    // Recheck the hint until authenticated readiness takes over.
+    if (this.camera) return admitsAgentVisual(pair, 'nativeCamera');
+    if (this.sender) return admitsAgentVisual(pair, 'nativeIosScreen');
+    return (
+      !this.nativeVideoSelected || this.readiness === 'verified' || pair.peer.nativeVideo === true
+    );
+  }
 
   private watchAudience(operation: 'on' | 'off') {
     const { mx, room, media } = this.options;
@@ -355,8 +352,8 @@ export class CopilotShare {
     this.deadline = performance.now() + ms;
     if (ms === Infinity) return;
     this.timeout = window.setTimeout(() => {
-      if (this.options.nativeCamera) this.check();
-      else this.stop(this.startupFailure, 'timeout');
+      if (!this.options.nativeCamera || this.options.nativeCamera.current())
+        this.stop(this.startupFailure, 'timeout');
     }, ms);
   }
 

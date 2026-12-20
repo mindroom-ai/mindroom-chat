@@ -17,6 +17,7 @@ import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
 import { useShortcut } from '../shortcuts/useShortcut';
 import type { CallParticipant } from './RoomCall';
+import type { VisualShareStatus } from './useVisualShareStatus';
 import { callPanelRoomAtom, type CallOrigin } from './callStore';
 import { CallMemberAvatar, useCallMemberProfile } from './CallTile';
 import { byPerson } from './stageLayout';
@@ -153,11 +154,7 @@ export type BarContent = {
   faces?: ReactNode;
   status?: string;
   controls?: ReactNode;
-  visual?: {
-    source?: string;
-    text: string;
-    shortText?: string;
-    stopLabel: string;
+  visual?: VisualShareStatus & {
     camera: boolean;
     stop: () => void;
   };

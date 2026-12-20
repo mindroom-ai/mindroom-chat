@@ -1,4 +1,5 @@
 import { ClientEvent, createClient, EventType, MemoryStore, SyncState } from 'matrix-js-sdk';
+import type { SyncCryptoChanges } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { expect, it, vi } from 'vitest';
 import { defined } from '../../../test/utils/defined';
 
@@ -17,7 +18,6 @@ const setup = async () => {
     fetchFn: async (input, init) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('/versions')) return Response.json({ versions: ['v1.11'] });
-      if (url.pathname.endsWith('/pushrules')) return Response.json({ global: {} });
       if (url.pathname.endsWith('/filter')) return Response.json({ filter_id: 'test-filter' });
       if (!url.pathname.endsWith('/sync')) return Response.json({});
       if (!url.searchParams.has('since')) {
@@ -27,10 +27,17 @@ const setup = async () => {
       return new Promise((answer) => polls.push({ url, signal: init?.signal, answer }));
     },
   });
+  const processSyncChanges = vi.fn(async ({ toDeviceEvents }: SyncCryptoChanges) =>
+    toDeviceEvents.map((message) => ({ message, encryptionInfo: null }))
+  );
+  // Inject only the crypto backend boundary; the client uses the real SDK sync loop.
+  Object.assign(client, {
+    cryptoBackend: { processSyncChanges, onSyncCompleted: vi.fn(), stop: vi.fn() },
+  });
   await client.startClient({ pollTimeout: 30_000 });
   const poll = (index: number, timeout = 1000) =>
     vi.waitFor(() => defined(polls[index], `sync ${index}`), { timeout });
-  return { client, poll, store };
+  return { client, poll, store, processSyncChanges };
 };
 
 it('wakes a quiet sync with the same parameters and applies its state before releasing the barrier', async () => {
@@ -136,3 +143,71 @@ it('cancels freshness independently of the sync and on SDK stop', async () => {
     client.stopClient();
   }
 });
+
+it.each(['device changes', 'joined-room events'])(
+  'fails freshness on an apply error in %s without stopping sync',
+  async (failure) => {
+    const { client, poll, processSyncChanges } = await setup();
+    try {
+      await poll(0);
+      const error = new Error('Apply failed');
+      if (failure === 'device changes') processSyncChanges.mockRejectedValueOnce(error);
+      else
+        vi.spyOn(defined(client.getRoom(ROOM), 'room'), 'addLiveEvents').mockRejectedValueOnce(
+          error
+        );
+      const barrier = client.requestFreshSync(new AbortController().signal);
+      (await poll(1)).answer(
+        Response.json({
+          next_batch: 'apply-failed',
+          ...(failure === 'device changes'
+            ? { device_lists: { changed: [USER] } }
+            : { rooms: { join: { [ROOM]: {} } } }),
+        })
+      );
+      const next = await poll(2);
+      expect(next.url.searchParams.get('since')).toBe('apply-failed');
+      expect(next.url.searchParams.get('timeout')).toBe('30000');
+      await expect(barrier).resolves.toBe(false);
+    } finally {
+      client.stopClient();
+    }
+  }
+);
+
+it.each([false, true])(
+  'keeps freshness pending for legitimate to-device retries (exhausted: %s)',
+  async (exhausted) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { client, poll, processSyncChanges } = await setup();
+    try {
+      await poll(0);
+      const applied = vi.fn();
+      const barrier = client.requestFreshSync(new AbortController().signal);
+      void barrier.then(applied);
+      const batch = {
+        next_batch: 'with-message',
+        to_device: { events: [{ type: 'io.mindroom.test', sender: USER, content: {} }] },
+      };
+      const delays = exhausted ? [1000, 2000, 4000, 8000, 16_000, 32_000] : [1000];
+      let request = await poll(1);
+      for (const [index, delay] of delays.entries()) {
+        processSyncChanges.mockRejectedValueOnce(new Error('Could not process to-device message'));
+        request.answer(Response.json(batch));
+        await vi.advanceTimersByTimeAsync(delay);
+        request = await poll(index + 2);
+        expect(request.url.searchParams.get('since')).toBe('initial');
+        expect(applied).not.toHaveBeenCalled();
+      }
+      if (exhausted) processSyncChanges.mockRejectedValueOnce(new Error('Retries exhausted'));
+      request.answer(Response.json(batch));
+      const next = await poll(delays.length + 2);
+      expect(next.url.searchParams.get('since')).toBe('with-message');
+      next.answer(Response.json({ next_batch: 'caught-up' }));
+      await expect(barrier).resolves.toBe(!exhausted);
+    } finally {
+      client.stopClient();
+      vi.useRealTimers();
+    }
+  }
+);

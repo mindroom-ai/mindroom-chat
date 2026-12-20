@@ -31,6 +31,8 @@ type Audience = {
   mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
 };
 
+export const isShareDocumentHidden = () => document.hidden || document.visibilityState === 'hidden';
+
 /** Never infer the intended audience from display names, SFU metadata or folded call tiles. */
 export function agentShareBinding({
   mx,
@@ -58,9 +60,7 @@ export function agentShareBinding({
   const awaitingInvite =
     agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
-    ((document.hidden || document.visibilityState === 'hidden') &&
-      !iosPublisher?.backgroundApproved &&
-      !cameraStamp) ||
+    (isShareDocumentHidden() && !iosPublisher?.backgroundApproved && !cameraStamp) ||
     !mx.clientRunning ||
     (cameraStamp ? !sync || sync === SyncState.Stopped : sync !== SyncState.Syncing) ||
     mx.getRoom(room.roomId) !== room ||

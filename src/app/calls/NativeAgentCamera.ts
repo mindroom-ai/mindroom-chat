@@ -1,13 +1,15 @@
 import { App as NativeApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import { untilAborted } from '../lib/mindroomRequestError';
 import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import {
   isCurrentModelRuntime,
   signedModelDevices,
   type ModelRuntime,
 } from '../matrix/runtimeDeviceTrust';
-import { agentShareBinding } from './agentShareBinding';
+import { agentShareBinding, isShareDocumentHidden } from './agentShareBinding';
 import {
   CopilotShare,
   type CopilotShareOptions,
@@ -15,14 +17,13 @@ import {
   type ShareEndCause,
 } from './CopilotShare';
 
-const isHidden = () => document.hidden || document.visibilityState === 'hidden';
-
 /** A local choice for one confirmed call. Only the disposable CopilotShare can send pixels. */
 export class NativeAgentCamera {
   readonly iosPublisherIdentity = undefined;
   private closed = false;
   private active?: boolean;
   private foregroundSync?: 'required' | AbortController;
+  private foregroundRetry?: number;
   private paused = false;
   private listener?: PluginListenerHandle;
   private runtime?: ModelRuntime;
@@ -36,7 +37,6 @@ export class NativeAgentCamera {
   constructor(
     private readonly options: CopilotShareOptions,
     private readonly stamp: string,
-    private readonly device: string,
     private selection: MediaTrackConstraints,
     private readonly showPending: (status: 'camera-paused' | 'publishing') => void,
     private readonly ended: (reason?: CopilotStatus, drain?: Promise<unknown>) => void
@@ -50,7 +50,7 @@ export class NativeAgentCamera {
       const { mx, agent } = this.options;
       const devices = await signedModelDevices(mx, [agent]);
       if (this.closed) return;
-      this.runtime = devices.find((runtime) => runtime.deviceId === this.device);
+      this.runtime = devices.find((runtime) => runtime.deviceId === this.options.pinnedDevice);
       if (!this.runtime) return this.stop('agent');
       mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
       mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
@@ -83,23 +83,13 @@ export class NativeAgentCamera {
       this.stop('unavailable');
       return false;
     }
-    if (isHidden()) {
-      if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
+    if (isShareDocumentHidden() || (!this.active && this.foregroundSync)) {
+      this.cancelForegroundSync();
       this.foregroundSync = 'required';
     } else if (this.active && this.foregroundSync === 'required') {
       const request = new AbortController();
       this.foregroundSync = request;
-      void this.options.mx.requestFreshSync(request.signal).then(
-        (applied) => {
-          if (request.signal.aborted) return;
-          if (!applied) return this.stop('unavailable');
-          this.foregroundSync = undefined;
-          this.refreshTrust();
-        },
-        () => {
-          if (!request.signal.aborted) this.stop('unavailable');
-        }
-      );
+      void this.resumeAfterSync(request.signal);
     }
     if (this.active === undefined) return false;
     if (pair === 'waiting' || this.trustCheck || !this.active || this.foregroundSync) {
@@ -113,6 +103,46 @@ export class NativeAgentCamera {
       }, this.backoff || 250);
     }
     return true;
+  }
+
+  private cancelForegroundSync() {
+    window.clearTimeout(this.foregroundRetry);
+    if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
+  }
+
+  private async resumeAfterSync(signal: AbortSignal) {
+    const applied = await this.options.mx.requestFreshSync(signal).catch(() => false);
+    if (signal.aborted) return;
+    if (!applied) return this.stop('unavailable');
+    await this.refreshForegroundDevice(signal);
+  }
+
+  private async refreshForegroundDevice(signal: AbortSignal, backoff = 500) {
+    if (signal.aborted) return;
+    const { runtime } = this;
+    const crypto = this.options.mx.getCrypto();
+    if (!runtime || !crypto) return this.stop('agent');
+    const query = abortDeadline(15_000, signal);
+    let key;
+    try {
+      // Applying /sync invalidates device lists, but the normal SDK key query can still be pending.
+      key = await untilAborted(
+        crypto.refreshDeviceIdentityKey(runtime.userId, runtime.deviceId, query.signal),
+        query.signal
+      );
+    } catch {
+      if (!signal.aborted)
+        this.foregroundRetry = window.setTimeout(() => {
+          void this.refreshForegroundDevice(signal, Math.min(backoff * 2, 15_000));
+        }, backoff);
+      return;
+    } finally {
+      query.stop();
+    }
+    if (signal.aborted) return;
+    if (key !== runtime.curveKey) return this.stop('agent');
+    this.foregroundSync = undefined;
+    this.refreshTrust();
   }
 
   visibilityChanged() {
@@ -224,7 +254,7 @@ export class NativeAgentCamera {
     window.removeEventListener('pagehide', this.pageHidden);
     void Promise.resolve(this.listener?.remove()).catch(() => undefined);
     const { mx } = this.options;
-    if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
+    this.cancelForegroundSync();
     mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     recordDeepTraceEvent(

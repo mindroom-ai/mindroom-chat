@@ -1,5 +1,12 @@
 import { BaseKeyProvider, createKeyMaterialFromBuffer } from 'livekit-client';
-import { ConnectionError, EventType, HTTPError, Method, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ConnectionError,
+  EventType,
+  HTTPError,
+  Method,
+  TokenRefreshError,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { isRecord } from '../lib/isRecord';
 import { untilAborted } from '../lib/mindroomRequestError';
@@ -180,7 +187,7 @@ export const sendScreenConsent = (
 
 /** A delay for transient Start delivery failures, not for an authenticated refusal. */
 export function cameraStartRetryDelay(error: unknown, backoff: number): number | undefined {
-  if (error instanceof ConnectionError) return backoff;
+  if (error instanceof ConnectionError || error instanceof TokenRefreshError) return backoff;
   if (!(error instanceof HTTPError) || (!error.isRateLimitError() && (error.httpStatus ?? 0) < 500))
     return undefined;
   try {

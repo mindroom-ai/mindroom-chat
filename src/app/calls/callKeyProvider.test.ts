@@ -42,12 +42,15 @@ const clientKnowing = (...known: boolean[]) => {
   const encryptToDeviceMessages = vi.fn(async () => batchFor(known.shift() ?? false));
   const getUserDeviceInfo = vi.fn(async () => new Map());
   const sendToDevice = vi.fn(async () => ({}));
+  const authedRequest = vi.fn(async () => ({}));
   const mx = {
+    http: { authedRequest },
+    makeTxnId: () => 'txn/one',
     getCrypto: () => ({ encryptToDeviceMessages, getUserDeviceInfo }),
     getDeviceId: () => 'MYDEVICE',
     sendToDevice,
   } as unknown as MatrixClient;
-  return { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice };
+  return { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice, authedRequest };
 };
 
 const sentContent = new Map([[agent.userId, new Map([[agent.deviceId, { ciphertext: 'olm' }]])]]);
@@ -332,9 +335,8 @@ describe('screen consent', () => {
   const cameraConsent = { ...consent, mode: 'openai_live_video', source: 'camera' } as const;
 
   it('cancels a stalled authenticated send without changing the Olm recipient or wire format', async () => {
-    const { mx, sendToDevice } = clientKnowing(true);
-    const authedRequest = vi.fn(() => new Promise(() => undefined));
-    Object.assign(mx, { http: { authedRequest }, makeTxnId: () => 'txn/one' });
+    const { mx, authedRequest, sendToDevice } = clientKnowing(true);
+    authedRequest.mockReturnValueOnce(new Promise(() => undefined));
     const controller = new AbortController();
     const { signal } = controller;
     const sending = sendScreenConsent(mx, cameraConsent, undefined, signal);
@@ -353,12 +355,10 @@ describe('screen consent', () => {
   });
 
   it('does not dispatch consent when Olm completes after cancellation', async () => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    const { mx, authedRequest, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
     const controller = new AbortController();
     let finish!: (batch: ReturnType<typeof batchFor>) => void;
     encryptToDeviceMessages.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-    const authedRequest = vi.fn();
-    Object.assign(mx, { http: { authedRequest }, makeTxnId: () => 'txn' });
     const sending = sendScreenConsent(mx, cameraConsent, undefined, controller.signal);
     controller.abort();
     await expect(sending).rejects.toMatchObject({ name: 'AbortError' });

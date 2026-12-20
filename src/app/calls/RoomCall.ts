@@ -1584,9 +1584,10 @@ export class RoomCall {
 
   private async shareWithAgent(camera?: MediaTrackConstraints, ios?: AgentScreenOptions) {
     if (this.copilot || this.cameraDrain) return;
-    const capture = isNativeScreenShareAvailable() ? undefined : desktopBridge()?.copilotCapture;
-    const nativeCamera = !!camera && isNativeScreenShareAvailable();
-    const options = camera || capture || ios ? this.shareOptions(nativeCamera) : undefined;
+    const native = isNativeScreenShareAvailable();
+    const capture = native ? undefined : desktopBridge()?.copilotCapture;
+    const nativeCamera = native ? camera : undefined;
+    const options = camera || capture || ios ? this.shareOptions(!!nativeCamera) : undefined;
     const binding = this.shareBinding(options);
     if (!options || !binding || binding === 'waiting') {
       recordDeepTraceEvent('call.agent_share.preflight_rejected', {
@@ -1604,18 +1605,12 @@ export class RoomCall {
         this.state.copilotShare ||
         this.state.copilotStatus === 'publishing' ||
         this.state.copilotStatus === 'camera-paused';
-      const copilotStatus =
-        reason === 'unavailable'
-          ? camera
-            ? active
-              ? 'camera-stopped'
-              : 'camera-unavailable'
-            : active
-              ? 'stopped'
-              : ios
-                ? 'agent'
-                : reason
-          : reason;
+      let copilotStatus = reason;
+      if (reason === 'unavailable') {
+        if (camera) copilotStatus = active ? 'camera-stopped' : 'camera-unavailable';
+        else if (active) copilotStatus = 'stopped';
+        else if (ios) copilotStatus = 'agent';
+      }
       this.copilot = undefined;
       if (drain) {
         this.cameraDrain = drain;
@@ -1651,23 +1646,21 @@ export class RoomCall {
         this.update({ copilotShare, screenShare: !camera, copilotStatus: undefined }),
       ended: (reason) => ended(reason),
     };
-    const share =
-      nativeCamera && camera
-        ? new NativeAgentCamera(
-            shareOptions,
-            binding.stamp,
-            binding.peer.deviceId,
-            camera,
-            (copilotStatus) =>
-              this.update({
-                copilotStatus,
-                copilotShare: undefined,
-                cameraPreview: undefined,
-                cameraFacing: undefined,
-              }),
-            ended
-          )
-        : new CopilotShare(shareOptions);
+    const share = nativeCamera
+      ? new NativeAgentCamera(
+          shareOptions,
+          binding.stamp,
+          nativeCamera,
+          (copilotStatus) =>
+            this.update({
+              copilotStatus,
+              copilotShare: undefined,
+              cameraPreview: undefined,
+              cameraFacing: undefined,
+            }),
+          ended
+        )
+      : new CopilotShare(shareOptions);
     this.copilot = share;
     this.update({
       copilotStatus: 'selecting',

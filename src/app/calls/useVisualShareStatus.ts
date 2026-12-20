@@ -49,3 +49,5 @@ export function useVisualShareStatus(state: CallState) {
   );
   return { source, text, shortText, stopLabel };
 }
+
+export type VisualShareStatus = NonNullable<ReturnType<typeof useVisualShareStatus>>;
