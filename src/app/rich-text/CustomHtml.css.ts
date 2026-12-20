@@ -133,9 +133,10 @@ export const CodeBlockLabelText = style({
 
 // Each language icon carries both tints; the prism theme class on the page picks one.
 export const CodeBlockLanguageIcon = style({
-  ...square(toRem(14)),
+  ...square(toRem(18)),
   flex: 'none',
   color: 'var(--mr-code-icon-light)',
+  '@media': { '(pointer: coarse)': square(toRem(20)) },
   selectors: {
     '.prism-dark &': { color: 'var(--mr-code-icon-dark)' },
   },
@@ -146,13 +147,42 @@ export const CodeBlockActions = style({
   flex: 'none',
 });
 
+const wrapTint = `${CodeBlockActions} > &[aria-pressed]:is(:hover, [aria-pressed="true"])`;
+
 /**
  * An icon-only toolbar button; a pressed toggle (wrap) keeps the hover tint. To a finger it is
  * 44 px square in layout, so no layer reaches into the sticky thread banner above it.
  */
 export const CodeBlockAction = style([
   {
-    '@media': { '(pointer: coarse)': { minBlockSize: 44, minInlineSize: 44 } },
+    '@media': {
+      '(pointer: coarse)': {
+        minBlockSize: 44,
+        minInlineSize: 44,
+        selectors: {
+          // The unpadded header is flush with the frame, which clips an outer ring.
+          [`${CodeBlockHeader} > ${CodeBlockActions} > &:focus-visible`]: {
+            outlineOffset: `calc(-1px - ${config.borderWidth.B600})`,
+          },
+          [wrapTint]: {
+            position: 'relative',
+            isolation: 'isolate',
+            backgroundColor: 'transparent',
+          },
+          [`${wrapTint}::before`]: {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            margin: 'auto',
+            ...square(`min(${toRem(28)}, calc(100% - 8px))`),
+            borderRadius: CHIP_RADIUS,
+            backgroundColor: color.SurfaceVariant.ContainerHover,
+            pointerEvents: 'none',
+            zIndex: -1,
+          },
+        },
+      },
+    },
     display: 'inline-grid',
     placeItems: 'center',
     padding: config.space.S100,
@@ -174,6 +204,11 @@ export const CodeBlockAction = style([
     },
   },
 ]);
+
+// A code action reserves the full touch height; file-only paste headers keep their padding.
+globalStyle(`${CodeBlockHeader}:has(> ${CodeBlockActions} > ${CodeBlockAction})`, {
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
+});
 
 export const CodeBlockActionIcon = style(square(toRem(16)));
 

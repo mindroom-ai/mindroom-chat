@@ -20,6 +20,26 @@ test('code block headers show the language icon and icon-only actions', async ({
   );
 });
 
+test.describe('coarse pointer', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('code block header fits native hits with a smaller wrap face', async ({ page }) => {
+    await page.goto('/e2e/fixtures/code-blocks.html');
+    const block = page.locator('pre').first();
+    const toolbar = block.locator('[data-code-block-actions]');
+    const wrap = toolbar.getByRole('button', { name: 'Wrap lines', exact: true });
+    await expect(toolbar.locator('..')).toHaveCSS('padding-block', '0px');
+    await expect(block.locator('[data-code-icon="bash"]')).toHaveCSS('width', '20px');
+    await expect(wrap).toHaveCSS('height', '44px');
+    await expect(wrap).toHaveCSS('width', '44px');
+    expect(await wrap.evaluate((button) => getComputedStyle(button, '::before').width)).toBe(
+      '28px'
+    );
+    await wrap.tap({ position: { x: 4, y: 4 } });
+    await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
 test('fenced code stays syntax highlighted while it streams', async ({ page }) => {
   await page.goto('/e2e/fixtures/code-blocks.html');
   const streaming = page.getByRole('region', { name: 'Streaming code' });
