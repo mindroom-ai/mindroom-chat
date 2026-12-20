@@ -21,6 +21,7 @@ import {
   clearRoomTailDiscontinuity,
 } from '../event-store/cache/db';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
+import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import {
   captureRecallObservation,
   revokeRecallAccess,
@@ -69,6 +70,148 @@ const setup = (...roomIds: string[]) => {
   );
   return { mx, rooms };
 };
+
+it.each(['key', 'superseded'] as const)(
+  'projects an admitted encrypted writer bundle without indexing old text (%s)',
+  async (scenario) => {
+    const roomId = '!bundled:example.test';
+    const {
+      mx,
+      rooms: [room],
+    } = setup(roomId);
+    const clear = raw(roomId, '$original', 'Previous private text');
+    const original = {
+      ...clear,
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'parent cipher' },
+    };
+    const unrelated = raw(roomId, '$unrelated', 'Unchanged private text');
+    const relation = { rel_type: 'm.replace', event_id: original.event_id };
+    const wire = {
+      ...raw(roomId, '$edit', ''),
+      origin_server_ts: 2,
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'ciphertext only', 'm.relates_to': relation },
+    };
+    const decryptEdit = (copy: MatrixEvent) => {
+      const next = { msgtype: 'm.text', body: 'Current private text' };
+      vi.spyOn(copy, 'getType').mockReturnValue('m.room.message');
+      const content = { ...next, 'm.new_content': next, 'm.relates_to': relation };
+      vi.spyOn(copy, 'getOriginalContent').mockReturnValue(content);
+      vi.spyOn(copy, 'getClearContent').mockReturnValue(content);
+      vi.spyOn(copy, 'getContent').mockReturnValue(content);
+      vi.spyOn(copy, 'getRelation').mockReturnValue(relation);
+    };
+    const decryptParent = (copy: MatrixEvent) => {
+      vi.spyOn(copy, 'getType').mockReturnValue(clear.type);
+      vi.spyOn(copy, 'getOriginalContent').mockReturnValue(clear.content);
+      vi.spyOn(copy, 'getClearContent').mockReturnValue(clear.content);
+      vi.spyOn(copy, 'getContent').mockReturnValue(clear.content);
+      return copy;
+    };
+    const writerEdit = new MatrixEvent(wire);
+    decryptEdit(writerEdit);
+    const rows = serializeEventsForCache(room!, [
+      decryptParent(new MatrixEvent(original)),
+      writerEdit,
+      new MatrixEvent(unrelated),
+    ]);
+    expect(rows.map((row) => row.event_id)).toEqual(['$original', '$unrelated']);
+    expect(JSON.stringify(rows)).toContain('ciphertext only');
+    expect(JSON.stringify(rows)).not.toContain('Current private text');
+    const durable = new Map(rows.map((row) => [row.event_id!, row]));
+    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+      events: rows.flatMap((row) =>
+        row.event_id && row.origin_server_ts !== undefined
+          ? [{ ...row, event_id: row.event_id, origin_server_ts: row.origin_server_ts }]
+          : []
+      ),
+      roomScopeIds: new Set(),
+    });
+    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (_session, _room, ids) =>
+        new Map(ids.flatMap((id) => (durable.has(id) ? [[id, durable.get(id)!] as const] : [])))
+    );
+    let editCopy: MatrixEvent | undefined;
+    vi.spyOn(repository, 'decryptDetachedEvents').mockImplementation(async (_client, copies) => {
+      for (const copy of copies) {
+        if (copy.getId() === '$edit') editCopy = copy;
+        if (copy.getId() === '$original') decryptParent(copy);
+      }
+    });
+    const send = vi.fn();
+    const history = startRecallHistory(mx, 'fixture', vi.fn(), send, vi.fn());
+    try {
+      await vi.waitFor(() =>
+        expect(history.coverage()).toMatchObject({ warming: false, missingKeys: true })
+      );
+      expect([...history.entries.values()].map(({ text }) => text)).toEqual([
+        'Unchanged private text',
+      ]);
+      expect(editCopy).toBeDefined();
+      const pending = editCopy!;
+      if (scenario === 'superseded') {
+        const content = { msgtype: 'm.text', body: 'Newer revision' };
+        const replacement = new MatrixEvent({
+          ...raw(roomId, '$newer', ''),
+          origin_server_ts: 3,
+          content: { ...content, 'm.new_content': content, 'm.relates_to': relation },
+        });
+        const [revised] = serializeEventsForCache(room!, [
+          decryptParent(new MatrixEvent(original)),
+          replacement,
+        ]);
+        durable.set(original.event_id, revised!);
+        cacheChanges.notifyHistoryCacheChange('fixture', {
+          roomId,
+          ids: [original.event_id],
+          removed: [wire.event_id],
+        });
+        await vi.waitFor(() =>
+          expect([...history.entries.values()]).toContainEqual(
+            expect.objectContaining({ revision: '$newer', text: 'Newer revision' })
+          )
+        );
+        expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+        decryptEdit(pending);
+        pending.emit(MatrixEventEvent.Decrypted, pending);
+        expect([...history.entries.values()].some(({ revision }) => revision === '$edit')).toBe(
+          false
+        );
+        return;
+      }
+      decryptEdit(pending);
+      pending.emit(MatrixEventEvent.Decrypted, pending);
+      await vi.waitFor(() =>
+        expect([...history.entries.values()]).toContainEqual(
+          expect.objectContaining({
+            eventId: '$original',
+            revision: '$edit',
+            text: 'Current private text',
+            encrypted: true,
+          })
+        )
+      );
+      expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      expect(room!.findEventById('$edit')).toBeUndefined();
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
+      expect(JSON.stringify(rows)).not.toContain('Current private text');
+      durable.set(original.event_id, original);
+      cacheChanges.notifyHistoryCacheChange('fixture', {
+        roomId,
+        ids: [original.event_id],
+        removed: [wire.event_id],
+      });
+      await vi.waitFor(() =>
+        expect([...history.entries.values()]).toContainEqual(
+          expect.objectContaining({ revision: '$original', text: 'Previous private text' })
+        )
+      );
+    } finally {
+      history.stop();
+    }
+  }
+);
 
 it('retries only the failed room scan without discarding other downloaded rooms', async () => {
   const a = '!a:example.test';
