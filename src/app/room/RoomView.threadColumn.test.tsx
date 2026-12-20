@@ -601,6 +601,7 @@ const answer = (eventId: string) => (
       content: {},
     }}
     conversation={{ latestEventId: eventId, isLatestInConversation: true }}
+    canReplaceWholeAnswer
   >
     Native prose
   </DecoratedAnswer>
