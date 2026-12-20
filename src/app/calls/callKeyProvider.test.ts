@@ -3,10 +3,14 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
   MatrixRtcKeyProvider,
+  parseScreenReply,
+  type ScreenConsent,
   sendCallKey,
   sendScreenConsent,
   type CallKeyDelivery,
 } from './callKeyProvider';
+
+import visualV2 from './__fixtures__/matrixRtcVisualShareV2.json';
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
@@ -161,11 +165,57 @@ describe('MatrixRtcKeyProvider', () => {
   });
 });
 
+describe.each(Object.entries(visualV2.cases))('shared visual consent: %s', (_name, wire) => {
+  const consent: ScreenConsent = {
+    to: { userId: visualV2.agent_user_id, deviceId: wire.ready.device_id },
+    roomId: wire.start.room_id,
+    deviceId: wire.start.device_id,
+    shareId: wire.start.share_id,
+    trackSid: wire.start.track_sid,
+    mediaE2EE: !('media_e2ee' in wire.start),
+    active: true,
+    mode: 'openai_live_video',
+    ...('source' in wire.start && { source: 'camera' }),
+  };
+
+  it('matches the exact Start and Stop fields with verified device delivery', async () => {
+    const { mx, encryptToDeviceMessages } = clientKnowing();
+    encryptToDeviceMessages.mockResolvedValue({
+      eventType: 'm.room.encrypted',
+      batch: [{ ...consent.to, payload: { ciphertext: 'olm' } }],
+    });
+    await sendScreenConsent(mx, consent);
+    await sendScreenConsent(mx, { ...consent, active: false });
+    expect(encryptToDeviceMessages.mock.calls).toEqual([
+      [visualV2.event_types.start, [consent.to], wire.start],
+      [visualV2.event_types.stop, [consent.to], wire.stop],
+    ]);
+  });
+
+  it('accepts only the bound, canonical Ready/ACK tuple', () => {
+    expect(parseScreenReply(wire.ready, consent, true)).toBe(true);
+    expect(parseScreenReply(wire.ack, consent, false)).toBe(true);
+    expect(parseScreenReply(wire.nack, consent, false)).toBe(false);
+    expect(parseScreenReply(wire.nack, consent, true)).toBeUndefined();
+    const { source: _source, ...withoutSource } = { ...wire.ready, source: undefined };
+    if (consent.source) expect(parseScreenReply(withoutSource, consent, true)).toBeUndefined();
+    for (const fields of [
+      { source: 'screen' },
+      { source: 'display' },
+      { source: null },
+      { media_e2ee: false },
+      { track_sid: 'TR_other' },
+      { room_id: '!other:example.org' },
+    ])
+      expect(parseScreenReply({ ...wire.ready, ...fields }, consent, true)).toBeUndefined();
+  });
+});
+
 describe('screen consent', () => {
   const consent = {
     roomId: '!call:test',
     deviceId: 'MYDEVICE',
-    shareId: 'nonce',
+    shareId: visualV2.cases.screen_encrypted.start.share_id,
     mediaE2EE: true,
     trackSid: 'TR_sid',
     active: true,
@@ -191,7 +241,7 @@ describe('screen consent', () => {
           ...versionFields,
           room_id: '!call:test',
           device_id: 'MYDEVICE',
-          share_id: 'nonce',
+          share_id: consent.shareId,
           track_sid: 'TR_sid',
           ...(mediaE2EE ? {} : { media_e2ee: false }),
         };

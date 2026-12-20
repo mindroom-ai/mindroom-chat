@@ -1,6 +1,7 @@
 import { BaseKeyProvider, createKeyMaterialFromBuffer } from 'livekit-client';
 import { EventType, type MatrixClient } from 'matrix-js-sdk';
 import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
+import { isRecord } from '../lib/isRecord';
 
 /**
  * Media frame keys of a MatrixRTC call. Every participant encrypts its media with its own key and
@@ -71,13 +72,43 @@ export type ScreenConsent = {
   shareId: string;
   trackSid: string;
   mediaE2EE: boolean;
-  mode?: 'openai_live_video';
   active: boolean;
+} & ({ mode?: undefined; source?: never } | { mode: 'openai_live_video'; source?: 'camera' });
+
+export const visualTrackSid = /^[A-Za-z0-9_-]{1,128}$/;
+const uuidV4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+/** Replies never echo media_e2ee, including in plain calls. */
+export const parseScreenReply = (data: unknown, consent: ScreenConsent, ready: boolean) => {
+  const { mode, source, roomId, shareId, trackSid, to } = consent;
+  const expected = {
+    v: mode ? 2 : 1,
+    room_id: roomId,
+    device_id: to.deviceId,
+    share_id: shareId,
+    track_sid: trackSid,
+    ...(mode && { mode }),
+    ...(source && { source }),
+  };
+  if (
+    !isRecord(data) ||
+    (mode && !uuidV4.test(shareId)) ||
+    !visualTrackSid.test(trackSid) ||
+    Object.keys(data).length !== Object.keys(expected).length + 1 ||
+    !Object.entries(expected).every(
+      ([key, value]) => Object.hasOwn(data, key) && data[key] === value
+    ) ||
+    !Object.hasOwn(data, 'active') ||
+    typeof data.active !== 'boolean' ||
+    (ready && !data.active)
+  )
+    return undefined;
+  return data.active;
 };
 
 export const sendScreenConsent = (
   mx: MatrixClient,
-  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, mode, active }: ScreenConsent,
+  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, mode, source, active }: ScreenConsent,
   current?: () => boolean
 ) =>
   sendCallDeviceEvent(
@@ -85,7 +116,7 @@ export const sendScreenConsent = (
     to,
     mode ? 'io.mindroom.screen_share.v2' : 'io.mindroom.screen_share.v1',
     {
-      ...(mode ? { v: 2, mode } : { v: 1 }),
+      ...(mode ? { v: 2, mode, ...(source === 'camera' && { source }) } : { v: 1 }),
       room_id: roomId,
       device_id: deviceId,
       share_id: shareId,

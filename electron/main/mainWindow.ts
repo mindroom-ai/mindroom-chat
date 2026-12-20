@@ -229,14 +229,21 @@ export const showMainWindow = (): BrowserWindow => {
     }
   };
 
+  const sendWindowBackgrounded = (): void => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('desktop:shell-event', { type: 'window-backgrounded' });
+    }
+    sendWindowFocus();
+  };
+
   win.on('resize', scheduleSave);
   win.on('move', scheduleSave);
   win.on('show', sendWindowFocus);
   win.on('hide', () => {
+    sendWindowBackgrounded();
     flush();
-    sendWindowFocus();
   });
-  win.on('minimize', sendWindowFocus);
+  win.on('minimize', sendWindowBackgrounded);
   win.on('restore', sendWindowFocus);
   win.on('focus', () => {
     sendWindowFocus();

@@ -92,13 +92,23 @@ it.each([true, false, 'true', 1, null, { enabled: true }, undefined])(
           focus_active: { type: 'livekit', focus_selection: 'oldest_membership' },
           foci_preferred: [{ type: 'livekit', livekit_service_url: 'https://rtc.example.org' }],
           ...(advertised !== undefined
-            ? { 'io.mindroom.native_video': advertised }
-            : { application_data: { 'io.mindroom.native_video': true } }),
+            ? { 'io.mindroom.native_video': advertised, 'io.mindroom.native_camera': advertised }
+            : {
+                application_data: {
+                  'io.mindroom.native_video': true,
+                  'io.mindroom.native_camera': true,
+                },
+              }),
         },
       })
     );
     expect(activeMemberships({ memberships: [membership] })).toEqual([
-      { userId, deviceId, createdTs, ...(advertised === true && { nativeVideo: true }) },
+      {
+        userId,
+        deviceId,
+        createdTs,
+        ...(advertised === true && { nativeVideo: true, nativeCamera: true }),
+      },
     ]);
   }
 );

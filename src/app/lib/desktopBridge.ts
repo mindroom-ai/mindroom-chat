@@ -6,7 +6,8 @@ export type DesktopShellEvent =
   | { type: 'fullscreen'; value: boolean }
   | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
   | { type: 'find'; action: 'open' | 'next' | 'previous' }
-  | { type: 'window-hidden' }
+  | { type: 'window-hidden' } // Close-to-hide request, before any fullscreen animation.
+  | { type: 'window-backgrounded' } // Native hide or minimize, not an ordinary focus change.
   | { type: 'window-focus'; focused: boolean }
   | { type: 'update-status' }
   | { type: 'swipe-tracking'; enabled: boolean }
@@ -446,6 +447,7 @@ export type DesktopProvisioningResponse = { status: number; text: string };
 /** False is a normal stop; true is an unspecified failure. */
 export type CopilotStop = boolean | 'no-windows' | 'unverified' | 'live-timeout';
 export type CopilotCaptureMode = 'stills' | 'openai_live_video';
+export type CopilotSelection = { mode: CopilotCaptureMode; kind: 'window' | 'display' };
 
 /** No source IDs or pixels flow into main from the page. Empty JPEG means privacy pause. */
 export type CopilotCaptureBridge = {
@@ -457,7 +459,7 @@ export type CopilotCaptureBridge = {
     nativeVideo?: true;
   }): Promise<DesktopResult<string>>;
   // False means cancelled; legacy true only ever grants still assistance.
-  ready(shareId: string): Promise<DesktopResult<CopilotCaptureMode | boolean>>;
+  ready(shareId: string): Promise<DesktopResult<CopilotSelection | CopilotCaptureMode | boolean>>;
   frame(shareId: string): Promise<DesktopResult<string>>;
   stop(shareId: string): Promise<DesktopResult<void>>;
   openSettings(): Promise<DesktopResult<void>>;

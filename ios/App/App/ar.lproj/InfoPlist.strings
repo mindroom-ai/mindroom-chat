@@ -1,5 +1,5 @@
 "NSLocalNetworkUsageDescription" = "يحتاج MindRoom إلى الاتصال بخادم Matrix المنزلي المحلي لديك.";
 "NSMicrophoneUsageDescription" = "يحتاج MindRoom إلى الوصول إلى الميكروفون لتسجيل الرسائل الصوتية والتحدث في المكالمات الصوتية.";
-"NSCameraUsageDescription" = "يحتاج MindRoom إلى الوصول إلى الكاميرا لالتقاط الصور ومقاطع الفيديو وإرسالها في المحادثات.";
+"NSCameraUsageDescription" = "يحتاج MindRoom إلى الوصول إلى الكاميرا لالتقاط الصور ومقاطع الفيديو وإرسالها في المحادثات. يمكنك أيضًا اختيار مشاركة الفيديو المباشر في المكالمات.";
 "NSPhotoLibraryUsageDescription" = "يحتاج MindRoom إلى الوصول إلى مكتبة الصور لتتمكن من مشاركة الصور ومقاطع الفيديو في المحادثات.";
 "NSPhotoLibraryAddUsageDescription" = "يحتاج MindRoom إلى إذن لحفظ الصور ومقاطع الفيديو من المحادثات في مكتبة الصور لديك.";

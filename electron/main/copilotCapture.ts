@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, systemPreferences } from 'electron';
-import type { CopilotCaptureMode, CopilotStop } from '../../src/app/lib/desktopBridge';
+import type { CopilotSelection, CopilotStop } from '../../src/app/lib/desktopBridge';
 import { isRecord } from './desktopBridgeStatus';
 import { handle, isAuthorized, onMainFrameNavigation, type Result } from './ipc';
 
@@ -34,7 +34,7 @@ function sourceOf(input: unknown): CopilotSource | undefined {
     positiveId(pid) &&
     positiveId(windowId) &&
     typeof appId === 'string' &&
-    /^[a-zA-Z0-9.-]{1,255}$/.test(appId)
+    /^[a-zA-Z0-9._-]{1,255}$/.test(appId)
   )
     return { kind, pid, appId, windowId };
   return undefined;
@@ -81,8 +81,8 @@ function openPicker(
   let initial = true;
   let lastRequest = -Infinity;
   let healthyUntil = -Infinity;
-  let resolveReady!: (result: Result<CopilotCaptureMode | false>) => void;
-  const ready = new Promise<Result<CopilotCaptureMode | false>>((resolve) => {
+  let resolveReady!: (result: Result<CopilotSelection | false>) => void;
+  const ready = new Promise<Result<CopilotSelection | false>>((resolve) => {
     resolveReady = resolve;
   });
   let pending: ((result: Result<string>) => void) | undefined;
@@ -140,8 +140,7 @@ function openPicker(
       const source = sourceOf(message.source);
       if (
         !source ||
-        (mode !== 'stills' &&
-          (mode !== 'openai_live_video' || !nativeVideo || source.kind !== 'window')) ||
+        (mode !== 'stills' && (mode !== 'openai_live_video' || !nativeVideo)) ||
         !Array.isArray(ids) ||
         ids.length !== 1 ||
         !positiveId(ids[0])
@@ -151,7 +150,7 @@ function openPicker(
       hud(child, [ids[0]]);
       // Wait for a publication matching the call's media mode and encrypted device consent.
       expire(15_000, mode === 'openai_live_video' ? () => finish('live-timeout') : stop);
-      return resolveReady({ ok: true, value: mode });
+      return resolveReady({ ok: true, value: { mode, kind: source.kind } });
     }
     // A pipe callback can run before an overdue timer after a main-loop stall.
     // A new pull must never restore a lease that expired while awaiting its reply.

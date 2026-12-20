@@ -121,9 +121,13 @@ const DEVICE_LABEL_KEYS = {
   audiooutput: 'featureUi.calls.devices.speaker',
 } as const;
 
-type DeviceMenuProps = {
+type DeviceSelectionProps = {
+  cameraDisabled?: boolean;
   chosen: CallDevices;
   onChoose: (kind: CallDeviceKind, deviceId: string) => void;
+};
+
+type DeviceMenuProps = DeviceSelectionProps & {
   requestClose: () => void;
   ref?: Ref<HTMLDivElement>;
 };
@@ -132,7 +136,7 @@ type DeviceMenuProps = {
  * Picks the microphone, camera and speaker; a browser that cannot route audio has no speakers.
  * The ref reaches the menu, which the focus trap around it needs.
  */
-function DeviceMenu({ chosen, onChoose, requestClose, ref }: DeviceMenuProps) {
+function DeviceMenu({ cameraDisabled, chosen, onChoose, requestClose, ref }: DeviceMenuProps) {
   const { t } = useTranslation();
   const devices = useMediaDevices(true);
   const kinds = DEVICE_KINDS.filter((kind) => devices[kind].length > 0);
@@ -147,8 +151,12 @@ function DeviceMenu({ chosen, onChoose, requestClose, ref }: DeviceMenuProps) {
     >
       <div style={{ minHeight: 0, overflowY: 'auto' }}>
         {kinds.map((kind, kindIndex) => {
-          // The system default comes first; a device not chosen yet follows it.
-          const selected = chosen[kind] ?? devices[kind][0]?.deviceId;
+          // A facing-only choice cannot be matched to an enumerated camera.
+          const facing = kind === 'videoinput' ? chosen.cameraFacingMode : undefined;
+          const selected =
+            facing === 'user' || facing === 'environment'
+              ? chosen[kind] || undefined
+              : (chosen[kind] ?? devices[kind][0]?.deviceId);
           return (
             <Box
               key={kind}
@@ -183,6 +191,7 @@ function DeviceMenu({ chosen, onChoose, requestClose, ref }: DeviceMenuProps) {
                       radii="300"
                       role="menuitemradio"
                       aria-checked={checked}
+                      disabled={kind === 'videoinput' && cameraDisabled}
                       variant={checked ? 'Primary' : 'Surface'}
                       fill={checked ? 'Soft' : 'None'}
                       after={checked ? <Icon size="100" src={Icons.Check} /> : undefined}
@@ -207,13 +216,7 @@ function DeviceMenu({ chosen, onChoose, requestClose, ref }: DeviceMenuProps) {
 }
 
 /** The settings control: opens the device menu above itself. */
-export function DeviceControl({
-  chosen,
-  onChoose,
-}: {
-  chosen: CallDevices;
-  onChoose: (kind: CallDeviceKind, deviceId: string) => void;
-}) {
+export function DeviceControl(selection: DeviceSelectionProps) {
   const { t } = useTranslation();
   const [anchor, setAnchor] = useState<RectCords>();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -250,7 +253,7 @@ export function DeviceControl({
               },
             }}
           >
-            <DeviceMenu ref={menuRef} chosen={chosen} onChoose={onChoose} requestClose={close} />
+            <DeviceMenu ref={menuRef} {...selection} requestClose={close} />
           </FocusTrap>
         }
       />

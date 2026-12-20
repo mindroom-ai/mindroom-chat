@@ -61,6 +61,7 @@ export const rememberCallForResume = (mx: MatrixClient, active: ActiveCall, now 
     agentUserId: active.agentUserId,
     origin: active.origin,
     ...active.call.getResumeInputs(),
+    ...(active.kind === 'agent' && { camera: false }),
     devices: state.devices,
     savedAt: now,
   };
@@ -110,7 +111,7 @@ export const takeCallResume = (
   if (!isCallResumeRecord(record)) return undefined;
   if (record.userId !== mx.getUserId() || record.deviceId !== mx.getDeviceId()) return undefined;
   if (startedAt - record.savedAt > RESUME_WINDOW_MS) return undefined;
-  return record;
+  return record.kind === 'agent' ? { ...record, camera: false } : record;
 };
 
 /**
