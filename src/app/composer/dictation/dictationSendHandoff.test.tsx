@@ -328,7 +328,9 @@ const makeAttachmentAccess = (
       staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
     }),
     upload: (file) => store.get(roomUploadAtomFamily(file)),
-    append: vi.fn((_roomId, items) => store.set(board, { type: 'PUT', item: items })),
+    append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) =>
+      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows })
+    ),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
     claim: (selection) => {
@@ -890,7 +892,7 @@ describe('dictationSendHandoff', () => {
     const editor2 = withInlineElements(createEditor());
     editor2.children = makeDoc();
     const restoreReply = vi.fn();
-    const restoreAttachments = vi.fn();
+    const destination = makeAttachmentAccess([], store);
     function Reopened({ viewId }: { viewId: string }) {
       const rootRef = useRef<HTMLDivElement | null>(null);
       const feat = useRoomInputDictation({
@@ -902,7 +904,7 @@ describe('dictationSendHandoff', () => {
         rootRef,
         createSession: () => makeMockSession('idle').session,
         restoreReplyDraft: restoreReply,
-        restoreAttachments,
+        attachments: destination.access,
       });
       return <div ref={rootRef}>{feat.capsule}</div>;
     }
@@ -956,8 +958,7 @@ describe('dictationSendHandoff', () => {
       const deletion = deferred<void>();
       vi.mocked(s3.session.discard).mockReturnValue(deletion.promise);
       restoreReply.mockClear();
-      restoreAttachments.mockClear();
-      const acc3 = makeAttachmentAccess([fileItem]);
+      const acc3 = makeAttachmentAccess([fileItem], store);
       startDetachedDictationSend(
         makeStartInput({
           store,
@@ -1016,7 +1017,8 @@ describe('dictationSendHandoff', () => {
       expect(s3.session.discard).toHaveBeenCalledTimes(1);
       expect(readEditorText(editor2)).toBe('Original draft');
       expect(restoreReply).toHaveBeenCalledWith(replyDraft);
-      expect(restoreAttachments).toHaveBeenCalledWith(room.roomId, [fileItem]);
+      expect(destination.getStaged()).toEqual([fileItem]);
+      expect(acc3.getStaged()).toEqual([]);
       expect(acc3.getEnrolled()).toEqual([]);
     }
     reopened.unmount();
@@ -1031,7 +1033,8 @@ describe('dictationSendHandoff', () => {
       const journalId = 'sample-journal';
       const send = makeMockSession('recording', journalId);
       const item = makeFileItem('sample.txt');
-      const { access, getEnrolled } = makeAttachmentAccess([item]);
+      const { access, getEnrolled } = makeAttachmentAccess([item], store);
+      const destination = makeAttachmentAccess([], store);
       const rootModel = threadModelContent('@sample:example.org', 'DEV1', 'fast@high');
       const replyDraft = {
         userId: '@sample:example.org',
@@ -1056,7 +1059,7 @@ describe('dictationSendHandoff', () => {
         insertDictatedText: vi.fn(),
         restoreText: (doc: Descendant[]) => restoreTextToDraft(store, input.draftKey, doc),
         restoreReplyDraft: vi.fn(),
-        restoreAttachments: vi.fn(),
+        attachments: destination.access,
         onCommandProblem: vi.fn(),
         onNoSpeech: vi.fn(),
       };
@@ -1078,7 +1081,7 @@ describe('dictationSendHandoff', () => {
       expect(getDetached(store, input.ownerKey)).toBeUndefined();
       expect(onSendingChange).toHaveBeenCalledExactlyOnceWith(false);
       expect(owner.restoreReplyDraft).toHaveBeenCalledExactlyOnceWith(replyDraft);
-      expect(owner.restoreAttachments).toHaveBeenCalledExactlyOnceWith(room.roomId, [item]);
+      expect(destination.getStaged()).toEqual([item]);
       expect(input.restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
       expect(getEnrolled()).toEqual([]);
       expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith(journalId);
@@ -2130,7 +2133,6 @@ describe('dictationSendHandoff', () => {
         passive: true,
         voiceRestoreEnabled: false,
         restoreReplyDraft: restorePreview,
-        restoreAttachments: restorePreview,
       });
       return null;
     }
@@ -3120,7 +3122,6 @@ describe('dictationSendHandoff', () => {
         insertDictatedText: vi.fn(),
         restoreText,
         restoreReplyDraft: vi.fn(),
-        restoreAttachments: vi.fn(),
         onCommandProblem: vi.fn(),
         onNoSpeech: vi.fn(),
       });
@@ -3254,7 +3255,6 @@ describe('dictationSendHandoff', () => {
         insertDictatedText: vi.fn(),
         restoreText,
         restoreReplyDraft: vi.fn(),
-        restoreAttachments: vi.fn(),
         onCommandProblem,
         onNoSpeech: vi.fn(),
       });

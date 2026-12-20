@@ -62,6 +62,7 @@ import {
   voiceAutoSendPendingAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import { focusOwnsTyping } from '../typeToCompose';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
@@ -116,7 +117,7 @@ export type UseRoomInputDictationOptions = {
   onCommandProblem?: (problem: CommandProblem) => void;
   prepareVoiceUploadItems?: CreateVoiceUploadItems;
   appendAttachments?: (roomId: string, items: TUploadItem[]) => void;
-  restoreAttachments?: (roomId: string, items: TUploadItem[]) => void;
+  attachments?: RoomInputAttachmentAccess;
   restoreReplyDraft?: (replyDraft: IReplyDraft) => void;
   saveDraft?: () => void;
   onSendKey?: (event: KeyboardEvent) => boolean;
@@ -278,7 +279,7 @@ export const useRoomInputDictation = ({
   onCommandProblem,
   prepareVoiceUploadItems,
   appendAttachments,
-  restoreAttachments,
+  attachments,
   restoreReplyDraft,
   saveDraft,
   onSendKey,
@@ -344,7 +345,7 @@ export const useRoomInputDictation = ({
     onCommandProblem,
     prepareVoiceUploadItems,
     appendAttachments,
-    restoreAttachments,
+    attachments,
     restoreReplyDraft,
     saveDraft,
     t,
@@ -481,8 +482,9 @@ export const useRoomInputDictation = ({
         callbacksRef.current.saveDraft?.();
       },
       restoreReplyDraft: (reply) => callbacksRef.current.restoreReplyDraft?.(reply),
-      restoreAttachments: (targetRoomId, items) =>
-        callbacksRef.current.restoreAttachments?.(targetRoomId, items),
+      get attachments() {
+        return callbacksRef.current.attachments;
+      },
       onCommandProblem: (unknownCommand, explicitMode) => {
         callbacksRef.current.onCommandProblem?.(
           unknownCommandProblem(callbacksRef.current.t, unknownCommand, explicitMode)

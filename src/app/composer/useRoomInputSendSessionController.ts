@@ -47,6 +47,7 @@ import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/
 import {
   hasMissingPasteAttachmentForText,
   missingOnBoard,
+  transferAttachmentBatch,
   hasPasteMarkerInText,
   type AttachmentBatch,
   type RoomInputAttachmentAccess,
@@ -554,21 +555,6 @@ const rollbackSession = (
 
 const canSendSession = (session: SendSession) =>
   session.composer.accountActive() && session.pending?.active() !== false;
-
-const moveBatch = (
-  batch: AttachmentBatch | undefined,
-  target: RoomInputAttachmentAccess,
-  roomId: string,
-  items: TUploadItem[]
-) => {
-  if (!batch || batch.origin === target) return;
-  target.append(roomId, items, { from: batch.origin?.board });
-  batch.origin?.release(
-    roomId,
-    items.map(({ file }) => file)
-  );
-  batch.origin = target;
-};
 
 // Wire order uses the original file; the batch provides the current upload payload.
 const sessionItem = (session: SendSession, file: TUploadContent) =>
@@ -1281,7 +1267,7 @@ export const useRoomInputSendSessionController = ({
         await processSendSession(activeSlot);
         return;
       }
-      const staged = (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
+      const staged = pending ? [] : (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
       if (
         !pending &&
         (hasFailedPasteMarkerInText(textContent, staged) ||
@@ -1418,13 +1404,7 @@ export const useRoomInputSendSessionController = ({
       session.originParkKey = originParkKey;
       if (claimed) claimed.origin ??= attachments;
       activeSlot.session = session;
-      if (queuedParkKey && claimed)
-        moveBatch(
-          claimed,
-          attachments,
-          session.roomId,
-          missingOnBoard(attachments, session.roomId, claimed.items)
-        );
+      if (queuedParkKey) transferAttachmentBatch(claimed, attachments, session.roomId);
       if (pending) {
         pending.abortSession = (stop) => {
           if (activeSlot.session !== session) return;
@@ -1602,7 +1582,7 @@ export const useRoomInputSendSessionController = ({
       reportSent,
       showsContext,
     };
-    moveBatch(session.batch, attachments, session.roomId, missing);
+    transferAttachmentBatch(session.batch, attachments, session.roomId);
     parked.adopted = true;
     parked.start = own.start;
     slotRef.current = parked;

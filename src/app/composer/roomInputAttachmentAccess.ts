@@ -283,7 +283,7 @@ export type RoomInputAttachmentAccess = {
     roomId: string,
     items: TUploadItem[],
     scope?: { from?: StagedList; draftKey?: string }
-  ) => void;
+  ) => TUploadContent[] | void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
@@ -291,6 +291,21 @@ export type RoomInputAttachmentAccess = {
   claim: (selection: TUploadItem[] | CompanionCapture) => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
+};
+
+/** Transfers only live members accepted by the destination, without cancelling their uploads. */
+export const transferAttachmentBatch = (
+  batch: AttachmentBatch | undefined,
+  target: RoomInputAttachmentAccess,
+  roomId: string,
+  include?: (item: TUploadItem) => boolean
+) => {
+  const origin = batch?.origin;
+  if (!batch?.active() || !origin?.board || origin.board === target.board) return;
+  const moved = target.append(roomId, include ? batch.items.filter(include) : batch.items, { from: origin.board });
+  if (!moved?.length) return;
+  origin.release(roomId, moved);
+  batch.origin = target;
 };
 
 export const missingOnBoard = (

@@ -10006,60 +10006,72 @@ describe("RoomInput as Home's ask field", () => {
     renderer.unmount();
   });
 
-  it('does not send a dangling paste caption when the paste file sendMessage fails, and restores the draft', async () => {
-    const store = createStore();
-    const onSendingChange = vi.fn();
-    const dropRef = createRef<HTMLElement>();
-    const { renderer } = await renderRoomInput(store, {
-      view: HOME_ASK_VIEW,
-      fileDropContainerRef: dropRef,
-      ask: askProps({ onSendingChange }),
-    });
-    const homeUploadsAtom = composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW);
+  it.each(['room', 'Home'] as const)(
+    'restores a paste caption without sending a dangling marker when its file send fails (%s)',
+    async (surface) => {
+      const store = createStore();
+      const onSendingChange = vi.fn();
+      const home = surface === 'Home';
+      const dropRef = createRef<HTMLElement>();
+      const { renderer } = await renderRoomInput(store, {
+        view: home ? HOME_ASK_VIEW : undefined,
+        threadingEnabled: home ? undefined : false,
+        fileDropContainerRef: dropRef,
+        ask: home ? askProps({ onSendingChange }) : undefined,
+      });
+      const uploads = home
+        ? composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW)
+        : composerUploadItemsAtom(ROOM_ID, undefined);
+      if (!home) {
+        const first = new File(['synthetic'], 'first.txt');
+        act(() => stageUploadItems(store, [createUploadItem(first)], [first]));
+        mxState.sendMessage.mockResolvedValueOnce({ event_id: '$first' });
+      }
 
-    await act(async () => {
-      await customEditorState.props!.onPaste?.(createTextPasteEvent('stack trace\n'.repeat(4000)));
-      await Promise.resolve();
-    });
-    const pasteNode = editorMocks.insertNode.mock.calls[0]?.[0] as { marker: string };
-    expect(pasteNode?.marker).toBeTruthy();
+      await act(async () => {
+        await customEditorState.props!.onPaste?.(createTextPasteEvent('stack trace\n'.repeat(4000)));
+        await Promise.resolve();
+      });
+      const pasteNode = editorMocks.insertNode.mock.calls[0]?.[0] as { marker: string };
+      expect(pasteNode?.marker).toBeTruthy();
 
-    const draftWithChip = [{ type: 'paragraph', children: [pasteNode, { text: ' explain this' }] }];
-    customEditorState.editor!.children = structuredClone(draftWithChip);
-    editorOutputState.plainText = `${pasteNode.marker} explain this`;
-    editorOutputState.customHtml = editorOutputState.plainText;
-    editorOutputState.htmlEqualsPlainText = true;
-    editorMocks.resetEditor.mockImplementationOnce(() => {
-      customEditorState.editor!.children = [{ type: 'paragraph', children: [{ text: '' }] }];
-      customEditorState.props!.onChange?.();
-    });
+      const draftWithChip = [{ type: 'paragraph', children: [pasteNode, { text: ' explain this' }] }];
+      customEditorState.editor!.children = structuredClone(draftWithChip);
+      editorOutputState.plainText = `${pasteNode.marker} explain this`;
+      editorOutputState.customHtml = editorOutputState.plainText;
+      editorOutputState.htmlEqualsPlainText = true;
+      editorMocks.resetEditor.mockImplementationOnce(() => {
+        customEditorState.editor!.children = [{ type: 'paragraph', children: [{ text: '' }] }];
+        customEditorState.props!.onChange?.();
+      });
 
-    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/paste-uploaded' });
-    mxState.sendMessage.mockRejectedValueOnce(new Error('paste sendMessage failed'));
-    await act(async () => getPrimarySendButton(renderer).props.onClick());
+      mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/paste-uploaded' });
+      mxState.sendMessage.mockRejectedValueOnce(new Error('paste sendMessage failed'));
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
 
-    // Paste file uploaded, its sendMessage rejected -> caption was NOT sent and draft was restored.
-    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
-    expect(editorMocks.restoreEditorContent).toHaveBeenCalledWith(
-      customEditorState.editor,
-      draftWithChip
-    );
-    expect(store.get(homeUploadsAtom)).toHaveLength(1);
-    expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
+      // Paste file uploaded, its sendMessage rejected -> caption was NOT sent and draft was restored.
+      expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(home ? 1 : 2);
+      expect(editorMocks.restoreEditorContent).toHaveBeenCalledWith(
+        customEditorState.editor,
+        draftWithChip
+      );
+      expect(store.get(uploads)).toHaveLength(1);
+      if (home) expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
 
-    // Retry reuses the already-uploaded paste file and sends both attachment and caption.
-    customEditorState.editor!.children = structuredClone(draftWithChip);
-    resetEditorOnNextSend();
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: '$paste-root' })
-      .mockResolvedValueOnce({ event_id: '$paste-caption' });
-    await act(async () => getPrimarySendButton(renderer).props.onClick());
-    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(3);
-    expect(store.get(homeUploadsAtom)).toHaveLength(0);
-    renderer.unmount();
-  });
+      // Retry reuses the already-uploaded paste file and sends both attachment and caption.
+      customEditorState.editor!.children = structuredClone(draftWithChip);
+      resetEditorOnNextSend();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$paste-root' })
+        .mockResolvedValueOnce({ event_id: '$paste-caption' });
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(home ? 3 : 4);
+      expect(store.get(uploads)).toHaveLength(0);
+      renderer.unmount();
+    }
+  );
 
   it('stagedDraftKey keeps inline deferred files across target switches, re-encrypts on retry, and keeps lost-file names under the staged key', async () => {
     const stored = new Map<string, string>();

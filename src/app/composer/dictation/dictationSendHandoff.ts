@@ -23,6 +23,7 @@ import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
   hasMissingPasteAttachmentForText,
+  transferAttachmentBatch,
   type AttachmentBatch,
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
@@ -77,7 +78,7 @@ export type MountedDictationOwner = {
   insertDictatedText: (text: string, focus: boolean, session: DictationSession) => void;
   restoreText: (fragment: Descendant[]) => void;
   restoreReplyDraft: (replyDraft: IReplyDraft) => void;
-  restoreAttachments: (roomId: string, items: TUploadItem[]) => void;
+  readonly attachments?: RoomInputAttachmentAccess;
   onCommandProblem: (unknownCommand: string, explicitMode?: MidTurnMode) => void;
   onNoSpeech: () => void;
 };
@@ -406,10 +407,9 @@ export const startDetachedDictationSend = (
       if (input.rootModel) {
         input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
       }
-      const activeStaged = batch.items.filter(isUploadItemReady);
-      if (!input.recovery && activeStaged.length > 0 && owner) {
+      if (!input.recovery && owner?.attachments && batch.sendItems.some(isUploadItemReady)) {
         if (destinationAtom) store.set(destinationAtom, roomId);
-        owner.restoreAttachments(roomId, activeStaged);
+        transferAttachmentBatch(batch, owner.attachments, roomId, isUploadItemReady);
       }
     } finally {
       if (!recoveryOwnsBatch) batch.settle();

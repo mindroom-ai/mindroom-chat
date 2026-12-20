@@ -308,12 +308,12 @@ export const useRoomInputAttachments = ({
     const append: RoomInputAttachmentAccess['append'] = (targetRoomId, items, scope) => {
       if (!active() || items.length === 0) return;
       const key = listKey(targetRoomId);
-      items.forEach((item) => {
+      if (!scope?.from) items.forEach((item) => {
         // A file that could not be prepared shows its error on its card instead of uploading.
         if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
       });
       const board = getTargetAtom(key);
-      store.set(board, {
+      const transferred = store.set(board, {
         type: 'PUT',
         item: items,
         from: scope?.from?.rows,
@@ -321,6 +321,7 @@ export const useRoomInputAttachments = ({
         pasteKey: !durable && key === listKey() ? (current.current.draftKey ?? null) : undefined,
       });
       keepNames(targetRoomId);
+      return transferred;
     };
 
     const detach = (target: string, files: TUploadContent[], withdraw: boolean) => {
