@@ -17,7 +17,7 @@ fi
 if [[ $# -gt 1 || ! "${1:-}" =~ ^(--test|--test-headless|--check-build)?$ ]]; then
   echo 'Usage: build-meeting-helper.sh [--test|--test-headless|--check-build]' >&2; exit 2
 fi
-# Embed just the native completion copy from the same overlays as the conversation strip.
+# Embed native Stop and completion copy from the same overlays as the conversation strip.
 /usr/bin/python3 - > "$scratch/meeting_panel_strings.swift" <<'PYCODE'
 import json
 from pathlib import Path
@@ -25,7 +25,7 @@ from pathlib import Path
 print('let meetingPanelStrings: [String: [String: String]] = [')
 for path in sorted(Path('src/app/i18n/locales/additions').glob('*.json')):
     meeting = json.loads(path.read_text(encoding='utf-8'))['featureUi']['calls']['meeting']
-    keys = ('sending', 'stopped', 'preparing', 'saved', 'savedWithGaps', 'gap', 'empty', 'open', 'dismissStatus')
+    keys = ('stopping', 'sending', 'stopped', 'preparing', 'saved', 'savedWithGaps', 'gap', 'empty', 'open', 'dismissStatus')
     strings = {key: meeting[key] for key in keys}
     strings.update({key: meeting['issue'][key] for key in ('failed', 'unconfirmed')})
     print(f'    "{path.stem}": [')

@@ -52,6 +52,7 @@ export type MeetingCaptureEvent =
   | { type: 'status'; status: MeetingCaptureStatus }
   | { type: 'prompt-dismissed'; offerId: string; errorCode?: MeetingCaptureErrorCode }
   | { type: 'session-started'; session: ActiveMeetingSession }
+  | { type: 'session-stopping'; sessionId: string }
   | { type: 'session-paused'; sessionId: string; paused: boolean; discardedSpeech?: true }
   | {
       type: 'audio-stretch';

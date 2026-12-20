@@ -1,5 +1,6 @@
 import AppKit
 import CoreFoundation
+import QuartzCore
 
 @MainActor
 final class MeetingPanel {
@@ -293,6 +294,15 @@ final class MeetingPanel {
 
     func updateMeters(mic: MeetingLane, remote: MeetingLane, checkSystemAudio: Bool) {
         meterUpdate?(mic, remote, checkSystemAudio)
+    }
+
+    func stopping() {
+        let title = text("stopping")
+        show([label(title, size: 14, bold: true)], width: 304, remember: true)
+        announce(title)
+        // Draw before the synchronous audio teardown can stall AppKit's run loop.
+        panel.displayIfNeeded()
+        CATransaction.flush()
     }
 
     func finishing(session: String, destination: MeetingDestination) {

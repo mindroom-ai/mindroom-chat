@@ -132,6 +132,44 @@ it('has one recorder for two observers and keeps the same room through upload dr
   second();
 });
 
+it('keeps a native Stop in stopping until audio closes, including its last stretch', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  const stop = { type: 'session-stopping', sessionId: 'native-1' } as const;
+  x.emit({ ...stop, sessionId: 'old-session' });
+  expect(x.controller.get().progress).toBeUndefined();
+  x.emit(stop);
+  const stopping = x.controller.get();
+  expect(stopping).toMatchObject({
+    stopping: true,
+    finishing: false,
+    progress: { stage: 'stopping', since: expect.any(Number) },
+  });
+  x.controller.control('pause');
+  x.controller.control('stop');
+  expect(x.host.pause).not.toHaveBeenCalled();
+  expect(x.host.stop).not.toHaveBeenCalled();
+  x.speech('self');
+  await vi.waitFor(() => expect(x.send).toHaveBeenCalledOnce());
+  expect(x.controller.get()).toBe(stopping);
+  expect(meetingCapturePending()).toBe(true);
+  expect(x.posts()).toHaveLength(1);
+  expect(x.host.updateCompletion).not.toHaveBeenCalled();
+
+  x.emit({ type: 'session-ended', sessionId: stop.sessionId, reason: 'user-stop' });
+  x.emit(stop);
+  expect(x.controller.get()).toMatchObject({
+    stopping: false,
+    finishing: true,
+    progress: { ...stopping.progress, stage: 'sending' },
+  });
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  x.report('$row');
+  await vi.waitFor(() => expect(x.host.notifySaved).toHaveBeenCalledOnce());
+});
+
 it.each([false, true])(
   'allows another recording after a clean stop (silent upload: %s)',
   async (upload) => {

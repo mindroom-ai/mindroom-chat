@@ -628,6 +628,10 @@ private final class MeetingHelper {
     }
 
     private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true, silentEnd: Bool = false) {
+        if reason == "user-stop", error == nil, flush, !silentEnd {
+            emit("session-stopping", ["sessionId": active.id])
+            panel.stopping()
+        }
         active.closeAudio(final: finalAudio(active, allowed: flush))
         session = nil
         inputReader = MeetingInputReader()

@@ -731,6 +731,35 @@ it('isolates, validates and coalesces live frames without changing capture statu
   expect(events).toHaveLength(eventCount);
 });
 
+it('forwards native stopping only for the live session, before final speech and end', async () => {
+  const { helper, manager, events } = fixture();
+  const telemetry = vi.fn();
+  manager.setLiveSink({ devices: vi.fn(), telemetry });
+  manager.configure(config);
+  helper.emitMessage(session);
+  helper.emitMessage(inventory);
+  const stopping = { type: 'session-stopping', sessionId };
+  helper.emitMessage({ ...stopping, sessionId: 'old-session' });
+  expect(manager.inputDevices(sessionId)).not.toBeNull();
+  helper.emitMessage(meter);
+  helper.emitMessage(stopping);
+  helper.emitMessage(stopping);
+  await Promise.resolve();
+  expect(manager.inputDevices(sessionId)).toBeNull();
+  expect(telemetry).not.toHaveBeenCalled();
+  expect(manager.status().activeSession?.sessionId).toBe(sessionId);
+  expect(events.filter(({ type }) => type === 'session-stopping')).toEqual([stopping]);
+
+  helper.emitMessage(stretch);
+  helper.emitMessage({ type: 'session-ended', sessionId, reason: 'user-stop' });
+  helper.emitMessage(stopping);
+  expect(events.slice(-3).map(({ type }) => type)).toEqual([
+    'session-stopping',
+    'audio-stretch',
+    'session-ended',
+  ]);
+});
+
 it.each(['pause', 'stop', 'replace offer', 'release', 'crash'] as const)(
   'drops side state and pending meters on %s without fencing authorized final speech',
   async (edge) => {

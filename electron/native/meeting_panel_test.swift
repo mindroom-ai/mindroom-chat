@@ -46,6 +46,12 @@ private enum MeetingPanelTests {
         stop?.performClick(nil)
         expect(stopped, "Stop did not call the real panel action")
 
+        recorder.stopping()
+        expect(window.isVisible && hasLabel("Stopping recording…") && !hasLabel("Recording stopped") &&
+               button("Stop") == nil && button("Pause") == nil, "Stop must replace recording controls before audio closes")
+        recorder.updateCompletion(session: a, stage: .preparing)
+        expect(hasLabel("Stopping recording…"), "Stopping must not accept completion updates before audio closes")
+
         recorder.finishing(session: a, destination: destination)
         expect(recorder.testWindow === window && window.isVisible && !recorder.showingToast,
                "A clean end should reuse the same panel without blocking the watcher")

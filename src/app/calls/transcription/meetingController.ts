@@ -87,6 +87,9 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     stage,
     since: (item.waitSince ??= Date.now()),
   });
+  const markStopping = (item: Session) => {
+    if (!view.stopping) update({ stopping: true, progress: progress(item, 'stopping') });
+  };
   const nativeCompletion = (item: Session, stage: MeetingCompletionStage) => {
     if (!scope.signal.aborted)
       void host.updateCompletion(item.native.sessionId, stage).catch(() => undefined);
@@ -345,7 +348,9 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       fail(item, 'destinationChanged');
       return;
     }
-    if (event.type === 'session-paused') {
+    if (event.type === 'session-stopping') {
+      markStopping(item);
+    } else if (event.type === 'session-paused') {
       const changed = event.paused !== item.native.paused;
       item.native = { ...item.native, paused: event.paused };
       if (item.call && changed) item.call.pause(event.paused, event.discardedSpeech);
@@ -413,7 +418,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;
       if (!item || item.ended || view.stopping) return;
-      if (action === 'stop') update({ stopping: true, progress: progress(item, 'stopping') });
+      if (action === 'stop') markStopping(item);
       if (active !== item || scope.signal.aborted) return;
       void host[action](item.native.sessionId).catch(() => fail(item, 'hostFailed'));
     },

@@ -458,6 +458,11 @@ export class MeetingCaptureManager {
     if (!active || frame.sessionId !== active.sessionId) return;
     if (frame.type === 'input-devices' || frame.type === 'telemetry') {
       this.receiveLive(frame, active.sessionId);
+    } else if (frame.type === 'session-stopping') {
+      if (this.stopping) return;
+      this.stopping = true;
+      this.clearLive();
+      this.io.emit({ type: 'session-stopping', sessionId: active.sessionId });
     } else if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
       if (frame.paused) this.clearLive();
       this.active = { ...active, paused: frame.paused };
