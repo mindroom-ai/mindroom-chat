@@ -5009,6 +5009,89 @@ describe('RoomInput', () => {
     expect(store.get(board)).toEqual([unrelated]);
   });
 
+  it('keeps caption words when an All Threads voice fallback loses its paste during delivery', async () => {
+    const store = createStore();
+    const room: Room = createRoom();
+    room.findEventById = () => undefined;
+    mxState.getRoom.mockReturnValue(room);
+    const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space');
+    const board = composerUploadItemsAtom(stagedDraftKey, undefined);
+    const { renderer } = await renderRoomInput(store, { room, stagedDraftKey });
+    const caption = 'Please retain my typed words';
+    const partial = 'Audio words missing from the recording';
+    const first = new File(['notes'], 'first.txt');
+    const voice = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
+    const journal = 'space-voice-withdrawal';
+    const gate = createDeferred<{ event_id: string }>();
+    const { messageBody } = await vi.importActual<typeof editorOutput>('../../editor/output');
+    const serializer = vi.spyOn(editorOutput, 'messageBody').mockImplementation(messageBody);
+    const deleteCapture = vi.spyOn(captureJournal, 'deleteCapture').mockResolvedValue(undefined);
+    onTestFinished(async () => {
+      await act(async () => {
+        gate.resolve({ event_id: '$first' });
+        renderer.unmount();
+      });
+      serializer.mockRestore();
+      deleteCapture.mockRestore();
+    });
+    await act(async () => fileInputState.onDrop?.([first]));
+    await act(async () => {
+      await customEditorState.props!.onPaste?.(createTextPasteEvent('Synthetic paste\n'.repeat(4000)));
+    });
+    const [ordinary, paste] = store.get(board);
+    expect(ordinary?.file).toBe(first);
+    expect(paste?.metadata.mindroomPasteAttachment).toBeDefined();
+    const chip = editorMocks.insertNode.mock.lastCall![0] as ReturnType<typeof createRoomInputPasteMarkerElement>;
+    expect(chip.marker).toBeTruthy();
+    stageComposerText(caption);
+    customEditorState.editor!.children[0]!.children.push(chip);
+    editorOutputState.emptyEditor = false;
+    resetEditorOnNextSend();
+    mxState.sendMessage.mockReturnValueOnce(gate.promise);
+    mxState.sendMessage.mockResolvedValueOnce({ event_id: '$wav' });
+    const session = createDictationSession({});
+    vi.spyOn(session, 'getJournalId').mockReturnValue(journal);
+    vi.spyOn(session, 'finish').mockResolvedValue({
+      status: 'failed',
+      failedSegments: 1,
+      completedSegments: 0,
+      errorMessage: 'Transcription failed',
+    });
+    vi.spyOn(session, 'buildVoiceAudio').mockResolvedValue({
+      file: voice,
+      duration: 1000,
+      waveform: [],
+      missingAudioPartialText: partial,
+    });
+    const committed = vi.spyOn(session, 'completeVoiceFallback').mockReturnValue({ journalId: journal });
+    dictationState.canSend = true;
+    dictationState.getLiveStatus.mockReturnValue('sendable');
+    dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+    await submitComposer();
+    dictationState.getLiveStatus.mockReturnValue('idle');
+    const entry = () => store.get(detachedDictationSendsAtom).get(stagedDraftKey);
+    expect(entry()?.status).toBe('failed');
+    await act(async () => entry()!.sendAsVoice());
+    await vi.waitFor(() => expect(sentBodies()).toEqual([first.name]));
+    const remove = renderer.root.findByProps({ 'aria-label': `Remove upload ${paste!.file.name}` });
+    await act(async () => remove.props.onClick());
+    expect(store.get(board).map(({ file }) => file)).toEqual([first]);
+    expect(renderer.root.findAllByProps({ 'aria-label': `Remove upload ${paste!.file.name}` })).toHaveLength(0);
+    expect(sentBodies()).toEqual([first.name]);
+    expect(committed).not.toHaveBeenCalled();
+    await act(async () => gate.resolve({ event_id: '$first' }));
+    await vi.waitFor(() => expect(entry()).toBeUndefined());
+    expect(committed).toHaveBeenCalledOnce();
+    expect(deleteCapture).toHaveBeenCalledExactlyOnceWith(journal);
+    expect(sentBodies().filter((body) => body === first.name || body === voice.name)).toEqual([first.name, voice.name]);
+    expect(sentBodies().join(' ')).not.toContain(chip.marker);
+    const restored = editorMocks.restoreEditorContent.mock.lastCall?.[1] as Descendant[] | undefined;
+    const draft = roomIdToMsgDraftAtomFamily(stagedDraftKey);
+    const words = [...sentBodies(), messageBody(restored ?? store.get(draft), false)].join(' ');
+    expect.soft(words).toContain(caption);
+    expect(words).toContain(partial);
+  });
+
   it('leaves a retained failed paste and live dictation untouched on Finish & Send', async () => {
     const store = createStore();
     const props = { encryptedRoom: true, appDraftView: 'app-orchard', threadId: '$thread' };
