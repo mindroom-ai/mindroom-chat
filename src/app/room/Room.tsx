@@ -49,6 +49,7 @@ import { bumpRecentRoom } from '../navigation/recentRooms';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
+  ParkedConversationContext,
   conversationHiddenAtom,
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
@@ -1574,29 +1575,31 @@ function RoomContent() {
               )}
               <MessageLinkCards roomId={room.roomId}>
                 <AttachmentDockContext value={attachmentDock}>
-                  <RoomView
-                    room={room}
-                    eventId={eventId}
-                    threadId={routedThreadId}
-                    forkAt={sameRoomForkAt}
-                    crossRoomFork={crossRoomFork}
-                    onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
-                    focusEventInRoom={focusEventInRoom}
-                    entryKey={entryKey}
-                    entryPushed={entryPushed}
-                    entryReturned={entryReturned}
-                    hasMindroomAgents={hasMindroomAgents}
-                    isAgentDm={isAgentDm}
-                    joinRequestCount={joinRequestCount}
-                    onThreadLoadError={onThreadLoadError}
-                    onKeepThread={keepMain}
-                    hasKeptThread={!!kept}
-                    hasPluginPanel={!!pluginPanel}
-                    keepThreadOverview={overviewOrigin}
-                    allowKeepDrag={secondFits}
-                    onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
-                    {...headerPanels}
-                  />
+                  <ParkedConversationContext value={parked}>
+                    <RoomView
+                      room={room}
+                      eventId={eventId}
+                      threadId={routedThreadId}
+                      forkAt={sameRoomForkAt}
+                      crossRoomFork={crossRoomFork}
+                      onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
+                      focusEventInRoom={focusEventInRoom}
+                      entryKey={entryKey}
+                      entryPushed={entryPushed}
+                      entryReturned={entryReturned}
+                      hasMindroomAgents={hasMindroomAgents}
+                      isAgentDm={isAgentDm}
+                      joinRequestCount={joinRequestCount}
+                      onThreadLoadError={onThreadLoadError}
+                      onKeepThread={keepMain}
+                      hasKeptThread={!!kept}
+                      hasPluginPanel={!!pluginPanel}
+                      keepThreadOverview={overviewOrigin}
+                      allowKeepDrag={secondFits}
+                      onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
+                      {...headerPanels}
+                    />
+                  </ParkedConversationContext>
                 </AttachmentDockContext>
               </MessageLinkCards>
             </Box>

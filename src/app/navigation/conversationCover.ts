@@ -1,5 +1,9 @@
 import { atom } from 'jotai';
+import { createContext } from 'react';
 import { phoneNavDrawerOpenAtom } from './phoneNavDrawer';
+
+/** Scoped to the primary conversation while it stays mounted under a covering side panel. */
+export const ParkedConversationContext = createContext(false);
 
 /**
  * Whether a client plugin's cover hides the open room's conversation (room/ConversationCover.tsx):

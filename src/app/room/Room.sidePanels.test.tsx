@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useContext, useEffect, useLayoutEffect } from 'react';
+import { useContext, useEffect, useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { htmlToDOM } from 'html-react-parser';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -33,6 +35,7 @@ import { getComputerServicePreferenceAtom } from '../computer/computerServiceSet
 import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { putSession } from '../matrix/session/sessions';
 import {
   pendingPluginPanelAtom,
@@ -43,6 +46,8 @@ import {
 } from '../plugins/sidePanels';
 import { type PanelFrame, usePanelFrame } from '../ui/panels/panelFrameContext';
 import { AttachmentDockContext, describeAttachment } from '../messages/viewers/attachmentDock';
+import { RenderBody } from '../messages/content/RenderBody';
+import type { MessageDecorationProps } from '../plugins/messageDecoration';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { makeUiEvent } from '../ui-actions/testUtils';
@@ -86,6 +91,7 @@ const { mx, room, state } = vi.hoisted(() => {
       viewRenders: 0,
       // What the conversation shows besides the mock's own element, such as a plugin's cards.
       inView: undefined as React.ReactNode,
+      inPanel: undefined as React.ReactNode,
       userId: '@alice:example.org',
       /** How many times the conversation mounted. */
       mounts: 0,
@@ -269,6 +275,39 @@ function Sketch({ roomId }: { roomId: string }) {
   );
 }
 
+function AnswerDetail({ event, children }: MessageDecorationProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {children}
+      <button type="button" onClick={() => setOpen(true)}>
+        Open {event.eventId} detail
+      </button>
+      {open && createPortal(<div role="dialog">{event.eventId} detail</div>, document.body)}
+    </>
+  );
+}
+
+const answer = (eventId: string) => (
+  <RenderBody
+    body="Native answer"
+    parsedDom={htmlToDOM('<button>Native action</button><p>Native answer</p>')}
+    htmlReactParserOptions={{}}
+    linkifyOpts={{}}
+    answerDecoration={{
+      event: {
+        eventId,
+        effectiveEventId: eventId,
+        roomId: room.roomId,
+        sender: '@agent:example.org',
+        type: 'm.room.message',
+        content: {},
+      },
+      conversation: { latestEventId: eventId, isLatestInConversation: true },
+    }}
+  />
+);
+
 // Two plugins of the build: one whose panels name their room and request and say what they see of
 // their frame, the second of which remembers it is open and the third of which draws its own
 // frame, and one whose panels fail or wait for their code (a lazy component that never loads).
@@ -278,6 +317,7 @@ vi.mock('../plugins/pluginEntries', () => ({
       id: 'notes',
       version: '1.0.0',
       plugin: {
+        messageDecoration: [AnswerDetail],
         sidePanels: [
           {
             id: 'panel',
@@ -290,6 +330,7 @@ vi.mock('../plugins/pluginEntries', () => ({
                   <p>Notes of {roomId}</p>
                   <p>Notes frame {layout ?? 'none'}</p>
                   {request !== undefined && <p>Notes request {JSON.stringify(request)}</p>}
+                  {state.inPanel}
                 </>
               );
             },
@@ -484,6 +525,7 @@ describe('the side panels of a room', () => {
     state.bindsOpenIdTokens = false;
     state.view = undefined;
     state.inView = undefined;
+    state.inPanel = undefined;
     state.userId = '@alice:example.org';
     localStorage.clear();
     state.mounts = 0;
@@ -1499,6 +1541,50 @@ describe('the side panels of a room', () => {
     expect(conversationStyle()?.inlineSize).toBe('min(713.25px, 100%)');
     await act(async () => frameButton(fill)?.click());
     expect(conversationStyle()?.position).toBe('');
+  });
+
+  it('unmounts only the primary answer decoration when the same timeline is parked', async () => {
+    state.inView = answer('$primary');
+    state.inPanel = answer('$panel');
+    await renderRoom();
+    await openFramed('notes/panel');
+    const timeline = screen.getByTestId('room-view');
+    const native = within(timeline).getByRole('button', { name: 'Native action' });
+    const prose = within(timeline).getByText('Native answer');
+    fireEvent.click(screen.getByRole('button', { name: 'Open $primary detail' }));
+    const portal = screen.getByRole('dialog');
+    expect(document.body).toBe(portal.parentElement);
+    const fill = 'Fill the room with Notes';
+    await act(async () => frameButton(fill)?.click());
+    expectParkedConversation();
+    expect(portal.isConnected).toBe(false);
+    expect(within(timeline).queryByText('Open $primary detail')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open $panel detail' })).toBeDefined();
+    expect(within(timeline).getByText('Native action')).toBe(native);
+    expect(within(timeline).getByText('Native answer')).toBeDefined();
+
+    await act(async () => frameButton(fill)?.click());
+    expect(screen.getByTestId('room-view')).toBe(timeline);
+    expect(screen.getByRole('button', { name: 'Open $primary detail' })).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(within(timeline).getByText('Native action')).toBe(native);
+    expect(within(timeline).getByText('Native answer').textContent).toBe(prose.textContent);
+  });
+
+  it.each([
+    ['collapsed', PaneCollapsedContext],
+    ['passive', PassivePeekContext],
+  ] as const)('withdraws only the answer decoration in a %s layer', (_layer, Context) => {
+    const reply = answer('$primary');
+    const { rerender } = render(<Context value={false}>{reply}</Context>);
+    const native = screen.getByRole('button', { name: 'Native action' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open $primary detail' }));
+    expect(screen.getByRole('dialog')).toBeDefined();
+    rerender(<Context value>{reply}</Context>);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open $primary detail' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Native action' })).toBe(native);
+    expect(screen.getByText('Native answer')).toBeDefined();
   });
 
   it.each([

@@ -615,6 +615,7 @@ Render `children` to keep the native prose and append a detail, or replace `chil
 `children` holds only complete trailing prose blocks the app can safely separate, and may be absent if none is separable.
 Native work, links, approvals, and other controls stay in the host, outside the decoration.
 If a component throws or suspends, its children render instead.
+Decorations unmount while their timeline is parked behind a side panel or paused, even when the native timeline stays mounted.
 Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
 A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.
 The example plugin shares a reading note between a small form in the account menu and an editor opened from an answer detail via `usePluginStorage`.

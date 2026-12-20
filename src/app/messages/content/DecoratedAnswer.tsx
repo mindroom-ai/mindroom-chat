@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { find as findLinks, type Opts as LinkifyOpts } from 'linkifyjs';
 import { revealDirectionControls } from '../../ui/directional';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
+import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { ParkedConversationContext } from '../../navigation/conversationCover';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary';
 import { registeredPlugins } from '../../plugins/registry';
@@ -46,6 +48,9 @@ export function DecoratedAnswer({
   ...props
 }: AnswerDecoration & { children: ReactNode }) {
   const config = usePluginClientConfig();
+  const parked = useContext(ParkedConversationContext);
+  const paused = usePanePaused();
+  if (parked || paused) return children;
   const slots = registeredPlugins.flatMap(({ id, tag, messageDecoration }) =>
     isPluginEnabled(config, id)
       ? (messageDecoration ?? []).map((Component, index) => ({ Component, tag, index }))
