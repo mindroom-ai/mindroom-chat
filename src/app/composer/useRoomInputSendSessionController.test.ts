@@ -279,7 +279,7 @@ const TestHarness = ({
       remove: (file) => attachments.remove(roomId, [file]),
       ...controller,
     });
-  }, [attachments, controller, onReady, roomId]);
+  }, [attachments, controller, onReady, roomId, selectedFilesRef]);
 
   return null;
 };
