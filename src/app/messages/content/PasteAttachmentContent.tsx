@@ -53,8 +53,7 @@ function OpenPasteFile({
     ...source,
     size,
     autoPreview: false,
-    // Pasted text is UTF-8, even when it contains NULs.
-    decodeText: (bytes) => new TextDecoder().decode(bytes),
+    standalonePaste: true,
   });
   return (
     <>

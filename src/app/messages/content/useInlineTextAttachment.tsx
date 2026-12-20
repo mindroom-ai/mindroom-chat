@@ -54,14 +54,14 @@ export function useInlineTextAttachment({
   owner,
   size,
   autoPreview,
-  decodeText = decodeInlinePreviewText,
+  standalonePaste = false,
   fallbackFocusTo,
   previewKey,
 }: AttachmentSource & {
   client: MatrixClient;
   size?: number;
   autoPreview: boolean;
-  decodeText?: (bytes: ArrayBuffer) => string | undefined;
+  standalonePaste?: boolean;
   fallbackFocusTo?: AttachmentOpener;
   previewKey?: string;
 }) {
@@ -104,12 +104,17 @@ export function useInlineTextAttachment({
         throw new AttachmentByteLimitError(MAX_TEXT_PREVIEW_BYTES);
       const bytes = await blob.arrayBuffer();
       if (signal.aborted) return;
-      const text = decodeText(bytes);
-      const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
-      setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
-      if (intent === 'preview' && (text === undefined || !fits)) setManualPreview(false);
+      // Standalone pastes are UTF-8 text, even when they contain NULs.
+      const text = standalonePaste
+        ? new TextDecoder().decode(bytes)
+        : decodeInlinePreviewText(bytes);
+      const fitsInline = blob.size <= MAX_FILE_PREVIEW_BYTES;
+      // Keep already-bounded standalone pastes available for reopening.
+      const retainText = fitsInline || standalonePaste;
+      setLoaded(text === undefined ? 'binary' : retainText ? { text } : 'oversize');
+      if (intent === 'preview' && (text === undefined || !fitsInline)) setManualPreview(false);
       if (text !== undefined) {
-        if (intent === 'full' || !fits) setViewerText(text);
+        if (intent === 'full' || !fitsInline) setViewerText(text);
         else if (intent === 'auto') setAutoOpened(true);
         else setManualPreview(true);
       }

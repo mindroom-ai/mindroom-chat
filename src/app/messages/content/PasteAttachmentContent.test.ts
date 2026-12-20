@@ -42,11 +42,11 @@ afterEach(() => {
   download.mockReset();
 });
 
-it('keeps compact paste actions, retries on the card and reopens loaded text', async () => {
-  const text = 'Paste\0source';
+it('retries on the card and reopens a paste larger than the inline cap without fetching', async () => {
+  const text = 'Paste\0source'.padEnd(1_224_043, 'x');
   download.mockRejectedValueOnce(new Error('Offline'));
   download.mockImplementationOnce(() => new Response(text).blob());
-  show(1_224_043);
+  show(text.length);
   expect(screen.getByText('Pasted text')).toBeTruthy();
   expect(screen.getByText('1,224,043 characters')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
@@ -60,11 +60,13 @@ it('keeps compact paste actions, retries on the card and reopens loaded text', a
     maxBytes: limit,
   });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog', { name: fileName })).toBeNull();
+  download.mockRejectedValue(new Error('Offline'));
   fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  expect(download).toHaveBeenCalledTimes(2);
   expect(
     screen.getByRole('dialog', { name: fileName }).querySelector('pre code')?.textContent
   ).toBe(text);
-  expect(download).toHaveBeenCalledTimes(2);
 });
 
 it('shows the full preview limit for an advertised oversized paste without fetching', () => {
