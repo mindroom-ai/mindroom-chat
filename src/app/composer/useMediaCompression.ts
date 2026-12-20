@@ -50,8 +50,6 @@ export type UseMediaCompressionOptions = {
   isClaimed: (item: TUploadItem) => boolean;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;
-  syncUploadWatches: () => void;
-  notify: () => void;
 };
 
 type OptsRef = RefObject<UseMediaCompressionOptions>;
@@ -99,8 +97,6 @@ const replaceStagedItem = (
   store.set(targetAtom, { type: 'REPLACE', item: liveItem, replacement });
   if (replacement.file !== liveItem.file) roomUploadAtomFamily.remove(liveItem.file);
   opts.keepNames(roomId);
-  opts.syncUploadWatches();
-  opts.notify();
 };
 
 const createPendingJob = (

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import { isDeepStrictEqual } from 'node:util';
 import { setFileScope } from '@vanilla-extract/css/fileScope';
 import type { createStore as CreateStore } from 'jotai';
@@ -289,7 +290,7 @@ describe('forgetAccountState', () => {
       store,
       '!room:example.org',
       {} as never,
-      { room: { roomId: '!room:example.org' } as never, items: [] },
+      { room: { roomId: '!room:example.org' } as never, batch: claimAttachmentBatch(store, []) },
       disposePendingUpload
     );
     forgotten.forEach(({ atom, module }) => {

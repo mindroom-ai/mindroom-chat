@@ -100,8 +100,6 @@ const renderHook = (
       getRoom: (id: string) => (id === room.roomId ? room : undefined),
     } as unknown as MatrixClient);
   const keepNames = vi.fn();
-  const syncUploadWatches = vi.fn();
-  const notify = vi.fn();
   const ownersRef = { current: new Map<TUploadContent, string | undefined>() };
   const enrolled = new Set<TUploadContent>();
   const getTargetAtom = (targetRoomId: string) => composerUploadItemsAtom(targetRoomId, view);
@@ -129,8 +127,6 @@ const renderHook = (
       isClaimed: (item) => enrolled.has(item.file),
       getTargetAtom,
       keepNames,
-      syncUploadWatches,
-      notify,
     };
     api = useMediaCompression(options);
     return null;
@@ -158,8 +154,6 @@ const renderHook = (
     enrolled,
     getTargetAtom,
     keepNames,
-    syncUploadWatches,
-    notify,
     get api() {
       return api;
     },

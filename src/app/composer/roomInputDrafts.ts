@@ -3,12 +3,18 @@
  * text of its large pastes in IndexedDB), the message being replied to (kept there too), staged
  * attachments (only their names are kept), and a voice message whose send failed.
  */
-import { atom, type createStore, type WritableAtom } from 'jotai';
+import { atom, type createStore, type Getter, type WritableAtom } from 'jotai';
 import {
   hasPendingUploadWork,
   pendingUploadSendsAtom,
   type PendingUploadSend,
 } from './pendingUploadSend';
+import {
+  attachmentClaimRevision,
+  updateBatchItem,
+  updateClaimedItem,
+  type AttachmentBatch,
+} from './roomInputAttachmentAccess';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
@@ -326,7 +332,8 @@ const createMsgDraftAtom = (
     (get) => get(valueAtom) ?? asDraft(readStoredJson(storageKey)),
     (_get, set, draft) => {
       if (draft === refreshBlockedCaption) return;
-      if (draft.length === 0) set(adoptedCaptionBoardAtomFamily(draftKey), undefined);
+      if (draft.length === 0)
+        set(uploadRecoveryAtomFamily(draftKey), (state) => ({ ...state, held: undefined }));
       set(valueAtom, draft);
       set(writtenAtom, draft);
       if (getDraftGeneration(userId) !== generation) return;
@@ -497,7 +504,7 @@ export const clearRoomInputDrafts = (userId: string): void => {
   clearKeptPastes(userId).catch(() => undefined);
   dropAccountEntries(roomIdToMsgDraftAtomFamily, userId);
   dropAccountEntries(writtenMsgDraftAtomFamily, userId);
-  dropAccountEntries(adoptedCaptionBoardAtomFamily, userId);
+  dropAccountEntries(uploadRecoveryAtomFamily, userId);
   homeAskEntryAtomFamily.remove(userId);
   homeAskDestinationAtomFamily.remove(userId);
   homeAskPendingAtomFamily.remove(userId);
@@ -614,56 +621,49 @@ export const restoreKeptReplyDraft = (store: JotaiStore, userId: string, roomId:
 type TUploadListAction =
   | { type: 'PUT'; item: TUploadItem | TUploadItem[] }
   | { type: 'DELETE'; item: TUploadItem | TUploadItem[] }
+  | { type: 'WITHDRAW' | 'DETACH'; files: readonly TUploadContent[] }
   | { type: 'REPLACE'; item: TUploadItem; replacement: TUploadItem }
   | { type: 'RESET' };
 
 const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
-/** Reply for the exact in-memory caption offer, never persisted with the text. */
-export const parkedUploadReplies = new WeakMap<Descendant[], () => IReplyDraft | undefined>();
-
-// One token follows an adopted batch through board moves and item replacement.
-export type AdoptedCaption = { draftKey: string };
-export const adoptedCaptionOf = new WeakMap<TUploadItem, AdoptedCaption>();
-
-export const belongsToAdoptedDraft = (item: TUploadItem, key: string | undefined): boolean => {
-  const owner = adoptedCaptionOf.get(item);
-  return !owner || owner.draftKey === key;
-};
-
 const createUploadListAtom = () => {
   const itemsAtom = atom<TUploadItem[]>([]);
-  const list = atom<TUploadItem[], [TUploadListAction], void>(
+  const list: WritableAtom<TUploadItem[], [TUploadListAction], void> = atom(
     (get) => get(itemsAtom),
     (get, set, action) => {
       const current = get(itemsAtom);
-      if (action.type === 'RESET') {
-        if (current.length > 0) set(itemsAtom, []);
-        return;
-      }
-      if (action.type === 'REPLACE') {
-        set(
-          itemsAtom,
-          current.map((item) => {
-            if (item !== action.item) return item;
-            const token = adoptedCaptionOf.get(item);
-            if (token) adoptedCaptionOf.set(action.replacement, token);
-            return action.replacement;
-          })
-        );
-        return;
-      }
-      const items = toItems(action.item);
       if (action.type === 'PUT') {
-        const added = items.filter((item) => !current.includes(item));
+        const added = toItems(action.item).filter((item) => !current.includes(item));
         if (added.length > 0) set(itemsAtom, [...current, ...added]);
         return;
       }
-      // An item goes when it, or another item for the same file, is removed.
-      const removedFiles = new Set(items.map((item) => item.file));
-      const next = current.filter((item) => !removedFiles.has(item.file));
+      const holds = heldUploadsOnBoard(get, list);
+      const update = (file: TUploadContent, replacement?: TUploadItem) => {
+        // A board transfer or teardown does not withdraw an in-flight delivery.
+        if (action.type !== 'DETACH' && action.type !== 'RESET')
+          updateClaimedItem(file, replacement);
+        holds.forEach(({ batch }) => updateBatchItem(batch, file, replacement));
+      };
+      if (action.type === 'REPLACE') {
+        set(
+          itemsAtom,
+          current.map((item) => (item === action.item ? action.replacement : item))
+        );
+        update(action.item.file, action.replacement);
+        return;
+      }
+      const files =
+        action.type === 'RESET'
+          ? current.map(({ file }) => file)
+          : 'files' in action
+            ? action.files
+            : toItems(action.item).map(({ file }) => file);
+      const removed = new Set(files);
+      const next = current.filter((item) => !removed.has(item.file));
       if (next.length !== current.length) set(itemsAtom, next);
+      files.forEach((file) => update(file));
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.
@@ -680,37 +680,98 @@ export const composerUploadItemsAtom = (roomId: string, view: string | undefined
   roomIdToUploadItemsAtomFamily(composerStateKey(roomId, view));
 export type StagedList = ReturnType<typeof composerUploadItemsAtom>;
 
-/** An adopted caption belongs with its files, not with whichever view happens to show its text. */
-export const adoptedCaptionBoardAtomFamily = atomFamily((_key: string) =>
-  atom<{ board: StagedList; token: AdoptedCaption } | undefined>(undefined)
+export type RecoverableReply = ReplySelection & { taken?: true };
+
+export type RecoveredUpload = {
+  key: string;
+  fragment: Descendant[];
+  batch: AttachmentBatch;
+  reply?: RecoverableReply;
+};
+
+type HeldUpload = RecoveredUpload & { board: StagedList };
+
+// Parked work can wait behind a different offer already held by a composer.
+export const uploadRecoveryAtomFamily = atomFamily((_key: string) =>
+  atom<{ parked?: RecoveredUpload; held?: HeldUpload }>({})
 );
 
-/** Bind the files before exposing the caption and any reply to a mounted composer. */
+const heldUploadsOnBoard = (
+  get: Getter,
+  board: WritableAtom<TUploadItem[], [TUploadListAction], void>
+) =>
+  [...uploadRecoveryAtomFamily.getParams()].flatMap((key) => {
+    const { held } = get(uploadRecoveryAtomFamily(key));
+    return held?.board === board ? [held] : [];
+  });
+
+export const filesHeldForOtherDrafts = (get: Getter, board: StagedList, key?: string) =>
+  new Set(
+    heldUploadsOnBoard(get, board).flatMap((held) =>
+      held.key === key ? [] : get(held.batch.members).map(({ file }) => file)
+    )
+  );
+
+export const parkUploadDraft = (store: JotaiStore, offer: RecoveredUpload) => {
+  const { key, batch, fragment } = offer;
+  const state = uploadRecoveryAtomFamily(key);
+  const previous = store.get(state).parked;
+  const earlierCaption = readBlockedCaption(store, key);
+  if (previous) batch.update([...previous.batch.items, ...batch.items]);
+  const merged =
+    earlierCaption.length && fragment.length
+      ? [...earlierCaption, ...fragment]
+      : earlierCaption.length
+        ? earlierCaption
+        : fragment;
+  store.set(state, (current) => ({
+    ...current,
+    parked: {
+      ...offer,
+      fragment: merged,
+      reply: !earlierCaption.length
+        ? offer.reply
+        : !fragment.length && previous?.fragment === earlierCaption
+          ? previous.reply
+          : undefined,
+    },
+  }));
+  if (fragment.length)
+    store.set(roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(key)), merged);
+};
+
+/** Bind the offer before exposing the shared caption and its precise reply. */
 export const publishAdoptedCaption = (
   store: JotaiStore,
-  draftKey: string,
   board: StagedList,
-  items: readonly TUploadItem[],
-  caption: Descendant[],
+  offer: RecoveredUpload,
   view?: string
 ): void => {
-  const reply = parkedUploadReplies.get(caption)?.();
-  parkedUploadReplies.delete(caption);
-  if (items.length) {
-    const token = { draftKey };
-    items.forEach((item) => adoptedCaptionOf.set(item, token));
-    store.set(adoptedCaptionBoardAtomFamily(draftKey), { board, token });
-  }
-  if (reply) {
+  const { key: draftKey, fragment, batch, reply } = offer;
+  const state = uploadRecoveryAtomFamily(draftKey);
+  store.set(state, (current) => ({
+    ...current,
+    held: batch.items.length ? { ...offer, board } : undefined,
+  }));
+  if (
+    reply &&
+    (reply.taken ||
+      (store.get(reply.atom) === reply.value &&
+        !Array.from(
+          roomIdToReplyDraftAtomFamily.getParams(),
+          roomIdToReplyDraftAtomFamily
+        ).includes(reply.atom)))
+  ) {
+    // A reply left on a live source still belongs to that composer.
     const [, roomId, threadId] = parseDraftKey(draftKey);
     if (typeof roomId === 'string' && typeof threadId === 'string') {
       const owner = voiceComposerKey({ roomId, threadId, threadView: true });
       const target = view ?? registeredBoardView(store.get, owner, board);
       if (target !== undefined)
-        store.set(composerReplyDraftAtom(roomId, target), (current) => current ?? reply);
+        store.set(composerReplyDraftAtom(roomId, target), (current) => current ?? reply.value);
     }
   }
-  store.set(roomIdToMsgDraftAtomFamily(draftKey), caption);
+  store.set(roomIdToMsgDraftAtomFamily(draftKey), fragment);
 };
 
 /** The upload state of a staged file. */
@@ -750,10 +811,9 @@ export const forgetConversationComposerDraft = (
   roomIdToUploadItemsAtomFamily.remove(stateKey);
   roomIdToReplyDraftAtomFamily.remove(stateKey);
   if (!board) return;
-  for (const key of adoptedCaptionBoardAtomFamily.getParams()) {
-    const binding = adoptedCaptionBoardAtomFamily(key);
-    if (store.get(binding)?.board === board) store.set(binding, undefined);
-  }
+  heldUploadsOnBoard(store.get, board).forEach(({ key }) =>
+    store.set(uploadRecoveryAtomFamily(key), (state) => ({ ...state, held: undefined }))
+  );
 };
 
 /** Disposes an app thread's board and reply after its pending sends have been notified. */
@@ -936,7 +996,7 @@ export const composerOfferAtom = (
     const busy =
       (adoptingView === undefined &&
         threadId !== undefined &&
-        get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0) ||
+        Boolean(get(uploadRecoveryAtomFamily(draftKey)).parked?.batch.items.length)) ||
       (adoptingView !== undefined &&
         (get(liveCaptureAtom) !== undefined ||
           (registered.some(({ view }) => view === adoptingView) &&
@@ -949,11 +1009,11 @@ export const composerOfferAtom = (
         const reply = get(replyAtom);
         const ownReply =
           items === board && replyAtom === ignore?.reply?.atom && reply === ignore.reply.value;
+        const otherDraftFiles = filesHeldForOtherDrafts(get, items, draftKey);
         return (
           get(items).some(
-            (item) =>
-              belongsToAdoptedDraft(item, draftKey) &&
-              (items !== board || !ignore?.files?.has(item.file))
+            ({ file }) =>
+              !otherDraftFiles.has(file) && (items !== board || !ignore?.files?.has(file))
           ) ||
           get(items.pendingStaging) ||
           (reply && !ownReply)
@@ -976,6 +1036,9 @@ export const composerOfferAtom = (
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   hasPendingUploadWork(store) ||
+  [...uploadRecoveryAtomFamily.getParams()].some(
+    (key) => store.get(uploadRecoveryAtomFamily(key)).parked?.batch.items.length
+  ) ||
   store.get(liveCaptureAtom) !== undefined ||
   store.get(pendingVoiceSendDraftAtom) !== undefined ||
   store.get(captureDiscardsInFlightAtom) > 0 ||
@@ -1010,9 +1073,10 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   abortAllMediaCompressions();
   dropEveryEntry(roomIdToReplyDraftAtomFamily);
   dropEveryEntry(roomIdToUploadItemsAtomFamily);
-  for (const key of adoptedCaptionBoardAtomFamily.getParams())
-    store.set(adoptedCaptionBoardAtomFamily(key), undefined);
+  for (const key of uploadRecoveryAtomFamily.getParams())
+    store.set(uploadRecoveryAtomFamily(key), {});
   dropEveryEntry(homeAskPendingAtomFamily);
+  store.set(attachmentClaimRevision, 0);
   store.set(voiceAutoSendPendingAtom, false);
   endLiveCapturesOfAccount(store);
   store.get(pendingUploadSendsAtom).forEach((pending) => pending.finish('dispose'));

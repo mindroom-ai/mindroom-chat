@@ -98,6 +98,7 @@ export function PendingSubmissionPane({
   inline?: boolean;
 }) {
   const { t } = useTranslation();
+  const items = useAtomValue(pending.batch.members);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const status = (
     <>
@@ -118,9 +119,9 @@ export function PendingSubmissionPane({
           </Text>
         </div>
       )}
-      {pending.items.length > 0 && (
+      {items.length > 0 && (
         <div>
-          {pending.items.map((item, index) => (
+          {items.map((item, index) => (
             <PendingCard key={index} item={item} />
           ))}
         </div>

@@ -116,7 +116,6 @@ import {
   createRoomUploadItems,
   needsUploadEncryption,
 } from '../matrix/send/roomInputUploadPreparation';
-import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
@@ -1181,7 +1180,7 @@ export function RoomInput({
           fragment: textContent ? composer.snapshotText() : undefined,
           recovery,
         };
-        const release = attachments.access.protectPasteItems(items);
+        const batch = attachments.access.claim(items);
         const pending: PendingUploadSend | undefined = claimPendingUpload(
           store,
           textKey,
@@ -1191,12 +1190,14 @@ export function RoomInput({
             fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
             captionDraft,
-            items,
-            rollback: ({ items: remaining }, stop) => {
-              const { caption, moved } = settleUploadDraft(captionDraft, stop, {
-                origin: attachments.access,
-                files: remaining.map(({ file }) => file),
-              });
+            batch,
+            rollback: (stop) => {
+              const { caption, moved } = settleUploadDraft(
+                captionDraft,
+                stop,
+                attachments.access,
+                batch
+              );
               if (!caption || moved) return;
               if (stop === 'restore' && sameAccount())
                 sessions.restoreText(composerContext, caption);
@@ -1209,10 +1210,9 @@ export function RoomInput({
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
               ask?.onSendingChange?.(false);
             }
-            release();
           }
         );
-        if (!pending) return release();
+        if (!pending) return batch.settle();
         clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
@@ -1227,31 +1227,21 @@ export function RoomInput({
             ? items
             : items.filter((item) => needsUploadEncryption(room, item));
           if (toPrepare.length > 0) {
-            const prep = {
+            const prepared = await attachments.prepareForSend(room, toPrepare, {
+              batch,
               isAborted: () => !pending.active(),
-              onReplace: pending.replace,
               allOrNothing: true,
-            };
-            const { aborted } = await prepareAndUploadDeferredAttachments({
-              room,
-              items: toPrepare,
-              batchItems: items,
-              textContent,
-              prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
-              onPrepared: (prepared) => {
-                if (prepared.length !== toPrepare.length) pending.finish('restore');
-              },
-              uploadItem: (item) =>
-                transport.uploadItem(item).then(
-                  () => item,
-                  () => {
-                    pending.finish('restore');
-                    return undefined;
-                  }
-                ),
-              isAborted: prep.isAborted,
             });
-            if (aborted) return;
+            if (!pending.active()) return;
+            if (prepared.length !== toPrepare.length) return pending.finish('restore');
+            await Promise.all(
+              prepared.map((item) =>
+                transport.uploadItem(item).catch(() => {
+                  pending.finish('restore');
+                })
+              )
+            );
+            if (!pending.active()) return;
           }
           await sessions.startSendSession({
             ...message,
@@ -1259,7 +1249,6 @@ export function RoomInput({
             composerContext,
             beforeSend,
             rootModel: pendingRootModel ?? null,
-            batch: { fileItems: pending.items },
             completeWithinCall: deferredDraft,
             composerAlreadyReset: true,
             onUploadSent: () => {
@@ -1315,10 +1304,8 @@ export function RoomInput({
         let refusedForModel = false;
         const sending = sessions.startSendSession({
           ...message,
-          batch:
-            deferredDraft || modelChange
-              ? { fileItems: [], retryExistingFailures: !modelChange }
-              : undefined,
+          batch: deferredDraft || modelChange ? attachments.access.claim([]) : undefined,
+          retryExistingFailures: !modelChange,
           composerContext: modelChange ? composerContext : undefined,
           beforeSend: modelChange
             ? (sentTo, actualThread) => {

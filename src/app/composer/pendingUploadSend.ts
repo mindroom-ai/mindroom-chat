@@ -2,7 +2,7 @@ import { atom, type createStore } from 'jotai';
 import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
-import type { TUploadItem } from '../matrix/state/upload';
+import type { AttachmentBatch } from './roomInputAttachmentAccess';
 import type { TUploadContent } from '../matrix/matrix';
 import type { UploadDraftRecovery } from './recoverUploadDraft';
 
@@ -29,14 +29,14 @@ export type PendingUploadSend = {
   caption?: string;
   /** One recoverable draft, distinct from the wire caption and its row preview. */
   captionDraft?: SendDraftSnapshot;
-  rollback?: (pending: PendingUploadSend, stop: PendingUploadStop) => void;
-  items: TUploadItem[];
+  rollback?: (stop: PendingUploadStop) => void;
+  batch: AttachmentBatch;
+  expectedCount: number;
   cancellable: boolean;
   active: () => boolean;
   admit: () => boolean;
   cancel: () => void;
   finish: (stop?: PendingUploadStop) => void;
-  replace: (old: TUploadItem, next: TUploadItem) => void;
   /** After handoff the session owns settlement, including after the pending row leaves. */
   abortSession?: (stop: PendingUploadStop) => void;
   promote?: (id: string) => boolean;
@@ -45,7 +45,7 @@ export type PendingUploadSend = {
 export const pendingUploadSendsAtom = atom<ReadonlyMap<string, PendingUploadSend>>(new Map());
 /** Paste recovery owns the remaining files until it publishes the caption or gives it up. */
 export const pendingUploadRecoveryWritesAtom = atom<
-  readonly { key: string; files: readonly TUploadContent[] }[]
+  readonly { key: string; batch: AttachmentBatch }[]
 >([]);
 export const hasPendingUploadWork = (store: ReturnType<typeof createStore>): boolean =>
   store.get(pendingUploadSendsAtom).size > 0 ||
@@ -54,8 +54,8 @@ export const claimedUploadFilesAtom = atom((get) => {
   const sends = get(pendingUploadSendsAtom).values();
   const writes = get(pendingUploadRecoveryWritesAtom);
   return new Set([
-    ...[...sends].flatMap(({ items }) => items.map(({ file }) => file)),
-    ...writes.flatMap(({ files }) => files),
+    ...[...sends].flatMap(({ batch }) => get(batch.members).map(({ file }) => file)),
+    ...writes.flatMap(({ batch }) => get(batch.members).map(({ file }) => file)),
   ]);
 });
 
@@ -65,7 +65,7 @@ export const claimPendingUpload = (
   mx: MatrixClient,
   details: Pick<
     PendingUploadSend,
-    'room' | 'caption' | 'items' | 'fromCompact' | 'rollback' | 'captionDraft'
+    'room' | 'caption' | 'batch' | 'fromCompact' | 'rollback' | 'captionDraft'
   >,
   onFinish: (stop?: PendingUploadStop, restoredCaption?: Descendant[]) => void
 ): PendingUploadSend | undefined => {
@@ -78,6 +78,7 @@ export const claimPendingUpload = (
   };
   const pending: PendingUploadSend = {
     ...details,
+    expectedCount: details.batch.items.length,
     cancellable: true,
     active: () => store.get(pendingUploadSendsAtom).get(key) === pending,
     admit: () => {
@@ -96,16 +97,12 @@ export const claimPendingUpload = (
       unhook();
       const restore = stop && !pending.abortSession;
       if (stop) pending.abortSession?.(stop);
-      if (restore && pending.rollback) pending.rollback(pending, stop);
+      if (restore && pending.rollback) pending.rollback(stop);
+      else if (!pending.abortSession) pending.batch.settle();
       const fragment =
         restore && !pending.rollback ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
       if (fragment) onFinish(stop, fragment);
       else onFinish(stop);
-    },
-    replace: (old, next) => {
-      if (!pending.active()) return;
-      pending.items = pending.items.map((item) => (item.file === old.file ? next : item));
-      publish(pending);
     },
   };
   const unhook = onClientClose(mx, () => pending.finish('dispose'));

@@ -1,5 +1,5 @@
 import { Icon, Icons, config } from 'folds';
-import { Provider, createStore } from 'jotai';
+import { Provider, createStore, getDefaultStore } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { withCssRules } from '../../test/utils/cssRules';
 import { bytesToSize } from '../lib/common';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
+import { claimAttachmentBatch } from './roomInputAttachmentAccess';
 import type { PendingUploadSend } from './pendingUploadSend';
 import { PendingSubmissionPane } from './PendingSubmissionPane';
 import * as css from './PendingSubmissionPane.css';
@@ -17,13 +18,13 @@ const client = createClient({ baseUrl: 'https://example.org' });
 const pending: PendingUploadSend = {
   room: new Room('!room:example.org', client, '@viewer:example.org'),
   caption: 'Example caption',
-  items: [],
+  batch: claimAttachmentBatch(getDefaultStore(), []),
+  expectedCount: 0,
   cancellable: true,
   active: () => true,
   admit: () => true,
   cancel: vi.fn(),
   finish: vi.fn(),
-  replace: vi.fn(),
 };
 
 let tree: ReactTestRenderer;
@@ -93,9 +94,9 @@ describe('PendingSubmissionPane', () => {
           <PendingSubmissionPane
             pending={{
               ...pending,
-              items: [
+              batch: claimAttachmentBatch(store, [
                 { file, originalFile, encInfo: undefined, metadata: { markedAsSpoiler: false } },
-              ],
+              ]),
             }}
           />
         </Provider>

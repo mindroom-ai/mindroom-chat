@@ -1,4 +1,11 @@
 // @vitest-environment jsdom
+import {
+  claimAttachmentBatch,
+  isAttachmentClaimed,
+  updateBatchItem,
+} from '../roomInputAttachmentAccess';
+import { composerUploadItemsAtom } from '../roomInputDrafts';
+import type { Upload } from '../../matrix/state/upload';
 import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
@@ -312,34 +319,44 @@ const expectFailed = async (
   );
 };
 
-const makeAttachmentAccess = (staged: TUploadItem[] = []) => {
-  let enrolled: TUploadItem[] = [];
+const makeAttachmentAccess = (
+  staged: TUploadItem[] = [],
+  store = createStore(),
+  upload: RoomInputAttachmentAccess['upload'] = (file) => store.get(roomUploadAtomFamily(file)),
+  detachOnClaim = false
+) => {
+  const board = composerUploadItemsAtom('!dictation-attachments:example.org', undefined);
+  store.set(board, { type: 'PUT', item: staged });
+  const batches: ReturnType<typeof claimAttachmentBatch>[] = [];
   const access: RoomInputAttachmentAccess = {
     snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
-      staged: staged.filter(
-        (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
-      ),
-      enrolled: [...enrolled],
-      uploads: staged.map((i) => ({ file: i.file, status: UploadStatus.Idle })),
+      staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item.file)),
+      uploads: store.get(board).flatMap(({ file }) => upload(file) ?? []),
     }),
-    append: vi.fn((_roomId, items) => {
-      staged = [...staged, ...items];
-    }),
-    remove: vi.fn((_roomId, files) => {
-      staged = staged.filter((i) => !files.includes(i.file));
-      enrolled = enrolled.filter((i) => !files.includes(i.file));
-    }),
-    release: vi.fn(),
-    enroll: vi.fn((items) => {
-      enrolled = [...enrolled, ...items];
-    }),
-    clearEnrollment: vi.fn((files) => {
-      enrolled = enrolled.filter((i) => !files.includes(i.file));
-    }),
+    upload,
+    append: vi.fn((_roomId, items) => store.set(board, { type: 'PUT', item: items })),
+    remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
+    release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
+    claim: (items) => {
+      const batch = claimAttachmentBatch(store, items, access);
+      batches.push(batch);
+      if (detachOnClaim)
+        access.release(
+          '',
+          items.map(({ file }) => file)
+        );
+      return batch;
+    },
     protectPasteItems: () => () => undefined,
-    subscribe: () => () => undefined,
+    subscribe: (listener) => store.sub(board, listener),
   };
-  return { access, getEnrolled: () => enrolled };
+  return {
+    access,
+    getStaged: () => store.get(board),
+    getEnrolled: () => batches.filter((batch) => batch.active()).flatMap((batch) => batch.items),
+    replace: (item: TUploadItem, replacement: TUploadItem) =>
+      store.set(board, { type: 'REPLACE', item, replacement }),
+  };
 };
 
 const renderRealSendControllerHarness = (opts: {
@@ -348,7 +365,7 @@ const renderRealSendControllerHarness = (opts: {
   initialStaged?: TUploadItem[];
   enrollRemovesFromStaged?: boolean;
   sendMessage?: ReturnType<typeof vi.fn>;
-  getUploads?: () => unknown[];
+  getUploads?: () => Upload[];
   buildUploadMessageContent?: (item: TUploadItem, mxc: string) => Promise<Record<string, unknown>>;
   restoreComposerFallbackForRoom?: (
     roomId: string,
@@ -377,56 +394,15 @@ const renderRealSendControllerHarness = (opts: {
     cancelPendingEvent: vi.fn(),
   } as unknown as MatrixClient;
 
-  let staged: TUploadItem[] = [...(opts.initialStaged ?? [])];
-  let enrolled: TUploadItem[] = [];
-  const listeners = new Set<() => void>();
-  const notify = () => listeners.forEach((fn) => fn());
-  const access: RoomInputAttachmentAccess = {
-    snapshot: (roomId, unclaimedOnly = roomId === undefined) => {
-      const tracked = [
-        ...staged,
-        ...enrolled.filter((item) => !staged.some((sItem) => sItem.file === item.file)),
-      ];
-      return {
-        staged: staged.filter(
-          (item) => !unclaimedOnly || !enrolled.some((held) => held.file === item.file)
-        ),
-        enrolled: [...enrolled],
-        uploads: (opts.getUploads
-          ? opts.getUploads()
-          : tracked.map((item) => store.get(roomUploadAtomFamily(item.file)))) as never,
-      };
-    },
-    enroll: (items) => {
-      const next = items.filter((item) => !enrolled.some((e) => e.file === item.file));
-      enrolled = [...enrolled, ...next];
-      if (opts.enrollRemovesFromStaged) {
-        staged = staged.filter((item) => !next.some((e) => e.file === item.file));
-      }
-    },
-    clearEnrollment: (files) => {
-      enrolled = enrolled.filter((item) => !files.includes(item.file));
-    },
-    append: (_r, items) => {
-      const next = items.filter((item) => !staged.some((sItem) => sItem.file === item.file));
-      staged = [...staged, ...next];
-      notify();
-    },
-    remove: (_r, files) => {
-      staged = staged.filter((item) => !files.includes(item.file));
-      enrolled = enrolled.filter((item) => !files.includes(item.file));
-      notify();
-    },
-    release: (_r, files) => {
-      staged = staged.filter((item) => !files.includes(item.file));
-      notify();
-    },
-    protectPasteItems: () => () => undefined,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
+  const { access, getStaged } = makeAttachmentAccess(
+    opts.initialStaged,
+    store,
+    (file) =>
+      opts.getUploads
+        ? opts.getUploads().find((upload) => upload.file === file)
+        : store.get(roomUploadAtomFamily(file)),
+    opts.enrollRemovesFromStaged
+  );
 
   const editor = withInlineElements(createEditor());
   editor.children = makeDoc();
@@ -471,7 +447,7 @@ const renderRealSendControllerHarness = (opts: {
     view,
     mountHost,
     getController: () => controller,
-    getStaged: () => staged,
+    getStaged,
   };
 };
 
@@ -480,12 +456,16 @@ const makeStartInput = (
     store: ReturnType<typeof createStore>;
     session: DictationSession;
     room?: Room;
+    stagedSnapshot?: TUploadItem[];
   }
 ): StartDetachedDictationSendInput => {
   const room = overrides.room ?? makeRoom();
   const threadId = overrides.sendContext?.threadId;
   const ownerKey =
     overrides.ownerKey ?? getRoomInputDraftKey('@alice:example.org', room.roomId, threadId);
+  const { stagedSnapshot = [], ...params } = overrides;
+  const attachments =
+    params.attachments ?? makeAttachmentAccess(stagedSnapshot, params.store).access;
   return {
     mx: { getRoom: vi.fn(() => room) } as unknown as MatrixClient,
     ownerKey,
@@ -503,8 +483,7 @@ const makeStartInput = (
     docSnapshot: makeDoc(),
     savedSelection: null,
     pendingMarks: null,
-    stagedSnapshot: [],
-    tracksEnrollment: false,
+    batch: attachments.claim(stagedSnapshot),
     midTurnMode: 'auto',
     explicitMidTurnMode: false,
     isMarkdown: true,
@@ -512,11 +491,11 @@ const makeStartInput = (
     parseCommands: true,
     commandsSnapshot: {},
     mindroomCommands: [],
-    attachments: makeAttachmentAccess().access,
+    attachments,
     sessions: { startSendSession: vi.fn(async () => undefined), restoreText: vi.fn() },
     restoreReplyDraft: vi.fn(),
     createVoiceUploadItems: defaultCreateVoiceUploadItems(),
-    ...overrides,
+    ...params,
   };
 };
 
@@ -793,7 +772,7 @@ describe('dictationSendHandoff', () => {
 
     expect(session.finish).toHaveBeenCalledTimes(1);
     expect(store.get(detachedDictationSendsAtom).get(keyA)?.status).toBe('sending');
-    expect(access.enroll).toHaveBeenCalledWith([fileItem]);
+    expect(access.snapshot().staged).not.toContain(fileItem);
     expect(uploadItem).toHaveBeenCalledWith(fileItem);
     expect(resetComposer).toHaveBeenCalledTimes(1);
     expect(stopTyping).toHaveBeenCalledTimes(1);
@@ -813,7 +792,7 @@ describe('dictationSendHandoff', () => {
     expect(call.textContent?.formatted_body).toContain('<strong>check this photo</strong>');
     expect(call.textContent?.['m.mentions']?.user_ids).toContain('@bob:example.org');
     expect(call.textContent?.[MID_TURN_MODE_KEY]).toBe('steer');
-    expect(call.batch?.fileItems).toEqual([fileItem]);
+    expect(call.batch?.items).toEqual([fileItem]);
     expect(call.context?.threadId).toBe('$threadA');
   });
 
@@ -843,7 +822,6 @@ describe('dictationSendHandoff', () => {
       async () => undefined
     );
     const acc1 = makeAttachmentAccess([fileItem]);
-    acc1.access.enroll([fileItem]);
     startDetachedDictationSend(
       makeStartInput({
         store,
@@ -862,7 +840,6 @@ describe('dictationSendHandoff', () => {
         composerContext: { roomId: room.roomId, threadId: '$threadA' },
         docSnapshot: makeDoc('Intro'),
         stagedSnapshot: [fileItem],
-        tracksEnrollment: true,
         attachments: acc1.access,
         sessions: { startSendSession, restoreText: vi.fn() },
       })
@@ -950,7 +927,7 @@ describe('dictationSendHandoff', () => {
     expect(startSendSession).toHaveBeenCalledWith(
       expect.objectContaining({
         textContent: expect.objectContaining({ body: 'Intro retried body' }),
-        batch: { fileItems: [fileItem] },
+        batch: expect.objectContaining({ items: [fileItem] }),
       })
     );
 
@@ -988,7 +965,6 @@ describe('dictationSendHandoff', () => {
       restoreReply.mockClear();
       restoreAttachments.mockClear();
       const acc3 = makeAttachmentAccess([fileItem]);
-      acc3.access.enroll([fileItem]);
       startDetachedDictationSend(
         makeStartInput({
           store,
@@ -1005,7 +981,6 @@ describe('dictationSendHandoff', () => {
           },
           docSnapshot: makeDoc('Original draft'),
           stagedSnapshot: [fileItem],
-          tracksEnrollment: true,
           attachments: acc3.access,
           restoreReplyDraft: restoreReply,
         })
@@ -1064,7 +1039,6 @@ describe('dictationSendHandoff', () => {
       const send = makeMockSession('recording', journalId);
       const item = makeFileItem('sample.txt');
       const { access, getEnrolled } = makeAttachmentAccess([item]);
-      access.enroll([item]);
       const rootModel = threadModelContent('@sample:example.org', 'DEV1', 'fast@high');
       const replyDraft = {
         userId: '@sample:example.org',
@@ -1079,7 +1053,6 @@ describe('dictationSendHandoff', () => {
         docSnapshot: makeDoc('Original sample'),
         attachments: access,
         stagedSnapshot: [item],
-        tracksEnrollment: true,
         rootModel,
         restoreRootModelDraft: vi.fn(),
         ask: { ...HOME_ASK, onSendingChange },
@@ -1176,10 +1149,8 @@ describe('dictationSendHandoff', () => {
       input.docSnapshot[0]
     );
     expect(uploadItem).not.toHaveBeenCalled();
-    expect(input.attachments.clearEnrollment).not.toHaveBeenCalledWith([
-      item.file,
-      replacement.file,
-    ]);
+    expect(input.batch.active()).toBe(false);
+    expect(input.batch.items).toEqual([item]);
     expect(input.sessions.startSendSession).not.toHaveBeenCalled();
     expect(mocks.releaseCapture).not.toHaveBeenCalled();
   });
@@ -1240,32 +1211,35 @@ describe('dictationSendHandoff', () => {
       session: send.session,
       attachments: access,
       stagedSnapshot: [first, second],
-      tracksEnrollment: true,
       deferredDraft: true,
       prepareAttachmentsForSend: prepareForSend,
       uploadItem,
     });
     await act(async () => {
       access.append(room.roomId, [first, second]);
-      access.enroll([first, second]);
       startDetachedDictationSend(input);
       send.resolveFinish({ status: 'completed', text: 'Sample transcript' });
     });
     expect(prepare).toHaveBeenNthCalledWith(2, [second.originalFile], room, expect.any(Function));
-    expect(access.snapshot().enrolled[0]?.file).toBe(encryptedFirst.file);
+    expect(input.batch.items[0]?.file).toBe(encryptedFirst.file);
 
     await act(async () => getDetached(store, input.ownerKey)!.discard());
     expect(getDetached(store, input.ownerKey)).toBeUndefined();
-    expect(access.snapshot().enrolled).toEqual([]);
+    expect(input.batch.active()).toBe(false);
 
     // The next Send can claim the first file while the cancelled preparation is still pending.
-    act(() => access.enroll([encryptedFirst]));
+    let next!: ReturnType<typeof claimAttachmentBatch>;
+    act(() => {
+      next = access.claim([encryptedFirst]);
+    });
     await act(async () => preparingSecond.resolve([encrypt(second)]));
-    const { staged, enrolled } = access.snapshot(room.roomId);
+    const { staged } = access.snapshot(room.roomId);
     expect(staged).toHaveLength(2);
     expect(staged[0]?.file).toBe(encryptedFirst.file);
     expect(staged[1]?.file).toBe(second.file);
-    expect(enrolled).toEqual([encryptedFirst]);
+    expect(next.items).toEqual([encryptedFirst]);
+    expect(access.snapshot().staged.map(({ file }) => file)).not.toContain(encryptedFirst.file);
+    act(() => next.settle());
     expect(uploadItem).not.toHaveBeenCalled();
     expect(input.sessions.startSendSession).not.toHaveBeenCalled();
   });
@@ -1392,9 +1366,9 @@ describe('dictationSendHandoff', () => {
       const put = deferred<void>();
       const handoff = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
         await put.promise;
-        if (accepted) options?.onUploadSent?.(item.file);
+        if (accepted) options?.onUploadSent?.(item);
         if (lastDelivery === 'voice' || lastDelivery === 'caption') {
-          options?.onUploadSent?.(voiceItem.file);
+          options?.onUploadSent?.(voiceItem);
         }
         if (lastDelivery === 'caption') {
           options?.onTextConsumed?.();
@@ -1434,7 +1408,7 @@ describe('dictationSendHandoff', () => {
         await act(async () => send.resolveFinish({ status: 'completed', text: transcript }));
       }
       await vi.waitFor(() => expect(handoff).toHaveBeenCalledOnce());
-      expect(handoff.mock.calls[0]![0]?.batch?.fileItems).toContain(item);
+      expect(handoff.mock.calls[0]![0]?.batch?.items).toContain(item);
       if (ownerChange === 'replacement device') {
         putSession({ ...aliceLogin, deviceId: 'REPLACEMENT' });
       } else if (ownerChange) {
@@ -1603,10 +1577,14 @@ describe('dictationSendHandoff', () => {
     };
     const encRoom = makeRoom('!enc:example.org', 'Encrypted', true);
     expect(encRoom.hasEncryptionStateEvent()).toBe(true);
-    const { access: askAttachments, getEnrolled: getAskEnrolled } = makeAttachmentAccess([askItem]);
+    const {
+      access: askAttachments,
+      getEnrolled: getAskEnrolled,
+      replace: replaceAskItem,
+    } = makeAttachmentAccess([askItem]);
     const uploadAskItem = vi.fn(async () => 'mxc://example.org/enc-note');
     const prepareAttachmentsForSend = vi.fn(async (_r: Room, _items: TUploadItem[]) => {
-      askAttachments.append(encRoom.roomId, [encAskItem]);
+      replaceAskItem(askItem, encAskItem);
       return [encAskItem];
     });
     const sAsk = makeMockSession();
@@ -1658,13 +1636,13 @@ describe('dictationSendHandoff', () => {
     });
     expect(prepareAttachmentsForSend).toHaveBeenCalledWith(encRoom, [askItem], {
       isAborted: expect.any(Function),
-      onReplace: expect.any(Function),
+      batch: expect.any(Object),
     });
     expect(uploadAskItem).toHaveBeenCalledWith(encAskItem);
     expect(startSendSession.mock.calls[0]![0]!.textContent?.['m.mentions']?.user_ids).toContain(
       '@mindroom_helper:example.org'
     );
-    expect(startSendSession.mock.calls[0]![0]!.batch?.fileItems).toEqual([encAskItem]);
+    expect(startSendSession.mock.calls[0]![0]!.batch?.items).toEqual([encAskItem]);
     expect(startSendSession.mock.calls[0]![0]!.completeWithinCall).toBe(true);
     expect(dismissLostNotices).toHaveBeenCalledTimes(1);
     expect(onLocalEcho).toHaveBeenCalledWith('~!room:txn1', encRoom);
@@ -1688,7 +1666,7 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
     });
     expect(startSendSession.mock.calls[1]![0]!.textContent).toBeUndefined();
-    expect(startSendSession.mock.calls[1]![0]!.batch?.fileItems).toEqual([askItem]);
+    expect(startSendSession.mock.calls[1]![0]!.batch?.items).toEqual([askItem]);
 
     // Home Finish & Send: when a large-paste file fails upload, do not send text with a dangling marker.
     const pasteMeta = {
@@ -1855,7 +1833,7 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
     });
     expect(startSendSession).toHaveBeenCalledWith(
-      expect.objectContaining({ batch: { fileItems: [] } })
+      expect.objectContaining({ batch: expect.objectContaining({ items: [] }) })
     );
     expect(latest.blocksSubmit).toBe(false);
     expect(latest.getLiveStatus()).toBe('idle');
@@ -2046,7 +2024,7 @@ describe('dictationSendHandoff', () => {
     expect(startSendSession).toHaveBeenCalledWith(
       expect.objectContaining({
         textContent: expect.objectContaining({ body: 'Thread B message only' }),
-        batch: { fileItems: [] },
+        batch: expect.objectContaining({ items: [] }),
         context: expect.objectContaining({ threadId: '$threadB' }),
       })
     );
@@ -2063,7 +2041,7 @@ describe('dictationSendHandoff', () => {
     expect(startSendSession.mock.calls[1]![0]).toEqual(
       expect.objectContaining({
         textContent: expect.objectContaining({ body: 'Thread A retry with file' }),
-        batch: { fileItems: [fileItemA] },
+        batch: expect.objectContaining({ items: [fileItemA] }),
         context: expect.objectContaining({ threadId: '$threadA' }),
       })
     );
@@ -2135,15 +2113,13 @@ describe('dictationSendHandoff', () => {
     const speech = makeMockSession();
     const item = makeFileItem('notes.txt');
     const { access } = makeAttachmentAccess([item]);
-    access.enroll([item]);
     restoreReplyDraft.mockClear();
     startDetachedDictationSend({
       ...input,
       session: speech.session,
       rootModel: undefined,
       docSnapshot: makeDoc('/bogus'),
-      stagedSnapshot: [item],
-      tracksEnrollment: true,
+      batch: access.claim([item]),
       attachments: access,
     });
     expect(store.get(detachedDictationErrorAtom)).toBe(notice);
@@ -2439,7 +2415,7 @@ describe('dictationSendHandoff', () => {
   it('keeps dictation journal alive through real useRoomInputSendSessionController pending upload until text sends or fallback restores', async () => {
     const roomId = '!attach:example.org';
     const fileItem = makeFileItem('spec.pdf', 'application/pdf', 'pdf');
-    let currentUploads: unknown[] = [
+    let currentUploads: Upload[] = [
       {
         file: fileItem.file,
         status: UploadStatus.Loading,
@@ -2467,7 +2443,6 @@ describe('dictationSendHandoff', () => {
         session: sAttach.session,
         ownerKey: key,
         stagedSnapshot: [fileItem],
-        tracksEnrollment: true,
         attachments: access,
         sessions: {
           startSendSession: getController().startSendSession,
@@ -2475,7 +2450,6 @@ describe('dictationSendHandoff', () => {
         },
       })
     );
-    access.enroll([fileItem]);
 
     await act(async () => {
       sAttach.resolveFinish({
@@ -2710,7 +2684,9 @@ describe('dictationSendHandoff', () => {
         await act(async () => captionDelivery.resolve({ event_id: '$sent' }));
       }
       expect(sessions.hasActiveSendSession()).toBe(false);
-      expect(access.snapshot(roomId).enrolled).toEqual([]);
+      expect(access.snapshot(roomId).staged.some(({ file }) => isAttachmentClaimed(file))).toBe(
+        false
+      );
       expect(unwatch).toHaveBeenCalledOnce();
       const journalEnd = captionSent ? mocks.deleteCapture : mocks.releaseCapture;
       expect(journalEnd).toHaveBeenCalledExactlyOnceWith(journalId);
@@ -2759,25 +2735,7 @@ describe('dictationSendHandoff', () => {
       metadata: { markedAsSpoiler: false },
     };
     const staged: TUploadItem[] = [placeholder, readyItem];
-    let enrolled: TUploadItem[] = [];
-    const attachments: RoomInputAttachmentAccess = {
-      snapshot: () => ({
-        staged,
-        enrolled: [...enrolled],
-        uploads: staged.map((i) => ({ file: i.file, status: UploadStatus.Idle })),
-      }),
-      append: vi.fn(),
-      remove: vi.fn(),
-      release: vi.fn(),
-      enroll: vi.fn((items) => {
-        enrolled = [...enrolled, ...items];
-      }),
-      clearEnrollment: vi.fn((files) => {
-        enrolled = enrolled.filter((i) => !files.includes(i.file));
-      }),
-      protectPasteItems: () => () => undefined,
-      subscribe: () => () => undefined,
-    };
+    const { access: attachments, getEnrolled } = makeAttachmentAccess(staged, store);
 
     const uploadItem = vi.fn(async () => 'mxc://example.org/shot');
     const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
@@ -2810,7 +2768,7 @@ describe('dictationSendHandoff', () => {
       stopTyping: vi.fn(),
     });
 
-    expect(enrolled).toEqual([readyItem]);
+    expect(getEnrolled()).toEqual([readyItem]);
     expect(uploadItem).toHaveBeenCalledTimes(1);
     expect(uploadItem).toHaveBeenCalledWith(readyItem);
 
@@ -2819,7 +2777,7 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
     });
     await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([readyItem]);
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([readyItem]);
   });
 
   it('sends failed detached dictation as voice with companion text, missingAudioPartialText, attachment, rootModel, and midTurnMode, settling journal on composer handoff', async () => {
@@ -2904,7 +2862,7 @@ describe('dictationSendHandoff', () => {
     });
     expect(capturedOpts?.capturedDraft?.fragment).toEqual(makeDoc('Prefix: Earlier pruned words.'));
     expect(capturedOpts?.context?.roomId).toBe(room.roomId);
-    expect(capturedOpts?.batch?.fileItems).toEqual([companionItem, voiceItem]);
+    expect(capturedOpts?.batch?.items).toEqual([companionItem, voiceItem]);
 
     // Normal room settles the dictation journal immediately on composer handoff (matching Attach as voice),
     // clears live session & detached entry, and leaves upload atom ownership with the composer board.
@@ -2965,7 +2923,6 @@ describe('dictationSendHandoff', () => {
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
     const companionItem = makeFileItem('notes.txt', 'text/plain', 'doc');
     const { access } = makeAttachmentAccess([companionItem]);
-    access.enroll([companionItem]);
     store.set(roomUploadAtomFamily(companionItem.file), { mxc: 'mxc://example.org/notes' });
 
     const { voiceAudio, voiceItem } = makeVoiceFixture({ duration: 2_000 });
@@ -2993,10 +2950,10 @@ describe('dictationSendHandoff', () => {
       if (sendAttempt === 1) {
         await handoff.promise;
         // Simulate real useRoomInputSendSessionController clearing enrollments on failFast error.
-        access.clearEnrollment((opts?.batch?.fileItems ?? []).map((item) => item.file));
+        opts?.batch?.settle();
         throw new Error('Homeserver 500');
       }
-      opts?.onUploadSent?.(voiceItem.file);
+      opts?.onUploadSent?.(voiceItem);
     });
 
     const replyDraft: IReplyDraft = {
@@ -3021,7 +2978,6 @@ describe('dictationSendHandoff', () => {
           signalBridgedRoom: false,
         },
         stagedSnapshot: [companionItem],
-        tracksEnrollment: true,
         attachments: access,
         ask: { ...HOME_ASK, onSendingChange },
         sessions: { startSendSession, restoreText: vi.fn() },
@@ -3053,10 +3009,7 @@ describe('dictationSendHandoff', () => {
     // 4. Retry succeeds -> sends both companion + voice, deletes journal, clears entry, ends ask sending.
     getDetached(store, key)!.sendAsVoice();
     await vi.waitFor(() => expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false));
-    expect(startSendSession.mock.calls[1]?.[0]?.batch?.fileItems).toEqual([
-      companionItem,
-      voiceItem,
-    ]);
+    expect(startSendSession.mock.calls[1]?.[0]?.batch?.items).toEqual([companionItem, voiceItem]);
     expect(startSendSession.mock.calls[1]?.[0]?.context?.replyDraft).toEqual(replyDraft);
     expect(s.session.completeVoiceFallback).toHaveBeenCalledTimes(1);
     expect(mocks.deleteCapture).toHaveBeenCalledWith('j-voice-retry');
@@ -3076,7 +3029,7 @@ describe('dictationSendHandoff', () => {
     const s1 = makeMockSession('recording', 'j-trailing-text-fail', voiceAudio);
     const restoreText = vi.fn();
     const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      opts?.onUploadSent?.(voiceItem.file);
+      opts?.onUploadSent?.(voiceItem);
       throw new Error('Trailing caption failed');
     });
     startDetachedDictationSend(
@@ -3151,7 +3104,7 @@ describe('dictationSendHandoff', () => {
       const journalId = 'journal-all-threads-voice-caption';
       const send = makeMockSession('recording', journalId, voiceAudio);
       const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
-        options?.onUploadSent?.(voiceItem.file);
+        options?.onUploadSent?.(voiceItem);
         await captionGate.promise;
         if (outcome === 'failure') throw new Error('Trailing caption failed');
       });
@@ -3222,7 +3175,6 @@ describe('dictationSendHandoff', () => {
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
     const companionItem = makeFileItem('a.txt', 'text/plain', 'a');
     const { access } = makeAttachmentAccess([companionItem]);
-    access.enroll([companionItem]);
     store.set(roomUploadAtomFamily(companionItem.file), { mxc: 'mxc://example.org/a' });
 
     const { voiceAudio, createVoiceUploadItems } = makeVoiceFixture({
@@ -3233,7 +3185,7 @@ describe('dictationSendHandoff', () => {
     const onSendingChange = vi.fn();
     // Resolves early without ever invoking onUploadSent(voiceItem.file).
     const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      access.clearEnrollment((opts?.batch?.fileItems ?? []).map((item) => item.file));
+      opts?.batch?.settle();
     });
 
     startDetachedDictationSend(
@@ -3243,7 +3195,6 @@ describe('dictationSendHandoff', () => {
         session: s.session,
         ownerKey: key,
         stagedSnapshot: [companionItem],
-        tracksEnrollment: true,
         attachments: access,
         ask: { ...HOME_ASK, onSendingChange },
         sessions: { startSendSession, restoreText: vi.fn() },
@@ -3303,7 +3254,6 @@ describe('dictationSendHandoff', () => {
       });
       const companionItem = makeFileItem('x.txt');
       const { access, getEnrolled } = makeAttachmentAccess([companionItem]);
-      access.enroll([companionItem]);
       const s = makeMockSession('recording', journalId, voiceAudio);
       const createVoiceUploadItems = vi.fn(async () => []);
       const uploadItem = vi.fn(async () => 'mxc://never');
@@ -3317,7 +3267,6 @@ describe('dictationSendHandoff', () => {
           ownerKey: key,
           docSnapshot: makeDoc(doc),
           stagedSnapshot: [companionItem],
-          tracksEnrollment: true,
           commandsSnapshot,
           attachments: access,
           sessions: { startSendSession, restoreText: vi.fn() },
@@ -3376,7 +3325,6 @@ describe('dictationSendHandoff', () => {
 
     const key = getRoomInputDraftKey('@alice:example.org', roomId);
     const s = makeMockSession('recording', 'j-thread-voice', voiceAudio);
-    access.enroll([photoItem]);
     startDetachedDictationSend(
       makeStartInput({
         store,
@@ -3385,7 +3333,6 @@ describe('dictationSendHandoff', () => {
         session: s.session,
         ownerKey: key,
         stagedSnapshot: [photoItem],
-        tracksEnrollment: true,
         attachments: access,
         sessions: {
           startSendSession: getController().startSendSession,
@@ -3566,8 +3513,7 @@ describe('dictationSendHandoff', () => {
       const room = makeRoom('!failed-pdf:example.org', 'Failed PDF', !home);
       const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
       const pdfItem = makeFileItem('huge.pdf', 'application/pdf', 'big-pdf');
-      const { access } = makeAttachmentAccess([pdfItem]);
-      access.enroll([pdfItem]);
+      const { access, replace } = makeAttachmentAccess([pdfItem]);
 
       const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
         name: 'voice.wav',
@@ -3575,19 +3521,16 @@ describe('dictationSendHandoff', () => {
       const s = makeMockSession('recording', 'j-home-oversized', voiceAudio);
       const prepareAttachmentsForSend = vi.fn<
         NonNullable<StartDetachedDictationSendInput['prepareAttachmentsForSend']>
-      >(async (_room, _items, options) => {
+      >(async () => {
         if (!home) {
           const failed = { ...pdfItem, prepError: new MatrixError({ error: 'Encryption failed' }) };
-          // Failed encryption replaces the staged item and drops its enrollment.
-          access.remove(room.roomId, [pdfItem.file]);
-          access.append(room.roomId, [failed]);
-          options?.onReplace?.(pdfItem, failed);
+          replace(pdfItem, failed);
         }
         return [];
       });
       const uploadItem = vi.fn(async () => 'mxc://example.org/voice');
       const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-        opts?.onUploadSent?.(voiceItem.file);
+        opts?.onUploadSent?.(voiceItem);
       });
 
       startDetachedDictationSend(
@@ -3597,7 +3540,6 @@ describe('dictationSendHandoff', () => {
           session: s.session,
           ownerKey: key,
           stagedSnapshot: [pdfItem],
-          tracksEnrollment: true,
           attachments: access,
           ask: home ? HOME_ASK : undefined,
           prepareAttachmentsForSend,
@@ -3626,7 +3568,7 @@ describe('dictationSendHandoff', () => {
       expect(createVoiceUploadItems).toHaveBeenCalledTimes(1);
       expect(uploadItem).toHaveBeenCalledTimes(1);
       expect(uploadItem).toHaveBeenCalledWith(voiceItem);
-      expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([voiceItem]);
       expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
     }
   );
@@ -3641,7 +3583,6 @@ describe('dictationSendHandoff', () => {
         kind === 'home' ? getHomeAskDraftKey(userId) : getRoomInputDraftKey(userId, room.roomId);
       const photoItem = makeFileItem('photo.png', 'image/png', 'img');
       const { access } = makeAttachmentAccess([photoItem]);
-      access.enroll([photoItem]);
 
       const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
         name: 'voice.wav',
@@ -3653,16 +3594,18 @@ describe('dictationSendHandoff', () => {
       const onSendingChange = vi.fn();
       const onLocalEcho = vi.fn();
 
-      let sendAttempt = 0;
+      const attempted: TUploadItem[][] = [];
       const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-        if ((sendAttempt += 1) === 1) {
+        attempted.push(opts?.batch?.items ?? []);
+        if (attempted.length === 1) {
           // Even if a local echo (~room:txn) fires first, createdThreadId must record ONLY the
           // real server rootEventId from onUploadSent.
           opts?.onLocalEchoCreated?.('~home-partial:txn-1', room);
-          opts?.onUploadSent?.(photoItem.file, '$root-home-photo');
+          if (opts?.batch) updateBatchItem(opts.batch, photoItem.file);
+          opts?.onUploadSent?.(photoItem, '$root-home-photo');
           throw new Error('Voice send 503');
         }
-        opts?.onUploadSent?.(voiceItem.file, '$root-home-photo');
+        opts?.onUploadSent?.(voiceItem, '$root-home-photo');
       });
 
       startDetachedDictationSend(
@@ -3672,7 +3615,6 @@ describe('dictationSendHandoff', () => {
           session: s.session,
           ownerKey: key,
           stagedSnapshot: [photoItem],
-          tracksEnrollment: true,
           rootModel,
           attachments: access,
           ask: kind === 'home' ? { ...HOME_ASK, onLocalEcho, onSendingChange } : undefined,
@@ -3688,7 +3630,7 @@ describe('dictationSendHandoff', () => {
       // Attempt 1: photo sends & creates thread $root-home-photo, voice fails -> stays failed, journal intact.
       getDetached(store, key)!.sendAsVoice();
       await expectFailed(store, key, 'Voice send 503');
-      expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([photoItem, voiceItem]);
+      expect(attempted[0]).toEqual([photoItem, voiceItem]);
       expect(startSendSession.mock.calls[0]?.[0]?.context?.threadId).toBeUndefined();
       expect(startSendSession.mock.calls[0]?.[0]?.rootModel).toEqual(rootModel);
       expect(mocks.deleteCapture).not.toHaveBeenCalled();
@@ -3703,7 +3645,7 @@ describe('dictationSendHandoff', () => {
         expect(onLocalEcho).toHaveBeenCalledWith('~home-partial:txn-1', room);
         expect(onSendingChange).toHaveBeenCalledWith(false);
       }
-      expect(startSendSession.mock.calls[1]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
+      expect(startSendSession.mock.calls[1]?.[0]?.batch?.items).toEqual([voiceItem]);
       expect(startSendSession.mock.calls[1]?.[0]?.context?.threadId).toBe('$root-home-photo');
       expect(startSendSession.mock.calls[1]?.[0]?.rootModel).toBeNull();
       expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-partial');
@@ -3755,7 +3697,6 @@ describe('dictationSendHandoff', () => {
     const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
     const withdrawnItem = makeFileItem('withdrawn.pdf', 'application/pdf', 'pdf');
     const { access } = makeAttachmentAccess([withdrawnItem]);
-    access.enroll([withdrawnItem]);
     const { voiceFile, voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
       name: 'voice.wav',
     });
@@ -3768,7 +3709,7 @@ describe('dictationSendHandoff', () => {
       return `mxc://example.org/${item.file.name}`;
     });
     const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      opts?.onUploadSent?.(voiceFile, '$ev-voice-only');
+      opts?.onUploadSent?.(voiceItem, '$ev-voice-only');
     });
 
     startDetachedDictationSend(
@@ -3778,7 +3719,6 @@ describe('dictationSendHandoff', () => {
         session: s.session,
         ownerKey: key,
         stagedSnapshot: [withdrawnItem],
-        tracksEnrollment: false,
         attachments: access,
         ask: HOME_ASK,
         sessions: { startSendSession, restoreText: vi.fn() },
@@ -3797,8 +3737,8 @@ describe('dictationSendHandoff', () => {
     voiceGate.resolve();
 
     await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
-    expect(access.clearEnrollment).toHaveBeenCalledWith([withdrawnItem.file]);
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([voiceItem]);
+    expect(isAttachmentClaimed(withdrawnItem.file)).toBe(false);
     expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-withdrawn');
   });
 });

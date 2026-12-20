@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useStore } from 'jotai';
+import { atom, useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
 import { BlockType } from '../editor/types';
@@ -19,7 +19,6 @@ import {
   restoreEditorContent,
 } from '../editor/utils';
 import {
-  adoptedCaptionOf,
   composerOfferAtom,
   getRoomInputDraftKey,
   IReplyDraft,
@@ -48,7 +47,8 @@ import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/
 import {
   hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
-  trackedAttachments,
+  updateBatchItem,
+  type AttachmentBatch,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import { isTooLargeError, TUploadContent } from '../matrix/matrix';
@@ -82,11 +82,7 @@ import {
   threadForkContent,
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
-import {
-  settleUploadDraft,
-  unsentUploadDraftItems,
-  type UploadRemainder,
-} from './recoverUploadDraft';
+import { settleUploadDraft } from './recoverUploadDraft';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -111,8 +107,8 @@ type SendSession = RoomInputSendSessionState & {
   failFast: boolean;
   pending?: PendingUploadSend;
   deferredRoomEventId?: string;
-  uploads?: Upload[];
-  onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
+  batch?: AttachmentBatch;
+  onUploadSent?: (item: TUploadItem, rootEventId?: string) => void;
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
   onLocalEchoCreated?: StartRoomInputSendSessionOptions['onLocalEchoCreated'];
   onTextConsumed?: StartRoomInputSendSessionOptions['onTextConsumed'];
@@ -256,18 +252,15 @@ export type StartRoomInputSendSessionOptions = {
   /** True when `midTurnMode` was explicitly picked from the Send menu rather than defaulted. */
   explicitMidTurnMode?: boolean;
   rootModel?: ThreadModelContent | null;
-  batch?: {
-    fileItems: TUploadItem[];
-    uploads?: Upload[];
-    /** False admits only this batch, without retrying an earlier session’s failed files. */
-    retryExistingFailures?: boolean;
-  };
+  batch?: AttachmentBatch;
+  /** False admits only this batch, without retrying an earlier session’s failed files. */
+  retryExistingFailures?: boolean;
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
   capturedDraft?: SendDraftSnapshot;
   composerContext?: ComposerContext;
   composerAlreadyReset?: boolean;
-  onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
+  onUploadSent?: (item: TUploadItem, rootEventId?: string) => void;
   /** False keeps this event from going out and gives the composer back any unsent content. */
   beforeSend?: (room: Room, threadId?: string) => boolean;
   /**
@@ -342,7 +335,7 @@ const createSendSession = (
     | 'composerContext'
     | 'failFast'
     | 'pending'
-    | 'uploads'
+    | 'batch'
     | 'onUploadSent'
     | 'beforeSend'
     | 'onLocalEchoCreated'
@@ -484,12 +477,6 @@ export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string)
   });
 };
 
-const uploadRemainder = ({ composer, submissionPlan, sentFiles }: SendSession) => ({
-  origin: composer.attachments,
-  files: submissionPlan.files,
-  sent: sentFiles,
-});
-
 const confirmedUploadRoot = (session: SendSession) =>
   session.pending?.fromCompact &&
   session.opensUploadThread &&
@@ -505,10 +492,18 @@ const rollbackCaption = (
   draft: SendDraftSnapshot | undefined,
   stop: PendingUploadStop,
   onTextConsumed: StartRoomInputSendSessionOptions['onTextConsumed'],
-  remainder: UploadRemainder,
-  destination?: { key: string; confirmed?: boolean }
+  batch?: AttachmentBatch,
+  destination?: { key: string; confirmed?: boolean },
+  sent?: boolean
 ) => {
-  const { caption, moved } = settleUploadDraft(draft, stop, remainder, destination);
+  const { caption, moved } = settleUploadDraft(
+    draft,
+    stop,
+    composer.attachments,
+    batch,
+    destination,
+    sent
+  );
   if (stop === 'dispose') {
     if (onTextConsumed) onTextConsumed(moved ? undefined : caption, stop);
     else if (caption && !moved) composer.restoreRetainedText(context, caption);
@@ -540,7 +535,7 @@ const rollbackSession = (
     session.draft,
     stop,
     callback,
-    uploadRemainder(session),
+    session.batch,
     moved
       ? {
           key: getRoomInputDraftKey(
@@ -550,66 +545,80 @@ const rollbackSession = (
           ),
           confirmed: !!root,
         }
-      : undefined
+      : undefined,
+    session.sentFiles.size > 0
   );
 };
 
 const canSendSession = (session: SendSession) =>
   session.composer.accountActive() && session.pending?.active() !== false;
 
+// Wire order uses the original file; the batch provides the current upload payload.
+const missingOnBoard = (
+  batch: AttachmentBatch | undefined,
+  target: RoomInputAttachmentAccess,
+  roomId: string
+) => {
+  const staged = new Set(target.snapshot(roomId).staged.map(({ file }) => file));
+  return batch?.items.filter(({ file }) => !staged.has(file)) ?? [];
+};
+
+const moveBatch = (
+  batch: AttachmentBatch | undefined,
+  target: RoomInputAttachmentAccess,
+  roomId: string,
+  items: TUploadItem[]
+) => {
+  if (!batch || batch.origin === target) return;
+  batch.origin?.release(
+    roomId,
+    items.map(({ file }) => file)
+  );
+  target.append(roomId, items);
+  batch.origin = target;
+};
+
+const sessionItem = (session: SendSession, file: TUploadContent) =>
+  session.batch?.items.find((item) => item.originalFile === file);
+
 const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
-  const snapshot = session.composer.attachments.snapshot(session.roomId);
-  return [session.uploads ?? snapshot.uploads, [...trackedAttachments(snapshot).keys()]];
+  const items = session.batch?.items ?? [];
+  const uploads = items.flatMap(({ file, originalFile }) => {
+    const upload = session.composer.attachments.upload(file);
+    return upload ? [{ ...upload, file: originalFile }] : [];
+  });
+  return [uploads, items.map(({ originalFile }) => originalFile)];
 };
 
 const pendingBatchStatus = (session: SendSession) => {
-  const snapshot = session.composer.attachments.snapshot(session.roomId);
-  const items = trackedAttachments(snapshot);
-  const status = session.orderedFiles.map((file) => {
-    const item = items.get(file);
-    if (
-      !item ||
-      item.prepError ||
-      item.compression?.status === 'zipFailed' ||
-      needsUploadEncryption(session.room, item)
-    )
+  const items = session.batch?.items ?? [];
+  if (items.length !== session.pending?.expectedCount) return 'failed';
+  const status = items.map((item) => {
+    if (!isUploadItemReady(item) || needsUploadEncryption(session.room, item))
       return UploadStatus.Error;
-    return item.compression?.status === 'compressing'
-      ? UploadStatus.Idle
-      : snapshot.uploads.find((upload) => upload.file === file)?.status;
+    return session.composer.attachments.upload(item.file)?.status;
   });
   if (status.includes(UploadStatus.Error)) return 'failed';
   return status.every((entry) => entry === UploadStatus.Success) ? 'ready' : 'wait';
 };
 
-const isReleasableTooLargeItem = (
-  item: TUploadItem | undefined,
-  upload: Upload | undefined
-): boolean =>
-  item !== undefined &&
+const isReleasableTooLargeItem = (item: TUploadItem, upload: Upload | undefined): boolean =>
   item.metadata.mindroomPasteAttachment === undefined &&
   upload?.status === UploadStatus.Error &&
   isTooLargeError(upload.error);
 
-// Too-large (413 / M_TOO_LARGE) ordinary uploads cannot be retried as-is: release them from the
-// active send session while keeping them staged on the board so Compress (.zip) is available
-// immediately. Large paste attachments are not zip-eligible and keep their existing enrollment.
-const releaseTooLargeUploads = (session: SendSession): void => {
-  const snapshot = session.composer.attachments.snapshot(session.roomId);
-  const itemsByFile = trackedAttachments(snapshot);
-  const uploadMap = new Map(
-    (session.uploads ?? snapshot.uploads).map((upload) => [upload.file, upload])
+// Too-large ordinary uploads leave the attempt but stay on the board for Compress (.zip).
+const releaseTooLargeUploads = (session: SendSession) => {
+  const { batch, composer, failedFiles } = session;
+  if (!batch) return;
+  const dropped = batch.items.filter((item) =>
+    isReleasableTooLargeItem(item, composer.attachments.upload(item.file))
   );
-  const droppedFiles = session.orderedFiles.filter(
-    (file) =>
-      !session.sentFiles.has(file) &&
-      isReleasableTooLargeItem(itemsByFile.get(file), uploadMap.get(file))
-  );
-  if (droppedFiles.length === 0) return;
-  const dropped = new Set(droppedFiles);
-  session.orderedFiles = session.orderedFiles.filter((file) => !dropped.has(file));
-  droppedFiles.forEach((file) => session.failedFiles.delete(file));
-  session.composer.attachments.clearEnrollment(droppedFiles);
+  if (!dropped.length) return;
+  const files = new Set(dropped.map(({ originalFile }) => originalFile));
+  session.orderedFiles = session.orderedFiles.filter((file) => !files.has(file));
+  files.forEach((file) => failedFiles.delete(file));
+  batch.update(batch.items.filter((item) => !dropped.includes(item)));
 };
 
 const isSessionStalled = (session: SendSession) =>
@@ -652,8 +661,10 @@ const clearSendSession = (mx: MatrixClient, sendSlot: SendSlot, stop?: PendingUp
   sendSlot.adopted = false;
   if (session) {
     if (stop) rollbackSession(mx, session, stop, true);
-    else if (!session.textPending) consumeSessionText(session);
-    session.composer.attachments.clearEnrollment(session.orderedFiles);
+    else {
+      if (!session.textPending) consumeSessionText(session);
+      session.batch?.settle();
+    }
   }
   if (stop === 'dispose') sendSlot.queued.splice(0).forEach((settle) => settle(stop));
   session?.pending?.finish(stop);
@@ -671,7 +682,7 @@ export const disposeDraftUploadSends = (mx: MatrixClient, items: TUploadItem[]):
       !session.pending &&
       !session.failFast &&
       !slot.processing &&
-      session.orderedFiles.some((file) => files.has(file) && !session.sentFiles.has(file))
+      session.batch?.items.some(({ file }) => files.has(file))
     ) {
       clearSendSession(mx, slot, 'dispose');
     }
@@ -878,8 +889,8 @@ export const useRoomInputSendSessionController = ({
       isRoot: boolean
     ) => {
       const processing = sendSlot.processing;
-      const { attachments, buildUploadMessageContent } = session.composer;
-      const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
+      const { buildUploadMessageContent } = session.composer;
+      const fileItem = sessionItem(session, file);
       if (!fileItem) throw new Error('Missing upload item for send session.');
       // Media builders may upload a thumbnail using the same encryption as the file.
       if (needsUploadEncryption(session.room, fileItem)) throw new BeforeSendRefusedError();
@@ -894,7 +905,7 @@ export const useRoomInputSendSessionController = ({
       const [liveUploads, liveFiles] = getSessionUploads(session);
       if (
         sendSlot.session !== session ||
-        !liveFiles.includes(file) ||
+        sessionItem(session, file)?.file !== fileItem.file ||
         isRoomInputSendSessionUploading(session, liveUploads, liveFiles)
       ) {
         settleFork?.();
@@ -939,7 +950,10 @@ export const useRoomInputSendSessionController = ({
 
       session.sentFiles.add(file);
       const paste = fileItem.metadata.mindroomPasteAttachment;
-      if (paste) forgetDeliveredPaste(session.draft?.fragment, paste.fileName);
+      if (paste) {
+        forgetDeliveredPaste(session.draft?.fragment, paste.fileName);
+        forgetDeliveredPaste(session.draft?.fragmentOnDispose, paste.fileName);
+      }
       session.failedFiles.delete(file);
       if (isRoot) {
         // A root that joined a fork another message started keeps that thread for the rest.
@@ -948,11 +962,13 @@ export const useRoomInputSendSessionController = ({
             ? relation.event_id
             : response.event_id;
       }
-      session.onUploadSent?.(file, session.rootEventId);
+      const remaining = sessionItem(session, file);
+      if (remaining && session.batch) updateBatchItem(session.batch, remaining.file);
+      session.onUploadSent?.(fileItem, session.rootEventId);
       if (!canSendSession(session)) return;
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
-      session.composer.attachments.remove(session.roomId, [file]);
+      if (remaining) session.composer.attachments.remove(session.roomId, [remaining.file]);
       if (pending?.promote) {
         const root = isRoot ? session.rootEventId : sentEventIdToNotify;
         if (root) {
@@ -1017,13 +1033,15 @@ export const useRoomInputSendSessionController = ({
 
           try {
             if (step.kind === 'send-text') {
+              const batch = session.batch;
               if (
-                recovery?.adopted &&
-                unsentUploadDraftItems(
-                  uploadRemainder(session),
-                  recovery,
-                  session.draft?.externalVoice
-                ).length
+                batch &&
+                ((recovery?.adopted && batch.items.length > 0) ||
+                  hasMissingPasteAttachmentForText(
+                    session.textContent,
+                    batch.pastes,
+                    batch.pastes.filter((item) => session.sentFiles.has(item.originalFile))
+                  ))
               ) {
                 if (session.pending) session.pending.finish('restore');
                 else clearSendSession(mx, sendSlot, 'restore');
@@ -1050,8 +1068,13 @@ export const useRoomInputSendSessionController = ({
               if (session.failFast) throw error;
               continue;
             }
-            if ((pending || recovery?.adopted) && !(error instanceof BeforeSendRefusedError))
-              session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
+            const item = sessionItem(session, step.file);
+            if (
+              item &&
+              (pending || recovery?.adopted) &&
+              !(error instanceof BeforeSendRefusedError)
+            )
+              session.composer.attachments.deliveryError?.(session.roomId, item, error);
             if (pending) {
               if (
                 session.sentFiles.size === 0 ||
@@ -1127,7 +1150,8 @@ export const useRoomInputSendSessionController = ({
         explicitMidTurnMode = false,
         rootModel,
         pending,
-        batch,
+        batch = pending?.batch,
+        retryExistingFailures = true,
         context,
         completeWithinCall = false,
         capturedDraft,
@@ -1190,7 +1214,7 @@ export const useRoomInputSendSessionController = ({
               !sameComposerContext(activeSlot.session.composerContext, composerContext)))) ||
           (activeSlot.session &&
             isSessionStalled(activeSlot.session) &&
-            (batch?.fileItems.length ?? 0) > 0))
+            (batch?.items.length ?? 0) > 0))
       ) {
         activeSlot = createSendSlot(true);
       }
@@ -1199,11 +1223,9 @@ export const useRoomInputSendSessionController = ({
           fragment: textContent ? structuredClone(editor.children) : undefined,
         };
       const restoreResetFallback = () => {
-        if (!composerAlreadyReset) return;
-        rollbackCaption(composer, targetComposerContext, draft, 'restore', onTextConsumed, {
-          origin: attachments,
-          files: batch?.fileItems.map(({ file }) => file) ?? [],
-        });
+        if (composerAlreadyReset)
+          rollbackCaption(composer, targetComposerContext, draft, 'restore', onTextConsumed, batch);
+        else batch?.settle();
       };
       const resetComposer = () => {
         if (composerAlreadyReset) return;
@@ -1232,7 +1254,7 @@ export const useRoomInputSendSessionController = ({
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
         if (
-          batch?.retryExistingFailures !== false &&
+          retryExistingFailures &&
           hasRoomInputSendFailures(existingSession) &&
           !composerAlreadyReset
         ) {
@@ -1241,13 +1263,15 @@ export const useRoomInputSendSessionController = ({
           if (explicitMidTurnMode && resolvedMidTurnMode) {
             existingSession.midTurnMode = resolvedMidTurnMode;
           }
+          batch?.settle();
           existingSession.blockedRoot = false;
           existingSession.failedFiles.clear();
           await processSendSession(activeSlot);
           return;
         }
         // Repeated sends while uploads are still resolving should not create duplicate events.
-        if (!textContent && !batch?.fileItems.length) {
+        if (!textContent && !batch?.items.length) {
+          batch?.settle();
           onTextConsumed?.();
           return;
         }
@@ -1264,10 +1288,11 @@ export const useRoomInputSendSessionController = ({
         const nextContext = contextWithReply(
           replyDraft === existingSession.replyDraft ? undefined : replyDraft
         );
-        const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.fileItems.length));
+        const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.items.length));
         if (!pending && isSessionStalled(existingSession)) {
           // The session waits for the person to retry an attachment; the text does not wait
           // with it and gets its row at once.
+          batch?.settle();
           const session = createSendSession(nextContext, [], {
             textContent,
             midTurnMode: resolvedMidTurnMode,
@@ -1290,57 +1315,20 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         // Otherwise it follows the message still going out, in order.
-        const capturedItems = batch?.fileItems ?? [];
-        const originAtQueue =
-          !pending && capturedItems.length > 0
-            ? attachments.snapshot(nextContext.roomId)
-            : undefined;
-        const trackedAtQueue = originAtQueue && trackedAttachments(originAtQueue);
-        const withdrawable = new Set(
-          capturedItems.filter(({ file }) => trackedAtQueue?.has(file)).map(({ file }) => file)
-        );
-        const preEnrolled = originAtQueue?.enrolled.filter(({ file }) => withdrawable.has(file));
-        const releasePreEnrollment = () => {
-          if (!preEnrolled?.length) return;
-          const held = new Set(
-            [...sends.slots].flatMap((slot) => slot.session?.orderedFiles ?? [])
-          );
-          const files = preEnrolled.map(({ file }) => file).filter((file) => !held.has(file));
-          if (files.length > 0) attachments.clearEnrollment(files);
-        };
         activeSlot.queued.push((stop) => {
           if (pending?.active() === false) return;
           const start = activeSlot.start;
           if (stop || !accountActive() || !start) {
             pending?.finish('dispose');
-            if (!pending?.captionDraft) {
-              rollbackCaption(composer, targetComposerContext, draft, 'dispose', onTextConsumed, {
-                origin: attachments,
-                files: withdrawable,
-              });
-            }
-            releasePreEnrollment();
-            return;
-          }
-          let queuedItems = capturedItems;
-          if (withdrawable.size > 0) {
-            // Read the originating board even when an adopter now starts this slot's sends.
-            const tracked = trackedAttachments(attachments.snapshot(nextContext.roomId));
-            queuedItems = capturedItems.filter(
-              ({ file }) => !withdrawable.has(file) || tracked.has(file)
-            );
-          }
-          releasePreEnrollment();
-          if (
-            queuedItems.length !== capturedItems.length &&
-            hasMissingPasteAttachmentForText(textContent, capturedItems, queuedItems)
-          ) {
-            if (!pending?.captionDraft) {
-              rollbackCaption(composer, targetComposerContext, draft, 'restore', onTextConsumed, {
-                origin: attachments,
-                files: queuedItems.map(({ file }) => file),
-              });
-            }
+            if (!pending?.captionDraft)
+              rollbackCaption(
+                composer,
+                targetComposerContext,
+                draft,
+                'dispose',
+                onTextConsumed,
+                batch
+              );
             return;
           }
           const options: StartRoomInputSendSessionOptions = {
@@ -1350,7 +1338,8 @@ export const useRoomInputSendSessionController = ({
             rootModel: nextRootModel ?? null,
             pending,
             // An implicit follow-up is text only. Do not pick up a later board.
-            batch: { ...batch, fileItems: queuedItems },
+            batch: batch ?? attachments.claim([]),
+            retryExistingFailures,
             context: nextContext,
             capturedDraft: draft,
             composerContext: targetComposerContext,
@@ -1370,50 +1359,39 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      // An explicit batch is already captured by its sender; an implicit send can only take free files.
-      const { staged, uploads } = attachments.snapshot(context?.roomId, !batch);
-      const uploadByFile = new Map(
-        (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
-      );
-      // Even a captured batch cannot send a file an active slot is already delivering.
-      const heldFiles = new Set(
-        [...sends.slots].flatMap((busy) => busy.session?.orderedFiles ?? [])
-      );
-      let targetKey = stagedDraftKey;
-      const candidateItems = (batch?.fileItems ?? staged).filter((item) => {
-        if ((!pending && !isUploadItemReady(item)) || heldFiles.has(item.file)) return false;
-        const adopted = adoptedCaptionOf.get(item);
-        if (!adopted) return true;
-        targetKey ??= getRoomInputDraftKey(
-          mx.getUserId() ?? '',
-          targetComposerContext.roomId,
-          targetComposerContext.threadId
-        );
-        return adopted.draftKey === targetKey;
-      });
-      const isDroppedTooLarge = (fileItem: TUploadItem) =>
+      const staged = (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
+      if (
         !pending &&
-        !completeWithinCall &&
-        !draft.recovery?.adopted &&
-        isReleasableTooLargeItem(fileItem, uploadByFile.get(fileItem.file));
-      const droppedTooLargeFiles = batch
-        ? candidateItems.filter(isDroppedTooLarge).map((item) => item.file)
-        : [];
-      if (droppedTooLargeFiles.length > 0) {
-        attachments.clearEnrollment(droppedTooLargeFiles);
-      }
-      const sendItems = candidateItems.filter((fileItem) => !isDroppedTooLarge(fileItem));
-      const sendFiles = sendItems.map((item) => item.file);
-      if (pending && sendFiles.length !== pending.items.length) return pending.finish('restore');
-      if (sendFiles.length === 0 && !textContent) {
-        onTextConsumed?.();
-        return;
-      }
-      if (!pending && hasFailedPasteMarkerInText(textContent, staged)) {
+        (hasFailedPasteMarkerInText(textContent, staged) ||
+          (batch && hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.items)))
+      ) {
         restoreResetFallback();
         return;
       }
-      attachments.enroll(sendItems);
+      const items = (batch?.items ?? staged).filter(
+        (item) =>
+          pending ||
+          completeWithinCall ||
+          draft.recovery?.adopted ||
+          !isReleasableTooLargeItem(item, composer.attachments.upload(item.file))
+      );
+      if (batch && items.length !== batch.items.length) batch.update(items);
+      const sendItems = items.filter(
+        (item) =>
+          pending ||
+          (isUploadItemReady(item) &&
+            (!completeWithinCall ||
+              !draft.recovery?.adopted ||
+              composer.attachments.upload(item.file)?.status === UploadStatus.Success))
+      );
+      const sendFiles = sendItems.map((item) => item.originalFile);
+      if (pending && sendFiles.length !== pending.expectedCount) return pending.finish('restore');
+      if (!sendFiles.length && !textContent) {
+        batch?.settle();
+        onTextConsumed?.();
+        return;
+      }
+      const claimed = batch ?? (sendItems.length ? attachments.claim(sendItems) : undefined);
 
       const sendContext = contextWithReply(replyDraft);
       const session = createSendSession(sendContext, sendFiles, {
@@ -1424,7 +1402,7 @@ export const useRoomInputSendSessionController = ({
         composerContext: targetComposerContext,
         failFast: completeWithinCall,
         pending,
-        uploads: batch?.uploads,
+        batch: claimed,
         onUploadSent,
         beforeSend,
         onLocalEchoCreated,
@@ -1432,7 +1410,15 @@ export const useRoomInputSendSessionController = ({
         composer,
       });
       session.originParkKey = originParkKey;
+      if (claimed) claimed.origin ??= attachments;
       activeSlot.session = session;
+      if (queuedParkKey && claimed)
+        moveBatch(
+          claimed,
+          attachments,
+          session.roomId,
+          missingOnBoard(claimed, attachments, session.roomId)
+        );
       if (pending) {
         pending.abortSession = (stop) => {
           if (activeSlot.session !== session) return;
@@ -1451,12 +1437,14 @@ export const useRoomInputSendSessionController = ({
       }
       sends.slots.add(activeSlot);
       // The session wakes on its own uploads, with or without its composer.
-      const unsubscribes = sendFiles.map((file) =>
-        store.sub(roomUploadAtomFamily(file), () =>
+      if (claimed) {
+        const progress = atom((get) =>
+          get(claimed.members).map(({ file }) => get(roomUploadAtomFamily(file)))
+        );
+        activeSlot.stopWatching = store.sub(progress, () =>
           queueMicrotask(() => void processSendSession(activeSlot))
-        )
-      );
-      activeSlot.stopWatching = () => unsubscribes.forEach((unsubscribe) => unsubscribe());
+        );
+      }
       // Free the composer now; the session owns the caption until its own message row does.
       if (textContent) resetComposer();
       // A send queued in a parked slot or started off-context waits under its own key.
@@ -1528,7 +1516,7 @@ export const useRoomInputSendSessionController = ({
     const wake = () => {
       if (queued) return;
       queued = true;
-      // Attachment updates can render synchronously inside enrollment/removal. Defer
+      // Attachment updates can render synchronously inside a board mutation. Defer
       // processing until the initiating operation finishes updating the send session.
       queueMicrotask(() => {
         queued = false;
@@ -1584,12 +1572,7 @@ export const useRoomInputSendSessionController = ({
     const parked = offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    const previous = session.composer.attachments;
-    const items = [...trackedAttachments(previous.snapshot(session.roomId)).values()].filter(
-      (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
-    );
-    const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
-    const missing = items.filter((item) => !onBoard.has(item.file));
+    const missing = missingOnBoard(session.batch, attachments, session.roomId);
     if (
       draftView !== undefined &&
       missing.length > 0 &&
@@ -1613,16 +1596,7 @@ export const useRoomInputSendSessionController = ({
       reportSent,
       showsContext,
     };
-    // Files from another board (the room's, taken over by a thread's view) leave that one.
-    if (previous !== attachments) {
-      previous.release(
-        session.roomId,
-        missing.map((item) => item.file)
-      );
-      previous.clearEnrollment(items.map((item) => item.file));
-    }
-    attachments.append(session.roomId, missing);
-    attachments.enroll(items);
+    moveBatch(session.batch, attachments, session.roomId, missing);
     parked.adopted = true;
     parked.start = own.start;
     slotRef.current = parked;
@@ -1650,7 +1624,10 @@ export const useRoomInputSendSessionController = ({
   const hasActiveSendSession = useCallback(
     (file?: TUploadContent) => {
       const session = slotRef.current.session;
-      return !!session && (file === undefined || session.orderedFiles.includes(file));
+      return (
+        !!session &&
+        (file === undefined || !!session.batch?.items.some((item) => item.file === file))
+      );
     },
     [slotRef]
   );

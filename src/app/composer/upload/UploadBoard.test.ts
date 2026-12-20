@@ -201,8 +201,6 @@ describe('UploadBoardHeader', () => {
         isClaimed: () => false,
         getTargetAtom: () => targetAtom,
         keepNames: vi.fn(),
-        syncUploadWatches: vi.fn(),
-        notify: vi.fn(),
       });
       return React.createElement(UploadBoard, {
         header: React.createElement(UploadBoardHeader, {

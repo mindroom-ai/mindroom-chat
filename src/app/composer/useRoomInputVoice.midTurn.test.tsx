@@ -16,7 +16,7 @@ import {
   roomUploadAtomFamily,
   type StagedList,
 } from './roomInputDrafts';
-import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import { claimAttachmentBatch, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
 import { useRoomInputVoice } from './useRoomInputVoice';
@@ -110,12 +110,12 @@ const setup = (
 
   const staged: TUploadItem[] = [];
   const attachments: RoomInputAttachmentAccess = {
-    snapshot: () => ({ staged: [...staged], enrolled: [], uploads: [] }),
+    snapshot: () => ({ staged: [...staged], uploads: [] }),
     append: vi.fn(),
     remove: vi.fn(),
     release: vi.fn(),
-    enroll: vi.fn(),
-    clearEnrollment: vi.fn(),
+    upload: (file) => store.get(roomUploadAtomFamily(file)),
+    claim: (items) => claimAttachmentBatch(store, items),
     protectPasteItems: () => () => undefined,
     subscribe: () => () => undefined,
   };
@@ -370,7 +370,7 @@ describe('useRoomInputVoice mid-turn mode', () => {
     });
 
     expect(prepareAttachmentsForSend).toHaveBeenCalledTimes(1);
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems[0]).toBe(encItem);
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items[0]).toBe(encItem);
   });
 
   it('blocks voice handoff and restores caption when a referenced paste companion upload fails, while unrelated failures still send', async () => {

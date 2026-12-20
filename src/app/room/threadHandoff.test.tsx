@@ -1,3 +1,4 @@
+import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import { EventEmitter } from 'node:events';
 import { Provider, atom, createStore } from 'jotai';
 import {
@@ -194,7 +195,7 @@ it('keeps only work, not the large file or a series of empty closed views after 
     store,
     getRoomInputDraftKey(userId, roomId, rootId),
     client,
-    { room, items: [item] },
+    { room, batch: claimAttachmentBatch(store, [item]) },
     vi.fn()
   );
   store.set(files, { type: 'DELETE', item });
@@ -231,7 +232,7 @@ it.each([true, false])(
       store,
       getRoomInputDraftKey(userId, roomId, rootId),
       client,
-      { room, items: [item] },
+      { room, batch: claimAttachmentBatch(store, [item]) },
       finish
     );
     await show([]);

@@ -15,7 +15,6 @@ import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
 import { getActiveSession } from '../../matrix/session/sessions';
-import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import { needsUploadEncryption } from '../../matrix/send/roomInputUploadPreparation';
 import { getPendingThreadModelChange } from '../../models/modelController';
@@ -24,14 +23,13 @@ import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
   hasMissingPasteAttachmentForText,
-  prepareAndUploadDeferredAttachments,
+  type AttachmentBatch,
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from '../roomInputAttachmentAccess';
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
-  adoptedCaptionOf,
   draftRecoveryEligibility,
   parseSpaceThreadsDraftKey,
   restoreTextToDraft,
@@ -178,8 +176,7 @@ export type StartDetachedDictationSendInput = {
   recovery?: UploadDraftRecovery;
   savedSelection: BaseRange | null;
   pendingMarks: Record<string, unknown> | null;
-  stagedSnapshot: TUploadItem[];
-  tracksEnrollment: boolean;
+  batch: AttachmentBatch;
   rootModel?: ThreadModelContent;
   midTurnMode: MidTurnMode;
   explicitMidTurnMode: boolean;
@@ -218,8 +215,7 @@ export type HandoffComposerDictationInput = Omit<
   | 'docSnapshot'
   | 'savedSelection'
   | 'pendingMarks'
-  | 'stagedSnapshot'
-  | 'tracksEnrollment'
+  | 'batch'
   | 'rootModel'
   | 'sendContext'
   | 'commandsSnapshot'
@@ -241,7 +237,7 @@ export type HandoffComposerDictationInput = Omit<
   stopTyping: () => void;
 };
 
-/** Snapshots composer state, enrolls/starts staged uploads, resets composer, and starts handoff. */
+/** Captures composer state and starts its detached handoff. */
 export const handoffComposerDictationSend = (
   params: HandoffComposerDictationInput
 ): DetachedDictationSend => {
@@ -251,7 +247,11 @@ export const handoffComposerDictationSend = (
   const pendingMarks = editor.marks ? { ...editor.marks } : null;
   const savedSelection =
     params.savedSelection ?? (editor.selection ? structuredClone(editor.selection) : null);
-  const stagedSnapshot = attachments.snapshot().staged.filter(isUploadItemReady);
+  const batch = attachments.claim(
+    attachments
+      .snapshot()
+      .staged.filter((item) => params.recovery?.adopted || isUploadItemReady(item))
+  );
   const rootModel =
     !ask &&
     !params.forkFrom &&
@@ -261,21 +261,16 @@ export const handoffComposerDictationSend = (
     !skipsRootModel(params.preExistingContent)
       ? params.takeRootModelDraft(room)
       : undefined;
-  if (stagedSnapshot.length > 0) {
-    attachments.enroll(stagedSnapshot);
-    // Deferred composers (Home) wait until Send commits to encrypt and upload for the target room.
-    if (!params.deferredDraft && !ask) {
-      stagedSnapshot.forEach((item) => {
-        if (needsUploadEncryption(room, item)) return;
-        if (store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle) {
-          void params.uploadItem(item).catch(() => undefined);
-        }
-      });
-    }
+  if (!params.deferredDraft && !ask) {
+    batch.items.forEach((item) => {
+      if (
+        isUploadItemReady(item) &&
+        !needsUploadEncryption(room, item) &&
+        store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle
+      )
+        void params.uploadItem(item).catch(() => undefined);
+    });
   }
-  const tracksEnrollment =
-    stagedSnapshot.length > 0 &&
-    attachments.snapshot(roomId).enrolled.some((entry) => entry.file === stagedSnapshot[0]!.file);
   let recovery = params.recovery;
   const reply = recovery?.reply;
   if (
@@ -286,7 +281,7 @@ export const handoffComposerDictationSend = (
   ) {
     // The view can move to a different thread while this attempt owns its reply.
     store.set(reply.atom, undefined);
-    recovery = { ...recovery, replyTaken: true };
+    recovery = { ...recovery, reply: { ...reply, taken: true } };
   } else if (replyDraft && !params.modelChange && !recovery?.adopted) {
     params.clearReplyDraft({ roomId, replyDraft });
   }
@@ -307,8 +302,7 @@ export const handoffComposerDictationSend = (
     docSnapshot,
     savedSelection,
     pendingMarks,
-    stagedSnapshot,
-    tracksEnrollment,
+    batch,
     rootModel,
     commandsSnapshot: { ...params.commands },
   });
@@ -328,9 +322,7 @@ export const startDetachedDictationSend = (
       ? undefined
       : spaceThreadsDestinationAtomFamily(ownerKey);
   const isDeferredSend = Boolean(ask || input.deferredDraft);
-  let currentStaged = input.stagedSnapshot;
-  const enrolledFileRefs = new Set(currentStaged.map((item) => item.file));
-  const sentCompanionFiles = new Set<TUploadContent>();
+  let batch = input.batch;
   let createdThreadId: string | undefined;
   let aborted = false;
   let discarded = false;
@@ -347,55 +339,6 @@ export const startDetachedDictationSend = (
     else if (delivered) void remove();
     else releaseCapture(targetJournalId);
   };
-  const isUnsentCompanion = (item: TUploadItem): boolean =>
-    !sentCompanionFiles.has(item.file) && !sentCompanionFiles.has(item.originalFile);
-  const hasUnsentStaged = (
-    stillStaged: readonly TUploadItem[],
-    readyOrigs?: ReadonlySet<TUploadContent>,
-    captured = currentStaged
-  ): boolean => {
-    const stillStagedOrigs = new Set(stillStaged.map((entry) => entry.originalFile));
-    return captured.some(
-      (item) =>
-        isUnsentCompanion(item) &&
-        stillStagedOrigs.has(item.originalFile) &&
-        !readyOrigs?.has(item.originalFile)
-    );
-  };
-
-  // A file dropped by late encryption prep must not disappear while its original is still staged.
-  const hasUnpreparedRetainedCompanion = (room: Room, activeStaged: readonly TUploadItem[]) =>
-    !isDeferredSend &&
-    hasUnsentStaged(
-      attachments.snapshot(roomId).staged,
-      new Set(activeStaged.map((item) => item.originalFile)),
-      input.stagedSnapshot.filter((item) => needsUploadEncryption(room, item))
-    );
-
-  const getActiveStaged = (): TUploadItem[] => {
-    if (currentStaged.length === 0) return [];
-    if (!input.tracksEnrollment) {
-      return currentStaged.filter((item) => isUploadItemReady(item) && isUnsentCompanion(item));
-    }
-    const snap = attachments.snapshot(roomId);
-    const enrolledByFile = new Map(snap.enrolled.map((i) => [i.file, i]));
-    const stagedByFile = isDeferredSend ? new Map(snap.staged.map((i) => [i.file, i])) : undefined;
-    return currentStaged
-      .map((item) => enrolledByFile.get(item.file) ?? stagedByFile?.get(item.file))
-      .filter(
-        (item): item is TUploadItem =>
-          item !== undefined && isUploadItemReady(item) && isUnsentCompanion(item)
-      );
-  };
-
-  const clearEnrollments = () => {
-    if (enrolledFileRefs.size === 0) return;
-    const files = [...enrolledFileRefs];
-    // A later continuation must not release a new send's claim on these files.
-    enrolledFileRefs.clear();
-    attachments.clearEnrollment(files);
-  };
-
   const clearMatchingError = () => {
     if (sameAccount() && store.get(detachedDictationErrorAtom)?.ownerKey === ownerKey) {
       store.set(detachedDictationErrorAtom, undefined);
@@ -423,21 +366,23 @@ export const startDetachedDictationSend = (
   };
 
   const restoreAdopted = (fragment: Descendant[], stop: 'restore' | 'dispose') =>
-    settleUploadDraft({ fragment, recovery: input.recovery }, stop, {
-      origin: attachments,
-      files: getActiveStaged().map(({ file }) => file),
-    });
+    settleUploadDraft({ fragment, recovery: input.recovery }, stop, attachments, batch);
 
   const restoreDocOnAccountSwitch = (lateCaption?: Descendant[]) => {
-    if (discarded || accountRestored || sendSessionOwnsDraft || !input.ownUserId) return;
-    const eligibility = draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
-    if (!eligibility) return;
+    if (accountRestored || sendSessionOwnsDraft) return;
+    const eligibility =
+      input.ownUserId && draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
     const fragment = (eligibility === 'sole-owner' && lateCaption) || input.docSnapshot;
-    if (!hasDocContent(fragment)) return;
-    accountRestored = true;
-    if (destinationAtom) store.set(destinationAtom, roomId);
-    if (input.recovery) restoreAdopted(fragment, 'dispose');
-    else restoreTextToDraft(store, input.draftKey, fragment);
+    if (!discarded && eligibility && hasDocContent(fragment)) {
+      accountRestored = true;
+      if (destinationAtom) store.set(destinationAtom, roomId);
+      if (input.recovery) {
+        restoreAdopted(fragment, 'dispose');
+        return;
+      }
+      restoreTextToDraft(store, input.draftKey, fragment);
+    }
+    batch.settle();
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
@@ -450,7 +395,8 @@ export const startDetachedDictationSend = (
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
     try {
-      if (hasDocContent(fragment)) restoreTextFragment(fragment);
+      const restoreText = hasDocContent(fragment);
+      if (restoreText) restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
       if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);
@@ -459,12 +405,12 @@ export const startDetachedDictationSend = (
       if (input.rootModel) {
         input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
       }
-      const activeStaged = getActiveStaged();
+      const activeStaged = batch.items.filter(isUploadItemReady);
       if (!input.recovery && activeStaged.length > 0 && owner) {
         if (destinationAtom) store.set(destinationAtom, roomId);
         owner.restoreAttachments(roomId, activeStaged);
       }
-      clearEnrollments();
+      if (!restoreText || !input.recovery) batch.settle();
     } finally {
       removeEntry();
       clearMatchingError();
@@ -492,7 +438,6 @@ export const startDetachedDictationSend = (
   const abortDetachedSend = () => {
     session.reset();
     restoreDocOnAccountSwitch();
-    clearEnrollments();
     removeEntry();
   };
 
@@ -599,131 +544,49 @@ export const startDetachedDictationSend = (
       : undefined,
   });
 
-  const prepareCompanionStaged = async (
+  const prepareCompanions = async (
     liveRoom: Room,
-    activeStaged: TUploadItem[],
     textContent: IContent | undefined,
-    requireAllStaged = false
-  ): Promise<
-    | { status: 'aborted' }
-    | { status: 'missingPaste' }
-    | { status: 'failedUpload' }
-    | { status: 'ready'; items: TUploadItem[] }
-  > => {
-    const { prepareAttachmentsForSend } = input;
-    if (!prepareAttachmentsForSend) {
-      return { status: 'ready', items: activeStaged };
-    }
-    const preparation: DeferredPreparation = {
-      isAborted: () => !isLive(),
-      onReplace: (prev, next) => {
-        currentStaged = currentStaged.map((item) => (item.file === prev.file ? next : item));
-        enrolledFileRefs.delete(prev.file);
-        enrolledFileRefs.add(next.file);
-      },
-    };
-    if (!isDeferredSend) {
-      const toPrepare = activeStaged.filter((item) => needsUploadEncryption(liveRoom, item));
-      if (toPrepare.length > 0) {
-        const prepared = await prepareAttachmentsForSend(liveRoom, toPrepare, preparation);
-        if (!isLive()) return { status: 'aborted' };
-        const originals = new Set(toPrepare.map((item) => item.originalFile));
-        const preparedFiles = new Set(prepared.map((item) => item.file));
-        const staged = attachments.snapshot(roomId).staged;
-        if (
-          staged.some((item) => originals.has(item.originalFile) && !preparedFiles.has(item.file))
-        ) {
-          return { status: 'failedUpload' };
-        }
-        // Start the replacements' uploads but let the ordinary send controller await them.
-        for (const item of staged) {
-          if (
-            preparedFiles.has(item.file) &&
-            store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle
-          ) {
-            void input.uploadItem?.(item).catch(() => undefined);
-          }
-        }
-      }
-      const items = getActiveStaged();
-      return hasMissingPasteAttachmentForText(textContent, input.stagedSnapshot, items)
-        ? { status: 'missingPaste' }
-        : { status: 'ready', items };
-    }
-    if (activeStaged.length > 0) {
-      let failedUpload = false;
-      const stillStagedLive = (item: TUploadItem) =>
-        isLive() && attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file);
-      const prepResult = await prepareAndUploadDeferredAttachments({
-        room: liveRoom,
-        items: activeStaged,
-        batchItems: activeStaged,
-        textContent,
-        prepareForSend: (targetRoom, items) =>
-          prepareAttachmentsForSend(targetRoom, items ?? activeStaged, preparation),
-        uploadItem: input.uploadItem
-          ? (item) =>
-              input.uploadItem!(item).then(
-                () => (stillStagedLive(item) ? item : undefined),
-                () => {
-                  if (stillStagedLive(item)) failedUpload = true;
-                  return undefined;
-                }
-              )
-          : undefined,
-        onPrepared: (prepared) => {
-          if (!isLive()) return;
-          // Merge replacements by originalFile while keeping still-staged unprepared items so
-          // retrying Send as voice never silently drops an oversized/failed Home attachment.
-          const liveStaged = attachments.snapshot(roomId).staged;
-          const liveByOrig = new Map(liveStaged.map((entry) => [entry.originalFile, entry]));
-          const preparedByOrig = new Map(prepared.map((item) => [item.originalFile, item]));
-          const merged = currentStaged
-            .map(
-              (prev) => preparedByOrig.get(prev.originalFile) ?? liveByOrig.get(prev.originalFile)
-            )
-            .filter((item): item is TUploadItem => item !== undefined);
-          const seenOrig = new Set(merged.map((item) => item.originalFile));
-          for (const item of prepared) {
-            if (!seenOrig.has(item.originalFile)) merged.push(item);
-          }
-          currentStaged = merged;
-          prepared.forEach((item) => enrolledFileRefs.add(item.file));
-        },
-        isAborted: preparation.isAborted,
-      }).catch((error: unknown) => {
-        if (isLive()) throw error;
-        return undefined;
+    requireAll = false
+  ) => {
+    const { prepareAttachmentsForSend, uploadItem } = input;
+    const candidates = batch.items;
+    if (!isDeferredSend && candidates.some((item) => item.prepError))
+      return { status: 'failedUpload' } as const;
+    const toPrepare = isDeferredSend
+      ? candidates
+      : candidates.filter((item) => needsUploadEncryption(liveRoom, item));
+    let ready = candidates.filter(isUploadItemReady);
+    if (prepareAttachmentsForSend && toPrepare.length) {
+      const prepared = await prepareAttachmentsForSend(liveRoom, toPrepare, {
+        batch,
+        isAborted: () => !isLive(),
       });
-      if (!prepResult || prepResult.aborted || !isLive()) return { status: 'aborted' };
-      if (prepResult.missingPasteMarker) return { status: 'missingPaste' };
-      if (requireAllStaged) {
-        const stillStaged = attachments.snapshot(roomId).staged;
-        const stillStagedFiles = new Set(stillStaged.map((entry) => entry.file));
-        const uploadedOrigs = new Set(prepResult.uploadedItems.map((entry) => entry.originalFile));
-        if (
-          failedUpload ||
-          prepResult.prepared.some(
-            (item) => Boolean(item.prepError) && stillStagedFiles.has(item.file)
-          ) ||
-          hasUnsentStaged(stillStaged, uploadedOrigs)
-        ) {
-          return { status: 'failedUpload' };
-        }
+      if (!isLive()) return { status: 'aborted' } as const;
+      if (isDeferredSend && uploadItem) {
+        const results = await Promise.allSettled(prepared.map((item) => uploadItem(item)));
+        ready = prepared.filter((_, index) => results[index]?.status === 'fulfilled');
+      } else if (isDeferredSend) {
+        ready = prepared;
+      } else {
+        const changed = new Set(toPrepare.map(({ originalFile }) => originalFile));
+        if (batch.items.some((item) => changed.has(item.originalFile) && !prepared.includes(item)))
+          return { status: 'failedUpload' } as const;
+        prepared.forEach((item) => {
+          if (store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle)
+            void uploadItem?.(item).catch(() => undefined);
+        });
+        ready = batch.items.filter(isUploadItemReady);
       }
-      const sendSet = new Set(prepResult.uploadedItems.map((item) => item.file));
-      const dropped = [...enrolledFileRefs].filter((file) => !sendSet.has(file));
-      if (dropped.length > 0) attachments.clearEnrollment(dropped);
-      return { status: 'ready', items: prepResult.uploadedItems };
     }
-    const stillStaged = attachments.snapshot(roomId).staged;
-    if (hasMissingPasteAttachmentForText(textContent, stillStaged, [])) {
-      return { status: 'missingPaste' };
-    }
-    if (requireAllStaged && hasUnsentStaged(stillStaged)) {
-      return { status: 'failedUpload' };
-    }
-    return { status: 'ready', items: activeStaged };
+    if (!isLive()) return { status: 'aborted' } as const;
+    const files = new Set(ready.map(({ file }) => file));
+    const items = batch.items.filter(({ file }) => files.has(file));
+    if (hasMissingPasteAttachmentForText(textContent, batch.pastes, items))
+      return { status: 'missingPaste' } as const;
+    if (requireAll && items.length !== batch.items.length)
+      return { status: 'failedUpload' } as const;
+    return { status: 'ready', items } as const;
   };
 
   const handleFinishResult = async (result: DictationFinishResult): Promise<void> => {
@@ -762,8 +625,7 @@ export const startDetachedDictationSend = (
     }
 
     const textContent = composeDetachedTextContent(scratch);
-    const activeStaged = getActiveStaged();
-    if (!textContent && activeStaged.length === 0) {
+    if (!textContent && batch.items.length === 0) {
       restoreAndSettle(input.docSnapshot);
       const mountedOwner = getMountedOwner(store, ownerKey);
       if (mountedOwner) {
@@ -797,9 +659,8 @@ export const startDetachedDictationSend = (
       return;
     }
 
-    const preparedStaged = await prepareCompanionStaged(liveRoom, activeStaged, textContent);
+    const preparedStaged = await prepareCompanions(liveRoom, textContent);
     if (preparedStaged.status === 'aborted' || !isLive()) {
-      clearEnrollments();
       if (discarded) return;
       if (journalId) releaseCapture(journalId);
       restoreDocOnAccountSwitch();
@@ -810,10 +671,10 @@ export const startDetachedDictationSend = (
       restoreAndSettle(preparedStaged.status === 'ready' ? input.docSnapshot : mergedFallback);
       return;
     }
-    const sendStaged = preparedStaged.items;
+    if (isDeferredSend) batch.update(preparedStaged.items);
 
     const effectiveRootModel =
-      skipsRootModel(textContent) && sendStaged.length === 0 ? undefined : input.rootModel;
+      skipsRootModel(textContent) && batch.items.length === 0 ? undefined : input.rootModel;
     if (input.rootModel && !effectiveRootModel) {
       input.restoreRootModelDraft?.(liveRoom, input.rootModel);
     }
@@ -869,17 +730,16 @@ export const startDetachedDictationSend = (
             }
           : base.beforeSend,
         rootModel: effectiveRootModel ?? null,
-        batch: { fileItems: sendStaged },
+        batch,
         completeWithinCall:
-          isDeferredSend && Boolean(input.prepareAttachmentsForSend && sendStaged.length),
+          isDeferredSend && Boolean(input.prepareAttachmentsForSend && batch.items.length),
         capturedDraft: {
           fragment: mergedFallback,
           fragmentOnDispose: input.recovery && journalId ? input.docSnapshot : undefined,
           recovery: input.recovery,
         },
-        onUploadSent: (file) => {
-          const paste = sendStaged.find((item) => item.file === file)?.metadata
-            .mindroomPasteAttachment;
+        onUploadSent: (item) => {
+          const paste = item.metadata.mindroomPasteAttachment;
           if (paste) forgetDeliveredPaste(input.docSnapshot, paste.fileName);
         },
         onTextConsumed,
@@ -898,11 +758,8 @@ export const startDetachedDictationSend = (
 
   function retryAndSend() {
     if (!isLive() || currentEntry.status !== 'failed') return;
-    if (rebindRepairedCompanions()) {
-      const liveRoom = mx.getRoom(roomId);
-      if (liveRoom && hasUnpreparedRetainedCompanion(liveRoom, getActiveStaged()))
-        return markFailed('Could not upload attachment.');
-    }
+    if (!isDeferredSend && batch.items.some((item) => item.prepError))
+      return markFailed('Could not upload attachment.');
     clearMatchingError();
     setEntryStatus('sending');
     void session
@@ -911,8 +768,7 @@ export const startDetachedDictationSend = (
   }
 
   const cleanupInterruptedVoiceSend = () => {
-    if (discarded) clearEnrollments();
-    else abortDetachedSend();
+    if (!discarded) abortDetachedSend();
   };
 
   const runSendAsVoice = async (): Promise<void> => {
@@ -951,29 +807,15 @@ export const startDetachedDictationSend = (
     }
     const textContent = composeDetachedTextContent(scratch);
 
-    let sendStaged: TUploadItem[] | undefined;
-    const activeStaged = getActiveStaged();
-    if (hasUnpreparedRetainedCompanion(liveRoom, activeStaged)) {
-      return markFailed('Could not upload attachment.');
-    }
-    if (isDeferredSend || activeStaged.some((item) => needsUploadEncryption(liveRoom, item))) {
-      // Prepare companions that need it before the WAV so a preparation failure doesn't
-      // re-upload the recording on every retry.
-      const preparedStaged = await prepareCompanionStaged(
-        liveRoom,
-        activeStaged,
-        textContent,
-        true
+    // Prepare companions before the WAV so a failure does not re-upload the recording.
+    const prepared = await prepareCompanions(liveRoom, textContent, true);
+    if (prepared.status === 'aborted') return cleanupInterruptedVoiceSend();
+    if (prepared.status !== 'ready') {
+      return markFailed(
+        prepared.status === 'missingPaste'
+          ? 'Could not upload pasted attachment.'
+          : 'Could not upload attachment.'
       );
-      if (preparedStaged.status === 'aborted' || !isLive()) return cleanupInterruptedVoiceSend();
-      if (preparedStaged.status !== 'ready') {
-        return markFailed(
-          preparedStaged.status === 'missingPaste'
-            ? 'Could not upload pasted attachment.'
-            : 'Could not upload attachment.'
-        );
-      }
-      sendStaged = preparedStaged.items;
     }
 
     const holdPinForCaption = Boolean(destinationAtom && isDeferredSend && textContent);
@@ -1009,6 +851,8 @@ export const startDetachedDictationSend = (
         settleJournal(session.completeVoiceFallback().journalId ?? journalId, isDeferredSend);
       };
 
+      if (hasMissingPasteAttachmentForText(textContent, batch.pastes, batch.items))
+        return markFailed('Could not upload pasted attachment.');
       if (!isDeferredSend) {
         if (isClientDeactivated(mx)) {
           aborted = true;
@@ -1016,27 +860,11 @@ export const startDetachedDictationSend = (
           restoreDictationCapture(store, session);
           return;
         }
-        // Normal rooms hand readyVoiceItem to the composer board + real send controller so it
-        // natively handles companion uploads, retries, thread-root continuity, and queuing.
-        // Settle the dictation journal on handoff (matching Attach as voice) so removing a
-        // failed voice card or leaving the room never resurrects a ghost dictation on reload.
-        sendStaged = getActiveStaged();
-        if (hasMissingPasteAttachmentForText(textContent, input.stagedSnapshot, sendStaged)) {
-          return markFailed('Could not upload pasted attachment.');
-        }
-        if (input.recovery?.adopted) adoptedCaptionOf.set(readyVoiceItem, input.recovery.adopted);
+        // The ordinary board handles failed voice cards after this handoff, not the journal.
         attachments.append(roomId, [readyVoiceItem]);
         commitVoice();
-      } else if (sendStaged && sendStaged.length > 0) {
-        const currentStagedFiles = new Set(
-          attachments.snapshot(roomId).staged.map((item) => item.file)
-        );
-        const withdrawn = sendStaged.filter((item) => !currentStagedFiles.has(item.file));
-        if (withdrawn.length > 0) {
-          attachments.clearEnrollment(withdrawn.map((item) => item.file));
-          sendStaged = sendStaged.filter((item) => currentStagedFiles.has(item.file));
-        }
       }
+      batch.update([...batch.items, readyVoiceItem]);
 
       let keepFailedOnError = false;
       let restoredCaption = false;
@@ -1050,7 +878,7 @@ export const startDetachedDictationSend = (
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
           rootModel: createdThreadId ? null : (input.rootModel ?? null),
-          batch: { fileItems: [...(sendStaged ?? []), readyVoiceItem] },
+          batch,
           completeWithinCall: isDeferredSend,
           capturedDraft: {
             fragment: isDeferredSend ? [] : mergedFallback,
@@ -1067,17 +895,14 @@ export const startDetachedDictationSend = (
               }
             : undefined,
           onUploadSent: isDeferredSend
-            ? (sentFile: TUploadContent, rootEventId?: string) => {
+            ? (item, rootEventId) => {
                 if (rootEventId && !sendContext.threadId && !createdThreadId) {
                   createdThreadId = rootEventId;
                 }
-                if (sentFile === readyVoiceItem.file) {
+                if (item.file === readyVoiceItem.file) {
                   commitVoice();
                 } else {
-                  sentCompanionFiles.add(sentFile);
-                  const match = currentStaged.find((item) => item.file === sentFile);
-                  if (match) sentCompanionFiles.add(match.originalFile);
-                  const paste = match?.metadata.mindroomPasteAttachment;
+                  const paste = item.metadata.mindroomPasteAttachment;
                   if (paste) {
                     forgetDeliveredPaste(input.docSnapshot, paste.fileName);
                     forgetDeliveredPaste(mergedFallback, paste.fileName);
@@ -1095,6 +920,8 @@ export const startDetachedDictationSend = (
         if (isDeferredSend && !voiceCommitted) {
           sendSessionOwnsDraft = false;
           if (isLive()) {
+            batch.settle();
+            batch = attachments.claim(batch.items.filter((item) => item !== readyVoiceItem));
             keepFailedOnError = true;
             sendCommitted = false;
             markFailed(describeVoiceFallbackError(error));
@@ -1117,37 +944,11 @@ export const startDetachedDictationSend = (
     }
   };
 
-  function rebindRepairedCompanions(): boolean {
-    if (isDeferredSend || !input.tracksEnrollment || !currentStaged.some((item) => item.prepError))
-      return false;
-    const { staged } = attachments.snapshot(roomId, true);
-    currentStaged = currentStaged.map((item) => {
-      if (!item.prepError || item.encInfo || !isUnsentCompanion(item)) return item;
-      // Card Retry replaces the failed row's File but preserves its original and metadata.
-      const replacement = staged.find(
-        (candidate) =>
-          candidate.originalFile === item.originalFile &&
-          candidate.metadata === item.metadata &&
-          candidate.file !== item.file &&
-          candidate.encInfo &&
-          isUnsentCompanion(candidate) &&
-          isUploadItemReady(candidate)
-      );
-      if (!replacement) return item;
-      enrolledFileRefs.delete(item.file);
-      enrolledFileRefs.add(replacement.file);
-      attachments.enroll([replacement]);
-      return replacement;
-    });
-    return true;
-  }
-
   function sendAsVoice() {
     if (!isLive() || currentEntry.status !== 'failed') return;
     // Voice fallback is a fresh media press, not part of the held text delivery.
     if (modelChange && getPendingThreadModelChange(mx, roomId, modelChange.threadId))
       return markFailed(modelChange.pendingMessage);
-    rebindRepairedCompanions();
     clearMatchingError();
     setEntryStatus('sending');
     void runSendAsVoice().catch((error: unknown) => {
@@ -1189,7 +990,6 @@ export const startDetachedDictationSend = (
     aborted = true;
     session.reset();
     restoreDocOnAccountSwitch();
-    clearEnrollments();
   }
 
   if (destinationAtom && sameAccount()) {

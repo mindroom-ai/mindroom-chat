@@ -1,5 +1,5 @@
 import React, { createRef } from 'react';
-import { Provider, createStore } from 'jotai';
+import { Provider, createStore, useAtomValue } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { createEditor } from 'slate';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,9 +18,16 @@ vi.mock('./voice/VoiceRecorderDialog', () => ({ VoiceRecorderComposer: () => nul
 vi.mock('folds', () => ({ config: { space: {} }, Icons: {}, toRem: String }));
 vi.mock('./upload/UploadCardRenderer', () => ({ UploadCardRenderer: () => null }));
 vi.mock('./upload/UploadBoard', () => ({
-  UploadBoard: () => null,
+  UploadBoard: ({ header }: { header: React.ReactNode }) => header,
   UploadBoardContent: () => null,
-  UploadBoardHeader: () => null,
+  UploadBoardHeader: ({
+    uploadFamilyObserverAtom,
+  }: {
+    uploadFamilyObserverAtom: Parameters<typeof useAtomValue>[0];
+  }) => {
+    useAtomValue(uploadFamilyObserverAtom);
+    return null;
+  },
 }));
 
 const ROOM_ID = '!attachments:example.org';
@@ -30,24 +37,19 @@ const stagedFile = (name: string): TUploadItem => {
   return { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } };
 };
 
-/** A store that counts the live subscriptions of each atom. */
-const countingStore = () => {
-  const store = createStore();
-  const live = new Map<unknown, number>();
-  const { sub } = store;
-  store.sub = (atom, listener) => {
-    live.set(atom, (live.get(atom) ?? 0) + 1);
-    const unsubscribe = sub(atom, listener);
+const observeUploadMount = (item: TUploadItem) => {
+  let active = false;
+  roomUploadAtomFamily(item.file).onMount = () => {
+    active = true;
     return () => {
-      live.set(atom, (live.get(atom) ?? 1) - 1);
-      unsubscribe();
+      active = false;
     };
   };
-  return { store, subscriptions: (atom: unknown) => live.get(atom) ?? 0 };
+  return () => active;
 };
 
 const mountComposer = (staged: TUploadItem[] = []) => {
-  const { store, subscriptions } = countingStore();
+  const store = createStore();
   if (staged.length > 0) {
     store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'PUT', item: staged });
   }
@@ -64,39 +66,40 @@ const mountComposer = (staged: TUploadItem[] = []) => {
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: async () => [],
     });
-    return null;
+    return feature.board;
   }
   let renderer!: ReturnType<typeof create>;
   act(() => {
     renderer = create(React.createElement(Provider, { store }, React.createElement(Harness)));
   });
-  return { store, subscriptions, renderer, access: () => feature.access };
+  return { store, renderer, access: () => feature.access };
 };
 
 describe('upload progress watches of the composer', () => {
   it('follow a staged file while the composer is open and end when it unmounts', () => {
-    const { store, subscriptions, renderer, access } = mountComposer();
+    const { store, renderer, access } = mountComposer();
     const item = stagedFile('notes.txt');
+    const observed = observeUploadMount(item);
     const upload = roomUploadAtomFamily(item.file);
     act(() => access().append(ROOM_ID, [item]));
-    expect(subscriptions(upload)).toBe(1);
+    expect(observed()).toBe(true);
 
     act(() => renderer.unmount());
 
-    expect(subscriptions(upload)).toBe(0);
+    expect(observed()).toBe(false);
     // The staged file stays for the next composer; only the watch went away.
     expect(store.get(upload).status).toBe(UploadStatus.Idle);
   });
 
   it('follow a file staged before the composer mounted, such as a restored draft', () => {
     const item = stagedFile('restored.txt');
-    const { subscriptions, renderer } = mountComposer([item]);
-    const upload = roomUploadAtomFamily(item.file);
-    expect(subscriptions(upload)).toBe(1);
+    const observed = observeUploadMount(item);
+    const { renderer } = mountComposer([item]);
+    expect(observed()).toBe(true);
 
     act(() => renderer.unmount());
 
-    expect(subscriptions(upload)).toBe(0);
+    expect(observed()).toBe(false);
   });
 });
 
@@ -104,7 +107,8 @@ describe('a file another composer took over', () => {
   it('leaves the board of the composer that went, its upload going on and unwatched', () => {
     const item = stagedFile('child.txt');
     const kept = stagedFile('kept.txt');
-    const { store, subscriptions, renderer, access } = mountComposer([item, kept]);
+    const observed = observeUploadMount(kept);
+    const { store, renderer, access } = mountComposer([item, kept]);
     const loading = {
       status: UploadStatus.Loading,
       promise: new Promise<never>(() => undefined),
@@ -120,6 +124,6 @@ describe('a file another composer took over', () => {
     ]);
     expect(store.get(roomUploadAtomFamily(item.file)).status).toBe(UploadStatus.Loading);
     // A composer that went watches nothing again.
-    expect(subscriptions(roomUploadAtomFamily(kept.file))).toBe(0);
+    expect(observed()).toBe(false);
   });
 });

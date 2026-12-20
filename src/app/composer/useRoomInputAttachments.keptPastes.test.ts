@@ -1,3 +1,4 @@
+import { claimAttachmentBatch } from './roomInputAttachmentAccess';
 import 'fake-indexeddb/auto';
 import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
@@ -200,7 +201,13 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(items.map((item) => item.metadata.mindroomPasteAttachment)).toEqual([marker]);
     let pending!: ReturnType<typeof claimPendingUpload>;
     act(() => {
-      pending = claimPendingUpload(store, keptDraftKey, mx, { room, items }, () => undefined);
+      pending = claimPendingUpload(
+        store,
+        keptDraftKey,
+        mx,
+        { room, batch: claimAttachmentBatch(store, items) },
+        () => undefined
+      );
       renderers.pop()!.unmount();
     });
     expect(pending).toBeDefined();
@@ -242,7 +249,8 @@ describe('large pastes in a draft restored after a reload', () => {
           recovery: captureUploadRecovery(store, pastesClient, originKey, ROOM_ID),
         },
         'dispose',
-        { origin: feature.access, files: items.map(({ file }) => file) },
+        feature.access,
+        claimAttachmentBatch(store, items),
         { key: threadKey, confirmed: true }
       );
       await vi.waitFor(() => expect(store.get(blocked)).toEqual(draftWithPaste()));
@@ -332,12 +340,9 @@ describe('large pastes in a draft restored after a reload', () => {
           { fragment: doc(text), recovery },
           'dispose',
           {
-            origin: {
-              snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
-              release: () => undefined,
-            },
-            files: [],
+            release: () => undefined,
           },
+          undefined,
           { key, confirmed: true }
         );
       const write = vi.spyOn(localStorage, 'setItem');

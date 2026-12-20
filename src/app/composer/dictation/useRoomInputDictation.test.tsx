@@ -34,7 +34,7 @@ import {
   liveCaptureCapsulesShownAtom,
   restoreLiveCapture,
 } from '../capture/liveCapture';
-import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
+import { claimAttachmentBatch, type RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
   composersHoldUnsavedWork,
   detachedDictationSendsAtom,
@@ -2516,12 +2516,12 @@ describe('useRoomInputDictation', () => {
     } as unknown as MatrixClient;
     const startSendSession = vi.fn(async () => undefined);
     const emptyAttachments: RoomInputAttachmentAccess = {
-      snapshot: () => ({ staged: [], enrolled: [], uploads: [] }),
+      snapshot: () => ({ staged: [], uploads: [] }),
       append: vi.fn(),
       remove: vi.fn(),
       release: vi.fn(),
-      enroll: vi.fn(),
-      clearEnrollment: vi.fn(),
+      upload: () => undefined,
+      claim: (items) => claimAttachmentBatch(store, items),
       protectPasteItems: () => () => undefined,
       subscribe: () => () => undefined,
     };
@@ -2575,8 +2575,7 @@ describe('useRoomInputDictation', () => {
         docSnapshot: structuredClone(editorNoDict.children),
         savedSelection: detached!.savedSelection,
         pendingMarks: null,
-        stagedSnapshot: [],
-        tracksEnrollment: false,
+        batch: emptyAttachments.claim([]),
         midTurnMode: 'auto',
         explicitMidTurnMode: false,
         isMarkdown: true,

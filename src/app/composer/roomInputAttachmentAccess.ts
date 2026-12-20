@@ -1,4 +1,5 @@
-import type { IContent, MatrixError, Room } from 'matrix-js-sdk';
+import { atom, type createStore, type PrimitiveAtom } from 'jotai';
+import type { IContent, MatrixError } from 'matrix-js-sdk';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   isUploadItemReady,
@@ -32,13 +33,70 @@ export const canZipUploadItem = (item: TUploadItem): boolean =>
 
 export type AttachmentSnapshot = {
   staged: TUploadItem[];
-  enrolled: TUploadItem[];
   uploads: Upload[];
 };
 
-// Enrollment outlives its board; prefer the board's newer copy while it exists.
-export const trackedAttachments = ({ staged, enrolled }: AttachmentSnapshot) =>
-  new Map([...enrolled, ...staged].map((item) => [item.file, item]));
+export type AttachmentBatch = ReturnType<typeof claimAttachmentBatch>;
+
+// Withdrawal can reach a detached send, including across Fast Refresh or another store.
+const hot = import.meta.hot?.data as
+  { claims?: Set<AttachmentBatch>; revision?: PrimitiveAtom<number> } | undefined;
+const claims = hot?.claims ?? new Set<AttachmentBatch>();
+export const attachmentClaimRevision = hot?.revision ?? atom(0);
+if (hot) Object.assign(hot, { claims, revision: attachmentClaimRevision });
+
+export const isAttachmentClaimed = (file: TUploadContent): boolean => {
+  for (const batch of claims) if (batch.items.some((item) => item.file === file)) return true;
+  return false;
+};
+
+export const claimAttachmentBatch = (
+  store: ReturnType<typeof createStore>,
+  items: TUploadItem[],
+  origin?: RoomInputAttachmentAccess
+) => {
+  const members = atom(items);
+  const changed = () => store.set(attachmentClaimRevision, (revision) => revision + 1);
+  let active = true;
+  const batch = {
+    members,
+    origin,
+    active: () => active,
+    pastes: items.filter((item) => item.metadata.mindroomPasteAttachment),
+    get items() {
+      return store.get(members);
+    },
+    update: (next: TUploadItem[]) => {
+      store.set(members, next);
+      if (active) {
+        if (next.length) claims.add(batch);
+        else claims.delete(batch);
+        changed();
+      }
+    },
+    settle: () => {
+      active = false;
+      if (claims.delete(batch)) changed();
+    },
+  };
+  if (items.length) {
+    claims.add(batch);
+    changed();
+  }
+  return batch;
+};
+
+export const updateBatchItem = (
+  batch: AttachmentBatch,
+  file: TUploadContent,
+  replacement?: TUploadItem
+) => {
+  if (batch.items.some((item) => item.file === file))
+    batch.update(batch.items.flatMap((item) => (item.file === file ? (replacement ?? []) : item)));
+};
+
+export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadItem) =>
+  claims.forEach((batch) => updateBatchItem(batch, file, replacement));
 
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
 export const hasSendableStagedFiles = ({
@@ -53,18 +111,17 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
-  /** The view's actual staged board, distinct from the send's detached enrollment. */
+  /** The view's actual staged board, distinct from a send's live membership. */
   board?: StagedList;
   /** The current draft defaults to unclaimed files; an explicit room defaults to its full board. */
   snapshot: (roomId?: string, unclaimedOnly?: boolean) => AttachmentSnapshot;
+  upload: (file: TUploadContent) => Upload | undefined;
   append: (roomId: string, items: TUploadItem[]) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
-  deliveryError?: (roomId: string, file: TUploadContent, error: unknown) => void;
-  enroll: (items: TUploadItem[]) => void;
-  /** Releases the files a send session claimed with `enroll`. */
-  clearEnrollment: (files: TUploadContent[]) => void;
+  deliveryError?: (roomId: string, item: TUploadItem, error: unknown) => void;
+  claim: (items: TUploadItem[]) => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
 };
@@ -123,62 +180,8 @@ export const hasMissingPasteAttachmentForText = (
 
 export type DeferredPreparation = {
   isAborted?: () => boolean;
-  /** Tracks each replacement as it happens, even if the batch is later interrupted. */
-  onReplace?: (item: TUploadItem, next: TUploadItem) => void;
+  batch?: AttachmentBatch;
   /** Stop preparing the rest of the batch on a preparation error. */
   allOrNothing?: boolean;
   retry?: boolean;
-};
-
-export type DeferredAttachmentSendResult = {
-  aborted: boolean;
-  prepared: TUploadItem[];
-  uploadedItems: TUploadItem[];
-  missingPasteMarker: boolean;
-};
-
-/**
- * Commits deferred staged attachments for `room` at Send time: prepares/encrypts them, uploads
- * each prepared item in parallel, and checks whether `textContent` still references any paste
- * marker whose attachment failed preparation or upload.
- */
-export const prepareAndUploadDeferredAttachments = async ({
-  room,
-  items,
-  batchItems,
-  textContent,
-  prepareForSend,
-  uploadItem,
-  onPrepared,
-  isAborted,
-}: {
-  room: Room;
-  items?: TUploadItem[];
-  batchItems: readonly TUploadItem[];
-  textContent: IContent | undefined;
-  prepareForSend: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
-  uploadItem?: (item: TUploadItem) => Promise<TUploadItem | undefined>;
-  onPrepared?: (prepared: TUploadItem[]) => void;
-  isAborted?: () => boolean;
-}): Promise<DeferredAttachmentSendResult> => {
-  const prepared = await prepareForSend(room, items);
-  onPrepared?.(prepared);
-  if (isAborted?.()) {
-    return { aborted: true, prepared, uploadedItems: [], missingPasteMarker: false };
-  }
-  const uploaded = uploadItem
-    ? await Promise.all(prepared.map((item) => uploadItem(item)))
-    : prepared;
-  const uploadedItems = uploaded.filter(
-    (item): item is TUploadItem => item !== undefined && !item.prepError
-  );
-  if (isAborted?.()) {
-    return { aborted: true, prepared, uploadedItems, missingPasteMarker: false };
-  }
-  const missingPasteMarker = hasMissingPasteAttachmentForText(
-    textContent,
-    [...batchItems, ...prepared],
-    uploadedItems
-  );
-  return { aborted: false, prepared, uploadedItems, missingPasteMarker };
 };

@@ -12,6 +12,7 @@ import type {
   DictationSnapshot,
 } from '../../composer/dictation/dictationSession';
 import { startDetachedDictationSend } from '../../composer/dictation/dictationSendHandoff';
+import { claimAttachmentBatch } from '../../composer/roomInputAttachmentAccess';
 import {
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
@@ -148,14 +149,13 @@ it('pins a detached send through audience changes but ranks afresh on return to 
 const makeTestAttachments = (store: ReturnType<typeof createStore>) => ({
   snapshot: () => ({
     staged: store.get(roomIdToUploadItemsAtomFamily(draftKey)),
-    enrolled: [],
     uploads: [],
   }),
   append: vi.fn(),
   remove: vi.fn(),
   release: vi.fn(),
-  enroll: vi.fn(),
-  clearEnrollment: vi.fn(),
+  upload: () => undefined,
+  claim: (items: TUploadItem[]) => claimAttachmentBatch(store, items),
   protectPasteItems: () => () => undefined,
   subscribe: () => () => undefined,
 });
@@ -200,8 +200,7 @@ const startTestSend = (
       docSnapshot: [],
       savedSelection: null,
       pendingMarks: null,
-      stagedSnapshot,
-      tracksEnrollment: false,
+      batch: claimAttachmentBatch(store, stagedSnapshot),
       midTurnMode: 'auto',
       explicitMidTurnMode: false,
       isMarkdown: false,
@@ -329,8 +328,10 @@ it.each([
     });
 
     const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+      expect(options?.batch?.items).toEqual([item]);
       // A lifecycle-complete send consumes its staged file without notifying an unmounted dock.
       store.set(uploads, { type: 'DELETE', item });
+      options?.batch?.settle();
       keepStagedFileNames(draftKey, [], store);
       options?.onTextConsumed?.();
     });
@@ -344,7 +345,6 @@ it.each([
     await act(async () => finish('Dictated note'));
     expect(startSendSession).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        batch: { fileItems: [item] },
         completeWithinCall: true,
       })
     );

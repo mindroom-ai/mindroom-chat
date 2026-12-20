@@ -1,5 +1,5 @@
 import React, { createRef, useEffect } from 'react';
-import { Provider, atom, createStore } from 'jotai';
+import { Provider, atom, createStore, useStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
 import { withHistory } from 'slate-history';
@@ -37,7 +37,7 @@ import {
   useConversationDraftView,
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
-import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
+import { claimAttachmentBatch, hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
   composerReplyDraftAtom,
   composerUploadItemsAtom,
@@ -269,13 +269,13 @@ vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
     itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
     access: {
-      snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
+      snapshot: () => ({ staged: state.staged, uploads: state.uploads }),
       remove: (_roomId: string, files: TUploadContent[]) => {
         state.staged = state.staged.filter((item) => !files.includes(item.file));
       },
       protectPasteItems: () => () => {},
-      enroll: () => {},
-      clearEnrollment: () => {},
+      upload: (file: TUploadContent) => state.uploads.find((upload) => upload.file === file),
+      claim: claimAttachmentBatch.bind(null, useStore()),
       release: () => {},
       append: () => {},
       subscribe: () => () => {},
