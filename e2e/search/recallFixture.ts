@@ -181,7 +181,8 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
           const { updateRoomOfflineProgress } = (await import(
             /* @vite-ignore */ `${path}cacheStoreMeta.ts`
           )) as typeof import('../../src/app/event-store/cache/db/cacheStoreMeta');
-          await saveRoomEventsToCacheCommitted(sessionId, roomId, events, null, true);
+          if (!(await saveRoomEventsToCacheCommitted(sessionId, roomId, events, null)))
+            throw new Error('Legacy history did not commit');
           await updateRoomOfflineProgress(sessionId, roomId, {
             opened: true,
             exhausted: true,
