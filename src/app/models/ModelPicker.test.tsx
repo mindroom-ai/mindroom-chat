@@ -1137,17 +1137,27 @@ describe('composer model picker', () => {
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
     });
 
-    it('shows shared inherited effort and pins the inherited model only when explicitly picked', async () => {
+    it('marks inheritance until the same model is pinned at the same effort', async () => {
       const state = levelled({
-        inherited: [{ entity: 'helper', model: deep.key, reasoning: 'medium' }],
+        inherited: [{ entity: 'helper', source: 'agent', model: deep.key, reasoning: 'high' }],
       });
+      const defaultMark = () => optionNamed('Agent default').querySelector(`.${css.CurrentMark}`);
       await open(state);
-      expect(segment('Medium').getAttribute('aria-pressed')).toBe('true');
-      await click(segment('Medium'));
+      expect(defaultMark()).not.toBeNull();
+      expect(optionNamed(deep.display_name).textContent).toContain('Current');
+      expect(segment('High, default').getAttribute('aria-pressed')).toBe('true');
+      await click(segment('High, default'));
       expect(state.selectModel).not.toHaveBeenCalled();
       await click(trigger());
       await click(optionNamed(deep.display_name));
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
+      act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+      act(() => root.render(<ModelPicker state={{ ...state, override: deep.key }} />));
+      expect(list()).toBeNull();
+      await click(trigger());
+      expect(defaultMark()).toBeNull();
+      expect(optionNamed(deep.display_name).textContent).toContain('Current');
+      expect(segment('High, default').getAttribute('aria-pressed')).toBe('true');
     });
 
     it('does not mark a level for different inherited levels, or show a current section for different models', async () => {

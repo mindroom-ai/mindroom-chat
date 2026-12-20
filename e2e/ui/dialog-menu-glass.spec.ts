@@ -352,6 +352,40 @@ test('a short narrow picker restores the search and focus from row effort in RTL
   await expect(page.locator('output')).toHaveText('model-2');
 });
 
+test('clicking a partially clipped Effort action opens its levels without moving the target', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 620 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus');
+  await page.getByRole('button', { name: /^Choose model / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  const grid = dialog.getByRole('grid', { name: 'Models' });
+  const action = grid.getByRole('button', { name: 'Effort for Studio model 02' });
+  const row = (await action.locator('xpath=../..').boundingBox())!;
+  const scroll = grid.locator('..');
+  const viewport = (await scroll.boundingBox())!;
+  // Clip the upper half of the row so that showing the whole row would move Effort down.
+  await scroll.evaluate((element, offset) => {
+    element.scrollTop += offset;
+  }, row.y + row.height / 2 - viewport.y);
+  const box = (await action.boundingBox())!;
+  expect(box.y).toBeLessThan(viewport.y);
+  const point = { x: box.x + box.width / 2, y: viewport.y + 3 };
+  // Click where the action actually is, without Playwright first scrolling it into view.
+  expect(
+    await action.evaluate(
+      (element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+      point
+    )
+  ).toBe(true);
+  await page.mouse.click(point.x, point.y);
+  const levels = dialog.getByRole('radiogroup', { name: 'Effort for Studio model 02' });
+  await expect(levels.getByRole('radio', { name: 'Medium, default' })).toBeFocused();
+  await expect(page.locator('output')).toBeEmpty();
+  await page.keyboard.press('Escape');
+  await expect(action).toBeFocused();
+});
+
 test('a rejected pick near the end of the catalog reveals its pending message and Retry', async ({
   page,
 }) => {

@@ -127,6 +127,8 @@ export function ModelPickerRow({
             aria-disabled={disabled}
             aria-keyshortcuts={effort.shortcut}
             tabIndex={active ? 0 : -1}
+            // Focusing a clipped row on press can scroll the action away before mouse-up.
+            onMouseDown={(event) => event.preventDefault()}
             onClick={effort.onOpen}
             onKeyDown={(event) => {
               if (disabled || event.key !== effort.shortcut || isComposingKey(event)) return;

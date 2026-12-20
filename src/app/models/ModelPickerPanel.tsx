@@ -259,7 +259,7 @@ function ModelPickerPanel({
       defaults={defaults}
       featured={featured}
       selected={selected(model)}
-      checked={model ? model.key === current.model?.key : selected(null) && !current.model}
+      checked={model ? model.key === current.model?.key : selected(null)}
       disabled={disabledItem(model)}
       active={activeId === rowId(model)}
       activationHint={
