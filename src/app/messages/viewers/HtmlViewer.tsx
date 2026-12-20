@@ -34,34 +34,38 @@ function HtmlAttachmentFrame({
 }) {
   const { t } = useTranslation();
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const loaded = useRef(false);
+  const loaded = useRef<string>(undefined);
+  const started = useRef<string>(undefined);
+  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'escaped' | 'error'>('loading');
-  const stopped = status === 'escaped' || status === 'error';
   const handleLoad = () => {
     // The wrapper is trusted and stays put. A second load means it was replaced.
-    if (loaded.current) setStatus('escaped');
-    loaded.current = true;
+    if (loaded.current === frameKey) setStatus('escaped');
+    loaded.current = frameKey;
   };
   const { generation, ...frameProps } = useCanvasFrame(doc, frameRef, handleLoad);
+  const frameKey = `${generation}:${attempt}`;
   const close = useEffectEvent((frame: HTMLIFrameElement) => {
     if (!embedded && document.activeElement === frame) requestClose();
   });
   useLayoutEffect(() => {
     const frame = frameRef.current;
-    if (!frame || stopped) return undefined;
+    if (!frame || status === 'escaped' || status === 'error') return undefined;
+    if (status === 'loading') {
+      // Reconnected effects cannot recover a missed ready message or a closed one-shot port.
+      if (started.current === frameKey) {
+        setAttempt((count) => count + 1);
+        return undefined;
+      }
+      started.current = frameKey;
+    }
     let port: MessagePort | undefined;
-    const closePort = () => {
-      if (!port) return;
-      port.onmessage = null;
-      port.onmessageerror = null;
-      port.close();
-    };
     const finish = (next: 'ready' | 'error') => {
       clearTimeout(timer);
-      closePort();
       setStatus((current) => (current === 'escaped' ? current : next));
     };
-    const timer = setTimeout(() => finish('error'), FRAME_START_TIMEOUT_MS);
+    const timer =
+      status === 'loading' ? setTimeout(() => finish('error'), FRAME_START_TIMEOUT_MS) : undefined;
     const receive = (event: MessageEvent) => {
       const win = frame.contentWindow;
       if (
@@ -74,7 +78,12 @@ function HtmlAttachmentFrame({
         return;
       if (event.data?.type === CANVAS_ESCAPE_MESSAGE) setStatus('escaped');
       if (event.data?.type === HTML_ATTACHMENT_CLOSE_MESSAGE) close(frame);
-      if (event.data?.type !== HTML_ATTACHMENT_READY_MESSAGE || port || event.ports.length !== 1)
+      if (
+        status !== 'loading' ||
+        event.data?.type !== HTML_ATTACHMENT_READY_MESSAGE ||
+        port ||
+        event.ports.length !== 1
+      )
         return;
       port = event.ports[0]!;
       port.onmessage = (reply: MessageEvent<unknown>) =>
@@ -90,11 +99,15 @@ function HtmlAttachmentFrame({
     return () => {
       window.removeEventListener('message', receive);
       clearTimeout(timer);
-      closePort();
+      if (port) {
+        port.onmessage = null;
+        port.onmessageerror = null;
+        port.close();
+      }
     };
-  }, [blob, stopped]);
+  }, [blob, frameKey, status]);
 
-  return stopped ? (
+  return status === 'escaped' || status === 'error' ? (
     <div className={css.Escape}>
       <Text size="T300" role="alert">
         {t(
@@ -104,7 +117,7 @@ function HtmlAttachmentFrame({
     </div>
   ) : (
     <iframe
-      key={generation}
+      key={frameKey}
       ref={frameRef}
       className={css.Frame}
       title={title}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
+import { Activity, StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
@@ -59,6 +60,7 @@ const ready = { type: HTML_ATTACHMENT_READY_MESSAGE };
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
@@ -237,6 +239,64 @@ it('uses one port from the current opaque wrapper and retries after transport fa
   expect(frame()).toBeNull();
   fireEvent.click(button('Reload'));
   expect(frame()).toBeTruthy();
+});
+
+const activityView = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{view()}</Activity>;
+
+it('keeps the ready iframe past its startup deadline after effects reconnect', async () => {
+  vi.useFakeTimers();
+  const { rerender } = render(activityView('visible'));
+  const first = frame();
+  const { port1, port2 } = new MessageChannel();
+  port1.close();
+  await post(first.contentWindow, ready, 'null', [port2]);
+  await act(() => port2.onmessage?.(new MessageEvent('message', { data: true })));
+  expect(first.getAttribute('aria-busy')).toBe('false');
+
+  rerender(activityView('hidden'));
+  expect(first.isConnected).toBe(true);
+  rerender(activityView('visible'));
+  expect(frame()).toBe(first);
+  await act(() => vi.advanceTimersByTimeAsync(15_001));
+  expect(frame()).toBe(first);
+
+  await post(first.contentWindow, { type: CANVAS_ESCAPE_MESSAGE });
+  expect(screen.getByRole('alert').textContent).toMatch(/was stopped/);
+});
+
+it('replaces an interrupted iframe whose one-shot port was closed', async () => {
+  const { rerender } = render(activityView('visible'));
+  const first = frame();
+  const stale = first.contentWindow;
+  const { port1, port2 } = new MessageChannel();
+  port1.close();
+  const closePort = vi.spyOn(port2, 'close');
+  await post(stale, ready, 'null', [port2]);
+
+  rerender(activityView('hidden'));
+  expect(first.isConnected).toBe(true);
+  expect(closePort).toHaveBeenCalledOnce();
+  rerender(activityView('visible'));
+  const current = frame();
+  expect(current).not.toBe(first);
+  expect(first.isConnected).toBe(false);
+
+  const next = new MessageChannel();
+  next.port1.close();
+  const send = vi.spyOn(next.port2, 'postMessage');
+  await post(stale, ready, 'null', [next.port2]);
+  expect(send).not.toHaveBeenCalled();
+  await post(current.contentWindow, ready, 'null', [next.port2]);
+  expect(send).toHaveBeenCalledExactlyOnceWith(blob);
+});
+
+it('can finish startup after Strict Mode replays its effects', async () => {
+  render(<StrictMode>{view()}</StrictMode>);
+  const { port1, port2 } = new MessageChannel();
+  port1.close();
+  await post(frame().contentWindow, ready, 'null', [port2]);
+  await act(() => port2.onmessage?.(new MessageEvent('message', { data: true })));
+  expect(frame().getAttribute('aria-busy')).toBe('false');
 });
 
 it('renders after the old canvas limit, without decoding until Raw or Copy All is requested', async () => {

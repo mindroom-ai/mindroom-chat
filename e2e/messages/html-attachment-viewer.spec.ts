@@ -48,7 +48,8 @@ const SOURCE = `<!doctype html>
 ${'Project metrics fixture.\n'.repeat(80)}  -->
 </body>
 </html>`;
-const MEDIUM_SOURCE = `<h1>Metrics notes</h1><!--${'x'.repeat(4 * 1024 * 1024)}-->`;
+const MEDIUM_TITLE = 'Métriques de l’équipe';
+const MEDIUM_SOURCE = `<h1>${MEDIUM_TITLE}</h1><!--${'x'.repeat(4 * 1024 * 1024)}-->`;
 
 function metricsArchive() {
   // An uncompressed 24-bit BMP yields about 17 MB of embedded HTML, without a checked-in asset.
@@ -71,9 +72,9 @@ async function sendHtml(
   writer: MatrixSession,
   roomId: string,
   name: string,
-  bytes: Buffer<ArrayBuffer>
+  bytes: Buffer<ArrayBuffer>,
+  mimeType = 'text/html'
 ) {
-  const mimeType = 'text/html';
   const response = await fetch(`${HOMESERVER}/_matrix/media/v3/upload`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${writer.accessToken}`, 'Content-Type': mimeType },
@@ -100,7 +101,13 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   const roomId = await createRoom(HOMESERVER, writer.accessToken, { name: 'Metrics planning' });
   const original = Buffer.from(`\uFEFF${SOURCE}`, 'utf16le');
   const report = await sendHtml(writer, roomId, FILENAME, original);
-  await sendHtml(writer, roomId, MEDIUM_FILENAME, Buffer.from(MEDIUM_SOURCE));
+  await sendHtml(
+    writer,
+    roomId,
+    MEDIUM_FILENAME,
+    Buffer.from(MEDIUM_SOURCE),
+    'text/html; charset=windows-1252'
+  );
   const archive = metricsArchive();
   await sendHtml(writer, roomId, LARGE_FILENAME, archive);
 
@@ -227,7 +234,7 @@ test('opens sandboxed HTML attachments with external images and fetch blocked', 
   await open(MEDIUM_FILENAME).click();
   const medium = page.getByRole('dialog', { name: MEDIUM_FILENAME, exact: true });
   const notes = medium.frameLocator('iframe').frameLocator('iframe');
-  await expect(notes.getByRole('heading', { name: 'Metrics notes' })).toBeVisible();
+  await expect(notes.getByRole('heading', { name: MEDIUM_TITLE })).toBeVisible();
   await medium.getByRole('tab', { name: 'Rendered' }).press('End');
   const mediumRaw = medium.getByRole('tab', { name: 'Raw', selected: true });
   await expect(mediumRaw).toBeFocused();

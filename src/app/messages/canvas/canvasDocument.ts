@@ -744,7 +744,7 @@ export const buildHtmlAttachmentDocument = (
       port1.onmessage = null;
       if (!(blob instanceof Blob) || blob.size > ${MAX_HTML_PREVIEW_BYTES}) return finish(false);
       try {
-        // FileReader's text decode honors UTF-8 and UTF-16 BOMs and defaults to UTF-8.
+        // Match Raw: honor BOMs, otherwise use UTF-8 regardless of the sender's MIME charset.
         const reader = new FileReader();
         reader.onerror = () => finish(false);
         reader.onload = () => {
@@ -753,7 +753,7 @@ export const buildHtmlAttachmentDocument = (
             finish(true);
           } catch { finish(false); }
         };
-        reader.readAsText(blob);
+        reader.readAsText(blob, 'utf-8');
       } catch { finish(false); }
     };
     parent.postMessage({ type: '${HTML_ATTACHMENT_READY_MESSAGE}' }, '*', [port2]);

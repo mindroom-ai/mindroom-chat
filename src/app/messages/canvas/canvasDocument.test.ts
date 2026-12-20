@@ -213,6 +213,45 @@ describe('buildCanvasDocument', () => {
   });
 });
 
+describe('buildHtmlAttachmentDocument', () => {
+  it.each([
+    ['UTF-8 without a BOM', 'utf8', ''],
+    ['UTF-16 with a BOM', 'utf16le', '\uFEFF'],
+  ] as const)('decodes %s with a conflicting MIME charset', async (_, encoding, bom) => {
+    const html = '<p>Café 水</p>';
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const port1 = {
+      onmessage: null as ((event: { data: Blob }) => void) | null,
+      postMessage: resolve,
+      close() {},
+    };
+    const { window } = new JSDOM(buildHtmlAttachmentDocument('Preview'), {
+      runScripts: 'dangerously',
+      beforeParse(win) {
+        Object.defineProperty(win, 'MessageChannel', {
+          value: class {
+            port1 = port1;
+            port2 = {};
+          },
+        });
+        Object.defineProperty(win, 'parent', { value: { postMessage() {} } });
+      },
+    });
+    try {
+      const read = vi.spyOn(window.FileReader.prototype, 'readAsText');
+      const blob = new window.Blob([Buffer.from(bom + html, encoding)], {
+        type: 'text/html; charset=windows-1252',
+      });
+      port1.onmessage!({ data: blob });
+      expect(await promise).toBe(true);
+      expect(read).toHaveBeenCalledExactlyOnceWith(blob, 'utf-8');
+      expect(window.document.querySelector('iframe')?.srcdoc).toContain(html);
+    } finally {
+      window.close();
+    }
+  });
+});
+
 describe('kept inputs', () => {
   // Runs the bridge for real, so these are the page's own scripts and events.
   const open = (html: string, inputs?: string) => {
