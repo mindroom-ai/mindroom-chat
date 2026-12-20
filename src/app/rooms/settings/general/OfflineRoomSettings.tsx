@@ -10,6 +10,7 @@ import { SheetActions } from '../../../ui/kit/PropertyList';
 import { Actions } from '../../../ui/kit/PropertyList.css';
 import { Dialog, Header } from '../../../ui/glass/GlassPrimitives';
 import { useSyncEngine } from '../../../event-store/engine/engineContext';
+import { useRecallSettings } from '../../../search/recallSettings';
 import type { OfflineRoomSnapshot } from '../../../event-store/engine/roomOffline';
 
 type OfflineRoomSettingsProps = {
@@ -125,7 +126,8 @@ type ClearPhase = 'closed' | 'confirming' | 'clearing' | 'failed';
  * whole room, keeping it offline, and clearing what was downloaded.
  */
 export function OfflineRoomSettings({ roomId }: OfflineRoomSettingsProps) {
-  const { offline } = useSyncEngine();
+  const { offline, sessionId } = useSyncEngine();
+  const search = useRecallSettings(sessionId);
   const { t } = useTranslation();
   const snapshot = useOfflineRoomSnapshot(roomId);
   const [clearPhase, setClearPhase] = useState<ClearPhase>('closed');
@@ -259,6 +261,18 @@ export function OfflineRoomSettings({ roomId }: OfflineRoomSettingsProps) {
           {t(`${OFFLINE_KEY}.clearDownloadedContent`)}
         </KitButton>
       </Box>
+      {search.mode !== 'off' && snapshot.verificationGeneration && (
+        <Box direction="Column" alignItems="Start" gap="100">
+          <Text size="T200">{t('recall.verifyRoomDescription')}</Text>
+          <KitButton
+            size="sm"
+            disabled={snapshot.downloading}
+            onClick={() => offline.verifyHistory(roomId)}
+          >
+            {t('recall.verifyRoom')}
+          </KitButton>
+        </Box>
+      )}
       <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
         <Box direction="Column">
           <Text size="T300">{t('featureUi.roomSettings.general.offline.keepOffline')}</Text>

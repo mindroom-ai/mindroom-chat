@@ -3731,6 +3731,8 @@
     "related": "Terkait",
     "settings": "Pengaturan pencarian riwayat",
     "download": "Sertakan lebih banyak riwayat",
+    "verifyRoom": "Verifikasi riwayat untuk pencarian",
+    "verifyRoomDescription": "Memeriksa pesan lama di server hanya untuk ruang ini.",
     "roomDownload": "Unduh lebih banyak riwayat ruang ini",
     "downloadDescription": "Pilih Semua ruang untuk memperluas unduhan otomatis. Unduh riwayat lama melalui pengaturan luring ruang. Pesan dan media menggunakan penyimpanan. Mengunduh semua media menggunakan lebih banyak data.",
     "provider": "Penyedia embedding",

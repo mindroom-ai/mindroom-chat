@@ -13,13 +13,14 @@ async function closeSettings(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
-async function enableKeywords(page: Page, phone = false) {
+async function enableKeywords(page: Page, phone = false, beforeEnable?: () => Promise<void>) {
   await page.goto('/settings/storage');
   const group = page.getByRole('group', { name: 'Search downloaded history' });
   await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
   );
+  await beforeEnable?.();
   await group.getByRole('button', { name: 'Keywords', exact: true }).click();
   await closeSettings(page, phone);
 }
@@ -63,6 +64,41 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     await offline.getByRole('combobox').press('Enter');
     await expectFocusedReply(page);
     expect(fixture.sent).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('only an explicit search verification scans a legacy offline copy @webkit', async ({
+  page,
+}) => {
+  const fixture = await setupRecallFixture(page);
+  try {
+    await enableKeywords(page, false, fixture.seedLegacyDownload);
+    await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+    const palette = await findInHistory(page, 'solstice-retry');
+    await expect(palette.getByText('Older messages may not be downloaded yet.')).toBeVisible();
+    await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
+    await page.getByRole('option', { name: 'Download more history for this room' }).click();
+    const verify = page.getByRole('button', { name: 'Verify history for search' });
+    await expect(verify).toBeVisible();
+    await expect(
+      page.getByText('Checks older messages on the server for this room only.')
+    ).toBeVisible();
+    await page.getByRole('switch', { name: 'Include all media' }).click();
+    const download = page.getByRole('button', { name: 'Download entire room' });
+    const requestsBefore = fixture.historyRequests.length;
+    await download.click();
+    await expect(download).toBeVisible();
+    expect(fixture.historyRequests).toHaveLength(requestsBefore);
+    fixture.allowDownload();
+    await verify.click();
+    await expect(verify).not.toBeVisible();
+    await closeSettings(page);
+    const results = await findInHistory(page, 'solstice-retry');
+    const hit = results.getByRole('option').filter({ hasText: ANSWER });
+    await expect(hit).toBeVisible();
+    expect(fixture.historyRequests.slice(requestsBefore)).toEqual([null]);
   } finally {
     await fixture.close();
   }

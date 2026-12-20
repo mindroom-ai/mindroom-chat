@@ -3981,6 +3981,8 @@
     "related": "Relacionado",
     "settings": "Configurações de pesquisa no histórico",
     "download": "Incluir mais histórico",
+    "verifyRoom": "Verificar histórico para a pesquisa",
+    "verifyRoomDescription": "Verifica no servidor as mensagens antigas apenas desta sala.",
     "roomDownload": "Baixar mais histórico desta sala",
     "downloadDescription": "Escolha Todas as salas para ampliar os downloads automáticos. Use as configurações offline da sala para baixar mensagens mais antigas. Mensagens e mídias ocupam espaço. Baixar todas as mídias consome mais dados.",
     "provider": "Provedor de vetorização",

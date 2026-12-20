@@ -499,7 +499,8 @@ it('does not advance past a final page if its recall receipts fail to commit', a
   const offline = { exhausted: true, nextToken: null, savedEvents: 250 };
   await updateRoomOfflineProgress(sessionId, roomId, offline);
   await revokeRecallAccess(sessionId, roomId);
-  await bindRecallAccess(sessionId, mx, room);
+  const generation = await bindRecallAccess(sessionId, mx, room);
+  expect(generation).toBeTruthy();
   const put = IDBObjectStore.prototype.put;
   let failed = false;
   const writes = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
@@ -519,7 +520,7 @@ it('does not advance past a final page if its recall receipts fail to commit', a
     sessionId,
     roomId,
     scheduler: createBackfillScheduler({ mx }),
-    verifyHistory: true,
+    verificationGeneration: generation!,
   };
   try {
     await expect(deepHistory(args)).rejects.toThrow('cache chunk did not commit');
@@ -529,7 +530,6 @@ it('does not advance past a final page if its recall receipts fail to commit', a
     await expect(deepHistory(args)).resolves.toMatchObject({ exhausted: true });
     expect(request.mock.calls.map(([, from]) => from)).toEqual([null, null]);
     expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject(offline);
-    const generation = await bindRecallAccess(sessionId, mx, room);
     expect(await filterRecallObservations(sessionId, roomId, generation, ['$last'])).toEqual(
       new Set(['$last'])
     );

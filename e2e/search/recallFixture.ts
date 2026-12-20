@@ -51,6 +51,7 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   let download = false;
   let matrixOffline = false;
   const sent: string[] = [];
+  const historyRequests: (string | null)[] = [];
   const calls: string[][] = [];
   let usedAuthorization = false;
   let down = false;
@@ -106,6 +107,7 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
       if (url.pathname.endsWith('/messages')) {
         const from = url.searchParams.get('from');
         if (from === 'p0') return json({ chunk: [], start: from });
+        historyRequests.push(from);
         if (!download) return json({ chunk: [], start: from ?? 'recent', end: 'waiting' });
         const end = from?.startsWith('history-')
           ? Number(from.replace('history-', ''))
@@ -168,6 +170,37 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
     ...mock,
     sent,
     calls,
+    historyRequests,
+    seedLegacyDownload: () =>
+      page.evaluate(
+        async ({ sessionId, roomId, events }) => {
+          const path = '/src/app/event-store/cache/db/';
+          const { saveRoomEventsToCacheCommitted } = (await import(
+            /* @vite-ignore */ `${path}cacheStoreEvents.ts`
+          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreEvents');
+          const { updateRoomOfflineProgress } = (await import(
+            /* @vite-ignore */ `${path}cacheStoreMeta.ts`
+          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreMeta');
+          await saveRoomEventsToCacheCommitted(sessionId, roomId, events, null, true);
+          await updateRoomOfflineProgress(sessionId, roomId, {
+            opened: true,
+            exhausted: true,
+            savedEvents: events.length,
+          });
+          const { openCacheStore } = (await import(
+            /* @vite-ignore */ `${path}cacheStoreDb.ts`
+          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreDb');
+          const db = await openCacheStore(sessionId);
+          if (!db) throw new Error('No offline cache');
+          await new Promise<void>((resolve, reject) => {
+            const transaction = db.transaction('meta', 'readwrite');
+            transaction.objectStore('meta').delete(`${roomId}|__recall_access`);
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(new Error('Legacy fixture setup failed'));
+          });
+        },
+        { sessionId, roomId: RECALL_ROOM, events: old }
+      ),
     madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
     failEmbeddings: () => {
       down = true;

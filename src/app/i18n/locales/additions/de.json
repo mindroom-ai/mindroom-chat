@@ -3856,6 +3856,8 @@
     "related": "Ähnlich",
     "settings": "Einstellungen der Verlaufssuche",
     "download": "Mehr Verlauf einbeziehen",
+    "verifyRoom": "Verlauf für die Suche prüfen",
+    "verifyRoomDescription": "Prüft ältere Nachrichten auf dem Server nur für diesen Raum.",
     "roomDownload": "Mehr Verlauf für diesen Raum herunterladen",
     "downloadDescription": "Wähle „Alle Räume“ für weitere automatische Downloads. In den Offline-Einstellungen eines Raums kannst du älteren Verlauf herunterladen. Nachrichten und Medien benötigen Speicher. Alle Medien herunterzuladen verbraucht mehr Daten.",
     "provider": "Einbettungsanbieter",

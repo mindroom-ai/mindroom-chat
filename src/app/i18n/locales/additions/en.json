@@ -3856,6 +3856,8 @@
     "related": "Related",
     "settings": "History search settings",
     "download": "Include more history",
+    "verifyRoom": "Verify history for search",
+    "verifyRoomDescription": "Checks older messages on the server for this room only.",
     "roomDownload": "Download more history for this room",
     "downloadDescription": "Choose All rooms to extend automatic downloads. Use a room's Offline settings to download deeper history. Messages and media take up storage; downloading all media uses more data.",
     "provider": "Embedding provider",

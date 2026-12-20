@@ -3981,6 +3981,8 @@
     "related": "Correlato",
     "settings": "Impostazioni di ricerca nella cronologia",
     "download": "Includi più cronologia",
+    "verifyRoom": "Verifica la cronologia per la ricerca",
+    "verifyRoomDescription": "Controlla sul server i messaggi precedenti solo di questa stanza.",
     "roomDownload": "Scarica più cronologia per questa stanza",
     "downloadDescription": "Scegli Tutte le stanze per estendere i download automatici. Usa le impostazioni offline di una stanza per scaricare messaggi più vecchi. I messaggi e i media occupano spazio. Scaricare tutti i media consuma più dati.",
     "provider": "Fornitore di embedding",

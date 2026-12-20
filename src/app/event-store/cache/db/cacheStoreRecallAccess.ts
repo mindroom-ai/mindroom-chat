@@ -17,22 +17,21 @@ import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import {
-  buildMetaKey,
-  META_STORE,
-  type CachedMetaRecord,
-  type RoomOfflineProgress,
-} from './cacheStoreSchema';
+import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
 
 const ACCESS = '__recall_access';
 const receiptScope = (id: string) => `${ACCESS}|${id}`;
+// Absent means the ordinary cursor already started under this access grant.
+// An empty checkpoint means verification must start at the head.
+type RecallVerification = { nextToken?: string; recentTokens?: string[]; exhausted?: true };
+
 export type RecallAccessRecord = {
   memberId: string | null;
   memberTs: number;
   /** Absent only on legacy records, whose rows have no recall grant. */
   generation?: string;
   /** Present only when an older download needs an explicit verification pass. */
-  verification?: RoomOfflineProgress;
+  verification?: RecallVerification;
 };
 
 const open = async (sessionId: string) => {
@@ -138,7 +137,7 @@ async function updateAccess(
 export type RecallObservation = {
   generation: string;
   ids: string[];
-  verification?: RoomOfflineProgress;
+  verification?: RecallVerification;
   current: () => boolean;
 };
 
@@ -230,7 +229,7 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
     generation,
     forEvents: (
       events: readonly Pick<Partial<IEvent>, 'type' | 'event_id' | 'sender' | 'unsigned'>[],
-      verification?: RoomOfflineProgress
+      verification?: RecallVerification
     ): RecallObservation | undefined =>
       generation
         ? {

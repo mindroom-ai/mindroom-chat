@@ -32,7 +32,7 @@ export const enqueueRoomDeepHistoryJob = ({
   skipEvictionCheck,
   admitPage,
   markOpened = true,
-  verifyHistory = false,
+  verificationGeneration,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -44,7 +44,7 @@ export const enqueueRoomDeepHistoryJob = ({
   skipEvictionCheck?: boolean;
   admitPage?: () => Promise<boolean>;
   markOpened?: boolean;
-  verifyHistory?: boolean;
+  verificationGeneration?: string;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -56,10 +56,15 @@ export const enqueueRoomDeepHistoryJob = ({
       const room = mx.getRoom(roomId);
       if (!room || !current()) return undefined;
       const observed = await captureRecallObservation(sessionId, mx, room);
-      const verification = verifyHistory
-        ? await readRecallVerification(sessionId, roomId, observed.generation)
+      if (verificationGeneration && observed.generation !== verificationGeneration) return;
+      const verification = verificationGeneration
+        ? await readRecallVerification(sessionId, roomId, verificationGeneration)
         : undefined;
-      const progress = verification ?? (await readRoomOfflineProgress(sessionId, roomId));
+      // A search-only request must never fall back to the ordinary checkpoint.
+      if (verificationGeneration && !verification) return;
+      const offline = verification ? undefined : await readRoomOfflineProgress(sessionId, roomId);
+      const progress = verification ?? offline;
+      if (!progress) return;
       if (!observed.current()) return undefined;
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
       if (admitPage && (!(await admitPage()) || !current())) return undefined;
@@ -82,26 +87,27 @@ export const enqueueRoomDeepHistoryJob = ({
           throw new Error('History pagination did not advance');
         }
         const chunk = response.chunk ?? [];
-        const checkpoint = {
+        // Detect short server cursor cycles without growing the checkpoint.
+        const recentTokens = next ? [...(progress.recentTokens ?? []).slice(-7), next] : [];
+        const observation = observed.forEvents(
+          chunk,
+          verification
+            ? next
+              ? { nextToken: next, recentTokens }
+              : { exhausted: true }
+            : undefined
+        );
+        const recallObservation = observation && {
+          ...observation,
+          current: () => current() && observation.current(),
+        };
+        const checkpoint = offline && {
           ...(markOpened ? { opened: true } : {}),
           nextToken: next,
           exhausted: !next,
-          savedEvents: (progress.savedEvents ?? 0) + chunk.length,
-          // Detect short server cursor cycles without growing every checkpoint.
-          recentTokens: next ? [...(progress.recentTokens ?? []).slice(-7), next] : [],
+          savedEvents: (offline.savedEvents ?? 0) + chunk.length,
+          recentTokens,
         };
-        const recallObservation = observed.forEvents(chunk, verification ? checkpoint : undefined);
-        const offlineProgressPatch = !verification
-          ? checkpoint
-          : next
-            ? undefined
-            : (offline: typeof progress) =>
-                offline.exhausted
-                  ? {}
-                  : {
-                      ...checkpoint,
-                      savedEvents: Math.max(checkpoint.savedEvents, offline.savedEvents ?? 0),
-                    };
         if (chunk.length === 0) {
           const committed = verification
             ? await saveRoomChunkToCacheCommitted({
@@ -109,13 +115,13 @@ export const enqueueRoomDeepHistoryJob = ({
                 roomId,
                 writeLease,
                 recallObservation,
-                offlineProgressPatch,
               })
-            : await updateRoomOfflineProgress(sessionId, roomId, checkpoint, writeLease);
+            : checkpoint &&
+              (await updateRoomOfflineProgress(sessionId, roomId, checkpoint, writeLease));
           if (!committed) throw new Error('History progress did not commit');
           return { events: [], exhausted: !next };
         }
-        const gap = await loadRoomTailDiscontinuity(sessionId, roomId);
+        const gap = verification || (await loadRoomTailDiscontinuity(sessionId, roomId));
         if (!current() || !observed.current()) return undefined;
         const saved = await persistRoomChunkWithPreferLive({
           mx,
@@ -123,9 +129,9 @@ export const enqueueRoomDeepHistoryJob = ({
           room,
           chunk,
           writeLease,
-          beforeTokenForEarliest: response.end ?? null,
+          beforeTokenForEarliest: verification ? undefined : (response.end ?? null),
           roomTailLoaded: !gap,
-          offlineProgressPatch,
+          offlineProgressPatch: checkpoint,
           recallObservation,
           skipEvictionCheck,
         });
