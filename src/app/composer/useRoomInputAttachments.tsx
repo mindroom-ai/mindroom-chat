@@ -43,6 +43,7 @@ import {
 } from './roomInputDrafts';
 import {
   ConversationDraftViewContext,
+  composerFileView,
   useConversationDraftView,
 } from '../navigation/conversationView';
 import { forgetPastesOutsideDraft, keepPasteText, readKeptPasteTexts } from './keptPastes';
@@ -218,7 +219,8 @@ export const useRoomInputAttachments = ({
   const deferUpload = stagedListKey !== undefined;
   const maxUploadSize = useMediaConfig()[MEDIA_UPLOAD_SIZE_KEY];
   // Another view of the room (a plugin's thread view) stages its own files, and keeps no names.
-  const view = useConversationDraftView();
+  const draftView = useConversationDraftView();
+  const view = composerFileView(draftView);
   const appDraft = useContext(ConversationDraftViewContext);
   const durable = appDraft?.view !== undefined;
   const getDraftKey = appDraft?.getDraftKey;
@@ -537,7 +539,7 @@ export const useRoomInputAttachments = ({
 
   // The first eligible view adopts the parked batch before publishing its shared caption.
   useLayoutEffect(() => {
-    if (passive || stagedListKey || !draftKey || !view) return undefined;
+    if (passive || stagedListKey || !draftKey || !draftView) return undefined;
     const parked = parkedUploadAtomFamily(draftKey);
     const blockedCaption = roomIdToMsgDraftAtomFamily(getBlockedCaptionDraftKey(draftKey));
     const eligibility = composerOfferAtom(
@@ -545,7 +547,7 @@ export const useRoomInputAttachments = ({
       [],
       resolveCanonicalThreadRootId,
       undefined,
-      view
+      draftView
     );
     const ready = atom((get) => {
       if (get(pendingUploadRecoveryWritesAtom).some(({ key }) => key === draftKey)) return false;
@@ -585,7 +587,7 @@ export const useRoomInputAttachments = ({
           items,
           reply: offer?.fragment === caption ? offer.reply : undefined,
         },
-        view
+        draftView
       );
       if (caption.length) {
         store.set(blockedCaption, []);
@@ -611,6 +613,7 @@ export const useRoomInputAttachments = ({
   }, [
     active,
     draftKey,
+    draftView,
     durable,
     itemsAtom,
     passive,
@@ -618,7 +621,6 @@ export const useRoomInputAttachments = ({
     stagedListKey,
     store,
     userId,
-    view,
   ]);
 
   // Prepare for the current encryption requirement, including files that uploaded before it changed.

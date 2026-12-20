@@ -43,7 +43,11 @@ import {
   endLiveCapturesOfAccount,
   liveCaptureAtom,
 } from './capture/liveCapture';
-import { composerStateKey } from '../navigation/conversationView';
+import {
+  composerFileView,
+  composerStateKey,
+  type ConversationDraftView,
+} from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
 import type { ThreadForkRef } from '../event-store/threads/threadFork';
@@ -552,8 +556,11 @@ export const roomIdToReplyDraftAtomFamily = atomFamily((_key: string) =>
 );
 
 /** The reply of the composer in `roomId` of the conversation view `view`, none for the room page. */
-export const composerReplyDraftAtom = (roomId: string, view: string | undefined) =>
+export const composerReplyDraftAtom = (roomId: string, view: ConversationDraftView | undefined) =>
   roomIdToReplyDraftAtomFamily(composerStateKey(roomId, view));
+
+export const forgetConversationReply = (roomId: string, view: ConversationDraftView): void =>
+  roomIdToReplyDraftAtomFamily.remove(composerStateKey(roomId, view));
 
 export type ReplySelection = {
   atom: ReturnType<typeof composerReplyDraftAtom>;
@@ -731,13 +738,13 @@ export const roomIdToUploadItemsAtomFamily = atomFamily((_roomId: string) =>
 );
 
 /** The files staged in the composer in `roomId` of the conversation view `view`. */
-export const composerUploadItemsAtom = (roomId: string, view: string | undefined) =>
-  roomIdToUploadItemsAtomFamily(composerStateKey(roomId, view));
+export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftView | undefined) =>
+  roomIdToUploadItemsAtomFamily(composerStateKey(roomId, composerFileView(view)));
 
 export const uploadRowsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
   get(board.rows).filter((row) => row.key === undefined || row.key === key);
 
-export type RecoverableReply = ReplySelection & { view?: string; taken?: true };
+export type RecoverableReply = ReplySelection & { view?: ConversationDraftView; taken?: true };
 
 type UploadOffer = {
   items: TUploadItem[];
@@ -780,7 +787,7 @@ export const adoptUploadDraft = (
   store: JotaiStore,
   board: StagedList,
   { key, items, fragment, reply }: UploadOffer & { key: string },
-  view: string
+  view: ConversationDraftView
 ): void => {
   items.forEach((item) => {
     if (item.prepError) store.set(roomUploadAtomFamily(item.file), { error: item.prepError });
@@ -821,7 +828,7 @@ export const forgetConversationComposerDraft = (
   const stateKey = composerStateKey(roomId, view);
   const board = roomIdToUploadItemsAtomFamily(stateKey);
   roomIdToUploadItemsAtomFamily.remove(stateKey);
-  roomIdToReplyDraftAtomFamily.remove(stateKey);
+  forgetConversationReply(roomId, view);
   for (const { key, caption } of store.get(board.rows)) {
     if (!key || !caption) continue;
     const holder = captionBoardAtomFamily(key);
@@ -932,7 +939,7 @@ export const voiceComposerKey = ({
 
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
 export const threadViewVoiceComposersAtom = atom<
-  readonly { key: string; view: string; board?: StagedList }[]
+  readonly { key: string; view: ConversationDraftView; board?: StagedList }[]
 >([]);
 
 // Missing means not started or rearmed, and null means settled.
@@ -978,7 +985,7 @@ export const composerOfferAtom = (
     voice?: TUploadContent;
     reply?: ReplySelection;
   },
-  adoptingView?: string
+  adoptingView?: ConversationDraftView
 ) =>
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [userId, roomId, threadId] = typeof key === 'string' ? parseDraftKey(key) : key;
@@ -1002,7 +1009,7 @@ export const composerOfferAtom = (
     if (board && boardView === undefined) return 'busy';
     // Only a return that can bind the caption to surviving files is independent of other boards.
     const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;
-    const draftViews: (string | undefined)[] = threadId
+    const draftViews: (ConversationDraftView | undefined)[] = threadId
       ? registered.map(({ view }) => view)
       : [undefined];
     if (app && !draftViews.includes(app.view)) draftViews.push(app.view);
