@@ -45,8 +45,14 @@ type BatchMember = { item: TUploadItem; rollbackOnly: boolean };
 const createFileState = () => {
   const reservation = atom(0);
   const listeners = new Set<(status: number) => void>();
-  const file = { upload: undefined as TUploadAtom | undefined, claims: 0, pastes: 0, reservation };
-  const status = () => Number(file.claims > 0) + 2 * Number(file.pastes > 0);
+  const file = {
+    upload: undefined as TUploadAtom | undefined,
+    batches: new Set<AttachmentBatch>(),
+    pastes: 0,
+    reservation,
+  };
+  // A file can be observed as upload bytes or as the original paste bytes of a different file.
+  const status = () => Number(file.batches.size > 0) + 2 * Number(file.pastes > 0);
   reservation.onMount = (set) => {
     listeners.add(set);
     set(status());
@@ -59,14 +65,10 @@ const createFileState = () => {
 
 // Withdrawal can reach a detached send, including across Fast Refresh or another store.
 const hot = import.meta.hot?.data as
-  | {
-      claims?: Set<AttachmentBatch>;
-      files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>>;
-    }
+  | { files?: WeakMap<TUploadContent, ReturnType<typeof createFileState>> }
   | undefined;
-const claims = hot?.claims ?? new Set<AttachmentBatch>();
 const files = hot?.files ?? new WeakMap<TUploadContent, ReturnType<typeof createFileState>>();
-if (hot) Object.assign(hot, { claims, files });
+if (hot) hot.files = files;
 
 const fileState = (file: TUploadContent) => {
   const existing = files.get(file);
@@ -90,16 +92,16 @@ export const roomUploadAtomFamily = Object.assign(
 export const isAttachmentClaimed = ({ file, originalFile }: TUploadItem, get?: Getter): boolean => {
   const upload = fileState(file);
   const original = fileState(originalFile);
-  // Read the count directly even before the observer has mounted, including in another store.
+  // Read live reservations even before the observer has mounted, including in another store.
   get?.(upload.reservation);
   get?.(original.reservation);
-  return upload.claims > 0 || original.pastes > 0;
+  return upload.batches.size > 0 || original.pastes > 0;
 };
 
-const changeReservation = (file: TUploadContent, kind: 'claims' | 'pastes', delta: 1 | -1) => {
+const changePasteLease = (file: TUploadContent, delta: 1 | -1) => {
   const state = fileState(file);
-  state[kind] += delta;
-  if (state[kind] === 0 || (state[kind] === 1 && delta === 1)) state.notify();
+  state.pastes += delta;
+  if (state.pastes === 0 || (state.pastes === 1 && delta === 1)) state.notify();
 };
 
 /** The recorder protects original paste bytes, independently of a delivery's upload file. */
@@ -107,24 +109,31 @@ export const protectPasteItems = (items: TUploadItem[]) => {
   const originals = items.flatMap(({ originalFile, metadata }) =>
     metadata.mindroomPasteAttachment ? [originalFile] : []
   );
-  originals.forEach((file) => changeReservation(file, 'pastes', 1));
+  originals.forEach((file) => changePasteLease(file, 1));
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    originals.forEach((file) => changeReservation(file, 'pastes', -1));
+    originals.forEach((file) => changePasteLease(file, -1));
   };
 };
 
-const reserveFiles = (before: TUploadItem[], after: TUploadItem[]) => {
+const reserveFiles = (batch: AttachmentBatch, before: TUploadItem[], after: TUploadItem[]) => {
   const oldFiles = new Set(before.map(({ file }) => file));
   const newFiles = new Set(after.map(({ file }) => file));
-  oldFiles.forEach((file) => {
-    if (!newFiles.has(file)) changeReservation(file, 'claims', -1);
-  });
-  newFiles.forEach((file) => {
-    if (!oldFiles.has(file)) changeReservation(file, 'claims', 1);
-  });
+  const changed: ReturnType<typeof createFileState>[] = [];
+  for (const file of oldFiles) {
+    if (newFiles.has(file)) continue;
+    const state = fileState(file);
+    if (state.batches.delete(batch) && !state.batches.size) changed.push(state);
+  }
+  for (const file of newFiles) {
+    if (oldFiles.has(file)) continue;
+    const state = fileState(file);
+    if (!state.batches.size) changed.push(state);
+    state.batches.add(batch);
+  }
+  return () => changed.forEach((state) => state.notify());
 };
 
 export const claimAttachmentBatch = (
@@ -140,11 +149,13 @@ export const claimAttachmentBatch = (
   let active = true;
   const update = (next: BatchMember[]) => {
     if (!active) return;
-    const before = batch.items;
-    store.set(entries, next);
-    if (next.length) claims.add(batch);
-    else claims.delete(batch);
-    reserveFiles(before, batch.items);
+    // Cross-store subscribers can run during publication. Move the reservation first.
+    const notify = reserveFiles(batch, batch.items, next.map(({ item }) => item));
+    try {
+      store.set(entries, next);
+    } finally {
+      notify();
+    }
   };
   const batch = {
     members,
@@ -156,6 +167,7 @@ export const claimAttachmentBatch = (
     get items() {
       return store.get(members);
     },
+    /** Admitted members, including any whose preparation later failed. */
     get sendItems() {
       return store.get(entries).flatMap(({ item, rollbackOnly }) => rollbackOnly ? [] : [item]);
     },
@@ -171,19 +183,18 @@ export const claimAttachmentBatch = (
     settle: () => {
       if (!active) return;
       active = false;
-      claims.delete(batch);
-      reserveFiles(batch.items, []);
+      reserveFiles(batch, batch.items, [])();
     },
   };
-  if (items.length) {
-    claims.add(batch);
-    reserveFiles([], items);
-  }
+  reserveFiles(batch, [], items)();
   return batch;
 };
 
-export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadItem) =>
-  claims.forEach((batch) => batch.replace(file, replacement));
+export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadItem) => {
+  const batches = files.get(file)?.batches;
+  // Changes can notify subscribers which claim the same file for another attempt.
+  if (batches) [...batches].forEach((batch) => batch.replace(file, replacement));
+};
 
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
 export const hasSendableStagedFiles = ({
