@@ -3545,7 +3545,7 @@ describe('agent-only screen publishing', () => {
       expect(call.getState().copilotShare?.trackSid).toBe(publication.trackSid);
       expect(call.getState().screenShare).toBe(false);
       expect(call.getResumeInputs().camera).toBe(false);
-      call.flipAgentCamera();
+      await call.flipAgentCamera();
       await settle();
       expect(open).toHaveBeenLastCalledWith({
         audio: false,
@@ -3712,6 +3712,63 @@ describe('agent-only screen publishing', () => {
     }
   );
 
+  it.each(['rear-camera', undefined])(
+    'reuses the explicitly flipped camera only after fresh approval (device ID: %s)',
+    async (deviceId) => {
+      const { call, confirm, liveReply, publication, publishTrack } = await cameraFixture();
+      const first = syntheticCamera('user', 'front-camera');
+      const rear = syntheticCamera(deviceId ? 'environment' : undefined, deviceId);
+      const reapproved = syntheticCamera('environment', deviceId);
+      const open = vi
+        .fn()
+        .mockResolvedValueOnce(first.stream)
+        .mockResolvedValueOnce(rear.stream)
+        .mockResolvedValueOnce(reapproved.stream);
+      vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
+      await call.setDevice('videoinput', 'front-camera');
+      await call.startAgentCamera(confirm);
+      liveReply('ready', { source: 'camera' });
+      await settle();
+      liveReply('ack', { source: 'camera' });
+      await settle();
+      expect(call.getState().copilotShare?.trackSid).toBe(publication.trackSid);
+
+      await call.flipAgentCamera();
+      await settle();
+      const rearFacing = { facingMode: { exact: 'environment' } };
+      expect(open).toHaveBeenLastCalledWith({ audio: false, video: rearFacing });
+      expect(first.track.stop).toHaveBeenCalledOnce();
+      expect(call.getState().cameraPreview).toBe(rear.stream);
+      expect(call.getState().devices.videoinput).toBe(deviceId);
+      expect(publishTrack).toHaveBeenCalledOnce();
+
+      call.stopAgentVisualShare();
+      expect(rear.track.stop).toHaveBeenCalledOnce();
+      expect(call.getState().cameraPreview).toBeUndefined();
+      await call.startAgentCamera(new MouseEvent('click'));
+      await settle();
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(publishTrack).toHaveBeenCalledOnce();
+
+      const nextId = 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285';
+      vi.mocked(crypto.randomUUID).mockReturnValue(nextId);
+      Object.assign(publication, {
+        trackName: `mindroom.camera.v1:${nextId}`,
+        trackSid: 'TR_next',
+      });
+      await call.startAgentCamera({ type: 'click', isTrusted: true } as Event);
+      expect(open).toHaveBeenCalledTimes(3);
+      expect(open).toHaveBeenLastCalledWith({
+        audio: false,
+        video: deviceId ? { deviceId: { exact: deviceId } } : rearFacing,
+      });
+      expect(call.getState().cameraPreview).toBe(reapproved.stream);
+      expect(publishTrack).toHaveBeenCalledTimes(2);
+      await call.leave();
+      expect(reapproved.track.stop).toHaveBeenCalledOnce();
+    }
+  );
+
   it('locks camera selection while opening or waiting for Ready and ACK', async () => {
     const { call, confirm, ctx, liveReply, publishTrack } = await cameraFixture();
     const first = syntheticCamera('user');
@@ -3780,10 +3837,10 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  function syntheticCamera(facingMode: string) {
-    const track = Object.assign(inputTrack(facingMode), {
+  function syntheticCamera(facingMode: string | undefined, deviceId?: string) {
+    const track = Object.assign(inputTrack(deviceId ?? facingMode ?? 'camera'), {
       stop: vi.fn(),
-      getSettings: () => ({ facingMode }),
+      getSettings: () => ({ facingMode, deviceId }),
     });
     return { track, stream: { getVideoTracks: () => [track], getTracks: () => [track] } };
   }

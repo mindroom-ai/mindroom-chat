@@ -88,7 +88,7 @@ export function AgentCameraPreview({ call, state }: { call: RoomCall; state: Cal
         muted
       />
       {copilotShare && (cameraFacing === 'user' || cameraFacing === 'environment') && (
-        <KitButton onClick={() => call.flipAgentCamera()}>
+        <KitButton onClick={() => void call.flipAgentCamera()}>
           {t('featureUi.calls.visual.flip')}
         </KitButton>
       )}

@@ -180,19 +180,12 @@ export class CopilotShare {
   }
 
   async switchCamera(selection: MediaTrackConstraints) {
-    if (!this.camera || !this.check()) return false;
+    if (!this.camera || !this.check()) return undefined;
     const stream = await this.camera.open(selection);
-    if (!stream || !this.check()) return false;
-    this.options.preview(stream, this.camera.facingMode);
-    return true;
-  }
-
-  flipCamera() {
-    const mode = this.camera?.facingMode;
-    if (mode === 'user' || mode === 'environment') {
-      return this.switchCamera({ facingMode: { exact: mode === 'user' ? 'environment' : 'user' } });
-    }
-    return undefined;
+    if (!stream || !this.check()) return undefined;
+    const settings = stream.getVideoTracks()[0]?.getSettings();
+    this.options.preview(stream, settings?.facingMode);
+    return settings;
   }
 
   private prepareCanvas() {

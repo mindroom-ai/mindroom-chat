@@ -13,10 +13,6 @@ export class AgentCameraCapture {
     this.video.addEventListener('error', lost);
   }
 
-  get facingMode() {
-    return this.stream?.getVideoTracks()[0]?.getSettings().facingMode;
-  }
-
   async open(selection: MediaTrackConstraints): Promise<MediaStream | undefined> {
     if (this.opening || this.closed) return undefined;
     this.opening = true;
