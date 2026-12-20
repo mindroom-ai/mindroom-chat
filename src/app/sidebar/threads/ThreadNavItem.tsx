@@ -43,7 +43,7 @@ import { useToggleThreadIgnore } from '../../threads/ignore/useThreadIgnoreActio
 import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags';
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
-import { rowControlsShift } from '../../ui/nav/NavItem.css';
+import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
   focusDockHeading: () => void;
@@ -300,7 +300,7 @@ function ThreadNavItemRow({
       {(triggerRef) => (
         <NavItem
           ref={triggerRef}
-          className={css.Entry}
+          className={classNames(css.Entry, CompactTouchNavRows)}
           data-scroll-anchor={entry.key}
           variant="Background"
           radii="400"

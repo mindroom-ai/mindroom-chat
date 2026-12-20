@@ -4,6 +4,7 @@ import { corner } from '../ui/styles/corners';
 import { ButtonFace } from '../ui/kit/Button.css';
 import { approvalArgumentsArea } from '../approvals/ApprovalArgumentFields.css';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
+import { PageScrollContent, PageScrollHeader } from '../ui/page/style.css';
 import { MIN_TARGET, globalTouchTarget } from '../ui/styles/touchTarget';
 
 const { space, borderWidth } = config;
@@ -23,10 +24,20 @@ export const Header = style({
   ...strip,
   columnGap: space.S200,
   padding: `${space.S200} ${space.S300}`,
+  '@media': {
+    // The in-flow switch already reserves a full touch target for this row.
+    '(pointer: coarse)': { selectors: { '&:has(> label)': { paddingBlock: 0 } } },
+  },
 });
 // Header icon buttons sit 8 px (`S200`) from the switch and from each other: 4 px (`S100`) inline
 // keeps neighbours disjoint while reaching 44 px tall.
 globalTouchTarget(`${Header} > button`, space.S100);
+
+// At reduced zoom, keep the sheet's Close target out of the controls directly below it.
+globalStyle(
+  `${PageScrollHeader}:has(+ ${PageScrollContent} [data-activity-list=sheet] > ${Header} > label) > header`,
+  { '@media': { '(pointer: coarse)': { minBlockSize: MIN_TARGET } } }
+);
 
 /** The Unread label beside its switch; a press on either toggles it. */
 export const Toggle = style({ ...strip, columnGap: space.S100, cursor: 'pointer' });

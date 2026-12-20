@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
 import { NavCategory, NavItem, NavLink } from '../../ui/nav/NavItem';
+import { CompactTouchNavRows } from '../../ui/nav/NavItem.css';
 import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
@@ -173,7 +174,7 @@ function HomeNavigation({ userId }: { userId: string }) {
             />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
               <SidebarSearchLauncher phone={phone} />
-              <NavItem radii="400" variant="Background">
+              <NavItem radii="400" variant="Background" className={CompactTouchNavRows}>
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent
                     icon={AllThreadsIcon}
