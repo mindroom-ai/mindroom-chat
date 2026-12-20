@@ -13,7 +13,6 @@ import {
   Trigger as ModelPickerTrigger,
   TriggerDivider,
 } from '../models/ModelPicker.css';
-import { glassExpanded } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
@@ -62,13 +61,12 @@ export const ComposerPrimarySend = style({
 // Controls outside the editor card, such as recording, opt in explicitly.
 export const ConversationTools = style({});
 export const ConversationTool = style({});
-const cardTool = `${ConversationTools}${ConversationTools} ${Editor} button:is(${ComposerIconButton}, ${ModelPickerTrigger}, ${ConversationTool})`;
+const cardTool = `${ConversationTools}${ConversationTools} ${Editor} button:is(${ComposerIconButton}, ${ModelPickerTrigger})`;
 const optedInTool = `${ConversationTools}${ConversationTools} button${ConversationTool}`;
 // Outrank the opaque glass variant too, without changing the ::after touch target.
 const conversationTool = `:is(${cardTool}, ${optedInTool}):not(${ComposerPrimarySend})`;
 globalStyle(conversationTool, {
   background: 'transparent',
-  border: 0,
   boxShadow: 'none',
   outline: 'none',
   backdropFilter: 'none',
@@ -92,15 +90,12 @@ globalStyle(`${conversationTool}:hover:not(:disabled)`, {
     [`${hover} and ${forced}`]: systemHighlight,
   },
 });
-// The model's expanded glass rule repeats its class six times. Hide formatting is not a popover.
 const open = `[aria-haspopup][aria-expanded="true"]`;
-globalStyle(
-  `${conversationTool}:is(:active, [aria-pressed="true"], ${open}, ${glassExpanded}${glassExpanded}${open}):not(:disabled)`,
-  {
-    backgroundColor: color.SurfaceVariant.ContainerActive,
-    '@media': { [contrast]: stateLine, [forced]: systemHighlight },
-  }
-);
+// This (0,8,1) outranks glassExpanded (0,7,1); Hide formatting is not a popover.
+globalStyle(`${conversationTool}:is(:active, [aria-pressed="true"], ${open}):not(:disabled)`, {
+  backgroundColor: color.SurfaceVariant.ContainerActive,
+  '@media': { [contrast]: stateLine, [forced]: systemHighlight },
+});
 globalStyle(`${conversationTool}:focus-visible`, {
   outline: `2px solid ${color.Primary.Main}`,
   '@media': { [forced]: { outlineColor: 'Highlight' } },
