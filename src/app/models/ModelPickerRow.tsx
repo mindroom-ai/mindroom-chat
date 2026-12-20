@@ -12,10 +12,12 @@ import * as css from './ModelPicker.css';
 export function ModelIdentity({
   model,
   featured,
+  grouped,
   detailId,
 }: {
   model: ModelCatalogEntry;
   featured?: boolean;
+  grouped?: boolean;
   detailId: string;
 }) {
   return (
@@ -33,7 +35,10 @@ export function ModelIdentity({
           {model.display_name}
         </span>
         <span id={detailId} className={css.OptionDetail}>
-          <bdi>{model.provider}</bdi> · <bdi>{model.id}</bdi>
+          <span className={grouped ? css.VisuallyHidden : undefined}>
+            <bdi>{model.provider}</bdi> ·
+          </span>{' '}
+          <bdi>{model.id}</bdi>
         </span>
       </span>
     </>
@@ -90,7 +95,12 @@ export function ModelPickerRow({
           onClick={onSelect}
         >
           {model ? (
-            <ModelIdentity model={model} featured={featured} detailId={`${id}-detail`} />
+            <ModelIdentity
+              model={model}
+              featured={featured}
+              grouped={!featured}
+              detailId={`${id}-detail`}
+            />
           ) : (
             <>
               <IconRotateClockwise className={css.DefaultIcon} size={18} aria-hidden />

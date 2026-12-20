@@ -377,12 +377,18 @@ describe('composer model picker', () => {
     expect(reasoning.querySelector(`.${css.OptionDetail}`)?.textContent).toBe(
       'Anthropic · reasoning-model'
     );
+    expect(reasoning.querySelector(`.${css.VisuallyHidden}`)).toBeNull();
     expect(reasoning.getAttribute('aria-current')).toBe('true');
     expect(reasoning.textContent).toContain('Current');
-    expect(
-      optionNamed('Quick helper').closest('[role="rowgroup"]')?.getAttribute('aria-label')
-    ).toBe('OpenAI');
-    expect(optionNamed('Quick helper').querySelector('img')?.getAttribute('src')).toBe(
+    expect(screen.queryByRole('rowgroup', { name: 'Anthropic' })).toBeNull();
+
+    const group = within(screen.getByRole('rowgroup', { name: 'OpenAI' }));
+    expect(group.getByRole('gridcell', { name: 'OpenAI' })).toBeTruthy();
+    const quick = group.getByRole('button', { name: /^Quick helper\s*OpenAI · fast-model$/ });
+    expect(quick.querySelector(`.${css.OptionDetail} .${css.VisuallyHidden}`)?.textContent).toBe(
+      'OpenAI ·'
+    );
+    expect(quick.querySelector('img')?.getAttribute('src')).toBe(
       'https://matrix.example/media/icon'
     );
   });
@@ -582,10 +588,12 @@ describe('composer model picker', () => {
     expect(options()[0]?.textContent).toContain('Studio model 6');
 
     input(search(), 'local');
-    expect(container.querySelector('[role="rowgroup"]')?.textContent).toContain('Local');
+    const group = within(screen.getByRole('rowgroup', { name: 'Local' }));
+    expect(group.getByRole('gridcell', { name: 'Local' })).toBeTruthy();
     expect(options()[0]?.textContent).toContain('Named default');
 
     input(search(), 'no such model');
+    expect(screen.queryByRole('rowgroup', { name: 'Local' })).toBeNull();
     expect(container.textContent).toContain('No matching models');
   });
 
@@ -1106,6 +1114,7 @@ describe('composer model picker', () => {
       expect(
         screen.getByRole('radiogroup', { name: groupName(), description: 'Lab · draft-v1' })
       ).not.toBeNull();
+      expect(screen.getByText('Lab').closest(`.${css.VisuallyHidden}`)).toBeNull();
     });
 
     it('applies only one command from the current effort bar, then closes on acknowledgement', async () => {
@@ -1642,7 +1651,7 @@ describe('ModelPicker inline provider usage', () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('renders without throwing outside a Router and omits the usage footer link', async () => {
+  it('keeps the current-only provider quota outside a Router without the usage footer', async () => {
     const snapshot = JSON.parse(JSON.stringify(contractFixture)) as ProviderUsageSnapshot;
     const runtimeKey = `${runtime.userId}:${runtime.deviceId}`;
     mocks.usage.available = true;
@@ -1650,6 +1659,7 @@ describe('ModelPicker inline provider usage', () => {
     mocks.usage.snapshotsByRuntime = { [runtimeKey]: snapshot };
 
     const state = createState({
+      override: 'opus_native',
       models: [
         { key: 'opus_native', display_name: 'Opus', provider: 'Claude Code', id: 'claude-opus' },
       ],
@@ -1663,7 +1673,9 @@ describe('ModelPicker inline provider usage', () => {
 
     await click(triggerButton!);
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(container.querySelector('[data-inline-quota="claude_code:default"]')).not.toBeNull();
+    const group = screen.getByRole('rowgroup', { name: 'Claude Code' });
+    expect(group.querySelector('[data-inline-quota="claude_code:default"]')).not.toBeNull();
+    expect(within(group).queryByRole('button')).toBeNull();
     expect(container.querySelector('[data-usage-footer]')).toBeNull();
   });
 });
