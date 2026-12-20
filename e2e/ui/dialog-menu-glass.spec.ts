@@ -311,7 +311,7 @@ test('the model button is framed like the composer buttons after it, its logo ce
   expect(await background(trigger)).toBe(pressed);
 });
 
-async function expectInitialModelTarget(focused: Locator, action: Locator) {
+async function expectModelTarget(focused: Locator, action: Locator) {
   await expect(focused).toBeFocused();
   await expect(focused).toHaveAttribute(
     'aria-activedescendant',
@@ -321,7 +321,7 @@ async function expectInitialModelTarget(focused: Locator, action: Locator) {
 }
 
 for (const searchShown of [true, false]) {
-  test(`opening the picker ${searchShown ? 'with' : 'without'} search at 150% reveals its initial Enter target @webkit`, async ({
+  test(`opening the picker ${searchShown ? 'with' : 'without'} search at 150% keeps its Enter target visible through resize @webkit`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1200, height: 300 });
@@ -334,7 +334,8 @@ for (const searchShown of [true, false]) {
     const trigger = page.getByRole('button', { name: /^Choose model / });
     if (searchShown) await trigger.click();
     else {
-      await trigger.focus();
+      await page.keyboard.press('Tab');
+      await expect(trigger).toBeFocused();
       await page.keyboard.press('Enter');
     }
     const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
@@ -342,13 +343,17 @@ for (const searchShown of [true, false]) {
     const reset = dialog.getByRole('button', {
       name: searchShown ? /^Default helper/ : /^Agent default helper/,
     });
-    if (searchShown) {
-      await expectInitialModelTarget(search, reset);
-      await expect(search).toBeInViewport({ ratio: 1 });
-    } else {
-      await expect(search).toHaveCount(0);
-      await expectInitialModelTarget(dialog.getByRole('grid', { name: 'Models' }), reset);
-    }
+    if (!searchShown) await expect(search).toHaveCount(0);
+    const grid = dialog.getByRole('grid', { name: 'Models' });
+    const focused = searchShown ? search : grid;
+    await expectModelTarget(focused, reset);
+    if (searchShown) await expect(search).toBeInViewport({ ratio: 1 });
+    const body = grid.locator('..');
+    const height = await body.evaluate((element) => element.clientHeight);
+    await page.setViewportSize({ width: 1200, height: 278 });
+    await expect.poll(() => body.evaluate((element) => element.clientHeight)).toBeLessThan(height);
+    await expectModelTarget(focused, reset);
+    if (searchShown) await expect(search).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Enter');
     // The inherited default is already selected, so Enter dismisses without sending a command.
     await expect(dialog).toHaveCount(0);
@@ -366,7 +371,7 @@ test('search highlights the keyboard reset target when the current model is unkn
   const search = dialog.getByRole('searchbox', { name: 'Search models' });
   const reset = dialog.getByRole('button', { name: /^Use room model/ });
   const idle = dialog.getByRole('button', { name: /^Studio model 01 / });
-  await expectInitialModelTarget(search, reset);
+  await expectModelTarget(search, reset);
   const idleFill = await idle.evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(reset).not.toHaveCSS('background-color', idleFill);
   await page.keyboard.press('Enter');

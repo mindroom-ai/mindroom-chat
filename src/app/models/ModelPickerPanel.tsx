@@ -182,11 +182,32 @@ function ModelPickerPanel({
   });
 
   const revealActiveRow = useCallback(() => {
-    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeId]);
+    const id = listRef.current?.getAttribute('aria-activedescendant');
+    if (id) document.getElementById(id)?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+  const revealFocusedRow = useCallback(() => {
+    const focused = document.activeElement;
+    if (
+      !state.error &&
+      !mobileOrTablet() &&
+      (focused === inputRef.current ||
+        (focused === listRef.current && focused?.matches(':focus-visible')))
+    )
+      revealActiveRow();
+  }, [state.error, revealActiveRow]);
   useLayoutEffect(() => {
     if (!effortModel && (movedId || document.activeElement === inputRef.current)) revealActiveRow();
-  }, [effortModel, movedId, revealActiveRow]);
+  }, [activeId, effortModel, movedId, revealActiveRow]);
+  useLayoutEffect(() => {
+    const body = scrollRef.current;
+    const grid = listRef.current;
+    if (effortModel || !body || !grid || typeof ResizeObserver === 'undefined') return undefined;
+    // Zoom can reflow the rows and PopOut can resize the body after focus lands.
+    const observer = new ResizeObserver(revealFocusedRow);
+    observer.observe(body);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [effortModel, revealFocusedRow]);
 
   const selectItem = (model: ModelCatalogEntry | null) => {
     if (disabledItem(model)) return;
@@ -313,7 +334,7 @@ function ModelPickerPanel({
             setMovedId('');
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
           }}
-          onFocus={revealActiveRow}
+          onFocus={revealFocusedRow}
           onKeyDown={handleKeyDown}
         />
       </div>
@@ -380,16 +401,7 @@ function ModelPickerPanel({
               aria-label={t('mindroomUi.models.modelPicker.models')}
               tabIndex={0}
               aria-activedescendant={activeId}
-              onFocus={(event) => {
-                // Keep Retry in view and don't scroll the catalog on touch opening.
-                if (
-                  event.target === event.currentTarget &&
-                  !state.error &&
-                  !mobileOrTablet() &&
-                  event.currentTarget.matches(':focus-visible')
-                )
-                  revealActiveRow();
-              }}
+              onFocus={revealFocusedRow}
               onKeyDown={(event) => {
                 if (event.target === event.currentTarget) {
                   handleKeyDown(event);

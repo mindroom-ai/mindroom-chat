@@ -1213,6 +1213,15 @@ describe('composer model picker', () => {
       expect(state.refresh).toHaveBeenCalledTimes(2);
     });
 
+    it('applies a non-current model with its default effort as an explicit pair', async () => {
+      const state = levelled({ override: deep.key });
+      await open(state);
+      await click(action());
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await click(within(levels()).getByRole('radio', { name: 'Low, default' }));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key, 'low');
+    });
+
     it.each(['Back', 'Escape', 'ArrowLeft'])(
       'returns from row effort with %s and can reopen with Right without applying',
       async (key) => {
