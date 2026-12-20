@@ -25,7 +25,7 @@ vi.mock('../../plugins/pluginEntries', () => {
     if (event.content.decoration === 'wait') return use(pending);
     return (
       <>
-        {event.content.decoration === 'alternate' ? 'Alternate prose' : children}
+        {event.content.decoration === 'alternate' && children ? 'Alternate prose' : children}
         <span>Reading detail for {event.eventId}</span>
       </>
     );
@@ -256,6 +256,48 @@ describe('RenderMessageContent with client plugins', () => {
     expect(
       renderer!.root.findAllByType('a').map((link) => (link.props as { href: string }).href)
     ).toContain(url);
+  });
+
+  it.each([
+    ['<a href="https://example.org">the guide</a>', ''],
+    ['<code>the index</code>', ''],
+    ['<a href="https://example.org">the guide</a>', '<p>Separate answer.</p>'],
+  ])('keeps an inline run containing %s intact before %j', (control, trailing) => {
+    const shown = render(
+      AGENT,
+      text({
+        decoration: 'alternate',
+        format: 'org.matrix.custom.html',
+        formatted_body: `See ${control} for details.${trailing}`,
+      }),
+      { timelineAnswer: true }
+    );
+    expect(shown).toContain(' for details.');
+    expect(shown).not.toContain('Separate answer.');
+    if (trailing) expect(shown).toContain('Alternate prose');
+    else expect(shown).not.toContain('Alternate prose');
+    expect(shown).toContain('Reading detail');
+  });
+
+  it('keeps the native disclosure mounted when a streaming notice becomes a decorated answer', () => {
+    const content = text({
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<details><summary>Source notes</summary>Native notes</details><p>Answer.</p>',
+    });
+    const original = { ...content, msgtype: 'm.notice', 'io.mindroom.stream_status': 'streaming' };
+    render(AGENT, original, { timelineAnswer: true });
+    const disclosure = renderer!.root.findByType('details');
+    const shown = update(
+      AGENT,
+      { ...content, 'io.mindroom.stream_status': 'completed' },
+      {
+        timelineAnswer: true,
+        original,
+      }
+    );
+    expect(shown).toContain('Reading detail');
+    expect(renderer!.root.findByType('details') === disclosure).toBe(true);
   });
 
   it("renders an agent's message through the plugin that matches it", () => {

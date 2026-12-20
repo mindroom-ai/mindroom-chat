@@ -1,4 +1,4 @@
-import { Fragment, ReactNode, memo, useContext, useMemo, useState } from 'react';
+import { Fragment, ReactNode, isValidElement, memo, useContext, useMemo, useState } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
@@ -18,6 +18,7 @@ import {
   HtmlReactParserOptionsSource,
   resolveHtmlReactParserOptions,
 } from '../../rich-text/htmlReactParserOptions';
+import { answerProseStart, DecoratedAnswer, type AnswerDecoration } from './DecoratedAnswer';
 
 // Read only while highlighting: tests replace folds with partial doubles.
 const highlightStyle = () => ({
@@ -92,11 +93,10 @@ const reconcileCanvasKeys = (
 
 /** Group following prose with its Canvas so moving prose cannot displace a retained destination. */
 const renderReplyDom = (
-  dom: readonly ChildNode[],
+  nodes: DOMNode[],
   options: HTMLReactParserOptions,
   canvasKeys: readonly CanvasKey[]
 ): ReactNode => {
-  const nodes = cloneDomNodes(dom);
   if (canvasKeys.length === 0) return domToReact(nodes, options);
   const parts: ReactNode[] = [];
   let start = 0;
@@ -126,6 +126,7 @@ interface RenderBodyProps {
   customBody?: string;
   /** Pre-sanitized, pre-parsed DOM nodes (skips sanitization and HTML parsing when provided). */
   parsedDom?: readonly ChildNode[];
+  answerDecoration?: AnswerDecoration;
   /** Options, or a factory called once per parse for options that keep state while parsing. */
   htmlReactParserOptions: HtmlReactParserOptionsSource;
   highlightRegex?: RegExp;
@@ -144,6 +145,7 @@ export const RenderBody = memo(function RenderBody({
   body,
   customBody,
   parsedDom,
+  answerDecoration,
   highlightRegex,
   linkifyOpts,
   htmlReactParserOptions,
@@ -174,17 +176,51 @@ export const RenderBody = memo(function RenderBody({
     canvasKeys = reconcileCanvasKeys(canvasIds, previousKeys);
     setCanvasKeys(canvasKeys);
   }
-  const customContent = useMemo(() => {
-    if (parsedDom === undefined && !customBody) return undefined;
+  const decorate = answerDecoration !== undefined;
+  const [customContent, answerProse] = useMemo((): [ReactNode, ReactNode] => {
+    if (parsedDom === undefined && !customBody) return [undefined, null];
     const options = withHighlight(
       resolveHtmlReactParserOptions(htmlReactParserOptions),
       highlightRegex
     );
-    if (parsedDom !== undefined) {
-      return renderReplyDom(parsedDom, options, canvasKeys);
-    }
-    return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
-  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions, canvasKeys]);
+    if (parsedDom === undefined)
+      return [parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options), null];
+
+    const nodes = cloneDomNodes(parsedDom);
+    const start = decorate ? answerProseStart(nodes, linkifyOpts) : nodes.length;
+    if (start === nodes.length) return [renderReplyDom(nodes, options, canvasKeys), null];
+
+    // Parse in place so native nodes retain their parser keys and Canvas fragment positions.
+    const tail = new Set<DOMNode>(nodes.slice(start));
+    const prose: ReactNode[] = [];
+    const native = renderReplyDom(
+      nodes,
+      {
+        ...options,
+        transform: (reactNode, domNode, index) => {
+          const rendered = options.transform
+            ? options.transform(reactNode, domNode, index)
+            : typeof reactNode === 'string' || isValidElement(reactNode)
+              ? reactNode
+              : null;
+          if (!tail.has(domNode)) return rendered;
+          prose.push(rendered ?? null);
+          return null;
+        },
+      },
+      canvasKeys
+    );
+    return [native, prose];
+  }, [
+    parsedDom,
+    customBody,
+    highlightRegex,
+    htmlReactParserOptions,
+    sanitizeOptions,
+    canvasKeys,
+    decorate,
+    linkifyOpts,
+  ]);
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;
@@ -202,7 +238,12 @@ export const RenderBody = memo(function RenderBody({
   return (
     <FootnoteScopeProvider>
       <LinkFaviconContext value={linkFavicons}>
-        <InlineMediaContext value={inlineMedia}>{content}</InlineMediaContext>
+        <InlineMediaContext value={inlineMedia}>
+          {content}
+          {answerDecoration && (
+            <DecoratedAnswer {...answerDecoration}>{answerProse}</DecoratedAnswer>
+          )}
+        </InlineMediaContext>
       </LinkFaviconContext>
     </FootnoteScopeProvider>
   );

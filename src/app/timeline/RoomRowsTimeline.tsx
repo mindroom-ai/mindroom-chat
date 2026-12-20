@@ -1065,7 +1065,7 @@ export function RoomRowsTimeline({
   );
 
   const messageConversation = useMessageConversation(
-    loadedWindowRows,
+    renderableEvents,
     rowTimelineSet,
     rowDataRevision
   );

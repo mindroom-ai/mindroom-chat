@@ -105,7 +105,7 @@ import { CallTranscriptCard } from './CallTranscriptCard';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
 import { ownDirectionLine } from '../../ui/directional';
-import { DecoratedAnswer, type AnswerDecoration } from './DecoratedAnswer';
+import type { AnswerDecoration } from './DecoratedAnswer';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 const useStableJson = <T,>(value: T | undefined): T | undefined => {
@@ -196,6 +196,7 @@ type AgentRenderBodyProps = {
   options: RenderAgentMessageContentOptions;
   body: string;
   parsedDom?: readonly ChildNode[];
+  decoration?: AnswerDecoration;
   markerContent: Record<string, unknown>;
   metadataStatus?: ToolMetadataStatus;
   hasSlots: boolean;
@@ -208,6 +209,7 @@ function AgentRenderBody({
   options,
   body,
   parsedDom,
+  decoration,
   markerContent,
   metadataStatus,
   hasSlots,
@@ -261,6 +263,7 @@ function AgentRenderBody({
       body={body}
       roomMention={hasRoomMention(markerContent)}
       parsedDom={parsedDom}
+      answerDecoration={decoration}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}
       inlineMedia={inlineMedia}
@@ -463,7 +466,10 @@ function AgentReplyBody({
       ? renderableContent
       : withoutCompactions(renderableContent);
 
-  const renderDom = (nodes: readonly ChildNode[] | undefined): ReactNode => {
+  const renderDom = (
+    nodes: readonly ChildNode[] | undefined,
+    answerDecoration?: AnswerDecoration
+  ): ReactNode => {
     if (thinkingPlaceholder !== undefined) return thinkingPlaceholder;
     if (bodyEmpty) return null;
     return (
@@ -471,6 +477,7 @@ function AgentReplyBody({
         options={options}
         body={plainStripped?.body ?? plainBody ?? ''}
         parsedDom={nodes}
+        decoration={answerDecoration}
         markerContent={renderableContent}
         metadataStatus={metadataStatus}
         hasSlots={plan?.hasSlots ?? false}
@@ -480,17 +487,7 @@ function AgentReplyBody({
     );
   };
 
-  const renderAnswer = (nodes: readonly ChildNode[] | undefined) =>
-    decoration && !bodyEmpty ? (
-      <DecoratedAnswer
-        {...decoration}
-        nodes={nodes}
-        linkifyOpts={options.linkifyOpts}
-        renderBody={renderDom}
-      />
-    ) : (
-      renderDom(nodes)
-    );
+  const renderAnswer = (nodes: readonly ChildNode[] | undefined) => renderDom(nodes, decoration);
   const split = fold?.split;
   return (
     <FootnoteScopeProvider>

@@ -7,7 +7,7 @@ import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConf
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary';
 import { registeredPlugins } from '../../plugins/registry';
 import type { MessageDecorationProps } from '../../plugins/messageDecoration';
-import { getReplySlot } from '../agent-run/replyDomNodes';
+import { getReplySlot, topLevelParts } from '../agent-run/replyDomNodes';
 import { isDomElementNode } from '../agent-run/toolRefDom';
 import { MINDROOM_TOOL_REF_ICON } from '../html/blocks';
 
@@ -28,29 +28,30 @@ const isProse = (node: ChildNode, linkifyOpts: LinkifyOpts): boolean =>
       Object.keys(node.attribs).length === 0 &&
       node.children.every((child) => isProse(child, linkifyOpts));
 
-/** Only give plugins a trailing run of prose, never the native work, links, cards or controls. */
+/** Finds a suffix of complete prose blocks without taking half of an inline sentence. */
+export function answerProseStart(nodes: readonly ChildNode[], linkifyOpts: LinkifyOpts): number {
+  let start = nodes.length;
+  const parts = topLevelParts(nodes);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const part = parts[i]!;
+    if (!nodes.slice(part.start, part.end).every((node) => isProse(node, linkifyOpts))) break;
+    start = part.start;
+  }
+  return start;
+}
+
+/** A leaf around the prose only; native controls never become children of a plugin. */
 export function DecoratedAnswer({
-  nodes,
-  linkifyOpts,
-  renderBody,
+  children,
   ...props
-}: AnswerDecoration & {
-  nodes: readonly ChildNode[] | undefined;
-  linkifyOpts: LinkifyOpts;
-  renderBody: (nodes: readonly ChildNode[] | undefined) => ReactNode;
-}) {
+}: AnswerDecoration & { children: ReactNode }) {
   const config = usePluginClientConfig();
   const slots = registeredPlugins.flatMap(({ id, tag, messageDecoration }) =>
     isPluginEnabled(config, id)
       ? (messageDecoration ?? []).map((Component, index) => ({ Component, tag, index }))
       : []
   );
-  if (slots.length === 0) return renderBody(nodes);
-
-  let cut = nodes?.length ?? 0;
-  while (cut > 0 && isProse(nodes![cut - 1]!, linkifyOpts)) cut -= 1;
-  const prose = nodes && cut < nodes.length ? renderBody(nodes.slice(cut)) : null;
-  const decorated = slots.reduceRight<ReactNode>(
+  return slots.reduceRight<ReactNode>(
     (children, { Component, tag, index }) => (
       <PluginSlotBoundary
         key={`${props.event.roomId}:${props.event.eventId}:${tag}:${index}`}
@@ -61,12 +62,6 @@ export function DecoratedAnswer({
         <Component {...props}>{children}</Component>
       </PluginSlotBoundary>
     ),
-    prose
-  );
-  return (
-    <>
-      {(!nodes || cut > 0) && renderBody(nodes?.slice(0, cut))}
-      {decorated}
-    </>
+    children
   );
 }
