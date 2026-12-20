@@ -2,6 +2,7 @@ import { BaseKeyProvider, createKeyMaterialFromBuffer } from 'livekit-client';
 import { EventType, type MatrixClient } from 'matrix-js-sdk';
 import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { isRecord } from '../lib/isRecord';
+import type { IosScreenSource } from './nativeScreenShare';
 
 /**
  * Media frame keys of a MatrixRTC call. Every participant encrypts its media with its own key and
@@ -50,7 +51,8 @@ export type CallKeyDelivery = {
  */
 export const sendCallKey = async (
   mx: MatrixClient,
-  { roomId, key, keyIndex, memberId, claimedDeviceId, to }: CallKeyDelivery
+  { roomId, key, keyIndex, memberId, claimedDeviceId, to }: CallKeyDelivery,
+  current?: () => boolean
 ): Promise<void> => {
   // The content of the SDK's own send (`ToDeviceKeyTransport.sendKey`), so that a device takes this
   // key as it takes that one: `keys` and `member.id` are what a peer reading the older format takes.
@@ -62,7 +64,7 @@ export const sendCallKey = async (
     keys: mediaKey,
     member: { claimed_device_id: claimedDeviceId ?? mx.getDeviceId() ?? '', id: memberId },
   };
-  await sendCallDeviceEvent(mx, to, EventType.CallEncryptionKeysPrefix, payload);
+  await sendCallDeviceEvent(mx, to, EventType.CallEncryptionKeysPrefix, payload, current);
 };
 
 export type ScreenConsent = {
@@ -73,7 +75,35 @@ export type ScreenConsent = {
   trackSid: string;
   mediaE2EE: boolean;
   active: boolean;
-} & ({ mode?: undefined; source?: never } | { mode: 'openai_live_video'; source?: 'camera' });
+  parentKeyIndex?: number;
+} & (
+  | { mode?: undefined; source?: never }
+  | { mode: 'openai_live_video'; source?: 'camera' | IosScreenSource }
+);
+
+/** The native publisher gets one grant-specific key, never the caller's frame key. */
+export const deriveIosScreenKey = async (parent: Uint8Array, shareId: string) => {
+  const utf8 = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', new Uint8Array(parent), 'HKDF', false, [
+    'deriveBits',
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: utf8.encode(shareId),
+      info: utf8.encode('io.mindroom.ios-screen.v1'),
+    },
+    key,
+    256
+  );
+  const bytes = new Uint8Array(bits);
+  try {
+    return encodeBase64(bytes);
+  } finally {
+    bytes.fill(0);
+  }
+};
 
 export const visualTrackSid = /^[A-Za-z0-9_-]{1,128}$/;
 const uuidV4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -108,15 +138,30 @@ export const parseScreenReply = (data: unknown, consent: ScreenConsent, ready: b
 
 export const sendScreenConsent = (
   mx: MatrixClient,
-  { to, roomId, deviceId, shareId, trackSid, mediaE2EE, mode, source, active }: ScreenConsent,
+  {
+    to,
+    roomId,
+    deviceId,
+    shareId,
+    trackSid,
+    mediaE2EE,
+    mode,
+    source,
+    active,
+    parentKeyIndex,
+  }: ScreenConsent,
   current?: () => boolean
-) =>
-  sendCallDeviceEvent(
+) => {
+  const derived = active && mediaE2EE && (source === 'ios_app' || source === 'ios_screen');
+  if (derived && !validMediaKeyIndex(parentKeyIndex))
+    return Promise.reject(new Error('Invalid parent key index'));
+  return sendCallDeviceEvent(
     mx,
     to,
     mode ? 'io.mindroom.screen_share.v2' : 'io.mindroom.screen_share.v1',
     {
-      ...(mode ? { v: 2, mode, ...(source === 'camera' && { source }) } : { v: 1 }),
+      ...(mode ? { v: 2, mode, ...(source && { source }) } : { v: 1 }),
+      ...(derived && { parent_key_index: parentKeyIndex }),
       room_id: roomId,
       device_id: deviceId,
       share_id: shareId,
@@ -127,6 +172,10 @@ export const sendScreenConsent = (
     },
     current
   );
+};
+
+export const validMediaKeyIndex = (index: number | undefined): index is number =>
+  index !== undefined && Number.isInteger(index) && index >= 0 && index <= 255;
 
 async function sendCallDeviceEvent(
   mx: MatrixClient,
@@ -148,17 +197,24 @@ async function sendCallDeviceEvent(
     return message && { eventType, content: message.payload };
   };
 
+  const requireCurrent = () => {
+    if (current && !current()) throw new Error('Call ended');
+  };
+  requireCurrent();
   let encrypted = await encrypt();
+  requireCurrent();
   if (!encrypted) {
     // Tracks an untracked user and awaits their key query through the Rust crypto
     // (patches/matrix-js-sdk+45.2.0.patch); a tracked user's cached list is kept as it is.
     await cryptoApi.getUserDeviceInfo([to.userId], true);
+    requireCurrent();
     encrypted = await encrypt();
+    requireCurrent();
   }
   if (!encrypted) throw new Error(`No known device ${to.deviceId} of ${to.userId} for a call key`);
-  if (current && !current()) throw new Error('Call ended');
   await mx.sendToDevice(
     encrypted.eventType,
     new Map([[to.userId, new Map([[to.deviceId, encrypted.content]])]])
   );
+  requireCurrent();
 }

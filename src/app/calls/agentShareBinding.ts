@@ -1,8 +1,23 @@
-import { ConnectionState, type RemoteParticipant, type Room as MediaRoom } from 'livekit-client';
+import {
+  ConnectionState,
+  Track,
+  type RemoteParticipant,
+  type Room as MediaRoom,
+  type TrackPublication,
+} from 'livekit-client';
 import { SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import { JoinRule, StateEvent } from '../matrix/types/room';
 import { activeMemberships, membershipIdentity } from './callMemberships';
+import { visualTrackSid } from './callKeyProvider';
+
+export type IosPublisherBinding = {
+  identity: string;
+  trackName: string;
+  trackSid?: string;
+  encrypted: boolean;
+  backgroundApproved: boolean;
+};
 
 type Audience = {
   mx: MatrixClient;
@@ -11,6 +26,7 @@ type Audience = {
   media: MediaRoom;
   agent: string;
   pinnedDevice?: string;
+  iosPublisher?: IosPublisherBinding;
   mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
 };
 
@@ -22,6 +38,7 @@ export function agentShareBinding({
   media,
   agent,
   pinnedDevice,
+  iosPublisher,
   mediaReadiness,
 }: Audience) {
   const me = mx.getSafeUserId();
@@ -37,7 +54,8 @@ export function agentShareBinding({
   const awaitingInvite =
     agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
-    document.hidden ||
+    ((document.hidden || document.visibilityState === 'hidden') &&
+      !iosPublisher?.backgroundApproved) ||
     !mx.clientRunning ||
     mx.getSyncState() !== SyncState.Syncing ||
     mx.getRoom(room.roomId) !== room ||
@@ -56,20 +74,56 @@ export function agentShareBinding({
     (peer && (!peer.deviceId || peer.deviceId !== pinnedDevice || peer.screenOnly)) ||
     me === agent ||
     media.state !== ConnectionState.Connected ||
-    media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device }) ||
-    media.remoteParticipants.size > 1
+    media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device })
   )
     return undefined;
 
-  const [identity, remote] = media.remoteParticipants.entries().next().value ?? [];
-  if (identity !== undefined) {
-    const expected = membershipIdentity({ userId: agent, deviceId: pinnedDevice ?? '' });
-    // Before the Matrix echo, a plausible SFU identity can only keep the picker waiting.
-    const plausible =
-      pinnedDevice === undefined
-        ? identity.startsWith(expected) && identity.length > expected.length
-        : identity === expected;
-    if (!plausible || remote?.identity !== identity) return undefined;
+  let remote: RemoteParticipant | undefined;
+  let ownSenderSeen = false;
+  const expected = membershipIdentity({ userId: agent, deviceId: pinnedDevice ?? '' });
+  for (const [identity, participant] of media.remoteParticipants) {
+    if (participant.identity !== identity) return undefined;
+    if (iosPublisher && identity === iosPublisher.identity) {
+      ownSenderSeen = true;
+      // The native connection can join before publishing, and the publication event can race
+      // our bridge reply. Lock its first observed SID and never allow another track or source.
+      const tracks = [...participant.trackPublications.values()];
+      const [track] = tracks;
+      if (
+        tracks.length > 1 ||
+        (!track && iosPublisher.trackSid !== undefined) ||
+        (track &&
+          (track.kind !== Track.Kind.Video ||
+            track.source !== Track.Source.ScreenShare ||
+            track.isEncrypted !== iosPublisher.encrypted ||
+            track.isMuted ||
+            !visualTrackSid.test(track.trackSid) ||
+            track.trackName !== iosPublisher.trackName ||
+            (iosPublisher.trackSid !== undefined && track.trackSid !== iosPublisher.trackSid)))
+      )
+        return undefined;
+      if (track) iosPublisher.trackSid ??= track.trackSid;
+    } else {
+      const plausible =
+        pinnedDevice === undefined
+          ? identity.startsWith(expected) && identity.length > expected.length
+          : identity === expected;
+      if (!plausible || remote) return undefined;
+      remote = participant;
+    }
+  }
+  if (iosPublisher) {
+    if (iosPublisher.trackSid && !ownSenderSeen) return undefined;
+    const voiceOnly = (tracks: ReadonlyMap<string, TrackPublication>) =>
+      tracks.size <= 1 &&
+      [...tracks.values()].every(
+        (p) => p.kind === Track.Kind.Audio && p.source === Track.Source.Microphone
+      );
+    if (
+      !voiceOnly(media.localParticipant.trackPublications) ||
+      (remote && !voiceOnly(remote.trackPublications))
+    )
+      return undefined;
   }
   const readiness = mediaReadiness(remote);
   if (!readiness) return undefined;
@@ -81,8 +135,11 @@ export function agentShareBinding({
   };
 }
 
-export const admitsCamera = (binding: ReturnType<typeof agentShareBinding>) =>
+export const admitsAgentVisual = (
+  binding: ReturnType<typeof agentShareBinding>,
+  capability: 'nativeCamera' | 'nativeIosScreen'
+) =>
   !!binding &&
   binding !== 'waiting' &&
   binding.peer.nativeVideo === true &&
-  binding.peer.nativeCamera === true;
+  binding.peer[capability] === true;

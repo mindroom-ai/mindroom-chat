@@ -176,6 +176,7 @@ const callMethods = {
   setLiveDesktop: vi.fn(),
   stopAgentVisualShare: vi.fn(),
   startAgentCamera: vi.fn(async () => undefined),
+  startAgentScreenShare: vi.fn(async () => undefined),
   subscribe: () => () => undefined,
   setMicrophone,
   setCamera,
@@ -857,6 +858,30 @@ describe('the control bar', () => {
     expect(callMethods.startAgentCamera).toHaveBeenCalledWith(expect.any(MouseEvent));
     expect(screen.queryByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeNull();
   });
+
+  it.each([false, true])(
+    'keeps iPad camera consent and chooser scoped to bridge present: %s',
+    (native) => {
+      support.inAppOnly = true;
+      support.nativeShares = native;
+      agentCall({ roomId: room.roomId });
+      calls.state = { ...calls.state!, agentCameraAvailable: true };
+      renderPanel();
+      expect(
+        screen.getByRole('button', { name: 'Settings' }).hasAttribute('data-camera-disabled')
+      ).toBe(native);
+      press('Start Camera');
+      const consent = screen.getByRole('dialog', { name: 'Share camera with OpenAI?' });
+      if (native)
+        expect(within(consent).getByRole('button', { name: 'Share front camera' })).toBeTruthy();
+      press(native ? 'Share rear camera' : 'Share camera');
+      expect(callMethods.startAgentCamera).toHaveBeenCalledWith(
+        expect.any(MouseEvent),
+        ...(native ? ['environment'] : [])
+      );
+      expect(button('Share with @mindroom_helper:panel.test')).toBeTruthy();
+    }
+  );
 
   it('hands the camera Stop affordance back to account chrome when the docked panel folds', () => {
     agentCall({ roomId: room.roomId });
@@ -1692,6 +1717,7 @@ describe('in-app screen share and stopped-device notices', () => {
       body: 'Everything on your screen, including notifications and other apps, will be visible to the call.',
       caption: 'Tap the button above, then tap Start Broadcast.',
       cancel: 'Cancel',
+      retry: 'Share again',
     };
     support.inAppOnly = true;
     support.webShares = true;
@@ -1748,28 +1774,56 @@ describe('in-app screen share and stopped-device notices', () => {
     expect(setNativeScreenShare).toHaveBeenCalledWith(false);
   });
 
-  it('omits native whole-screen share controls on MindRoom agent calls even when native sharing is available', () => {
-    support.inAppOnly = true;
-    support.webShares = true;
-    support.nativeShares = true;
-    agentCall({ roomId: room.roomId });
-    const { rerender } = renderPanel();
+  it.each(['Desktop', 'Mobile'] as const)(
+    'requires separate iOS screen consent on %s, with disclosure and Stop',
+    (size) => {
+      support.inAppOnly = true;
+      support.webShares = true;
+      support.nativeShares = true;
+      agentCall({ roomId: room.roomId });
+      const { rerender } = renderPanel({ size });
+      const name = 'Share with @mindroom_helper:panel.test';
+      press(name);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(setScreenShare).not.toHaveBeenCalled();
 
-    // Agent calls never use either the web or native iOS capture path.
-    expect(button('Share entire screen')).toBeNull();
-    expect(button('Start Screenshare')).toBeNull();
-    expect(button('Share this app')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Share with @mindroom_helper:panel.test' }));
-    expect(setScreenShare).toHaveBeenCalledWith(true);
-    expect(setNativeScreenShare).not.toHaveBeenCalled();
+      calls.state = { ...calls.state!, agentScreenAvailable: true };
+      rerender(panel({ size }));
+      const opener = screen.getByRole('button', { name });
+      opener.focus();
+      press(name);
+      const consent = screen.getByRole('dialog', { name: 'Show your screen to OpenAI?' });
+      expect(within(consent).getByText(/OpenAI can see other apps and notifications/)).toBeTruthy();
+      expect(within(consent).getByText(/The call server can see what you share/)).toBeTruthy();
+      expect(within(consent).getByRole('button', { name: 'Share this app' })).toBeTruthy();
+      fireEvent.click(within(consent).getByRole('button', { name: 'Cancel' }));
+      expect(callMethods.startAgentScreenShare).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(opener);
 
-    // With web sharing unavailable, renders no native screen-share button at all.
-    support.webShares = false;
-    rerender(panel());
-    expect(button('Share entire screen')).toBeNull();
-    expect(button('Share this app')).toBeNull();
-    expect(button('Start Screenshare')).toBeNull();
-  });
+      press(name);
+      press('Share entire screen');
+      expect(callMethods.startAgentScreenShare).toHaveBeenCalledWith(
+        'ios_screen',
+        expect.anything(),
+        expect.objectContaining({ body: expect.stringContaining('OpenAI') })
+      );
+      expect(setNativeScreenShare).not.toHaveBeenCalled();
+      calls.state = {
+        ...calls.state,
+        agentScreenAvailable: false,
+        visualSource: 'ios_screen',
+        copilotStatus: 'publishing',
+      };
+      rerender(panel({ size }));
+      const notice = screen.getByText(/Connecting.*entire screen/i).closest('[role="status"]');
+      expect(notice).not.toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop sharing entire screen' });
+      expect(notice?.contains(stop)).toBe(true);
+      expect(stop.textContent).toContain('Stop sharing entire screen');
+      fireEvent.click(stop);
+      expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
+    }
+  );
 
   it('renders localized native screen-share status notices with dismiss only when not connecting', () => {
     roomCall([me, person('@bob:panel.test')]);

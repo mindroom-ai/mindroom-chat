@@ -938,6 +938,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "Tampilkan layar Anda ke OpenAI?",
+        "iosViewOnly": "OpenAI dapat melihat yang Anda bagikan, tetapi tidak dapat mengendalikan perangkat Anda. Berhenti akan mengakhiri tayangan langsung, bukan panggilan. OpenAI masih dapat menggunakan apa yang sudah dilihatnya dalam percakapan ini.",
+        "iosAppDisclosure": "Hanya MindRoom yang terlihat. Berbagi berhenti saat Anda keluar dari aplikasi.",
+        "iosScreenDisclosure": "OpenAI dapat melihat aplikasi lain dan notifikasi. Berbagi dapat berlanjut di luar MindRoom setelah Anda mengonfirmasi permintaan siaran Apple.",
+        "iosScreenRequires": "Berbagi layar memerlukan MindRoom untuk iOS dan panggilan privat dengan agen yang kompatibel.",
+        "iosApp": "aplikasi ini",
+        "iosScreen": "seluruh layar",
+        "frontCamera": "Bagikan kamera depan",
+        "rearCamera": "Bagikan kamera belakang",
         "window": "jendela",
         "display": "seluruh layar",
         "camera": "kamera",

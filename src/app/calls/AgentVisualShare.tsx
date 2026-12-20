@@ -1,25 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icons, Text } from 'folds';
 import { FormSheet } from '../ui/kit/FormSheet';
 import { KitButton } from '../ui/kit/Button';
 import { CallControl } from './CallControls';
+import type { IosScreenSource } from './nativeScreenShare';
 import type { CallState, RoomCall } from './RoomCall';
 import * as css from './CallPanel.css';
 
-/** The same toolbar position as a human call, but this camera needs separate consent. */
-export function AgentCameraControl({ call, state }: { call: RoomCall; state: CallState }) {
-  const { t } = useTranslation();
+function useVisualConsent(call: RoomCall, field: 'agentCameraAvailable' | 'agentScreenAvailable') {
   const [confirm, setConfirm] = useState(false);
-  const sharing = state.visualSource === 'camera';
-  const allowed = !!state.agentCameraAvailable;
   useEffect(() => {
     if (!confirm) return undefined;
     return call.subscribe(() => {
-      if (!call.getState().agentCameraAvailable) setConfirm(false);
+      if (!call.getState()[field]) setConfirm(false);
     });
-  }, [call, confirm]);
-  const close = () => setConfirm(false);
+  }, [call, confirm, field]);
+  return { confirm, open: () => setConfirm(true), close: () => setConfirm(false) };
+}
+
+function PlainMediaDisclosure({ call }: { call: RoomCall }) {
+  const { t } = useTranslation();
+  return call.room.hasEncryptionStateEvent() ? null : (
+    <Text size="T400">{t('featureUi.calls.visual.plain')}</Text>
+  );
+}
+
+/** The same toolbar position as a human call, but this camera needs separate consent. */
+export function AgentCameraControl({
+  call,
+  state,
+  nativeIos,
+}: {
+  call: RoomCall;
+  state: CallState;
+  nativeIos: boolean;
+}) {
+  const { t } = useTranslation();
+  const { confirm, open, close } = useVisualConsent(call, 'agentCameraAvailable');
+  const sharing = state.visualSource === 'camera';
+  const allowed = !!state.agentCameraAvailable;
+  const start = (event: MouseEvent<HTMLButtonElement>, facing?: 'user' | 'environment') => {
+    close();
+    if (facing) void call.startAgentCamera(event.nativeEvent, facing);
+    else void call.startAgentCamera(event.nativeEvent);
+  };
   return (
     <>
       <CallControl
@@ -34,7 +59,7 @@ export function AgentCameraControl({ call, state }: { call: RoomCall; state: Cal
         held={!allowed && !sharing}
         onClick={() => {
           if (sharing) call.stopAgentVisualShare();
-          else setConfirm(true);
+          else open();
         }}
       />
       {confirm && allowed && (
@@ -43,21 +68,103 @@ export function AgentCameraControl({ call, state }: { call: RoomCall; state: Cal
           closeLabel={t('threadActions.cancel')}
           onClose={close}
           footer={
-            <KitButton
-              tone="warning"
-              onClick={(event) => {
-                close();
-                void call.startAgentCamera(event.nativeEvent);
-              }}
-            >
-              {t('featureUi.calls.visual.confirm')}
-            </KitButton>
+            nativeIos ? (
+              <Box gap="200" wrap="Wrap">
+                <KitButton tone="warning" onClick={(event) => start(event, 'user')}>
+                  {t('featureUi.calls.visual.frontCamera')}
+                </KitButton>
+                <KitButton tone="warning" onClick={(event) => start(event, 'environment')}>
+                  {t('featureUi.calls.visual.rearCamera')}
+                </KitButton>
+              </Box>
+            ) : (
+              <KitButton tone="warning" onClick={(event) => start(event)}>
+                {t('featureUi.calls.visual.confirm')}
+              </KitButton>
+            )
           }
         >
           <Text size="T400">{t('featureUi.calls.visual.disclosure')}</Text>
-          {!call.room.hasEncryptionStateEvent() && (
-            <Text size="T400">{t('featureUi.calls.visual.plain')}</Text>
-          )}
+          <PlainMediaDisclosure call={call} />
+        </FormSheet>
+      )}
+    </>
+  );
+}
+
+export function AgentIosScreenControl({
+  call,
+  state,
+  agent,
+}: {
+  call: RoomCall;
+  state: CallState;
+  agent: string;
+}) {
+  const { t } = useTranslation();
+  const { confirm, open, close } = useVisualConsent(call, 'agentScreenAvailable');
+  const { visualSource } = state;
+  const allowed = !!state.agentScreenAvailable;
+  const start = (source: IosScreenSource, event: MouseEvent<HTMLButtonElement>) => {
+    close();
+    void call.startAgentScreenShare(
+      source,
+      event.nativeEvent,
+      source === 'ios_screen'
+        ? {
+            title: t('featureUi.call.controls.startEntireScreenShare'),
+            body: t('featureUi.calls.visual.iosScreenDisclosure'),
+            caption: t('featureUi.calls.panel.nativeScreenShareSheetCaption'),
+            cancel: t('threadActions.cancel'),
+            retry: t('featureUi.calls.panel.shareAgain'),
+          }
+        : undefined
+    );
+  };
+  return (
+    <>
+      <CallControl
+        label={t('featureUi.calls.panel.shareWithAgent', { agent })}
+        description={
+          allowed || visualSource ? undefined : t('featureUi.calls.visual.iosScreenRequires')
+        }
+        icon={Icons.ScreenShare}
+        held={!allowed}
+        disabled={state.phase !== 'connected'}
+        onClick={open}
+      />
+      {confirm && allowed && (
+        <FormSheet
+          title={t('featureUi.calls.visual.iosScreenTitle')}
+          closeLabel={t('threadActions.cancel')}
+          onClose={close}
+        >
+          <Box direction="Column" gap="400">
+            <Box direction="Column" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosViewOnly')}</Text>
+              <PlainMediaDisclosure call={call} />
+            </Box>
+            <Box direction="Column" alignItems="Start" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosAppDisclosure')}</Text>
+              <KitButton
+                tone="warning"
+                className={css.WrapButton}
+                onClick={(event) => start('ios_app', event)}
+              >
+                {t('featureUi.call.controls.startAppShare')}
+              </KitButton>
+            </Box>
+            <Box direction="Column" alignItems="Start" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosScreenDisclosure')}</Text>
+              <KitButton
+                tone="warning"
+                className={css.WrapButton}
+                onClick={(event) => start('ios_screen', event)}
+              >
+                {t('featureUi.call.controls.startEntireScreenShare')}
+              </KitButton>
+            </Box>
+          </Box>
         </FormSheet>
       )}
     </>

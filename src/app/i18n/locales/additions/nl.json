@@ -954,6 +954,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "Je scherm aan OpenAI tonen?",
+        "iosViewOnly": "OpenAI kan zien wat je deelt, maar kan je apparaat niet bedienen. Stoppen beëindigt het livebeeld, niet het gesprek. OpenAI kan wat het al heeft gezien nog gebruiken in dit gesprek.",
+        "iosAppDisclosure": "Alleen MindRoom is zichtbaar. Het delen stopt als je de app verlaat.",
+        "iosScreenDisclosure": "OpenAI kan andere apps en meldingen zien. Delen kan buiten MindRoom doorgaan nadat je Apples uitzendverzoek hebt bevestigd.",
+        "iosScreenRequires": "Scherm delen vereist MindRoom voor iOS en een privégesprek met een compatibele agent.",
+        "iosApp": "deze app",
+        "iosScreen": "volledig scherm",
+        "frontCamera": "Camera aan voorkant delen",
+        "rearCamera": "Camera aan achterkant delen",
         "window": "venster",
         "display": "volledig scherm",
         "camera": "camera",

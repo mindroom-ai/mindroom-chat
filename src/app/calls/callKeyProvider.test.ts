@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
+  deriveIosScreenKey,
   MatrixRtcKeyProvider,
   parseScreenReply,
   type ScreenConsent,
@@ -91,6 +92,22 @@ describe('sendCallKey', () => {
 
     await expect(sendCallKey(mx, delivery)).rejects.toThrow('AGENTDEVICE');
     expect(getUserDeviceInfo).toHaveBeenCalledTimes(1);
+    expect(sendToDevice).not.toHaveBeenCalled();
+  });
+
+  it('never sends the grant-scoped speech key if authorization ends during encryption', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    let completeEncryption!: (batch: ReturnType<typeof batchFor>) => void;
+    encryptToDeviceMessages.mockReturnValueOnce(
+      new Promise((resolve) => {
+        completeEncryption = resolve;
+      })
+    );
+    let current = true;
+    const sending = sendCallKey(mx, delivery, () => current);
+    current = false;
+    completeEncryption(batchFor(true));
+    await expect(sending).rejects.toThrow('Call ended');
     expect(sendToDevice).not.toHaveBeenCalled();
   });
 
@@ -257,9 +274,66 @@ describe('screen consent', () => {
     );
   });
 
+  it.each(['ios_app', 'ios_screen'] as const)(
+    'sends a parent index only on encrypted %s Start',
+    async (source) => {
+      const { mx, encryptToDeviceMessages } = clientKnowing(true, true, true, true);
+      const ios = { ...consent, source, mode: 'openai_live_video' as const };
+      for (const [active, mediaE2EE] of [
+        [true, true],
+        [false, true],
+        [true, false],
+        [false, false],
+      ] as const) {
+        // eslint-disable-next-line no-await-in-loop -- verify each envelope before sending the next
+        await sendScreenConsent(mx, { ...ios, active, mediaE2EE, parentKeyIndex: 255 });
+        expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
+          'io.mindroom.screen_share.v2',
+          [agent],
+          {
+            v: 2,
+            mode: ios.mode,
+            source,
+            room_id: ios.roomId,
+            device_id: ios.deviceId,
+            share_id: ios.shareId,
+            track_sid: ios.trackSid,
+            active,
+            ...(active && mediaE2EE && { parent_key_index: 255 }),
+            ...(!mediaE2EE && { media_e2ee: false }),
+          }
+        );
+      }
+      await expect(
+        sendScreenConsent(mx, { ...ios, active: true, mediaE2EE: true, parentKeyIndex: 1.25 })
+      ).rejects.toThrow();
+      expect(encryptToDeviceMessages).toHaveBeenCalledTimes(4);
+    }
+  );
+
+  it('matches the reviewed HKDF inputs with generated parent material', async () => {
+    const raw = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const share = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
+    const expected = '8RhCcETeCPSs+Vi7oBQAMws3E1WlBsc98k+GF4wfoO0=';
+    await expect(deriveIosScreenKey(raw, share)).resolves.toBe(expected);
+    await expect(deriveIosScreenKey(raw, 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285')).resolves.not.toBe(
+      expected
+    );
+  });
+
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
-    await expect(sendScreenConsent(mx, consent, () => false)).rejects.toThrow();
+    const { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice } = clientKnowing(
+      false,
+      true
+    );
+    let current = true;
+    getUserDeviceInfo.mockImplementationOnce(async () => {
+      current = false;
+      return new Map();
+    });
+    await expect(sendScreenConsent(mx, consent, () => current)).rejects.toThrow('Call ended');
+    expect(getUserDeviceInfo).toHaveBeenCalledOnce();
+    expect(encryptToDeviceMessages).toHaveBeenCalledOnce();
     encryptToDeviceMessages.mockResolvedValueOnce({ ...batchFor(true), eventType: 'plain' });
     await expect(sendScreenConsent(mx, consent)).rejects.toThrow();
     expect(sendToDevice).not.toHaveBeenCalled();
