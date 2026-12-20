@@ -388,15 +388,19 @@ export const startDetachedDictationSend = (
   const restoreTextFragment = (fragment: Descendant[]) => {
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
-    if (input.recovery) restoreAdopted(fragment, 'restore');
-    else if (owner) owner.restoreText(fragment);
+    if (input.recovery) {
+      restoreAdopted(fragment, 'restore');
+      return true;
+    }
+    if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
+    return false;
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
+    let recoveryOwnsBatch = false;
     try {
-      const restoreText = hasDocContent(fragment);
-      if (restoreText) restoreTextFragment(fragment);
+      if (hasDocContent(fragment)) recoveryOwnsBatch = restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
       if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);
@@ -410,8 +414,8 @@ export const startDetachedDictationSend = (
         if (destinationAtom) store.set(destinationAtom, roomId);
         owner.restoreAttachments(roomId, activeStaged);
       }
-      if (!restoreText || !input.recovery) batch.settle();
     } finally {
+      if (!recoveryOwnsBatch) batch.settle();
       removeEntry();
       clearMatchingError();
       ask?.onSendingChange?.(false);
@@ -570,13 +574,15 @@ export const startDetachedDictationSend = (
         ready = prepared;
       } else {
         const changed = new Set(toPrepare.map(({ originalFile }) => originalFile));
-        if (batch.items.some((item) => changed.has(item.originalFile) && !prepared.includes(item)))
+        const preparedFiles = new Set(prepared.map(({ file }) => file));
+        const current = batch.items;
+        if (current.some(({ originalFile, file }) => changed.has(originalFile) && !preparedFiles.has(file)))
           return { status: 'failedUpload' } as const;
-        prepared.forEach((item) => {
-          if (store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle)
+        for (const item of current) {
+          if (preparedFiles.has(item.file) && store.get(roomUploadAtomFamily(item.file)).status === UploadStatus.Idle)
             void uploadItem?.(item).catch(() => undefined);
-        });
-        ready = batch.items.filter(isUploadItemReady);
+        }
+        ready = current.filter(isUploadItemReady);
       }
     }
     if (!isLive()) return { status: 'aborted' } as const;
