@@ -222,7 +222,12 @@ const TestHarness = ({
       }),
       upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
       append: (_roomId, items, scope) =>
-        store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted: scope?.accepted }),
+        store.set(board, {
+          type: 'PUT',
+          item: items,
+          from: scope?.from?.rows,
+          accepted: scope?.accepted,
+        }),
       claim: (items) => claimAttachmentBatch(getDefaultStore(), items, access),
       protectPasteItems: () => () => {},
       subscribe: () => () => {},

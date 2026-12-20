@@ -329,7 +329,12 @@ const makeAttachmentAccess = (
     }),
     upload: (file) => store.get(roomUploadAtomFamily(file)),
     append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) =>
-      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted: scope?.accepted })
+      store.set(board, {
+        type: 'PUT',
+        item: items,
+        from: scope?.from?.rows,
+        accepted: scope?.accepted,
+      })
     ),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
