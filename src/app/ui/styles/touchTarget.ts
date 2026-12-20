@@ -13,6 +13,8 @@ const grow = (reach: string) =>
 type TouchTargetOptions = {
   /** How far the layer may reach out along the block axis, for controls stacked closer. */
   blockReach?: string;
+  /** Override the start-side reach when only the end side has a close neighbour. */
+  blockStartReach?: string;
   /** The pseudo-element that is the layer, for controls that draw with `::after`. */
   layer?: '::after' | '::before';
   /**
@@ -33,7 +35,12 @@ type TouchTargetOptions = {
 export const touchTarget = (
   inlineReach: string,
   within = '',
-  { blockReach = MIN_TARGET, layer = '::after', raise = false }: TouchTargetOptions = {}
+  {
+    blockReach = MIN_TARGET,
+    blockStartReach,
+    layer = '::after',
+    raise = false,
+  }: TouchTargetOptions = {}
 ): StyleRule => ({
   '@media': {
     '(pointer: coarse)': {
@@ -43,6 +50,7 @@ export const touchTarget = (
           content: '""',
           position: 'absolute',
           insetBlock: grow(blockReach),
+          ...(blockStartReach && { insetBlockStart: grow(blockStartReach) }),
           insetInline: grow(inlineReach),
         },
       },
@@ -57,7 +65,12 @@ export const touchTarget = (
 export const globalTouchTarget = (
   selector: string,
   inlineReach: string,
-  { blockReach = MIN_TARGET, layer = '::after', raise = false }: TouchTargetOptions = {}
+  {
+    blockReach = MIN_TARGET,
+    blockStartReach,
+    layer = '::after',
+    raise = false,
+  }: TouchTargetOptions = {}
 ): void => {
   globalStyle(selector, {
     '@media': {
@@ -70,6 +83,7 @@ export const globalTouchTarget = (
         content: '""',
         position: 'absolute',
         insetBlock: grow(blockReach),
+        ...(blockStartReach && { insetBlockStart: grow(blockStartReach) }),
         insetInline: grow(inlineReach),
       },
     },

@@ -12,7 +12,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectCompactCardCount } from '../helpers/compactCards';
-import { measureHitAreas } from '../helpers/hitAreas';
+import { bounds, measureHitAreas } from '../helpers/hitAreas';
 import { raisedTouchConflicts } from '../helpers/raisedTouchLayers';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
@@ -418,6 +418,7 @@ test.describe('persistent thread navigation', () => {
       const sizes = [
         { height: DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
         { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
+        { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 50 },
         { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 150 },
       ];
       for (const size of sizes) {
@@ -432,13 +433,39 @@ test.describe('persistent thread navigation', () => {
             { ...size, storageKey: key }
           );
           await page.goto(`/${encodeURIComponent(spaceId)}/`);
-          await expect
-            .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
-            .toBe(size.zoom === 150 ? '24px' : '16px');
+          if (size.zoom === 50) {
+            await expect
+              .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
+              .toBe('50%');
+          } else {
+            await expect(page.locator('html')).toHaveCSS(
+              'font-size',
+              `${(16 * size.zoom) / 100}px`
+            );
+          }
           await expect(live).toBeAttached({ timeout: 30_000 });
-          await live.click({ trial: true });
-          await outside.click({ trial: true });
-          await room.click({ trial: true });
+          await live.scrollIntoViewIfNeeded();
+          await live.tap({ trial: true });
+          const liveBox = await bounds(live);
+          const scaledRow = (36 * size.zoom) / 100;
+          expect.soft(liveBox.height, 'Live thread row').toBeCloseTo(Math.max(24, scaledRow), 0);
+          expect.soft(liveBox.width).toBeGreaterThanOrEqual(44);
+          await expect
+            .poll(() =>
+              live.evaluate((row) => {
+                const { left, width, top, bottom } = row.getBoundingClientRect();
+                // Probe the title side, away from the intentionally overlaid row actions.
+                const x = left + width / 4;
+                const owns = (y: number) => row.contains(document.elementFromPoint(x, y));
+                return [top - 3, top + 3, bottom - 3, bottom + 3].map(owns);
+              })
+            )
+            .toEqual([false, true, true, false]);
+          await outside.tap({ trial: true });
+          expect
+            .soft((await bounds(outside)).height, 'Open elsewhere link')
+            .toBeCloseTo(Math.max(44, scaledRow), 0);
+          await room.tap({ trial: true });
         });
       }
 

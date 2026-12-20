@@ -21,6 +21,8 @@ export type BottomSheetProps = {
   requestClose: () => void;
   /** Only as tall as its content, up to the usual height. */
   fitContent?: boolean;
+  /** Styles the sheet's title and close row. */
+  headerClassName?: string;
   headerContent?: ReactNode;
   footer?: ReactNode;
   busy?: boolean;
@@ -41,6 +43,7 @@ export function BottomSheet({
   closeLabel,
   requestClose,
   fitContent = false,
+  headerClassName,
   headerContent,
   footer,
   busy = false,
@@ -145,7 +148,7 @@ export function BottomSheet({
                 <PageScroll
                   scrollRef={scrollRef}
                   header={
-                    <Header size="500">
+                    <Header size="500" className={headerClassName}>
                       <Box grow="Yes">
                         {headerContent ?? (
                           <Text size="H4" truncate>
