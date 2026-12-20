@@ -739,8 +739,7 @@ const createUploadListAtom = (): StagedList => {
         });
       }
       // A board transfer or teardown does not withdraw an in-flight delivery.
-      if (action.type !== 'DETACH' && action.type !== 'RESET')
-        files.forEach((file) => updateClaimedItem(file));
+      if (action.type === 'WITHDRAW') files.forEach((file) => updateClaimedItem(file, 'withdraw'));
     }
   );
   // Inline preparation has no list entry yet, but belongs to the same draft and lifetime.

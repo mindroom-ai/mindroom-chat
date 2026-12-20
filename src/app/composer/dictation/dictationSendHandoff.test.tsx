@@ -336,7 +336,9 @@ const makeAttachmentAccess = (
         accepted: scope?.accepted,
       })
     ),
-    remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
+    remove: vi.fn((_roomId, files, reason) =>
+      store.set(board, { type: reason === 'acknowledged' ? 'DETACH' : 'WITHDRAW', files })
+    ),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
     claim: (selection) => {
       const batch = claimAttachmentBatch(

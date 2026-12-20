@@ -71,13 +71,14 @@ export const settleUploadDraft = (
   origin: Pick<RoomInputAttachmentAccess, 'board' | 'release'>,
   batch?: AttachmentBatch,
   destination?: { key: string; confirmed?: boolean },
-  sent = false
+  sent = false,
+  endBatch = true
 ) => {
-  const caption = takeSendDraftSnapshot(draft, stop);
+  const caption = takeSendDraftSnapshot(draft, stop, batch);
   const recovery = draft?.recovery;
   const moved = !!(recovery && (recovery.adopted || destination));
   if (!recovery || !moved || !recovery.mayRecover()) {
-    batch?.settle();
+    if (endBatch) batch?.settle();
     return { caption: recovery && !recovery.mayRecover() ? undefined : caption, moved };
   }
 
@@ -88,6 +89,7 @@ export const settleUploadDraft = (
   const survivors = () => companionRemainder(batch, draft?.externalVoice);
   const publish = () => {
     if (!mayRecover()) return;
+    batch?.pruneWithdrawnPastes(fragment);
     const items = survivors();
     const live = stop === 'restore' && sameAccount() && !isClientDeactivated(mx);
     const board = origin.board;

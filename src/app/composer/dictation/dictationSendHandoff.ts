@@ -318,9 +318,17 @@ export const startDetachedDictationSend = (
       ? undefined
       : spaceThreadsDestinationAtomFamily(ownerKey);
   const isDeferredSend = Boolean(ask || input.deferredDraft);
-  const mergeWithDraft = (text: string) =>
-    mergeDictatedDoc(input.docSnapshot, text, input.savedSelection, input.pendingMarks);
   let batch = input.batch;
+  const mergeWithDraft = (text: string) => {
+    const scratch = mergeDictatedDoc(
+      input.docSnapshot,
+      text,
+      input.savedSelection,
+      input.pendingMarks
+    );
+    batch.pruneWithdrawnPastes(scratch.children);
+    return scratch;
+  };
   let createdThreadId: string | undefined;
   let aborted = false;
   let discarded = false;
@@ -371,6 +379,7 @@ export const startDetachedDictationSend = (
     const eligibility =
       input.ownUserId && draftRecoveryEligibility(input.ownUserId, sessionId, deviceId);
     const fragment = (eligibility === 'sole-owner' && lateCaption) || input.docSnapshot;
+    batch.pruneWithdrawnPastes(fragment);
     if (!discarded && eligibility && hasDocContent(fragment)) {
       accountRestored = true;
       if (destinationAtom) store.set(destinationAtom, roomId);
@@ -384,6 +393,8 @@ export const startDetachedDictationSend = (
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
+    batch.pruneWithdrawnPastes(fragment);
+    if (!hasDocContent(fragment)) return false;
     if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
     if (input.recovery) {
@@ -398,7 +409,7 @@ export const startDetachedDictationSend = (
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
     let recoveryOwnsBatch = false;
     try {
-      if (hasDocContent(fragment)) recoveryOwnsBatch = restoreTextFragment(fragment);
+      recoveryOwnsBatch = restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
       if (replyDraft && !modelChange && !input.recovery?.adopted) {
         if (owner) owner.restoreReplyDraft(replyDraft);

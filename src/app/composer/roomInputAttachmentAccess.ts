@@ -1,5 +1,7 @@
 import { atom, type Atom, type createStore, type Getter } from 'jotai';
 import type { IContent, MatrixError } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
+import { BlockType } from '../editor/types';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   createUploadAtom,
@@ -48,6 +50,8 @@ export type AttachmentBatch = {
   retainPrepared: (files: ReadonlySet<TUploadContent>) => void;
   reclaim: (excluding: TUploadContent) => AttachmentBatch;
   replace: (file: TUploadContent, replacement?: TUploadItem) => void;
+  withdraw: (file: TUploadContent) => void;
+  pruneWithdrawnPastes: (fragment?: Descendant[]) => void;
   settle: () => void;
 };
 
@@ -174,10 +178,24 @@ export const claimAttachmentBatch = (
   return createAttachmentBatch(store, members, origin);
 };
 
+/** Edits a recovery snapshot, never the already-built wire caption. */
+export const forgetDraftPastes = (
+  nodes: Descendant[] = [],
+  matches: (fileName: string) => boolean
+): void => {
+  nodes.forEach((node, index) => {
+    if (!('children' in node)) return;
+    if (node.type === BlockType.PasteMarker && matches(node.fileName))
+      nodes.splice(index, 1, { text: '' });
+    else forgetDraftPastes(node.children, matches);
+  });
+};
+
 const createAttachmentBatch = (
   store: ReturnType<typeof createStore>,
   initial: BatchMember[],
-  origin?: RoomInputAttachmentAccess
+  origin?: RoomInputAttachmentAccess,
+  withdrawnPastes = new Set<string>()
 ): AttachmentBatch => {
   const entries = atom(initial);
   const members = atom((get) => get(entries).map(({ item }) => item));
@@ -200,6 +218,7 @@ const createAttachmentBatch = (
     members,
     origin,
     active: () => active,
+    // Keep the press-time wire expectations even after an explicit withdrawal.
     pastes: initial.flatMap(({ item, rollbackOnly }) =>
       !rollbackOnly && item.metadata.mindroomPasteAttachment ? [item] : []
     ),
@@ -231,7 +250,8 @@ const createAttachmentBatch = (
       createAttachmentBatch(
         store,
         store.get(entries).filter(({ item }) => item.file !== excluding),
-        batch.origin
+        batch.origin,
+        withdrawnPastes
       ),
     replace: (file: TUploadContent, replacement?: TUploadItem) => {
       const current = store.get(entries);
@@ -241,6 +261,15 @@ const createAttachmentBatch = (
             entry.item.file !== file ? entry : replacement ? { ...entry, item: replacement } : []
           )
         );
+    },
+    withdraw: (file) => {
+      const paste = batch.items.find((item) => item.file === file)?.metadata
+        .mindroomPasteAttachment;
+      if (paste) withdrawnPastes.add(paste.fileName);
+      batch.replace(file);
+    },
+    pruneWithdrawnPastes: (fragment) => {
+      if (withdrawnPastes.size) forgetDraftPastes(fragment, (name) => withdrawnPastes.has(name));
     },
     settle: () => {
       if (!active) return;
@@ -252,10 +281,14 @@ const createAttachmentBatch = (
   return batch;
 };
 
-export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadItem) => {
+export const updateClaimedItem = (file: TUploadContent, action: TUploadItem | 'withdraw') => {
   const batches = files.get(file)?.batches;
   // Changes can notify subscribers which claim the same file for another attempt.
-  if (batches) [...batches].forEach((batch) => batch.replace(file, replacement));
+  if (batches)
+    [...batches].forEach((batch) => {
+      if (action === 'withdraw') batch.withdraw(file);
+      else batch.replace(file, action);
+    });
 };
 
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
@@ -284,7 +317,7 @@ export type RoomInputAttachmentAccess = {
     items: TUploadItem[],
     scope?: { from?: StagedList; draftKey?: string; accepted?: TUploadContent[] }
   ) => void;
-  remove: (roomId: string, files: TUploadContent[]) => void;
+  remove: (roomId: string, files: TUploadContent[], reason?: 'acknowledged') => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
   deliveryError?: (roomId: string, item: TUploadItem, error: unknown) => void;

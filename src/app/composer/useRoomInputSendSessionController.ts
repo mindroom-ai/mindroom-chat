@@ -11,7 +11,6 @@ import {
 import { atom, useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
-import { BlockType } from '../editor/types';
 import {
   isEmptyEditor,
   resetEditor,
@@ -45,6 +44,7 @@ import { useAppThreadDraftView, useInConversationView } from '../navigation/conv
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
+  forgetDraftPastes,
   hasMissingPasteAttachmentForText,
   transferAttachmentBatch,
   hasPasteMarkerInText,
@@ -468,14 +468,8 @@ const consumeSessionText = (session: SendSession) => {
 };
 
 /** Updates the captured draft, not the outgoing caption that references the accepted file. */
-export const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string): void => {
-  nodes.forEach((node, index) => {
-    if (!('children' in node)) return;
-    if (node.type === BlockType.PasteMarker && node.fileName === fileName)
-      nodes.splice(index, 1, { text: '' });
-    else forgetDeliveredPaste(node.children, fileName);
-  });
-};
+export const forgetDeliveredPaste = (nodes: Descendant[] | undefined, fileName: string) =>
+  forgetDraftPastes(nodes, (name) => name === fileName);
 
 const confirmedUploadRoot = (session: SendSession) =>
   session.pending?.fromCompact &&
@@ -494,7 +488,8 @@ const rollbackCaption = (
   onTextConsumed: StartRoomInputSendSessionOptions['onTextConsumed'],
   batch?: AttachmentBatch,
   destination?: { key: string; confirmed?: boolean },
-  sent?: boolean
+  sent?: boolean,
+  endBatch?: boolean
 ) => {
   const { caption, moved } = settleUploadDraft(
     draft,
@@ -502,7 +497,8 @@ const rollbackCaption = (
     composer.attachments,
     batch,
     destination,
-    sent
+    sent,
+    endBatch
   );
   if (stop === 'dispose') {
     if (onTextConsumed) onTextConsumed(moved ? undefined : caption, stop);
@@ -535,9 +531,7 @@ const rollbackSession = (
     session.draft,
     stop,
     callback,
-    // Caption-only rollback leaves the retry with its session. Adopted captions only go out
-    // once their batch is empty, but still need to recover as part of that submission.
-    ending || session.draft?.recovery?.adopted ? session.batch : undefined,
+    session.batch,
     moved
       ? {
           key: getRoomInputDraftKey(
@@ -548,7 +542,9 @@ const rollbackSession = (
           confirmed: !!root,
         }
       : undefined,
-    session.sentFiles.size > 0
+    session.sentFiles.size > 0,
+    // Caption-only rollback leaves the retry with its session unless it owns an adopted caption.
+    ending || session.draft?.recovery?.adopted === true
   );
 };
 
@@ -966,7 +962,8 @@ export const useRoomInputSendSessionController = ({
       if (!canSendSession(session)) return;
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
-      if (remaining) session.composer.attachments.remove(session.roomId, [remaining.file]);
+      if (remaining)
+        session.composer.attachments.remove(session.roomId, [remaining.file], 'acknowledged');
       if (pending?.promote) {
         const root = isRoot ? session.rootEventId : sentEventIdToNotify;
         if (root) {

@@ -197,11 +197,11 @@ function Composer({
         selectedFilesRef.current = [...selectedFilesRef.current, ...items];
         setVersion((value) => value + 1);
       },
-      remove: (_roomId, files) => {
+      remove: (_roomId, files, reason) => {
         selectedFilesRef.current = selectedFilesRef.current.filter(
           (value) => !files.includes(value.file)
         );
-        files.forEach((file) => updateClaimedItem(file));
+        if (reason !== 'acknowledged') files.forEach((file) => updateClaimedItem(file, 'withdraw'));
         uploadsRef.current = uploadsRef.current.filter((value) => !files.includes(value.file));
         setVersion((value) => value + 1);
       },

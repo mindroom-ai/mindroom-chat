@@ -325,15 +325,37 @@ export const useRoomInputAttachments = ({
       keepNames(targetRoomId);
     };
 
-    const detach = (target: string, files: TUploadContent[], withdraw: boolean) => {
-      if (!files.length || (withdraw && !active())) return;
+    const detach = (
+      target: string,
+      files: TUploadContent[],
+      reason: 'withdraw' | 'acknowledged' | 'transfer'
+    ) => {
+      if (!files.length || (reason !== 'transfer' && !active())) return;
       const list = getTargetAtom(target);
       const removed = new Set(files);
-      if (withdraw)
+      const pastes = new Set<string>();
+      if (reason !== 'transfer')
         store.get(list).forEach((item) => {
-          if (removed.has(item.file)) discardStagedUpload(store, mx, item);
+          if (!removed.has(item.file)) return;
+          discardStagedUpload(store, mx, item);
+          const name = reason === 'withdraw' && pasteFileNameOf(item);
+          if (name) pastes.add(name);
         });
-      store.set(list, { type: withdraw ? 'WITHDRAW' : 'DETACH', files });
+      store.set(list, { type: reason === 'withdraw' ? 'WITHDRAW' : 'DETACH', files });
+      const { editor: activeEditor, passive: isPassive } = current.current;
+      if (
+        pastes.size &&
+        mounted.current &&
+        !isPassive &&
+        list === itemsAtom &&
+        [...getRoomInputPasteMarkerFileNames(activeEditor.children)].some((name) =>
+          pastes.has(name)
+        )
+      )
+        Transforms.removeNodes(activeEditor, {
+          at: [],
+          match: (node) => isRoomInputPasteMarkerElement(node) && pastes.has(node.fileName),
+        });
       keepNames(target);
     };
 
@@ -342,8 +364,8 @@ export const useRoomInputAttachments = ({
       snapshot,
       upload,
       append,
-      remove: (target, files) => detach(target, files, true),
-      release: (target, files) => detach(target, files, false),
+      remove: (target, files, reason) => detach(target, files, reason ?? 'withdraw'),
+      release: (target, files) => detach(target, files, 'transfer'),
       deliveryError: (target, item, error) => {
         const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
         store.set(getTargetAtom(target), { type: 'REPLACE', item, replacement: next });

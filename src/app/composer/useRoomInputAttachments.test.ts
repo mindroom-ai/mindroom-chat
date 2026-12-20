@@ -43,7 +43,10 @@ import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
 import type { AttachmentBatch } from './roomInputAttachmentAccess';
 import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
-import { createRoomInputPasteMarkerElement } from './RoomInputExtensions';
+import {
+  createRoomInputPasteMarkerElement,
+  getRoomInputPasteMarkerFileNames,
+} from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { composeTextMessage } from './composeTextMessage';
@@ -1230,7 +1233,14 @@ describe('attachment staging ownership', () => {
     const holder = renderHarness();
     const detached = renderHarness();
     const other = renderHarness();
-    const item = createUploadItem('cancelled.txt');
+    const item = createPasteItem();
+    const fragment = () => [
+      {
+        type: 'paragraph' as const,
+        children: [{ text: 'Words' }, createRoomInputPasteMarkerElement(pasteMarker)],
+      },
+    ];
+    const original = fragment();
     const card = () => holder.renderer.root.findByType(UploadCardRenderer);
     let first!: AttachmentBatch;
     let second!: AttachmentBatch;
@@ -1241,6 +1251,8 @@ describe('attachment staging ownership', () => {
       holder.feature.access.release(ROOM_ID, [item.file]);
     });
     expect(first.items).toEqual([item]);
+    first.pruneWithdrawnPastes(original);
+    expect(getRoomInputPasteMarkerFileNames(original)).toEqual(new Set([item.file.name]));
     expect(holder.feature.access.snapshot(ROOM_ID).staged).toEqual([]);
     expect(holder.mx.cancelUpload).not.toHaveBeenCalled();
     act(() => holder.feature.access.append(ROOM_ID, [item]));
@@ -1254,10 +1266,61 @@ describe('attachment staging ownership', () => {
     act(() => other.feature.access.remove(ROOM_ID, [item.file]));
     expect(second.items).toEqual([]);
     expect(first.items).toEqual([]);
+    expect(first.pastes).toEqual([item]);
+    second.pruneWithdrawnPastes(original);
+    expect(getRoomInputPasteMarkerFileNames(original)).toEqual(new Set());
+    expect(toPlainText(original)).toBe('Words');
+    const retried = first.reclaim(item.file);
+    const retryDraft = fragment();
+    retried.pruneWithdrawnPastes(retryDraft);
+    expect(getRoomInputPasteMarkerFileNames(retryDraft)).toEqual(new Set());
+    retried.settle();
     expect(holder.feature.access.snapshot().staged).toEqual([item]);
     expect(card().props.canUseOriginal).toBe(true);
     first.settle();
     second.settle();
+  });
+
+  it('removes the exact live paste chip on Cancel and the remaining one on Remove All', async () => {
+    const harness = renderHarness(undefined, { stagedListKey: 'hidden-staged-key' });
+    withInlineElements(harness.editor);
+    const { access } = harness.feature;
+    const first = createPasteItem();
+    const otherMarker = {
+      ...pasteMarker,
+      id: 'paste-dce427',
+      fileName: 'mindroom-paste-dce427.txt',
+    };
+    const other = {
+      ...createUploadItem(otherMarker.fileName),
+      metadata: { markedAsSpoiler: false, mindroomPasteAttachment: otherMarker },
+    };
+    act(() => {
+      Transforms.insertText(harness.editor, 'Words');
+      Transforms.insertNodes(harness.editor, [
+        createRoomInputPasteMarkerElement(pasteMarker),
+        { text: '' },
+        createRoomInputPasteMarkerElement(otherMarker),
+      ]);
+      access.append(ROOM_ID, [first, other]);
+    });
+    expect(getRoomInputPasteMarkerFileNames(harness.editor.children)).toEqual(
+      new Set([first.file.name, other.file.name])
+    );
+    const card = harness.renderer.root
+      .findAllByType(UploadCardRenderer)
+      .find(({ props }) => props.fileItem.file === first.file)!;
+    await act(async () => card.props.onRemove(first.file));
+    expect(getRoomInputPasteMarkerFileNames(harness.editor.children)).toEqual(
+      new Set([other.file.name])
+    );
+    expect(access.snapshot().staged).toEqual([other]);
+
+    const header = harness.renderer.root.findByType(UploadBoardHeader);
+    await act(async () => header.props.onCancel([access.upload(other.file)]));
+    expect(getRoomInputPasteMarkerFileNames(harness.editor.children)).toEqual(new Set());
+    expect(toPlainText(harness.editor.children)).toBe('Words');
+    expect(access.snapshot().staged).toEqual([]);
   });
 
   it('does not release a reacquired replacement when the old attempt settles late', async () => {

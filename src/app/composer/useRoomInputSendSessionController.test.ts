@@ -232,8 +232,8 @@ const TestHarness = ({
       protectPasteItems: () => () => {},
       subscribe: () => () => {},
       release: (_roomId, files) => store.set(board, { type: 'DETACH', files }),
-      remove: (_roomId, files) => {
-        store.set(board, { type: 'WITHDRAW', files });
+      remove: (_roomId, files, reason) => {
+        store.set(board, { type: reason === 'acknowledged' ? 'DETACH' : 'WITHDRAW', files });
         uploadsRef.current = uploadsRef.current.filter((item) => !files.includes(item.file));
       },
     };

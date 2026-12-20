@@ -18,10 +18,15 @@ export type SendDraftSnapshot = {
   externalVoice?: TUploadContent;
 };
 
-export const takeSendDraftSnapshot = (draft?: SendDraftSnapshot, stop?: PendingUploadStop) => {
+export const takeSendDraftSnapshot = (
+  draft?: SendDraftSnapshot,
+  stop?: PendingUploadStop,
+  batch?: AttachmentBatch
+) => {
   if (!draft) return undefined;
   const fragment = (stop === 'dispose' ? draft.fragmentOnDispose : undefined) ?? draft.fragment;
   draft.fragment = draft.fragmentOnDispose = undefined;
+  batch?.pruneWithdrawnPastes(fragment);
   return fragment;
 };
 export type PendingUploadSend = {
@@ -104,7 +109,9 @@ export const claimPendingUpload = (
       if (restore && pending.rollback) pending.rollback(stop);
       else if (!pending.abortSession) pending.batch.settle();
       const fragment =
-        restore && !pending.rollback ? takeSendDraftSnapshot(pending.captionDraft) : undefined;
+        restore && !pending.rollback
+          ? takeSendDraftSnapshot(pending.captionDraft, stop, pending.batch)
+          : undefined;
       if (fragment) onFinish(stop, fragment);
       else onFinish(stop);
     },
