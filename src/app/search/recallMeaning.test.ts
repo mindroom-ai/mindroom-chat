@@ -248,19 +248,12 @@ it.each(['native', 'external'])(
     const { runtime, entry, embed, history } = documentRuntime();
     const mx = createClient({ baseUrl: 'https://matrix.example', userId: entry.sender });
     const room = new Room(entry.roomId, mx, entry.sender);
-    const root = new MatrixEvent({
-      event_id: '$call',
-      room_id: room.roomId,
-      sender: entry.sender,
-      type: 'm.room.message',
-      content: { msgtype: 'm.notice', body: 'Call ended', [CALL_ROW_KEY]: { call_id: 'call-1' } },
-    });
     const turn = 'Hidden spoken words';
     const call = {
       duration_seconds: 120,
       turns: [{ sender: entry.sender, text: turn, offset_seconds: 12 }],
     };
-    const put = (content: object, inThread?: MatrixEvent) => {
+    const put = (content: object) => {
       const event = new MatrixEvent({
         event_id: entry.eventId,
         room_id: room.roomId,
@@ -268,7 +261,7 @@ it.each(['native', 'external'])(
         type: 'm.room.message',
         content: { msgtype: 'm.text', format: 'org.matrix.custom.html', ...content },
       });
-      const projected = projectRecallMessage(room, event, [], inThread, new Set());
+      const projected = projectRecallMessage(room, event, [], new Set());
       if (projected) {
         const current = Object.assign(entry, projected);
         history.entries.set(current.key, current);
@@ -283,26 +276,23 @@ it.each(['native', 'external'])(
       });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(embed).not.toHaveBeenCalled();
-      put(
-        {
-          msgtype: 'm.notice',
-          body:
-            source === 'native'
-              ? 'Visible notes'
-              : `Visible notes\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: '$call',
-            is_falling_back: true,
-            'm.in_reply_to': { event_id: '$call' },
-          },
-          formatted_body:
-            '<textarea>hidden marker</textarea><option>hidden marker</option><noscript>hidden marker</noscript><iframe>hidden marker</iframe><p>Visible notes</p><span aria-hidden="true">hidden marker</span>',
-          [CALL_NOTES_KEY]: { call_id: 'call-1' },
-          [CALL_TRANSCRIPT_KEY]: source === 'native' ? call : { ...call, source },
+      put({
+        msgtype: 'm.notice',
+        body:
+          source === 'native'
+            ? 'Visible notes'
+            : `Visible notes\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: '$call',
+          is_falling_back: true,
+          'm.in_reply_to': { event_id: '$call' },
         },
-        root
-      );
+        formatted_body:
+          '<textarea>hidden marker</textarea><option>hidden marker</option><noscript>hidden marker</noscript><iframe>hidden marker</iframe><p>Visible notes</p><span aria-hidden="true">hidden marker</span>',
+        [CALL_NOTES_KEY]: { call_id: 'call-1' },
+        [CALL_TRANSCRIPT_KEY]: source === 'native' ? call : { ...call, source },
+      });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(embed).toHaveBeenCalledExactlyOnceWith(
         'document',

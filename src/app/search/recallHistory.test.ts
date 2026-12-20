@@ -421,7 +421,7 @@ it('reuses a detached event when its key arrives and removes its listener on tea
   }
 });
 
-it('reprojects a cached reply when its root receives a key after the reply', async () => {
+it('keeps a separately readable encrypted reply searchable before its root and after redaction', async () => {
   const roomId = '!room:example.test';
   const { mx } = setup(roomId);
   const root = { ...raw(roomId, '$root', ''), type: 'm.room.encrypted', content: {} };
@@ -474,22 +474,27 @@ it('reprojects a cached reply when its root receives a key after the reply', asy
     await vi.waitFor(() =>
       expect(history.coverage()).toMatchObject({ warming: false, missingKeys: true })
     );
-    changed.mockClear();
     release('$reply');
-    await vi.waitFor(() => expect(changed.mock.calls.length).toBeGreaterThan(1));
-    expect(history.entries.size).toBe(0);
+    await vi.waitFor(() =>
+      expect([...history.entries.values()]).toEqual([
+        expect.objectContaining({
+          text: 'Recovered reply',
+          threadRootId: '$root',
+          sourceIds: ['$reply'],
+          encrypted: true,
+        }),
+      ])
+    );
+    const entry = [...history.entries.values()][0]!;
+    expect(history.coverage().missingKeys).toBe(true);
     release('$root');
     await vi.waitFor(() =>
-      expect([...history.entries.values()]).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            text: 'Recovered reply',
-            threadRootId: '$root',
-            encrypted: true,
-          }),
-        ])
-      )
+      expect(history.coverage()).toMatchObject({ passages: 2, missingKeys: false })
     );
+    cacheChanges.notifyHistoryCacheChange('fixture', { roomId, ids: [], removed: ['$root'] });
+    expect(history.current(entry)).toBe(true);
+    expect([...history.entries.values()]).toEqual([entry]);
+    await expect(history.evidence(entry)).resolves.toBeUndefined();
     expect(send).not.toHaveBeenCalled();
   } finally {
     history.stop();

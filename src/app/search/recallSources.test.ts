@@ -42,7 +42,6 @@ const edit = (id: string, body: string, from: string, ts: number) =>
   );
 
 it('projects a visible reply for a nonparticipant and uses the original target after edits', () => {
-  const root = event('$root', 'Release checklist');
   const reply = event('$reply', 'Before', {
     'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
   });
@@ -53,17 +52,16 @@ it('projects a visible reply for a nonparticipant and uses the original target a
     2
   );
   const forged = edit('$forged', 'Not the real reply', '@other:example.test', 3);
-  const source = projectRecallMessage(room, reply, [forged, current], root, new Set());
+  const source = projectRecallMessage(room, reply, [forged, current], new Set());
   expect(source).toMatchObject({
     eventId: '$reply',
     threadRootId: '$root',
     text: 'Visible answer',
-    sourceIds: ['$reply', '$root', '$edit'],
+    sourceIds: ['$reply', '$edit'],
   });
-  const afterRemoval = projectRecallMessage(room, reply, [forged], root, new Set());
+  const afterRemoval = projectRecallMessage(room, reply, [forged], new Set());
   expect(afterRemoval?.text).toBe('Before');
-  expect(projectRecallMessage(room, reply, [], root, new Set([sender]))).toBeUndefined();
-  expect(projectRecallMessage(room, reply, [], undefined, new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, reply, [], new Set([sender]))).toBeUndefined();
 });
 
 it('skips controls and does not index markup or hidden payloads', () => {
@@ -77,9 +75,9 @@ it('skips controls and does not index markup or hidden payloads', () => {
     formatted_body:
       '<mx-reply>Quote</mx-reply><b>Visible</b><script>Not a message</script><textarea>hidden marker</textarea><option>hidden marker</option>',
   });
-  expect(projectRecallMessage(room, control, [], undefined, new Set())).toBeUndefined();
-  expect(projectRecallMessage(room, notice, [], undefined, new Set())).toBeUndefined();
-  expect(projectRecallMessage(room, formatted, [], undefined, new Set())?.text).toBe('Visible');
+  expect(projectRecallMessage(room, control, [], new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, notice, [], new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, formatted, [], new Set())?.text).toBe('Visible');
 });
 
 it('bounds even unbroken passages and preserves the original range', () => {
@@ -91,7 +89,7 @@ it('bounds even unbroken passages and preserves the original range', () => {
   ]);
 });
 
-it('admits a late root and recomputes its title after edits and redaction', async () => {
+it('finds an independent reply before the root arrives and only titles readable roots', async () => {
   const { createRecallProjection, projectRecallBatch } = await import('./recallProjection');
   const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
   const root = event('$root', 'Unrelated root');
@@ -117,7 +115,6 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
   const forged = retitle('$forged', 'Wrong title', '@other:example.test', 3);
   const projection = createRecallProjection();
   const durable = new Map<string, MatrixEvent>();
-  const removed = new Set<string>();
   const winners = new Map<string, ThreadSummaryInfo>();
   const read = (ids: string[]) =>
     new Map(
@@ -134,22 +131,28 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
         ids,
         read(ids),
         winners,
-        removed,
         new Set(),
         client,
         async (needed) => read(needed)
       )
     ).candidates;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
-  await expect(apply('$reply', '$title')).resolves.toEqual([]);
+  const beforeRoot = await apply('$reply', '$title');
+  expect(beforeRoot).toEqual([
+    expect.objectContaining({
+      kind: 'message',
+      eventId: '$reply',
+      threadRootId: '$root',
+      sourceIds: ['$reply'],
+      text: 'Find this reply',
+    }),
+  ]);
   durable.set('$root', root);
-  const admitted = await apply('$root');
-  expect(admitted).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: 'message', eventId: '$reply', text: 'Find this reply' }),
-      expect.objectContaining({ kind: 'title', eventId: '$root', text: 'First title' }),
-    ])
-  );
+  expect((await apply('$root')).find((item) => item.kind === 'title')).toMatchObject({
+    eventId: '$root',
+    text: 'First title',
+    sourceIds: ['$root', '$title'],
+  });
   durable.set('$edit', ownEdit);
   durable.set('$forged', forged);
   expect((await apply('$edit', '$forged')).find((item) => item.kind === 'title')).toMatchObject({
@@ -157,7 +160,6 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
     sourceIds: ['$root', '$title', '$edit'],
   });
   durable.delete('$edit');
-  removed.add('$edit');
   expect((await apply('$edit')).find((item) => item.kind === 'title')).toMatchObject({
     text: 'First title',
   });
@@ -170,6 +172,9 @@ it('admits a late root and recomputes its title after edits and redaction', asyn
     summaryText: 'Edited',
   });
   expect((await apply('$root')).find((item) => item.kind === 'title')).toBeUndefined();
+  winners.clear();
+  durable.delete('$root');
+  expect(await apply('$reply', '$title', '$root')).toEqual(beforeRoot);
 });
 
 it('indexes visible captions and ordinary prose, not unhydrated previews or file names', () => {
@@ -179,8 +184,7 @@ it('indexes visible captions and ordinary prose, not unhydrated previews or file
     ...file,
     'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
   });
-  const text = (item: MatrixEvent) =>
-    projectRecallMessage(room, item, [], undefined, new Set())?.text;
+  const text = (item: MatrixEvent) => projectRecallMessage(room, item, [], new Set())?.text;
   expect(text(caption)).toBe('Caption prose');
   expect(text(preview)).toBeUndefined();
   expect(text(event('$prose', 'Opening lines'))).toBe('Opening lines');
@@ -192,7 +196,7 @@ it('indexes visible captions and ordinary prose, not unhydrated previews or file
 
 it('omits canvas fallback text and rendered tool references', () => {
   const control = event('$canvas', 'Private fallback', { 'io.mindroom.ui_action': {} });
-  expect(projectRecallMessage(room, control, [], undefined, new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, control, [], new Set())).toBeUndefined();
   const agent = '@mindroom_helper:example.test';
   const trust = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
   const agentEvent = event(
@@ -204,9 +208,7 @@ it('omits canvas fallback text and rendered tool references', () => {
     },
     agent
   );
-  expect(projectRecallMessage(room, agentEvent, [], undefined, new Set(), trust)?.text).toBe(
-    'Useful answer.'
-  );
+  expect(projectRecallMessage(room, agentEvent, [], new Set(), trust)?.text).toBe('Useful answer.');
 });
 
 it('uses the full text of a locally available sidecar instead of duplicating its preview', async () => {
@@ -219,7 +221,6 @@ it('uses the full text of a locally available sidecar instead of duplicating its
     room,
     preview,
     [],
-    undefined,
     new Set(),
     client,
     async ({ owner }) => {
@@ -255,11 +256,11 @@ it('does not project inline canvas answers or edits that replace or conceal an a
       sender,
       2
     );
-  expect(projectRecallMessage(room, plain, [], undefined, new Set())?.text).toBe('Ordinary prose');
-  expect(projectRecallMessage(room, inline, [], undefined, new Set())).toBeUndefined();
-  expect(projectRecallMessage(room, plain, [asEdit(answer)], undefined, new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, plain, [], new Set())?.text).toBe('Ordinary prose');
+  expect(projectRecallMessage(room, inline, [], new Set())).toBeUndefined();
+  expect(projectRecallMessage(room, plain, [asEdit(answer)], new Set())).toBeUndefined();
   expect(
-    projectRecallMessage(room, inline, [asEdit(plain.getContent())], undefined, new Set())
+    projectRecallMessage(room, inline, [asEdit(plain.getContent())], new Set())
   ).toBeUndefined();
   const summary = event('$title', 'Form answer', {
     msgtype: 'm.notice',
@@ -278,7 +279,7 @@ it('excludes a marked canvas sidecar before reading it and also excludes a hydra
     });
   const read = vi.fn(async () => canvasAnswer);
   const project = (item: MatrixEvent) =>
-    projectRecallMessage(room, item, [], undefined, new Set(), client, read);
+    projectRecallMessage(room, item, [], new Set(), client, read);
   expect(await project(file(preview))).toBeUndefined();
   expect(read).not.toHaveBeenCalled();
   expect(await project(file({ body: 'Unmarked preview' }))).toBeUndefined();
@@ -319,7 +320,7 @@ const nativeNotes = {
   [CALL_TRANSCRIPT_KEY]: transcript,
 };
 const project = (content: Record<string, unknown> & { body: string }, edits: MatrixEvent[] = []) =>
-  projectRecallMessage(room, event('$reply', content.body, content), edits, undefined, new Set());
+  projectRecallMessage(room, event('$reply', content.body, content), edits, new Set());
 
 it('omits voice writebacks and uses only formatted call notes in keyword hits and snippets', () => {
   const index = new RecallIndex();
@@ -347,12 +348,12 @@ it('indexes a native notes reply under its call row, not the card or its hidden 
       'm.in_reply_to': { event_id: '$call' },
     },
   });
-  expect(projectRecallMessage(room, root, [], undefined, new Set())).toBeUndefined();
-  const document = projectRecallMessage(room, reply, [], root, new Set());
+  expect(projectRecallMessage(room, root, [], new Set())).toBeUndefined();
+  const document = projectRecallMessage(room, reply, [], new Set());
   expect(document).toMatchObject({
     eventId: '$notes',
     threadRootId: '$call',
-    sourceIds: ['$notes', '$call'],
+    sourceIds: ['$notes'],
   });
   const index = new RecallIndex();
   index.put('$notes', [{ start: 0, text: document!.text }]);
@@ -439,7 +440,7 @@ it('does not index a regenerated long-text preview and applies the same policy a
     .fn<() => Promise<Record<string, unknown> | undefined>>()
     .mockResolvedValue(undefined);
   const item = event('$long', externalNotes.body, preview);
-  const resolve = () => projectRecallMessage(room, item, [], undefined, new Set(), client, read);
+  const resolve = () => projectRecallMessage(room, item, [], new Set(), client, read);
   expect(await resolve()).toBeUndefined();
   read.mockResolvedValue(externalNotes);
   expect((await resolve())?.text).toBe('Release notes');
@@ -475,7 +476,6 @@ it('keeps the fully downloaded current revision of an ordinary edited sidecar', 
     room,
     original,
     [replacement],
-    undefined,
     new Set(),
     client,
     async (source) => {

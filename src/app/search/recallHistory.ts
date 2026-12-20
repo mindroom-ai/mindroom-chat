@@ -139,7 +139,6 @@ export function startRecallHistory(
     for (const id of ids) {
       scan.pending.add(id);
       if (scan.removed.has(id)) scan.sources.forget(id);
-      scan.projection.deferred.get(id)?.forEach((reply) => scan.pending.add(reply));
       for (const key of scan.dependents.get(id) ?? []) {
         const entry = entries.get(key);
         if (entry) scan.pending.add(entry.eventId);
@@ -234,7 +233,6 @@ export function startRecallHistory(
       ids,
       initial,
       scan.winners,
-      scan.removed,
       ignored,
       mx,
       async (needed) => scan.sources.adapt(needed, await scan.sources.read(needed)),

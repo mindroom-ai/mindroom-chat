@@ -219,7 +219,6 @@ export function projectRecallMessage(
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
-  root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx?: MatrixClient
 ): RecallDocument | undefined;
@@ -227,7 +226,6 @@ export function projectRecallMessage(
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
-  root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   readSidecar?: RecallSidecarReader
@@ -236,7 +234,6 @@ export function projectRecallMessage(
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
-  root: MatrixEvent | undefined,
   ignored: Set<string>,
   mx?: MatrixClient,
   readSidecar?: RecallSidecarReader
@@ -244,12 +241,6 @@ export function projectRecallMessage(
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
   const threadRootId = recallThreadRootId(event);
-  if (
-    threadRootId &&
-    threadRootId !== eventId &&
-    (!root || root.getId() !== threadRootId || !readable(root, room, ignored))
-  )
-    return undefined;
   const original = event.getOriginalContent<Record<string, unknown>>();
   const originalMode = proseMode(original);
   if (
@@ -293,15 +284,12 @@ export function projectRecallMessage(
       threadRootId,
       sender: event.getSender()!,
       timestamp: event.getTs(),
-      sourceIds: [
-        ...new Set([eventId, threadRootId, shown?.getId()].filter((id): id is string => !!id)),
-      ],
+      sourceIds: [eventId, ...(shown ? [shown.getId()!] : [])],
       revision: shown?.getId() ?? eventId,
       encrypted:
         room.hasEncryptionStateEvent() ||
         event.isEncrypted() ||
         !!shown?.isEncrypted() ||
-        !!root?.isEncrypted() ||
         !!sidecar?.encryptedFile,
       text,
     };

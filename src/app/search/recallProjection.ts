@@ -1,7 +1,6 @@
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   isThreadSummaryContent,
-  isUndecrypted,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
@@ -28,7 +27,6 @@ export const createRecallProjection = () => ({
   editOwners: new Map<string, string>(),
   notices: new Map<string, Set<string>>(),
   noticeRoots: new Map<string, string>(),
-  deferred: new Map<string, Set<string>>(),
 });
 
 /** A page can contain edits, title notices or replies whose originals arrive independently. */
@@ -38,7 +36,6 @@ export async function projectRecallBatch(
   ids: string[],
   events: Map<string, MatrixEvent>,
   winners: ReadonlyMap<string, ThreadSummaryInfo>,
-  removed: ReadonlySet<string>,
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
@@ -60,8 +57,6 @@ export async function projectRecallBatch(
     }
     const noticeRoot = projection.noticeRoots.get(owner ?? previousOwner ?? id);
     if (noticeRoot) dirty.add(noticeRoot);
-    projection.deferred.get(id)?.forEach((reply) => dirty.add(reply));
-    projection.deferred.delete(id);
   }
   const collect = async (needed: Iterable<string>) => {
     const unread = [...new Set(needed)].filter((id) => !events.has(id) && !ids.includes(id));
@@ -85,11 +80,10 @@ export async function projectRecallBatch(
     return known;
   };
   const needed = [...dirty].flatMap((id) => {
-    const root = recallThreadRootId(events.get(id));
     const notices = [...noticesFor(id)];
     const winnerEdit = winners.get(id)?.replacingEventId;
     return [
-      ...(root ? [root] : []),
+      id,
       ...(winnerEdit ? [winnerEdit] : []),
       ...notices,
       ...[id, ...notices].flatMap((target) => [...(projection.edits.get(target) ?? [])]),
@@ -101,18 +95,8 @@ export async function projectRecallBatch(
     [...(projection.edits.get(id) ?? [])].flatMap((editId) => events.get(editId) ?? []);
   for (const id of dirty) {
     const event = events.get(id);
-    const root = recallThreadRootId(event);
-    const rootEvent = root ? events.get(root) : undefined;
-    if (
-      event &&
-      root &&
-      root !== id &&
-      (!rootEvent || isUndecrypted(rootEvent)) &&
-      !removed.has(root)
-    )
-      addTo(projection.deferred, root, id);
     const message =
-      event && projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx, readSidecar);
+      event && projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar);
     // A page can contain many large downloaded sidecars. Read them one at a time.
     // eslint-disable-next-line no-await-in-loop
     const document = message instanceof Promise ? await message : message;

@@ -1,19 +1,17 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
+import { getHomeRoomPath } from '../routes/pathUtils';
 import { documentKey } from '../search/recallSources';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
 vi.mock('../search/RecallFeature', () => ({ useRecallRuntime: vi.fn() }));
-vi.mock('../search/useOpenSearchResult', () => ({
-  useOpenSearchResult: () => async () => true,
-}));
 
 afterEach(cleanup);
 
@@ -34,7 +32,7 @@ const makeEntry = (
     threadRootId: ROOT,
     sender: '@writer:example.test',
     timestamp: 1,
-    sourceIds: eventId === ROOT ? [ROOT] : [eventId, ROOT],
+    sourceIds: kind === 'title' ? [eventId, '$notice'] : [eventId],
     revision: eventId,
     encrypted: false,
     text,
@@ -76,14 +74,25 @@ const renderRecall = (candidates: RecallEntry[], stale = new Set<RecallEntry>())
       <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
     </MemoryRouter>
   );
-  const { result, rerender } = renderHook(() => useCommandPaletteRecall('walrus', true, false), {
-    wrapper,
-  });
+  const { result, rerender } = renderHook(
+    () => ({
+      recall: useCommandPaletteRecall('walrus', true, false),
+      location: useLocation(),
+    }),
+    { wrapper }
+  );
   const expectLabel = (threadName: string) =>
-    expect(result.current?.items).toMatchObject([
+    expect(result.current.recall?.items).toMatchObject([
       { kind: 'message', snippet: reply.text, threadName },
     ]);
-  return { expectLabel, rerender };
+  const openReply = async () => {
+    const item = result.current.recall?.items[0];
+    expect(item?.openRecall).toBeDefined();
+    await act(async () => expect(await item?.openRecall?.()).toBe(true));
+    expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, reply.eventId));
+    expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(ROOT);
+  };
+  return { expectLabel, rerender, openReply };
 };
 
 it('labels a reply-only hit with the bounded start of the admitted root when there is no summary', async () => {
@@ -97,10 +106,16 @@ it('prefers a current title over the admitted root', async () => {
   await waitFor(() => expectLabel(title.text));
 });
 
+it('routes the reply when its root was not downloaded', async () => {
+  const { expectLabel, openReply } = renderRecall([]);
+  await waitFor(() => expectLabel(''));
+  await openReply();
+});
+
 it('drops stale context immediately without falling back to another room', async () => {
   const otherRoot = makeEntry('message', ROOT, 'Other room text', '!other:example.test');
   const stale = new Set<RecallEntry>();
-  const { expectLabel, rerender } = renderRecall([title, root, otherRoot], stale);
+  const { expectLabel, rerender, openReply } = renderRecall([title, root, otherRoot], stale);
   await waitFor(() => expectLabel(title.text));
 
   stale.add(title);
@@ -110,4 +125,5 @@ it('drops stale context immediately without falling back to another room', async
   stale.add(root);
   rerender();
   expectLabel('');
+  await openReply();
 });
