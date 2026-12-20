@@ -18,6 +18,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadPagination } from './useThreadPagination';
+import { useThreadGapRecovery, type ThreadGapRecoveryOptions } from './useThreadGapRecovery';
 import { useThreadSession } from './useThreadSession';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
@@ -92,6 +93,7 @@ const waitForView = (check: () => void) =>
 type OpenWorkOptions = {
   deferWork?: boolean;
   readGestureGeneration?: () => number;
+  subscribeRoomRecovery?: ThreadOpenRuntime['subscribeRoomRecovery'];
 };
 
 const useRenderedThreadSession = ({
@@ -103,6 +105,7 @@ const useRenderedThreadSession = ({
   publishSyncGapRecovery = false,
   deferWork,
   readGestureGeneration,
+  subscribeRoomRecovery,
 }: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
   OpenWorkOptions & {
     threadId: string;
@@ -130,6 +133,7 @@ const useRenderedThreadSession = ({
       room,
       sessionId: sessionFor(mx),
       readGestureGeneration,
+      subscribeRoomRecovery,
       beginCacheWrite,
       reconcile: vi.fn(async () => ({
         repaired: false,
@@ -148,6 +152,7 @@ const useRenderedThreadSession = ({
       room,
       beginCacheWrite,
       readGestureGeneration,
+      subscribeRoomRecovery,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
@@ -165,15 +170,22 @@ const renderBodies = (events: MatrixEvent[]) =>
 const readBodies = (renderer: ReactTestRenderer) =>
   renderer.root.findAllByType('span').map((node) => node.children.join(''));
 
+const MountedGapRecovery = (options: ThreadGapRecoveryOptions) => {
+  useThreadGapRecovery(options);
+  return null;
+};
+
 const mountThreadSession = async ({
   mx,
   room,
   eventId,
+  recoveryEngine,
   ...workOptions
 }: {
   mx: ReturnType<typeof createClient>;
   room: Room;
   eventId?: string;
+  recoveryEngine?: ThreadGapRecoveryOptions['engine'];
 } & OpenWorkOptions) => {
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
@@ -186,6 +198,7 @@ const mountThreadSession = async ({
       eventId,
       publishSyncGapRecovery: true,
       ...workOptions,
+      subscribeRoomRecovery: recoveryEngine?.subscribeRoomRecovery,
     });
     const { history } = session.snapshot;
     const pagination = useThreadPagination(session.commands, route, {
@@ -253,6 +266,15 @@ const mountThreadSession = async ({
         }
         data-history={timeline.ownThreadEvents.map((event) => event.getId()).join(' ')}
       >
+        {recoveryEngine && (
+          <MountedGapRecovery
+            engine={recoveryEngine}
+            room={room}
+            threadId={threadId}
+            append={runtime.render.append}
+            getLoadedEvents={() => timeline.ownThreadEvents}
+          />
+        )}
         {renderBodies(timeline.threadEvents)}
       </div>
     );
@@ -805,6 +827,7 @@ const startContextRedactionRecovery = async (
       )
     );
     return {
+      engine,
       stop,
       commit: async () => {
         page.resolve({ start: 'limited', chunk: [redaction] });
@@ -847,6 +870,9 @@ it.each([
   'redacted edit with exact stale bundle online reopen',
   'redacted edit with exact earlier bundle online reopen',
   'redacted original with exact response online reopen',
+  'redacted edit with saved bundle stays mounted',
+  'redacted edit without authority stays mounted',
+  'redacted original scoped known stays mounted',
   'withdrawn with exact denial online reopen',
   'withdrawn with exact connection error online reopen',
   'withdrawn reopen',
@@ -856,6 +882,8 @@ it.each([
   const connectivity = { onLine: true };
   vi.stubGlobal('navigator', connectivity);
   const reopen = mode.endsWith(' reopen');
+  const staysMounted = mode.endsWith('stays mounted');
+  const scopedKnown = mode.includes('scoped known');
   const onlineReopen = mode.includes('online');
   const survivingBundle = mode.includes('with saved bundle');
   const scrubbedEdit = mode.startsWith('redacted edit');
@@ -913,7 +941,7 @@ it.each([
     const contextEvent = scrubbedEdit ? withEdit(edit) : older;
     const cached = survivingBundle ? withEdit(olderEdit) : contextEvent;
     const sessionId = sessionFor(mx);
-    if (reopen) {
+    if (reopen || staysMounted) {
       joinReaderRoom(mx, room, `$join-${mode.replaceAll(' ', '-')}`);
       const grant = await captureRecallObservation(sessionId, mx, room);
       const observed = mode === 'edited reopen' || survivingBundle ? [cached, edit] : [cached];
@@ -947,10 +975,12 @@ it.each([
     const fetch = vi
       .spyOn(mx, 'fetchRoomEvent')
       .mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+    if (scopedKnown) fetch.mockResolvedValue(older);
     const context = deferred<void>();
     let gesture = 0;
     const response = context.promise.then(() => {
       if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+      if (scopedKnown) throw new ConnectionError('Context unreachable');
       return {
         event: contextEvent,
         events_before: [],
@@ -980,6 +1010,7 @@ it.each([
       mx,
       room,
       eventId: '$older',
+      recoveryEngine: staysMounted ? recovery?.engine : undefined,
       readGestureGeneration: () => gesture,
     });
     expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
@@ -990,21 +1021,22 @@ it.each([
     if (mode === 'gesture') gesture += 1;
     await act(async () => context.resolve());
     expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
-    if (mode === 'reset') expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+    if (mode === 'reset' || scopedKnown)
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
     else expect(fetch).not.toHaveBeenCalled();
     expect(loadCachedThreadEvent).not.toHaveBeenCalled();
     expect(view.history()).toBe(history);
     expect(view.backwardToken()).toBe(backward);
     const indexed = timelines.getTimelineForEvent('$older');
     const displayed = timelines.findEventById('$older');
-    if (mode === 'current' || mode === 'gesture' || reopen) {
+    if (mode === 'current' || mode === 'gesture' || reopen || (staysMounted && !scopedKnown)) {
       expect(indexed).toBeDefined();
       expect(indexed).not.toBe(live);
       expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
       expect(live.getEvents()).not.toContain(displayed);
       expect(room.getKnownEvent('$older')).toBeUndefined();
     }
-    if (mode === 'current' || reopen) {
+    if (mode === 'current' || reopen || staysMounted) {
       expect(view.bodies()).toEqual([
         'Placeholder root',
         scrubbedEdit ? 'Edited context reply' : 'Context reply',
@@ -1012,6 +1044,35 @@ it.each([
       ]);
       expect(view.highlight()).toBe('$older');
       expect(view.targetRevision()).toBe(targetRevision + 1);
+    }
+    if (staysMounted && recovery) {
+      const held = scopedKnown ? room.getKnownEvent('$older') : displayed;
+      expect(held?.getId()).toBe('$older');
+      expect(history.split(' ')).not.toContain('$older');
+      if (scopedKnown) expect(indexed).toBeFalsy();
+      if (mode === 'redacted edit without authority stays mounted')
+        await revokeRecallAccess(sessionId, room.roomId);
+      const cacheReads = vi.mocked(loadThreadCachedSnapshot).mock.calls.length;
+      const timelineRequests = timelineRequest.mock.calls.length;
+      const exactRequests = fetch.mock.calls.length;
+      gesture += 1;
+      await act(async () => recovery?.commit());
+      expect(vi.mocked(loadThreadCachedSnapshot).mock.calls.length).toBeGreaterThan(cacheReads);
+      await waitForView(() =>
+        expect(view?.bodies()).toEqual(
+          survivingBundle
+            ? ['Placeholder root', 'Earlier saved edit', 'Live reply']
+            : ['Placeholder root', 'Live reply']
+        )
+      );
+      expect(view.highlight()).toBeFalsy();
+      expect(view.history()).toBe(history);
+      expect(view.backwardToken()).toBe(backward);
+      expect(timelineRequest).toHaveBeenCalledTimes(timelineRequests);
+      expect(fetch).toHaveBeenCalledTimes(exactRequests);
+      expect(room.getKnownEvent('$older')).toBeUndefined();
+      if (!scopedKnown) expect(timelines.findEventById('$older')).toBe(held);
+      return;
     }
     if (reopen) {
       if (!indexed || !displayed) throw new Error('Expected the SDK to index the context reply');

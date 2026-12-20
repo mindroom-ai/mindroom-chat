@@ -17,12 +17,17 @@ import {
   loadCachedThreadEvent,
 } from '../../event-store/cache/eventRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
+import type { SyncEngine } from '../../event-store/engine';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import {
+  collectExplicitRedactedEventIds,
+  isKnownRedactedEventId,
+} from '../../matrix/eventRevision';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
@@ -38,6 +43,7 @@ export const createThreadOpenTargetSession = ({
   room,
   sessionId,
   showDetachedTarget,
+  subscribeRoomRecovery,
   targets,
   threadId,
 }: {
@@ -51,7 +57,8 @@ export const createThreadOpenTargetSession = ({
   readRows: () => MatrixEvent[];
   room: Room;
   sessionId?: string;
-  showDetachedTarget: (event: MatrixEvent, withdraw?: boolean) => void;
+  showDetachedTarget: (event: MatrixEvent, withdraw?: boolean, clearFocus?: boolean) => void;
+  subscribeRoomRecovery?: SyncEngine['subscribeRoomRecovery'];
   targets: ThreadTargetCommands;
   threadId: string;
 }) => {
@@ -64,6 +71,23 @@ export const createThreadOpenTargetSession = ({
   };
   let releaseTarget: (() => void) | undefined;
   let unwatch: (() => void) | undefined;
+  let projection: { event: MatrixEvent; hidden?: boolean } | undefined;
+  const showTarget = (event: MatrixEvent) => {
+    projection = { event };
+    showDetachedTarget(event);
+  };
+  const releaseProjection = () => {
+    projection = undefined;
+    unwatch?.();
+    unwatch = undefined;
+    releaseTarget?.();
+    releaseTarget = undefined;
+  };
+  const withdrawTarget = (id: string, event: MatrixEvent, placed: boolean) => {
+    const pending = targets.getPending();
+    if (!placed && pending?.eventId === id) targets.discard(pending.requestId);
+    showDetachedTarget(event, true, !placed);
+  };
 
   const canShowTarget = () =>
     canQueue() &&
@@ -114,32 +138,34 @@ export const createThreadOpenTargetSession = ({
       return false;
     }
     releaseTarget = release ?? releaseTarget;
-    showDetachedTarget(reply);
+    showTarget(reply);
     unwatch?.();
     unwatch = watchScopedKnownEvent(room, reply, (_, placed) => {
-      if (!isCurrentThreadOpen()) return;
-      const pending = targets.getPending();
-      if (!placed && pending?.eventId === id) targets.discard(pending.requestId);
-      showDetachedTarget(reply, true);
+      if (!isCurrentThreadOpen() || projection?.event !== reply) return;
+      withdrawTarget(id, reply, placed);
+      releaseProjection();
     });
     return leased() && (room.getKnownEvent(id) === reply || !!room.findTimelineEventById(id));
   };
 
+  const readSaved = (id: string, current: () => boolean, retained?: MatrixEvent) =>
+    sessionId && lease
+      ? readDetachedCachedEvent(
+          mx,
+          room,
+          lease,
+          id,
+          current,
+          () => loadCachedThreadEvent(sessionId, room.roomId, threadId, id),
+          retained
+        )
+      : undefined;
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
-    if (!sessionId || !lease) return false;
-    const saved = await readDetachedCachedEvent(
-      mx,
-      room,
-      lease,
-      id,
-      targetCurrent(id, indexed),
-      () => loadCachedThreadEvent(sessionId, room.roomId, threadId, id),
-      indexed
-    );
+    const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
     if (!saved) return false;
     if (!indexed) return showReply(id, saved.event, saved.permits);
     if (!saved.permits(indexed)) return false;
-    showDetachedTarget(indexed);
+    showTarget(indexed);
     return true;
   };
   const showExact = async (id: string, indexed?: MatrixEvent) => {
@@ -167,7 +193,7 @@ export const createThreadOpenTargetSession = ({
     if (indexed) {
       const permits = await resolveIndexedServerRevision(mx, room, lease, indexed, raw, current);
       if (!permits?.()) return false;
-      showDetachedTarget(indexed);
+      showTarget(indexed);
       return true;
     }
     const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
@@ -208,7 +234,7 @@ export const createThreadOpenTargetSession = ({
               (await showExact(id, indexed)) ||
               readRows().some(isVisibleTarget)
             );
-          showDetachedTarget(indexed);
+          showTarget(indexed);
           return true;
         }
       }
@@ -224,6 +250,42 @@ export const createThreadOpenTargetSession = ({
     return shown;
   };
 
+  const recoverTarget = async (id: string, events: readonly MatrixEvent[]) => {
+    const shown = projection;
+    if (!shown || !isCurrentThreadOpen()) return;
+    const { event } = shown;
+    const removed = collectExplicitRedactedEventIds(events.map((row) => row.event));
+    const editId = getAppliedEdit(event)?.getId();
+    const originalRedacted = removed.has(id);
+    // A later commit can remove the replacement while its authorization is being read.
+    if (!originalRedacted && !(editId && removed.has(editId)) && !(shown.hidden && removed.size))
+      return;
+    const placed = () => isLinkedTarget(id) || readRows().some(isVisibleTarget);
+    const linked = placed();
+    withdrawTarget(id, event, linked);
+    if (originalRedacted || linked) return releaseProjection();
+
+    // Keep ownership of the SDK instance, but hide the stale text while checking saved evidence.
+    const revision = { event, hidden: true };
+    projection = revision;
+    const current = () =>
+      projection === revision &&
+      isCurrentThreadOpen() &&
+      !placed() &&
+      (room.getKnownEvent(id) === event || room.findTimelineEventById(id) === event);
+    const saved = await readSaved(id, current, event);
+    if (projection !== revision || !isCurrentThreadOpen()) return;
+    if (saved?.permits(event) && isVisibleTarget(event)) {
+      showTarget(event);
+      notifyEventsChanged();
+    } else releaseProjection();
+  };
+  const unsubscribe =
+    targetId &&
+    subscribeRoomRecovery?.(room.roomId, (events) => {
+      if (events) void recoverTarget(targetId, events);
+    });
+
   return {
     loadCached: async () => {
       if (!targetId || !canQueue()) return;
@@ -237,8 +299,8 @@ export const createThreadOpenTargetSession = ({
     },
     load,
     cleanup: () => {
-      unwatch?.();
-      releaseTarget?.();
+      if (unsubscribe) unsubscribe();
+      releaseProjection();
     },
   };
 };

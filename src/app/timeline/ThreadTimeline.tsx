@@ -297,6 +297,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isForkDraft: !!forkAt,
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
       onThreadHistoryUnavailable,
+      subscribeRoomRecovery: engine.subscribeRoomRecovery,
       onDetachedTargetWithdrawn: (id) =>
         setFocusItem((current) => (current?.eventId === id ? undefined : current)),
       readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
@@ -306,6 +307,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [
       beginThreadCacheWrite,
       engine.scheduler,
+      engine.subscribeRoomRecovery,
       forkAt,
       mx,
       onThreadHistoryUnavailable,

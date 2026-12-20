@@ -607,9 +607,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
-          showDetachedTarget: (event, withdraw) => {
+          subscribeRoomRecovery: runtime.subscribeRoomRecovery,
+          showDetachedTarget: (event, withdraw, clearFocus) => {
             const id = event.getId();
-            if (withdraw && id && !room.findTimelineEventById(id))
+            if (withdraw && id && (clearFocus ?? !room.findTimelineEventById(id)))
               runtime.onDetachedTargetWithdrawn?.(id);
             publish((current) =>
               withdraw && current.detachedTarget?.event !== event
