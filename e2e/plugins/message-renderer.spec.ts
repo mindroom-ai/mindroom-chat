@@ -27,7 +27,12 @@ import {
 import { buildLoginPath } from '../env';
 import { png } from '../helpers/busyThreadRoom';
 import { createRoom } from '../helpers/createRoom';
-import { contrastRatio, pixelDifference, sampleScreenshot, type Rgba } from '../helpers/glassVisual';
+import {
+  contrastRatio,
+  pixelDifference,
+  sampleScreenshot,
+  type Rgba,
+} from '../helpers/glassVisual';
 import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
 import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
@@ -1175,9 +1180,7 @@ async function checkAccountAvatar(surface: Locator, enabled: boolean) {
     await expect(decoration).toHaveCSS('pointer-events', 'none');
     const face = (await decoration.boundingBox())!;
     const glyph = (await icon.boundingBox())!;
-    expect
-      .soft(face.y + face.height, 'badge clears the avatar bottom')
-      .toBeGreaterThan(y + height);
+    expect.soft(face.y + face.height, 'badge clears the avatar bottom').toBeGreaterThan(y + height);
     expect.soft(face.x + face.width, 'badge clears the avatar end').toBeGreaterThan(x + width);
     // Sample the visible face near its bottom and the upper strokes of the bookmark.
     points.push({ x: face.x + face.width / 2, y: face.y + face.height - 2 });
@@ -1242,6 +1245,8 @@ for (const phone of [false, true]) {
               const rail = page
                 .locator('#phone-nav-drawer')
                 .getByRole('button', { name: activeAccountButtonNamePattern });
+              await expect(navigation).toHaveAttribute('aria-expanded', 'true');
+              await expect(rail).toBeInViewport({ ratio: 1 });
               const drawer = await checkAccountAvatar(rail, enabled);
               await navigation.tap();
               return { trigger, identity, drawer };

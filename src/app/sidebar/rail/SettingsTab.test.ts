@@ -26,9 +26,10 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Icon: () => reactModule.createElement('i'),
     Icons: {
       Plus: 'Plus',

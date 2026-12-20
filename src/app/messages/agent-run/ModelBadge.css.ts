@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { AvatarBadgeFace } from '../../ui/AvatarBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from '../layout/config';
 import { getModelBadgeMaxWidth } from './modelBadgeLayout';
 
@@ -25,21 +26,17 @@ const markOverhang = toRem(-4);
  * The provider's logo in a 16 px circle over the avatar's bottom corner on the text's side, in the
  * page's colours, so it reads as cut out of the avatar.
  */
-export const Mark = style({
-  pointerEvents: 'none',
-  position: 'absolute',
-  boxSizing: 'border-box',
-  inlineSize: toRem(markPx),
-  blockSize: toRem(markPx),
-  display: 'grid',
-  placeItems: 'center',
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  borderRadius: '50%',
-  insetBlockEnd: markOverhang,
-  insetInlineEnd: markOverhang,
-  backgroundColor: color.Surface.Container,
-  color: color.Surface.OnContainer,
-});
+export const Mark = style([
+  AvatarBadgeFace,
+  {
+    inlineSize: toRem(markPx),
+    blockSize: toRem(markPx),
+    display: 'grid',
+    placeItems: 'center',
+    insetBlockEnd: markOverhang,
+    insetInlineEnd: markOverhang,
+  },
+]);
 
 /**
  * The model's name under an agent's avatar. A touch screen gets a 44 px target, reaching down
