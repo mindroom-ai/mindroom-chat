@@ -2,12 +2,14 @@ import { openableHref } from '../../lib/externalUrl';
 import type { CanvasMediaUsage } from '../../diagnostics/mediaMemory';
 import { CANVAS_LIBRARY_NAMES, canvasLibraries } from './canvasLibraries';
 import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canvasTheme';
+import { MAX_HTML_PREVIEW_BYTES } from '../content/fileTextPreview';
 
 export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
 export const CANVAS_LINK_MESSAGE = 'mindroom.canvas.link';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
+export const HTML_ATTACHMENT_READY_MESSAGE = 'mindroom.htmlAttachment.ready';
 export const HTML_ATTACHMENT_CLOSE_MESSAGE = 'mindroom.htmlAttachment.close';
 export const CANVAS_ERROR_MESSAGE = 'mindroom.canvas.error';
 export const CANVAS_STATE_MESSAGE = 'mindroom.canvas.state';
@@ -662,9 +664,12 @@ const ATTACHMENT_CLOSE_RELAY = `
   });
 `;
 
+const mountFrameScript = (srcdoc: string): string =>
+  `frame.srcdoc = ${srcdoc};document.body.append(frame);`;
+
 /** The wrapper stops inner-frame navigation and reports any second load to the host. */
 const wrapCanvasPage = (
-  page: string,
+  mountScript: string,
   title: string,
   policy: string,
   colorScheme: CanvasColorScheme | typeof RAW_COLOR_SCHEME,
@@ -690,8 +695,7 @@ const wrapCanvasPage = (
     `  if (loads > 1) parent.postMessage({ type: '${CANVAS_ESCAPE_MESSAGE}' }, '*');`,
     '});',
     relayScript,
-    `frame.srcdoc = ${scriptLiteral(page)};`,
-    'document.body.append(frame);',
+    mountScript,
     '})();</script></body></html>',
   ].join('');
 
@@ -706,7 +710,9 @@ export const buildCanvasDocument = (
   display: CanvasDisplay = {}
 ): string =>
   wrapCanvasPage(
-    buildCanvasPage(html, colorScheme, theme, libraries, saved, display),
+    mountFrameScript(
+      scriptLiteral(buildCanvasPage(html, colorScheme, theme, libraries, saved, display))
+    ),
     title,
     canvasPolicy(libraries, display.remote, canvasLibraries(display.pinned)),
     // Raw pages follow the browser's preferred color scheme, not Chat's theme.
@@ -720,18 +726,39 @@ export const buildCanvasDocument = (
 
 /** Uploaded documents get the same isolation, but no agent bridge, theme, or saved state. */
 export const buildHtmlAttachmentDocument = (
-  html: string,
   title: string,
   { libraries = false, remote = false } = {}
 ): string => {
   const policy = canvasPolicy(libraries, remote);
   // The browser parses even a full uploaded document in this body. Its styles and scripts work,
   // but the trusted policy is processed before the first byte of the attachment.
-  const page =
+  const prefix =
     `${canvasDocumentHead(policy)}${VIEWPORT_META}` +
-    `<script>${WEBRTC_LOCKDOWN_SCRIPT}${ATTACHMENT_CLOSE_ON_ESCAPE}</script>` +
-    `</head><body>${html}</body></html>`;
-  return wrapCanvasPage(page, title, policy, RAW_COLOR_SCHEME, {
+    `<script>${WEBRTC_LOCKDOWN_SCRIPT}${ATTACHMENT_CLOSE_ON_ESCAPE}</script></head><body>`;
+  // The port belongs to this wrapper document, not its navigable WindowProxy. Do not listen for
+  // payloads on window, or include any uploaded bytes in the outer srcdoc / desktop bootstrap.
+  const mount = `
+    const { port1, port2 } = new MessageChannel();
+    const finish = (ok) => { port1.postMessage(ok); port1.close(); };
+    port1.onmessage = ({ data: blob }) => {
+      port1.onmessage = null;
+      if (!(blob instanceof Blob) || blob.size > ${MAX_HTML_PREVIEW_BYTES}) return finish(false);
+      try {
+        // FileReader's text decode honors UTF-8 and UTF-16 BOMs and defaults to UTF-8.
+        const reader = new FileReader();
+        reader.onerror = () => finish(false);
+        reader.onload = () => {
+          try {
+            ${mountFrameScript(`${scriptLiteral(prefix)} + reader.result + '</body></html>'`)}
+            finish(true);
+          } catch { finish(false); }
+        };
+        reader.readAsText(blob);
+      } catch { finish(false); }
+    };
+    parent.postMessage({ type: '${HTML_ATTACHMENT_READY_MESSAGE}' }, '*', [port2]);
+  `;
+  return wrapCanvasPage(mount, title, policy, RAW_COLOR_SCHEME, {
     relayScript: ATTACHMENT_CLOSE_RELAY,
   });
 };

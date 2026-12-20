@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
-import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import {
+  AttachmentByteLimitError,
+  downloadCachedAttachment,
+} from '../../event-store/cache/attachmentRepository';
 import { saveFile } from '../../native/nativeFileSave';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -34,6 +38,22 @@ export const cachedAttachmentSource = ({ owner, url, mimeType, encInfo }: Attach
   mimeType,
   encryptedFile: encInfo && { ...encInfo, url },
 });
+
+/** Apply the same byte bound to the stream, cached response and returned blob. */
+export async function downloadPreviewBlob(
+  client: MatrixClient,
+  source: AttachmentSource,
+  signal: AbortSignal,
+  maxBytes: number
+): Promise<Blob> {
+  const blob = await downloadCachedAttachment(client, cachedAttachmentSource(source), {
+    signal,
+    maxBytes,
+  });
+  signal.throwIfAborted();
+  if (blob.size > maxBytes) throw new AttachmentByteLimitError(maxBytes);
+  return blob;
+}
 
 // An object URL opened by the browser must not inherit a sender-declared type such as HTML.
 export const toPdfObjectUrl = async (blob: Blob): Promise<string> =>

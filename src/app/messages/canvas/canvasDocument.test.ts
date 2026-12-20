@@ -865,7 +865,7 @@ describe('submission relay', () => {
 describe('external link intents', () => {
   it('adds the link relay to interactive canvases and not to passive previews or attachments', () => {
     expect(buildCanvasDocument('', 'light')).not.toContain(CANVAS_LINK_MESSAGE);
-    expect(buildHtmlAttachmentDocument('', 'Preview')).not.toContain(CANVAS_LINK_MESSAGE);
+    expect(buildHtmlAttachmentDocument('Preview')).not.toContain(CANVAS_LINK_MESSAGE);
     expect(
       buildCanvasDocument('', 'light', undefined, 'Canvas', false, {}, { externalLinks: true })
     ).toContain(CANVAS_LINK_MESSAGE);

@@ -141,14 +141,16 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   expect(download).toHaveBeenCalledOnce();
 });
 
+const htmlLimit = 25 * 1024 * 1024;
 const htmlName = 'report.html';
-const htmlCard = (size?: number) => (
+const htmlCard = (size?: number, revisionTs = 1) => (
   <MatrixClientProvider value={client}>
     <InlineFilePreview
       client={client}
       body={htmlName}
       mimeType="text/html"
       url={url}
+      owner={{ roomId: '!room:example.org', eventId: '$report', revisionTs }}
       size={size}
       autoPreview
       renderRow={(actions) => <div>{actions}</div>}
@@ -177,7 +179,7 @@ it('only opens HTML in the full viewer, even with auto-load enabled', async () =
 it('offers an unrestricted download immediately on Open for advertised oversized HTML', async () => {
   const original = new Blob(['<p>Report</p>'], { type: DOWNLOAD_MIME_TYPE });
   download.mockResolvedValue(original);
-  render(htmlCard(fullLimit + 1));
+  render(htmlCard(htmlLimit + 1));
   click(`Open ${htmlName}`);
   const viewer = within(screen.getByRole('dialog', { name: htmlName }));
   expect(viewer.getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
@@ -198,7 +200,8 @@ it.each([undefined, 42])(
   'checks actual HTML bytes before decoding (declared size %s)',
   async (size) => {
     const blob = await new Response('<p>Report</p>').blob();
-    Object.defineProperty(blob, 'size', { value: fullLimit + 1 });
+    Object.defineProperty(blob, 'size', { value: htmlLimit + 1 });
+    const sniff = vi.spyOn(blob, 'slice');
     const decode = vi.spyOn(blob, 'arrayBuffer');
     download.mockResolvedValue(blob);
     render(htmlCard(size));
@@ -206,13 +209,62 @@ it.each([undefined, 42])(
       click(`Open ${htmlName}`);
     });
     expect(screen.getByRole('alert').textContent).toMatch(/exceeds the preview limits/);
+    expect(sniff).not.toHaveBeenCalled();
     expect(decode).not.toHaveBeenCalled();
     expect(download).toHaveBeenCalledExactlyOnceWith(client, expect.anything(), {
       signal: expect.any(AbortSignal),
-      maxBytes: fullLimit,
+      maxBytes: htmlLimit,
     });
   }
 );
+
+it('opens HTML above the Raw limit without reading the full blob in Chat, and releases it on close', async () => {
+  const blob = await new Response('<p>Report</p>').blob();
+  Object.defineProperty(blob, 'size', { value: htmlLimit });
+  const read = vi.spyOn(blob, 'arrayBuffer');
+  const pending = deferredFile();
+  download.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(blob);
+  render(htmlCard(htmlLimit));
+  const opener = screen.getByRole<HTMLButtonElement>('button', { name: `Open ${htmlName}` });
+  fireEvent.click(opener);
+  expect(opener.disabled).toBe(true);
+  await act(async () => pending.resolve(blob));
+  const viewer = within(await screen.findByRole('dialog', { name: htmlName }));
+  expect(viewer.getByRole('tab', { name: 'Rendered', selected: true })).toBeTruthy();
+  expect(viewer.getByRole<HTMLButtonElement>('tab', { name: 'Raw' }).disabled).toBe(true);
+  expect(viewer.queryByRole('button', { name: 'Copy All' })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(viewer.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(opener);
+  await screen.findByRole('dialog', { name: htmlName });
+  expect(download).toHaveBeenCalledTimes(2);
+  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([
+    htmlLimit,
+    htmlLimit,
+  ]);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('aborts an HTML preview on attachment revision and discards the late response', async () => {
+  const pending = deferredFile();
+  download.mockReturnValueOnce(pending.promise);
+  const { rerender } = render(htmlCard());
+  click(`Open ${htmlName}`);
+  const signal = download.mock.calls[0]?.[2]?.signal;
+  rerender(htmlCard(undefined, 2));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(await new Response('<h1>Old report</h1>').blob()));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('keeps a binary HTML attachment out of the renderer', async () => {
+  provideFile('not html\0');
+  render(htmlCard());
+  await act(async () => click(`Open ${htmlName}`));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: `Open ${htmlName}` })).toBeNull();
+});
 
 const encryption: EncryptedAttachmentInfo = {
   v: 'v2',
