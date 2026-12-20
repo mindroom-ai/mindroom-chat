@@ -791,7 +791,7 @@ describe('composer model picker', () => {
   });
 
   it('offers an explicit keyboard reset without marking or naming a current model', async () => {
-    const state = createState({ selectionUnknown: true, loading: true });
+    const state = createState({ selectionUnknown: true, loading: true, models: longCatalog() });
     await open(state);
     expect(screen.getByRole('button', { name: 'Choose model' })).toBe(trigger());
     expect(screen.getByRole('status').textContent).toBe(
@@ -802,8 +802,9 @@ describe('composer model picker', () => {
     expect(screen.queryByRole('row', { selected: true })).toBeNull();
     const reset = screen.getByRole('button', { name: /^Use room model/ });
     expect(reset.getAttribute('aria-disabled')).toBe('false');
-    expect(list()?.getAttribute('aria-activedescendant')).toBe(rowOf(reset).id);
-    await keyDown(list()!, 'Enter');
+    expect(search()).toBe(document.activeElement);
+    expect(search().getAttribute('aria-activedescendant')).toBe(rowOf(reset).id);
+    await keyDown(search(), 'Enter');
     expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
     expect(state.selectModel).not.toHaveBeenCalled();
   });

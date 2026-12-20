@@ -102,6 +102,7 @@ export function DialogMenusGlass() {
                   runtime: FIXTURE_RUNTIME,
                   override: null,
                   reasoning: null,
+                  selectionUnknown: params.has('unknown-model') ? true : undefined,
                   // The room default runs the first model at a level, so its button shows the bars.
                   inherited: [
                     effort

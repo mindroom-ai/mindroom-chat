@@ -311,6 +311,28 @@ test('the model button is framed like the composer buttons after it, its logo ce
   expect(await background(trigger)).toBe(pressed);
 });
 
+test('search highlights the keyboard reset target when the current model is unknown', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 620 });
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&unknown-model');
+  await page.getByRole('button', { name: 'Choose model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  const search = dialog.getByRole('searchbox', { name: 'Search models' });
+  const reset = dialog.getByRole('button', { name: /^Use room model/ });
+  const idle = dialog.getByRole('button', { name: /^Studio model 01 / });
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    (await reset.locator('xpath=../..').getAttribute('id'))!
+  );
+  await expect(reset).toBeInViewport({ ratio: 1 });
+  const idleFill = await idle.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect(reset).not.toHaveCSS('background-color', idleFill);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('output')).toHaveText('default');
+});
+
 test('a short narrow picker restores the search and focus from row effort in RTL', async ({
   page,
 }) => {

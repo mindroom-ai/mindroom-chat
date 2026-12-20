@@ -96,7 +96,7 @@ export const Option = style({
       whiteSpace: 'normal',
     },
     '&&[aria-disabled=true]': { opacity: config.opacity.Disabled, cursor: 'default' },
-    [`${Results}:focus-visible &&[data-active=true], ${Panel}:has(input:focus-visible) ${Results}[data-navigated=true] &&[data-active=true]`]:
+    [`${Results}:focus-visible &&[data-active=true], ${Panel}:has(input[role=searchbox]:focus-visible) ${Results} &&[data-active=true]`]:
       {
         backgroundColor: color.Surface.ContainerHover,
       },

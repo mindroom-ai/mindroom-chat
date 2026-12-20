@@ -2,6 +2,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { PopOutContainerProvider, toRem } from 'folds';
 import { IconSearch } from '@tabler/icons-react';
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -180,11 +181,12 @@ function ModelPickerPanel({
     }
   });
 
+  const revealActiveRow = useCallback(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId]);
   useLayoutEffect(() => {
-    if (!effortModel && movedId && activeId) {
-      document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [activeId, movedId, effortModel]);
+    if (!effortModel && (movedId || document.activeElement === inputRef.current)) revealActiveRow();
+  }, [effortModel, movedId, revealActiveRow]);
 
   const selectItem = (model: ModelCatalogEntry | null) => {
     if (disabledItem(model)) return;
@@ -315,6 +317,7 @@ function ModelPickerPanel({
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
             event.currentTarget.scrollIntoView?.({ block: 'nearest' });
           }}
+          onFocus={revealActiveRow}
           onKeyDown={handleKeyDown}
         />
       </div>
@@ -397,7 +400,6 @@ function ModelPickerPanel({
                 }
               }}
               className={css.Results}
-              data-navigated={movedId !== undefined}
             >
               {currentModel && (
                 <div key={currentModel.key} role="rowgroup" className={css.Current}>
