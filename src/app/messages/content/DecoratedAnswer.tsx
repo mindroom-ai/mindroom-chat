@@ -86,16 +86,9 @@ function EncryptedAnswer({
   slots: Slots;
 }) {
   const revisionProof = useRevisionProof(event, revision, conversation.threadId);
-  return renderSlots(
-    {
-      event: revisionProof
-        ? { ...event, revisionProof }
-        : { ...event, effectiveEventId: undefined },
-      conversation,
-      children,
-    },
-    slots
-  );
+  return revisionProof
+    ? renderSlots({ event: { ...event, revisionProof }, conversation, children }, slots)
+    : children;
 }
 
 function renderSlots({ children, ...props }: MessageDecorationProps, slots: Slots) {

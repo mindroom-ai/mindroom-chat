@@ -646,7 +646,11 @@ function AgentTextMessage({
     }
   }
 
-  let decoration = resolved.isCompleteContent ? options.decoration : undefined;
+  const resolvedPhase = longTextSource && readReplyPhase(resolved.content);
+  let decoration =
+    resolved.isCompleteContent && resolvedPhase !== 'live' && resolvedPhase !== 'paused'
+      ? options.decoration
+      : undefined;
   if (decoration && longTextSource) {
     const {
       body: _body,

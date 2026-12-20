@@ -178,7 +178,7 @@ describe('LiveReplyMessageContent', () => {
     });
   };
   const shown = () => renderer!.root.findByType('render-message-content' as never).props;
-  const ingest = (seq: number, md: string) =>
+  const ingest = (seq: number, md: string, status = 'streaming') =>
     act(() =>
       getLiveReplyStore(mx).ingest(
         ROOM,
@@ -191,7 +191,7 @@ describe('LiveReplyMessageContent', () => {
             md,
             reasoning: '',
             tools: [],
-            status: 'streaming',
+            status,
             activity: '',
             segments: [],
           },
@@ -220,7 +220,7 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().urlPreview).toBe(true);
   });
 
-  it('does not identify an ephemeral frame as the durable checkpoint behind it', () => {
+  it('suppresses decoration for an overlay carrying a completed status', () => {
     const event = reply();
     const edit = replacement('$checkpoint', 2, 'Checkpoint');
     const content = {
@@ -230,12 +230,12 @@ describe('LiveReplyMessageContent', () => {
     ingest(1, 'Covered frame');
     render(content, false, event, edit);
     expect(shown().getContent().body).toBe('Checkpoint');
-    expect(shown()).toHaveProperty('effectiveEventId', '$checkpoint');
     expect(shown().urlPreview).toBe(false);
 
-    ingest(2, 'New frame');
+    ingest(2, 'New frame', 'completed');
     expect(shown().getContent().body).toBe('New frame');
-    expect(shown()).toHaveProperty('effectiveEventId', undefined);
+    expect(shown().getContent()['io.mindroom.stream_status']).toBe('completed');
+    expect(shown().decorationSuppressed).toBe(true);
   });
 
   it('does not identify a retained copy of an edit the owning room knows is redacted', () => {
@@ -243,13 +243,13 @@ describe('LiveReplyMessageContent', () => {
     const edit = replacement('$checkpoint', 2, 'Checkpoint');
     const content = getLatestMessageContent(event, edit);
     render(content, false, event, edit);
-    expect(shown().effectiveEventId).toBe('$checkpoint');
+    expect(shown().decorationSuppressed).toBe(false);
 
     redactedBundledEdits.add('$checkpoint');
     expect(edit.isRedacted()).toBe(false);
     render(content, false, event, edit);
     expect(shown().getContent().body).toBe('Checkpoint');
-    expect(shown()).toHaveProperty('effectiveEventId', undefined);
+    expect(shown().decorationSuppressed).toBe(true);
   });
 
   it('passes msgType="m.text" when a live frame overlays an m.file long-text checkpoint', () => {
@@ -325,12 +325,12 @@ describe('LiveReplyMessageContent', () => {
       const nextBody = updated ? 'Second line' : 'First line';
       renderEdit('$second', 3, nextBody);
       expect(shown().getContent().body).toBe('First line');
-      expect(shown()).toHaveProperty('effectiveEventId', '$first');
+      expect(shown().decorationSuppressed).toBe(true);
       scrollTo(600 - gap);
       scroller.dispatchEvent(new Event('scrollend'));
       await advance(SCROLL_QUIESCENCE_IDLE_MS);
       expect(shown().getContent().body).toBe(nextBody);
-      expect(shown()).toHaveProperty('effectiveEventId', '$second');
+      expect(shown().decorationSuppressed).toBe(false);
 
       // Growth at release and on a later measurement pass, without an arrival or live frame.
       measure(1060);
@@ -376,7 +376,7 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Preview');
     expect(shown().msgType).toBe('m.file');
     expect(shown().urlPreview).toBe(true);
-    expect(shown()).toHaveProperty('effectiveEventId', REPLY);
+    expect(shown().decorationSuppressed).toBe(true);
     scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
     scroll();
     ingest(2, 'Latest frame');
@@ -387,7 +387,7 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Latest frame');
     expect(shown().msgType).toBe('m.text');
     expect(shown().urlPreview).toBe(false);
-    expect(shown()).toHaveProperty('effectiveEventId', undefined);
+    expect(shown().decorationSuppressed).toBe(true);
   });
 
   it('shows the latest edit after a nested pan without waiting for a timeline scrollend', async () => {

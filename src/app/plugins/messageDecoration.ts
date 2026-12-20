@@ -14,9 +14,9 @@ export type MessageDecorationProps = {
   event: PluginEvent & {
     roomId: string;
     eventId: string;
-    /** The confirmed revision shown, or undefined when it has no provable Matrix event ID. */
-    effectiveEventId: string | undefined;
-    /** A proof for this encrypted revision and the signed-in account, when available. */
+    /** The confirmed revision of the settled answer shown. */
+    effectiveEventId: string;
+    /** A proof for this encrypted revision and the signed-in account. */
     revisionProof?: string;
   };
   conversation: MessageConversation;

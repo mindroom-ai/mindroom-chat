@@ -176,7 +176,6 @@ describe('RenderMessageContent with client plugins', () => {
       pasteContext,
       timelineAnswer = false,
       passive = false,
-      effectiveEventId,
       event,
       editedEvent,
       client = mx,
@@ -189,7 +188,6 @@ describe('RenderMessageContent with client plugins', () => {
       pasteContext?: ContextType<typeof PasteAttachmentsContext>;
       timelineAnswer?: boolean;
       passive?: boolean;
-      effectiveEventId?: string;
       event?: MatrixEvent;
       editedEvent?: MatrixEvent;
       client?: MatrixClient;
@@ -219,7 +217,6 @@ describe('RenderMessageContent with client plugins', () => {
                 },
               })}
               passive={passive}
-              effectiveEventId={effectiveEventId}
               editedEvent={editedEvent}
               mEvent={mEvent}
               displayName="Sender"
@@ -407,9 +404,7 @@ describe('RenderMessageContent with client plugins', () => {
         mx
       );
       await act(async () => {
-        renderer = create(
-          message(AGENT, preview, { timelineAnswer: true, effectiveEventId: '$message' })
-        );
+        renderer = create(message(AGENT, preview, { timelineAnswer: true }));
       });
       const event = mocks.decoratedEvent.mock.lastCall?.[0];
       expect(event).toMatchObject({
@@ -459,16 +454,15 @@ describe('RenderMessageContent with client plugins', () => {
       );
 
       const event = sealed ? await encrypted('$message', first) : undefined;
-      const editedEvent = sealed ? await encrypted('$edit', second, true) : undefined;
+      const editedEvent = sealed
+        ? await encrypted('$edit', second, true)
+        : new MatrixEvent({ event_id: '$edit' });
       const digest = vi.fn(async () => new ArrayBuffer(32));
       vi.stubGlobal('crypto', { subtle: { digest } });
-      const shown = render(AGENT, first, {
-        timelineAnswer: true,
-        event,
-        effectiveEventId: '$message',
-      });
+      render(AGENT, first, { timelineAnswer: true, event });
       await act(async () => {});
       expect(digest).toHaveBeenCalledTimes(sealed ? 1 : 0);
+      const shown = JSON.stringify(renderer!.toJSON());
       expect(shown).toContain('First full response');
       expect(shown).toContain('Reading detail');
 
@@ -477,7 +471,6 @@ describe('RenderMessageContent with client plugins', () => {
         original: first,
         event,
         editedEvent,
-        effectiveEventId: '$edit',
       });
       expect(waiting).toContain('First full response');
       expect(waiting).not.toContain('Reading detail');
@@ -513,7 +506,6 @@ describe('RenderMessageContent with client plugins', () => {
             timelineAnswer: true,
             event,
             editedEvent,
-            effectiveEventId: editedEvent?.getId() ?? event.getId(),
             client,
             threadId,
           })
@@ -530,7 +522,6 @@ describe('RenderMessageContent with client plugins', () => {
           message(AGENT, content, {
             timelineAnswer: true,
             event,
-            effectiveEventId: '$message',
             config: { plugins: { example: { enabled: false } } } as unknown as ClientConfig,
           })
         );
@@ -573,8 +564,10 @@ describe('RenderMessageContent with client plugins', () => {
         '<details><summary>Source notes</summary>Native notes</details><p>Answer.</p>',
     });
     const original = { ...content, msgtype: 'm.notice', 'io.mindroom.stream_status': 'streaming' };
-    render(AGENT, original, { timelineAnswer: true });
+    expect(render(AGENT, original, { timelineAnswer: true })).not.toContain('Reading detail');
     const disclosure = renderer!.root.findByType('details');
+    const paused = { ...content, 'io.mindroom.stream_status': 'approval_pending' };
+    expect(update(AGENT, paused, { timelineAnswer: true })).not.toContain('Reading detail');
     const shown = update(
       AGENT,
       { ...content, 'io.mindroom.stream_status': 'completed' },

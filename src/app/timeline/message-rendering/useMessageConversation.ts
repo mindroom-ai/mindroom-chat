@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { EventTimeline, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
+import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 import { isThreadRowSideband } from '../../event-store/threads/threadUtils';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
@@ -13,7 +14,6 @@ import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '..
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
-import { sentBefore } from '../roomTimelineClassicRows';
 
 type ConversationSource = {
   threadId?: string;
@@ -93,22 +93,22 @@ export function indexMessageConversations(
       const thread = includeSdkThreads ? room?.getThread(target) : undefined;
       const relations = thread?.getUnfilteredTimelineSet();
       const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
-      let reply = sdkEvents.findLast(
-        (candidate) =>
-          candidate.getId() !== target && confirmedMessageId(candidate, relations, room)
-      );
+      let reply: MatrixEvent | undefined;
+      const consider = (candidate: MatrixEvent, edits?: EditRelations) => {
+        if (
+          candidate.getId() !== target &&
+          (!reply || compareThreadRenderOrder(reply, candidate, target) < 0) &&
+          confirmedMessageId(candidate, edits, room)
+        )
+          reply = candidate;
+      };
+      for (const candidate of sdkEvents) consider(candidate, relations);
       const retained = historyFor(target);
       if (retained) {
-        // The SDK's copy wins duplicates; unique retained replies join it in Classic reply order.
+        // The SDK's copy wins duplicates; both sources follow the open thread's reply order.
         const sdkIds = new Set(sdkEvents.map((candidate) => candidate.getId()));
         for (const candidate of retained) {
-          if (
-            !sdkIds.has(candidate.getId()) &&
-            (!reply || sentBefore(reply, candidate)) &&
-            confirmedMessageId(candidate, timelineSet, room)
-          ) {
-            reply = candidate;
-          }
+          if (!sdkIds.has(candidate.getId())) consider(candidate, timelineSet);
         }
       }
       threads.set(target, thread || retained ? { latestReplyId: reply?.getId() } : undefined);

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createClient, MsgType } from 'matrix-js-sdk';
 import {
   devices,
   expect,
@@ -1098,6 +1099,75 @@ test('narrow Members modal withdraws an open reading note and keeps the native r
     },
     { viewport: { width: 800, height: 800 } }
   ));
+
+test('an encrypted answer stays native until its finishing edit can be verified', ({ browser }) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { device_id: deviceId } = await matrixFetch<{ device_id: string }>(
+      HOMESERVER,
+      '/account/whoami',
+      { accessToken: data.agent.accessToken }
+    );
+    const roomId = await createRoom(HOMESERVER, data.person.accessToken, {
+      name: 'Reading room',
+      encrypted: true,
+      invite: [data.agent.userId],
+    });
+    await joinRoom(HOMESERVER, data.agent.accessToken, roomId);
+    const rootId = await sendTextIn(roomId)(data.person, 'Read the answer.');
+    const client = createClient({ baseUrl: HOMESERVER, ...data.agent, deviceId });
+    await client.initRustCrypto({ useIndexedDB: false });
+    try {
+      await page.addInitScript(() => {
+        const release = new Promise<void>((resolve) =>
+          window.addEventListener('release-revision-proof', () => resolve(), { once: true })
+        );
+        const digest = crypto.subtle.digest.bind(crypto.subtle);
+        crypto.subtle.digest = async (algorithm, data) => {
+          if (
+            data instanceof Uint8Array &&
+            new TextDecoder().decode(data).startsWith('mindroom.e2ee.revision.v1\0')
+          ) {
+            performance.mark('revision-proof-start');
+            await release;
+          }
+          return digest(algorithm, data);
+        };
+      });
+      // Let the viewer publish its device keys before the sender starts tracking it.
+      const deviceUpload = page.waitForResponse('**/keys/upload');
+      await signIn(page, data);
+      expect((await deviceUpload).ok()).toBe(true);
+      await page.goto(threadPath({ ...data, roomId, rootId }));
+      await client.startClient();
+      await expect.poll(() => client.getRoom(roomId)?.getMyMembership()).toBe('join');
+      const aid = { 'com.example.reading_aid': 'Alternate prose.' };
+      const send = (body: string, nonce: number, content: Record<string, unknown>) => {
+        const extra = {
+          ...content,
+          'io.mindroom.event_nonce': Buffer.alloc(32, nonce).toString('base64url'),
+        };
+        return client.sendMessage(roomId, { msgtype: MsgType.Text, body, ...extra });
+      };
+      const { event_id: answer } = await send('Draft answer.', 1, {
+        ...threadRelation(rootId),
+        ...aid,
+        'io.mindroom.stream_status': 'streaming',
+      });
+      const reply = row(page, answer);
+      const edit = reply.getByRole('button', { name: 'Edit reading note' });
+      await expect(reply).toContainText('Draft answer.');
+      await expect(edit).toHaveCount(0);
+      await send('* Finished answer.', 2, finishingEdit(answer, 'Finished answer.', aid));
+      await expect(reply).toContainText('Finished answer.');
+      await page.waitForFunction(() => performance.getEntriesByName('revision-proof-start').length);
+      await expect(edit).toHaveCount(0);
+      await page.evaluate(() => window.dispatchEvent(new Event('release-revision-proof')));
+      await expect(reply).toContainText('Alternate prose.');
+      await expect(edit).toBeVisible();
+    } finally {
+      client.stopClient();
+    }
+  }));
 
 test('the short account popout keeps both native footer controls clickable with a tall plugin', async ({
   browser,

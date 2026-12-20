@@ -272,8 +272,6 @@ export type LiveReplyContent = {
   content: IContent;
   /** Live frames apply to the reply: they show over it or wait for a frame past its checkpoint. */
   live: boolean;
-  /** A frame supplies the body, rather than just enriching a durable checkpoint's metadata. */
-  ephemeral: boolean;
 };
 
 /**
@@ -391,6 +389,5 @@ export const useLiveReplyContent = (
   return {
     content: liveContent,
     live: verdict === 'show' || verdict === 'wait' || heldDocs !== undefined,
-    ephemeral: liveDocs !== undefined,
   };
 };

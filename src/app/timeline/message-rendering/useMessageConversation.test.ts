@@ -66,6 +66,10 @@ it('tracks a restored root through reply arrival and older linked thread history
       isLatestInConversation: false,
     };
     expect(latest()).toEqual(continued);
+    const sdkOrder = vi.spyOn(thread, 'events', 'get');
+    sdkOrder.mockReturnValue([message('$zulu', 'm.thread'), reply]);
+    expect(latest()?.latestEventId).toBe('$zulu');
+    sdkOrder.mockRestore();
 
     const threadSet = thread.getUnfilteredTimelineSet();
     const older = threadSet.addTimeline();
@@ -75,9 +79,12 @@ it('tracks a restored root through reply arrival and older linked thread history
     expect(latest()).toEqual(continued);
 
     // An equal-time retained reply follows the SDK reply by ID, even after an older page joins.
+    const duplicate = message('$reply', 'm.thread');
+    duplicate.event.origin_server_ts = 99;
     keepHistoryReplies(room, room.getLiveTimeline(), [
       message('$retained', 'm.thread'),
       message('$earlier', 'm.thread'),
+      duplicate,
     ]);
     expect(latest()?.latestEventId).toBe('$retained');
     await room.addLiveEvents([message('$tail', 'm.thread')], {

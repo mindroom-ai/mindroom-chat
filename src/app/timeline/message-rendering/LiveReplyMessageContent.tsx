@@ -9,7 +9,6 @@ import {
 import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
@@ -57,7 +56,6 @@ export function LiveReplyMessageContent({
       client: MatrixClient;
       identity: string;
       edit?: MatrixEvent;
-      effectiveEventId: string | undefined;
     }
   >(undefined);
   const [, repaint] = useReducer((revision: number) => revision + 1, 0);
@@ -83,21 +81,13 @@ export function LiveReplyMessageContent({
       ? rest
       : undefined;
   const held = hold ? before : undefined;
-  const { content, live, ephemeral } = held ?? latest;
+  const { content, live } = held ?? latest;
   const edit = held ? held.edit : editedEvent;
-  const confirmedId =
-    !ephemeral && !isEditRedacted(mx, roomId ?? props.roomId, edit)
-      ? confirmedEventId(edit ?? mEvent)
-      : undefined;
-  // A retained checkpoint cannot acquire a different ID or keep one that is no longer valid.
-  const effectiveEventId = !held || held.effectiveEventId === confirmedId ? confirmedId : undefined;
   const deferred = !!held && !samePresentation(held, latest);
 
   // Remember only committed presentation, not intermediate renders or store frames.
   useLayoutEffect(() => {
-    committed.current = identity
-      ? { client: mx, identity, content, live, ephemeral, edit, effectiveEventId }
-      : undefined;
+    committed.current = identity ? { client: mx, identity, content, live, edit } : undefined;
     if (!hold) return;
     let current = true;
     void hold.rest.then(() => {
@@ -108,7 +98,7 @@ export function LiveReplyMessageContent({
     return () => {
       current = false;
     };
-  }, [mx, identity, content, live, ephemeral, edit, effectiveEventId, hold, deferred]);
+  }, [mx, identity, content, live, edit, hold, deferred]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (
@@ -117,7 +107,12 @@ export function LiveReplyMessageContent({
       msgType={typeof content.msgtype === 'string' ? content.msgtype : props.msgType}
       getContent={getLiveContent}
       urlPreview={urlPreview && !live}
-      effectiveEventId={effectiveEventId}
+      decorationSuppressed={
+        props.decorationSuppressed ||
+        !!held ||
+        live ||
+        isEditRedacted(mx, roomId ?? props.roomId, edit)
+      }
       editedEvent={edit}
     />
   );

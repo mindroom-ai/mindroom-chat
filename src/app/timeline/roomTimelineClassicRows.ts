@@ -14,7 +14,7 @@ type RowFilters = {
 };
 
 /** Sent time, then event ID, so replies of the same moment keep one order. */
-export const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
+const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
   const byTime = a.getTs() - b.getTs();
   return byTime === 0 ? (a.getId() ?? '') < (b.getId() ?? '') : byTime < 0;
 };

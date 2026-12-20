@@ -370,7 +370,7 @@ async function mockRealRoomEdits() {
   };
 }
 
-it('proves only the encrypted revision shown, including a held checkpoint', async () => {
+it('decorates only the settled encrypted answer with a verified revision', async () => {
   const key = 'io.mindroom.event_nonce';
   const nonce = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
   const sender = '@mindroom_helper:example.org';
@@ -383,13 +383,17 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
   const reply = (body: string) => ({
     msgtype: 'm.text',
     body,
-    'io.mindroom.stream_status': 'streaming',
+    'io.mindroom.stream_status': 'completed',
   });
   const decrypt = (event: MatrixEvent, content: Record<string, unknown>) =>
     event.attemptDecryption({
       decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
     } as Pick<CryptoBackend, 'decryptEvent'> as CryptoBackend);
-  await decrypt(original, { ...reply('First answer'), [key]: nonce(0) });
+  await decrypt(original, {
+    ...reply('First answer'),
+    [key]: nonce(0),
+    'io.mindroom.stream_status': 'streaming',
+  });
   const edits: MatrixEvent[] = [];
   const row = {
     ...rowFor(original),
@@ -404,96 +408,55 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
   matrixClientMock.getUserId.mockReturnValue('@viewer:example.org');
   vi.stubGlobal('crypto', webcrypto);
   messageContentMock.render = renderRealReply;
-  let scrollWait: ReturnType<GetReaderScrollWait>;
   const event = () => decorateAnswer.mock.lastCall?.[0].event;
-  const expectProof = async (effectiveEventId: string, revisionProof: string) => {
-    await vi.waitFor(
-      async () => {
-        await act(async () => {});
-        expect(event()?.revisionProof).toBe(revisionProof);
-      },
-      { timeout: 750 }
-    );
-    expect(event()).toMatchObject({ eventId: '$answer', effectiveEventId, revisionProof });
-    expect(event()?.content).not.toHaveProperty([key]);
-  };
   try {
     decorateAnswer.mockClear();
-    const { data, update } = await mountFeature([row], undefined, undefined, {
-      getReaderScrollWait: () => scrollWait,
-    });
+    const { renderer, data, update } = await mountFeature([row]);
     data.messageConversation = indexMessageConversations([original], row.timelineSet);
     update();
-    // Python hashlib.sha256 and urlsafe_b64encode, with each synthetic nonce made from 32 equal bytes.
-    await expectProof('$answer', 'HWkAHRuZndYuGBUddjIm7aoSzdwIVYZUqe0bBKhpHZ4');
+    const nativeBody = () => renderedContent(renderer)[0]?.props.getContent().body;
+    expect(nativeBody()).toBe('First answer');
+    expect(decorateAnswer).not.toHaveBeenCalled();
+
     const newest = encryptedEvent('$edit-b', { 'm.relates_to': relation }, sender);
     newest.event.origin_server_ts = 2;
     edits.push(newest);
-    update();
-    expect(event()?.content.body).toBe('First answer');
-    expect(event()?.effectiveEventId).toBeUndefined();
-    expect(event()).not.toHaveProperty('revisionProof');
-
-    let finishScroll!: () => void;
-    const rest = new Promise<void>((resolve) => {
-      finishScroll = resolve;
-    });
-    scrollWait = { rest, preserveLiveEnd: vi.fn() };
     await decrypt(newest, {
       ...reply('* Updated answer'),
       [key]: nonce(2),
       'm.new_content': { ...reply('Updated answer'), [key]: nonce(1) },
     });
     update();
-    expect(event()?.content.body).toBe('First answer');
-    await expectProof('$answer', 'HWkAHRuZndYuGBUddjIm7aoSzdwIVYZUqe0bBKhpHZ4');
-    scrollWait = undefined;
-    await act(async () => {
-      finishScroll();
-      await rest;
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(event()).toMatchObject({
+        eventId: '$answer',
+        effectiveEventId: '$edit-b',
+        revisionProof: '2EOAXatw7hkCx7emD4OsF63TEWDb_CYVhRNLA8EmhyE',
+      });
     });
-    await expectProof('$edit-b', '2EOAXatw7hkCx7emD4OsF63TEWDb_CYVhRNLA8EmhyE');
     expect(event()?.content.body).toBe('Updated answer');
-
-    vi.stubGlobal('crypto', undefined);
-    update();
-    expect(event()?.effectiveEventId).toBeUndefined();
-    expect(event()).not.toHaveProperty('revisionProof');
-    vi.stubGlobal('crypto', webcrypto);
-
-    const invalid = encryptedEvent(
-      '$invalid',
-      { 'm.relates_to': relation, [key]: nonce(2) },
-      sender
-    );
-    invalid.event.origin_server_ts = 3;
-    await decrypt(invalid, {
-      ...reply('* Nested only'),
-      'm.new_content': { ...reply('Nested only'), [key]: nonce(2) },
-    });
-    edits.push(invalid);
-    update();
-    expect(event()?.content.body).toBe('Nested only');
-    expect(event()?.effectiveEventId).toBeUndefined();
-    expect(event()).not.toHaveProperty('revisionProof');
     expect(event()?.content).not.toHaveProperty([key]);
 
-    const clearEdit = new MatrixEvent({
-      ...invalid.event,
-      event_id: '$clear-edit',
-      origin_server_ts: 4,
-      type: 'm.room.message',
-      content: {
-        ...reply('* Plain edit'),
-        'm.relates_to': relation,
-        'm.new_content': reply('Plain edit'),
-      },
-    });
-    edits.push(clearEdit);
+    vi.stubGlobal('crypto', undefined);
+    decorateAnswer.mockClear();
     update();
-    expect(event()?.content.body).toBe('Plain edit');
-    expect(event()?.effectiveEventId).toBeUndefined();
-    expect(event()).not.toHaveProperty('revisionProof');
+    expect(nativeBody()).toBe('Updated answer');
+    expect(decorateAnswer).not.toHaveBeenCalled();
+    vi.stubGlobal('crypto', webcrypto);
+
+    const unresolved = encryptedEvent('$unresolved', { 'm.relates_to': relation }, sender);
+    unresolved.event.origin_server_ts = 3;
+    edits.push(unresolved);
+    update();
+    expect(nativeBody()).toBe('Updated answer');
+    expect(decorateAnswer).not.toHaveBeenCalled();
+
+    // A nonce in the replacement body cannot supply the missing top-level nonce.
+    await decrypt(unresolved, { 'm.new_content': { ...reply('Nested only'), [key]: nonce(2) } });
+    update();
+    expect(nativeBody()).toBe('Nested only');
+    expect(decorateAnswer).not.toHaveBeenCalled();
   } finally {
     matrixClientMock.getUserId.mockReturnValue('@alice:example.org');
     vi.unstubAllGlobals();
@@ -502,7 +465,7 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
 });
 
 it.each(['thread', 'Classic'] as const)(
-  'decorates the revision actually shown in %s',
+  'decorates confirmed edits but not pending revisions in %s',
   async (view) => {
     const restoreRoomEdits = await mockRealRoomEdits();
     messageContentMock.render = renderRealReply;
@@ -517,7 +480,7 @@ it.each(['thread', 'Classic'] as const)(
       content: {
         msgtype: 'm.text',
         body: 'First response',
-        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.stream_status': 'completed',
         'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
       },
     });
@@ -532,7 +495,7 @@ it.each(['thread', 'Classic'] as const)(
           msgtype: 'm.text',
           body: `* ${body}`,
           'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
-          'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'streaming' },
+          'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'completed' },
         },
       });
     const bundle = (replacement: MatrixEvent) =>
@@ -547,9 +510,8 @@ it.each(['thread', 'Classic'] as const)(
         },
       } as unknown as EventTimelineSet,
     };
-    let scrollWait: ReturnType<GetReaderScrollWait>;
     const threadId = view === 'thread' ? '$thread' : undefined;
-    const expectShown = (body: string, effectiveEventId: string | undefined) => {
+    const expectShown = (body: string, effectiveEventId: string) => {
       const props = decorateAnswer.mock.lastCall?.[0];
       expect(props?.event.content.body).toBe(body);
       expect(props?.event.eventId).toBe('$answer');
@@ -561,35 +523,17 @@ it.each(['thread', 'Classic'] as const)(
       });
     };
     try {
-      const { data, update } = await mountFeature(
-        [row],
-        threadId,
-        undefined,
-        view === 'Classic' ? { getReaderScrollWait: () => scrollWait } : undefined
-      );
+      const { renderer, data, update } = await mountFeature([row], threadId);
       data.messageConversation = indexMessageConversations([original], row.timelineSet, {
         threadId,
       });
       update();
       expectShown('First response', '$answer');
 
-      let finishScroll!: () => void;
-      const rest = new Promise<void>((resolve) => {
-        finishScroll = resolve;
-      });
-      if (view === 'Classic') scrollWait = { rest, preserveLiveEnd: vi.fn() };
       // The bundle and loaded edit share a timestamp; the resolver picks the loaded edit.
       bundle(edit('$edit-a', 'Earlier response'));
       edits.push(edit('$edit-b', 'Updated response'));
       update();
-      if (view === 'Classic') {
-        expectShown('First response', '$answer');
-        scrollWait = undefined;
-        await act(async () => {
-          finishScroll();
-          await rest;
-        });
-      }
       expectShown('Updated response', '$edit-b');
 
       // Now a newer bundle wins even though the answer body is identical.
@@ -597,27 +541,13 @@ it.each(['thread', 'Classic'] as const)(
       update();
       expectShown('Updated response', '$edit-c');
 
-      const paginated = new MatrixEvent({
-        ...original.event,
-        event_id: '$older',
-        origin_server_ts: 0,
-        unsigned: {},
-      });
-      data.messageConversation = indexMessageConversations([paginated, original], row.timelineSet, {
-        threadId,
-      });
-      update();
-      expectShown('Updated response', '$edit-c');
-
       const provisional = edit('$pending-edit', 'Pending response', 3);
       provisional.setStatus(EventStatus.SENDING);
+      decorateAnswer.mockClear();
       edits.push(provisional);
       update();
-      expectShown('Pending response', undefined);
-
-      edits.push(edit(undefined, 'Unidentified response', 4));
-      update();
-      expectShown('Unidentified response', undefined);
+      expect(renderedContent(renderer)[0]?.props.getContent().body).toBe('Pending response');
+      expect(decorateAnswer).not.toHaveBeenCalled();
     } finally {
       restoreRoomEdits();
     }

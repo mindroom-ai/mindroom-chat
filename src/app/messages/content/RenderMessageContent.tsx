@@ -1,5 +1,7 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { readReplyPhase } from '../../matrix/protocol/aiRun';
+import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
@@ -129,8 +131,8 @@ type RenderMessageContentProps = BodyOptions & {
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   messageConversation?: MessageConversation;
-  effectiveEventId?: string;
-  /** The edit behind the exact displayed content, including a held checkpoint. */
+  decorationSuppressed?: boolean;
+  /** The edit backing the displayed content. */
   editedEvent?: MatrixEvent;
   unresolvedEdit?: MatrixEvent;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
@@ -192,7 +194,7 @@ function CoreMessageContent({
   passiveApprovals,
   disableRunErrorUi,
   messageConversation,
-  effectiveEventId,
+  decorationSuppressed,
   editedEvent,
   unresolvedEdit,
   pluginEvent,
@@ -273,6 +275,10 @@ function CoreMessageContent({
 
   const revisionUnresolved =
     unresolvedEdit && (!editedEvent || isEventOrderedAfter(unresolvedEdit, editedEvent));
+  const phase = messageConversation && readReplyPhase(content);
+  const originalEventId = messageConversation && confirmedEventId(mEvent);
+  const effectiveEventId =
+    originalEventId && (editedEvent ? confirmedEventId(editedEvent) : originalEventId);
   const encryptedRevision = mEvent && (mEvent.isEncrypted?.() || editedEvent?.isEncrypted?.());
   const agentContent = renderAgentMessageContent({
     mEvent,
@@ -304,21 +310,26 @@ function CoreMessageContent({
     disableRunErrorUi,
     decoration:
       !readOnly &&
+      !passive &&
+      !decorationSuppressed &&
+      !pendingSend &&
+      !failedSend &&
+      !revisionUnresolved &&
+      phase !== 'live' &&
+      phase !== 'paused' &&
+      effectiveEventId &&
       fromMindroomAgent &&
       messageConversation &&
-      pluginEvent?.eventId &&
-      pluginEvent.roomId &&
+      originalEventId &&
+      pluginEvent?.roomId &&
       pluginEvent.type === 'm.room.message' &&
       (type === MsgType.Text || type === MsgType.File)
         ? {
             event: {
               ...pluginEvent,
-              eventId: pluginEvent.eventId,
+              eventId: originalEventId,
               roomId: pluginEvent.roomId,
-              effectiveEventId:
-                revisionUnresolved || (encryptedRevision && (pendingSend || failedSend))
-                  ? undefined
-                  : effectiveEventId,
+              effectiveEventId,
             },
             conversation: messageConversation,
             encryptedRevision:

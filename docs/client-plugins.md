@@ -606,17 +606,16 @@ For these answers, `event.content` carries the displayed body and format fields 
 Quotes, previews, pinned cards, and read-only fork history do not run these components.
 A successful `MessageRenderer` replaces the native answer and does not run decorations.
 If it throws, the native fallback can run decorations on an otherwise eligible answer.
-`event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
+`event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from a confirmed edit.
 `event.effectiveEventId` identifies the confirmed Matrix event whose revision is shown, which is `eventId` for an unedited message.
-It follows the displayed revision even when a newer edit has identical text or is still held back during a scroll.
-The field is always present and is `undefined` for ephemeral frames and unresolved, provisional, or otherwise unprovable revisions.
-For an encrypted message, `effectiveEventId` is available only alongside the optional `event.revisionProof` for the signed-in account.
-Both the original and the displayed revision must be encrypted and successfully decrypted, with no unresolved newer replacement or pending send.
+The ID is always defined and follows the displayed revision even when a confirmed edit has identical text.
+Decorations do not mount for streaming, paused, held, or live-overlay replies, or while a pending edit, unresolved replacement, or incomplete long-text attachment prevents an exact answer from being shown.
+For encrypted replies, both the original and the displayed revision must be successfully decrypted and `event.revisionProof` must be available for the signed-in account.
 The proof is unpadded base64url of WebCrypto SHA-256 over the UTF-8 encoding of the following values in order, joined by one NUL byte with no trailing NUL: `mindroom.e2ee.revision.v1`, room ID, original event ID, effective event ID, sender ID, authenticated user ID, original nonce, and displayed revision nonce.
 Each nonce is a 43-character ASCII base64url string in the top-level decrypted event content, not in `m.new_content` or the attachment body.
 An unedited message uses its nonce twice.
 The nonces are not passed to plugins, and this proof neither replaces Matrix end-to-end encryption nor exports keys.
-If the proof is unavailable, including when WebCrypto is unavailable, both `effectiveEventId` and `revisionProof` are withheld and the native answer remains available.
+If the proof is unavailable, including when WebCrypto is unavailable, the native answer renders without decoration.
 `conversation.threadId` identifies the thread root, or is absent for room-level conversation.
 `conversation.latestEventId` and `conversation.isLatestInConversation` describe the last confirmed message among that conversation's loaded timeline events, not whether the client has just received one.
 An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
@@ -630,7 +629,7 @@ Render `children` to keep the native prose and append a detail, or replace `chil
 Native work, links, approvals, and other controls stay in the host, outside the decoration.
 Plain answers with native links stay together in the host.
 If a component throws or suspends, its children render instead.
-Decorations unmount while their timeline is paused or parked behind a covering panel, including the phone Members sheet and navigation drawer, even when the native timeline stays mounted.
+Decorations can unmount and remount when an answer or its proof changes or when the timeline pauses or is parked, including behind Members or the navigation drawer, without unmounting the native timeline.
 Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
 A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.
 The example plugin shares a reading note between a small form in the account menu and an editor opened from an answer detail via `usePluginStorage`.
