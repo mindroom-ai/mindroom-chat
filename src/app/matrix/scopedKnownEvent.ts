@@ -1,4 +1,4 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 
 const displayOnlyEvents = new WeakSet<MatrixEvent>();
 
@@ -11,6 +11,25 @@ export const isDisplayOnlyKnownEvent = (room: Room, event: MatrixEvent): boolean
 export const findReceiptKnownEvent = (room: Room | undefined, id: string) => {
   const event = room?.findEventById?.(id);
   return room && event && !isDisplayOnlyKnownEvent(room, event) ? event : undefined;
+};
+
+/** A detached display is valid only while the SDK owns its exact row. */
+export const watchScopedKnownEvent = (
+  room: Room,
+  event: MatrixEvent,
+  withdraw: (id: string, placed: boolean) => void
+) => {
+  const id = event.getId();
+  if (!id) return;
+  const changed = (_room: Room, ids: readonly string[]) => {
+    if (ids.includes(id) && room.getKnownEvent(id) !== event)
+      withdraw(id, !!room.findTimelineEventById(id));
+  };
+  room.on(RoomEvent.KnownEventsChanged, changed);
+  changed(room, [id]);
+  return () => {
+    room.removeListener(RoomEvent.KnownEventsChanged, changed);
+  };
 };
 
 /** Give SDK relations access to a detached row without giving it a timeline position. */

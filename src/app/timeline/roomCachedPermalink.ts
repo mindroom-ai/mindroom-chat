@@ -1,5 +1,5 @@
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import {
   type CacheStoreWriteLease,
@@ -10,7 +10,8 @@ import { hydrateLoadedEvent } from '../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../event-store/engine';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { registerScopedKnownEvent } from '../matrix/scopedKnownEvent';
+import { registerScopedKnownEvent, watchScopedKnownEvent } from '../matrix/scopedKnownEvent';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 
 /** Recovery can revise a saved row without announcing a live event. */
 export const useCachedRoomPermalinkRecovery = (
@@ -18,13 +19,31 @@ export const useCachedRoomPermalinkRecovery = (
   eventId: string | undefined,
   timeline: Timeline,
   subscribe: SyncEngine['subscribeRoomRecovery'],
-  repaint: () => void
+  repaint: () => void,
+  rebuild: () => Timeline,
+  setTimeline: Dispatch<SetStateAction<Timeline>>,
+  setFocus: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>
 ) => {
   const saved =
     eventId && timeline.cachedPermalinkEventId === eventId
       ? timeline.linkedTimelines[0]?.getEvents()[0]
       : undefined;
   const shownEditId = saved?.replacingEvent()?.getId();
+  useLayoutEffect(
+    () =>
+      saved &&
+      watchScopedKnownEvent(room, saved, (id, placed) => {
+        if (placed) return;
+        setTimeline((current) =>
+          current.linkedTimelines[0]?.getEvents()[0] === saved &&
+          current.cachedPermalinkEventId === id
+            ? rebuild()
+            : current
+        );
+        setFocus((current) => (current?.eventId === id ? undefined : current));
+      }),
+    [rebuild, room, saved, setFocus, setTimeline]
+  );
   useLayoutEffect(() => {
     if (!eventId || !saved) return;
     return subscribe(room.roomId, (events) => {

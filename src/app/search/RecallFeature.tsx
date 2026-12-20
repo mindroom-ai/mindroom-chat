@@ -43,6 +43,10 @@ export const rememberRecallProvider = (
 ) => {
   approved.set(mx, { approval, provider });
 };
+export const retainedRecallProvider = (mx: MatrixClient, approval: RecallApproval) => {
+  const verified = approved.get(mx);
+  return verified?.approval === approval ? verified.provider : undefined;
+};
 export const useRecallRuntime = (client: MatrixClient) => {
   const revision = useSyncExternalStore(
     useCallback(
@@ -136,10 +140,11 @@ function RecallMeaningFeature({
     };
     const unlisten = onClientDeactivate(mx, stop);
     const resume = async () => {
-      const verified = approved.get(mx);
-      if (approval.kind === 'custom' && verified?.approval === approval) return verified.provider;
       if (approval.kind === 'custom')
-        return customRecallCandidate(approval.settings).resume(approval);
+        return (
+          retainedRecallProvider(mx, approval) ??
+          customRecallCandidate(approval.settings).resume(approval)
+        );
       const route = directMindroomTransport(mx, approval.destination);
       if (!route) throw new RecallProviderError();
       return (

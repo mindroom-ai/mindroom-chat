@@ -136,7 +136,10 @@ describe('opening a saved room permalink', () => {
         routeEventId,
         timeline,
         engine.subscribeRoomRecovery,
-        repaint
+        repaint,
+        getEmptyTimeline,
+        setTimeline,
+        setFocusItem
       );
       const { renderableEventEntries } = useRoomRowEntries({
         ...filters,
@@ -412,6 +415,35 @@ describe('opening a saved room permalink', () => {
     expect(view.room.getTimelineForEvent(eventId)).toBe(view.room.getLiveTimeline());
     expect(view.shownBodies()).toEqual(['Unrelated live message.', 'Live context.']);
     expect(view.room.getKnownEvent(eventId)).toBeUndefined();
+    act(() => view.room.clearKnownEvents());
+    expect(view.shownBodies()).toEqual(['Unrelated live message.', 'Live context.']);
+  });
+
+  it('withdraws the mounted saved row and its focus when downloaded content is cleared', async () => {
+    const session = createSessionId('https://example.org', '@reader:example.org');
+    const view = mount(false, false, session);
+    vi.mocked(loadCachedRoomEvent).mockResolvedValue(raw);
+    view.engine.start();
+    try {
+      await view.openSaved();
+      expect(view.shownBodies()).toEqual([raw.content.body]);
+      act(() => {
+        view.room.addKnownEvent(new MatrixEvent({ ...raw, event_id: '$other' }));
+        view.room.forgetKnownEvent('$other');
+      });
+      expect(view.shownBodies()).toEqual([raw.content.body]);
+      await act(async () => {
+        await clearRoomCachedContent(session, roomId);
+      });
+      expect(view.room.getKnownEvent(eventId)).toBeUndefined();
+      expect(view.shownBodies()).toEqual([]);
+      expect(view.setFocusItem).toHaveBeenLastCalledWith(expect.any(Function));
+      const clearFocus = view.setFocusItem.mock.lastCall?.[0];
+      const focused = { eventId, index: 0, scrollTo: true, highlight: true };
+      expect(typeof clearFocus === 'function' && clearFocus(focused)).toBeUndefined();
+    } finally {
+      view.engine.stop();
+    }
   });
 
   it('reopens a known-only message using its canonical copy without taking ownership', async () => {

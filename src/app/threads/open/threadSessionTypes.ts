@@ -80,6 +80,7 @@ export type ThreadOpenRuntime = {
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onThreadHistoryUnavailable?: () => void;
+  onDetachedTargetWithdrawn?: (id: string) => void;
   readInitialPlace?: () => InitialThreadPlace | undefined;
   readGestureGeneration?: () => number;
   readFocusToken?: () => object | undefined;

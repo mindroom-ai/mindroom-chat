@@ -174,7 +174,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     eventId,
     timeline,
     engine.subscribeRoomRecovery,
-    rederiveRoomRows
+    rederiveRoomRows,
+    buildInitialTimeline,
+    setTimeline,
+    setFocusItem
   );
 
   const { renderableEventEntries, renderableEvents, windowTimeline } = useRoomRowEntries({

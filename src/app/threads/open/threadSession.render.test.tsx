@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo } from 'react';
 import {
   createClient,
   Direction,
+  KnownMembership,
   MatrixEvent,
   RelationType,
   Room,
@@ -16,7 +17,11 @@ import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
-import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
+import {
+  loadCachedThreadEvent,
+  loadThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
+import { clearRoomCachedContent } from '../../event-store/cache/db';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
@@ -35,6 +40,7 @@ const rendererCleanup = createRendererCleanup();
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadThreadCachedSnapshot: vi.fn(() => new Promise(() => {})),
+  loadCachedThreadEvent: vi.fn(),
 }));
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -253,6 +259,40 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
+
+it.each(['mounted', 'pending'] as const)(
+  'withdraws a %s detached reply on cache clear',
+  async (phase) => {
+    const { mx, room } = makeReaderRoom();
+    room.updateMyMembership(KnownMembership.Join);
+    vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('offline'));
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+    const reply = threadMessage(room.roomId, '$saved', 2, {
+      threadId: '$root',
+      body: 'Saved reply',
+    });
+    const loading = deferred<Awaited<ReturnType<typeof loadCachedThreadEvent>>>();
+    vi.mocked(loadCachedThreadEvent).mockReturnValue(loading.promise);
+    const view = await mountThreadSession({ mx, room, eventId: '$saved' });
+    expect(loadCachedThreadEvent).toHaveBeenCalled();
+    const resolve = () =>
+      act(async () => loading.resolve({ ...reply.event, event_id: '$saved', origin_server_ts: 2 }));
+    if (phase === 'mounted') {
+      await resolve();
+      expect(view.bodies()).toContain('Saved reply');
+      expect(view.highlight()).toBe('$saved');
+    }
+    await act(async () => {
+      room.clearKnownEvents();
+      await clearRoomCachedContent('pending-storage', room.roomId);
+    });
+    if (phase === 'pending') await resolve();
+    expect(view.bodies()).not.toContain('Saved reply');
+    expect(view.highlight()).toBeFalsy();
+    expect(room.getKnownEvent('$saved')).toBeUndefined();
+    view.unmount();
+  }
+);
 
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();

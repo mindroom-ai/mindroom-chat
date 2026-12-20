@@ -6,7 +6,11 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { loadCachedThreadEvent } from '../../event-store/cache/eventRepository';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  loadCachedThreadEvent,
+} from '../../event-store/cache/eventRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
@@ -16,7 +20,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
-import { registerScopedKnownEvent } from '../../matrix/scopedKnownEvent';
+import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
@@ -44,16 +48,19 @@ export const createThreadOpenTargetSession = ({
   readRows: () => MatrixEvent[];
   room: Room;
   sessionId?: string;
-  showDetachedTarget: (event: MatrixEvent) => void;
+  showDetachedTarget: (event: MatrixEvent, withdraw?: boolean) => void;
   targets: ThreadTargetCommands;
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
+  const lease = sessionId && captureCacheStoreWriteLease(sessionId, room.roomId);
+  const leased = () => !lease || isCacheStoreWriteLeaseCurrent(lease);
   const canQueue = () => isCurrentThreadOpen() && canQueueTarget();
   const queue = (id: string) => {
     if (canQueue()) targets.queue({ threadId, eventId: id, highlight: true });
   };
   let releaseTarget: (() => void) | undefined;
+  let unwatch: (() => void) | undefined;
 
   const canShowDetached = (id: string) => {
     if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
@@ -79,7 +86,8 @@ export const createThreadOpenTargetSession = ({
     raw: Partial<IEvent>,
     stillCurrent: () => boolean
   ) => {
-    if (!stillCurrent() || raw.event_id !== id || raw.room_id !== room.roomId) return false;
+    if (!leased() || !stillCurrent() || raw.event_id !== id || raw.room_id !== room.roomId)
+      return false;
     const relation: unknown = raw.content?.['m.relates_to'];
     if (
       raw.state_key !== undefined ||
@@ -90,14 +98,21 @@ export const createThreadOpenTargetSession = ({
     )
       return false;
     const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
-    if (hydrateError || !stillCurrent() || !isVisibleTarget(target)) return false;
+    if (hydrateError || !leased() || !stillCurrent() || !isVisibleTarget(target)) return false;
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
     const { event: reply, release } = registerScopedKnownEvent(room, target);
     releaseTarget = release ?? releaseTarget;
     if (!isVisibleTarget(reply)) return false;
     showDetachedTarget(reply);
-    return true;
+    unwatch?.();
+    unwatch = watchScopedKnownEvent(room, reply, (_, placed) => {
+      if (!isCurrentThreadOpen()) return;
+      const pending = targets.getPending();
+      if (!placed && pending?.eventId === id) targets.discard(pending.requestId);
+      showDetachedTarget(reply, true);
+    });
+    return leased() && (room.getKnownEvent(id) === reply || !!room.findTimelineEventById(id));
   };
 
   const showVerifiedTarget = async (id: string) => {
@@ -143,6 +158,9 @@ export const createThreadOpenTargetSession = ({
       }
       if (readRows().some(isVisibleTarget)) queue(targetId);
     },
-    cleanup: () => releaseTarget?.(),
+    cleanup: () => {
+      unwatch?.();
+      releaseTarget?.();
+    },
   };
 };

@@ -14,6 +14,7 @@ import { Select } from '../../ui/kit/Select';
 import * as segmented from '../../ui/styles/Segmented.css';
 import {
   rememberRecallProvider,
+  retainedRecallProvider,
   useRecallOrigins,
   useRecallRuntime,
 } from '../../search/RecallFeature';
@@ -103,7 +104,9 @@ export function RecallSettings({ className }: { className?: string }) {
           </Text>
           {settings.approval.kind === 'custom' &&
             settings.approval.settings.needsKey &&
-            !status?.ready && <Text size="T200">{t('recall.keyExpired')}</Text>}
+            !retainedRecallProvider(mx, settings.approval) && (
+              <Text size="T200">{t('recall.keyExpired')}</Text>
+            )}
         </>
       )}
       {setup && (

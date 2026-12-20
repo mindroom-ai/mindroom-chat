@@ -607,8 +607,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
-          showDetachedTarget: (event) =>
-            publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
+          showDetachedTarget: (event, withdraw) => {
+            const id = event.getId();
+            if (withdraw && id && !room.findTimelineEventById(id))
+              runtime.onDetachedTargetWithdrawn?.(id);
+            publish((current) =>
+              withdraw && current.detachedTarget?.event !== event
+                ? current
+                : {
+                    ...current,
+                    detachedTarget: withdraw ? undefined : { route: openRoute, event },
+                  }
+            );
+          },
         });
         const restorePlace = async (cacheWork: Promise<unknown>) => {
           if (!initialPlace || !isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace)
