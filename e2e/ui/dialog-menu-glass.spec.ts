@@ -323,6 +323,7 @@ async function expectModelTarget(focused: Locator, action: Locator) {
 for (const searchShown of [true, false]) {
   test(`opening the picker ${searchShown ? 'with' : 'without'} search at 150% keeps its Enter target visible through resize @webkit`, async ({
     page,
+    browserName,
   }) => {
     await page.setViewportSize({ width: 1200, height: 300 });
     await page.goto(
@@ -334,7 +335,9 @@ for (const searchShown of [true, false]) {
     const trigger = page.getByRole('button', { name: /^Choose model / });
     if (searchShown) await trigger.click();
     else {
-      await page.keyboard.press('Tab');
+      // macOS WebKit can omit buttons from the default Tab order.
+      if (browserName === 'webkit') await trigger.focus();
+      else await page.keyboard.press('Tab');
       await expect(trigger).toBeFocused();
       await page.keyboard.press('Enter');
     }
