@@ -203,7 +203,13 @@ export function useInlineTextAttachment({
     )
   ) => {
     if (viewer === undefined) return null;
-    const descriptor = describeAttachment(source, kind, name, langName, html ? size : undefined);
+    const descriptor = describeAttachment(
+      source,
+      kind,
+      name,
+      langName,
+      typeof viewer === 'object' ? viewer.size : undefined
+    );
     const props = {
       name,
       langName,

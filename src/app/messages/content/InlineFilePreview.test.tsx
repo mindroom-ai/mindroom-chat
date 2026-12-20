@@ -176,6 +176,25 @@ it('only opens HTML in the full viewer, even with auto-load enabled', async () =
   expect(download).toHaveBeenCalledOnce();
 });
 
+it('docks small HTML in Raw using its actual size despite a larger advertised size', async () => {
+  const text = '<p>Report</p>';
+  provideFile(text);
+  const dock = vi.fn();
+  render(
+    <AttachmentDockContext value={{ roomId: '!room:example.org', dock }}>
+      {htmlCard(12 * 1024 * 1024)}
+    </AttachmentDockContext>
+  );
+  click(`Open ${htmlName}`);
+  const viewer = within(await screen.findByRole('dialog', { name: htmlName }));
+  fireEvent.click(viewer.getByRole('tab', { name: 'Raw' }));
+  fireEvent.click(viewer.getByRole('button', { name: 'Open in side panel' }));
+  expect(dock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: 'html', size: text.length }),
+    'raw'
+  );
+});
+
 it('offers an unrestricted download immediately on Open for advertised oversized HTML', async () => {
   const original = new Blob(['<p>Report</p>'], { type: DOWNLOAD_MIME_TYPE });
   download.mockResolvedValue(original);

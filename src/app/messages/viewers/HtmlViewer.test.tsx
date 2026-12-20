@@ -241,6 +241,26 @@ it('uses one port from the current opaque wrapper and retries after transport fa
   expect(frame()).toBeTruthy();
 });
 
+it('times out without a ready port and starts a fresh wrapper on Reload', async () => {
+  vi.useFakeTimers();
+  render(view());
+  const first = frame();
+  await post(first.contentWindow, ready);
+  expect(frame()).toBe(first);
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  expect(screen.getByRole('alert').textContent).toBe('Failed to load file!');
+  expect(frame()).toBeNull();
+
+  fireEvent.click(button('Reload'));
+  const current = frame();
+  expect(current).not.toBe(first);
+  const { port1, port2 } = new MessageChannel();
+  port1.close();
+  await post(current.contentWindow, ready, 'null', [port2]);
+  await act(() => port2.onmessage?.(new MessageEvent('message', { data: true })));
+  expect(current.getAttribute('aria-busy')).toBe('false');
+});
+
 const activityView = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{view()}</Activity>;
 
 it('keeps the ready iframe past its startup deadline after effects reconnect', async () => {
