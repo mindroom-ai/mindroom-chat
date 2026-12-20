@@ -225,7 +225,6 @@ for (const [tab, sectionId, roomName] of [
 }
 
 test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
-  browser,
   page,
 }) => {
   test.setTimeout(240_000);
@@ -557,45 +556,94 @@ test('browses and filters Home lists without losing conversations or Direct Mess
       expect(shown.hit, JSON.stringify(shown)).toBe(true);
     });
   }
+});
 
-  await test.step('full-width Home rows stay compact on touch', async () => {
-    const phone = await browser.newPage({
-      baseURL: new URL(page.url()).origin,
-      viewport: { width: 390, height: 844 },
-      hasTouch: true,
-      isMobile: true,
-      reducedMotion: 'reduce',
-    });
-    try {
-      await loginWithPassword(phone, { homeserver: HOMESERVER, ...viewer });
-      await phone.goto('/home/');
-      expect(await phone.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      const drawer = homeNav(phone);
-      const checkRows = async (rows: Locator[]) => {
-        await Promise.all(
-          rows.map(async (row) => {
-            await expect(row).toBeInViewport({ ratio: 0.9 });
-            const { height, width } = await bounds(row);
-            expect.soft(height, `${row}: compact row`).toBeCloseTo(36, 0);
-            expect.soft(width, `${row}: inline reach`).toBeGreaterThanOrEqual(44);
-            await expectNoCompetingHits(row);
-          })
-        );
-      };
-      await checkRows([drawer.getByRole('link', { name: 'All threads', exact: true })]);
-      await drawer.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
-      await drawer.getByRole('textbox', { name: 'Filter direct messages' }).fill('Liam');
-      await checkRows([
-        roomLink(drawer.getByTestId('home-direct-section'), liamDm),
-        drawer.getByRole('link', { name: 'New direct message', exact: true }),
-      ]);
-      await drawer.getByRole('tab', { name: /^Agents(?:,|$)/ }).tap();
-      const phoneAgents = drawer.getByTestId('home-agents-section');
-      await checkRows([roomLink(phoneAgents, devDm)]);
-      await drawer.getByRole('textbox', { name: 'Filter agents' }).fill('triagebot');
-      await checkRows([phoneAgents.getByRole('button', { name: /TriageBot/ })]);
-    } finally {
-      await phone.close();
-    }
+test.describe('phone Home', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('full-width Home rows stay compact on touch', async ({ page }) => {
+    const [viewer, peer, agent, unstarted] = await Promise.all([
+      registerDisposableUser(`hda_phone_${RUN}`, PASSWORD),
+      registerDisposableUser(`hda_phone_peer_${RUN}`, PASSWORD),
+      registerAgentAccount(HOMESERVER, `phone_dm_${RUN}`),
+      registerAgentAccount(HOMESERVER, `phone_unstarted_${RUN}`),
+    ]);
+    const createChat = (name: string, userId: string, isDirect = true) =>
+      createPrivateRoom(HOMESERVER, viewer.accessToken, {
+        name,
+        preset: 'trusted_private_chat',
+        invite: [userId],
+        isDirect,
+      });
+    const [humanDm, agentDm, shared] = await Promise.all([
+      createChat('Peer DM', peer.userId),
+      createChat('Agent DM', agent.userId),
+      createChat('Project room', unstarted.userId, false),
+    ]);
+    await Promise.all([
+      joinRoom(HOMESERVER, peer.accessToken, humanDm),
+      joinRoom(HOMESERVER, agent.accessToken, agentDm),
+      joinRoom(HOMESERVER, unstarted.accessToken, shared),
+      setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
+        [peer.userId]: [humanDm],
+        [agent.userId]: [agentDm],
+      }),
+    ]);
+    await Promise.all([
+      sendRoomMessage(HOMESERVER, peer.accessToken, humanDm, {
+        msgtype: 'm.text',
+        body: 'Hello from the project.',
+      }),
+      sendRoomMessage(HOMESERVER, agent.accessToken, agentDm, {
+        msgtype: 'm.text',
+        body: 'The project notes are ready.',
+      }),
+      sendStateEvent(
+        HOMESERVER,
+        unstarted.accessToken,
+        shared,
+        'io.mindroom.server',
+        unstarted.userId,
+        { role: 'Answers project questions' }
+      ),
+      sendRoomMessage(HOMESERVER, unstarted.accessToken, shared, {
+        msgtype: 'm.text',
+        body: 'I can answer project questions here.',
+      }),
+    ]);
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+    await page.goto('/home/');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const nav = homeNav(page);
+    const checkRows = async (...rows: Locator[]) => {
+      await Promise.all(
+        rows.map(async (row) => {
+          await expect(row).toBeInViewport({ ratio: 0.9 });
+          const { height, width } = await bounds(row);
+          expect.soft(height, `${row}: compact row`).toBeCloseTo(36, 0);
+          expect.soft(width, `${row}: inline reach`).toBeGreaterThanOrEqual(44);
+          await expectNoCompetingHits(row);
+        })
+      );
+    };
+    await checkRows(nav.getByRole('link', { name: 'All threads', exact: true }));
+    await nav.getByRole('tab', { name: /^DMs(?:,|$)/ }).tap();
+    await checkRows(
+      roomLink(nav.getByTestId('home-direct-section'), humanDm),
+      nav.getByRole('link', { name: 'New direct message', exact: true })
+    );
+    await nav.getByRole('tab', { name: /^Agents(?:,|$)/ }).tap();
+    const agents = nav.getByTestId('home-agents-section');
+    // The shared room's agent can appear before its display name has hydrated.
+    await checkRows(
+      roomLink(agents, agentDm),
+      agents.locator(`button[data-home-agent-id="${unstarted.userId}"]`)
+    );
   });
 });
