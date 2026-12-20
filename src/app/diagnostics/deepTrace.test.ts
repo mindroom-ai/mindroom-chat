@@ -106,6 +106,32 @@ describe('opt-in deep diagnostic trace', () => {
     );
   });
 
+  it('retains only allowlisted agent camera events and no error strings', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const names = [
+      'calls.agent_camera.interrupted',
+      'calls.agent_camera.recovered',
+      ...[
+        'binding_or_publication',
+        'ended',
+        'hidden',
+        'input_error',
+        'muted',
+        'peer_refusal',
+        'stop',
+        'timeout',
+      ].map((reason) => `calls.agent_camera.stopped.${reason}`),
+    ];
+    for (const name of names) recordDeepTraceEvent(name, { error: 'synthetic input error' });
+    recordDeepTraceEvent('calls.agent_camera.stopped.unknown');
+    const events = (await readDeepTraceSnapshot()).events.filter(({ name }) =>
+      name.startsWith('calls.agent_camera.')
+    );
+    expect(events.map(({ name, data }) => [name, data])).toEqual(
+      names.map((name) => [name, undefined])
+    );
+  });
+
   it('stops capture immediately while retaining the bounded trace for export', async () => {
     await setDeepTraceEnabled(true, storage);
     recordDeepTraceEvent('test.before_disable');

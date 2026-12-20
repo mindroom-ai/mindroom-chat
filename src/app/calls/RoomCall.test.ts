@@ -4138,6 +4138,119 @@ describe('agent-only screen publishing', () => {
     return { ...f, confirm: { type: 'click', isTrusted: true } as Event };
   }
 
+  async function acknowledgedNativeCamera() {
+    const f = await cameraFixture();
+    Reflect.deleteProperty(window, 'mindroomDesktop');
+    fakes.nativeScreenShareAvailable = true;
+    setVisibility('visible');
+    const camera = syntheticCamera('environment');
+    const open = vi.fn(async () => camera.stream);
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: open, getSupportedConstraints: () => ({ facingMode: true }) },
+    });
+    let frameId = 0;
+    const frames = vi.fn<HTMLVideoElement['requestVideoFrameCallback']>(() => ++frameId);
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function (
+      this: HTMLVideoElement
+    ) {
+      Object.assign(this, { requestVideoFrameCallback: frames, cancelVideoFrameCallback: vi.fn() });
+      return Promise.resolve();
+    });
+    vi.useFakeTimers();
+    await f.call.startAgentCamera(f.confirm, 'environment');
+    f.liveReply('ready', { source: 'camera' });
+    await vi.advanceTimersByTimeAsync(0);
+    f.liveReply('ack', { source: 'camera' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.call.getState().copilotShare?.trackSid).toBe(f.publication.trackSid);
+    const mute = (muted: boolean) => {
+      camera.track.muted = muted;
+      camera.track.dispatchEvent(new Event(muted ? 'mute' : 'unmute'));
+    };
+    const pendingFrame = () => {
+      const [callback] = defined(frames.mock.lastCall, 'post-unmute frame callback');
+      return (presentationTime = performance.now()) =>
+        callback(performance.now(), { presentationTime } as VideoFrameCallbackMetadata);
+    };
+    return { ...f, camera, open, pendingFrame, mute };
+  }
+
+  it('keeps an acknowledged native camera share through a brief mute without sending cached frames', async () => {
+    const { call, camera, open, publishTrack, track, ctx, pendingFrame, mute } =
+      await acknowledgedNativeCamera();
+    const binding = call.getState().copilotShare;
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    mute(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(call.getState().copilotShare).toBe(binding);
+    expect(call.getState().cameraPreview).toBe(camera.stream);
+    expect(camera.track.stop).not.toHaveBeenCalled();
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+
+    mute(false);
+    const beforeUnmute = performance.now() - 1;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    pendingFrame()(beforeUnmute);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(track.requestFrame).toHaveBeenCalledOnce();
+    pendingFrame()();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(track.requestFrame).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000); // The retired interruption timer cannot end the share.
+    expect(call.getState().copilotShare).toBe(binding);
+    expect(call.getState().cameraPreview).toBe(camera.stream);
+    expect(open).toHaveBeenCalledOnce();
+    expect(publishTrack).toHaveBeenCalledOnce();
+    expect(sendScreenConsent).toHaveBeenCalledOnce();
+    await call.leave();
+  });
+
+  it.each(['timeout', 'late frame', 'hidden', 'Stop'])(
+    'ends an interrupted native camera share without resurrection on %s',
+    async (reason) => {
+      const { call, camera, open, publishTrack, unpublishTrack, track, pendingFrame, mute } =
+        await acknowledgedNativeCamera();
+      const interruptedAt = performance.now();
+      mute(true);
+      await vi.advanceTimersByTimeAsync(1500);
+      mute(false);
+      const lateFrame = pendingFrame();
+      if (reason === 'timeout') {
+        mute(true); // A second mute cannot extend the grace period.
+        await vi.advanceTimersByTimeAsync(100);
+        mute(false);
+        lateFrame(); // A callback from before the second mute cannot reopen the frame clock.
+        await vi.advanceTimersByTimeAsync(400);
+      } else if (reason === 'late frame') {
+        vi.spyOn(performance, 'now').mockReturnValue(interruptedAt + 2000);
+        lateFrame(); // The frame callback runs before the overdue timeout task.
+      } else if (reason === 'hidden') setVisibility('hidden');
+      else call.stopAgentVisualShare();
+      expect(camera.track.stop).toHaveBeenCalledOnce();
+      expect(unpublishTrack).toHaveBeenCalledOnce();
+      expect(sendScreenConsent).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ active: false, source: 'camera' })
+      );
+
+      setVisibility('visible');
+      mute(false);
+      lateFrame();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(call.getState().copilotShare).toBeUndefined();
+      expect(call.getState().cameraPreview).toBeUndefined();
+      expect(track.requestFrame).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledOnce();
+      expect(publishTrack).toHaveBeenCalledOnce();
+      await call.leave();
+    }
+  );
+
   it.each([false, true])('opens an iPad camera with bridge present: %s', async (native) => {
     const { call, confirm, publishTrack } = await cameraFixture({ videoinput: 'external-camera' });
     fakes.nativeScreenShareAvailable = native;

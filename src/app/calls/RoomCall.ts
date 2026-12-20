@@ -1558,7 +1558,7 @@ export class RoomCall {
       ...options,
       capture,
       ios,
-      strictCameraFacing: !!camera && isNativeScreenShareAvailable(),
+      nativeIosCamera: !!camera && isNativeScreenShareAvailable(),
       encrypted: this.encrypted,
       pinScreenPeer: (deviceId) => {
         if (this.encrypted && this.ownKey)
