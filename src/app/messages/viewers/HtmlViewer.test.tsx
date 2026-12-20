@@ -143,6 +143,28 @@ it('accepts escape reports only from its opaque wrapper and reloads a fresh fram
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it.each(['payload', 'policy'] as const)(
+  'replaces the wrapper when the %s changes',
+  async (change) => {
+    const { rerender } = render(view());
+    const old = frame().contentWindow;
+    const replacement = change === 'payload' ? await toBlob('<p>Revised report</p>') : blob;
+    const config =
+      change === 'policy' ? { mindroom: { canvas: { remoteAssets: true } } } : undefined;
+    rerender(view(replacement, config));
+    const current = frame().contentWindow;
+    expect(current).not.toBe(old);
+
+    const channel = new MessageChannel();
+    channel.port1.close();
+    const send = vi.spyOn(channel.port2, 'postMessage');
+    await post(old, ready, 'null', [channel.port2]);
+    expect(send).not.toHaveBeenCalled();
+    await post(current, ready, 'null', [channel.port2]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(replacement);
+  }
+);
+
 it('closes only on a request from the current focused opaque wrapper', async () => {
   const close = vi.fn();
   render(view(blob, undefined, name, close));

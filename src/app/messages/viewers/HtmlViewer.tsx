@@ -121,7 +121,15 @@ function HtmlAttachmentFrame({
 
 type Props = Omit<TextAttachmentSourceProps, 'text'> & { blob: Blob };
 
-export function HtmlViewer({ blob, ...props }: Props) {
+export function HtmlViewer(props: Props) {
+  const [mount, setMount] = useState({ blob: props.blob, id: 0 });
+  // A ready port is for one attachment and one wrapper document, even when the policy is unchanged.
+  const current = mount.blob === props.blob ? mount : { blob: props.blob, id: mount.id + 1 };
+  if (current !== mount) setMount(current);
+  return <HtmlPreview key={current.id} {...props} />;
+}
+
+function HtmlPreview({ blob, ...props }: Props) {
   const { t } = useTranslation();
   const [reloads, setReloads] = useState(0);
   const config = useOptionalClientConfig();
