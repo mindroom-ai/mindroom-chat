@@ -4551,7 +4551,9 @@ describe('RoomInput', () => {
     const stagedDraftKey =
       mode === 'deferred voice' ? getSpaceThreadsDraftKey(USER_ID, '!space') : undefined;
     const props = stagedDraftKey ? { stagedDraftKey, room } : { ...appThreadProps, room };
-    const board = composerUploadItemsAtom(stagedDraftKey ?? ROOM_ID, props.appDraftView);
+    const board = stagedDraftKey
+      ? composerUploadItemsAtom(stagedDraftKey, undefined)
+      : composerUploadItemsAtom(ROOM_ID, appThreadProps.appDraftView);
     const key =
       stagedDraftKey ??
       appThreadDictationSendKey(getRoomInputDraftKey(USER_ID, ROOM_ID, appThreadProps.threadId));
