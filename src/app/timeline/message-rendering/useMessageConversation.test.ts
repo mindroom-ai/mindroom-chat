@@ -1,6 +1,8 @@
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { expect, it, vi } from 'vitest';
+import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
+import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
 import { indexMessageConversations } from './useMessageConversation';
 
 const message = (
@@ -93,6 +95,40 @@ it('advances only for a later real message in the same loaded conversation', () 
   });
   expect(lookup(root, '$root').threadId).toBe('$root');
   expect(lookup(continued, '$continued').isLatestInConversation).toBe(true);
+});
+
+it('does not advance a chronological conversation for a link marker shown by Show hidden', () => {
+  const userId = '@reader:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room('!room:example.org', mx, userId);
+  const answer = message('$answer');
+  const marker = new MatrixEvent({
+    event_id: '$marker',
+    room_id: room.roomId,
+    type: 'm.room.encrypted',
+    sender: '@reader:example.org',
+    content: {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'opaque',
+      'm.relates_to': { rel_type: 'm.reference', event_id: '$root' },
+      [SUPPRESS_PUSH_KEY]: true,
+    },
+  });
+  const visible = (showHiddenEvents: boolean) =>
+    [answer, marker].filter((event) =>
+      isRenderableEvent(event, room, undefined, new Set(), showHiddenEvents, false, false, true)
+    );
+  expect(visible(false)).toEqual([answer]);
+  expect(visible(true)).toEqual([answer, marker]);
+  const lookup = indexMessageConversations(visible(true), undefined, {
+    room,
+    includeSdkThreads: false,
+  });
+  expect(lookup(answer, '$answer')).toEqual({
+    threadId: undefined,
+    latestEventId: '$answer',
+    isLatestInConversation: true,
+  });
 });
 
 it('counts a finished streaming answer at its original position and ID', () => {

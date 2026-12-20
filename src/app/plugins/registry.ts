@@ -133,6 +133,10 @@ const registerRailTabs = (value: unknown): readonly PluginRailTab[] => {
   return Object.freeze([...tabs.values()]);
 };
 
+// Each entry has its own boundary, so invalid components only fail in their own slot.
+const frozenComponentList = <T>(value: unknown): readonly T[] =>
+  Object.freeze(Array.isArray(value) ? [...value] : []);
+
 const register = ({
   id,
   version,
@@ -143,27 +147,28 @@ const register = ({
 }: PluginEntry): RegisteredPlugin => {
   const displayName = optionalText(name) ?? formatPluginId(id);
   const trimmedDescription = optionalText(description);
-  const attachmentKeys = isRecord(plugin) ? plugin.relatedAttachmentKeys : undefined;
-  const renderers = isRecord(plugin) ? plugin.messageRenderers : undefined;
-  const matchHistoricalActivity = isRecord(plugin) ? plugin.matchHistoricalActivity : undefined;
-  const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
-  const pages = isRecord(plugin) ? plugin.pages : undefined;
-  const tabs = isRecord(plugin) ? plugin.railTabs : undefined;
-  const accountSlot = isRecord(plugin) ? plugin.accountSlot : undefined;
-  const accountAvatarBadge = isRecord(plugin) ? plugin.accountAvatarBadge : undefined;
-  const accountMenuSlot = isRecord(plugin) ? plugin.accountMenuSlot : undefined;
-  const messageDecoration = isRecord(plugin) ? plugin.messageDecoration : undefined;
-  const headerSlot = isRecord(plugin) ? plugin.roomHeaderSlot : undefined;
-  const panels = isRecord(plugin) ? plugin.sidePanels : undefined;
-  const actions = isRecord(plugin) ? plugin.headerActions : undefined;
-  const covers = isRecord(plugin) ? plugin.conversationCovers : undefined;
-  const commands = isRecord(plugin) ? plugin.slashCommands : undefined;
-  const roomActions = isRecord(plugin) ? plugin.roomActions : undefined;
-  const links = isRecord(plugin) ? plugin.messageLinks : undefined;
-  const badges = isRecord(plugin) ? plugin.threadCardBadges : undefined;
-  const details = isRecord(plugin) ? plugin.threadDetails : undefined;
-  const threadSlot = isRecord(plugin) ? plugin.threadHeaderSlot : undefined;
-  registerPluginTranslations(id, isRecord(plugin) ? plugin.translations : undefined);
+  const source = isRecord(plugin) ? plugin : undefined;
+  const attachmentKeys = source?.relatedAttachmentKeys;
+  const renderers = source?.messageRenderers;
+  const matchHistoricalActivity = source?.matchHistoricalActivity;
+  const formatters = source?.messageBodyFormatters;
+  const pages = source?.pages;
+  const tabs = source?.railTabs;
+  const accountSlot = source?.accountSlot;
+  const accountAvatarBadge = source?.accountAvatarBadge;
+  const accountMenuSlot = source?.accountMenuSlot;
+  const messageDecoration = source?.messageDecoration;
+  const headerSlot = source?.roomHeaderSlot;
+  const panels = source?.sidePanels;
+  const actions = source?.headerActions;
+  const covers = source?.conversationCovers;
+  const commands = source?.slashCommands;
+  const roomActions = source?.roomActions;
+  const links = source?.messageLinks;
+  const badges = source?.threadCardBadges;
+  const details = source?.threadDetails;
+  const threadSlot = source?.threadHeaderSlot;
+  registerPluginTranslations(id, source?.translations);
   return Object.freeze({
     id,
     tag: `${id}@${version}`,
@@ -198,19 +203,14 @@ const register = ({
     // Keep each mounted tab's hook fixed, even if the plugin mutates its contribution.
     railTabs: registerRailTabs(tabs),
     forgetAccount:
-      isRecord(plugin) && typeof plugin.forgetAccount === 'function'
-        ? (plugin.forgetAccount.bind(plugin) as ClientPlugin['forgetAccount'])
+      typeof source?.forgetAccount === 'function'
+        ? (source.forgetAccount.bind(source) as ClientPlugin['forgetAccount'])
         : undefined,
-    // Its slot renders each entry in a boundary, so one that is no component only fails there.
-    accountSlot: Object.freeze(Array.isArray(accountSlot) ? [...accountSlot] : []),
-    accountAvatarBadge: Object.freeze(
-      Array.isArray(accountAvatarBadge) ? [...accountAvatarBadge] : []
-    ),
-    accountMenuSlot: Object.freeze(Array.isArray(accountMenuSlot) ? [...accountMenuSlot] : []),
-    messageDecoration: Object.freeze(
-      Array.isArray(messageDecoration) ? [...messageDecoration] : []
-    ),
-    roomHeaderSlot: Object.freeze(Array.isArray(headerSlot) ? [...headerSlot] : []),
+    accountSlot: frozenComponentList(accountSlot),
+    accountAvatarBadge: frozenComponentList(accountAvatarBadge),
+    accountMenuSlot: frozenComponentList(accountMenuSlot),
+    messageDecoration: frozenComponentList(messageDecoration),
+    roomHeaderSlot: frozenComponentList(headerSlot),
     sidePanels: Object.freeze(Array.isArray(panels) ? panels.filter(isSidePanel) : []),
     headerActions: Object.freeze(Array.isArray(actions) ? actions.filter(isHeaderAction) : []),
     conversationCovers: Object.freeze(
@@ -224,12 +224,9 @@ const register = ({
     ),
     messageLinks: Object.freeze(Array.isArray(links) ? links.filter(isMessageLink) : []),
     threadCardBadges: Object.freeze(Array.isArray(badges) ? badges.filter(isThreadCardBadge) : []),
-    callTranscriptActions: registerCallTranscriptActions(
-      isRecord(plugin) ? plugin.callTranscriptActions : undefined
-    ),
+    callTranscriptActions: registerCallTranscriptActions(source?.callTranscriptActions),
     threadDetails: Object.freeze(Array.isArray(details) ? details.filter(isThreadDetail) : []),
-    // As the room header slot's: its slot renders each entry in a boundary.
-    threadHeaderSlot: Object.freeze(Array.isArray(threadSlot) ? [...threadSlot] : []),
+    threadHeaderSlot: frozenComponentList(threadSlot),
   });
 };
 

@@ -66,6 +66,7 @@ export const renderAttachmentSendContent = ({
     visibleSendAttachments(group, pasteAttachments, { includeCaptionPastes: !!editDraft }).length >
     1;
   const members = group.members.map((event) => {
+    const isCaption = event === group.caption;
     const id = event.getId()!;
     const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
     const root = event.threadRootId;
@@ -80,15 +81,15 @@ export const renderAttachmentSendContent = ({
     );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const edited = !!edit || !!event.replacingEvent();
-    const Content = event === group.caption ? CaptionContent : RenderMessageContent;
-    const messageConversation = event === group.caption ? captionConversation : undefined;
+    const Content = isCaption ? CaptionContent : RenderMessageContent;
+    const messageConversation = isCaption ? captionConversation : undefined;
     const unresolvedEdit = messageConversation
       ? getUnresolvedMessageEdit(id, event, memberSet)
       : undefined;
     const body = (hydrateLongText: boolean, albumMore?: number, withinFileGroup?: boolean) => (
       <Content
         {...template}
-        autoPreview={event !== group.caption && collapseFiles ? false : template.autoPreview}
+        autoPreview={!isCaption && collapseFiles ? false : template.autoPreview}
         eventId={id}
         mEvent={event}
         eventType={event.getType()}
@@ -98,13 +99,13 @@ export const renderAttachmentSendContent = ({
         getContent={(() => content) as <T>() => T}
         edited={edited}
         attachmentEdit={edit}
-        editedEvent={event === group.caption ? edit : undefined}
+        editedEvent={isCaption ? edit : undefined}
         albumMore={albumMore}
         withinFileGroup={withinFileGroup}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
-        groupedAttachment={event !== group.caption}
+        groupedAttachment={!isCaption}
         messageConversation={messageConversation}
         unresolvedEdit={unresolvedEdit}
         wrapFileCaption={undefined}
@@ -112,10 +113,9 @@ export const renderAttachmentSendContent = ({
       />
     );
     // The row handles a non-caption anchor. The thread footer only handles a failed original root.
-    const ownsRetry =
-      event === group.caption
-        ? !editDraft && (id !== openThreadId || sendState !== event)
-        : event !== group.anchor;
+    const ownsRetry = isCaption
+      ? !editDraft && (id !== openThreadId || sendState !== event)
+      : event !== group.anchor;
     const retry = ownsRetry && !template.readOnly && sendState.status === EventStatus.NOT_SENT && (
       <FailedSendActions room={room} event={sendState} />
     );

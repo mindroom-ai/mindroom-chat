@@ -303,7 +303,6 @@ function CoreMessageContent({
     passive,
     disableRunErrorUi,
     decoration:
-      !passive &&
       !readOnly &&
       fromMindroomAgent &&
       messageConversation &&

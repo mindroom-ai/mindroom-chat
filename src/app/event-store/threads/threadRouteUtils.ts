@@ -10,6 +10,14 @@ export const isLocalEchoEventId = (eventId: string | undefined): boolean =>
 export const isConfirmedMatrixEventId = (eventId: unknown): eventId is string =>
   typeof eventId === 'string' && eventId.startsWith('$');
 
+/** The ID of a confirmed, non-redacted event copy, not a local echo. */
+export const confirmedEventId = (event: MatrixEvent | undefined): string | undefined => {
+  const id = event?.getId();
+  return event && isConfirmedMatrixEventId(id) && !event.status && !event.isRedacted()
+    ? id
+    : undefined;
+};
+
 /** Check availability without selecting between loaded event copies. */
 export const isThreadRouteReady = (
   room: Pick<Room, 'getThread' | 'findEventById'>,

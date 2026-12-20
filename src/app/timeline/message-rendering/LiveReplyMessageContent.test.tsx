@@ -238,6 +238,20 @@ describe('LiveReplyMessageContent', () => {
     expect(shown()).toHaveProperty('effectiveEventId', undefined);
   });
 
+  it('does not identify a retained copy of an edit the owning room knows is redacted', () => {
+    const event = reply();
+    const edit = replacement('$checkpoint', 2, 'Checkpoint');
+    const content = getLatestMessageContent(event, edit);
+    render(content, false, event, edit);
+    expect(shown().effectiveEventId).toBe('$checkpoint');
+
+    redactedBundledEdits.add('$checkpoint');
+    expect(edit.isRedacted()).toBe(false);
+    render(content, false, event, edit);
+    expect(shown().getContent().body).toBe('Checkpoint');
+    expect(shown()).toHaveProperty('effectiveEventId', undefined);
+  });
+
   it('passes msgType="m.text" when a live frame overlays an m.file long-text checkpoint', () => {
     ingest(1, 'Live reply text');
     render(sidecarCheckpoint);

@@ -1068,7 +1068,7 @@ export function RoomRowsTimeline({
     renderableEvents,
     rowTimelineSet,
     rowDataRevision,
-    { room: showThreadRepliesInRoom ? undefined : room }
+    { room, includeSdkThreads: !showThreadRepliesInRoom }
   );
   const messageData = useMemo(
     () => ({

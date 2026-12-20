@@ -102,7 +102,6 @@ const READING_AID_OFF = { plugins: { 'reading-aid': { enabled: false } } } as Cl
 const open = (
   others: AccountMenuAccount[],
   options?: {
-    withManage?: boolean;
     withProfiles?: boolean;
     below?: boolean;
     avatarUrl?: string;
@@ -110,7 +109,6 @@ const open = (
     keyboard?: boolean;
   }
 ) => {
-  const withManage = options?.withManage ?? others.length > 0;
   const anchor = document.createElement('button');
   anchor.textContent = 'Account';
   document.body.append(anchor);
@@ -121,7 +119,7 @@ const open = (
     onSwitchAccount: vi.fn(),
     onAddAccount: vi.fn(),
     onSignOut: vi.fn(),
-    onManageAccounts: withManage ? vi.fn() : undefined,
+    onManageAccounts: others.length > 0 ? vi.fn() : undefined,
     onOpenProfiles: options?.withProfiles ? vi.fn() : undefined,
     onClose: vi.fn(),
   };

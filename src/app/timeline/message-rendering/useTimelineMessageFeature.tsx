@@ -101,7 +101,10 @@ import { CompactionNoticeSeam } from '../../messages/agent-run/CompactionSeam';
 import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
-import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import {
+  confirmedEventId,
+  isConfirmedMatrixEventId,
+} from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
@@ -819,6 +822,7 @@ export const useTimelineMessageFeature = ({
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
       const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
+      const isAgentMessage = isAgentReply && kind === 'message';
       const collapseMode =
         inlinePastes ||
         UNFOLDED_MEDIA_MSGTYPES.has(msgType) ||
@@ -889,10 +893,8 @@ export const useTimelineMessageFeature = ({
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const conversationFor = (target: MatrixEvent | undefined) => {
         if (!data.messageConversation || !target || readOnly || shelved) return undefined;
-        const id = target.getId();
-        return isConfirmedMatrixEventId(id) &&
-          !target.status &&
-          !target.isRedacted() &&
+        const id = confirmedEventId(target);
+        return id &&
           (target === event
             ? isAgentReply
             : isTrustedMindroomAgent(target.getSender(), userId, eventRoom))
@@ -933,9 +935,8 @@ export const useTimelineMessageFeature = ({
         >
           <Content
             {...contentProps}
-            editedEvent={isAgentReply && kind === 'message' ? editedEvent : undefined}
-            {...(isAgentReply &&
-              kind === 'message' &&
+            editedEvent={isAgentMessage ? editedEvent : undefined}
+            {...(isAgentMessage &&
               showThreadRepliesInRoom &&
               !threadId && {
                 getReaderScrollWait,
@@ -1030,10 +1031,9 @@ export const useTimelineMessageFeature = ({
               includeRecentSummaryData: true,
             });
 
-      const replyTiming =
-        kind === 'message' && isAgentReply
-          ? getReplyTiming(event.getTs(), content, editedEvent)
-          : undefined;
+      const replyTiming = isAgentMessage
+        ? getReplyTiming(event.getTs(), content, editedEvent)
+        : undefined;
       const message = (hidden = false) => (
         <React.Fragment key={eventId}>
           <Message
@@ -1164,10 +1164,9 @@ export const useTimelineMessageFeature = ({
                     : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent)))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
-              {isAgentReply &&
-                kind === 'message' &&
-                !editNotDecrypted &&
-                shouldShowSteeredSeam(content) && <SteeredSeam />}
+              {isAgentMessage && !editNotDecrypted && shouldShowSteeredSeam(content) && (
+                <SteeredSeam />
+              )}
               {!attachmentSend && editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />

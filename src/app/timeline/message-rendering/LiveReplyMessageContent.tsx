@@ -9,7 +9,7 @@ import {
 import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { confirmedEventId } from '../../event-store/threads/threadRouteUtils';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
@@ -85,16 +85,12 @@ export function LiveReplyMessageContent({
   const held = hold ? before : undefined;
   const { content, live, ephemeral } = held ?? latest;
   const edit = held ? held.edit : editedEvent;
-  const revision = editedEvent ?? mEvent;
-  const revisionId = revision?.getId();
-  const effectiveEventId = held
-    ? held.effectiveEventId
-    : !ephemeral &&
-        !revision?.status &&
-        !revision?.isRedacted() &&
-        isConfirmedMatrixEventId(revisionId)
-      ? revisionId
+  const confirmedId =
+    !ephemeral && !isEditRedacted(mx, roomId ?? props.roomId, edit)
+      ? confirmedEventId(edit ?? mEvent)
       : undefined;
+  // A retained checkpoint cannot acquire a different ID or keep one that is no longer valid.
+  const effectiveEventId = !held || held.effectiveEventId === confirmedId ? confirmedId : undefined;
   const deferred = !!held && !samePresentation(held, latest);
 
   // Remember only committed presentation, not intermediate renders or store frames.

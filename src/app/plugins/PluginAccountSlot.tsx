@@ -1,6 +1,6 @@
-import type { ComponentProps, ComponentType } from 'react';
+import type { ComponentType } from 'react';
 import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
-import { PluginSlotBoundary } from './PluginSlotBoundary';
+import { PluginSlotBoundary, type ReportFailure } from './PluginSlotBoundary';
 import {
   registeredPlugins,
   type RegisteredPlugin,
@@ -8,8 +8,6 @@ import {
   type AccountAvatarBadgeProps,
 } from './registry';
 import { AvatarBadge } from './PluginAccountSlot.css';
-
-type ReportFailure = ComponentProps<typeof PluginSlotBoundary>['reportFailure'];
 
 function useAccountContributions<P extends object>(
   select: (plugin: RegisteredPlugin) => readonly ComponentType<P>[] | undefined,

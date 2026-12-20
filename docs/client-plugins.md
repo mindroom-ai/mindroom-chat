@@ -600,7 +600,9 @@ Keep account-wide effects in `accountSlot` instead.
 
 `messageDecoration` is a list of components with `MessageDecorationProps` for trusted agent text rendered as a native answer in the full room or thread timeline.
 This includes answers whose full text is loaded from a long-text attachment.
-Quotes, previews, pinned cards, read-only fork history, and answers taken by a `messageRenderer` do not run these components.
+Quotes, previews, pinned cards, and read-only fork history do not run these components.
+A successful `MessageRenderer` replaces the native answer and does not run decorations.
+If it throws, the native fallback can run decorations on an otherwise eligible answer.
 `event` is the SDK's `PluginEvent` with required `roomId` and `eventId`, identifying the original row even when its displayed `content` comes from an edit or live frame.
 `event.effectiveEventId` identifies the confirmed Matrix event whose revision is shown, which is `eventId` for an unedited message.
 It follows the displayed revision even when a newer edit has identical text or is still held back during a scroll.

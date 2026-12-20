@@ -503,11 +503,14 @@ describe('RenderMessageContent with client plugins', () => {
   });
 
   it("renders an agent's message through the plugin that matches it", () => {
-    const shown = render(AGENT, text({ 'com.example.greeting': 'Hello' }));
+    const shown = render(AGENT, text({ 'com.example.greeting': 'Hello' }), {
+      timelineAnswer: true,
+    });
     expect(shown).toContain(
       `plugin:Hello from ${AGENT} in !room:example.org ($message, m.room.message)`
     );
     expect(shown).not.toContain('Fallback body');
+    expect(shown).not.toContain('Reading detail');
   });
 
   it('gives the plugin the content the app shows, such as the latest edit', () => {
@@ -642,10 +645,11 @@ describe('RenderMessageContent with client plugins', () => {
     expect(grouped.split('"aria-label":"Download notes.zip"')).toHaveLength(2);
   });
 
-  it("falls back to core when the plugin fails, and reports the failure under the plugin's tag", () => {
+  it('decorates the native fallback when a renderer throws and reports the failure under its tag', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const shown = render(AGENT, text({ explode: true }));
+    const shown = render(AGENT, text({ explode: true }), { timelineAnswer: true });
     expect(shown).toContain('Fallback body');
+    expect(shown).toContain('Reading detail');
     expect(mocks.reportBoundaryError).toHaveBeenCalledTimes(1);
     expect(mocks.reportBoundaryError).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Error', message: '[plugin broken@0.1.0] boom' }),

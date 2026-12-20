@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { pluginFailure } from './pluginFailure';
 
-type ReportFailure = (
+export type ReportFailure = (
   error: ReturnType<typeof pluginFailure>,
   componentStack?: string | null
 ) => void;

@@ -995,12 +995,19 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
   }));
 
 const readingNote = (page: Page) => page.getByRole('textbox', { name: 'Reading note' });
+const activate = (control: Locator, phone: boolean) =>
+  phone ? control.tap() : control.press('Enter');
 
-for (const phone of [false, true]) {
-  const device = phone ? 'phone' : 'desktop';
-  const layout = phone
-    ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
-    : { viewport: { width: 1280, height: 800 } };
+const readingAidDevices = [
+  { phone: false, device: 'desktop', layout: { viewport: { width: 1280, height: 800 } } },
+  {
+    phone: true,
+    device: 'phone',
+    layout: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+  },
+];
+
+for (const { phone, device, layout } of readingAidDevices) {
   test(`the reading aid works from the ${device} account and timeline`, ({ browser }) =>
     onBuild(
       browser,
@@ -1035,8 +1042,7 @@ for (const phone of [false, true]) {
         await expect(reply.getByText('Latest in conversation')).toBeVisible();
 
         const account = activeAccountButton(page);
-        if (phone) await account.tap();
-        else await account.press('Enter');
+        await activate(account, phone);
         const menu = page
           .getByRole('menu')
           .filter({ has: page.getByRole('menuitem', { name: 'Settings', exact: true }) });
@@ -1072,8 +1078,7 @@ for (const phone of [false, true]) {
         if (!phone) await expect(account).toBeFocused();
 
         const edit = reply.getByRole('button', { name: 'Edit reading note' });
-        if (phone) await edit.tap();
-        else await edit.press('Enter');
+        await activate(edit, phone);
         const dialog = page.getByRole('dialog', { name: 'Edit reading note' });
         await expect(dialog).toBeVisible();
         await expect(readingNote(page)).toHaveValue('Watch birs');
@@ -1124,8 +1129,8 @@ for (const phone of [false, true]) {
           'com.example.reading_aid': 'A field guide for returning birds.',
         });
         const grouped = row(page, file);
-        await expect(row(page, caption)).toHaveCount(0);
         await expect(grouped.getByText('A field guide for returning birds.')).toBeVisible();
+        await expect(row(page, caption)).toHaveCount(0);
         await expect(grouped.getByRole('button', { name: 'Download guide.pdf' })).toBeVisible();
       },
       layout
@@ -1151,8 +1156,7 @@ for (const phone of [false, true]) {
           row(page, answer).getByRole('button', { name: 'Edit reading note' })
         ).toHaveCount(0);
         const account = activeAccountButton(page);
-        if (phone) await account.tap();
-        else await account.press('Enter');
+        await activate(account, phone);
         const settings = page.getByRole('menuitem', { name: 'Settings', exact: true });
         await expect(settings).toBeVisible();
         if (!phone) await expect(settings).toBeFocused();
@@ -1231,11 +1235,7 @@ async function checkAccountAvatar(surface: Locator, enabled: boolean) {
   return { width, height };
 }
 
-for (const phone of [false, true]) {
-  const device = phone ? 'phone' : 'desktop';
-  const layout = phone
-    ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
-    : { viewport: { width: 1280, height: 800 } };
+for (const { phone, device, layout } of readingAidDevices) {
   test(`reading aid avatar badges stay legible on ${device}`, async ({ browser }) => {
     await setBadgeTestAvatar(seeded!.person);
     const check = (enabled: boolean) =>
@@ -1251,8 +1251,7 @@ for (const phone of [false, true]) {
               await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
               const account = activeAccountButton(page);
               const trigger = await checkAccountAvatar(account, enabled);
-              if (phone) await account.tap();
-              else await account.press('Enter');
+              await activate(account, phone);
               const id = page.getByText(data.person.userId, { exact: true });
               const identity = await checkAccountAvatar(id.locator('..'), enabled);
               await expect(readingNote(page)).toHaveCount(enabled ? 1 : 0);

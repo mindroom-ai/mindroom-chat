@@ -350,6 +350,26 @@ importBeforeTests(async () => {
   >('../../messages/content/RenderMessageContent'));
 });
 
+const renderRealReply: NonNullable<typeof messageContentMock.render> = (_, props) => (
+  <ClientConfigProvider value={{}}>
+    <ReplyBody {...props} />
+  </ClientConfigProvider>
+);
+
+async function mockRealRoomEdits() {
+  const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+  const resolveEdit = vi
+    .spyOn(roomEdits, 'getEditedEvent')
+    .mockImplementation(actual.getEditedEvent);
+  const resolveContent = vi
+    .spyOn(roomEdits, 'getLatestMessageContent')
+    .mockImplementation(actual.getLatestMessageContent);
+  return () => {
+    resolveEdit.mockRestore();
+    resolveContent.mockRestore();
+  };
+}
+
 it('proves only the encrypted revision shown, including a held checkpoint', async () => {
   const key = 'io.mindroom.event_nonce';
   const nonce = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
@@ -380,20 +400,10 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
       },
     } as unknown as EventTimelineSet,
   };
-  const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-  const resolveEdit = vi
-    .spyOn(roomEdits, 'getEditedEvent')
-    .mockImplementation(actual.getEditedEvent);
-  const resolveContent = vi
-    .spyOn(roomEdits, 'getLatestMessageContent')
-    .mockImplementation(actual.getLatestMessageContent);
+  const restoreRoomEdits = await mockRealRoomEdits();
   matrixClientMock.getUserId.mockReturnValue('@viewer:example.org');
   vi.stubGlobal('crypto', webcrypto);
-  messageContentMock.render = (_, props) => (
-    <ClientConfigProvider value={{}}>
-      <ReplyBody {...props} />
-    </ClientConfigProvider>
-  );
+  messageContentMock.render = renderRealReply;
   let scrollWait: ReturnType<GetReaderScrollWait>;
   const event = () => decorateAnswer.mock.lastCall?.[0].event;
   const expectProof = async (effectiveEventId: string, revisionProof: string) => {
@@ -487,26 +497,15 @@ it('proves only the encrypted revision shown, including a held checkpoint', asyn
   } finally {
     matrixClientMock.getUserId.mockReturnValue('@alice:example.org');
     vi.unstubAllGlobals();
-    resolveEdit.mockRestore();
-    resolveContent.mockRestore();
+    restoreRoomEdits();
   }
 });
 
 it.each(['thread', 'Classic'] as const)(
   'decorates the revision actually shown in %s',
   async (view) => {
-    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-    const resolveEdit = vi
-      .spyOn(roomEdits, 'getEditedEvent')
-      .mockImplementation(actual.getEditedEvent);
-    const resolveContent = vi
-      .spyOn(roomEdits, 'getLatestMessageContent')
-      .mockImplementation(actual.getLatestMessageContent);
-    messageContentMock.render = (_, props) => (
-      <ClientConfigProvider value={{}}>
-        <ReplyBody {...props} />
-      </ClientConfigProvider>
-    );
+    const restoreRoomEdits = await mockRealRoomEdits();
+    messageContentMock.render = renderRealReply;
     decorateAnswer.mockClear();
     const sender = '@mindroom_helper:example.org';
     const original = new MatrixEvent({
@@ -620,18 +619,13 @@ it.each(['thread', 'Classic'] as const)(
       update();
       expectShown('Unidentified response', undefined);
     } finally {
-      resolveEdit.mockRestore();
-      resolveContent.mockRestore();
+      restoreRoomEdits();
     }
   }
 );
 
 it('folds long thread text without clipping the YouTube preview or its Play button', async () => {
-  messageContentMock.render = (_, props) => (
-    <ClientConfigProvider value={{}}>
-      <ReplyBody {...props} />
-    </ClientConfigProvider>
-  );
+  messageContentMock.render = renderRealReply;
   settingsState.urlPreview = true;
   const url = 'https://youtu.be/ExAmplE_0-1';
   const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}Trail video`;
@@ -721,11 +715,7 @@ it.each([
   const { CollapsibleMessage } = await import('../CollapsibleMessage');
   settingsState.urlPreview = true;
   if (mode === 'always-expanded') {
-    messageContentMock.render = (_, props) => (
-      <ClientConfigProvider value={{}}>
-        <ReplyBody {...props} />
-      </ClientConfigProvider>
-    );
+    messageContentMock.render = renderRealReply;
   }
   const event = makeEvent('$preview-less', {
     sender: '@reader:example.org',
@@ -918,11 +908,7 @@ describe('steered reply seam', () => {
     { name: 'a long reply with collapsed work', long: true },
   ])('puts one seam outside the body fold after $name', async ({ preview, toolsOnly, long }) => {
     const { CollapsibleMessage } = await import('../CollapsibleMessage');
-    messageContentMock.render = (_, props) => (
-      <ClientConfigProvider value={{}}>
-        <ReplyBody {...props} />
-      </ClientConfigProvider>
-    );
+    messageContentMock.render = renderRealReply;
     settingsState.urlPreview = !!preview;
     const url = 'https://example.org/article';
     const prose = long ? 'Partial answer. '.repeat(100).trimEnd() : 'Partial answer.';
@@ -1318,13 +1304,7 @@ describe('timeline message feature', () => {
       );
       expect(files[0]!.getContent()).toEqual({});
 
-      const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-      const edited = vi
-        .spyOn(roomEdits, 'getEditedEvent')
-        .mockImplementation(actual.getEditedEvent);
-      const content = vi
-        .spyOn(roomEdits, 'getLatestMessageContent')
-        .mockImplementation(actual.getLatestMessageContent);
+      const restoreRoomEdits = await mockRealRoomEdits();
       try {
         const { renderer } = await mountFeature(
           files.map((file, index) => rowFor(file, index)),
@@ -1343,8 +1323,7 @@ describe('timeline message feature', () => {
           ['$file1', 'm.file', false],
         ]);
       } finally {
-        edited.mockRestore();
-        content.mockRestore();
+        restoreRoomEdits();
       }
     }
   );
@@ -1616,19 +1595,9 @@ describe('timeline message feature', () => {
           ? ({ getRelations: () => memberEdits } as unknown as Relations)
           : undefined
       );
-    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-    const resolveEdit = vi
-      .spyOn(roomEdits, 'getEditedEvent')
-      .mockImplementation(actual.getEditedEvent);
-    const resolveContent = vi
-      .spyOn(roomEdits, 'getLatestMessageContent')
-      .mockImplementation(actual.getLatestMessageContent);
+    const restoreRoomEdits = await mockRealRoomEdits();
     messageContentMock.render = (id, props) =>
-      id === '$caption' ? (
-        <ClientConfigProvider value={{}}>
-          <ReplyBody {...props} />
-        </ClientConfigProvider>
-      ) : null;
+      id === '$caption' ? renderRealReply(id, props) : null;
     decorateAnswer.mockClear();
     const conversation = { latestEventId: '$file', isLatestInConversation: false };
     const lookup = vi.fn(() => conversation);
@@ -1663,8 +1632,7 @@ describe('timeline message feature', () => {
       expect(fileContent?.props).toMatchObject({ groupedAttachment: true, msgType: 'm.file' });
       expect(fileContent?.props.messageConversation).toBeUndefined();
     } finally {
-      resolveEdit.mockRestore();
-      resolveContent.mockRestore();
+      restoreRoomEdits();
       relations.mockRestore();
     }
   });
@@ -2585,11 +2553,7 @@ describe('Fork from here', () => {
     } else {
       Object.assign(room.getUnfilteredTimelineSet(), { relations });
     }
-    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
-    const content = vi
-      .spyOn(roomEdits, 'getLatestMessageContent')
-      .mockImplementation(actual.getLatestMessageContent);
+    const restoreRoomEdits = await mockRealRoomEdits();
     try {
       const rows = [rowFor(anchor)];
       if (threadRootId) {
@@ -2627,8 +2591,7 @@ describe('Fork from here', () => {
       const ref = { threadId: '$thread', eventId: !textAnchor && threadRootId ? fileId : anchorId };
       expect(startFork.mock.calls).toEqual([[ref], [ref, targetRoomId]]);
     } finally {
-      edited.mockRestore();
-      content.mockRestore();
+      restoreRoomEdits();
     }
   });
 
