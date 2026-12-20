@@ -84,6 +84,8 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
       name,
       client: mx,
       getMyMembership: () => 'join',
+      isSpaceRoom: () => false,
+      hasEncryptionStateEvent: () => false,
       getCanonicalAlias: () => null,
       getMxcAvatarUrl: () => null,
       membersLoaded: () => true,
