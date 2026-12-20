@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
@@ -143,18 +144,29 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
   }, [step.id]);
 
   const footerRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const [stackedFooter, setStackedFooter] = useState(false);
   useLayoutEffect(() => {
     const footer = footerRef.current;
     if (!quickFinal || !footer) return undefined;
     // Use the container query's result so DOM and keyboard order match the visual rows.
-    const syncOrder = () => setStackedFooter(getComputedStyle(footer).display === 'grid');
-    syncOrder();
+    const isStacked = () => getComputedStyle(footer).display === 'grid';
+    setStackedFooter(isStacked());
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(syncOrder);
+    const observer = new ResizeObserver(() => {
+      const next = isStacked();
+      if (next === stackedFooter) return;
+      if (moreRef.current !== footer.ownerDocument.activeElement) {
+        setStackedFooter(next);
+        return;
+      }
+      // Keep going moves between slots. Restore its focus in the same resize callback.
+      flushSync(() => setStackedFooter(next));
+      moreRef.current?.focus({ preventScroll: true });
+    });
     observer.observe(footer);
     return () => observer.disconnect();
-  }, [quickFinal]);
+  }, [quickFinal, stackedFooter]);
 
   // The dialog's focus trap also asks to close as the dialog is taken off the page: after Done,
   // or when a tour opened anew takes its place. Only the first way of closing counts, and being
@@ -206,6 +218,7 @@ export function TourDialog({ level, initialStep, onLevelChange, onClose }: TourD
   // Only the optional action changes slots; Next/Done keeps the same button and focus.
   const more = quickFinal && (
     <KitButton
+      ref={moreRef}
       size="lg"
       tone="primary"
       fill="Soft"

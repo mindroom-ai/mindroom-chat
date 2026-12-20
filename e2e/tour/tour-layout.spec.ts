@@ -272,16 +272,30 @@ test('Done keeps the Next button’s end edge in a wide Quick tour @webkit', asy
   await pressTab(page);
   await expect(done).toBeFocused();
 
+  const buttons = done.locator('..').getByRole('button');
+  const zoomTo = (zoom: number) =>
+    page.evaluate((value) => {
+      document.documentElement.style.fontSize = `${value}%`;
+    }, zoom);
+  const stacked = ['Back', 'Done', 'Keep going (4 more steps)'];
+  const inline = ['Back', 'Keep going (4 more steps)', 'Done'];
   await page.setViewportSize({ width: 375, height: 667 });
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = '150%';
-  });
-  await expect(done.locator('..').getByRole('button')).toHaveText([
-    'Back',
-    'Done',
-    'Keep going (4 more steps)',
-  ]);
+  await zoomTo(150);
+  await expect(buttons).toHaveText(stacked);
   await expect(done).toBeFocused();
+  await pressTab(page);
+  await expect(more).toBeFocused();
+  for (const [zoom, order] of [
+    [100, inline],
+    [150, stacked],
+  ] as const) {
+    await zoomTo(zoom);
+    await expect(buttons).toHaveText(order);
+    await expect(more).toBeFocused();
+  }
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveAttribute('data-tour-level', 'full');
+  await expect(dialog).toHaveAttribute('data-tour-step', 'snooze');
 });
 
 test.describe('coarse Quick tour footer', () => {
