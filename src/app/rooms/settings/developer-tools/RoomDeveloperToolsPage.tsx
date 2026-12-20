@@ -9,6 +9,7 @@ import { useStateEventCallback } from '../../../matrix/hooks/useStateEventCallba
 import { useForceUpdate } from '../../../lib/hooks/useForceUpdate';
 import { copyToClipboard } from '../../../lib/dom';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
+import { readRoomDocumentContent } from '../../../matrix/protocol/untrustedContent';
 import { type JsonEventDraft, JsonEventEditor, type JsonEventKind } from './JsonEventEditor';
 import { SettingsCard } from '../../../ui/settings/SettingsCard';
 import { SettingsPageFrame } from '../../../ui/settings/SettingsPageFrame';
@@ -49,19 +50,23 @@ const useRoomStateByType = (room: Room): Array<[string, MatrixEvent[]]> => {
     .sort(([a], [b]) => a.localeCompare(b));
 };
 
-type JsonEntry = { id: string; label: string; content: object };
+type JsonEntry = { id: string; label: string; event: MatrixEvent };
 
 /** A chip per entry that unfolds its JSON below, one at a time, with Edit when it may change. */
 function JsonChips({
   entries,
+  state = false,
   onEdit,
 }: {
   entries: JsonEntry[];
-  onEdit?: (entry: JsonEntry) => void;
+  state?: boolean;
+  onEdit: (id: string, content: object) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<string>();
   const shown = entries.find((entry) => entry.id === open);
+  const content = shown && readRoomDocumentContent(shown.event);
+  const preview = shown && state ? { ...shown.event.getEffectiveEvent(), content } : content;
   return (
     <>
       <Box gap="200" wrap="Wrap">
@@ -84,12 +89,12 @@ function JsonChips({
       </Box>
       {shown && (
         <Text as="pre" size="T200" style={JSON_STYLE}>
-          {JSON.stringify(shown.content, null, 2)}
+          {JSON.stringify(preview, null, 2)}
         </Text>
       )}
-      {shown && onEdit && (
+      {shown && (
         <Box>
-          <KitButton onClick={() => onEdit(shown)}>
+          <KitButton onClick={() => onEdit(shown.id, readRoomDocumentContent(shown.event))}>
             <Text as="span" size="B300">
               {t(`${EDITOR}.edit`)}
             </Text>
@@ -113,24 +118,16 @@ function StateTypeTile({
   return (
     <SettingTile title={type} description={String(events.length)}>
       <JsonChips
-        onEdit={(entry) =>
-          onEdit({
-            kind: 'state',
-            initial: {
-              type,
-              stateKey: entry.id,
-              content:
-                events.find((event) => (event.getStateKey() ?? '') === entry.id)?.getContent() ??
-                {},
-            },
-          })
+        state
+        onEdit={(stateKey, content) =>
+          onEdit({ kind: 'state', initial: { type, stateKey, content } })
         }
         entries={events.map((event) => {
           const stateKey = event.getStateKey() ?? '';
           return {
             id: stateKey,
             label: stateKey === '' ? '""' : stateKey,
-            content: event.getEffectiveEvent(),
+            event,
           };
         })}
       />
@@ -282,16 +279,13 @@ export function RoomDeveloperToolsPage({
               {t(`${TOOLS}.total`, { count: accountData.length })}
             </Text>
             <JsonChips
-              onEdit={(entry) =>
-                setEditing({
-                  kind: 'accountData',
-                  initial: { type: entry.id, content: entry.content },
-                })
+              onEdit={(type, content) =>
+                setEditing({ kind: 'accountData', initial: { type, content } })
               }
               entries={accountData.map((event) => ({
                 id: event.getType(),
                 label: event.getType(),
-                content: event.getContent(),
+                event,
               }))}
             />
           </SettingTile>
