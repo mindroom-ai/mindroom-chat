@@ -1790,7 +1790,12 @@ describe('in-app screen share and stopped-device notices', () => {
         copilotStatus: 'publishing',
       };
       rerender(panel({ size }));
-      press('Stop sharing entire screen');
+      const notice = screen.getByText(/Connecting.*entire screen/i).closest('[role="status"]');
+      expect(notice).not.toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop sharing entire screen' });
+      expect(notice?.contains(stop)).toBe(true);
+      expect(stop.textContent).toContain('Stop sharing entire screen');
+      fireEvent.click(stop);
       expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
     }
   );

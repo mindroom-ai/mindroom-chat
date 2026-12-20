@@ -20,8 +20,7 @@ private final class AgentVideoProcessor: NSObject, VideoProcessor, @unchecked Se
 
     func process(frame: VideoFrame) -> VideoFrame? {
         // Only the generated app-track bootstrap can set dimensions before Ready.
-        if frame.timeStampNs == bootstrap { return gate.valid ? frame : nil }
-        return gate.accept(frame)
+        gate.accept(frame, bootstrap: frame.timeStampNs == bootstrap)
     }
 }
 
@@ -65,6 +64,31 @@ final class AgentScreenPublisher: NSObject {
         }
     }
 
+    private struct Publication {
+        let track: LocalVideoTrack
+        let sid: String
+        let agentSID: String
+    }
+
+    private enum Phase {
+        case idle
+        case picker(Configuration, BroadcastPickerSheetController)
+        case publishing
+        case published(Publication)
+        case awaitingSource(Publication, CAPPluginCall)
+        case admitting(Publication, CAPPluginCall)
+        case admitted(Publication)
+        case closed
+
+        var publication: Publication? {
+            switch self {
+            case .published(let publication), .awaitingSource(let publication, _),
+                 .admitting(let publication, _), .admitted(let publication): publication
+            default: nil
+            }
+        }
+    }
+
     let id: String
     private let parent: String
     private let agent: String
@@ -75,16 +99,10 @@ final class AgentScreenPublisher: NSObject {
     private let released: @MainActor () -> Void
     private weak var presenter: UIViewController?
     private var startCall: CAPPluginCall?
+    private var phase = Phase.idle
     private var room: Room?
-    private var track: LocalVideoTrack?
-    private var sid: String?
-    private var picker: BroadcastPickerSheetController?
-    private var approved = false
-    private var closed = false
-    private var readyRequested = false
     private var work: Task<Void, Never>?
-    private var capture: Task<Void, Never>?
-    private var appRecording = false
+    private var capture: Task<Bool, Never>?
     private var watchdog: Task<Void, Never>?
     private var lifecycle: AgentScreenLifecycle?
     private nonisolated let processor: AgentVideoProcessor
@@ -112,8 +130,9 @@ final class AgentScreenPublisher: NSObject {
     }
 
     func start(_ config: Configuration) {
-        let (room, _) = MindRoomScreenSharePlugin.publisher(delegate: self, identity: config.identity, key: config.key)
-        self.room = room
+        guard case .idle = phase, usable, UIApplication.shared.applicationState != .background else {
+            return stop("unavailable")
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(interrupted), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
@@ -123,44 +142,50 @@ final class AgentScreenPublisher: NSObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self else { return }
-                if !self.processor.gate.valid || (self.sid == nil && .now >= pickerDeadline) ||
-                    (self.sid != nil && !self.captureIsHealthy) {
-                    self.stop("authorization_lost")
-                    return
+                guard self.healthy, self.phase.publication != nil || .now < pickerDeadline else {
+                    return self.stop("authorization_lost")
                 }
-                self.repeatStationaryFrame()
+                self.admitFirstSource()
+                if case .admitted(let publication) = self.phase { self.repeatStationaryFrame(publication.track) }
             }
         }
-        work = Task {
-            do {
-                // Resolve buffer-track dimensions with generated pixels before there is an SFU
-                // connection. A bootstrap image cannot be mistaken for a granted sample.
-                if !wholeScreen {
-                    guard await prepareTrack() != nil else { return stop("capture_failed") }
-                }
-                guard !closed, processor.gate.valid else { return stop("authorization_lost") }
-                try await room.connect(url: config.url, token: config.token)
-                guard !closed, processor.gate.valid, UIApplication.shared.applicationState != .background,
-                      room.localParticipant.identity?.stringValue == config.identity, audienceIsCurrent,
-                      let agentSID = room.remoteParticipants.values.first(where: { $0.identity?.stringValue == agent })?.sid?.stringValue else {
-                    return stop("audience")
-                }
-                // No track exists yet. Only the pinned agent SID may ever subscribe.
-                try await room.localParticipant.setTrackSubscriptionPermissions(allParticipantsAllowed: false,
-                    trackPermissions: [ParticipantTrackPermission(participantSid: agentSID, allTracksAllowed: true)])
-                guard !closed, audienceIsCurrent else { return stop("audience") }
-                if wholeScreen { showPicker(config.strings) }
-                else { await publish(room) }
-            } catch { stop("start_failed") }
-        }
+        if wholeScreen { showPicker(config) }
+        else { connectAndPublish(config) }
     }
 
-    private var audienceIsCurrent: Bool {
-        guard let room, room.connectionState == .connected, room.remoteParticipants.count == 2 else { return false }
-        return Set(room.remoteParticipants.values.compactMap { $0.identity?.stringValue }) == Set([parent, agent]) &&
-            room.remoteParticipants.values.allSatisfy { participant in
-                participant.trackPublications.count <= 1 && participant.trackPublications.values.allSatisfy(isVoice)
-            }
+    private var usable: Bool {
+        if case .closed = phase { return false }
+        return processor.gate.valid
+    }
+
+    private var audienceAgentSID: String? {
+        guard let room, room.connectionState == .connected, room.remoteParticipants.count == 2,
+              Set(room.remoteParticipants.values.compactMap({ $0.identity?.stringValue })) == Set([parent, agent]),
+              room.remoteParticipants.values.allSatisfy({ participant in
+                  participant.trackPublications.count <= 1 && participant.trackPublications.values.allSatisfy(isVoice)
+              }) else { return nil }
+        return room.remoteParticipants.values.first(where: { $0.identity?.stringValue == agent })?.sid?.stringValue
+    }
+
+    private func connectAndPublish(_ config: Configuration) {
+        phase = .publishing
+        work = Task {
+            do {
+                guard usable, let video = await prepareTrack(), usable else { return stop("capture_failed") }
+                let (room, _) = MindRoomScreenSharePlugin.publisher(delegate: self, identity: config.identity, key: config.key)
+                self.room = room
+                try await room.connect(url: config.url, token: config.token)
+                guard usable, wholeScreen ? BroadcastManager.shared.isBroadcasting : UIApplication.shared.applicationState != .background,
+                      room.localParticipant.identity?.stringValue == config.identity, let agentSID = audienceAgentSID else {
+                    return stop("audience")
+                }
+                // The SFU may park a subscribe request and acknowledge Ready before it has frames.
+                // No participant may receive the publication or a transport placeholder yet.
+                try await room.localParticipant.setTrackSubscriptionPermissions(allParticipantsAllowed: false, trackPermissions: [])
+                guard usable, audienceAgentSID == agentSID else { return stop("audience") }
+                try await publish(video, in: room, agentSID: agentSID)
+            } catch { stop("start_failed") }
+        }
     }
 
     private nonisolated func isVoice(_ publication: TrackPublication) -> Bool {
@@ -168,31 +193,45 @@ final class AgentScreenPublisher: NSObject {
             publication.encryptionType == (encrypted ? .gcm : .none)
     }
 
-    private func showPicker(_ strings: SheetStrings) {
-        guard let presenter, UIApplication.shared.applicationState != .background,
-              !BroadcastManager.shared.isBroadcasting else { return stop("unavailable") }
-        let sheet = BroadcastPickerSheetController(strings: strings, opensAutomatically: false, preparePicker: { [weak self] in
-            guard let self, !self.closed else { return false }
+    private func showPicker(_ config: Configuration) {
+        guard let presenter, !BroadcastManager.shared.isBroadcasting else { return stop("unavailable") }
+        let sheet = BroadcastPickerSheetController(strings: config.strings, opensAutomatically: false, preparePicker: { [weak self] in
+            guard let self, self.usable, self.awaitingApproval else { return false }
             return self.preparePicker()
-        }) { [weak self] in self?.stop("cancelled") }
-        picker = sheet
+        }, onUnavailable: { [weak self] in self?.stop("unavailable") }) { [weak self] in self?.stop("cancelled") }
+        phase = .picker(config, sheet)
         presenter.present(sheet, animated: true)
+    }
+
+    var awaitingApproval: Bool {
+        if case .picker = phase { return true }
+        return false
     }
 
     func broadcastChanged(_ broadcasting: Bool) {
         guard wholeScreen else { return }
         if broadcasting {
             guard BroadcastManager.shared.isBroadcasting else { return }
-            guard !closed, processor.gate.valid, let room else {
-                BroadcastManager.shared.requestStop()
+            guard case .picker(let config, let sheet) = phase else {
+                if !usable { BroadcastManager.shared.requestStop() }
                 return
             }
-            guard !approved else { return }
-            approved = true
+            guard usable, UIApplication.shared.applicationState != .background else {
+                BroadcastManager.shared.requestStop()
+                return stop("authorization_lost")
+            }
+            // An unbound SFU participant would block verified speech during Apple's picker.
+            // Only the plugin-routed approval may create the sender connection.
+            connectAndPublish(config)
             notify("approved", "")
-            dismissPicker()
-            work = Task { await publish(room) }
-        } else if approved { stop("system") }
+            sheet.dismiss(animated: true)
+        } else if hasApprovedBroadcast { stop("system") }
+    }
+
+    private var hasApprovedBroadcast: Bool {
+        guard wholeScreen else { return false }
+        if case .publishing = phase { return true }
+        return phase.publication != nil
     }
 
     private var trackName: String { "mindroom.screen.v1:\(id)" }
@@ -205,7 +244,7 @@ final class AgentScreenPublisher: NSObject {
         } else {
             video = await LocalVideoTrack.createBufferTrack(name: trackName, options: BufferCaptureOptions(fps: 5))
         }
-        guard !closed, let buffer = video.capturer as? BufferCapturer else { return nil }
+        guard usable, let buffer = video.capturer as? BufferCapturer else { return nil }
         // LiveKit's processor is weak. Keep the *closed* gate attached even if a stale SDK
         // capture callback keeps this capturer alive beyond disconnect and session release.
         objc_setAssociatedObject(buffer, &Self.processorAssociation, processor, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -214,29 +253,23 @@ final class AgentScreenPublisher: NSObject {
             guard let slate = Self.bootstrapBuffer(), let bootstrap = processor.bootstrap else { return nil }
             buffer.capture(slate, timeStampNs: bootstrap)
             let deadline = ContinuousClock.now + .seconds(1)
-            while buffer.dimensions == nil && !closed && .now < deadline {
+            while buffer.dimensions == nil && usable && .now < deadline {
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            guard buffer.dimensions != nil, !closed else { return nil }
+            guard buffer.dimensions != nil, usable else { return nil }
         }
-        track = video
         return video
     }
 
-    private func publish(_ room: Room) async {
-        let video = wholeScreen ? await prepareTrack() : track
-        guard let video, !closed, audienceIsCurrent else { return stop("audience") }
-        do {
-            let publication = try await room.localParticipant.publish(videoTrack: video, options:
-                VideoPublishOptions(screenShareEncoding: VideoEncoding(maxBitrate: 1_500_000, maxFps: 5),
-                                    simulcast: false, preferredCodec: .vp8))
-            guard !closed, audienceIsCurrent, captureIsHealthy, publication.kind == .video,
-                  publication.source == .screenShareVideo, publication.name == trackName,
-                  publication.encryptionType == (encrypted ? .gcm : .none) else { return stop("capture_failed") }
-            sid = publication.sid.stringValue
-            startCall?.resolve(["trackSid": publication.sid.stringValue])
-            startCall = nil
-        } catch { stop("publish_failed") }
+    private func publish(_ video: LocalVideoTrack, in room: Room, agentSID: String) async throws {
+        let publication = try await room.localParticipant.publish(videoTrack: video, options:
+            VideoPublishOptions(screenShareEncoding: VideoEncoding(maxBitrate: 1_500_000, maxFps: 5),
+                                simulcast: false, preferredCodec: .vp8))
+        let bound = Publication(track: video, sid: publication.sid.stringValue, agentSID: agentSID)
+        guard authorizes(bound) else { return stop("capture_failed") }
+        phase = .published(bound)
+        startCall?.resolve(["trackSid": bound.sid])
+        startCall = nil
     }
 
     private static func bootstrapBuffer() -> CVPixelBuffer? {
@@ -249,26 +282,68 @@ final class AgentScreenPublisher: NSObject {
         return pixel
     }
 
-    private var captureIsHealthy: Bool {
-        track?.capturer.captureState == .started && (wholeScreen
-            ? BroadcastManager.shared.isBroadcasting && approved
-            : UIApplication.shared.applicationState != .background && (!appRecording || RPScreenRecorder.shared().isRecording))
+    private func authorizes(_ bound: Publication) -> Bool {
+        guard usable, audienceAgentSID == bound.agentSID,
+              let room, room.localParticipant.trackPublications.count == 1,
+              let publication = room.localParticipant.trackPublications.values.first,
+              publication.sid.stringValue == bound.sid, publication.track === bound.track,
+              publication.kind == .video, publication.source == .screenShareVideo, publication.name == trackName,
+              publication.encryptionType == (encrypted ? .gcm : .none), !publication.isMuted,
+              bound.track.capturer.captureState == .started else { return false }
+        return wholeScreen ? BroadcastManager.shared.isBroadcasting : UIApplication.shared.applicationState != .background
+    }
+
+    private var healthy: Bool {
+        guard usable else { return false }
+        if let publication = phase.publication, !authorizes(publication) { return false }
+        // While waiting for the first sample, the app-only recorder can still be in its prompt.
+        if !wholeScreen {
+            switch phase {
+            case .admitting, .admitted: return RPScreenRecorder.shared().isRecording
+            default: break
+            }
+        }
+        return true
     }
 
     func heartbeat() -> Bool {
-        guard !closed, (sid == nil || (audienceIsCurrent && captureIsHealthy)), processor.gate.renew() else {
+        guard healthy, processor.gate.renew() else {
             stop("authorization_lost")
             return false
         }
         return true
     }
 
-    func ready(_ trackSid: String?) -> Bool {
-        guard !closed, !readyRequested, let sid, sid == trackSid, captureIsHealthy, audienceIsCurrent,
-              let buffer = track?.capturer as? BufferCapturer, processor.gate.ready() else { return false }
-        readyRequested = true
+    func ready(_ call: CAPPluginCall) {
+        guard case .published(let bound) = phase, bound.sid == call.getString("trackSid"),
+              authorizes(bound), let buffer = bound.track.capturer as? BufferCapturer,
+              processor.gate.ready() else {
+            return call.reject("Private screen share ended", "INVALID_STATE")
+        }
+        phase = .awaitingSource(bound, call)
         if !wholeScreen { startAppCapture(buffer) }
-        return true
+    }
+
+    private func admitFirstSource() {
+        guard case .awaitingSource(let bound, let call) = phase, let room,
+              wholeScreen || RPScreenRecorder.shared().isRecording,
+              processor.gate.claimFirstSource() else { return }
+        phase = .admitting(bound, call)
+        work = Task {
+            do {
+                guard authorizes(bound), wholeScreen || RPScreenRecorder.shared().isRecording else {
+                    return stop("authorization_lost")
+                }
+                try await room.localParticipant.setTrackSubscriptionPermissions(allParticipantsAllowed: false,
+                    trackPermissions: [ParticipantTrackPermission(participantSid: bound.agentSID,
+                        allTracksAllowed: false, allowedTrackSids: [bound.sid])])
+                guard case .admitting = phase, authorizes(bound), wholeScreen || RPScreenRecorder.shared().isRecording else {
+                    return stop("authorization_lost")
+                }
+                phase = .admitted(bound)
+                call.resolve()
+            } catch { stop("permissions_failed") }
+        }
     }
 
     private func startAppCapture(_ buffer: BufferCapturer) {
@@ -281,59 +356,63 @@ final class AgentScreenPublisher: NSObject {
             if type == .video { buffer?.capture(sample) }
         }
         capture = Task {
+            guard usable else { return false }
             do {
                 try await recorder.startCapture(handler: sampleHandler)
-                appRecording = true
-            } catch { stop("capture_failed") }
+                return true
+            } catch {
+                stop("capture_failed")
+                return false
+            }
         }
     }
 
-    private func repeatStationaryFrame() {
-        guard captureIsHealthy, let frame = processor.gate.stationaryFrame(),
+    private func repeatStationaryFrame(_ track: LocalVideoTrack) {
+        guard let frame = processor.gate.stationaryFrame(),
               let pixels = (frame.buffer as? CVPixelVideoBuffer)?.pixelBuffer,
-              let buffer = track?.capturer as? BufferCapturer else { return }
+              let buffer = track.capturer as? BufferCapturer else { return }
         buffer.capture(pixels, rotation: frame.rotation)
     }
 
     @objc private func backgrounded() {
-        if !wholeScreen || !approved { stop("background") }
+        if !hasApprovedBroadcast { stop("background") }
     }
 
-    @objc private func interrupted() { stop("interrupted") }
+    @objc private nonisolated func interrupted() { lost("interrupted") }
 
-    @objc private func audioInterrupted(_ event: Notification) {
+    @objc private nonisolated func audioInterrupted(_ event: Notification) {
         if event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
             interrupted()
         }
     }
 
-    private func dismissPicker() {
-        guard let sheet = picker else { return }
-        picker = nil
-        sheet.dismiss(animated: true)
-    }
-
     func stop(_ reason: String) {
         processor.gate.close()
-        guard !closed else { return }
-        closed = true
+        if case .closed = phase { return }
+        let previous = phase
+        let stopBroadcast = hasApprovedBroadcast
+        phase = .closed
         lifecycle = nil
         watchdog?.cancel()
         NotificationCenter.default.removeObserver(self)
-        if approved { BroadcastManager.shared.requestStop() }
-        dismissPicker()
-        startCall?.reject("Private screen share ended", "CANCELLED")
+        if stopBroadcast { BroadcastManager.shared.requestStop() }
+        if case .picker(_, let sheet) = previous { sheet.dismiss(animated: true) }
+        if case .awaitingSource(_, let call) = previous { call.reject("Private screen share ended", "INVALID_STATE") }
+        if case .admitting(_, let call) = previous { call.reject("Private screen share ended", "INVALID_STATE") }
+        startCall?.reject("Private screen share ended", reason == "cancelled" ? "PICKER_CANCELLED" : "START_FAILED")
         startCall = nil
         notify("stopped", reason)
         // Keep ownership of the socket and recorder until teardown finishes.
         Task {
             async let disconnect: Void = room?.disconnect() ?? ()
-            await capture?.value
-            if appRecording {
+            if let capture {
+                let didStart = await capture.value
                 let recorder = RPScreenRecorder.shared()
                 recorder.delegate = nil
-                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                    recorder.stopCapture { _ in done.resume() }
+                if didStart && recorder.isRecording {
+                    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                        recorder.stopCapture { _ in done.resume() }
+                    }
                 }
             }
             await work?.value

@@ -130,7 +130,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             }
             let sheet = BroadcastPickerSheetController(strings: strings, preparePicker: { [weak self] in
                 guard let self, self.session?.generation == gen else { return false }
-                return self.preparePicker(agent: nil)
+                return self.preparePicker(.human)
             }) { [weak self] in
                 guard let plugin = self else { return }
                 Task { @MainActor [weak plugin] in
@@ -212,17 +212,19 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     }
 
     @MainActor
-    private func preparePicker(agent: String?) -> Bool {
-        agentApproval.prepare(agent: agent, broadcasting: BroadcastManager.shared.isBroadcasting)
+    private func preparePicker(_ owner: AgentBroadcastApproval.Owner) -> Bool {
+        agentApproval.prepare(owner, broadcasting: BroadcastManager.shared.isBroadcasting)
     }
 
     @MainActor
     private func routeBroadcast(_ broadcasting: Bool) {
         guard !broadcasting || BroadcastManager.shared.isBroadcasting else { return }
-        switch agentApproval.route(broadcasting: broadcasting, sender: agentPublisher?.id) {
+        switch agentApproval.route(broadcasting: broadcasting, agent: agentPublisher?.id) {
         case .agent: agentPublisher?.broadcastChanged(broadcasting)
         case .stop: BroadcastManager.shared.requestStop()
-        case .human: Task { @MainActor [weak self] in await self?.handleBroadcast(broadcasting) }
+        case .human:
+            if broadcasting, agentPublisher?.awaitingApproval == true { BroadcastManager.shared.requestStop() }
+            else { Task { @MainActor [weak self] in await self?.handleBroadcast(broadcasting) } }
         case .ignore: break
         }
     }
@@ -319,7 +321,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             }
             let id = config.id
             let sender = AgentScreenPublisher(config, webView: webView, presenter: presenter, start: call,
-                preparePicker: { [weak self] in self?.preparePicker(agent: id) == true }) { [weak self] state, reason in
+                preparePicker: { [weak self] in self?.preparePicker(.agent(id)) == true }) { [weak self] state, reason in
                 self?.notifyListeners("agentStateChange", data: [
                     "shareId": id, "state": state, "reason": reason
                 ])
@@ -329,8 +331,13 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         }
     }
 
-    @objc func readyAgent(_ call: CAPPluginCall) { withAgent(call) { $0.ready($1.getString("trackSid")) } }
-    @objc func heartbeatAgent(_ call: CAPPluginCall) { withAgent(call) { sender, _ in sender.heartbeat() } }
+    @objc func readyAgent(_ call: CAPPluginCall) { withAgent(call) { $0.ready($1) } }
+    @objc func heartbeatAgent(_ call: CAPPluginCall) {
+        withAgent(call) { sender, call in
+            if sender.heartbeat() { call.resolve() }
+            else { call.reject("Private screen share ended", "INVALID_STATE") }
+        }
+    }
     @objc func stopAgent(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
             if let sender = self?.agentPublisher, sender.id == call.getString("shareId") { sender.stop("user") }
@@ -338,12 +345,12 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         }
     }
 
-    private func withAgent(_ call: CAPPluginCall, _ run: @escaping @MainActor (AgentScreenPublisher, CAPPluginCall) -> Bool) {
+    private func withAgent(_ call: CAPPluginCall, _ run: @escaping @MainActor (AgentScreenPublisher, CAPPluginCall) -> Void) {
         DispatchQueue.main.async { [weak self] in
-            guard let sender = self?.agentPublisher, sender.id == call.getString("shareId"), run(sender, call) else {
+            guard let sender = self?.agentPublisher, sender.id == call.getString("shareId") else {
                 return call.reject("Private screen share ended", "INVALID_STATE")
             }
-            call.resolve()
+            run(sender, call)
         }
     }
 

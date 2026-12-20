@@ -95,6 +95,22 @@ describe('sendCallKey', () => {
     expect(sendToDevice).not.toHaveBeenCalled();
   });
 
+  it('never sends the grant-scoped speech key if authorization ends during encryption', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    let completeEncryption!: (batch: ReturnType<typeof batchFor>) => void;
+    encryptToDeviceMessages.mockReturnValueOnce(
+      new Promise((resolve) => {
+        completeEncryption = resolve;
+      })
+    );
+    let current = true;
+    const sending = sendCallKey(mx, delivery, () => current);
+    current = false;
+    completeEncryption(batchFor(true));
+    await expect(sending).rejects.toThrow('Call ended');
+    expect(sendToDevice).not.toHaveBeenCalled();
+  });
+
   it('rejects when the server refuses the send', async () => {
     const { mx, sendToDevice } = clientKnowing(true);
     sendToDevice.mockRejectedValueOnce(new Error('M_LIMIT_EXCEEDED'));

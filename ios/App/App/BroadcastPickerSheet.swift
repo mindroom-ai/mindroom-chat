@@ -21,16 +21,18 @@ struct SheetStrings: Sendable {
 final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     private let strings: SheetStrings
     private let onCancel: @MainActor () -> Void
+    private let onUnavailable: @MainActor () -> Void
     private let opensAutomatically: Bool
     private let preparePicker: @MainActor () -> Bool
     private let pickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 72, height: 72))
     private var didAutoTrigger = false
-    private var didReportCancel = false
+    private var didFinish = false
 
     init(strings: SheetStrings, opensAutomatically: Bool = true, preparePicker: @escaping @MainActor () -> Bool,
-         onCancel: @escaping @MainActor () -> Void) {
+         onUnavailable: (@MainActor () -> Void)? = nil, onCancel: @escaping @MainActor () -> Void) {
         self.strings = strings
         self.onCancel = onCancel
+        self.onUnavailable = onUnavailable ?? onCancel
         self.opensAutomatically = opensAutomatically
         self.preparePicker = preparePicker
         super.init(nibName: nil, bundle: nil)
@@ -117,26 +119,30 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
         super.viewDidAppear(animated)
         guard !didAutoTrigger else { return }
         didAutoTrigger = true
-        guard let button = pickerView.subviews.compactMap({ $0 as? UIButton }).first else { return }
-        if opensAutomatically {
-            if preparePicker() { button.sendActions(for: .touchUpInside) }
-            else { handleCancel() }
-        } else {
-            button.addAction(UIAction { [weak self] _ in
-                guard let self, !self.preparePicker() else { return }
-                self.handleCancel()
-            }, for: .touchUpInside)
+        guard let button = pickerView.subviews.compactMap({ $0 as? UIButton }).first else {
+            return handleUnavailable()
         }
+        if opensAutomatically {
+            guard preparePicker() else { return handleUnavailable() }
+            button.sendActions(for: .touchUpInside)
+        }
+        button.addAction(UIAction { [weak self] _ in
+            guard let self, !self.preparePicker() else { return }
+            self.handleUnavailable()
+        }, for: .touchUpInside)
     }
 
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { reportCancelOnce() }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finishOnce(onCancel)
+    }
 
-    private func handleCancel() { reportCancelOnce(); dismiss(animated: true) }
+    private func handleCancel() { finishOnce(onCancel); dismiss(animated: true) }
+    private func handleUnavailable() { finishOnce(onUnavailable); dismiss(animated: true) }
 
-    private func reportCancelOnce() {
-        guard !didReportCancel else { return }
-        didReportCancel = true
-        onCancel()
+    private func finishOnce(_ callback: @MainActor () -> Void) {
+        guard !didFinish else { return }
+        didFinish = true
+        callback()
     }
 }
 #endif

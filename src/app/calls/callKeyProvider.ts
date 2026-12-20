@@ -51,7 +51,8 @@ export type CallKeyDelivery = {
  */
 export const sendCallKey = async (
   mx: MatrixClient,
-  { roomId, key, keyIndex, memberId, claimedDeviceId, to }: CallKeyDelivery
+  { roomId, key, keyIndex, memberId, claimedDeviceId, to }: CallKeyDelivery,
+  current?: () => boolean
 ): Promise<void> => {
   // The content of the SDK's own send (`ToDeviceKeyTransport.sendKey`), so that a device takes this
   // key as it takes that one: `keys` and `member.id` are what a peer reading the older format takes.
@@ -63,7 +64,7 @@ export const sendCallKey = async (
     keys: mediaKey,
     member: { claimed_device_id: claimedDeviceId ?? mx.getDeviceId() ?? '', id: memberId },
   };
-  await sendCallDeviceEvent(mx, to, EventType.CallEncryptionKeysPrefix, payload);
+  await sendCallDeviceEvent(mx, to, EventType.CallEncryptionKeysPrefix, payload, current);
 };
 
 export type ScreenConsent = {
@@ -196,17 +197,24 @@ async function sendCallDeviceEvent(
     return message && { eventType, content: message.payload };
   };
 
+  const requireCurrent = () => {
+    if (current && !current()) throw new Error('Call ended');
+  };
+  requireCurrent();
   let encrypted = await encrypt();
+  requireCurrent();
   if (!encrypted) {
     // Tracks an untracked user and awaits their key query through the Rust crypto
     // (patches/matrix-js-sdk+45.2.0.patch); a tracked user's cached list is kept as it is.
     await cryptoApi.getUserDeviceInfo([to.userId], true);
+    requireCurrent();
     encrypted = await encrypt();
+    requireCurrent();
   }
   if (!encrypted) throw new Error(`No known device ${to.deviceId} of ${to.userId} for a call key`);
-  if (current && !current()) throw new Error('Call ended');
   await mx.sendToDevice(
     encrypted.eventType,
     new Map([[to.userId, new Map([[to.deviceId, encrypted.content]])]])
   );
+  requireCurrent();
 }

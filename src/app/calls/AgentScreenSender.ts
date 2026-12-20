@@ -72,21 +72,32 @@ export class AgentScreenSender {
     this.timer = window.setInterval(() => {
       if (current()) this.renew(() => ended());
     }, 4000);
-    const { trackSid } = await nativeAgentScreenShare.start({
-      ...scope,
-      source,
-      identity,
-      agentIdentity,
-      encrypted,
-      parentIdentity: `${mx.getSafeUserId()}:${deviceId}`,
-      url: grant.url,
-      token: grant.jwt,
-      strings,
-      ...(encrypted && { keyBase64, keyIndex: 0 }),
-    });
-    if (!current()) return undefined;
-    if (this.binding.trackSid && this.binding.trackSid !== trackSid) return ended();
-    return trackSid;
+    try {
+      const { trackSid } = await nativeAgentScreenShare.start({
+        ...scope,
+        source,
+        identity,
+        agentIdentity,
+        encrypted,
+        parentIdentity: `${mx.getSafeUserId()}:${deviceId}`,
+        url: grant.url,
+        token: grant.jwt,
+        strings,
+        ...(encrypted && { keyBase64, keyIndex: 0 }),
+      });
+      if (!current()) return undefined;
+      if (this.binding.trackSid && this.binding.trackSid !== trackSid) return ended();
+      return trackSid;
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'PICKER_CANCELLED'
+      )
+        return ended(true);
+      throw error;
+    }
   }
 
   renew(lost: () => void) {

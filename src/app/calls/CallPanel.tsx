@@ -318,6 +318,10 @@ function JoinedCall({
   const nativeIos = isNativeScreenShareAvailable();
   const nativeScreenShareAvailable = !agentCall && nativeIos;
   const iosAgentCall = agentCall && (nativeIos || screenShareIsInAppOnly());
+  const iosStopNotice =
+    iosAgentCall &&
+    visualStatus &&
+    (state.visualSource === 'ios_app' || state.visualSource === 'ios_screen');
   const stoppingShare = state.screenShare || (startingShare && state.visualSource !== 'camera');
   const screenShareLabel = t(
     SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
@@ -345,9 +349,10 @@ function JoinedCall({
 
   let screenShareControl: ReactNode = null;
   if (iosAgentCall) {
-    screenShareControl = (
-      <AgentIosScreenControl call={call} state={state} agent={agentUserId ?? title} />
-    );
+    if (!iosStopNotice)
+      screenShareControl = (
+        <AgentIosScreenControl call={call} state={state} agent={agentUserId ?? title} />
+      );
   } else if (stoppingShare) {
     screenShareControl = (
       <CallControl
@@ -479,7 +484,11 @@ function JoinedCall({
             onClick={() => void call.setCamera(!state.camera)}
           />
         )}
-        {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
+        {agentCall && screenShareControl ? (
+          <Box ref={shareControl}>{screenShareControl}</Box>
+        ) : (
+          screenShareControl
+        )}
         {liveShare && showLive && (
           <KitButton
             ref={liveControl}
@@ -625,7 +634,20 @@ function JoinedCall({
         </Notice>
       )}
       {liveNotice && <Notice>{t(liveNotice)}</Notice>}
-      {visualStatus && <Notice info>{visualStatus.text}</Notice>}
+      {visualStatus && (
+        <Notice
+          info
+          action={
+            iosStopNotice && (
+              <KitButton className={css.WrapButton} onClick={call.stopAgentVisualShare}>
+                {visualStatus.stopLabel}
+              </KitButton>
+            )
+          }
+        >
+          {visualStatus.text}
+        </Notice>
+      )}
       {state.visualSource === 'camera' && <AgentCameraPreview call={call} state={state} />}
       {shareProblem && (
         <Notice

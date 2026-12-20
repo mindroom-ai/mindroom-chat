@@ -19,7 +19,9 @@ import type { IosScreenSource } from './nativeScreenShare';
 import { admitsCamera, admitsIosScreen, agentShareBinding } from './agentShareBinding';
 import {
   parseScreenReply,
+  sendCallKey,
   sendScreenConsent,
+  validMediaKeyIndex,
   visualTrackSid,
   type ScreenConsent,
 } from './callKeyProvider';
@@ -66,7 +68,6 @@ export class CopilotShare {
   private nativeVideoSelected = false;
   private publication?: LocalTrackPublication;
   private sender?: AgentScreenSender;
-  private releasingNative = false;
   private runtime?: ModelRuntime;
   private readiness: 'waiting' | 'checking' | 'verified' = 'waiting';
   private consentSent = false;
@@ -81,7 +82,7 @@ export class CopilotShare {
   private output?: AgentVideoCanvas;
   private camera?: AgentCameraCapture;
   private wholeDisplay = false;
-  private hasDrawn = false;
+  private sourceAdmission: 'waiting' | 'admitting' | 'admitted' = 'waiting';
 
   constructor(private readonly options: Options) {}
 
@@ -294,7 +295,30 @@ export class CopilotShare {
           : await this.publishCanvas();
       if (!this.check()) return;
       if (!trackSid || !visualTrackSid.test(trackSid)) return this.lost();
-      if (ios) this.setDeadline(15_000);
+      if (ios) {
+        this.setDeadline(15_000);
+        if (encrypted) {
+          const parentKey = ios.parentKey;
+          if (!parentKey || !validMediaKeyIndex(parentKey.index)) return this.lost();
+          const runtime = this.runtime;
+          if (!(await isCurrentModelRuntime(mx, runtime))) return this.stop('agent');
+          if (!this.check()) return;
+          // Voice can recover after the agent has dropped its caller-key cache without a new
+          // peer membership. Refresh only this device, once before the new explicit Start.
+          await sendCallKey(
+            mx,
+            {
+              roomId: room.roomId,
+              memberId: media.localParticipant.identity,
+              key: parentKey.key,
+              keyIndex: parentKey.index,
+              to: { userId: agent, deviceId: pair.peer.deviceId },
+            },
+            this.check
+          );
+          if (!this.check()) return;
+        }
+      }
       const consent = {
         roomId: room.roomId,
         deviceId: pair.device,
@@ -389,7 +413,7 @@ export class CopilotShare {
       if (
         this.ack !== 'waiting' ||
         (mode && !this.canPull()) ||
-        (this.sender && !this.releasingNative)
+        (this.sender && this.sourceAdmission === 'waiting')
       )
         return;
       this.ack = 'checking';
@@ -404,13 +428,22 @@ export class CopilotShare {
           this.pull();
         } else {
           this.ack = 'verified';
-          if (this.sender || this.hasDrawn) this.activate(consent);
+          this.maybeActivate();
         }
       })
       .catch(this.lost);
   };
 
-  private activate(consent: ScreenConsent) {
+  private maybeActivate() {
+    const { consent } = this;
+    if (
+      !consent ||
+      this.ack !== 'verified' ||
+      this.sourceAdmission !== 'admitted' ||
+      this.deadline === Infinity ||
+      !this.check()
+    )
+      return;
     this.deadline = Infinity;
     window.clearTimeout(this.timeout);
     this.options.started({
@@ -428,9 +461,16 @@ export class CopilotShare {
   private pull = () => {
     if (!this.canPull() || !this.check()) return;
     if (this.sender && this.consent) {
-      if (!this.releasingNative) {
-        this.releasingNative = true;
-        void this.sender.ready(this.consent.trackSid).catch(this.lost);
+      if (this.sourceAdmission === 'waiting') {
+        this.sourceAdmission = 'admitting';
+        void this.sender
+          .ready(this.consent.trackSid)
+          .then(() => {
+            if (!this.check()) return;
+            this.sourceAdmission = 'admitted';
+            this.maybeActivate();
+          })
+          .catch(this.lost);
       }
       return;
     }
@@ -458,9 +498,9 @@ export class CopilotShare {
     });
     if (result === 'unavailable' || !this.check()) return this.lost();
     if (result === 'protected') return this.stop('protected');
-    if (result === 'drawn' && !this.hasDrawn) {
-      this.hasDrawn = true;
-      if (this.ack === 'verified') this.activate(consent);
+    if (result === 'drawn' && this.sourceAdmission === 'waiting') {
+      this.sourceAdmission = 'admitted';
+      this.maybeActivate();
     }
   }
 

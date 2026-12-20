@@ -8,6 +8,12 @@ struct AgentScreenFrameGateTests {
             AgentScreenLifecycle.postBroadcastPause()
             return
         }
+        if CommandLine.arguments.dropFirst() == ["picker"] {
+            testRetiredPickerApproval()
+            return
+        }
+        testFirstAcceptedSource()
+        testRevokedSourceCannotOpen()
         testLeaseAndRotation()
         testWebViewLoss()
         testRetiredPickerApproval()
@@ -16,27 +22,58 @@ struct AgentScreenFrameGateTests {
 
     private static func testRetiredPickerApproval() {
         var approval = AgentBroadcastApproval()
-        var sender: String? = "retired"
-        precondition(approval.prepare(agent: sender, broadcasting: false))
+        precondition(approval.prepare(.agent("retired"), broadcasting: false))
 
-        // Stop ran before ReplayKit started. Room teardown then released the publisher.
-        sender = nil
-        precondition(approval.route(broadcasting: true, sender: sender) == .stop)
-        // No new human picker can claim the cancelled broadcast while it is stopping.
-        precondition(!approval.prepare(agent: nil, broadcasting: true))
-        precondition(approval.route(broadcasting: true, sender: "new-unarmed") == .stop)
-        precondition(approval.route(broadcasting: false, sender: sender) == .ignore)
+        // Stop ran before ReplayKit started. A fresh picker tap may overlap a delayed start.
+        precondition(approval.prepare(.agent("fresh"), broadcasting: false))
+        precondition(approval.route(broadcasting: false, agent: "fresh") == .ignore)
+        precondition(approval.route(broadcasting: true, agent: "fresh") == .stop,
+                     "An outstanding untagged approval cannot be transferred")
+        precondition(!approval.prepare(.human, broadcasting: true))
+        precondition(approval.route(broadcasting: false, agent: "fresh") == .ignore)
 
-        sender = "fresh"
-        precondition(approval.prepare(agent: sender, broadcasting: false))
-        precondition(approval.route(broadcasting: true, sender: sender) == .agent)
-        precondition(approval.route(broadcasting: false, sender: sender) == .agent)
+        // The drained broadcast cannot keep the picker busy or own a fresh approval.
+        precondition(approval.prepare(.agent("fresh"), broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: "fresh") == .agent)
+        precondition(approval.route(broadcasting: false, agent: "fresh") == .agent)
 
-        // Cancelling the Apple dialog need not yield any broadcast event.
-        // A new picker launch, rather than a new room connection, replaces that request.
-        precondition(approval.prepare(agent: "dismissed", broadcasting: false))
-        precondition(approval.prepare(agent: nil, broadcasting: false))
-        precondition(approval.route(broadcasting: true, sender: nil) == .human)
+        // Normal human approval and Stop still use the human route.
+        precondition(approval.prepare(.human, broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: nil) == .human)
+        precondition(approval.route(broadcasting: false, agent: nil) == .human)
+
+        // An outstanding human picker still cannot authorize a subsequent private publisher.
+        precondition(approval.prepare(.human, broadcasting: false))
+        precondition(approval.prepare(.agent("private"), broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: "private") == .human)
+    }
+
+    private static func testFirstAcceptedSource() {
+        let gate = AgentScreenFrameGate<Int>(lease: 5, now: { 10 })
+        precondition(gate.accept(1, bootstrap: true) == 1)
+        precondition(gate.accept(2) == nil)
+        precondition(!gate.claimFirstSource())
+        precondition(gate.ready())
+        precondition(!gate.ready(), "Ready must not rearm a grant")
+        precondition(gate.accept(1, bootstrap: true) == nil)
+        precondition(!gate.claimFirstSource(), "Bootstrap and denied frames cannot authorize a subscription")
+        precondition(gate.accept(3) == 3)
+        precondition(gate.claimFirstSource(), "The first authorized source frame authorizes one opening")
+        precondition(gate.accept(4) == 4)
+        precondition(!gate.claimFirstSource())
+    }
+
+    private static func testRevokedSourceCannotOpen() {
+        var now: TimeInterval = 10
+        let gate = AgentScreenFrameGate<Int>(lease: 5, now: { now })
+        precondition(gate.ready() && gate.accept(1) == 1)
+        now += 5
+        precondition(!gate.renew() && !gate.claimFirstSource())
+
+        let stopped = AgentScreenFrameGate<Int>(lease: 5, now: { now })
+        precondition(stopped.ready() && stopped.accept(2) == 2)
+        stopped.close()
+        precondition(!stopped.claimFirstSource() && stopped.accept(3) == nil)
     }
 
     private static func testLeaseAndRotation() {
@@ -115,7 +152,7 @@ struct AgentScreenFrameGateTests {
             let deadline = Date().addingTimeInterval(5)
             while gate.valid && Date() < deadline { _ = RunLoop.current.run(mode: .default, before: deadline) }
             precondition(!gate.valid, "Broadcast pause must revoke the grant")
-            precondition(gate.stationaryFrame() == nil)
+            precondition(gate.stationaryFrame() == nil && !gate.claimFirstSource())
             precondition(gate.accept("resumed screen") == nil && !gate.renew() && !gate.ready())
             precondition(appGate.accept("app only") == "app only")
         }

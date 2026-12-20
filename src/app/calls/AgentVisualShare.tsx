@@ -127,7 +127,9 @@ export function AgentIosScreenControl({
               )
             : t('featureUi.calls.panel.shareWithAgent', { agent })
         }
-        description={allowed || sharing ? undefined : t('featureUi.calls.visual.iosScreenRequires')}
+        description={
+          allowed || visualSource ? undefined : t('featureUi.calls.visual.iosScreenRequires')
+        }
         icon={sharing && !state.copilotShare ? Icons.Clock : Icons.ScreenShare}
         pressed={sharing && !!state.copilotShare}
         held={!allowed && !sharing}
@@ -140,16 +142,32 @@ export function AgentIosScreenControl({
           closeLabel={t('threadActions.cancel')}
           onClose={close}
         >
-          <Text size="T400">{t('featureUi.calls.visual.iosViewOnly')}</Text>
-          <PlainMediaDisclosure call={call} />
-          <Text size="T400">{t('featureUi.calls.visual.iosAppDisclosure')}</Text>
-          <KitButton tone="warning" onClick={(event) => start('ios_app', event)}>
-            {t('featureUi.call.controls.startAppShare')}
-          </KitButton>
-          <Text size="T400">{t('featureUi.calls.visual.iosScreenDisclosure')}</Text>
-          <KitButton tone="warning" onClick={(event) => start('ios_screen', event)}>
-            {t('featureUi.call.controls.startEntireScreenShare')}
-          </KitButton>
+          <Box direction="Column" gap="400">
+            <Box direction="Column" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosViewOnly')}</Text>
+              <PlainMediaDisclosure call={call} />
+            </Box>
+            <Box direction="Column" alignItems="Start" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosAppDisclosure')}</Text>
+              <KitButton
+                tone="warning"
+                className={css.WrapButton}
+                onClick={(event) => start('ios_app', event)}
+              >
+                {t('featureUi.call.controls.startAppShare')}
+              </KitButton>
+            </Box>
+            <Box direction="Column" alignItems="Start" gap="200">
+              <Text size="T400">{t('featureUi.calls.visual.iosScreenDisclosure')}</Text>
+              <KitButton
+                tone="warning"
+                className={css.WrapButton}
+                onClick={(event) => start('ios_screen', event)}
+              >
+                {t('featureUi.call.controls.startEntireScreenShare')}
+              </KitButton>
+            </Box>
+          </Box>
         </FormSheet>
       )}
     </>

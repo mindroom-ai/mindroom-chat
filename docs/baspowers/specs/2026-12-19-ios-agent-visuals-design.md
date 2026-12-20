@@ -29,15 +29,20 @@ Do not send any key in consent, replies or Stop, since sync can retain decrypted
 Derive a 32-byte sender key with standard HKDF-SHA256 using the current raw caller frame key, the canonical share ID as UTF-8 salt and `io.mindroom.ios-screen.v1` as UTF-8 info.
 Install it only for the exact ephemeral publisher at LiveKit GCM index zero.
 Require the caller key to stay exclusive to the verified agent, retain the existing resend restrictions after Stop and revoke on key change even if the index is reused.
+Before an encrypted iOS Start, deliver the current caller speech key once through the standard authenticated MatrixRTC key event to the same still-verified agent device, not to the native publisher.
+A new grant refreshes that delivery even if voice recovered with the same agent membership after a roster lapse.
 Keep key material out of logs, persisted state and replay records.
 Plain calls still require authenticated Olm consent and explicit `media_e2ee: false`.
 Reject unrelated participants, memberships, tracks, media modes or device changes and keep existing camera, desktop and human sharing contracts unchanged.
 
 ## Lifetime
 
-The native sender may announce a publication but must withhold real pixels until the verified Ready for its grant.
-Only a matching first-sample Ack makes the UI live.
-Limit track subscription to the pinned agent and allow no fallback to another source or audience.
+For whole-screen grants, wait for Apple's broadcast approval before joining the SFU as a visual publisher.
+ReplayKit start events are untagged, so an outstanding picker owner is never replaced even after teardown.
+If a later picker overlaps an unresolved request, stop the ambiguous broadcast before a fresh tap can authorize a new one.
+Before publishing, deny all subscriptions so the SFU cannot deliver even transport placeholders to any participant.
+Only the first accepted non-bootstrap source frame after verified Ready can authorize opening the subscription for the exact published track SID and originally pinned agent SID.
+The UI becomes live only after native source admission and a matching authenticated sample Ack have both completed, in either order.
 Scope stop, pending work, system callbacks and fresh authorization heartbeats to the grant.
 When authorization expires, capture stops, the audience changes, the call ends or connectivity is lost, stop sending locally and revoke the grant without waiting for a network round trip.
 Never resume automatically after a reconnect or restart.
@@ -46,4 +51,5 @@ Never resume automatically after a reconnect or restart.
 
 Exercise consent ordering, wrong peers, extra media, stale grants, media encryption, camera flip, app background, whole-device continuation and system Stop.
 Use generated inputs on disposable calls and check that voice continues after visual sharing ends.
+Run the macOS gate, picker ownership and lifecycle tests from the repository root with `xcrun swiftc ios/App/App/AgentScreenFrameGate.swift ios/App/App/AgentBroadcastApproval.swift ios/App/App/AgentScreenLifecycle.swift ios/Tests/AgentScreenFrameGateTests.swift -o "$TMPDIR/agent-screen-gate-tests" && "$TMPDIR/agent-screen-gate-tests"`.
 Separate simulator and synthetic evidence from physical camera, ReplayKit approval, real background delivery and physical device resource limits.
