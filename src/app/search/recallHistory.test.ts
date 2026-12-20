@@ -11,6 +11,7 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import {
   __setCacheStoreByteBudgetForTests,
@@ -341,5 +342,42 @@ it('projects partial coverage until the durable gap closes even after ordinary e
   } finally {
     otherTab.close();
     history.stop();
+  }
+});
+
+it('invalidates projections synchronously and strips tool markers when agent trust arrives', async () => {
+  const id = '!trust:example.test';
+  const sender = '@service:example.test';
+  const { mx } = setup(id);
+  const event = {
+    ...raw(id, '$tools', '🔧 read_file [1] Useful answer.'),
+    sender,
+    content: {
+      msgtype: 'm.text',
+      body: '🔧 read_file [1] Useful answer.',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>read_file</code> [1]<br>Useful answer.</p>',
+    },
+  };
+  vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+    events: [event],
+    roomScopeIds: new Set(),
+  });
+  vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockResolvedValue(
+    new Map([['$tools', event]])
+  );
+  const history = startRecallHistory(mx, 'recall-trust', vi.fn(), vi.fn(), vi.fn());
+  const text = () => [...history.entries.values()].map((entry) => entry.text);
+  try {
+    await vi.waitFor(() => expect(text()).toEqual(['🔧 read_file [1] Useful answer.']));
+    const original = [...history.entries.values()][0]!;
+    setKnownMindroomAgents(viewer, new Set([sender]));
+    expect(history.current(original)).toBe(false);
+    await vi.waitFor(() => expect(text()).toEqual(['Useful answer.']));
+    setKnownMindroomAgents(viewer, new Set());
+    await vi.waitFor(() => expect(text()).toEqual(['🔧 read_file [1] Useful answer.']));
+  } finally {
+    history.stop();
+    setKnownMindroomAgents(viewer, new Set());
   }
 });

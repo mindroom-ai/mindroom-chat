@@ -24,6 +24,7 @@ import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
+import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { sha256 } from '../lib/sha256';
@@ -84,7 +85,6 @@ export function startRecallHistory(
   const rooms = new Map<string, RoomScan>();
   const entries = new Map<string, RecallEntry>();
   let titles = 0;
-  let passages = 0;
   let limited = false;
   let ignored = new Set(mx.getIgnoredUsers());
   let scheduled = false;
@@ -103,7 +103,6 @@ export function startRecallHistory(
     scan.entries.delete(key);
     entries.delete(key);
     if (entry.kind === 'title') titles--;
-    else passages--;
     entry.sourceIds.forEach((id) => {
       const dependents = scan.dependents.get(id);
       dependents?.delete(key);
@@ -145,7 +144,7 @@ export function startRecallHistory(
     if (signal.aborted) return;
     rooms.forEach((scan, id) => {
       if (roomCurrent(scan)) return;
-      if (!recallRoomVisible(mx, scan.room) || scan.room.hasEncryptionStateEvent())
+      if (!recallRoomVisible(mx, scan.room))
         void purgeRecallVectors(sessionId, id).catch(() => undefined);
       dropRoom(scan);
     });
@@ -177,7 +176,6 @@ export function startRecallHistory(
         epoch: 0,
       };
       rooms.set(roomId, scan);
-      if (scan.encrypted) void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
       const titlesChanged = (redacted?: ReadonlySet<string>) => {
         if (!roomCurrent(scan)) return;
         const next = getThreadSummaryStateSnapshot(sessionId, roomId);
@@ -271,7 +269,6 @@ export function startRecallHistory(
         entries.set(entry.key, entry);
         scan.entries.add(entry.key);
         if (entry.kind === 'title') titles++;
-        else passages++;
         entry.sourceIds.forEach((id) => addTo(scan.dependents, id, entry.key));
         if (!entry.encrypted) onEntry(entry);
       }
@@ -378,6 +375,12 @@ export function startRecallHistory(
     // the lifecycle owner has queued a clear or closed an obsolete IDB connection.
     queueMicrotask(refreshRooms);
   });
+  const unregisterTrust = subscribeAgentTrust((roomId) => {
+    rooms.forEach((scan, id) => {
+      if (!roomId || id === roomId) dropRoom(scan);
+    });
+    refreshRooms();
+  }, mx);
   const onRoomData = () => refreshRooms();
   const onState = (event: MatrixEvent) => {
     if (
@@ -420,6 +423,7 @@ export function startRecallHistory(
     window.clearTimeout(retry);
     unregisterChanges();
     unregisterLease();
+    unregisterTrust();
     unregisterClient();
     mx.off(ClientEvent.Room, onRoomData);
     mx.off(ClientEvent.DeleteRoom, onRoomData);
@@ -453,7 +457,7 @@ export function startRecallHistory(
     coverage: (): RecallCoverage => ({
       rooms: rooms.size,
       titles,
-      passages,
+      passages: entries.size - titles,
       limited: limited || [...rooms.values()].some((room) => room.retryAt !== undefined),
       warming: scheduled,
       partial: [...rooms.values()].some((room) => !room.complete),

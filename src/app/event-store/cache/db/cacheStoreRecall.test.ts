@@ -37,6 +37,10 @@ it('charges one copy and rejects a revoked, changed or encrypted source without 
   };
   const proof = new Map([['$original', recallRawEvidence(original)!]]);
   expect(await writeRecallVectors(session, room, lease, proof, [record], () => true)).toBe(true);
+  let checks = 0;
+  await expect(
+    writeRecallVectors(session, room, lease, proof, [record], () => ++checks < 3)
+  ).resolves.toBe(false);
   const charged = await readSessionTotalCachedBytes(session);
   expect(charged).toBeGreaterThan(total);
   expect(await writeRecallVectors(session, room, lease, proof, [record], () => true)).toBe(true);

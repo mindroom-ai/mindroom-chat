@@ -1,7 +1,21 @@
 import 'fake-indexeddb/auto';
-import { createClient, MemoryStore, SyncState } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  RoomStateEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { bindRecallAccess, filterRecallObservations } from '../../cache/db/cacheStoreRecallAccess';
+import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
+import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreEvents';
+import {
+  readRecallVectorBlock,
+  recallRawEvidence,
+  writeRecallVectors,
+} from '../../cache/db/cacheStoreRecall';
 import { createSyncEngine } from '../syncEngine';
 
 const reader = '@reader:example.test';
@@ -114,6 +128,65 @@ it.each([false, true])(
     } finally {
       engine.stop();
       mx.stopClient();
+    }
+  }
+);
+
+it.each([false, true])(
+  'purges durable vectors without mounting search (already encrypted: %s)',
+  async (alreadyEncrypted) => {
+    const mx = createClient({
+      baseUrl: `https://encrypted-${alreadyEncrypted}.example.test`,
+      userId: reader,
+    });
+    const room = new Room(roomId, mx, reader);
+    mx.store.storeRoom(room);
+    const engine = createSyncEngine({ mx });
+    const session = engine.sessionId;
+    await saveRoomEventsToCacheCommitted(session, roomId, [original]);
+    const lease = captureCacheStoreWriteLease(session, roomId);
+    const proof = new Map([[original.event_id, recallRawEvidence(original)!]]);
+    expect(
+      await writeRecallVectors(
+        session,
+        roomId,
+        lease,
+        proof,
+        [
+          {
+            roomId,
+            key: 'key',
+            sourceIds: [original.event_id],
+            signature: 'model',
+            revision: 'digest',
+            scale: 1 / 127,
+            vector: Int8Array.of(127, 0),
+          },
+        ],
+        () => true
+      )
+    ).toBe(true);
+    const encrypt = () => {
+      const event = new MatrixEvent({
+        room_id: roomId,
+        event_id: '$encrypted',
+        type: 'm.room.encryption',
+        state_key: '',
+        content: { algorithm: 'm.megolm.v1.aes-sha2' },
+      });
+      room.currentState.setStateEvents([event]);
+      mx.emit(RoomStateEvent.Events, event, room.currentState, null);
+    };
+    if (alreadyEncrypted) encrypt();
+    engine.start();
+    try {
+      if (!alreadyEncrypted) encrypt();
+      expect(room.hasEncryptionStateEvent()).toBe(true);
+      await vi.waitFor(async () =>
+        expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([])
+      );
+    } finally {
+      engine.stop();
     }
   }
 );

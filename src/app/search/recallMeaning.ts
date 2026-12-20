@@ -20,6 +20,7 @@ import {
 import { splitRecallText } from './recallSources';
 
 const rowKey = (key: string, start: number) => JSON.stringify([key, start]);
+type Member = { entry: RecallEntry; start: number; end: number };
 const parseRowKey = (key: string) => JSON.parse(key) as [string, number];
 const DELAY = 700; // One background batch at a time, with separate capacity for a settled query.
 const metered = () =>
@@ -36,8 +37,8 @@ export function createRecallMeaning(
   connection?: { failed: (error: unknown) => void; succeeded: () => void; request: () => void }
 ) {
   const pending = new Map<string, RecallEntry>();
-  const completed = new Map<string, string>();
-  const roomReads = new Map<string, Promise<void>>();
+  const completed = new Map<string, Set<number>>();
+  let count = 0;
   const hot = new Map<string, CachedRecallVector>();
   const budget = window.matchMedia('(max-width: 600px)').matches
     ? 6 * 1024 * 1024
@@ -93,36 +94,6 @@ export function createRecallMeaning(
     indexing?.controller.abort();
     changed();
   };
-  const scanKnown = (roomId: string) => {
-    const existing = roomReads.get(roomId);
-    if (existing) return existing;
-    const scan = async () => {
-      let after: string | undefined;
-      try {
-        do {
-          // eslint-disable-next-line no-await-in-loop
-          const page = await readRecallVectorBlock(session, roomId, after);
-          if (!baseAuthority()) return;
-          for (const row of page.rows) {
-            if (
-              !provider ||
-              row.signature !== provider.signature ||
-              row.vector.length !== provider.dimensions
-            )
-              continue;
-            completed.set(row.key, row.revision);
-            remember(row);
-          }
-          after = page.next;
-        } while (after);
-      } catch {
-        limitCache();
-      }
-    };
-    const task = scan();
-    roomReads.set(roomId, task);
-    return task;
-  };
   const fill = async () => {
     if (!background() || indexing || queryCount || !provider) return;
     const batchProvider = provider;
@@ -134,40 +105,77 @@ export function createRecallMeaning(
     indexing = { controller, keys };
     const isCurrent = () =>
       background() && provider === batchProvider && !controller.signal.aborted;
-    const unique = [...pending.values()].slice(0, batchProvider.maxBatch);
-    let committed = false;
+    let updated = false;
+    const accept = (key: string, start: number, row: CachedRecallVector) => {
+      const starts = completed.get(key) ?? new Set<number>();
+      if (!starts.has(start)) {
+        count++;
+        updated = true;
+      }
+      starts.add(start);
+      completed.set(key, starts);
+      remember(row);
+    };
+
+    const select = () => {
+      const parts: Member[] = [];
+      for (const entry of pending.values()) {
+        if (!guard(entry)) {
+          forgetPending(entry);
+          continue;
+        }
+        const starts = completed.get(entry.key);
+        const missing = splitRecallText(entry.text).filter(({ start }) => !starts?.has(start));
+        if (!missing.length) forgetPending(entry);
+        for (const part of missing) {
+          parts.push({ entry, ...part });
+          if (parts.length === 256) return parts;
+        }
+      }
+      return parts;
+    };
     try {
-      await Promise.all([...new Set(unique.map((entry) => entry.roomId))].map(scanKnown));
-      if (!isCurrent()) return;
-      const members: { entry: RecallEntry; start: number; end: number }[] = [];
+      const missing: Member[] = [];
+      // Drain reusable disk vectors without spending the network batch cadence on each page.
+      while (isCurrent() && !queryCount && !missing.length && pending.size) {
+        const parts = select();
+        if (!parts.length) break;
+        // eslint-disable-next-line no-await-in-loop
+        const page = await readRecallVectorBlock(
+          session,
+          parts.map(({ entry, start }) => [entry.roomId, rowKey(entry.key, start)])
+        ).catch(() => {
+          if (isCurrent() && parts.some(({ entry }) => guard(entry))) limitCache();
+        });
+        if (!page || !isCurrent()) return;
+        const rows = new Map(page.rows.map((row) => [row.key, row]));
+        for (const part of parts) {
+          const { entry, start } = part;
+          if (!guard(entry)) continue;
+          const row = rows.get(rowKey(entry.key, start));
+          if (
+            row?.revision === entry.stamp &&
+            row.signature === batchProvider.signature &&
+            row.vector.length === batchProvider.dimensions
+          )
+            accept(entry.key, start, row);
+          else if (missing.length < batchProvider.maxBatch) missing.push(part);
+        }
+      }
+      const unique = [...new Set(missing.map(({ entry }) => entry))];
+      unique.forEach(({ key }) => keys.add(key));
       const proofs = await Promise.all(unique.map((entry) => history.evidence(entry))).catch(() => {
         if (isCurrent()) limitCache();
         return undefined;
       });
       if (!proofs || !isCurrent()) return;
-      unique.forEach((entry, i) => {
-        if (!guard(entry)) {
-          forgetPending(entry);
-          return;
-        }
-        if (!proofs[i]) {
-          forgetPending(entry);
-          return;
-        }
-        for (const part of splitRecallText(entry.text)) {
-          if (members.length === batchProvider.maxBatch) break;
-          if (completed.get(rowKey(entry.key, part.start)) !== entry.stamp)
-            members.push({ entry, ...part });
-        }
-        if (
-          !members.some((member) => member.entry === entry) &&
-          members.length < batchProvider.maxBatch
-        )
-          forgetPending(entry);
+      const admitted = new Map(unique.map((entry, i) => [entry, proofs[i]]));
+      unique.forEach((entry) => {
+        if (!admitted.get(entry)) forgetPending(entry);
       });
-      members.forEach(({ entry }) => keys.add(entry.key));
+      const members = missing.filter(({ entry }) => admitted.get(entry));
       const canSend = () => isCurrent() && members.every(({ entry }) => guard(entry));
-      if (!members.length || !canSend()) return;
+      if (!members.length || queryCount || !canSend()) return;
       const vectors = await batchProvider.embed(
         'document',
         members.map(({ entry, start, end }) => entry.text.slice(start, end)),
@@ -210,11 +218,7 @@ export function createRecallMeaning(
               return;
             }
             if (!canSend()) return;
-            committed = true;
-            rows.forEach((row) => {
-              completed.set(row.key, row.revision);
-              remember(row);
-            });
+            rows.forEach((row) => accept(entry.key, parseRowKey(row.key)[1], row));
           } catch {
             if (canSend()) limitCache();
           }
@@ -225,27 +229,13 @@ export function createRecallMeaning(
     } finally {
       indexing = undefined;
       if (!stopped) {
-        if (committed) changed();
+        if (updated) changed();
         schedule();
       }
     }
   };
   const schedule = () => {
-    if (
-      timer !== undefined ||
-      !pending.size ||
-      cacheLimited ||
-      stopped ||
-      !provider ||
-      indexing ||
-      queryCount ||
-      !baseAuthority() ||
-      document.hidden ||
-      metered()?.saveData ||
-      metered()?.type === 'cellular' ||
-      mx.getSyncState() !== SyncState.Syncing
-    )
-      return;
+    if (timer !== undefined || !pending.size || indexing || queryCount || !background()) return;
     timer = window.setTimeout(() => {
       timer = undefined;
       void fill();
@@ -260,7 +250,6 @@ export function createRecallMeaning(
     // A connectivity transition is one opportunity to reopen storage, not an automatic
     // retry loop for every document batch or keystroke while storage is unavailable.
     if (cacheLimited) {
-      roomReads.clear();
       cacheLimited = false;
     }
     connectivity();
@@ -282,11 +271,22 @@ export function createRecallMeaning(
     },
     failure,
     put: (entry: RecallEntry) => {
+      if (!guard(entry)) return;
       pending.set(entry.key, entry);
       schedule();
     },
     remove: (key: string) => {
       pending.delete(key);
+      const starts = completed.get(key);
+      if (starts) {
+        for (const start of starts) {
+          const id = rowKey(key, start);
+          bytes -= hot.get(id)?.vector.byteLength ?? 0;
+          hot.delete(id);
+        }
+        count -= starts.size;
+        completed.delete(key);
+      }
       if (indexing?.keys.has(key)) indexing.controller.abort();
     },
     stop: () => {
@@ -299,10 +299,13 @@ export function createRecallMeaning(
       window.removeEventListener('offline', connectivity);
       mx.off(ClientEvent.Sync, connectivity);
       resetHot();
+      pending.clear();
+      completed.clear();
+      count = 0;
     },
     status: () => ({
       state: state ?? (!navigator.onLine ? ('unavailable' as const) : undefined),
-      count: completed.size,
+      count,
       cacheLimited,
       ready: !!provider,
     }),
@@ -330,22 +333,35 @@ export function createRecallMeaning(
       signal: AbortSignal,
       publish: (ranks: RecallRank[]) => void
     ) => {
-      const pin = provider?.signature;
-      const allowed = () => baseAuthority() && pin === provider?.signature && !signal.aborted;
+      const model = provider;
+      const allowed = () => baseAuthority() && model === provider && !signal.aborted;
+      if (!model || !allowed()) return;
+      const entries = new Map(history.entries);
+      const eligible = (key: string) => {
+        const entry = entries.get(key);
+        return entry && guard(entry) ? entry : undefined;
+      };
       let best: (RecallRank & { score: number })[] = [];
       const score = async (rows: CachedRecallVector[]) => {
         if (!allowed()) return;
         const block = rows.flatMap((row): RecallVectorPart[] => {
-          if (row.signature !== pin) return [];
+          if (row.signature !== model.signature) return [];
           const [key, start] = parseRowKey(row.key);
-          const entry = history.entries.get(key);
-          if (!entry || !guard(entry) || entry.stamp !== row.revision) return [];
+          const entry = eligible(key);
+          if (!entry || entry.stamp !== row.revision) return [];
           return [{ key, start, revision: row.revision, scale: row.scale, vector: row.vector }];
         });
         if (block.length)
           best =
-            (await history.worker.send({ action: 'score', query, block, previous: best }))
-              ?.scores ?? best;
+            (
+              await history.worker.send({
+                action: 'score',
+                query,
+                block,
+                previous: best.filter(({ key }) => eligible(key)),
+              })
+            )?.scores ?? best;
+        best = best.filter(({ key }) => eligible(key));
         if (allowed()) publish(best);
       };
       const resident = [...hot.values()];
@@ -355,9 +371,7 @@ export function createRecallMeaning(
         await score(resident.slice(start, start + 256));
       }
       if (cacheLimited) return;
-      const rooms = new Set(
-        [...history.entries.values()].filter(guard).map((entry) => entry.roomId)
-      );
+      const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
       try {
         for (const roomId of rooms) {
           let after: string | undefined;

@@ -52,6 +52,8 @@ export const recallRawEvidence = (raw: Partial<IEvent> | undefined) => {
   ]);
 };
 
+const purges = new Map<string, Promise<void>>();
+
 const open = async (sessionId: string) => {
   const db = await openCacheStore(sessionId, false);
   if (!db?.objectStoreNames.contains(RECALL_VECTORS_STORE))
@@ -61,22 +63,40 @@ const open = async (sessionId: string) => {
 const roomRange = (roomId: string, after?: string) =>
   IDBKeyRange.bound([roomId, after ?? ''], [roomId, []], after !== undefined);
 
-export async function readRecallVectorBlock(sessionId: string, roomId: string, after?: string) {
+/** Ranking pages by room; indexing can check exact passage keys in one bounded transaction. */
+export async function readRecallVectorBlock(
+  sessionId: string,
+  requested: string | readonly (readonly [roomId: string, key: string])[],
+  after?: string
+) {
   const db = await open(sessionId);
+  await purges.get(sessionId);
   return new Promise<{ rows: CachedRecallVector[]; next?: string }>((resolve, reject) => {
     const transaction = db.transaction(RECALL_VECTORS_STORE);
-    const cursorRequest = transaction
-      .objectStore(RECALL_VECTORS_STORE)
-      .openCursor(roomRange(roomId, after));
+    const store = transaction.objectStore(RECALL_VECTORS_STORE);
     const rows: CachedRecallVector[] = [];
     let bytes = 0;
     let next: string | undefined;
+    const rowValue = (value: CachedRecallVector & { sources?: string[][] }) => {
+      const { sources: _sources, ...row } = value;
+      return row;
+    };
+    transaction.oncomplete = () => resolve({ rows, next });
+    transaction.onabort = () => reject(transaction.error);
+    if (typeof requested !== 'string') {
+      for (const key of requested) {
+        const get = store.get([...key]);
+        get.onsuccess = () => {
+          if (get.result) rows.push(rowValue(get.result));
+        };
+      }
+      return;
+    }
+    const cursorRequest = store.openCursor(roomRange(requested, after));
     cursorRequest.onsuccess = () => {
       const cursor = cursorRequest.result;
       if (!cursor) return;
-      const { sources: _sources, ...row } = cursor.value as CachedRecallVector & {
-        sources: string[][];
-      };
+      const row = rowValue(cursor.value);
       bytes += cost(row);
       if (rows.length && (rows.length >= 4000 || bytes > 4 * 1024 * 1024)) {
         next = rows.at(-1)?.key;
@@ -85,8 +105,6 @@ export async function readRecallVectorBlock(sessionId: string, roomId: string, a
       rows.push(row);
       cursor.continue();
     };
-    transaction.oncomplete = () => resolve({ rows, next });
-    transaction.onabort = () => reject(transaction.error);
   });
 }
 
@@ -110,6 +128,7 @@ export async function writeRecallVectors(
   )
     return false;
   const db = await open(sessionId);
+  await purges.get(sessionId);
   const changed = await new Promise<boolean>((resolve, reject) => {
     const transaction = db.transaction(
       [RECALL_VECTORS_STORE, EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE],
@@ -172,19 +191,18 @@ export async function writeRecallVectors(
       removed.onsuccess = verify;
     });
     transaction.oncomplete = () => resolve(accepted && current());
-    transaction.onabort = () =>
-      reject(transaction.error ?? new DOMException('Recall write canceled', 'AbortError'));
+    transaction.onabort = () => {
+      // An intentional stale-proof abort is not a failure of vector storage.
+      if (transaction.error) reject(transaction.error);
+      else resolve(false);
+    };
   });
   if (changed) maybeScheduleEvictionCheck(sessionId);
   return changed;
 }
 
 /** The history transaction has already committed. Optional cleanup cannot fail that write. */
-export async function purgeRecallVectors(
-  sessionId: string,
-  roomId?: string,
-  ids?: readonly string[]
-) {
+async function purge(sessionId: string, roomId?: string, ids?: readonly string[]) {
   const db = await open(sessionId);
   await new Promise<void>((resolve, reject) => {
     const txn = db.transaction([RECALL_VECTORS_STORE, ROOM_LEDGER_STORE], 'readwrite');
@@ -226,4 +244,14 @@ export async function purgeRecallVectors(
     txn.oncomplete = () => resolve();
     txn.onabort = () => reject(txn.error);
   });
+}
+
+// Publish the barrier before opening IDB so a reprojection cannot reuse rows about to be deleted.
+export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
+  const task = purge(sessionId, roomId, ids);
+  const pending = Promise.allSettled([purges.get(sessionId), task]).then(() => {
+    if (purges.get(sessionId) === pending) purges.delete(sessionId);
+  });
+  purges.set(sessionId, pending);
+  return task;
 }

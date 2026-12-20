@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/eventRepository';
+import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
+import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
+import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
+import * as disk from '../event-store/cache/db/cacheStoreRecall';
 import type { RecallEntry } from './recallHistory';
 import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
@@ -77,8 +82,8 @@ it('invalidates the provider after width drift and does not dispatch again', asy
   }
 });
 
-const documentRuntime = () => {
-  vi.useFakeTimers();
+const documentRuntime = (session = 'fixture', durable = false) => {
+  if (!durable) vi.useFakeTimers();
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const mx = createClient({ baseUrl: 'https://matrix.example' });
@@ -99,17 +104,25 @@ const documentRuntime = () => {
   const history = {
     entries: new Map([[entry.key, entry]]),
     worker: { stop: vi.fn(), send: vi.fn() },
-    current: () => true,
+    current: (candidate: RecallEntry): boolean => history.entries.get(candidate.key) === candidate,
     evidence: vi.fn(async () => ({
-      lease: { sessionId: 'fixture', roomId: entry.roomId, generation: 0, roomGeneration: 0 },
-      proof: new Map([['$one', 'proof']]),
+      lease: captureCacheStoreWriteLease(session, entry.roomId),
+      proof: new Map([['$one', durable ? disk.recallRawEvidence(raw)! : 'proof']]),
     })),
   };
   const changed = vi.fn();
-  const runtime = createRecallMeaning(mx, 'fixture', history, () => true, changed, vi.fn());
+  const raw = {
+    event_id: entry.eventId,
+    room_id: entry.roomId,
+    sender: entry.sender,
+    origin_server_ts: entry.timestamp,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: entry.text },
+  };
+  const runtime = createRecallMeaning(mx, session, history, () => true, changed, vi.fn());
   const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
   runtime.ready(testProvider(embed));
-  return { runtime, entry, changed, embed };
+  return { runtime, entry, changed, embed, history, raw };
 };
 
 it.each(['read', 'quota'])(
@@ -143,7 +156,7 @@ it.each(['native', 'external'])(
   'sends only projected %s call notes to the shared document input',
   async (source) => {
     vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
-    const { runtime, entry, embed } = documentRuntime();
+    const { runtime, entry, embed, history } = documentRuntime();
     const mx = createClient({ baseUrl: 'https://matrix.example', userId: entry.sender });
     const room = new Room(entry.roomId, mx, entry.sender);
     const root = new MatrixEvent({
@@ -167,7 +180,11 @@ it.each(['native', 'external'])(
         content: { msgtype: 'm.text', format: 'org.matrix.custom.html', ...content },
       });
       const projected = projectRecallMessage(room, event, [], inThread, new Set());
-      if (projected) runtime.put(Object.assign(entry, projected));
+      if (projected) {
+        const current = Object.assign(entry, projected);
+        history.entries.set(current.key, current);
+        runtime.put(current);
+      }
     };
     try {
       put({
@@ -208,3 +225,137 @@ it.each(['native', 'external'])(
     }
   }
 );
+
+it.each(['purge', 'clear'] as const)(
+  'drops cold vector coverage and reindexes identical content after a real %s',
+  async (operation) => {
+    const session = `vectors-${operation}`;
+    const { runtime, entry, embed, history, raw } = documentRuntime(session, true);
+    const put = (candidate: RecallEntry) => {
+      history.entries.set(candidate.key, candidate);
+      runtime.put(candidate);
+    };
+    const remove = () => {
+      history.entries.delete(entry.key);
+      runtime.remove(entry.key);
+    };
+    vi.mocked(readRecallVectorBlock).mockImplementation(disk.readRecallVectorBlock);
+    vi.mocked(writeRecallVectors).mockImplementation(disk.writeRecallVectors);
+    const rows = async () => (await disk.readRecallVectorBlock(session, entry.roomId)).rows;
+    try {
+      await saveRoomEventsToCacheCommitted(session, entry.roomId, [raw]);
+      const stored = {
+        roomId: entry.roomId,
+        key: JSON.stringify([entry.key, 0]),
+        signature: 'fixture',
+        revision: entry.stamp,
+        sourceIds: entry.sourceIds,
+        vector: Int8Array.of(127, 0),
+        scale: 1 / 127,
+      };
+      const { lease, proof } = await history.evidence();
+      await disk.writeRecallVectors(session, entry.roomId, lease, proof, [stored], () => true);
+      put(entry);
+      await vi.waitFor(() => expect(runtime.status().count).toBe(1), { timeout: 2_000 });
+      expect(embed).not.toHaveBeenCalled();
+      remove();
+      expect(runtime.status().count).toBe(0);
+      put({ ...entry });
+      await vi.waitFor(() => expect(runtime.status().count).toBe(1), { timeout: 2_000 });
+      expect(embed).not.toHaveBeenCalled();
+
+      remove();
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      if (operation === 'clear') {
+        await clearRoomCachedContent(session, entry.roomId);
+        await saveRoomEventsToCacheCommitted(session, entry.roomId, [raw]);
+      } else {
+        const purged = disk.purgeRecallVectors(session);
+        expect(await rows()).toEqual([]);
+        await purged;
+      }
+      expect(await rows()).toEqual([]);
+      put({ ...entry });
+      expect(runtime.status().count).toBe(0);
+      expect(embed).not.toHaveBeenCalled();
+      online.mockReturnValue(true);
+      await runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
+      expect(history.worker.send).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(runtime.status().count).toBe(1), { timeout: 2_000 });
+      expect(embed).toHaveBeenCalledOnce();
+      expect((await rows()).map((row) => ({ ...row, vector: [...row.vector] }))).toEqual([
+        { ...stored, vector: [127, 0] },
+      ]);
+      expect(runtime.status()).toMatchObject({ count: 1, cacheLimited: false });
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
+it('does not score a cold page read for a dropped projection even if identical content returns', async () => {
+  const { runtime, entry, history } = documentRuntime();
+  type Page = Awaited<ReturnType<typeof readRecallVectorBlock>>;
+  let resolve!: (page: Page) => void;
+  const promise = new Promise<Page>((done) => {
+    resolve = done;
+  });
+  vi.mocked(readRecallVectorBlock).mockReturnValueOnce(promise);
+  try {
+    const ranking = runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
+    history.entries.delete(entry.key);
+    runtime.remove(entry.key);
+    const replacement = { ...entry };
+    history.entries.set(entry.key, replacement);
+    runtime.put(replacement);
+    resolve({
+      rows: [
+        {
+          roomId: entry.roomId,
+          key: JSON.stringify([entry.key, 0]),
+          signature: 'fixture',
+          revision: entry.stamp,
+          sourceIds: entry.sourceIds,
+          vector: Int8Array.of(127, 0),
+          scale: 1 / 127,
+        },
+      ],
+    });
+    await ranking;
+    expect(history.worker.send).not.toHaveBeenCalled();
+  } finally {
+    runtime.stop();
+  }
+});
+
+it('reclaims a page of unchanged disk passages in one read before the next dispatch tick', async () => {
+  const { runtime, entry, embed, history } = documentRuntime();
+  const batch = Array.from({ length: 12 }, (_, i) => ({ ...entry, key: `entry-${i}` }));
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({
+    rows: batch.map(({ roomId, key, stamp, sourceIds }) => ({
+      roomId,
+      key: JSON.stringify([key, 0]),
+      signature: 'fixture',
+      revision: stamp,
+      sourceIds,
+      vector: Int8Array.of(127, 0),
+      scale: 1 / 127,
+    })),
+  });
+  try {
+    batch.forEach((item) => {
+      history.entries.set(item.key, item);
+      runtime.put(item);
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(runtime.status().count).toBe(batch.length);
+    expect(readRecallVectorBlock).toHaveBeenCalledExactlyOnceWith(
+      'fixture',
+      batch.map(({ roomId, key }) => [roomId, JSON.stringify([key, 0])])
+    );
+    expect(embed).not.toHaveBeenCalled();
+  } finally {
+    runtime.stop();
+  }
+});
