@@ -65,6 +65,9 @@ export type CallProblem =
 export type CallDeviceKind = 'audioinput' | 'videoinput' | 'audiooutput';
 export type CallDevices = Partial<Record<CallDeviceKind, string>>;
 
+const cameraConstraints = (deviceId?: string): MediaTrackConstraints =>
+  deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' };
+
 type InputKind = 'microphone' | 'camera';
 
 const unmutedInputTrack = (publication: LocalTrackPublication | undefined) =>
@@ -761,6 +764,8 @@ export class RoomCall {
     // a leave or another failure this is the teardown's own disconnect.
     [RoomEvent.Disconnected]: (reason) => this.onMediaDisconnected(reason),
     [RoomEvent.ActiveDeviceChanged]: (kind, deviceId) => {
+      // The agent's video publication is a canvas, not a physical camera preference.
+      if (kind === 'videoinput' && this.isAgentCall()) return;
       this.update({ devices: { ...this.state.devices, [kind]: deviceId } });
       // A switched microphone is a new media track.
       this.refresh();
@@ -1440,8 +1445,7 @@ export class RoomCall {
       !this.shareAvailability().agentCameraAvailable
     )
       return Promise.resolve();
-    const device = this.state.devices.videoinput;
-    return this.shareWithAgent(device ? { deviceId: { exact: device } } : { facingMode: 'user' });
+    return this.shareWithAgent(cameraConstraints(this.state.devices.videoinput));
   }
 
   flipAgentCamera() {
@@ -1602,13 +1606,18 @@ export class RoomCall {
 
   async setDevice(kind: CallDeviceKind, deviceId: string) {
     if (this.stopped) return;
-    const op = (this.switchOps[kind] += 1);
-    this.update({ devices: { ...this.state.devices, [kind]: deviceId } });
     if (kind === 'videoinput' && this.isAgentCall()) {
-      if (deviceId && this.state.visualSource === 'camera' && this.state.copilotShare)
-        await this.copilot?.switchCamera({ deviceId: { exact: deviceId } });
+      if (this.state.visualSource === 'camera') {
+        const share = this.copilot;
+        if (!share || !this.state.copilotShare) return;
+        if (!(await share.switchCamera(cameraConstraints(deviceId))) || this.copilot !== share)
+          return;
+      }
+      this.update({ devices: { ...this.state.devices, videoinput: deviceId } });
       return;
     }
+    const op = (this.switchOps[kind] += 1);
+    this.update({ devices: { ...this.state.devices, [kind]: deviceId } });
     const media = this.media;
     if (!media) return;
     const switched = await media.switchActiveDevice(kind, deviceId).catch(() => null);

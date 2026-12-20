@@ -177,9 +177,11 @@ export class CopilotShare {
   }
 
   async switchCamera(selection: MediaTrackConstraints) {
-    if (!this.camera || !this.check()) return;
+    if (!this.camera || !this.check()) return false;
     const stream = await this.camera.open(selection);
-    if (stream && this.check()) this.options.preview(stream, this.camera.facingMode);
+    if (!stream || !this.check()) return false;
+    this.options.preview(stream, this.camera.facingMode);
+    return true;
   }
 
   flipCamera() {

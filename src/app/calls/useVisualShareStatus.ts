@@ -37,5 +37,5 @@ export function useVisualShareStatus(state: CallState) {
         ? 'featureUi.calls.panel.shareCancel'
         : 'featureUi.call.controls.stopScreenshare'
   );
-  return { text, stopLabel };
+  return { source, text, stopLabel };
 }

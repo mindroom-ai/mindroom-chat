@@ -153,7 +153,7 @@ export type BarContent = {
   faces?: ReactNode;
   status?: string;
   controls?: ReactNode;
-  visual?: { text: string; stopLabel: string; camera: boolean; stop: () => void };
+  visual?: { source?: string; text: string; stopLabel: string; camera: boolean; stop: () => void };
   closes?: boolean;
 };
 
@@ -250,7 +250,13 @@ export function CallViewChrome(props: CallViewChromeProps) {
     >
       {frame?.bar ? (
         <div ref={handleRef} className={css.Bar} {...frame.handleProps}>
-          {bar?.faces}
+          {bar?.visual?.source ? (
+            <Text size="L400" className={css.BarVisualSource} aria-hidden="true">
+              {bar.visual.source}
+            </Text>
+          ) : (
+            bar?.faces
+          )}
           {heading}
           {bar?.visual && (
             <TitleButton

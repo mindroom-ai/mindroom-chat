@@ -111,15 +111,18 @@ vi.mock('./callStore', async (importOriginal) => ({
 vi.mock('./CallControls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./CallControls')>()),
   DeviceControl: ({
+    cameraDisabled,
     chosen,
     onChoose,
   }: {
+    cameraDisabled?: boolean;
     chosen: CallDevices;
     onChoose: (kind: CallDeviceKind, deviceId: string) => void;
   }) => (
     <button
       type="button"
       aria-label="Settings"
+      data-camera-disabled={cameraDisabled || undefined}
       data-microphone={chosen.audioinput}
       onClick={() => onChoose('audioinput', 'second-mic')}
     />
@@ -885,6 +888,19 @@ describe('the control bar', () => {
     expect(hasVisibleStop()).toBe(true);
   });
 
+  it('keeps the camera menu choice disabled during startup and available after confirmation', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, visualSource: 'camera', copilotStatus: 'selecting' };
+    const { rerender } = renderPanel();
+    expect(button('Settings')?.getAttribute('data-camera-disabled')).toBe('true');
+    calls.state = { ...calls.state, copilotStatus: 'publishing' };
+    rerender(panel());
+    expect(button('Settings')?.getAttribute('data-camera-disabled')).toBe('true');
+    calls.state = { ...calls.state, copilotStatus: undefined, copilotShare: share };
+    rerender(panel());
+    expect(button('Settings')?.hasAttribute('data-camera-disabled')).toBe(false);
+  });
+
   it('names the whole display in both views, without offering desktop control', () => {
     agentCall({ roomId: room.roomId });
     calls.state = {
@@ -898,6 +914,7 @@ describe('the control bar', () => {
     expect(screen.getByText('OpenAI live view: whole display')).toBeTruthy();
     expect(button('Allow live desktop actions')).toBeNull();
     rerender(panel({ frame: frame(true) }));
+    expect(screen.getByText('whole display').getAttribute('aria-hidden')).toBe('true');
     expect(screen.getByText('OpenAI live view: whole display')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop Screenshare' }));
     expect(setScreenShare).toHaveBeenLastCalledWith(false);

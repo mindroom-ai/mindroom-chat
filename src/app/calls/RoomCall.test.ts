@@ -1332,9 +1332,10 @@ describe('RoomCall microphone track', () => {
     // Another microphone: LiveKit keeps its track and swaps the media track inside it.
     publication.track.mediaStreamTrack = MIC_B;
     media.emit('ActiveDeviceChanged', 'audioinput', 'usb-mic');
+    media.emit('ActiveDeviceChanged', 'videoinput', 'usb-camera');
     expect(call.getState()).toMatchObject({
       microphoneTrack: MIC_B,
-      devices: { audioinput: 'usb-mic' },
+      devices: { audioinput: 'usb-mic', videoinput: 'usb-camera' },
     });
 
     // The same microphone opened again (its track had ended) is a new media track too.
@@ -3588,6 +3589,124 @@ describe('agent-only screen publishing', () => {
       await call.leave();
     }
   );
+
+  async function cameraFixture() {
+    const f = await fixture(false);
+    const { media, publication, session, publishTrack, unpublishTrack } = f;
+    session.setMemberships([
+      membership(ME, DEVICE),
+      membership(OTHER, OTHER_DEVICE, 1, { ...hint, 'io.mindroom.native_camera': true }),
+    ]);
+    Object.assign(publication, { source: 'camera', trackName: `mindroom.camera.v1:${shareId}` });
+    publishTrack.mockImplementation(async () => {
+      media.localParticipant.trackPublications.set('camera', publication);
+      media.emit('LocalTrackPublished', publication);
+      // LiveKit also reports the generated canvas as its active video input.
+      media.emit('ActiveDeviceChanged', 'videoinput', 'canvas-input');
+      return publication;
+    });
+    unpublishTrack.mockImplementation(async () => {
+      media.localParticipant.trackPublications.delete('camera');
+      media.emit('LocalTrackUnpublished', publication);
+    });
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(shareId);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(2);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(640);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(480);
+    return { ...f, confirm: { type: 'click', isTrusted: true } as Event };
+  }
+
+  it.each([undefined, 'physical-camera'])(
+    'reapproves the same camera preference after a canvas device notification (%s)',
+    async (preference) => {
+      const { call, confirm, liveReply, media, publication, publishTrack } = await cameraFixture();
+      const nextId = 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285';
+      const first = syntheticCamera('user');
+      const next = syntheticCamera('user');
+      const expected = preference ? { deviceId: { exact: preference } } : { facingMode: 'user' };
+      const open = vi.fn(async ({ video }: MediaStreamConstraints) => {
+        const id = typeof video === 'object' ? video.deviceId : undefined;
+        if (id && !(typeof id === 'object' && 'exact' in id && id.exact === preference))
+          throw new DOMException('Not a camera', 'OverconstrainedError');
+        return first.track.stop.mock.calls.length ? next.stream : first.stream;
+      });
+      vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
+      if (preference) await call.setDevice('videoinput', preference);
+      await call.startAgentCamera(confirm);
+      liveReply('ready', { source: 'camera' });
+      await settle();
+      liveReply('ack', { source: 'camera' });
+      await settle();
+      expect(call.getState().copilotShare?.trackSid).toBe(publication.trackSid);
+      media.emit('ActiveDeviceChanged', 'audioinput', 'usb-mic');
+      call.stopAgentVisualShare();
+      expect(first.track.stop).toHaveBeenCalledOnce();
+
+      vi.mocked(crypto.randomUUID).mockReturnValue(nextId);
+      Object.assign(publication, {
+        trackName: `mindroom.camera.v1:${nextId}`,
+        trackSid: 'TR_next',
+      });
+      await call.startAgentCamera(confirm);
+      expect(open.mock.calls).toEqual([
+        [{ audio: false, video: expected }],
+        [{ audio: false, video: expected }],
+      ]);
+      expect(call.getState().devices).toEqual({
+        audioinput: 'usb-mic',
+        ...(preference && { videoinput: preference }),
+      });
+      expect(call.getState().cameraPreview).toBe(next.stream);
+      expect(publishTrack).toHaveBeenCalledTimes(2);
+      await call.leave();
+    }
+  );
+
+  it('locks camera selection while opening or waiting for Ready and ACK', async () => {
+    const { call, confirm, ctx, liveReply, publishTrack } = await cameraFixture();
+    const first = syntheticCamera('user');
+    const next = syntheticCamera('environment');
+    const permission = pending<typeof first.stream>();
+    const replacement = pending<typeof next.stream>();
+    const open = vi
+      .fn()
+      .mockReturnValueOnce(permission.promise)
+      .mockReturnValueOnce(replacement.promise);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: open } });
+    await call.setDevice('videoinput', 'first-camera');
+    const starting = call.startAgentCamera(confirm);
+    await call.setDevice('videoinput', 'other-camera');
+    expect(call.getState().devices.videoinput).toBe('first-camera');
+    permission.resolve(first.stream);
+    await starting;
+
+    await call.setDevice('videoinput', 'other-camera');
+    expect(call.getState().devices.videoinput).toBe('first-camera');
+    expect(ctx.drawImage).not.toHaveBeenCalled();
+    liveReply('ready', { source: 'camera' });
+    await settle();
+    expect(ctx.drawImage).toHaveBeenCalled();
+    await call.setDevice('videoinput', 'other-camera');
+    expect(call.getState().devices.videoinput).toBe('first-camera');
+    expect(call.getState().cameraPreview).toBe(first.stream);
+    expect(open).toHaveBeenCalledOnce();
+
+    liveReply('ack', { source: 'camera' });
+    await settle();
+    const switching = call.setDevice('videoinput', 'other-camera');
+    expect(open).toHaveBeenLastCalledWith({
+      audio: false,
+      video: { deviceId: { exact: 'other-camera' } },
+    });
+    expect(call.getState().devices.videoinput).toBe('first-camera');
+    replacement.resolve(next.stream);
+    await switching;
+    expect(call.getState().devices.videoinput).toBe('other-camera');
+    expect(call.getState().cameraPreview).toBe(next.stream);
+    expect(publishTrack).toHaveBeenCalledOnce();
+    await call.leave();
+  });
 
   it('releases a camera granted after Stop without publishing or sending consent', async () => {
     const { call, session, publishTrack } = await nativeFixture();

@@ -508,6 +508,7 @@ function JoinedCall({
         />
         <TranscriptionControls room={call.room} />
         <DeviceControl
+          cameraDisabled={state.visualSource === 'camera' && !state.copilotShare}
           chosen={state.devices}
           onChoose={(kind, id) => void call.setDevice(kind, id)}
         />
