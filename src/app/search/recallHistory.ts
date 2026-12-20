@@ -201,7 +201,10 @@ export function startRecallHistory(
   };
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
-    const initial = await scan.sources.adapt(ids, await scan.sources.read(ids));
+    const privateEdits = new Map<string, MatrixEvent>();
+    const load = async (needed: string[]) =>
+      scan.sources.adapt(needed, await scan.sources.read(needed), privateEdits);
+    const initial = await load(ids);
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     const { dirty, candidates } = await projectRecallBatch(
       scan.projection,
@@ -211,8 +214,9 @@ export function startRecallHistory(
       scan.winners,
       ignored,
       mx,
-      async (needed) => scan.sources.adapt(needed, await scan.sources.read(needed)),
-      (source) => readDownloadedLongText(sessionId, source)
+      load,
+      (source) => readDownloadedLongText(sessionId, source),
+      privateEdits
     );
     const requeue = () => {
       if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));

@@ -39,7 +39,8 @@ export async function projectRecallBatch(
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
-  readSidecar?: RecallSidecarReader
+  readSidecar?: RecallSidecarReader,
+  privateEdits?: ReadonlyMap<string, MatrixEvent>
 ) {
   const dirty = new Set(ids);
   for (const id of ids) {
@@ -91,8 +92,13 @@ export async function projectRecallBatch(
   });
   await collect(needed);
   const candidates: RecallDocument[] = [];
-  const editsFor = (id: string) =>
-    [...(projection.edits.get(id) ?? [])].flatMap((editId) => events.get(editId) ?? []);
+  const editsFor = (id: string) => {
+    const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
+      (editId) => events.get(editId) ?? []
+    );
+    const bundled = privateEdits?.get(id);
+    return bundled ? [...standalone, bundled] : standalone;
+  };
   for (const id of dirty) {
     const event = events.get(id);
     const message =

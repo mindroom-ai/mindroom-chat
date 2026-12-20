@@ -400,7 +400,13 @@ it.each(['message', 'reply'] as const)(
   }
 );
 
-it.each(['key', 'superseded', 'standalone'] as const)(
+it.each([
+  'key',
+  'superseded',
+  'standalone',
+  'original unlocks first',
+  'initially unlocked',
+] as const)(
   'reprojects locked SDK events and edits without indexing old text (%s)',
   async (scenario) => {
     const roomId = '!bundled:example.test';
@@ -439,6 +445,7 @@ it.each(['key', 'superseded', 'standalone'] as const)(
       return copy;
     };
     const liveParent = new MatrixEvent(original);
+    if (scenario === 'initially unlocked') decryptParent(liveParent);
     const liveEdit = new MatrixEvent(wire);
     await room!.addLiveEvents(scenario === 'standalone' ? [liveParent, liveEdit] : [liveParent], {
       addToState: false,
@@ -467,11 +474,14 @@ it.each(['key', 'superseded', 'standalone'] as const)(
       ),
       roomScopeIds: new Set(),
     });
-    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
-      async (_session, _room, ids) =>
-        new Map(ids.flatMap((id) => (durable.has(id) ? [[id, durable.get(id)!] as const] : [])))
-    );
+    const reads = vi
+      .spyOn(repository, 'loadCachedEventsAcrossRoomScopes')
+      .mockImplementation(
+        async (_session, _room, ids) =>
+          new Map(ids.flatMap((id) => (durable.has(id) ? [[id, durable.get(id)!] as const] : [])))
+      );
     let editCopy: MatrixEvent | undefined;
+    let parentCopy: MatrixEvent | undefined;
     let keyArrived = false;
     vi.spyOn(repository, 'decryptDetachedEvents').mockImplementation(async (_client, copies) => {
       for (const copy of copies) {
@@ -481,7 +491,10 @@ it.each(['key', 'superseded', 'standalone'] as const)(
           editCopy = copy;
           if (keyArrived) decryptEdit(copy);
         }
-        if (copy.getId() === '$original') decryptParent(copy);
+        if (copy.getId() === '$original') {
+          parentCopy = copy;
+          if (scenario !== 'original unlocks first') decryptParent(copy);
+        }
       }
     });
     const send = vi.fn();
@@ -525,6 +538,26 @@ it.each(['key', 'superseded', 'standalone'] as const)(
         );
         return;
       }
+      if (scenario === 'original unlocks first') {
+        reads.mockClear();
+        decryptParent(liveParent);
+        mx.emit(MatrixEventEvent.Decrypted, liveParent);
+        await vi.waitFor(() => {
+          expect(reads).toHaveBeenCalledWith(
+            'fixture',
+            roomId,
+            [original.event_id],
+            undefined,
+            true
+          );
+          expect(history.coverage().warming).toBe(false);
+        });
+        expect([...history.entries.values()].map(({ text }) => text)).toEqual([
+          'Unchanged private text',
+        ]);
+        expect(history.coverage().missingKeys).toBe(true);
+        expect(editCopy).toBe(pending);
+      }
       keyArrived = true;
       decryptEdit(pending);
       pending.emit(MatrixEventEvent.Decrypted, pending);
@@ -539,11 +572,47 @@ it.each(['key', 'superseded', 'standalone'] as const)(
         )
       );
       expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
-      expect(liveParent.getClearContent()).toBeNull();
+      if (scenario === 'original unlocks first') {
+        expect(parentCopy?.getClearContent()).toBeNull();
+        expect(parentCopy?.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      }
+      if (scenario === 'initially unlocked') expect(parentCopy).toBeUndefined();
+      expect(history.coverage().missingKeys).toBe(false);
+      expect([...history.entries.values()].map(({ text }) => text).sort()).toEqual([
+        'Current private text',
+        'Unchanged private text',
+      ]);
+      expect(liveParent.getClearContent()).toEqual(
+        scenario === 'original unlocks first' || scenario === 'initially unlocked'
+          ? clear.content
+          : null
+      );
       expect(liveParent.replacingEvent()).toBeNull();
       expect(liveEdit.getClearContent()).toBeNull();
       expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
       expect(JSON.stringify(rows)).not.toContain('Current private text');
+      if (scenario === 'initially unlocked') {
+        const content = { msgtype: 'm.text', body: 'Newer live revision' };
+        liveParent.makeReplaced(
+          new MatrixEvent({
+            ...raw(roomId, '$newer-live', ''),
+            origin_server_ts: 3,
+            content: { ...content, 'm.new_content': content, 'm.relates_to': relation },
+          })
+        );
+        mx.emit(MatrixEventEvent.Decrypted, liveParent);
+        await vi.waitFor(() =>
+          expect([...history.entries.values()]).toContainEqual(
+            expect.objectContaining({
+              revision: '$newer-live',
+              text: 'Newer live revision',
+              encrypted: true,
+            })
+          )
+        );
+        expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
+        return;
+      }
       durable.set(original.event_id, original);
       durable.delete(wire.event_id);
       cacheChanges.notifyHistoryCacheChange('fixture', {

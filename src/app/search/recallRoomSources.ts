@@ -25,7 +25,12 @@ import {
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 
 /** Own only private wrappers awaiting a key, or awaiting reprojection after a key arrives. */
-function watchDecryptions(mx: MatrixClient, current: () => boolean, changed: (id: string) => void) {
+function watchDecryptions(
+  mx: MatrixClient,
+  current: () => boolean,
+  changed: (id: string) => void,
+  liveParent: (id: string) => MatrixEvent | undefined
+) {
   const pending = new Map<
     string,
     { copies: readonly [MatrixEvent, MatrixEvent?]; release: () => void }
@@ -41,21 +46,24 @@ function watchDecryptions(mx: MatrixClient, current: () => boolean, changed: (id
     stop: () => pending.forEach((_entry, id) => forget(id)),
     read: async (id: string, copy: MatrixEvent, edit?: MatrixEvent) => {
       const previous = pending.get(id)?.copies;
-      const copies = [copy, edit] as const;
+      const copies: readonly [MatrixEvent, MatrixEvent?] = [copy, edit];
+      const waiting = ([parent, replacement]: typeof copies) =>
+        (!liveParent(id) && isUndecrypted(parent)) || !!(replacement && isUndecrypted(replacement));
       if (
         previous &&
         copies.every((event, index) => arePlainValuesEqual(previous[index]?.event, event?.event))
       ) {
-        if (!previous.some((event) => event && isUndecrypted(event))) forget(id);
+        if (!waiting(previous)) forget(id);
         return previous;
       }
       forget(id);
       if (!current()) return copies;
-      const encrypted = copies.filter((event): event is MatrixEvent => !!event?.isEncrypted());
+      const encrypted = [liveParent(id) ? undefined : copy, edit].filter(
+        (event): event is MatrixEvent => !!event?.isEncrypted()
+      );
       const controller = new AbortController();
-      const waiting = () => encrypted.some(isUndecrypted);
       const onDecrypted = () => {
-        if (pending.get(id)?.copies === copies && current() && !waiting()) changed(id);
+        if (pending.get(id)?.copies === copies && current() && !waiting(copies)) changed(id);
       };
       pending.set(id, {
         copies,
@@ -67,7 +75,7 @@ function watchDecryptions(mx: MatrixClient, current: () => boolean, changed: (id
       // Initial decryption is part of the current read. Only a later key needs a new pass.
       await decryptDetachedEvents(mx, encrypted, controller.signal);
       if (pending.get(id)?.copies === copies) {
-        if (!current() || !waiting()) forget(id);
+        if (!current() || !waiting(copies)) forget(id);
         else encrypted.forEach((event) => event.on(MatrixEventEvent.Decrypted, onDecrypted));
       }
       return copies;
@@ -86,7 +94,13 @@ export const createRecallRoomSources = (
 ) => {
   const { roomId } = room;
   const memberId = recallMembership(mx, room)?.getId();
-  const decryptions = watchDecryptions(mx, current, onDecrypted);
+  const liveParent = (id: string) => {
+    const live = room.findEventById(id);
+    return live?.isEncrypted() && !live.status && !live.isRedacted() && !isUndecrypted(live)
+      ? live
+      : undefined;
+  };
+  const decryptions = watchDecryptions(mx, current, onDecrypted, liveParent);
   let generation: string | null | undefined;
   const admit = (ids: readonly string[]) =>
     filterRecallObservations(sessionId, roomId, generation ?? null, ids);
@@ -104,7 +118,11 @@ export const createRecallRoomSources = (
       (await readRoomHistoryCoverage(sessionId, roomId, generation)).recallComplete,
     read: (ids: string[]) =>
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, undefined, true),
-    adapt: async (ids: string[], raw: Map<string, Partial<IEvent>>) => {
+    adapt: async (
+      ids: string[],
+      raw: Map<string, Partial<IEvent>>,
+      privateEdits: Map<string, MatrixEvent>
+    ) => {
       const rows = ids.map((id) => {
         const durable = raw.get(id);
         const live = room.findEventById(id);
@@ -131,33 +149,38 @@ export const createRecallRoomSources = (
             decryptions.forget(id);
             return;
           }
-          if (live && !live.status && !locked && (!wire || live.isEncrypted())) {
+          const readableLive =
+            live && !live.status && !locked && (!wire || live.isEncrypted()) ? live : undefined;
+          const editId = wire && bundleId(wire);
+          const allowed = () =>
+            editId &&
+            admitted.has(editId) &&
+            !removed.has(editId) &&
+            !isKnownRedactedEventId(room, editId);
+          if (readableLive && !allowed()) {
             decryptions.forget(id);
-            events.set(id, live);
-          } else if (wire) {
-            const copy = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
-            const editId = bundleId(wire);
-            const allowed = () =>
-              editId &&
-              admitted.has(editId) &&
-              !removed.has(editId) &&
-              !isKnownRedactedEventId(room, editId);
-            const bundle = allowed() ? getSerializedReplacementEvent(copy) : undefined;
-            const replaces = (edit: MatrixEvent) =>
-              edit.getRoomId() === roomId &&
-              !edit.isRedacted() &&
-              edit.isRelation(RelationType.Replace) &&
-              edit.getRelation()?.event_id === id;
-            const validBundle = bundle && replaces(bundle) ? bundle : undefined;
-            if (copy.isEncrypted() || validBundle) {
-              const [parent, edit] = await decryptions.read(id, copy, validBundle);
-              if (edit && allowed() && isUndecrypted(edit)) return;
-              if (edit && allowed() && replaces(edit)) parent.makeReplaced(edit);
-              events.set(id, parent);
-            } else {
-              decryptions.forget(id);
-              events.set(id, copy);
-            }
+            events.set(id, readableLive);
+            return;
+          }
+          if (!wire) return;
+          const copy = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
+          const bundle = allowed() ? getSerializedReplacementEvent(copy) : undefined;
+          const replaces = (edit: MatrixEvent) =>
+            edit.getRoomId() === roomId &&
+            !edit.isRedacted() &&
+            edit.isRelation(RelationType.Replace) &&
+            edit.getRelation()?.event_id === id;
+          if (bundle && replaces(bundle)) {
+            // Consider the detached edit separately, even after the SDK has unlocked the parent.
+            const [parent, edit] = await decryptions.read(id, copy, bundle);
+            if (edit && allowed() && replaces(edit)) privateEdits.set(id, edit);
+            events.set(id, liveParent(id) ?? parent);
+          } else if (copy.isEncrypted() && !readableLive) {
+            const [parent] = await decryptions.read(id, copy);
+            events.set(id, parent);
+          } else {
+            decryptions.forget(id);
+            events.set(id, readableLive ?? copy);
           }
         })
       );
