@@ -184,24 +184,41 @@ test('startup finds Live and resolved threads without opening their room', async
   await allThreads.click();
   await expect(card(activeTitle)).toBeVisible();
   await expect(card(resolvedTitle)).toBeVisible();
+  // A personal sidebar pin remains editable in All threads after the row leaves Live.
+  await card(activeTitle).click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  await menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
   await page.goBack();
   await expectListed();
 
-  // A personal sidebar pin remains editable after the thread leaves Live.
   const row = threadsSection.locator('[data-scroll-anchor]').filter({ hasText: activeTitle });
+  const open = row.getByRole('button', { name: /^Open thread:/ });
+  const ignore = row.getByRole('button', { name: 'Not for me', exact: true });
+  const resolve = row.getByRole('button', { name: 'Resolve', exact: true });
+  await expect(row.getByRole('button', { name: /^(Pin thread|Unpin thread)$/ })).toHaveCount(0);
+  const homeUrl = page.url();
+  await open.press('Tab');
+  await expect(ignore).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(resolve).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(ignore).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveCount(0);
+  await expect(page).toHaveURL(homeUrl);
+  await expect(threadsSection.getByRole('button', { name: 'Live threads' })).toBeFocused();
+
+  const notice = page.locator('[data-thread-ignore-undo="true"]');
+  await expect(notice).toContainText('Thread ignored — wakes on @mention or reply');
+  await notice.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(open).toBeVisible();
   await row.hover();
-  await row.getByRole('button', { name: 'Pin thread', exact: true }).click();
-  await expect(row.getByRole('button', { name: 'Unpin thread', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
-  await row.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await resolve.click();
   await expect(row).toHaveCount(0);
 
   await allThreads.click();
   await expect(card(activeTitle)).toHaveAccessibleName(/\bresolved\b/i);
   await card(activeTitle).click({ button: 'right' });
-  const menu = page.getByRole('menu', { name: 'Thread options' });
   const roomPin = menu.getByRole('menuitem', { name: 'Pin thread', exact: true });
   const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
   await expect(roomPin).toBeVisible();
