@@ -151,8 +151,12 @@ function DeviceMenu({ cameraDisabled, chosen, onChoose, requestClose, ref }: Dev
     >
       <div style={{ minHeight: 0, overflowY: 'auto' }}>
         {kinds.map((kind, kindIndex) => {
-          // The system default comes first; a device not chosen yet follows it.
-          const selected = chosen[kind] ?? devices[kind][0]?.deviceId;
+          // A facing-only choice cannot be matched to an enumerated camera.
+          const facing = kind === 'videoinput' ? chosen.cameraFacingMode : undefined;
+          const selected =
+            facing === 'user' || facing === 'environment'
+              ? chosen[kind] || undefined
+              : (chosen[kind] ?? devices[kind][0]?.deviceId);
           return (
             <Box
               key={kind}

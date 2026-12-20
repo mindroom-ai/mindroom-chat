@@ -63,12 +63,22 @@ export type CallProblem =
   | 'device';
 
 export type CallDeviceKind = 'audioinput' | 'videoinput' | 'audiooutput';
-export type CallDevices = Partial<Record<CallDeviceKind, string>>;
+export type CallDevices = Partial<Record<CallDeviceKind, string>> & {
+  cameraFacingMode?: 'user' | 'environment';
+};
 
-const cameraConstraints = (deviceId?: string, facing?: string): MediaTrackConstraints =>
-  deviceId
-    ? { deviceId: { exact: deviceId } }
-    : { facingMode: facing ? { exact: facing } : 'user' };
+const cameraConstraints = ({
+  videoinput,
+  cameraFacingMode,
+}: CallDevices): MediaTrackConstraints => {
+  if (typeof videoinput === 'string' && videoinput) return { deviceId: { exact: videoinput } };
+  return {
+    facingMode:
+      cameraFacingMode === 'user' || cameraFacingMode === 'environment'
+        ? { exact: cameraFacingMode }
+        : 'user',
+  };
+};
 
 type InputKind = 'microphone' | 'camera';
 
@@ -285,7 +295,6 @@ export class RoomCall {
 
   private keyProvider?: MatrixRtcKeyProvider;
   private copilot?: CopilotShare;
-  private flippedCameraFacing?: string;
   private localKeyInstalled: boolean | 'failed' = false;
   private sharedOutsideCall = false;
   private agentDevice?: string;
@@ -1448,9 +1457,7 @@ export class RoomCall {
       !this.shareAvailability().agentCameraAvailable
     )
       return Promise.resolve();
-    return this.shareWithAgent(
-      cameraConstraints(this.state.devices.videoinput, this.flippedCameraFacing)
-    );
+    return this.shareWithAgent(cameraConstraints(this.state.devices));
   }
 
   async flipAgentCamera() {
@@ -1462,9 +1469,13 @@ export class RoomCall {
     const settings = await share.switchCamera({ facingMode: { exact: target } });
     if (!settings || this.copilot !== share) return;
     const videoinput = settings.deviceId || undefined;
-    // When no device ID is exposed, keep the explicitly requested direction exact.
-    this.flippedCameraFacing = videoinput ? undefined : settings.facingMode || target;
-    this.update({ devices: { ...this.state.devices, videoinput } });
+    this.update({
+      devices: {
+        ...this.state.devices,
+        videoinput,
+        cameraFacingMode: videoinput ? undefined : target,
+      },
+    });
   }
 
   stopAgentVisualShare = () => this.copilot?.stop();
@@ -1625,11 +1636,15 @@ export class RoomCall {
       if (this.state.visualSource === 'camera') {
         const share = this.copilot;
         if (!share || !this.state.copilotShare) return;
-        if (!(await share.switchCamera(cameraConstraints(deviceId))) || this.copilot !== share)
+        if (
+          !(await share.switchCamera(cameraConstraints({ videoinput: deviceId }))) ||
+          this.copilot !== share
+        )
           return;
       }
-      this.flippedCameraFacing = undefined;
-      this.update({ devices: { ...this.state.devices, videoinput: deviceId } });
+      this.update({
+        devices: { ...this.state.devices, videoinput: deviceId, cameraFacingMode: undefined },
+      });
       return;
     }
     const op = (this.switchOps[kind] += 1);
