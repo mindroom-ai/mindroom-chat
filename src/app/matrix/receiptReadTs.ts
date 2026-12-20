@@ -13,6 +13,7 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
 import { isClientClosed, onClientClose } from './client/closeClient';
 import { readSavedReceiptEventTs } from './client/savedSyncReceipts';
+import { findReceiptKnownEvent, isDisplayOnlyKnownEvent } from './scopedKnownEvent';
 import {
   confirmedReceiptTarget,
   receiptTargetEvents,
@@ -74,12 +75,12 @@ const rememberReceipts = (
     const previous = kept.seen.get(key);
     const ts = typeof data.ts === 'number' ? data.ts : 0;
     if (previous && previous.ts > ts) continue;
-    const held = room.findEventById?.(eventId);
+    const held = findReceiptKnownEvent(room, eventId);
     if (threadId.startsWith('$')) {
       const thread = room.getThread?.(threadId);
       const find = threadTargetLookup(thread, (id) =>
         confirmedReceiptTarget(
-          thread?.findEventById?.(id) ?? (id === eventId ? held : room.findEventById?.(id))
+          thread?.findEventById?.(id) ?? (id === eventId ? held : findReceiptKnownEvent(room, id))
         )
       );
       const raw = find(eventId);
@@ -163,7 +164,8 @@ export const onReceiptProofHydrated = (mx: MatrixClient, notify: (roomId: string
 /** Capture evidence brought by timeline events or local cache hydration, never by reads. */
 export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
   const kept = namedEvents.get(room);
-  if (!kept?.asked.size || isClientClosed(room.client)) return;
+  if (!kept?.asked.size || isClientClosed(room.client) || isDisplayOnlyKnownEvent(room, event))
+    return;
   const targets = [...receiptTargetEvents(room.roomId, event)];
   const evidence: Parameters<typeof rememberThreadReceiptTargets>[2] = [];
   for (const target of targets) {
@@ -174,7 +176,7 @@ export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
         room.getThread(threadId),
         (id) =>
           targets.find((candidate) => candidate.event_id === id) ??
-          confirmedReceiptTarget(room.findEventById(id))
+          confirmedReceiptTarget(findReceiptKnownEvent(room, id))
       );
       evidence.push({ threadId, raw: target, find });
     }
@@ -195,7 +197,7 @@ const namedEventsOf = (room: Room): NamedEvents => {
   const countNamed = (eventId: string | undefined) => {
     if (!eventId || !kept.asked.has(eventId)) return;
     kept.version += 1;
-    const event = room.findEventById(eventId);
+    const event = findReceiptKnownEvent(room, eventId);
     if (event) kept.held.add(eventId);
     else kept.held.delete(eventId);
     return event;
@@ -215,7 +217,7 @@ const namedEventsOf = (room: Room): NamedEvents => {
     }
   });
   room.prependListener(RoomEvent.TimelineReset, () => {
-    const lost = [...kept.held].filter((eventId) => !room.findEventById(eventId));
+    const lost = [...kept.held].filter((eventId) => !findReceiptKnownEvent(room, eventId));
     if (lost.length === 0) return;
     lost.forEach((eventId) => kept.held.delete(eventId));
     kept.version += 1;
@@ -235,7 +237,7 @@ export type RoomReceiptLookup = {
 };
 
 const findRoomReceiptEvent = (room: Room, eventId: string, lookup?: RoomReceiptLookup) => {
-  if (!lookup || lookup.room !== room) return room?.findEventById?.(eventId);
+  if (!lookup || lookup.room !== room) return findReceiptKnownEvent(room, eventId);
   const { targets, stats } = lookup;
   const cached = targets.get(eventId);
   if (cached !== undefined) {
@@ -243,7 +245,7 @@ const findRoomReceiptEvent = (room: Room, eventId: string, lookup?: RoomReceiptL
     return cached;
   }
   const startedAt = stats ? performance.now() : 0;
-  const event = room.findEventById?.(eventId) ?? null;
+  const event = findReceiptKnownEvent(room, eventId) ?? null;
   if (stats) {
     stats.receipt_ms += performance.now() - startedAt;
     stats.receipt_lookups += 1;

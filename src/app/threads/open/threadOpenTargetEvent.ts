@@ -16,6 +16,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { isRecord } from '../../lib/isRecord';
+import { registerScopedKnownEvent } from '../../matrix/scopedKnownEvent';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
@@ -52,7 +53,7 @@ export const createThreadOpenTargetSession = ({
   const queue = (id: string) => {
     if (canQueue()) targets.queue({ threadId, eventId: id, highlight: true });
   };
-  let ownedTarget: MatrixEvent | undefined;
+  let releaseTarget: (() => void) | undefined;
 
   const canShowDetached = (id: string) => {
     if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
@@ -92,9 +93,8 @@ export const createThreadOpenTargetSession = ({
     if (hydrateError || !stillCurrent() || !isVisibleTarget(target)) return false;
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
-    const wasKnown = room.getKnownEvent(id);
-    const reply = room.addKnownEvent(target);
-    if (!wasKnown && room.getKnownEvent(id) === reply) ownedTarget = reply;
+    const { event: reply, release } = registerScopedKnownEvent(room, target);
+    releaseTarget = release ?? releaseTarget;
     if (!isVisibleTarget(reply)) return false;
     showDetachedTarget(reply);
     return true;
@@ -143,9 +143,6 @@ export const createThreadOpenTargetSession = ({
       }
       if (readRows().some(isVisibleTarget)) queue(targetId);
     },
-    cleanup: () => {
-      if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)
-        room.forgetKnownEvent(targetId);
-    },
+    cleanup: () => releaseTarget?.(),
   };
 };

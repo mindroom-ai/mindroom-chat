@@ -396,6 +396,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ...filters,
     alive,
     effectiveViewMode: viewMode,
+    eventId,
     focusEventInRoom: props.focusEventInRoom,
     hasMindroomAgents,
     hasPendingThreadOrigin,

@@ -103,6 +103,7 @@ export const useRoomEventOpenController = (opts: {
   alive: () => boolean;
   cancelThreadBottomSettle?: () => void;
   effectiveViewMode: RoomViewMode;
+  eventId?: string;
   focusEventInRoom?: boolean;
   hasMindroomAgents?: boolean;
   hasPendingThreadOrigin?: (eventId: string) => boolean;
@@ -164,6 +165,16 @@ export const useRoomEventOpenController = (opts: {
 } => {
   const optsRef = useLatestRef(opts);
   const threadJumpGenerationRef = useRef(0);
+  const releaseSavedTargetRef = useRef<() => void>(undefined);
+  const releaseSavedTarget = useCallback(() => {
+    const release = releaseSavedTargetRef.current;
+    releaseSavedTargetRef.current = undefined;
+    release?.();
+  }, []);
+  useEffect(
+    () => releaseSavedTarget,
+    [opts.room, opts.mx, opts.sessionId, opts.eventId, releaseSavedTarget]
+  );
 
   const openThreadTarget = useCallback(
     (target: { threadId: string; eventId?: string }, routedEventId?: string) => {
@@ -215,6 +226,7 @@ export const useRoomEventOpenController = (opts: {
     ) => {
       const o = optsRef.current;
       if (!o.alive()) return;
+      if (!cachedPermalink) releaseSavedTarget();
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       const renderableEntries = getRenderableEventEntries(
         linkedTimelines,
@@ -289,7 +301,7 @@ export const useRoomEventOpenController = (opts: {
         range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
       });
     },
-    [optsRef]
+    [optsRef, releaseSavedTarget]
   );
 
   const loadEventTimeline = useEventTimelineLoader(
@@ -315,6 +327,7 @@ export const useRoomEventOpenController = (opts: {
     (context) => {
       const o = optsRef.current;
       if (!o.alive() || context?.isCurrentRoute?.() === false) return;
+      releaseSavedTarget();
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       o.setTimeline(
         countsRoomRows(
@@ -450,10 +463,13 @@ export const useRoomEventOpenController = (opts: {
         return;
       }
       // A route lookup can be abandoned. Keep the current rows until it commits a result.
-      if (!context?.fromRoute) setTimeline(getEmptyTimeline());
+      if (!context?.fromRoute) {
+        releaseSavedTarget();
+        setTimeline(getEmptyTimeline());
+      }
       await loadEventTimeline(evtId, context);
     },
-    [loadEventTimeline, optsRef]
+    [loadEventTimeline, optsRef, releaseSavedTarget]
   );
 
   // The SDK loads no room timeline at a thread reply, so a route to a reply that is not loaded
@@ -466,7 +482,12 @@ export const useRoomEventOpenController = (opts: {
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       let redirected = false;
-      if (!loaded && !o.threadId && o.sessionId && navigator.onLine === false) {
+      if (
+        !o.threadId &&
+        o.sessionId &&
+        navigator.onLine === false &&
+        !o.room.getTimelineForEvent(targetEventId)
+      ) {
         const isCurrent = () =>
           o.alive() &&
           isCurrentRoute() &&
@@ -481,23 +502,23 @@ export const useRoomEventOpenController = (opts: {
           isCurrent,
           (event) => {
             const filters = optsRef.current.recalibrateFilterOptsRef?.current ?? optsRef.current;
-            if (
-              !isRenderableEvent(
-                event,
-                o.room,
-                undefined,
-                filters.ignoredUsersSet,
-                filters.showHiddenEvents,
-                filters.hideMembershipEvents,
-                filters.hideNickAvatarEvents
-              )
-            )
-              return false;
-            // A single display-only row, with no SDK registration, links, or pagination tokens.
+            return isRenderableEvent(
+              event,
+              o.room,
+              undefined,
+              filters.ignoredUsersSet,
+              filters.showHiddenEvents,
+              filters.hideMembershipEvents,
+              filters.hideNickAvatarEvents
+            );
+          },
+          ({ event, release }) => {
+            // A single display row, with no SDK timeline placement, links, or pagination tokens.
             const detached = new EventTimeline(o.room.getUnfilteredTimelineSet());
             detached.getEvents().push(event);
             redirected = !returned && redirectRoomEventDeepLink(targetEventId, [detached], true);
-            if (redirected) return true;
+            if (redirected) return false;
+            releaseSavedTargetRef.current = release ?? releaseSavedTargetRef.current;
             applyLoadedEventTimeline(targetEventId, [detached], 0, {
               cachedPermalink: true,
               highlight: true,
@@ -507,7 +528,7 @@ export const useRoomEventOpenController = (opts: {
             return true;
           }
         );
-        if (!isCurrent() || opened) return opened && !redirected && isCurrent();
+        if (!isCurrent() || opened || redirected) return opened && isCurrent();
       }
       if (
         !returned &&
