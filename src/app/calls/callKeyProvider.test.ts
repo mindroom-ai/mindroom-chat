@@ -322,8 +322,18 @@ describe('screen consent', () => {
   });
 
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
-    await expect(sendScreenConsent(mx, consent, () => false)).rejects.toThrow();
+    const { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice } = clientKnowing(
+      false,
+      true
+    );
+    let current = true;
+    getUserDeviceInfo.mockImplementationOnce(async () => {
+      current = false;
+      return new Map();
+    });
+    await expect(sendScreenConsent(mx, consent, () => current)).rejects.toThrow('Call ended');
+    expect(getUserDeviceInfo).toHaveBeenCalledOnce();
+    expect(encryptToDeviceMessages).toHaveBeenCalledOnce();
     encryptToDeviceMessages.mockResolvedValueOnce({ ...batchFor(true), eventType: 'plain' });
     await expect(sendScreenConsent(mx, consent)).rejects.toThrow();
     expect(sendToDevice).not.toHaveBeenCalled();

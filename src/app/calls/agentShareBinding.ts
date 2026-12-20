@@ -135,14 +135,11 @@ export function agentShareBinding({
   };
 }
 
-export const admitsCamera = (binding: ReturnType<typeof agentShareBinding>) =>
+export const admitsAgentVisual = (
+  binding: ReturnType<typeof agentShareBinding>,
+  capability: 'nativeCamera' | 'nativeIosScreen'
+) =>
   !!binding &&
   binding !== 'waiting' &&
   binding.peer.nativeVideo === true &&
-  binding.peer.nativeCamera === true;
-
-export const admitsIosScreen = (binding: ReturnType<typeof agentShareBinding>) =>
-  !!binding &&
-  binding !== 'waiting' &&
-  binding.peer.nativeVideo === true &&
-  binding.peer.nativeIosScreen === true;
+  binding.peer[capability] === true;

@@ -6,6 +6,7 @@ export type NativeScreenShareSheetStrings = {
   body: string;
   caption: string;
   cancel: string;
+  retry?: string;
 };
 
 /** Start payload sent to `MindRoomScreenSharePlugin.start` on iOS. */

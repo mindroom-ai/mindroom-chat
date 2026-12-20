@@ -859,6 +859,30 @@ describe('the control bar', () => {
     expect(screen.queryByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeNull();
   });
 
+  it.each([false, true])(
+    'keeps iPad camera consent and chooser scoped to bridge present: %s',
+    (native) => {
+      support.inAppOnly = true;
+      support.nativeShares = native;
+      agentCall({ roomId: room.roomId });
+      calls.state = { ...calls.state!, agentCameraAvailable: true };
+      renderPanel();
+      expect(
+        screen.getByRole('button', { name: 'Settings' }).hasAttribute('data-camera-disabled')
+      ).toBe(native);
+      press('Start Camera');
+      const consent = screen.getByRole('dialog', { name: 'Share camera with OpenAI?' });
+      if (native)
+        expect(within(consent).getByRole('button', { name: 'Share front camera' })).toBeTruthy();
+      press(native ? 'Share rear camera' : 'Share camera');
+      expect(callMethods.startAgentCamera).toHaveBeenCalledWith(
+        expect.any(MouseEvent),
+        ...(native ? ['environment'] : [])
+      );
+      expect(button('Share with @mindroom_helper:panel.test')).toBeTruthy();
+    }
+  );
+
   it('hands the camera Stop affordance back to account chrome when the docked panel folds', () => {
     agentCall({ roomId: room.roomId });
     calls.state = {
@@ -1693,6 +1717,7 @@ describe('in-app screen share and stopped-device notices', () => {
       body: 'Everything on your screen, including notifications and other apps, will be visible to the call.',
       caption: 'Tap the button above, then tap Start Broadcast.',
       cancel: 'Cancel',
+      retry: 'Share again',
     };
     support.inAppOnly = true;
     support.webShares = true;

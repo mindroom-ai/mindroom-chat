@@ -29,8 +29,8 @@ Do not send any key in consent, replies or Stop, since sync can retain decrypted
 Derive a 32-byte sender key with standard HKDF-SHA256 using the current raw caller frame key, the canonical share ID as UTF-8 salt and `io.mindroom.ios-screen.v1` as UTF-8 info.
 Install it only for the exact ephemeral publisher at LiveKit GCM index zero.
 Require the caller key to stay exclusive to the verified agent, retain the existing resend restrictions after Stop and revoke on key change even if the index is reused.
-Before an encrypted iOS Start, deliver the current caller speech key once through the standard authenticated MatrixRTC key event to the same still-verified agent device, not to the native publisher.
-A new grant refreshes that delivery even if voice recovered with the same agent membership after a roster lapse.
+Before an encrypted iOS Start and each serial retry before verified Ready, deliver the same current caller speech key through the standard authenticated MatrixRTC key event to the still-verified agent device, not to the native publisher.
+This lets a new grant recover after a roster lapse even if reconciliation dropped the initial key event.
 Keep key material out of logs, persisted state and replay records.
 Plain calls still require authenticated Olm consent and explicit `media_e2ee: false`.
 Reject unrelated participants, memberships, tracks, media modes or device changes and keep existing camera, desktop and human sharing contracts unchanged.
@@ -39,7 +39,7 @@ Reject unrelated participants, memberships, tracks, media modes or device change
 
 For whole-screen grants, wait for Apple's broadcast approval before joining the SFU as a visual publisher.
 ReplayKit start events are untagged, so an outstanding picker owner is never replaced even after teardown.
-If a later picker overlaps an unresolved request, stop the ambiguous broadcast before a fresh tap can authorize a new one.
+If a later picker overlaps an unresolved request, stop the ambiguous broadcast and show Share again once the picker can accept a fresh tap.
 Before publishing, deny all subscriptions so the SFU cannot deliver even transport placeholders to any participant.
 Only the first accepted non-bootstrap source frame after verified Ready can authorize opening the subscription for the exact published track SID and originally pinned agent SID.
 The UI becomes live only after native source admission and a matching authenticated sample Ack have both completed, in either order.

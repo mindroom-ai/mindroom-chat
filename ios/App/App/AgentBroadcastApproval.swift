@@ -33,11 +33,11 @@ struct AgentBroadcastApproval {
         case .pending:
             return .ignore
         case nil:
-            return .human
+            return broadcasting && agent != nil ? .stop : .human
         }
         switch owner {
         case .agent(let id) where id == agent: return .agent
-        case .human: return .human
+        case .human where agent == nil: return .human
         default: return broadcasting ? .stop : .ignore
         }
     }

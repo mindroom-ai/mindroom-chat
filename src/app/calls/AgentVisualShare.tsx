@@ -4,8 +4,7 @@ import { Box, Icons, Text } from 'folds';
 import { FormSheet } from '../ui/kit/FormSheet';
 import { KitButton } from '../ui/kit/Button';
 import { CallControl } from './CallControls';
-import { screenShareIsInAppOnly } from './callSupport';
-import { isNativeScreenShareAvailable, type IosScreenSource } from './nativeScreenShare';
+import type { IosScreenSource } from './nativeScreenShare';
 import type { CallState, RoomCall } from './RoomCall';
 import * as css from './CallPanel.css';
 
@@ -28,12 +27,19 @@ function PlainMediaDisclosure({ call }: { call: RoomCall }) {
 }
 
 /** The same toolbar position as a human call, but this camera needs separate consent. */
-export function AgentCameraControl({ call, state }: { call: RoomCall; state: CallState }) {
+export function AgentCameraControl({
+  call,
+  state,
+  nativeIos,
+}: {
+  call: RoomCall;
+  state: CallState;
+  nativeIos: boolean;
+}) {
   const { t } = useTranslation();
   const { confirm, open, close } = useVisualConsent(call, 'agentCameraAvailable');
   const sharing = state.visualSource === 'camera';
   const allowed = !!state.agentCameraAvailable;
-  const ios = screenShareIsInAppOnly() || isNativeScreenShareAvailable();
   const start = (event: MouseEvent<HTMLButtonElement>, facing?: 'user' | 'environment') => {
     close();
     if (facing) void call.startAgentCamera(event.nativeEvent, facing);
@@ -62,7 +68,7 @@ export function AgentCameraControl({ call, state }: { call: RoomCall; state: Cal
           closeLabel={t('threadActions.cancel')}
           onClose={close}
           footer={
-            ios ? (
+            nativeIos ? (
               <Box gap="200" wrap="Wrap">
                 <KitButton tone="warning" onClick={(event) => start(event, 'user')}>
                   {t('featureUi.calls.visual.frontCamera')}
@@ -98,7 +104,6 @@ export function AgentIosScreenControl({
   const { t } = useTranslation();
   const { confirm, open, close } = useVisualConsent(call, 'agentScreenAvailable');
   const { visualSource } = state;
-  const sharing = visualSource === 'ios_app' || visualSource === 'ios_screen';
   const allowed = !!state.agentScreenAvailable;
   const start = (source: IosScreenSource, event: MouseEvent<HTMLButtonElement>) => {
     close();
@@ -111,6 +116,7 @@ export function AgentIosScreenControl({
             body: t('featureUi.calls.visual.iosScreenDisclosure'),
             caption: t('featureUi.calls.panel.nativeScreenShareSheetCaption'),
             cancel: t('threadActions.cancel'),
+            retry: t('featureUi.calls.panel.shareAgain'),
           }
         : undefined
     );
@@ -118,23 +124,14 @@ export function AgentIosScreenControl({
   return (
     <>
       <CallControl
-        label={
-          sharing
-            ? t(
-                visualSource === 'ios_app'
-                  ? 'featureUi.call.controls.stopAppShare'
-                  : 'featureUi.call.controls.stopEntireScreenShare'
-              )
-            : t('featureUi.calls.panel.shareWithAgent', { agent })
-        }
+        label={t('featureUi.calls.panel.shareWithAgent', { agent })}
         description={
           allowed || visualSource ? undefined : t('featureUi.calls.visual.iosScreenRequires')
         }
-        icon={sharing && !state.copilotShare ? Icons.Clock : Icons.ScreenShare}
-        pressed={sharing && !!state.copilotShare}
-        held={!allowed && !sharing}
-        disabled={state.phase !== 'connected' && !sharing}
-        onClick={sharing ? call.stopAgentVisualShare : open}
+        icon={Icons.ScreenShare}
+        held={!allowed}
+        disabled={state.phase !== 'connected'}
+        onClick={open}
       />
       {confirm && allowed && (
         <FormSheet

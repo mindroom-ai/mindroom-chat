@@ -153,10 +153,11 @@ final class AgentScreenPublisher: NSObject {
         else { connectAndPublish(config) }
     }
 
-    private var usable: Bool {
-        if case .closed = phase { return false }
-        return processor.gate.valid
+    private var usable: Bool { processor.gate.valid }
+    private var sourceVisible: Bool {
+        wholeScreen ? BroadcastManager.shared.isBroadcasting : UIApplication.shared.applicationState != .background
     }
+    private var sourceRunning: Bool { wholeScreen || RPScreenRecorder.shared().isRecording }
 
     private var audienceAgentSID: String? {
         guard let room, room.connectionState == .connected, room.remoteParticipants.count == 2,
@@ -175,7 +176,7 @@ final class AgentScreenPublisher: NSObject {
                 let (room, _) = MindRoomScreenSharePlugin.publisher(delegate: self, identity: config.identity, key: config.key)
                 self.room = room
                 try await room.connect(url: config.url, token: config.token)
-                guard usable, wholeScreen ? BroadcastManager.shared.isBroadcasting : UIApplication.shared.applicationState != .background,
+                guard usable, sourceVisible,
                       room.localParticipant.identity?.stringValue == config.identity, let agentSID = audienceAgentSID else {
                     return stop("audience")
                 }
@@ -196,17 +197,19 @@ final class AgentScreenPublisher: NSObject {
     private func showPicker(_ config: Configuration) {
         guard let presenter, !BroadcastManager.shared.isBroadcasting else { return stop("unavailable") }
         let sheet = BroadcastPickerSheetController(strings: config.strings, opensAutomatically: false, preparePicker: { [weak self] in
-            guard let self, self.usable, self.awaitingApproval else { return false }
+            guard let self, self.usable, self.approvalSheet != nil else { return false }
             return self.preparePicker()
         }, onUnavailable: { [weak self] in self?.stop("unavailable") }) { [weak self] in self?.stop("cancelled") }
         phase = .picker(config, sheet)
         presenter.present(sheet, animated: true)
     }
 
-    var awaitingApproval: Bool {
-        if case .picker = phase { return true }
-        return false
+    var approvalSheet: BroadcastPickerSheetController? {
+        if case .picker(_, let sheet) = phase { return sheet }
+        return nil
     }
+
+    var broadcastOwnerID: String? { wholeScreen ? id : nil }
 
     func broadcastChanged(_ broadcasting: Bool) {
         guard wholeScreen else { return }
@@ -224,7 +227,7 @@ final class AgentScreenPublisher: NSObject {
             // Only the plugin-routed approval may create the sender connection.
             connectAndPublish(config)
             notify("approved", "")
-            sheet.dismiss(animated: true)
+            sheet.dismissPicker()
         } else if hasApprovedBroadcast { stop("system") }
     }
 
@@ -290,20 +293,17 @@ final class AgentScreenPublisher: NSObject {
               publication.kind == .video, publication.source == .screenShareVideo, publication.name == trackName,
               publication.encryptionType == (encrypted ? .gcm : .none), !publication.isMuted,
               bound.track.capturer.captureState == .started else { return false }
-        return wholeScreen ? BroadcastManager.shared.isBroadcasting : UIApplication.shared.applicationState != .background
+        return sourceVisible
     }
 
     private var healthy: Bool {
         guard usable else { return false }
         if let publication = phase.publication, !authorizes(publication) { return false }
         // While waiting for the first sample, the app-only recorder can still be in its prompt.
-        if !wholeScreen {
-            switch phase {
-            case .admitting, .admitted: return RPScreenRecorder.shared().isRecording
-            default: break
-            }
+        switch phase {
+        case .admitting, .admitted: return sourceRunning
+        default: return true
         }
-        return true
     }
 
     func heartbeat() -> Bool {
@@ -326,18 +326,18 @@ final class AgentScreenPublisher: NSObject {
 
     private func admitFirstSource() {
         guard case .awaitingSource(let bound, let call) = phase, let room,
-              wholeScreen || RPScreenRecorder.shared().isRecording,
+              sourceRunning,
               processor.gate.claimFirstSource() else { return }
         phase = .admitting(bound, call)
         work = Task {
             do {
-                guard authorizes(bound), wholeScreen || RPScreenRecorder.shared().isRecording else {
+                guard authorizes(bound), sourceRunning else {
                     return stop("authorization_lost")
                 }
                 try await room.localParticipant.setTrackSubscriptionPermissions(allParticipantsAllowed: false,
                     trackPermissions: [ParticipantTrackPermission(participantSid: bound.agentSID,
                         allTracksAllowed: false, allowedTrackSids: [bound.sid])])
-                guard case .admitting = phase, authorizes(bound), wholeScreen || RPScreenRecorder.shared().isRecording else {
+                guard case .admitting = phase, authorizes(bound), sourceRunning else {
                     return stop("authorization_lost")
                 }
                 phase = .admitted(bound)
@@ -396,7 +396,7 @@ final class AgentScreenPublisher: NSObject {
         watchdog?.cancel()
         NotificationCenter.default.removeObserver(self)
         if stopBroadcast { BroadcastManager.shared.requestStop() }
-        if case .picker(_, let sheet) = previous { sheet.dismiss(animated: true) }
+        if case .picker(_, let sheet) = previous { sheet.dismissPicker() }
         if case .awaitingSource(_, let call) = previous { call.reject("Private screen share ended", "INVALID_STATE") }
         if case .admitting(_, let call) = previous { call.reject("Private screen share ended", "INVALID_STATE") }
         startCall?.reject("Private screen share ended", reason == "cancelled" ? "PICKER_CANCELLED" : "START_FAILED")

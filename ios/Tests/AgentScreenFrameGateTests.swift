@@ -8,10 +8,6 @@ struct AgentScreenFrameGateTests {
             AgentScreenLifecycle.postBroadcastPause()
             return
         }
-        if CommandLine.arguments.dropFirst() == ["picker"] {
-            testRetiredPickerApproval()
-            return
-        }
         testFirstAcceptedSource()
         testRevokedSourceCannotOpen()
         testLeaseAndRotation()
@@ -45,7 +41,19 @@ struct AgentScreenFrameGateTests {
         // An outstanding human picker still cannot authorize a subsequent private publisher.
         precondition(approval.prepare(.human, broadcasting: false))
         precondition(approval.prepare(.agent("private"), broadcasting: false))
-        precondition(approval.route(broadcasting: true, agent: "private") == .human)
+        precondition(approval.route(broadcasting: true, agent: "private") == .stop)
+        precondition(approval.route(broadcasting: false, agent: "private") == .ignore)
+        precondition(approval.prepare(.agent("private"), broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: "private") == .agent)
+        precondition(approval.route(broadcasting: false, agent: "private") == .agent)
+
+        // A human picker also retries after an old private approval, without adopting it.
+        precondition(approval.prepare(.agent("gone"), broadcasting: false))
+        precondition(approval.prepare(.human, broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: nil) == .stop)
+        precondition(approval.route(broadcasting: false, agent: nil) == .ignore)
+        precondition(approval.prepare(.human, broadcasting: false))
+        precondition(approval.route(broadcasting: true, agent: nil) == .human)
     }
 
     private static func testFirstAcceptedSource() {
@@ -73,7 +81,8 @@ struct AgentScreenFrameGateTests {
         let stopped = AgentScreenFrameGate<Int>(lease: 5, now: { now })
         precondition(stopped.ready() && stopped.accept(2) == 2)
         stopped.close()
-        precondition(!stopped.claimFirstSource() && stopped.accept(3) == nil)
+        precondition(!stopped.claimFirstSource() && !stopped.ready())
+        precondition(stopped.accept(3) == nil && stopped.stationaryFrame() == nil)
     }
 
     private static func testLeaseAndRotation() {
@@ -93,13 +102,6 @@ struct AgentScreenFrameGateTests {
         precondition(gate.accept("expired") == nil)
         precondition(!gate.renew() && !gate.ready())
         precondition(gate.stationaryFrame() == nil)
-
-        let next = AgentScreenFrameGate<Int>(lease: 5, now: { now })
-        precondition(next.ready())
-        precondition(next.accept(90) == 90)
-        next.close()
-        precondition(next.accept(180) == nil)
-        precondition(!next.ready() && next.stationaryFrame() == nil)
     }
 
     private static let replacementEvents = [

@@ -20,7 +20,7 @@ import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matri
 import type { LiveShare } from '../lib/liveDesktop';
 import { startLiveDesktop, type LiveState } from './liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
-import { admitsCamera, admitsIosScreen, agentShareBinding } from './agentShareBinding';
+import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
 import { CopilotShare, type CopilotStatus, type VisualSource } from './CopilotShare';
 import { type AgentScreenOptions } from './AgentScreenSender';
 import { supportsManualVideo } from './AgentVideoCanvas';
@@ -1444,17 +1444,13 @@ export class RoomCall {
     }
   }
 
-  private get usesIosCamera() {
-    return screenShareIsInAppOnly() || isNativeScreenShareAvailable();
-  }
-
   private canOpenAgentCamera() {
     if (
       typeof navigator.mediaDevices?.getUserMedia !== 'function' ||
       typeof HTMLCanvasElement.prototype.captureStream !== 'function'
     )
       return false;
-    if (!this.usesIosCamera) return true;
+    if (!isNativeScreenShareAvailable()) return true;
     return (
       navigator.mediaDevices.getSupportedConstraints?.().facingMode === true &&
       (this.wkManualCamera ??= supportsManualVideo())
@@ -1465,12 +1461,13 @@ export class RoomCall {
     const binding = this.shareBinding(this.shareOptions());
     return {
       copilotWaiting: !!desktopBridge()?.copilotCapture && binding === 'waiting',
-      agentCameraAvailable: !this.copilot && admitsCamera(binding) && this.canOpenAgentCamera(),
+      agentCameraAvailable:
+        !this.copilot && admitsAgentVisual(binding, 'nativeCamera') && this.canOpenAgentCamera(),
       agentScreenAvailable:
         !this.copilot &&
         isNativeScreenShareAvailable() &&
         !!this.serviceUrl &&
-        admitsIosScreen(binding) &&
+        admitsAgentVisual(binding, 'nativeIosScreen') &&
         (!this.encrypted || validMediaKeyIndex(this.ownKey?.index)),
     };
   }
@@ -1487,12 +1484,15 @@ export class RoomCall {
   };
 
   startAgentCamera(confirmation: Event, facing?: 'user' | 'environment') {
-    if (!approvedVisualClick(confirmation) || !this.shareAvailability().agentCameraAvailable)
+    const nativeIos = isNativeScreenShareAvailable();
+    if (
+      !approvedVisualClick(confirmation) ||
+      (nativeIos && !facing) ||
+      !this.shareAvailability().agentCameraAvailable
+    )
       return Promise.resolve();
     return this.shareWithAgent(
-      this.usesIosCamera || facing
-        ? { facingMode: { exact: facing ?? 'user' } }
-        : cameraConstraints(this.state.devices)
+      facing ? { facingMode: { exact: facing } } : cameraConstraints(this.state.devices)
     );
   }
 
@@ -1537,7 +1537,7 @@ export class RoomCall {
 
   private async shareWithAgent(camera?: MediaTrackConstraints, ios?: AgentScreenOptions) {
     if (this.copilot) return;
-    const capture = this.usesIosCamera ? undefined : desktopBridge()?.copilotCapture;
+    const capture = isNativeScreenShareAvailable() ? undefined : desktopBridge()?.copilotCapture;
     const options = camera || capture || ios ? this.shareOptions() : undefined;
     const binding = this.shareBinding(options);
     if (!options || !binding || binding === 'waiting') {
@@ -1545,14 +1545,17 @@ export class RoomCall {
         waiting: binding === 'waiting',
       });
       if (binding === 'waiting') this.refreshCopilotWaiting();
-      else this.update({ copilotStatus: 'unavailable' });
+      else
+        this.update({
+          copilotStatus: camera ? 'camera-unavailable' : ios ? 'agent' : 'unavailable',
+        });
       return;
     }
     const share = new CopilotShare({
       ...options,
       capture,
       ios,
-      strictCameraFacing: !!camera && this.usesIosCamera,
+      strictCameraFacing: !!camera && isNativeScreenShareAvailable(),
       encrypted: this.encrypted,
       pinScreenPeer: (deviceId) => {
         if (this.encrypted && this.ownKey)
@@ -1566,7 +1569,17 @@ export class RoomCall {
       ended: (reason) => {
         const active = this.state.copilotShare || this.state.copilotStatus === 'publishing';
         const copilotStatus =
-          active && reason === 'unavailable' ? (camera ? 'camera-stopped' : 'stopped') : reason;
+          reason === 'unavailable'
+            ? camera
+              ? active
+                ? 'camera-stopped'
+                : 'camera-unavailable'
+              : active
+                ? 'stopped'
+                : ios
+                  ? 'agent'
+                  : reason
+            : reason;
         this.copilot = undefined;
         this.update({
           copilotShare: undefined,

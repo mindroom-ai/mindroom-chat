@@ -4,7 +4,7 @@ import ReplayKit
 import UIKit
 
 struct SheetStrings: Sendable {
-    let title, body, caption, cancel: String
+    let title, body, caption, cancel, retry: String
 
     init(_ call: CAPPluginCall) {
         let strings = call.getObject("strings")
@@ -15,6 +15,7 @@ struct SheetStrings: Sendable {
         body = str("body", "Everything on your screen, including notifications and other apps, will be visible to the call.")
         caption = str("caption", "Tap the button above, then tap Start Broadcast.")
         cancel = str("cancel", "Cancel")
+        retry = str("retry", "Share again")
     }
 }
 
@@ -25,6 +26,8 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
     private let opensAutomatically: Bool
     private let preparePicker: @MainActor () -> Bool
     private let pickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 72, height: 72))
+    private lazy var captionLabel = Self.makeLabel(
+        strings.caption, font: .preferredFont(forTextStyle: .footnote), color: .secondaryLabel)
     private var didAutoTrigger = false
     private var didFinish = false
 
@@ -65,8 +68,6 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
             font: UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .bold)))
         let bodyLabel = Self.makeLabel(
             strings.body, font: .preferredFont(forTextStyle: .subheadline), color: .secondaryLabel)
-        let captionLabel = Self.makeLabel(
-            strings.caption, font: .preferredFont(forTextStyle: .footnote), color: .secondaryLabel)
 
         let backdrop = UIView()
         backdrop.translatesAutoresizingMaskIntoConstraints = false
@@ -117,7 +118,7 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !didAutoTrigger else { return }
+        guard !didAutoTrigger, !didFinish else { return }
         didAutoTrigger = true
         guard let button = pickerView.subviews.compactMap({ $0 as? UIButton }).first else {
             return handleUnavailable()
@@ -132,17 +133,33 @@ final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresenta
         }, for: .touchUpInside)
     }
 
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        finishOnce(onCancel)
+    func drainingBroadcast(_ draining: Bool) {
+        if draining { captionLabel.text = "\(strings.retry)\n\(strings.caption)" }
+        pickerView.isUserInteractionEnabled = !draining
     }
 
-    private func handleCancel() { finishOnce(onCancel); dismiss(animated: true) }
-    private func handleUnavailable() { finishOnce(onUnavailable); dismiss(animated: true) }
+    func dismissPicker() {
+        finishOnce(nil, dismiss: true)
+    }
 
-    private func finishOnce(_ callback: @MainActor () -> Void) {
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finishOnce(onCancel, dismiss: false)
+    }
+
+    private func handleCancel() { finishOnce(onCancel, dismiss: true) }
+    private func handleUnavailable() { finishOnce(onUnavailable, dismiss: true) }
+
+    private func finishOnce(_ callback: (@MainActor () -> Void)?, dismiss: Bool) {
         guard !didFinish else { return }
         didFinish = true
-        callback()
+        if dismiss {
+            if let coordinator = transitionCoordinator, isBeingPresented {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.dismiss(animated: true) }
+            } else {
+                dismiss(animated: true)
+            }
+        }
+        callback?()
     }
 }
 #endif

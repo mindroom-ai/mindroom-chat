@@ -219,12 +219,14 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     @MainActor
     private func routeBroadcast(_ broadcasting: Bool) {
         guard !broadcasting || BroadcastManager.shared.isBroadcasting else { return }
-        switch agentApproval.route(broadcasting: broadcasting, agent: agentPublisher?.id) {
+        let sheet = agentPublisher?.approvalSheet ?? pickerSheet
+        if !broadcasting { sheet?.drainingBroadcast(false) }
+        switch agentApproval.route(broadcasting: broadcasting, agent: agentPublisher?.broadcastOwnerID) {
         case .agent: agentPublisher?.broadcastChanged(broadcasting)
-        case .stop: BroadcastManager.shared.requestStop()
-        case .human:
-            if broadcasting, agentPublisher?.awaitingApproval == true { BroadcastManager.shared.requestStop() }
-            else { Task { @MainActor [weak self] in await self?.handleBroadcast(broadcasting) } }
+        case .stop:
+            sheet?.drainingBroadcast(true)
+            BroadcastManager.shared.requestStop()
+        case .human: Task { @MainActor [weak self] in await self?.handleBroadcast(broadcasting) }
         case .ignore: break
         }
     }
@@ -365,15 +367,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     private func dismissPickerSheet() {
         guard let sheet = pickerSheet else { return }
         pickerSheet = nil
-        if let coordinator = sheet.transitionCoordinator, sheet.isBeingPresented {
-            coordinator.animate(alongsideTransition: nil) { _ in Task { @MainActor in Self.dismissSheet(sheet) } }
-        } else { Self.dismissSheet(sheet) }
-    }
-
-    @MainActor
-    private static func dismissSheet(_ sheet: UIViewController) {
-        guard !sheet.isBeingDismissed, let presenter = sheet.presentingViewController else { return }
-        (presenter.presentedViewController === sheet ? presenter : sheet).dismiss(animated: true)
+        sheet.dismissPicker()
     }
 
     @MainActor

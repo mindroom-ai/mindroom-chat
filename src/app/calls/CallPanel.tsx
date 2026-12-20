@@ -316,16 +316,14 @@ function JoinedCall({
   const microphoneIcon = state.microphone ? Icons.Mic : Icons.MicMute;
   const webScreenShareAvailable = browserSharesScreens();
   const nativeIos = isNativeScreenShareAvailable();
-  const nativeScreenShareAvailable = !agentCall && nativeIos;
-  const iosAgentCall = agentCall && (nativeIos || screenShareIsInAppOnly());
+  const inAppOnly = screenShareIsInAppOnly();
+  const iosAgentCall = agentCall && (nativeIos || inAppOnly);
   const iosStopNotice =
     iosAgentCall &&
     visualStatus &&
     (state.visualSource === 'ios_app' || state.visualSource === 'ios_screen');
   const stoppingShare = state.screenShare || (startingShare && state.visualSource !== 'camera');
-  const screenShareLabel = t(
-    SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
-  );
+  const screenShareLabel = t(SHARE_LABEL_KEYS[inAppOnly ? 'app' : 'screen'][stoppingShare ? 1 : 0]);
   const startEntireScreenLabel = t('featureUi.call.controls.startEntireScreenShare');
   const stopEntireScreenLabel = t('featureUi.call.controls.stopEntireScreenShare');
   const startNativeShare = () =>
@@ -334,6 +332,7 @@ function JoinedCall({
       body: t('featureUi.calls.panel.nativeScreenShareSheetBody'),
       caption: t('featureUi.calls.panel.nativeScreenShareSheetCaption'),
       cancel: t('threadActions.cancel'),
+      retry: t('featureUi.calls.panel.shareAgain'),
     });
   const stopShare = () => {
     if (state.nativeScreenShare) void call.setNativeScreenShare(false);
@@ -381,7 +380,7 @@ function JoinedCall({
         onClick={() => void call.setScreenShare(true)}
       />
     );
-  } else if (nativeScreenShareAvailable && webScreenShareAvailable) {
+  } else if (nativeIos && webScreenShareAvailable) {
     screenShareControl = (
       <ScreenShareControl
         label={t('featureUi.call.controls.startScreenshare')}
@@ -391,7 +390,7 @@ function JoinedCall({
         onShareApp={() => void call.setScreenShare(true)}
       />
     );
-  } else if (nativeScreenShareAvailable) {
+  } else if (nativeIos) {
     screenShareControl = (
       <CallControl
         label={startEntireScreenLabel}
@@ -472,7 +471,7 @@ function JoinedCall({
           onClick={toggleMicrophone}
         />
         {agentCall ? (
-          <AgentCameraControl call={call} state={state} />
+          <AgentCameraControl call={call} state={state} nativeIos={nativeIos} />
         ) : (
           <CallControl
             label={
@@ -523,7 +522,9 @@ function JoinedCall({
         />
         <TranscriptionControls room={call.room} />
         <DeviceControl
-          cameraDisabled={iosAgentCall || (state.visualSource === 'camera' && !state.copilotShare)}
+          cameraDisabled={
+            (agentCall && nativeIos) || (state.visualSource === 'camera' && !state.copilotShare)
+          }
           chosen={state.devices}
           onChoose={(kind, id) => void call.setDevice(kind, id)}
         />

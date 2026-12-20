@@ -16,7 +16,7 @@ import { AgentScreenSender, type AgentScreenOptions } from './AgentScreenSender'
 import { AgentVideoCanvas, matchesAgentCanvas, publishAgentCanvas } from './AgentVideoCanvas';
 import { membershipIdentity } from './callMemberships';
 import type { IosScreenSource } from './nativeScreenShare';
-import { admitsCamera, admitsIosScreen, agentShareBinding } from './agentShareBinding';
+import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
 import {
   parseScreenReply,
   sendCallKey,
@@ -101,9 +101,9 @@ export class CopilotShare {
         pair.stamp === this.stamp &&
         // Recheck the hint until authenticated readiness takes over.
         (this.camera
-          ? admitsCamera(pair)
+          ? admitsAgentVisual(pair, 'nativeCamera')
           : this.sender
-            ? admitsIosScreen(pair)
+            ? admitsAgentVisual(pair, 'nativeIosScreen')
             : !this.nativeVideoSelected ||
               this.readiness === 'verified' ||
               pair.peer.nativeVideo) &&
@@ -232,8 +232,8 @@ export class CopilotShare {
         !pair ||
         media.localParticipant.isScreenShareEnabled ||
         media.localParticipant.isCameraEnabled ||
-        (cameraSelection && !admitsCamera(pair)) ||
-        (ios && !admitsIosScreen(pair))
+        (cameraSelection && !admitsAgentVisual(pair, 'nativeCamera')) ||
+        (ios && !admitsAgentVisual(pair, 'nativeIosScreen'))
       )
         return this.lost();
       this.options.pinScreenPeer(pair.peer.deviceId);
@@ -295,30 +295,7 @@ export class CopilotShare {
           : await this.publishCanvas();
       if (!this.check()) return;
       if (!trackSid || !visualTrackSid.test(trackSid)) return this.lost();
-      if (ios) {
-        this.setDeadline(15_000);
-        if (encrypted) {
-          const parentKey = ios.parentKey;
-          if (!parentKey || !validMediaKeyIndex(parentKey.index)) return this.lost();
-          const runtime = this.runtime;
-          if (!(await isCurrentModelRuntime(mx, runtime))) return this.stop('agent');
-          if (!this.check()) return;
-          // Voice can recover after the agent has dropped its caller-key cache without a new
-          // peer membership. Refresh only this device, once before the new explicit Start.
-          await sendCallKey(
-            mx,
-            {
-              roomId: room.roomId,
-              memberId: media.localParticipant.identity,
-              key: parentKey.key,
-              keyIndex: parentKey.index,
-              to: { userId: agent, deviceId: pair.peer.deviceId },
-            },
-            this.check
-          );
-          if (!this.check()) return;
-        }
-      }
+      if (ios) this.setDeadline(15_000);
       const consent = {
         roomId: room.roomId,
         deviceId: pair.device,
@@ -328,7 +305,7 @@ export class CopilotShare {
         to: { userId: agent, deviceId: pair.peer.deviceId },
         active: true,
       };
-      this.consent =
+      const request: ScreenConsent =
         mode === 'openai_live_video'
           ? {
               ...consent,
@@ -337,8 +314,7 @@ export class CopilotShare {
               ...(ios?.parentKey && { parentKeyIndex: ios.parentKey.index }),
             }
           : consent;
-      mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
-      await this.sendConsent();
+      await this.sendConsent(request);
       if (this.check()) {
         this.consentSent = true;
         this.pull();
@@ -374,16 +350,52 @@ export class CopilotShare {
 
   // A call membership may precede the agent's vision handler. Retransmit the
   // identical tuple, never a new approval, serially until the first sample.
-  private sendConsent = async () => {
+  private async sendConsent(consent: ScreenConsent) {
     const current = () => this.ack === 'waiting' && this.check();
-    if (!this.consent || !current()) return;
+    const { mx, media, ios, encrypted } = this.options;
+    if (!current()) return;
     try {
-      await sendScreenConsent(this.options.mx, this.consent, current);
-      if (current()) this.retry = window.setTimeout(() => void this.sendConsent(), 2000);
+      if (ios && encrypted && this.readiness === 'waiting') {
+        const { runtime } = this;
+        const { parentKey } = ios;
+        if (
+          !runtime ||
+          !parentKey ||
+          !validMediaKeyIndex(parentKey.index) ||
+          !(await isCurrentModelRuntime(mx, runtime))
+        )
+          return this.stop('agent');
+        // A key sent before the agent reconciles a renewed caller membership can be dropped.
+        // Retry the same key before Start, but only until the first matching Ready arrives.
+        const keyCurrent = () => this.readiness === 'waiting' && current();
+        if (keyCurrent()) {
+          await sendCallKey(
+            mx,
+            {
+              roomId: consent.roomId,
+              memberId: media.localParticipant.identity,
+              key: parentKey.key,
+              keyIndex: parentKey.index,
+              to: consent.to,
+            },
+            keyCurrent
+          ).catch((error: unknown) => {
+            if (keyCurrent()) throw error;
+          });
+        }
+        if (!current()) return;
+      }
+      // Before first key delivery no Start has been attempted, so there is nothing to revoke.
+      if (!this.consent) {
+        this.consent = consent;
+        mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
+      }
+      await sendScreenConsent(mx, consent, current);
+      if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), 2000);
     } catch {
       if (current()) this.stop('agent');
     }
-  };
+  }
 
   private onReply = (event: ReceivedToDeviceMessage) => {
     const { consent, runtime } = this;

@@ -20,11 +20,10 @@ export class AgentScreenSender {
   readonly binding: IosPublisherBinding;
   private listener?: Awaited<ReturnType<typeof nativeAgentScreenShare.addListener>>;
   private timer?: number;
-  private started = false;
 
   constructor(
     private readonly shareId: string,
-    parent: string,
+    private readonly parent: string,
     encrypted: boolean
   ) {
     this.binding = {
@@ -67,19 +66,17 @@ export class AgentScreenSender {
       return undefined;
     }
     this.listener = listener;
-    const scope = { shareId: this.shareId };
-    this.started = true;
     this.timer = window.setInterval(() => {
       if (current()) this.renew(() => ended());
     }, 4000);
     try {
       const { trackSid } = await nativeAgentScreenShare.start({
-        ...scope,
+        shareId: this.shareId,
         source,
         identity,
         agentIdentity,
         encrypted,
-        parentIdentity: `${mx.getSafeUserId()}:${deviceId}`,
+        parentIdentity: this.parent,
         url: grant.url,
         token: grant.jwt,
         strings,
@@ -101,7 +98,7 @@ export class AgentScreenSender {
   }
 
   renew(lost: () => void) {
-    if (this.started) void nativeAgentScreenShare.heartbeat({ shareId: this.shareId }).catch(lost);
+    if (this.listener) void nativeAgentScreenShare.heartbeat({ shareId: this.shareId }).catch(lost);
   }
 
   ready(trackSid: string) {
@@ -110,9 +107,11 @@ export class AgentScreenSender {
 
   stop() {
     this.binding.backgroundApproved = false;
-    if (this.started)
+    if (this.listener)
       void nativeAgentScreenShare.stop({ shareId: this.shareId }).catch(() => undefined);
     window.clearInterval(this.timer);
-    void Promise.resolve(this.listener?.remove()).catch(() => undefined);
+    const listener = this.listener;
+    this.listener = undefined;
+    void Promise.resolve(listener?.remove()).catch(() => undefined);
   }
 }

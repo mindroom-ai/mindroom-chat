@@ -3655,48 +3655,32 @@ describe('agent-only screen publishing', () => {
     }
   );
 
-  it('opens Live only when native source admission and the authenticated Ack both finish', async () => {
-    const { call, confirm, plugin, published, liveReply, addSender } = await iosFixture(false);
-    const admitted = pending<undefined>();
-    plugin.ready.mockReturnValueOnce(admitted.promise);
-    const sharing = call.startAgentScreenShare('ios_app', confirm);
-    await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
-    addSender();
-    published.resolve({ trackSid: 'TR_screen' });
-    await sharing;
-    liveReply('ready', { source: 'ios_app' });
-    await vi.waitFor(() => expect(plugin.ready).toHaveBeenCalledOnce());
-    // The first sample can reach the agent before the bridge completes the permission update.
-    liveReply('ack', { source: 'ios_app' });
-    await settle();
-    expect(call.getState().copilotShare).toBeUndefined();
-    admitted.resolve(undefined);
-    await settle();
-    expect(call.getState().copilotShare?.trackSid).toBe('TR_screen');
-    await call.leave();
-  });
-
-  it('does not turn a crossed Ack into Live when native admission finishes after Stop', async () => {
-    const { call, confirm, plugin, published, liveReply, addSender } = await iosFixture(false);
-    const admitted = pending<undefined>();
-    plugin.ready.mockReturnValueOnce(admitted.promise);
-    const sharing = call.startAgentScreenShare('ios_app', confirm);
-    await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
-    addSender();
-    published.resolve({ trackSid: 'TR_screen' });
-    await sharing;
-    liveReply('ready', { source: 'ios_app' });
-    await vi.waitFor(() => expect(plugin.ready).toHaveBeenCalledOnce());
-    liveReply('ack', { source: 'ios_app' });
-    await settle();
-    expect(call.getState().copilotShare).toBeUndefined();
-    call.stopAgentVisualShare();
-    admitted.resolve(undefined);
-    await settle();
-    expect(call.getState().copilotShare).toBeUndefined();
-    expect(plugin.stop).toHaveBeenCalledOnce();
-    await call.leave();
-  });
+  it.each(['finish', 'stop'])(
+    'fences a crossed Ack and native admission on %s',
+    async (outcome) => {
+      const { call, confirm, plugin, published, liveReply, addSender } = await iosFixture(false);
+      const admitted = pending<undefined>();
+      plugin.ready.mockReturnValueOnce(admitted.promise);
+      const sharing = call.startAgentScreenShare('ios_app', confirm);
+      await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
+      addSender();
+      published.resolve({ trackSid: 'TR_screen' });
+      await sharing;
+      liveReply('ready', { source: 'ios_app' });
+      await vi.waitFor(() => expect(plugin.ready).toHaveBeenCalledOnce());
+      liveReply('ack', { source: 'ios_app' });
+      await settle();
+      expect(call.getState().copilotShare).toBeUndefined();
+      if (outcome === 'stop') call.stopAgentVisualShare();
+      admitted.resolve(undefined);
+      await settle();
+      expect(call.getState().copilotShare?.trackSid).toBe(
+        outcome === 'stop' ? undefined : 'TR_screen'
+      );
+      if (outcome === 'stop') expect(plugin.stop).toHaveBeenCalledOnce();
+      await call.leave();
+    }
+  );
 
   it('quietly clears a genuine native picker cancellation even without its event', async () => {
     const { call, confirm, plugin, published } = await iosFixture(false);
@@ -3710,43 +3694,82 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it('redelivers the caller speech key to the same verified agent before a new iOS Start after a roster lapse', async () => {
-    const { call, confirm, plugin, published, mx, session, addSender } = await iosFixture(true);
-    const active = [...session.memberships];
-    emitKey(session, 47, 0, active[1], OTHER_IDENTITY);
-    await vi.waitFor(() => expect(sendCallKey).toHaveBeenCalledOnce());
-    session.setMemberships([]);
-    expect(call.getState().agentScreenAvailable).toBe(false);
-    session.setMemberships(active);
-    expect(call.getState().agentScreenAvailable).toBe(true);
-    expect(sendCallKey).toHaveBeenCalledOnce();
+  it.each(['ready', 'unverified'])(
+    'redelivers the pinned caller key after a roster lapse until %s',
+    async (outcome) => {
+      const { call, confirm, plugin, published, mx, session, addSender, liveReply, signed } =
+        await iosFixture(true);
+      vi.useFakeTimers();
+      const active = [...session.memberships];
+      emitKey(session, 47, 0, active[1], OTHER_IDENTITY);
+      await vi.waitFor(() => expect(sendCallKey).toHaveBeenCalledOnce());
+      session.setMemberships([]);
+      expect(call.getState().agentScreenAvailable).toBe(false);
+      session.setMemberships([membership(ME, DEVICE, 2), ...active.slice(1)]);
+      expect(call.getState().agentScreenAvailable).toBe(true);
+      expect(sendCallKey).toHaveBeenCalledOnce();
 
-    const delivery = pending<undefined>();
-    vi.mocked(sendCallKey).mockReturnValueOnce(delivery.promise);
-    const sharing = call.startAgentScreenShare('ios_app', confirm);
-    await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
-    addSender();
-    published.resolve({ trackSid: 'TR_screen' });
-    await vi.waitFor(() => expect(sendCallKey).toHaveBeenCalledTimes(2));
-    expect(sendCallKey).toHaveBeenLastCalledWith(
-      mx,
-      expect.objectContaining({
-        keyIndex: 0,
-        memberId: OWN_IDENTITY,
-        to: { userId: OTHER, deviceId: OTHER_DEVICE },
-      }),
-      expect.any(Function)
-    );
-    expect(sendScreenConsent).not.toHaveBeenCalled();
-    delivery.resolve(undefined);
-    await sharing;
-    expect(sendScreenConsent).toHaveBeenCalledOnce();
-    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).not.toHaveProperty('key');
-    await call.leave();
-  });
+      const delivery = pending<undefined>();
+      vi.mocked(sendCallKey).mockReturnValueOnce(delivery.promise);
+      const sharing = call.startAgentScreenShare('ios_app', confirm);
+      await vi.waitFor(() => expect(plugin.start).toHaveBeenCalledOnce());
+      addSender();
+      published.resolve({ trackSid: 'TR_screen' });
+      await vi.waitFor(() => expect(sendCallKey).toHaveBeenCalledTimes(2));
+      expect(sendCallKey).toHaveBeenLastCalledWith(
+        mx,
+        expect.objectContaining({
+          keyIndex: 0,
+          memberId: OWN_IDENTITY,
+          to: { userId: OTHER, deviceId: OTHER_DEVICE },
+        }),
+        expect.any(Function)
+      );
+      expect(sendScreenConsent).not.toHaveBeenCalled();
+      delivery.resolve(undefined);
+      await sharing;
+      expect(sendScreenConsent).toHaveBeenCalledOnce();
+      expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).not.toHaveProperty('key');
+      if (outcome === 'unverified') {
+        signed.mockResolvedValue({ signedByOwner: false });
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(sendCallKey).toHaveBeenCalledTimes(2);
+        expect(plugin.stop).toHaveBeenCalledOnce();
+      } else {
+        const retry = pending<undefined>();
+        vi.mocked(sendCallKey).mockReturnValueOnce(retry.promise);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(sendCallKey).toHaveBeenCalledTimes(3);
+        const [, initial] = defined(vi.mocked(sendCallKey).mock.calls[1], 'initial grant key');
+        const [, repeated, current] = defined(
+          vi.mocked(sendCallKey).mock.calls[2],
+          'retry grant key'
+        );
+        expect(repeated).toEqual(initial);
+        expect(sendScreenConsent).toHaveBeenCalledOnce();
+        liveReply('ready', { source: 'ios_app' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(current?.()).toBe(false);
+        retry.reject(new Error('Ready crossed the guarded delivery'));
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(sendCallKey).toHaveBeenCalledTimes(3);
+        expect(sendScreenConsent).toHaveBeenCalledTimes(3);
+        const consentRetry = pending<undefined>();
+        vi.mocked(sendScreenConsent).mockReturnValueOnce(consentRetry.promise);
+        await vi.advanceTimersByTimeAsync(2000);
+        liveReply('ack', { source: 'ios_app' });
+        await vi.advanceTimersByTimeAsync(0);
+        consentRetry.reject(new Error('Ack crossed the consent retry'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(plugin.stop).not.toHaveBeenCalled();
+        expect(call.getState().copilotShare?.trackSid).toBe('TR_screen');
+      }
+      await call.leave();
+    }
+  );
 
   it.each(['cancel', 'rotate'])(
-    'does not send Start if the caller speech key delivery is interrupted by %s',
+    'does not send Start or Stop if the initial caller key delivery is interrupted by %s',
     async (loss) => {
       const { call, confirm, plugin, published, session, addSender } = await iosFixture(true);
       const delivery = pending<undefined>();
@@ -3761,11 +3784,7 @@ describe('agent-only screen publishing', () => {
       expect(plugin.stop).toHaveBeenCalledOnce();
       delivery.resolve(undefined);
       await sharing;
-      expect(sendScreenConsent).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ active: true }),
-        expect.anything()
-      );
+      expect(sendScreenConsent).not.toHaveBeenCalled();
       await call.leave();
     }
   );
@@ -4025,6 +4044,25 @@ describe('agent-only screen publishing', () => {
     vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(480);
     return { ...f, confirm: { type: 'click', isTrusted: true } as Event };
   }
+
+  it.each([false, true])('opens an iPad camera with bridge present: %s', async (native) => {
+    const { call, confirm, publishTrack } = await cameraFixture({ videoinput: 'external-camera' });
+    fakes.nativeScreenShareAvailable = native;
+    const open = vi.fn(async () => syntheticCamera(native ? 'environment' : undefined).stream);
+    vi.stubGlobal('navigator', {
+      userAgent: 'iPad OS 18_0',
+      mediaDevices: { getUserMedia: open, getSupportedConstraints: () => ({ facingMode: native }) },
+    });
+    await call.startAgentCamera(confirm, native ? 'environment' : undefined);
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      audio: false,
+      video: native
+        ? { facingMode: { exact: 'environment' } }
+        : { deviceId: { exact: 'external-camera' } },
+    });
+    expect(publishTrack).toHaveBeenCalledOnce();
+    await call.leave();
+  });
 
   it.each([false, true])(
     'probes manual WK frames and rejects absent exact facing evidence (manual: %s)',
