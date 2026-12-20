@@ -11,6 +11,7 @@ final class MeetingPanel {
     private let panel = MeetingPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                           backing: .buffered, defer: false)
     private let icon: NSImage?
+    private let showsCompletionProgress: Bool
     private let strings: [String: String]
     // This pin belongs only to the panel, not to capture or watcher activity.
     private var ended: (id: String, destination: MeetingDestination)?
@@ -42,8 +43,9 @@ final class MeetingPanel {
     private var meterUpdate: ((MeetingLane, MeetingLane, Bool) -> Void)?
     private(set) var showingToast = false
 
-    init(icon: NSImage? = nil, languages: [String] = Locale.preferredLanguages) {
+    init(icon: NSImage? = nil, showsCompletionProgress: Bool = true, languages: [String] = Locale.preferredLanguages) {
         self.icon = icon
+        self.showsCompletionProgress = showsCompletionProgress
         strings = languages.lazy.compactMap { code -> [String: String]? in
             let language = Locale.Language(identifier: code)
             let base = language.languageCode?.identifier ?? "en"
@@ -305,6 +307,7 @@ final class MeetingPanel {
     func finishing(session: String, destination: MeetingDestination) {
         hide()
         ended = (session, destination)
+        guard showsCompletionProgress else { return }
         let indicator = NSProgressIndicator(frame: .zero)
         indicator.style = .spinning
         indicator.controlSize = .small

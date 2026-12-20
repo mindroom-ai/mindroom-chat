@@ -84,9 +84,9 @@ private final class MeetingHelper {
     private var microphone = "unknown"
     private var systemAudio = "unknown"
 
-    init(parent: pid_t, icon: NSImage?) {
+    init(parent: pid_t, icon: NSImage?, showsCompletionProgress: Bool) {
         process = MeetingProcesses(parent: parent)
-        panel = MeetingPanel(icon: icon)
+        panel = MeetingPanel(icon: icon, showsCompletionProgress: showsCompletionProgress)
     }
 
     private func updateActivity() {
@@ -687,11 +687,13 @@ struct MeetingHelperMain {
     @MainActor static func main() {
         let args = CommandLine.arguments
         guard (2...3).contains(args.count), let pid = pid_t(args[1]), pid > 1, pid != getpid() else { exit(2) }
-        let icon = args.count == 3 ? NSImage(contentsOfFile: args[2]) : nil
+        // The legacy PID-only launcher cannot send completion updates.
+        let showsCompletionProgress = args.count == 3
+        let icon = showsCompletionProgress ? NSImage(contentsOfFile: args[2]) : nil
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let helper = MeetingHelper(parent: pid, icon: icon)
+        let helper = MeetingHelper(parent: pid, icon: icon, showsCompletionProgress: showsCompletionProgress)
         let parent = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         parent.setEventHandler { helper.quit() }
         parent.setRegistrationHandler { if kill(pid, 0) == -1 && errno == ESRCH { helper.quit() } }

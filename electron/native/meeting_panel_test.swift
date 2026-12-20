@@ -154,6 +154,18 @@ private enum MeetingPanelTests {
         recorder.hide()
         saved(b)
         expect(!window.isVisible, "Owner cleanup invalidates late completion")
+
+        let legacy = MeetingPanel(showsCompletionProgress: false, languages: ["en"])
+        legacy.stopping()
+        legacy.finishing(session: a, destination: destination)
+        expect(!legacy.testWindow.isVisible && legacy.testExpiration == nil,
+               "A launcher without completion updates must hide at end without scheduling a timeout")
+        legacy.saved(session: a, room: destination.id, event: "$legacy-row", partial: false) { opened = ($0, $1) }
+        let legacyOpen = views(legacy.testWindow.contentView).compactMap { $0 as? NSButton }.first { $0.title == "Open transcript" }
+        expect(legacy.testWindow.isVisible && legacy.showingToast, "A hidden legacy end must still accept a confirmed save")
+        legacyOpen?.performClick(nil)
+        expect(opened?.0 == destination.id && opened?.1 == "$legacy-row" && !legacy.testWindow.isVisible,
+               "The legacy save action must open the pinned transcript and close the toast")
         print("Meeting panel tests passed: nonactivating controls, pinned progress, dismissal, terminal outcomes and stale actions")
     }
 
