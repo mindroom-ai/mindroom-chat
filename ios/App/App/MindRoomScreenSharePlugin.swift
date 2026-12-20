@@ -246,8 +246,11 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
                 await teardown(expectedGeneration: gen, reason: "publish_failed", detail: error.localizedDescription)
                 return
             }
+            // ReplayKit Stop is global, but this completion only owns its original human session.
             guard var current = session, current.generation == gen else {
-                BroadcastManager.shared.requestStop()
+                if session == nil, humanStarting == nil, agentPublisher == nil, BroadcastManager.shared.isBroadcasting {
+                    BroadcastManager.shared.requestStop()
+                }
                 return
             }
             guard BroadcastManager.shared.isBroadcasting else {
