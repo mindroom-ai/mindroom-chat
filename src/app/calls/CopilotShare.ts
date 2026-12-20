@@ -181,10 +181,20 @@ export class CopilotShare {
 
   async switchCamera(selection: MediaTrackConstraints) {
     if (!this.camera || !this.check()) return undefined;
+    const { facingMode } = selection;
+    const exact =
+      typeof facingMode === 'object' && 'exact' in facingMode ? facingMode.exact : undefined;
+    const requested = exact === 'user' || exact === 'environment' ? exact : undefined;
+    // A browser can silently ignore a constraint it does not support.
+    if (requested && navigator.mediaDevices?.getSupportedConstraints?.().facingMode !== true)
+      return this.stop('camera-unavailable');
     const stream = await this.camera.open(selection);
     if (!stream || !this.check()) return undefined;
     const settings = stream.getVideoTracks()[0]?.getSettings();
-    this.options.preview(stream, settings?.facingMode);
+    const actual = settings?.facingMode;
+    if (requested && actual !== undefined && actual !== requested)
+      return this.stop('camera-unavailable');
+    this.options.preview(stream, actual ?? requested);
     return settings;
   }
 
