@@ -15,6 +15,7 @@ import {
   markRoomTailDiscontinuity,
   loadLatestCachedThreadEvents,
   openCacheStore,
+  readSessionTotalCachedBytes,
   resetCacheStoreForTesting,
 } from '../../cache/db';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
@@ -530,6 +531,10 @@ it('does not advance past a final page if its recall receipts fail to commit', a
     expect(failed).toBe(true);
     expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject(offline);
     expect(await loadCachedRoomEvent(sessionId, roomId, '$last')).toBeUndefined();
+    expect(await readSessionTotalCachedBytes(sessionId)).toBe(0);
+    expect(await filterRecallObservations(sessionId, roomId, generation, ['$last'])).toEqual(
+      new Set()
+    );
     await expect(deepHistory(args)).resolves.toMatchObject({ exhausted: true });
     expect(request.mock.calls.map(([, from]) => from)).toEqual([null, null]);
     expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject(offline);

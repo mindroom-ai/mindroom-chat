@@ -168,7 +168,7 @@ export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: nu
   };
 };
 
-/** Optional history vectors count toward eviction, but never toward text download depth. */
+/** Recall vectors and receipts count toward eviction, not text download depth. */
 export const adjustRecallBytes = (txn: IDBTransaction, roomId: string, delta: number) => {
   if (!delta) return;
   const ledger = txn.objectStore(ROOM_LEDGER_STORE);

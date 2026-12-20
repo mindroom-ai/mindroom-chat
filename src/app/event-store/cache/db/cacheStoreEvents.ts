@@ -1897,7 +1897,7 @@ const runSaveRoomAndThreadBatchTxn = (
         META_STORE,
         EMBEDDED_EVENTS_STORE,
         ...attachmentScope.stores,
-        ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
+        ...(hasEvents || chunk?.recallObservation?.ids.length ? [ROOM_LEDGER_STORE] : []),
       ],
       chunk ? 'save_room_events' : 'save_thread_events'
     );
@@ -2052,6 +2052,7 @@ const runSaveRoomAndThreadBatchTxn = (
       });
     };
     const finish = () => {
+      // Queue the event ledger write before receipts read it to add their charge.
       if (ledger && ledgerStore) ledger.finalize(ledgerStore);
       // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
       const pendingOwners = new Map<string, Promise<void>>();

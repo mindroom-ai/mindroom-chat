@@ -18,10 +18,20 @@ import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { buildMetaKey, META_STORE, ROOM_SCOPE, type CachedMetaRecord } from './cacheStoreSchema';
+import { maybeScheduleEvictionCheck } from './cacheEviction';
+import { adjustRecallBytes } from './cacheStoreLedger';
+import {
+  buildMetaKey,
+  EVENTS_STORE,
+  META_STORE,
+  ROOM_LEDGER_STORE,
+  ROOM_SCOPE,
+  type CachedMetaRecord,
+} from './cacheStoreSchema';
 
 const ACCESS = '__recall_access';
 const receiptScope = (id: string) => `${ACCESS}|${id}`;
+const receiptEncoder = new TextEncoder();
 // Absent means the ordinary cursor already started under this access grant.
 // An empty checkpoint means verification must start at the head.
 type RecallVerification = { nextToken?: string; recentTokens?: string[]; exhausted?: true };
@@ -31,6 +41,8 @@ export type RecallAccessRecord = {
   memberTs: number;
   /** Absent only on legacy records, whose rows have no recall grant. */
   generation?: string;
+  /** Subtotal of the current grant's receipts in the room's recall ledger charge. */
+  receiptBytes?: number;
   /** Present only when an older download needs an explicit verification pass. */
   verification?: RecallVerification;
 };
@@ -76,7 +88,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
   return access?.memberId === memberId ? (access.generation ?? null) : null;
 }
 
-/** Called by the sync owner even if recall is disabled. Keep the old rows, but not their grant. */
+/** Called by the sync owner even if recall is disabled. Keep downloaded rows, not old receipts. */
 export const revokeRecallAccess = (sessionId: string, roomId: string) =>
   updateAccess(sessionId, roomId, (previous) =>
     previous?.memberId === null
@@ -95,7 +107,7 @@ async function updateAccess(
 ) {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   const db = await open(sessionId);
-  const txn = db.transaction(META_STORE, 'readwrite');
+  const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE], 'readwrite');
   const done = transactionComplete(txn);
   const meta = txn.objectStore(META_STORE);
   const metaKey = buildMetaKey(roomId, ACCESS);
@@ -107,7 +119,13 @@ async function updateAccess(
     next = isCacheStoreWriteLeaseCurrent(lease) ? update(previous) : previous;
     changed = next?.generation !== previous?.generation;
     if (!next || next === previous) return;
-    const record = next;
+    const record = { ...next, receiptBytes: changed ? undefined : previous?.receiptBytes };
+    if (changed && previous?.generation) {
+      // Delete the receipt prefix without touching the grant or ordinary offline metadata.
+      const start = buildMetaKey(roomId, receiptScope(''));
+      meta.delete(IDBKeyRange.bound(start, buildMetaKey(roomId, `${ACCESS}}`), false, true));
+      adjustRecallBytes(txn, roomId, -(previous.receiptBytes ?? 0));
+    }
     const save = () =>
       meta.put({
         metaKey,
@@ -152,28 +170,53 @@ export const scheduleRecallReceipts = (
   meta: IDBObjectStore,
   roomId: string,
   { generation, ids, current, verification }: RecallObservation,
-  complete: (ids?: string[]) => void
+  complete: (ids?: string[], addedBytes?: number) => void
 ) => {
   const request = meta.get(buildMetaKey(roomId, ACCESS));
   request.onsuccess = () => {
     const row = request.result as CachedMetaRecord | undefined;
     const access = accessForGeneration(row, generation);
-    if (!current() || !access) {
+    if (!current() || !row || !access) {
       complete();
       return;
     }
+    let pending = ids.length;
+    let added = 0;
+    const finish = () => {
+      if (!current()) {
+        meta.transaction.abort();
+        return;
+      }
+      if (added || verification) {
+        const receiptBytes = (access.receiptBytes ?? 0) + added;
+        meta.put({
+          ...row,
+          recallAccess: { ...access, receiptBytes, ...(verification && { verification }) },
+        });
+      }
+      adjustRecallBytes(meta.transaction, roomId, added);
+      complete(ids, added);
+    };
+    if (!pending) finish();
     for (const id of ids) {
       const scope = receiptScope(id);
-      meta.put({
-        metaKey: buildMetaKey(roomId, scope),
-        roomId,
-        scope,
-        recallGeneration: generation,
-        updatedAt: Date.now(),
-      } satisfies CachedMetaRecord);
+      const metaKey = buildMetaKey(roomId, scope);
+      const lookup = meta.getKey(metaKey);
+      lookup.onsuccess = () => {
+        if (lookup.result === undefined) {
+          const receipt = {
+            metaKey,
+            roomId,
+            scope,
+            recallGeneration: generation,
+            updatedAt: Date.now(),
+          } satisfies CachedMetaRecord;
+          meta.put(receipt);
+          added += receiptEncoder.encode(JSON.stringify(receipt)).length;
+        }
+        if (!--pending) finish();
+      };
     }
-    if (verification && row) meta.put({ ...row, recallAccess: { ...access, verification } });
-    complete(ids);
   };
 };
 
@@ -200,13 +243,16 @@ export async function recordRecallSync(
 ) {
   if (!observation?.ids.length || !observation.current()) return;
   const db = await open(sessionId);
-  const txn = db.transaction(META_STORE, 'readwrite');
+  const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE], 'readwrite');
   const done = transactionComplete(txn);
   let admitted: string[] | undefined;
-  scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids) => {
+  let bytes = 0;
+  scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids, added = 0) => {
     admitted = ids;
+    bytes = added;
   });
   await done;
+  if (bytes) maybeScheduleEvictionCheck(sessionId);
   if (admitted?.length) notifyHistoryCacheChange(sessionId, { roomId, ids: admitted });
 }
 

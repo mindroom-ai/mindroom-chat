@@ -2,8 +2,19 @@ import 'fake-indexeddb/auto';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../eventRepository';
-import { resetCacheStoreForTesting } from './cacheStoreDb';
-import { readRoomOfflineProgress, updateRoomOfflineProgress } from './cacheStoreMeta';
+import {
+  captureCacheStoreWriteLease,
+  readRoomTextBytes,
+  readSessionTotalCachedBytes,
+  resetCacheStoreForTesting,
+} from './cacheStoreDb';
+import {
+  readMetaRecord,
+  readRoomOfflineProgress,
+  updateRoomOfflineProgress,
+} from './cacheStoreMeta';
+import { purgeRecallVectors, recallRawEvidence, writeRecallVectors } from './cacheStoreRecall';
+import { __setCacheStoreByteBudgetForTests } from './cacheStoreSchema';
 import {
   bindRecallAccess,
   captureRecallObservation,
@@ -82,10 +93,16 @@ it('preserves local rows but does not treat rewrites or reload as new viewer evi
 it('requires fresh evidence when a device was offline for the membership change', async () => {
   const sessionId = 'recall-access-offline';
   const original = joined('$first-join', 1);
-  await bindRecallAccess(sessionId, original.mx, original.room);
+  const observed = await captureRecallObservation(sessionId, original.mx, original.room);
+  await recordRecallSync(sessionId, roomId, observed.forEvents([message('$old')]));
+  expect(await filterRecallObservations(sessionId, roomId, observed.generation, ['$old'])).toEqual(
+    new Set(['$old'])
+  );
   const newer = joined('$new-join', 2);
   const generation = await bindRecallAccess(sessionId, newer.mx, newer.room);
   expect(typeof generation).toBe('string');
+  expect(await readMetaRecord(sessionId, roomId, '__recall_access|$old')).toBeUndefined();
+  expect(await readSessionTotalCachedBytes(sessionId)).toBe(0);
   expect(await filterRecallObservations(sessionId, roomId, generation, ['$old'])).toEqual(
     new Set()
   );
@@ -125,4 +142,93 @@ it('keeps the completed offline download intact when a legacy room first gets a 
   await updateRoomOfflineProgress(sessionId, roomId, saved);
   await bindRecallAccess(sessionId, mx, room);
   expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(saved);
+});
+
+it('charges wire receipts while search is off without counting them as downloaded text', async () => {
+  const sessionId = 'recall-access-receipt-budget';
+  const initial = joined('$join', 1);
+  const observed = await captureRecallObservation(sessionId, initial.mx, initial.room);
+  const edit = {
+    ...message('$edit'),
+    content: {
+      msgtype: 'm.text',
+      body: '* Revised prose',
+      'm.new_content': { msgtype: 'm.text', body: 'Revised prose' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$seen' },
+    },
+  };
+  const raw = { ...message('$seen'), unsigned: { 'm.relations': { 'm.replace': edit } } };
+  await recordRecallSync(sessionId, roomId, observed.forEvents([raw]));
+  const syncBytes = await readSessionTotalCachedBytes(sessionId);
+  expect(syncBytes).toBeGreaterThan(0);
+  expect(await readRoomTextBytes(sessionId, roomId)).toBe(0);
+  await recordRecallSync(sessionId, roomId, observed.forEvents([raw]));
+  expect(await readSessionTotalCachedBytes(sessionId)).toBe(syncBytes);
+
+  const page = message('$page');
+  await persistRoomChunkWithPreferLive({
+    sessionId,
+    ...initial,
+    chunk: [raw, page],
+    recallObservation: observed.forEvents([raw, page]),
+  });
+  resetCacheStoreForTesting();
+  const reopened = joined('$join', 1);
+  const generation = await bindRecallAccess(sessionId, reopened.mx, reopened.room);
+  const ids = ['$seen', '$edit', '$page'];
+  expect(await filterRecallObservations(sessionId, roomId, generation, ids)).toEqual(new Set(ids));
+
+  const text = await readRoomTextBytes(sessionId, roomId);
+  const withReceipts = await readSessionTotalCachedBytes(sessionId);
+  expect(text).toBeGreaterThan(0);
+  expect(withReceipts - text).toBeGreaterThan(syncBytes);
+  expect(
+    await writeRecallVectors(
+      sessionId,
+      roomId,
+      captureCacheStoreWriteLease(sessionId, roomId),
+      new Map([[page.event_id, recallRawEvidence(page)!]]),
+      [
+        {
+          roomId,
+          key: 'slice',
+          signature: 'test',
+          revision: '1',
+          sourceIds: [page.event_id],
+          scale: 1,
+          vector: Int8Array.of(1),
+        },
+      ],
+      () => true
+    )
+  ).toBe(true);
+  expect(await readSessionTotalCachedBytes(sessionId)).toBeGreaterThan(withReceipts);
+  expect(await readRoomTextBytes(sessionId, roomId)).toBe(text);
+  await purgeRecallVectors(sessionId);
+  expect(await readSessionTotalCachedBytes(sessionId)).toBe(withReceipts);
+  expect(await filterRecallObservations(sessionId, roomId, generation, ids)).toEqual(new Set(ids));
+
+  await revokeRecallAccess(sessionId, roomId);
+  expect(await readSessionTotalCachedBytes(sessionId)).toBe(text);
+  expect(await readMetaRecord(sessionId, roomId, '__recall_access|$edit')).toBeUndefined();
+  await recordRecallSync(sessionId, roomId, observed.forEvents([raw]));
+  expect(await readSessionTotalCachedBytes(sessionId)).toBe(text);
+});
+
+it('evicts a receipt-only room when its wire receipts exceed the existing budget', async () => {
+  const sessionId = 'recall-access-receipt-eviction';
+  const { mx, room } = joined('$join', 1);
+  const observed = await captureRecallObservation(sessionId, mx, room);
+  __setCacheStoreByteBudgetForTests(1);
+  try {
+    await recordRecallSync(sessionId, roomId, observed.forEvents([message('$seen')]));
+    await vi.waitFor(async () => {
+      expect(
+        await filterRecallObservations(sessionId, roomId, observed.generation, ['$seen'])
+      ).toEqual(new Set());
+      expect(await readSessionTotalCachedBytes(sessionId)).toBe(0);
+    });
+  } finally {
+    __setCacheStoreByteBudgetForTests(undefined);
+  }
 });
