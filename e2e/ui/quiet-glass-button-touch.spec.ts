@@ -584,8 +584,8 @@ for (const phone of [false, true]) {
         expect((await buttonFace(actions.first())).height).toBe(28);
         await expectFullBlockHits(actions);
 
-        await draft.locator('..').evaluate((node) => {
-          node.style.inlineSize = '128px';
+        await selection.evaluate((node) => {
+          node.style.maxInlineSize = '120px';
         });
         for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
           await setInlinePageZoom(page, zoom);
