@@ -1,5 +1,5 @@
 import { FocusTrap } from 'focus-trap-react';
-import { PopOutContainerProvider, Scroll, toRem } from 'folds';
+import { PopOutContainerProvider, toRem } from 'folds';
 import { IconSearch } from '@tabler/icons-react';
 import {
   useEffect,
@@ -21,7 +21,12 @@ import { useNestedMenuHost } from '../ui/useNestedMenuHost';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { InlineQuotaSummary, singleAccountForModels } from '../usage/QuotaBar';
 import { EffortChoices, EffortHeading } from './ModelEffort';
-import { ModelPickerFooter, ModelPickerStatus, ModelRuntimeChooser } from './ModelPickerChrome';
+import {
+  ModelPickerFooter,
+  ModelPickerStatus,
+  ModelPickerViewport,
+  ModelRuntimeChooser,
+} from './ModelPickerChrome';
 import { ModelIdentity, ModelPickerRow } from './ModelPickerRow';
 import type { ModelCatalogEntry, ReasoningLevel } from './modelProtocol';
 import type { ModelPickerState } from './useModelPicker';
@@ -167,7 +172,8 @@ function ModelPickerPanel({
     if (returnFocus.current) {
       const origin = document.getElementById(returnFocus.current);
       returnFocus.current = undefined;
-      (origin ?? listRef.current)?.focus({ preventScroll: true });
+      if (origin && origin === inputRef.current) origin.focus();
+      else (origin ?? listRef.current)?.focus({ preventScroll: true });
     } else if (document.activeElement === document.body) {
       // A focused control disappeared (for example, a filter or Retry after a refresh).
       listRef.current?.focus({ preventScroll: true });
@@ -284,6 +290,43 @@ function ModelPickerPanel({
     />
   );
   const leaveEffort = () => setTarget(undefined);
+  const header = effortModel ? (
+    <EffortHeading back={leaveEffort}>
+      <ModelIdentity model={effortModel} />
+    </EffortHeading>
+  ) : (
+    filterShown && (
+      <div className={css.Controls}>
+        <TextField
+          ref={inputRef}
+          id={inputId}
+          before={<IconSearch size={16} aria-hidden />}
+          role="searchbox"
+          aria-label={t('mindroomUi.models.modelPicker.search')}
+          placeholder={t('mindroomUi.models.modelPicker.search')}
+          aria-controls={listId}
+          aria-activedescendant={activeId}
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.currentTarget.value);
+            setMovedId('');
+            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+            event.currentTarget.scrollIntoView?.({ block: 'nearest' });
+          }}
+          onKeyDown={handleKeyDown}
+        />
+      </div>
+    )
+  );
+  const footer = inRouter && !roomSetting && !effortModel && (
+    <ModelPickerFooter
+      usageAvailable={usageAvailable}
+      snapshot={usageSnapshot}
+      onBeforeNavigate={onBeforeFooterNavigate}
+    />
+  );
   return (
     <Menu
       role="dialog"
@@ -312,45 +355,15 @@ function ModelPickerPanel({
         else requestClose();
       }}
     >
-      {effortModel ? (
-        <EffortHeading back={leaveEffort}>
-          <ModelIdentity model={effortModel} />
-        </EffortHeading>
-      ) : (
-        filterShown && (
-          <div className={css.Controls}>
-            <TextField
-              ref={inputRef}
-              id={inputId}
-              before={<IconSearch size={16} aria-hidden />}
-              role="searchbox"
-              aria-label={t('mindroomUi.models.modelPicker.search')}
-              placeholder={t('mindroomUi.models.modelPicker.search')}
-              aria-controls={listId}
-              aria-activedescendant={activeId}
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.currentTarget.value);
-                setMovedId('');
-                if (scrollRef.current) scrollRef.current.scrollTop = 0;
-              }}
-              onKeyDown={handleKeyDown}
-            />
-          </div>
-        )
-      )}
-      <Scroll
-        key={effortModel ? `effort:${effortModel.key}` : 'models'}
-        ref={scrollRef}
-        size="300"
-        hideTrack
-        visibility="Hover"
-        className={css.Scroll}
+      <ModelPickerViewport
+        header={header}
+        footer={footer}
+        scrollRef={scrollRef}
+        viewKey={effortModel?.key}
       >
         {effortModel ? (
           <>
+            {status}
             <EffortChoices
               vertical
               model={effortModel}
@@ -358,7 +371,6 @@ function ModelPickerPanel({
               disabled={disabled}
               onPick={(level) => selectLevel(effortModel, level)}
             />
-            {status}
           </>
         ) : (
           <>
@@ -451,14 +463,7 @@ function ModelPickerPanel({
             )}
           </>
         )}
-      </Scroll>
-      {inRouter && !roomSetting && !effortModel && (
-        <ModelPickerFooter
-          usageAvailable={usageAvailable}
-          snapshot={usageSnapshot}
-          onBeforeNavigate={onBeforeFooterNavigate}
-        />
-      )}
+      </ModelPickerViewport>
     </Menu>
   );
 }

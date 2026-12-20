@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { color, Icons, Text } from 'folds';
+import { MemoryRouter } from 'react-router-dom';
 import { TriggerDivider } from '../../src/app/models/ModelPicker.css';
 import { ComposerIconButton } from '../../src/app/composer/ComposerIconButton';
 import { ModelPicker } from '../../src/app/models/ModelPicker';
@@ -12,6 +13,7 @@ import { AutocompleteMenu } from '../../src/app/editor/autocomplete/Autocomplete
 import { ImagePackView } from '../../src/app/emoji/packs/ImagePackView';
 import { TextViewer } from '../../src/app/messages/viewers/TextViewer';
 import { Modal } from '../../src/app/ui/glass/GlassPrimitives';
+import { PersonalCodexUsageAvailable } from '../../src/app/usage/personalCodexUsageAvailable';
 
 /** The reasoning levels of the first models; the others have none. */
 const FIXTURE_LEVELS: Array<Pick<ModelCatalogEntry, 'reasoning_levels' | 'reasoning_default'>> = [
@@ -37,6 +39,7 @@ export function DialogMenusGlass() {
   const [selected, setSelected] = useState('');
   const [inviting, setInviting] = useState(false);
   const [refreshes, setRefreshes] = useState(0);
+  const [selection, setSelection] = useState<'pending' | 'rejected'>();
   const params = new URLSearchParams(window.location.search);
   const viewer = params.get('viewer');
   // `?logo=image` gives the models a custom icon; `?effort=0` runs a model without levels;
@@ -45,7 +48,9 @@ export function DialogMenusGlass() {
   const effort = params.get('effort') !== '0';
   const error = params.has('error')
     ? 'Model discovery unavailable. The runtime did not answer in time.'
-    : undefined;
+    : selection === 'rejected'
+      ? 'The runtime refused this model.'
+      : undefined;
   if (viewer) {
     return (
       <Modal
@@ -88,37 +93,48 @@ export function DialogMenusGlass() {
             gap: 4,
           }}
         >
-          <ModelPicker
-            state={{
-              eligible: true,
-              runtimes: [FIXTURE_RUNTIME],
-              runtime: FIXTURE_RUNTIME,
-              override: null,
-              reasoning: null,
-              // The room default runs the first model at a level, so its button shows the bars.
-              inherited: [
-                effort
-                  ? { entity: 'helper', model: 'model-1', reasoning: 'xhigh' }
-                  : { entity: 'helper', model: 'model-3' },
-              ],
-              loading: false,
-              pending: false,
-              error,
-              canMutate: true,
-              models: Array.from({ length: 24 }, (_, index) => ({
-                key: `model-${index + 1}`,
-                id: `model-${index + 1}`,
-                provider: 'Local',
-                display_name: `Studio model ${String(index + 1).padStart(2, '0')}`,
-                icon_url: iconUrl,
-                ...(FIXTURE_LEVELS[index] ?? {}),
-              })),
-              refresh: () => setRefreshes((count) => count + 1),
-              chooseRuntime: () => undefined,
-              selectModel: (key, level) => setSelected(level ? `${key}@${level}` : key),
-              resetToRoomDefault: () => setSelected('default'),
-            }}
-          />
+          <MemoryRouter>
+            <PersonalCodexUsageAvailable.Provider value={params.has('usage')}>
+              <ModelPicker
+                state={{
+                  eligible: true,
+                  runtimes: [FIXTURE_RUNTIME],
+                  runtime: FIXTURE_RUNTIME,
+                  override: null,
+                  reasoning: null,
+                  // The room default runs the first model at a level, so its button shows the bars.
+                  inherited: [
+                    effort
+                      ? { entity: 'helper', model: 'model-1', reasoning: 'xhigh' }
+                      : { entity: 'helper', model: 'model-3' },
+                  ],
+                  loading: false,
+                  pending: selection === 'pending',
+                  error,
+                  canMutate: true,
+                  models: Array.from({ length: 24 }, (_, index) => ({
+                    key: `model-${index + 1}`,
+                    id: `model-${index + 1}`,
+                    provider: 'Local',
+                    display_name: `Studio model ${String(index + 1).padStart(2, '0')}`,
+                    icon_url: iconUrl,
+                    ...(FIXTURE_LEVELS[index] ?? {}),
+                  })),
+                  refresh: () => setRefreshes((count) => count + 1),
+                  chooseRuntime: () => undefined,
+                  selectModel: (key, level) => {
+                    setSelected(level ? `${key}@${level}` : key);
+                    if (params.has('reject')) {
+                      setSelection('pending');
+                      // The browser test advances the clock after checking the pending message.
+                      window.setTimeout(() => setSelection('rejected'), 30_000);
+                    }
+                  },
+                  resetToRoomDefault: () => setSelected('default'),
+                }}
+              />
+            </PersonalCodexUsageAvailable.Provider>
+          </MemoryRouter>
           <span className={TriggerDivider} aria-hidden="true" />
           <ComposerIconButton label="Attach" icon={Icons.PlusCircle} onPress={() => {}} />
           <ComposerIconButton label="Record voice" icon={Icons.Mic} onPress={() => {}} />

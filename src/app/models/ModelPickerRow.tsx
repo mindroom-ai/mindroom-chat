@@ -1,5 +1,6 @@
 import { IconCheck, IconChevronRight, IconRotateClockwise } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
+import { isComposingKey } from '../lib/keyboard';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
 import { ownDirectionLine } from '../ui/directional';
 import type { ModelCatalogEntry } from './modelProtocol';
@@ -124,8 +125,14 @@ export function ModelPickerRow({
             className={css.EffortAction}
             aria-label={t('mindroomUi.models.modelPicker.effortFor', { model: model.display_name })}
             aria-disabled={disabled}
+            aria-keyshortcuts={effort.shortcut}
             tabIndex={active ? 0 : -1}
             onClick={effort.onOpen}
+            onKeyDown={(event) => {
+              if (disabled || event.key !== effort.shortcut || isComposingKey(event)) return;
+              event.preventDefault();
+              effort.onOpen();
+            }}
           >
             {t('mindroomUi.models.modelPicker.effort')}
             <IconChevronRight className={css.Mirrored} size={16} aria-hidden />

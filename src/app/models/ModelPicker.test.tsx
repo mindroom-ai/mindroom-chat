@@ -678,34 +678,31 @@ describe('composer model picker', () => {
   });
 
   it('measures its button again once the page changes size while it is open', async () => {
-    const resized: Array<() => void> = [];
-    const observed: Element[] = [];
-    const disconnect = vi.fn();
+    const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(callback: () => void) {
-          resized.push(callback);
-        }
+        constructor(readonly resize: () => void) {}
 
         observe(element: Element) {
-          observed.push(element);
+          observers.set(element, this);
         }
 
-        disconnect = disconnect;
+        disconnect = vi.fn();
       }
     );
     try {
       await open(createState());
-      expect(observed).toEqual([document.body]);
+      const pageObserver = observers.get(document.body)!;
+      expect(pageObserver).toBeDefined();
       const moved = { x: 16, y: 300, width: 32, height: 32, top: 300, left: 16, right: 48 };
       trigger().getBoundingClientRect = () => ({ ...moved, bottom: 332, toJSON: () => moved });
 
-      act(() => resized.forEach((callback) => callback()));
+      act(() => pageObserver.resize());
 
       expect(mocks.anchors.at(-1)).toMatchObject({ y: 300 });
       await keyDown(list()!, 'Escape');
-      expect(disconnect).toHaveBeenCalledOnce();
+      expect(pageObserver.disconnect).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1209,7 +1206,7 @@ describe('composer model picker', () => {
     });
 
     it.each(['Back', 'Escape', 'ArrowLeft'])(
-      'returns from row effort with %s without applying',
+      'returns from row effort with %s and can reopen with Right without applying',
       async (key) => {
         const state = levelled();
         await open(state);
@@ -1218,6 +1215,10 @@ describe('composer model picker', () => {
         else await keyDown(document.activeElement!, key);
         expect(document.activeElement).toBe(action());
         expect(screen.queryByRole('radiogroup')).toBeNull();
+        await keyDown(action(), 'ArrowRight');
+        expect(within(levels()).getByRole('radio', { name: 'Low, default' })).toBe(
+          document.activeElement
+        );
         expect(state.selectModel).not.toHaveBeenCalled();
       }
     );

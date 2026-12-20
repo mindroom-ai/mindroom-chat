@@ -19,16 +19,29 @@ export const Panel = style([
   },
 ]);
 
+export const Viewport = style([
+  column,
+  {
+    minBlockSize: 0,
+    overscrollBehavior: 'contain',
+    selectors: { '&[data-scroll-chrome]': { overflowY: 'auto' } },
+  },
+]);
+
+export const Chrome = style({ flexShrink: 0 });
+
 export const Scroll = style({
   minBlockSize: 0,
   overflowY: 'auto',
   overscrollBehavior: 'contain',
   paddingInline: config.space.S300,
   paddingBlockEnd: config.space.S200,
+  selectors: {
+    [`${Viewport}[data-scroll-chrome] > &&`]: { flexShrink: 0, overflow: 'visible' },
+  },
 });
 
 export const Controls = style({
-  flexShrink: 0,
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
 });
@@ -192,7 +205,6 @@ export const Mirrored = style({
 export const EffortHeading = style([
   centeredRow(config.space.S200),
   {
-    flexShrink: 0,
     padding: config.space.S200,
     marginInline: config.space.S100,
     borderBlockEnd: hairline,
@@ -270,7 +282,6 @@ export const EffortDefault = style([muted, wrapText, { fontSize: config.fontSize
 export const UsageFooter = style([
   centeredRow(config.space.S200),
   {
-    flex: 'none',
     justifyContent: 'flex-end',
     flexWrap: 'wrap',
     paddingBlock: config.space.S100,

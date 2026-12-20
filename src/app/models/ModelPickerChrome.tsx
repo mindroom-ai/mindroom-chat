@@ -1,4 +1,5 @@
-import { Spinner } from 'folds';
+import { Scroll, Spinner } from 'folds';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { formatRelativeTime } from '../lib/time';
@@ -9,6 +10,67 @@ import { Select } from '../ui/kit/Select';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import type { ModelPickerState } from './useModelPicker';
 import * as css from './ModelPicker.css';
+
+/** Keep the search and footer in place unless they would crowd the rows out of the menu. */
+export function ModelPickerViewport({
+  header,
+  children,
+  footer,
+  scrollRef,
+  viewKey,
+}: {
+  header: ReactNode;
+  children: ReactNode;
+  footer: ReactNode;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  viewKey: string | undefined;
+}) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const top = headerRef.current;
+    const bottom = footerRef.current;
+    if (!viewport || !top || !bottom) return undefined;
+    const fit = () => {
+      // Leave at least one full target, including its insets, clear of any wrapped chrome.
+      const rowSpace = 5 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      viewport.toggleAttribute(
+        'data-scroll-chrome',
+        viewport.clientHeight - top.offsetHeight - bottom.offsetHeight < rowSpace
+      );
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(fit);
+    observer.observe(viewport);
+    observer.observe(top);
+    observer.observe(bottom);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={viewportRef} className={css.Viewport}>
+      <div ref={headerRef} className={css.Chrome}>
+        {header}
+      </div>
+      <Scroll
+        key={viewKey}
+        ref={scrollRef}
+        size="300"
+        hideTrack
+        visibility="Hover"
+        className={css.Scroll}
+      >
+        {children}
+      </Scroll>
+      <div ref={footerRef} className={css.Chrome}>
+        {footer}
+      </div>
+    </div>
+  );
+}
 
 export function ModelRuntimeChooser({ state }: { state: ModelPickerState }) {
   const { t } = useTranslation();
@@ -51,10 +113,21 @@ export function ModelPickerStatus({
     state.loading && (!state.canMutate || waitingForCatalog || Boolean(state.error));
   const showUnknown =
     !roomSetting && state.selectionUnknown && !showLoading && !state.pending && !state.error;
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  const showError = !!state.error && !waitingForCatalog;
+  useLayoutEffect(() => {
+    // Reveal command feedback even when the user has browsed far from the top.
+    feedbackRef.current?.scrollIntoView?.({ block: showError ? 'end' : 'nearest' });
+  }, [state.pending, state.error, showError]);
+
   return (
     <>
       {(showLoading || state.pending) && (
-        <div className={css.StatusRow} role="status">
+        <div
+          ref={state.pending && !showError ? feedbackRef : undefined}
+          className={css.StatusRow}
+          role="status"
+        >
           <Spinner size="100" variant="Secondary" />
           {state.pending
             ? t('mindroomUi.models.modelPicker.pending')
@@ -68,8 +141,8 @@ export function ModelPickerStatus({
         </div>
       )}
 
-      {state.error && !waitingForCatalog && (
-        <div className={css.Error} role="alert">
+      {showError && (
+        <div ref={feedbackRef} className={css.Error} role="alert">
           <div>{state.error}</div>
           {!roomSetting && <div>{t('mindroomUi.models.modelPicker.commandFallback')}</div>}
           <div className={css.ErrorActions}>

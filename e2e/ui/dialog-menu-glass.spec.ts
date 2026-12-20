@@ -157,13 +157,8 @@ for (const theme of ['silver', 'dark']) {
         .locator('..')
         .boundingBox())!;
       await page.mouse.move(rows.x + rows.width / 2, viewport.y + viewport.height - 24);
-      await expect
-        .poll(async () => {
-          await page.mouse.wheel(0, 400);
-          const row = (await last.boundingBox())!;
-          return row.y + row.height <= viewport.y + viewport.height + 1;
-        })
-        .toBe(true);
+      await page.mouse.wheel(0, rows.height);
+      await expect(last).toBeInViewport({ ratio: 1 });
       expect((await search.boundingBox())!.y).toBe(field.y);
       await expect(search).toBeFocused();
       await page.keyboard.press('ArrowDown');
@@ -343,11 +338,40 @@ test('a short narrow picker restores the search and focus from row effort in RTL
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('Studio model 02');
   await expect(page.locator('output')).toBeEmpty();
-  await dialog.getByRole('button', { name: 'Effort for Studio model 02' }).click();
+  const action = dialog.getByRole('button', { name: 'Effort for Studio model 02' });
+  await action.press('Enter');
+  await expect(levels.getByRole('radio', { name: 'Medium, default' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(dialog.getByRole('button', { name: 'Effort for Studio model 02' })).toBeFocused();
+  await expect(action).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(levels.getByRole('radio', { name: 'Medium, default' })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(action).toBeFocused();
+  await expect(page.locator('output')).toBeEmpty();
   await search.press('Enter');
   await expect(page.locator('output')).toHaveText('model-2');
+});
+
+test('a rejected pick near the end of the catalog reveals its pending message and Retry', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto('/e2e/fixtures/glass-surfaces.html?menus&reject');
+  await page.getByRole('button', { name: /^Choose model / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+  const last = dialog.getByRole('button', { name: /^Studio model 24 / });
+  await last.click();
+  await expect(page.locator('output')).toHaveText('model-24');
+  const pending = dialog.getByRole('status').filter({ hasText: 'Waiting for model change' });
+  await expect(pending).toBeInViewport({ ratio: 1 });
+  // Browse back down while the runtime is still answering. The error must reveal itself too.
+  await last.scrollIntoViewIfNeeded();
+  await page.clock.fastForward(30_000);
+  await expect(dialog.getByRole('alert')).toContainText('The runtime refused this model.');
+  const retry = dialog.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await retry.click();
+  await expect(page.locator('main')).toHaveAttribute('data-refreshes', '2');
 });
 
 test.describe('a phone window with little room above the model button', () => {
@@ -357,17 +381,26 @@ test.describe('a phone window with little room above the model button', () => {
     test(`the current model’s segment is one tap in a ${height}px-tall viewport`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width: 390, height });
-      await page.goto('/e2e/fixtures/glass-surfaces.html?menus&theme=silver');
+      await page.setViewportSize({ width: 330, height });
+      await page.goto('/e2e/fixtures/glass-surfaces.html?menus&usage&theme=silver');
+      await page.locator('html').evaluate((element) => {
+        element.style.fontSize = '150%';
+      });
       const trigger = page.getByRole('button', { name: /^Choose model / });
       await trigger.tap();
       const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
       const menu = (await dialog.boundingBox())!;
       expect(menu.y).toBeGreaterThanOrEqual(0);
       expect(menu.y + menu.height).toBeLessThanOrEqual((await trigger.boundingBox())!.y);
+      const usage = dialog.getByRole('button', { name: 'All usage & limits →' });
+      const accounts = dialog.getByRole('button', { name: 'Manage accounts' });
+      expect((await accounts.boundingBox())!.y).toBeGreaterThan((await usage.boundingBox())!.y);
+      await accounts.scrollIntoViewIfNeeded();
+      await expect(accounts).toBeInViewport({ ratio: 1 });
       const effort = dialog.getByRole('group', { name: 'Effort for Studio model 01' });
       const low = effort.getByRole('button', { name: 'Low', exact: true });
       await low.scrollIntoViewIfNeeded();
+      await expect(low).toBeInViewport({ ratio: 1 });
       const box = (await low.boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
@@ -401,7 +434,7 @@ test.describe('a phone window with little room above the model button', () => {
     const trigger = page.getByRole('button', { name: /^Choose model / });
     await trigger.tap();
     const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
-    const viewport = (await dialog.getByRole('grid').locator('..').boundingBox())!;
+    const viewport = (await dialog.locator('[data-scroll-chrome]').boundingBox())!;
     const bottom = viewport.y + viewport.height;
     // The error, the current model and the alternatives scroll in the same box.
     const scrollers = await dialog.evaluate(
