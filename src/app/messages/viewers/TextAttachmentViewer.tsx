@@ -31,7 +31,6 @@ export type TextAttachmentSourceProps = {
 type TextAttachmentViewerProps = Omit<TextAttachmentSourceProps, 'text'> & {
   text?: string;
   readText?: () => Promise<string>;
-  rawUnavailable?: boolean;
   langName: string;
   tooLargeToRender?: boolean;
   fallbackMessage?: string;
@@ -45,7 +44,6 @@ export function TextAttachmentViewer({
   name,
   text,
   readText,
-  rawUnavailable,
   source,
   requestClose,
   embedded,
@@ -66,6 +64,7 @@ export function TextAttachmentViewer({
   const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
   const [localMode, setLocalMode] = useState<Mode>('rendered');
   const rawOnly = tooLargeToRender || fallbackMessage !== undefined;
+  const rawUnavailable = text === undefined && !readText;
   const activeMode = rawOnly ? 'raw' : rawUnavailable ? 'rendered' : (mode ?? localMode);
   const unavailableMode = rawOnly ? 'rendered' : rawUnavailable ? 'raw' : undefined;
   const [rawText, setRawText] = useState<string | false>();

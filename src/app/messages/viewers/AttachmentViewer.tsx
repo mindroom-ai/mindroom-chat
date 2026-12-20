@@ -7,11 +7,11 @@ import {
   useAttachmentObjectUrl,
 } from '../content/attachmentDownload';
 import {
-  decodeInlinePreviewText,
   MAX_HTML_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
   MAX_XLSX_PREVIEW_BYTES,
   readHtmlPreviewBlob,
+  readPreviewText,
 } from '../content/fileTextPreview';
 import { AttachmentDownloadChip } from './AttachmentDownloadChip';
 import { AttachmentLoadStatus } from './AttachmentLoadStatus';
@@ -82,11 +82,6 @@ function usePreviewLoad<T>(
   return { loaded: oversized ? ('tooLarge' as const) : loaded, retry };
 }
 
-const readText = async (blob: Blob): Promise<string> => {
-  const text = decodeInlinePreviewText(await blob.arrayBuffer());
-  if (text === undefined) throw new Error('Not a text attachment');
-  return text;
-};
 const keepBlob = (blob: Blob) => Promise.resolve(blob);
 
 function XlsxAttachment({ descriptor, ...props }: Props) {
@@ -126,7 +121,7 @@ function HtmlAttachment({ descriptor, ...props }: Props) {
 function TextAttachment({ descriptor, ...props }: Props) {
   const { name, kind, source, langName } = descriptor;
   const structured = kind === 'csv' || kind === 'tsv' || kind === 'json' || kind === 'jsonl';
-  const { loaded, retry } = usePreviewLoad(descriptor, readText, MAX_TEXT_PREVIEW_BYTES);
+  const { loaded, retry } = usePreviewLoad(descriptor, readPreviewText, MAX_TEXT_PREVIEW_BYTES);
   if (typeof loaded !== 'object') {
     return (
       <AttachmentLoadStatus

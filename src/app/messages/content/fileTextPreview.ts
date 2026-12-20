@@ -240,6 +240,12 @@ export const decodeInlinePreviewText = (bytes: ArrayBuffer): string | undefined 
   return encoding && new TextDecoder(encoding).decode(bytes);
 };
 
+export async function readPreviewText(blob: Blob): Promise<string> {
+  const text = decodeInlinePreviewText(await blob.arrayBuffer());
+  if (text === undefined) throw new Error('Not a text attachment');
+  return text;
+}
+
 /** Admit text attachments without reading or decoding the rest of the HTML in Chat. */
 export async function readHtmlPreviewBlob(blob: Blob): Promise<Blob | undefined> {
   const prefix = new Uint8Array(await blob.slice(0, NUL_SNIFF_BYTES).arrayBuffer());

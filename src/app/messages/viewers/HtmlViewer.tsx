@@ -13,7 +13,7 @@ import {
   HTML_ATTACHMENT_READY_MESSAGE,
 } from '../canvas/canvasDocument';
 import { useCanvasFrame } from '../canvas/canvasFrame';
-import { decodeInlinePreviewText, MAX_TEXT_PREVIEW_BYTES } from '../content/fileTextPreview';
+import { MAX_TEXT_PREVIEW_BYTES, readPreviewText } from '../content/fileTextPreview';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
 import * as css from './HtmlViewer.css';
 
@@ -153,20 +153,12 @@ function HtmlPreview({ blob, ...props }: Props) {
     () => buildHtmlAttachmentDocument(title, { libraries, remote }),
     [title, libraries, remote]
   );
-  const readText = useCallback(async () => {
-    if (blob.size > MAX_TEXT_PREVIEW_BYTES)
-      throw new Error('HTML source exceeds preview byte limit');
-    const text = decodeInlinePreviewText(await blob.arrayBuffer());
-    if (text === undefined) throw new Error('Not a text attachment');
-    return text;
-  }, [blob]);
-  const rawUnavailable = blob.size > MAX_TEXT_PREVIEW_BYTES;
+  const readText = useCallback(() => readPreviewText(blob), [blob]);
   return (
     <TextAttachmentViewer
       {...props}
       langName="html"
-      rawUnavailable={rawUnavailable}
-      readText={rawUnavailable ? undefined : readText}
+      readText={blob.size > MAX_TEXT_PREVIEW_BYTES ? undefined : readText}
       renderedScrollable={false}
       renderedBody={
         <HtmlAttachmentFrame
