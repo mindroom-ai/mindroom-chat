@@ -360,6 +360,20 @@ afterEach(() => {
   cleanup();
 });
 
+const makeEmptyAttachments = (
+  store: ReturnType<typeof createStore>,
+  append = vi.fn<RoomInputAttachmentAccess['append']>()
+): RoomInputAttachmentAccess => ({
+  snapshot: () => ({ staged: [] }),
+  append,
+  remove: vi.fn(),
+  release: vi.fn(),
+  upload: () => undefined,
+  claim: (items) => claimAttachmentBatch(store, items),
+  protectPasteItems: () => () => undefined,
+  subscribe: () => () => undefined,
+});
+
 describe('insertDictatedText', () => {
   it('inserts text atomically with smart spacing, glued punctuation, and single-step undo', () => {
     const editor = makeSlateEditor('Hello');
@@ -2515,16 +2529,7 @@ describe('useRoomInputDictation', () => {
       getRoom: (id: string) => (id === roomNoDictId ? mockRoomNoDict : null),
     } as unknown as MatrixClient;
     const startSendSession = vi.fn(async () => undefined);
-    const emptyAttachments: RoomInputAttachmentAccess = {
-      snapshot: () => ({ staged: [] }),
-      append: vi.fn(),
-      remove: vi.fn(),
-      release: vi.fn(),
-      upload: () => undefined,
-      claim: (items) => claimAttachmentBatch(store, items),
-      protectPasteItems: () => () => undefined,
-      subscribe: () => () => undefined,
-    };
+    const emptyAttachments = makeEmptyAttachments(store);
 
     let latest!: RoomInputDictationFeature;
     function RoomComposer({ roomId, editor }: { roomId: string; editor: Editor }) {
@@ -2698,7 +2703,7 @@ describe('useRoomInputDictation', () => {
     const { getFeature } = renderHarness(editor, store, mock.session, undefined, {
       ownerKey: 'composer-attach',
       prepareVoiceUploadItems,
-      appendAttachments,
+      attachments: makeEmptyAttachments(store, appendAttachments),
       saveDraft,
     });
 
@@ -2767,7 +2772,7 @@ describe('useRoomInputDictation', () => {
       ownerKey: 'home-ask',
       sendKey: 'home-ask',
       prepareVoiceUploadItems,
-      appendAttachments,
+      attachments: makeEmptyAttachments(store, appendAttachments),
     });
 
     const clickAttach = () =>

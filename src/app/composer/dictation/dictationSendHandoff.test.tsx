@@ -317,9 +317,9 @@ const expectFailed = async (
 const makeAttachmentAccess = (
   staged: TUploadItem[] = [],
   store = createStore(),
-  detachOnClaim = false
+  detachOnClaim = false,
+  board = composerUploadItemsAtom('!dictation-attachments:example.org', undefined)
 ) => {
-  const board = composerUploadItemsAtom('!dictation-attachments:example.org', undefined);
   store.set(board, { type: 'PUT', item: staged });
   const batches: ReturnType<typeof claimAttachmentBatch>[] = [];
   const access: RoomInputAttachmentAccess = {
@@ -328,9 +328,11 @@ const makeAttachmentAccess = (
       staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
     }),
     upload: (file) => store.get(roomUploadAtomFamily(file)),
-    append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) =>
-      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows })
-    ),
+    append: vi.fn((_roomId, items, scope?: Parameters<RoomInputAttachmentAccess['append']>[2]) => {
+      const accepted: TUploadItem['file'][] = [];
+      store.set(board, { type: 'PUT', item: items, from: scope?.from?.rows, accepted });
+      return accepted;
+    }),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
     claim: (selection) => {
@@ -892,7 +894,8 @@ describe('dictationSendHandoff', () => {
     const editor2 = withInlineElements(createEditor());
     editor2.children = makeDoc();
     const restoreReply = vi.fn();
-    const destination = makeAttachmentAccess([], store);
+    const restoredBoard = composerUploadItemsAtom('!dictation-restored:example.org', undefined);
+    const destination = makeAttachmentAccess([], store, false, restoredBoard);
     function Reopened({ viewId }: { viewId: string }) {
       const rootRef = useRef<HTMLDivElement | null>(null);
       const feat = useRoomInputDictation({
@@ -958,6 +961,7 @@ describe('dictationSendHandoff', () => {
       const deletion = deferred<void>();
       vi.mocked(s3.session.discard).mockReturnValue(deletion.promise);
       restoreReply.mockClear();
+      store.set(restoredBoard, { type: 'RESET' });
       const acc3 = makeAttachmentAccess([fileItem], store);
       startDetachedDictationSend(
         makeStartInput({
@@ -1034,7 +1038,8 @@ describe('dictationSendHandoff', () => {
       const send = makeMockSession('recording', journalId);
       const item = makeFileItem('sample.txt');
       const { access, getEnrolled } = makeAttachmentAccess([item], store);
-      const destination = makeAttachmentAccess([], store);
+      const restoredBoard = composerUploadItemsAtom('!dictation-restored:example.org', undefined);
+      const destination = makeAttachmentAccess([], store, false, restoredBoard);
       const rootModel = threadModelContent('@sample:example.org', 'DEV1', 'fast@high');
       const replyDraft = {
         userId: '@sample:example.org',

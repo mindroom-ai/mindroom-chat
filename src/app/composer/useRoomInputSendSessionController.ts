@@ -46,7 +46,6 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
   hasMissingPasteAttachmentForText,
-  missingOnBoard,
   transferAttachmentBatch,
   hasPasteMarkerInText,
   type AttachmentBatch,
@@ -1267,7 +1266,9 @@ export const useRoomInputSendSessionController = ({
         await processSendSession(activeSlot);
         return;
       }
-      const staged = pending ? [] : (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
+      const staged = pending
+        ? []
+        : (batch?.origin ?? attachments).snapshot(context?.roomId, !batch).staged;
       if (
         !pending &&
         (hasFailedPasteMarkerInText(textContent, staged) ||
@@ -1558,10 +1559,12 @@ export const useRoomInputSendSessionController = ({
     const parked = offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    const missing = missingOnBoard(attachments, session.roomId, session.batch?.items);
+    const staged = draftView !== undefined && session.batch?.items.length
+      ? new Set(attachments.snapshot(session.roomId).staged.map(({ file }) => file))
+      : undefined;
     if (
-      draftView !== undefined &&
-      missing.length > 0 &&
+      staged &&
+      session.batch?.items.some(({ file }) => !staged.has(file)) &&
       store.get(
         composerOfferAtom(
           [mx.getUserId() ?? '', roomId, composerThreadId],

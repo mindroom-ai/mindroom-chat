@@ -644,6 +644,7 @@ type TUploadListAction =
       key?: string;
       pasteKey?: string | null;
       from?: Atom<UploadRow[]>;
+      accepted?: TUploadContent[];
     }
   | { type: 'ADOPT'; items: TUploadItem[]; key: string; caption: boolean }
   | { type: 'CLEAR_CAPTION'; key: string }
@@ -654,7 +655,7 @@ type TUploadListAction =
 const toItems = (item: TUploadItem | TUploadItem[]): TUploadItem[] =>
   Array.isArray(item) ? item : [item];
 
-export type StagedList = WritableAtom<TUploadItem[], [TUploadListAction], TUploadContent[] | void> & {
+export type StagedList = WritableAtom<TUploadItem[], [TUploadListAction], void> & {
   rows: Atom<UploadRow[]>;
   pendingStaging: PrimitiveAtom<number>;
 };
@@ -666,7 +667,7 @@ export const captionBoardAtomFamily = atomFamily((_key: string) =>
 
 const createUploadListAtom = (): StagedList => {
   const rows = atom<UploadRow[]>([]);
-  const list: WritableAtom<TUploadItem[], [TUploadListAction], TUploadContent[] | void> = atom(
+  const list: WritableAtom<TUploadItem[], [TUploadListAction], void> = atom(
     (get) => get(rows).map(({ item }) => item),
     (get, set, action) => {
       const current = get(rows);
@@ -674,14 +675,24 @@ const createUploadListAtom = (): StagedList => {
         const from = action.from && get(action.from);
         const added = toItems(action.item).flatMap((item): UploadRow[] => {
           const source = from?.find((row) => row.item === item);
-          if (from && !source || current.some((row) => from ? row.item.file === item.file : row.item === item)) return [];
-          return [{
-            item,
-            key: source ? source.key : (action.key ?? (item.metadata.mindroomPasteAttachment ? action.pasteKey : undefined)),
-          }];
+          if (
+            (from && !source) ||
+            current.some((row) => (from ? row.item.file === item.file : row.item === item))
+          )
+            return [];
+          return [
+            {
+              item,
+              key: source
+                ? source.key
+                : (action.key ??
+                  (item.metadata.mindroomPasteAttachment ? action.pasteKey : undefined)),
+            },
+          ];
         });
         if (added.length) set(rows, [...current, ...added]);
-        return from && added.map(({ item }) => item.file);
+        action.accepted?.push(...added.map(({ item }) => item.file));
+        return;
       }
       if (action.type === 'ADOPT') {
         const { key, caption } = action;

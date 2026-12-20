@@ -849,7 +849,6 @@ export function RoomInput({
     containerRef: fileDropContainerRef,
     onCommandProblem: showCommandProblem,
     prepareVoiceUploadItems: prepareDictationVoiceItems,
-    appendAttachments: attachments.access.append,
     attachments: attachments.access,
     restoreReplyDraft,
     saveDraft,

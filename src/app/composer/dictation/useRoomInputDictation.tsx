@@ -116,7 +116,6 @@ export type UseRoomInputDictationOptions = {
   createSession?: (opts: DictationSessionOptions) => DictationSession;
   onCommandProblem?: (problem: CommandProblem) => void;
   prepareVoiceUploadItems?: CreateVoiceUploadItems;
-  appendAttachments?: (roomId: string, items: TUploadItem[]) => void;
   attachments?: RoomInputAttachmentAccess;
   restoreReplyDraft?: (replyDraft: IReplyDraft) => void;
   saveDraft?: () => void;
@@ -278,7 +277,6 @@ export const useRoomInputDictation = ({
   createSession,
   onCommandProblem,
   prepareVoiceUploadItems,
-  appendAttachments,
   attachments,
   restoreReplyDraft,
   saveDraft,
@@ -344,8 +342,7 @@ export const useRoomInputDictation = ({
     createSession,
     onCommandProblem,
     prepareVoiceUploadItems,
-    appendAttachments,
-    attachments,
+      attachments,
     restoreReplyDraft,
     saveDraft,
     t,
@@ -703,7 +700,7 @@ export const useRoomInputDictation = ({
   const handleAttachAsVoice = async () => {
     if (voiceFallbackPendingRef.current) return;
     const prepareItems = callbacksRef.current.prepareVoiceUploadItems;
-    const appendItems = callbacksRef.current.appendAttachments;
+    const appendItems = callbacksRef.current.attachments?.append;
     if (!prepareItems || !appendItems) return;
     const current = getLiveDictationSession();
     if (!current || current.getSnapshot().phase !== 'failed') return;
@@ -984,7 +981,7 @@ export const useRoomInputDictation = ({
             onFinish={handleFinish}
             onRetry={handleRetry}
             onVoiceFallback={
-              prepareVoiceUploadItems && appendAttachments
+              prepareVoiceUploadItems && attachments
                 ? () => {
                     void handleAttachAsVoice();
                   }

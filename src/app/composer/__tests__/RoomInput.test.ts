@@ -2389,9 +2389,10 @@ describe('RoomInput', () => {
   it.each(['close', 'replace'] as const)(
     'keeps a recovered file on its SDK thread after discarding captionless dictation (%s)',
     async (transition) => {
-      const { store, board, owner, source, mount, close, sdk, draft, send, second } = await recoveredCompact({
-        sdkOwns: true,
-      });
+      const { store, board, owner, source, mount, close, sdk, draft, send, second } =
+        await recoveredCompact({
+          sdkOwns: true,
+        });
       const edit = async (renderer: ReactTestRenderer, text: string) => {
         await act(async () => {
           stageComposerText(text);
@@ -10029,13 +10030,17 @@ describe("RoomInput as Home's ask field", () => {
       }
 
       await act(async () => {
-        await customEditorState.props!.onPaste?.(createTextPasteEvent('stack trace\n'.repeat(4000)));
+        await customEditorState.props!.onPaste?.(
+          createTextPasteEvent('stack trace\n'.repeat(4000))
+        );
         await Promise.resolve();
       });
       const pasteNode = editorMocks.insertNode.mock.calls[0]?.[0] as { marker: string };
       expect(pasteNode?.marker).toBeTruthy();
 
-      const draftWithChip = [{ type: 'paragraph', children: [pasteNode, { text: ' explain this' }] }];
+      const draftWithChip = [
+        { type: 'paragraph', children: [pasteNode, { text: ' explain this' }] },
+      ];
       customEditorState.editor!.children = structuredClone(draftWithChip);
       editorOutputState.plainText = `${pasteNode.marker} explain this`;
       editorOutputState.customHtml = editorOutputState.plainText;

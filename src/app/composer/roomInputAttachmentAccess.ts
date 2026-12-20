@@ -302,20 +302,12 @@ export const transferAttachmentBatch = (
 ) => {
   const origin = batch?.origin;
   if (!batch?.active() || !origin?.board || origin.board === target.board) return;
-  const moved = target.append(roomId, include ? batch.items.filter(include) : batch.items, { from: origin.board });
+  const moved = target.append(roomId, include ? batch.items.filter(include) : batch.items, {
+    from: origin.board,
+  });
   if (!moved?.length) return;
   origin.release(roomId, moved);
   batch.origin = target;
-};
-
-export const missingOnBoard = (
-  target: RoomInputAttachmentAccess,
-  roomId: string,
-  items: readonly TUploadItem[] = []
-): TUploadItem[] => {
-  if (!items.length) return [];
-  const existing = new Set(target.snapshot(roomId).staged.map(({ file }) => file));
-  return items.filter(({ file }) => !existing.has(file));
 };
 
 /** Whether `textContent` references a large-paste marker belonging to any item in `items`. */
