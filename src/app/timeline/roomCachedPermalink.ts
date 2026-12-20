@@ -2,7 +2,7 @@ import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useLayoutEffect } from 'react';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import {
-  captureCacheStoreWriteLease,
+  type CacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   loadCachedRoomEvent,
 } from '../event-store/cache/eventRepository';
@@ -57,15 +57,18 @@ export const useCachedRoomPermalinkRecovery = (
 export const openCachedRoomPermalink = async (
   mx: MatrixClient,
   room: Room,
-  sessionId: string,
+  lease: CacheStoreWriteLease,
   eventId: string,
   isCurrentRoute: () => boolean,
   isRenderable: (event: MatrixEvent) => boolean,
   open: (target: ReturnType<typeof registerScopedKnownEvent>) => boolean
 ): Promise<boolean> => {
-  const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
+  const { sessionId } = lease;
   const isCurrent = () =>
-    isCurrentRoute() && room.getMyMembership() === 'join' && isCacheStoreWriteLeaseCurrent(lease);
+    lease.roomId === room.roomId &&
+    isCurrentRoute() &&
+    room.getMyMembership() === 'join' &&
+    isCacheStoreWriteLeaseCurrent(lease);
   const isVisible = (event: MatrixEvent) => {
     const replacementId = event.replacingEvent()?.getId();
     return (

@@ -2,8 +2,10 @@
 import 'fake-indexeddb/auto';
 import {
   ClientEvent,
+  ConnectionError,
   createClient,
   Direction,
+  MatrixError,
   MatrixEvent,
   Room,
   RoomEvent,
@@ -480,12 +482,114 @@ describe('opening a saved room permalink', () => {
     });
   });
 
+  const connectionLost = () => new ConnectionError('Unreachable fixture');
+  const online = () => {
+    const view = mount(true);
+    view.fetch.mockRejectedValue(connectionLost());
+    view.context.mockRejectedValue(connectionLost());
+    vi.mocked(loadCachedRoomEvent).mockResolvedValue(raw);
+    return view;
+  };
+
+  it('highlights the exact saved row after an online context transport failure', async () => {
+    const view = online();
+    await view.openSaved();
+    expect(view.setFocusItem).toHaveBeenCalledExactlyOnceWith({
+      eventId,
+      index: 0,
+      highlight: true,
+      scrollTo: true,
+    });
+    expect(view.shownBodies()).toEqual([raw.content.body]);
+    expect(view.context).toHaveBeenCalledOnce();
+    expect(loadCachedRoomEvent).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, eventId);
+    expect(view.context.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(loadCachedRoomEvent).mock.invocationCallOrder[0]!
+    );
+    expect(view.room.getTimelineForEvent(eventId)).toBeNull();
+  });
+
+  it.each(['forbidden', 'not found', 'missing', 'aborted', 'redirect denied'] as const)(
+    'does not use the saved row after %s',
+    async (reason) => {
+      const view = online();
+      const forbidden = new MatrixError({ errcode: 'M_FORBIDDEN', error: 'Fixture denial' }, 403);
+      if (reason === 'redirect denied') view.fetch.mockRejectedValue(forbidden);
+      else if (reason === 'forbidden') view.context.mockRejectedValue(forbidden);
+      else if (reason === 'not found')
+        view.context.mockRejectedValue(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+      else if (reason === 'missing') view.context.mockResolvedValue(null);
+      else view.context.mockRejectedValue(new DOMException('Fixture cancel', 'AbortError'));
+      await view.openSaved();
+      expect(view.context).toHaveBeenCalledOnce();
+      expect(loadCachedRoomEvent).not.toHaveBeenCalled();
+      expect(view.setFocusItem).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['route', 'lease', 'SDK placement'] as const)(
+    'does not publish a transport fallback when %s changes during the saved read',
+    async (change) => {
+      const view = online();
+      let current = true;
+      let finishRead!: (value: typeof raw) => void;
+      const pending = new Promise<typeof raw>((resolve) => {
+        finishRead = resolve;
+      });
+      vi.mocked(loadCachedRoomEvent).mockReturnValue(pending);
+      let opening: Promise<boolean> | undefined;
+      await act(async () => {
+        opening = view.open(eventId, () => current, false);
+      });
+      expect(loadCachedRoomEvent).toHaveBeenCalledOnce();
+      await act(async () => {
+        if (change === 'route') current = false;
+        if (change === 'lease') await clearRoomCachedContent(sessionId, roomId);
+        if (change === 'SDK placement') {
+          const placed = new MatrixEvent({ ...raw, content: { ...raw.content, body: 'SDK row.' } });
+          await view.room.addLiveEvents([placed], { addToState: false });
+        }
+        finishRead(raw);
+        await opening;
+      });
+      expect(view.shownBodies()).not.toContain(raw.content.body);
+      if (change === 'SDK placement') {
+        expect(view.setFocusItem).toHaveBeenCalledWith({
+          eventId,
+          index: 0,
+          highlight: true,
+          scrollTo: true,
+        });
+        expect(view.shownBodies()).toContain('SDK row.');
+      } else expect(view.setFocusItem).not.toHaveBeenCalled();
+    }
+  );
+
   it('keeps the server context path online', async () => {
     vi.mocked(loadCachedRoomEvent).mockResolvedValue(raw);
     const view = mount(true);
+    view.fetch.mockResolvedValue(raw);
+    view.context.mockRestore();
+    const context = vi.spyOn(view.mx, 'getEventTimeline');
+    vi.spyOn(view.mx, 'getEventContext').mockResolvedValue({
+      event: { ...raw, content: { ...raw.content, body: 'Online context.' } },
+      events_before: [],
+      events_after: [],
+      state: [],
+      start: 'back',
+      end: 'forward',
+    });
     await view.openSaved();
+    expect(view.shownBodies()).toEqual(['Online context.']);
+    expect(view.setFocusItem).toHaveBeenCalledWith({
+      eventId,
+      index: 0,
+      highlight: true,
+      scrollTo: true,
+    });
     expect(loadCachedRoomEvent).not.toHaveBeenCalled();
     expect(view.fetch).toHaveBeenCalledWith(roomId, eventId);
-    expect(view.context).toHaveBeenCalledWith(view.room.getUnfilteredTimelineSet(), eventId);
+    expect(context).toHaveBeenCalledWith(view.room.getUnfilteredTimelineSet(), eventId);
+    expect(view.room.getTimelineForEvent(eventId)).not.toBeNull();
   });
 });

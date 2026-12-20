@@ -44,7 +44,12 @@ import {
   getTimelineTargetAnchor,
   getUnreadTargetAnchor,
 } from '../event-store/timeline/timelineScrollUtils';
-import { useEventTimelineLoader, type RoomEventLoadContext } from './timelinePaginationController';
+import { captureCacheStoreWriteLease } from '../event-store/cache/eventRepository';
+import {
+  isEventContextTransportError,
+  useEventTimelineLoader,
+  type RoomEventLoadContext,
+} from './timelinePaginationController';
 import {
   fetchRoomEventThreadTarget,
   isRoomEventThreadRedirectActive,
@@ -482,24 +487,25 @@ export const useRoomEventOpenController = (opts: {
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       let redirected = false;
-      if (
-        !o.threadId &&
-        o.sessionId &&
-        navigator.onLine === false &&
-        !o.room.getTimelineForEvent(targetEventId)
-      ) {
-        const isCurrent = () =>
-          o.alive() &&
-          isCurrentRoute() &&
-          optsRef.current.room === o.room &&
-          optsRef.current.sessionId === o.sessionId &&
-          optsRef.current.mx === o.mx;
-        const opened = await openCachedRoomPermalink(
+      const isCurrent = () =>
+        o.alive() &&
+        isCurrentRoute() &&
+        optsRef.current.room === o.room &&
+        optsRef.current.sessionId === o.sessionId &&
+        optsRef.current.mx === o.mx &&
+        optsRef.current.threadId === o.threadId;
+      const lease =
+        !o.threadId && o.sessionId
+          ? captureCacheStoreWriteLease(o.sessionId, o.room.roomId)
+          : undefined;
+      const openSaved = async (isCurrentLoad: () => boolean) => {
+        if (!lease) return false;
+        return openCachedRoomPermalink(
           o.mx,
           o.room,
-          o.sessionId,
+          lease,
           targetEventId,
-          isCurrent,
+          () => isCurrentLoad() && !o.room.getTimelineForEvent(targetEventId),
           (event) => {
             const filters = optsRef.current.recalibrateFilterOptsRef?.current ?? optsRef.current;
             return isRenderableEvent(
@@ -524,12 +530,17 @@ export const useRoomEventOpenController = (opts: {
               highlight: true,
               scrollTo: true,
             });
-            optsRef.current.clearPendingThreadOrigin?.(targetEventId);
             return true;
           }
         );
+      };
+      const offline = navigator.onLine === false;
+      if (offline && lease) {
+        const opened = await openSaved(isCurrent);
+        if (opened && isCurrent()) optsRef.current.clearPendingThreadOrigin?.(targetEventId);
         if (!isCurrent() || opened || redirected) return opened && isCurrent();
       }
+      let replaySavedAllowed = !offline && !!lease;
       if (
         !returned &&
         isRoomEventThreadRedirectActive({
@@ -539,8 +550,10 @@ export const useRoomEventOpenController = (opts: {
         }) &&
         (!loaded || loaded.getRelation()?.rel_type === RelationType.Replace)
       ) {
-        const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId);
-        if (!o.alive() || !isCurrentRoute()) return false;
+        const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId, (error) => {
+          if (!isEventContextTransportError(error)) replaySavedAllowed = false;
+        });
+        if (!isCurrent()) return false;
         if (target) {
           openThreadTarget(target, targetEventId);
           return false;
@@ -552,17 +565,20 @@ export const useRoomEventOpenController = (opts: {
         await handleOpenEvent(targetEventId, true, undefined, undefined, {
           fromRoute: true,
           returned,
-          isCurrentRoute,
+          isCurrentRoute: isCurrent,
+          openSavedAfterTransportFailure: replaySavedAllowed
+            ? async (isCurrentLoad) => (await openSaved(isCurrentLoad)) || redirected
+            : undefined,
           onRedirect: () => {
             redirected = true;
           },
         });
       } finally {
-        if (!redirected && o.alive() && isCurrentRoute()) {
+        if (!redirected && isCurrent()) {
           optsRef.current.clearPendingThreadOrigin?.(targetEventId);
         }
       }
-      return !redirected && !o.threadId && o.alive() && isCurrentRoute();
+      return !redirected && !o.threadId && isCurrent();
     },
     [
       applyLoadedEventTimeline,
