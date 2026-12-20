@@ -14,11 +14,11 @@ import {
   isCacheStoreWriteLeaseCurrent,
   loadRoomOfflineEventBatch,
   purgeRecallVectors,
-  recallRawEvidence,
   subscribeCacheStoreRevocation,
   subscribeHistoryCacheChanges,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
+import { recallRawEvidence } from '../event-store/cache/recallVectorRepository';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,

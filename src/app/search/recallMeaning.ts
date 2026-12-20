@@ -4,7 +4,7 @@ import {
   readRecallVectorBlock,
   writeRecallVectors,
   type CachedRecallVector,
-} from '../event-store/cache/eventRepository';
+} from '../event-store/cache/recallVectorRepository';
 import {
   normalizeRecallQuery,
   quantizeRecallVector,

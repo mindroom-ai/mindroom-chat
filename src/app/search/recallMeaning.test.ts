@@ -2,11 +2,14 @@
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/eventRepository';
+import {
+  readRecallVectorBlock,
+  writeRecallVectors,
+} from '../event-store/cache/recallVectorRepository';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
-import * as disk from '../event-store/cache/db/cacheStoreRecall';
+import { purgeRecallVectors } from '../event-store/cache/db/cacheStoreRecall';
 import type { RecallEntry } from './recallHistory';
 import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
@@ -36,10 +39,13 @@ const testProvider = (embed: RecallProvider['embed']): RecallProvider => ({
   maxBatch: 4,
   embed,
 });
-vi.mock('../event-store/cache/eventRepository', () => ({
+vi.mock('../event-store/cache/recallVectorRepository', () => ({
   readRecallVectorBlock: vi.fn(),
   writeRecallVectors: vi.fn(),
 }));
+const disk = await vi.importActual<typeof import('../event-store/cache/recallVectorRepository')>(
+  '../event-store/cache/recallVectorRepository'
+);
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -270,7 +276,7 @@ it.each(['purge', 'clear'] as const)(
         await clearRoomCachedContent(session, entry.roomId);
         await saveRoomEventsToCacheCommitted(session, entry.roomId, [raw]);
       } else {
-        const purged = disk.purgeRecallVectors(session);
+        const purged = purgeRecallVectors(session);
         expect(await rows()).toEqual([]);
         await purged;
       }

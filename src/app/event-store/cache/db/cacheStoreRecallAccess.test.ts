@@ -13,7 +13,8 @@ import {
   readRoomOfflineProgress,
   updateRoomOfflineProgress,
 } from './cacheStoreMeta';
-import { purgeRecallVectors, recallRawEvidence, writeRecallVectors } from './cacheStoreRecall';
+import { recallRawEvidence, writeRecallVectors } from '../recallVectorRepository';
+import { purgeRecallVectors } from './cacheStoreRecall';
 import { __setCacheStoreByteBudgetForTests } from './cacheStoreSchema';
 import {
   bindRecallAccess,

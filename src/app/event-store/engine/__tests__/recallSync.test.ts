@@ -15,7 +15,7 @@ import {
   readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
-} from '../../cache/db/cacheStoreRecall';
+} from '../../cache/recallVectorRepository';
 import { createSyncEngine } from '../syncEngine';
 
 const reader = '@reader:example.test';

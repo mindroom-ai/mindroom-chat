@@ -6,13 +6,7 @@ export {
   readRecallVerification,
   readRoomHistoryCoverage,
 } from './db/cacheStoreRecallAccess';
-export {
-  readRecallVectorBlock,
-  writeRecallVectors,
-  purgeRecallVectors,
-  recallRawEvidence,
-  type CachedRecallVector,
-} from './db/cacheStoreRecall';
+export { purgeRecallVectors } from './db/cacheStoreRecall';
 import {
   RelationType,
   type EventTimeline,
