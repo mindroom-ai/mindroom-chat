@@ -422,6 +422,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollToElement: viewportApi.scrollToElement,
     scrollToItem: viewportApi.scrollToItem,
     searchQuery: threadIndex.searchQuery,
+    sessionId,
     setFocusItem,
     setTimeline,
     threadFilteredEventsRef: roomRowsRef,

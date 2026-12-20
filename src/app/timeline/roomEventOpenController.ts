@@ -14,7 +14,7 @@ import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import {
   RelationType,
-  type EventTimeline,
+  EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -29,7 +29,10 @@ import type {
   ThreadFilterState,
   ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
-import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
+import {
+  getRenderableEventEntries,
+  isRenderableEvent,
+} from '../event-store/timeline/roomTimelineEvents';
 import {
   getEmptyTimeline,
   getInitialTimeline,
@@ -58,6 +61,7 @@ import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { countsRoomRows } from './roomTimelineClassicRows';
 import { InRoomEventRouteContext } from './inRoomEventRoute';
+import { openCachedRoomPermalink } from './roomCachedPermalink';
 
 export type OpenRoomEventOptions = {
   behavior?: ScrollBehavior;
@@ -129,6 +133,7 @@ export const useRoomEventOpenController = (opts: {
   scrollToElement: ScrollToElement;
   scrollToItem?: ScrollToItem;
   searchQuery?: string;
+  sessionId?: string;
   setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   notifyThreadEventsChanged?: () => void;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
@@ -454,6 +459,49 @@ export const useRoomEventOpenController = (opts: {
       if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return false;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
+      let redirected = false;
+      if (!loaded && !o.threadId && o.sessionId && navigator.onLine === false) {
+        const isCurrent = () =>
+          o.alive() &&
+          isCurrentRoute() &&
+          optsRef.current.room === o.room &&
+          optsRef.current.sessionId === o.sessionId &&
+          optsRef.current.mx === o.mx;
+        const opened = await openCachedRoomPermalink(
+          o.mx,
+          o.room,
+          o.sessionId,
+          targetEventId,
+          isCurrent,
+          (event) => {
+            const filters = optsRef.current.recalibrateFilterOptsRef?.current ?? optsRef.current;
+            if (
+              !isRenderableEvent(
+                event,
+                o.room,
+                undefined,
+                filters.ignoredUsersSet,
+                filters.showHiddenEvents,
+                filters.hideMembershipEvents,
+                filters.hideNickAvatarEvents
+              )
+            )
+              return false;
+            // A single display-only row, with no SDK registration, links, or pagination tokens.
+            const detached = new EventTimeline(o.room.getUnfilteredTimelineSet());
+            detached.getEvents().push(event);
+            redirected = !returned && redirectRoomEventDeepLink(targetEventId, [detached], true);
+            if (redirected) return true;
+            applyLoadedEventTimeline(targetEventId, [detached], 0, {
+              highlight: true,
+              scrollTo: true,
+            });
+            optsRef.current.clearPendingThreadOrigin?.(targetEventId);
+            return true;
+          }
+        );
+        if (!isCurrent() || opened) return opened && !redirected && isCurrent();
+      }
       if (
         !returned &&
         isRoomEventThreadRedirectActive({
@@ -472,7 +520,6 @@ export const useRoomEventOpenController = (opts: {
       }
       // A timeline lookup can still find the thread. Clear only once the room open settles,
       // including hits already in the viewport and the loader's missing-event fallback.
-      let redirected = false;
       try {
         await handleOpenEvent(targetEventId, true, undefined, undefined, {
           fromRoute: true,
@@ -489,7 +536,13 @@ export const useRoomEventOpenController = (opts: {
       }
       return !redirected && !o.threadId && o.alive() && isCurrentRoute();
     },
-    [handleOpenEvent, openThreadTarget, optsRef, redirectRoomEventDeepLink]
+    [
+      applyLoadedEventTimeline,
+      handleOpenEvent,
+      openThreadTarget,
+      optsRef,
+      redirectRoomEventDeepLink,
+    ]
   );
 
   return { handleOpenEvent, openRoomEventRoute, applyLoadedEventTimeline };
