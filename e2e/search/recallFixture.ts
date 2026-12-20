@@ -11,6 +11,7 @@ export const QUESTION = 'Why did uploading stop when my phone locked?';
 const READER = '@e2e:localhost';
 const WRITER = '@writer:localhost';
 export const MOCK_ENDPOINT = 'https://embeddings.example/v1/embeddings';
+const LOOPBACK_PATH = '/recall-fixture/v1/embeddings';
 const second = Date.UTC(2026, 0, 1);
 const text = (event_id: string, body: string, i: number, content = {}): MatrixEventJson => ({
   room_id: RECALL_ROOM,
@@ -50,13 +51,47 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   let download = false;
   let matrixOffline = false;
   const sent: string[] = [];
+  const calls: string[][] = [];
+  let usedAuthorization = false;
+  let down = false;
+  const embed = (input: string[], authenticated: boolean) => {
+    calls.push(input);
+    usedAuthorization ||= authenticated;
+    return {
+      status: down ? 503 : 200,
+      json: {
+        data: input.map((body, index) => ({
+          index,
+          embedding: body === QUESTION || body === ANSWER ? [1, 0] : [0, 1],
+        })),
+      },
+    };
+  };
   const mock = await startMockMatrixServer([newer.at(-1)!], {
     roomId: RECALL_ROOM,
     roomName: 'Project archive',
     userId: READER,
     otherUserId: WRITER,
     otherDisplayName: 'Writer',
-    handleRequest: (_request, response, url, cors) => {
+    handleRequest: (request, response, url, cors) => {
+      if (request.method === 'POST' && url.pathname === LOOPBACK_PATH) {
+        let body = '';
+        request.setEncoding('utf8');
+        request.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        request.on('end', () => {
+          try {
+            const { input } = JSON.parse(body) as { input: string[] };
+            const result = embed(input, !!request.headers.authorization);
+            response.writeHead(result.status, { ...cors, 'Content-Type': 'application/json' });
+            response.end(JSON.stringify(result.json));
+          } catch {
+            response.writeHead(400).end();
+          }
+        });
+        return true;
+      }
       const json = (body: unknown) => {
         response.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
         response.end(JSON.stringify(body));
@@ -132,6 +167,29 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   return {
     ...mock,
     sent,
+    calls,
+    madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
+    failEmbeddings: () => {
+      down = true;
+    },
+    provider: async (loopback: boolean) => {
+      if (loopback) return `${mock.baseUrl}${LOOPBACK_PATH}`;
+      await page.route(MOCK_ENDPOINT, async (route) => {
+        const request = route.request();
+        const headers = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        };
+        if (request.method() === 'OPTIONS') {
+          await route.fulfill({ status: 204, headers });
+          return;
+        }
+        const { input } = request.postDataJSON() as { input: string[] };
+        await route.fulfill({ ...embed(input, !!request.headers().authorization), headers });
+      });
+      return MOCK_ENDPOINT;
+    },
     allowDownload: () => {
       download = true;
     },

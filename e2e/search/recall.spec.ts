@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   ANSWER,
-  MOCK_ENDPOINT,
   QUESTION,
   RECALL_ROOM,
   expectFocusedReply,
@@ -74,43 +73,11 @@ test.describe('phone', () => {
   test('only approved meaning search sends text to a mock provider @webkit', async ({
     page,
     browserName,
-    baseURL,
   }) => {
-    // WebKit cannot fulfill an intercepted preflight to an invented HTTPS host.
-    // Chromium covers the hosted choice; WebKit covers the allowed web loopback choice.
-    const endpoint =
-      browserName === 'webkit'
-        ? new URL('/__recall_fixture__/embeddings', baseURL).href
-        : MOCK_ENDPOINT;
     const fixture = await setupRecallFixture(page);
-    const calls: string[][] = [];
-    let down = false;
-    await page.route(endpoint, async (route) => {
-      const request = route.request();
-      const cors = {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Content-Type',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      };
-      if (request.method() === 'OPTIONS') {
-        await route.fulfill({ status: 204, headers: cors });
-        return;
-      }
-      expect(request.headers().authorization).toBeUndefined();
-      const { input } = request.postDataJSON() as { input: string[] };
-      calls.push(input);
-      await route.fulfill({
-        status: down ? 503 : 200,
-        headers: cors,
-        json: {
-          data: input.map((body, index) => ({
-            index,
-            embedding: body === QUESTION || body === ANSWER ? [1, 0] : [0, 1],
-          })),
-        },
-      });
-    });
     try {
+      // Chromium uses intercepted HTTPS; WebKit uses the fixture's local HTTP endpoint.
+      const endpoint = await fixture.provider(browserName === 'webkit');
       await enableKeywords(page, true);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await findInHistory(page, 'solstice-retry', true);
@@ -123,24 +90,27 @@ test.describe('phone', () => {
       await page.getByRole('button', { name: 'Keywords + meaning' }).click();
       await page.getByLabel('Embeddings URL').fill(endpoint);
       await page.getByLabel('Model', { exact: true }).fill('fixture');
-      expect(calls).toEqual([]);
+      expect(fixture.calls).toEqual([]);
       await page.getByRole('button', { name: 'Test with sample text' }).tap();
       await expect(page.getByText(`Destination: ${endpoint}`, { exact: false })).toBeVisible();
-      expect(calls).toEqual([['Search embedding connection test']]);
+      expect(fixture.calls).toEqual([['Search embedding connection test']]);
       await page.getByRole('button', { name: 'Allow meaning search' }).tap();
       await closeSettings(page, true);
-      await expect.poll(() => calls.flat().includes(ANSWER), { timeout: 30_000 }).toBe(true);
+      await expect
+        .poll(() => fixture.calls.flat().includes(ANSWER), { timeout: 30_000 })
+        .toBe(true);
       const results = await findInHistory(page, QUESTION, true);
       const hit = results.getByRole('option').filter({ hasText: ANSWER });
       await expect(hit).toContainText('Related');
       await hit.tap();
       await expectFocusedReply(page);
-      down = true;
+      fixture.failEmbeddings();
       const offline = await findInHistory(page, 'solstice-retry', true);
       await expect(
         offline.getByText('Meaning search paused. Showing keyword matches.')
       ).toBeVisible();
       await expect(offline.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      expect(fixture.madeAuthenticatedEmbeddingRequest()).toBe(false);
       expect(fixture.sent).toEqual([]);
     } finally {
       await fixture.close();
