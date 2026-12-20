@@ -133,7 +133,10 @@ describe('RenderMessageContent with client plugins', () => {
       origin_server_ts: 1,
       content: original,
     });
-    const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
+    const mx = {
+      getUserId: () => VIEWER,
+      getHomeserverUrl: () => 'https://matrix.example.org',
+    } as unknown as MatrixClient;
     return (
       <PasteAttachmentsContext value={pasteContext}>
         <MatrixClientProvider value={mx}>

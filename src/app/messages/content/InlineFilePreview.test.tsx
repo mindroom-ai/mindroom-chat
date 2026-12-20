@@ -459,6 +459,21 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
   expect(download).toHaveBeenCalledOnce();
 });
 
+it('opens the full viewer when Preview exceeds only the manual byte limit', async () => {
+  download.mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit));
+  provideFile(oversizeSource);
+  const { container } = render(card(undefined, false));
+
+  click('Preview');
+  const opened = await dialog();
+  expect(opened.querySelector('pre code')?.textContent).toBe(oversizeSource);
+  expect(embedded(container)).toBeNull();
+  expect(download.mock.calls.map(([, , options]) => options?.maxBytes)).toEqual([
+    manualLimit,
+    fullLimit,
+  ]);
+});
+
 it('bounds the full viewer fallback when a fresh preview exceeds the manual byte limit', async () => {
   download
     .mockRejectedValueOnce(new AttachmentByteLimitError(manualLimit))
