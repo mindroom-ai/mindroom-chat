@@ -324,10 +324,6 @@ export const EntryActions = style({
   selectors: { 'html[dir=rtl] &': { vars: { [actionDirection]: 'to left' } } },
 });
 
-export const EntryPinButtonPinned = style({
-  color: color.Primary.Main,
-});
-
 export const EntryTooltip = style({
   padding: config.space.S300,
 });
