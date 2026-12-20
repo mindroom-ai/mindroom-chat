@@ -54,12 +54,13 @@ describe('startAgentCall', () => {
     expect(cleanupMindroomAgentCall).toHaveBeenCalledWith(mx, room);
   });
 
-  it('starts with the camera on when asked, as a call taken up after a reload', async () => {
+  it('starts with the camera off even when handed a legacy resume choice', async () => {
     const startCall = vi.fn(async () => 'started' as const);
 
-    await startAgentCall(mx, startCall, { ...target, video: true });
+    const oldResume = { ...target, video: true };
+    await startAgentCall(mx, startCall, oldResume);
 
-    expect(startCall).toHaveBeenCalledWith(expect.objectContaining({ video: true }));
+    expect(startCall).toHaveBeenCalledWith(expect.objectContaining({ video: false }));
   });
 });
 

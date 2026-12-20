@@ -2,6 +2,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
+import { MemoryRouter } from 'react-router-dom';
 import { ClientBindAtoms } from '../shell/ClientBindAtoms';
 import { CallFeatures } from './CallFeatures';
 import { activeCallAtom, type ActiveCall } from './callStore';
@@ -63,9 +64,11 @@ const mount = (store: ReturnType<typeof createStore>) => {
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <ClientBindAtoms>
-          <CallFeatures />
-        </ClientBindAtoms>
+        <MemoryRouter>
+          <ClientBindAtoms>
+            <CallFeatures />
+          </ClientBindAtoms>
+        </MemoryRouter>
       </Provider>
     );
   });
@@ -178,7 +181,7 @@ describe('CallFeatures', () => {
     expect(store.get(activeCallAtom)).toBeUndefined();
   });
 
-  it('takes an agent call up again with the camera it had', async () => {
+  it('takes an agent call up again without restoring its old camera', async () => {
     const roomId = '!agentcall:calls.test';
     client.rooms.set(roomId, {
       roomId,
@@ -207,9 +210,10 @@ describe('CallFeatures', () => {
       expect(startAgentCall).toHaveBeenCalledWith(
         client,
         expect.any(Function),
-        expect.objectContaining({ agentUserId: '@mindroom_helper:calls.test', video: true })
+        expect.objectContaining({ agentUserId: '@mindroom_helper:calls.test', microphone: true })
       )
     );
+    expect(vi.mocked(startAgentCall).mock.lastCall?.[2]).not.toHaveProperty('video');
     unmount();
   });
 

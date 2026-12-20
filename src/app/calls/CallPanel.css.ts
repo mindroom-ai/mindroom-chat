@@ -83,6 +83,25 @@ export const Body = style(
   })
 );
 
+export const VisualShareNotice = style(
+  lined('row', space.S300, {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: space.S300,
+    borderRadius: radii.R400,
+    border: hairline,
+  })
+);
+
+export const CameraPreview = style({
+  display: 'block',
+  inlineSize: toRem(112),
+  aspectRatio: '4 / 3',
+  objectFit: 'contain',
+  borderRadius: radii.R300,
+  backgroundColor: color.SurfaceVariant.Container,
+});
+
 const speakingPulse = keyframes({
   from: { boxShadow: `0 0 0 0 ${color.Success.Main}` },
   '70%': { boxShadow: `0 0 0 ${toRem(6)} transparent` },

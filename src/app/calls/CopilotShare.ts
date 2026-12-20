@@ -1,34 +1,26 @@
-import {
-  ConnectionState,
-  RoomEvent,
-  Track,
-  type LocalTrackPublication,
-  type Room as MediaRoom,
-  type RemoteParticipant,
-} from 'livekit-client';
-import {
-  ClientEvent,
-  RoomStateEvent,
-  SyncState,
-  type MatrixClient,
-  type Room,
-} from 'matrix-js-sdk';
-import type { MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
+import { RoomEvent, Track, type LocalTrackPublication } from 'livekit-client';
+import { ClientEvent, RoomStateEvent } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
-import { isRecord } from '../lib/isRecord';
 import {
   isCurrentModelRuntime,
   parseOlmToDeviceResponse,
   signedModelDevices,
   type ModelRuntime,
 } from '../matrix/runtimeDeviceTrust';
-import type { CopilotCaptureBridge } from '../lib/desktopBridge';
+import type { CopilotCaptureBridge, CopilotCaptureMode } from '../lib/desktopBridge';
 import type { LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
-import { JoinRule, StateEvent } from '../matrix/types/room';
-import { activeMemberships, membershipIdentity } from './callMemberships';
-import { sendScreenConsent, type ScreenConsent } from './callKeyProvider';
+import { AgentCameraCapture } from './AgentCameraCapture';
+import { admitsCamera, agentShareBinding } from './agentShareBinding';
+import {
+  parseScreenReply,
+  sendScreenConsent,
+  visualTrackSid,
+  type ScreenConsent,
+} from './callKeyProvider';
+
+export type VisualSource = 'window' | 'display' | 'camera';
 
 export type CopilotStatus =
   | 'selecting'
@@ -39,6 +31,8 @@ export type CopilotStatus =
   | 'unverified'
   | 'protected'
   | 'agent'
+  | 'camera-unavailable'
+  | 'camera-stopped'
   | 'live-unconfirmed'
   | 'stopped';
 
@@ -47,93 +41,17 @@ const pickerFailure = (code: string | boolean) => {
   return code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
 };
 
-type Audience = {
-  mx: MatrixClient;
-  room: Room;
-  session: MatrixRTCSession;
-  media: MediaRoom;
-  agent: string;
-  pinnedDevice?: string;
-  mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
-};
-
-type Options = Audience & {
-  capture: CopilotCaptureBridge;
+type Options = Parameters<typeof agentShareBinding>[0] & {
+  capture?: CopilotCaptureBridge;
   encrypted: boolean;
   pinScreenPeer: (device: string) => void;
-  publishing: () => void;
+  publishing: (mode: CopilotCaptureMode, source?: VisualSource) => void;
+  preview: (stream: MediaStream | undefined, facingMode?: string) => void;
   started: (binding: LiveShare) => void;
   ended: (reason?: CopilotStatus) => void;
 };
 
-/** Never infer the intended audience from display names, SFU metadata or folded call tiles. */
-export function agentShareBinding({
-  mx,
-  room,
-  session,
-  media,
-  agent,
-  pinnedDevice,
-  mediaReadiness,
-}: Audience) {
-  const me = mx.getSafeUserId();
-  const device = mx.getDeviceId();
-  const members = activeMemberships(session);
-  const own = members.find((m) => m.userId === me && m.deviceId === device);
-  const peer = members.find((m) => m.userId === agent);
-  const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
-  const call = event?.getContent();
-  const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
-  const agentMembership = room.getMember(agent)?.membership;
-  const joined = room.getJoinedMemberCount();
-  const awaitingInvite =
-    agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
-  if (
-    document.hidden ||
-    !mx.clientRunning ||
-    mx.getSyncState() !== SyncState.Syncing ||
-    mx.getRoom(room.roomId) !== room ||
-    !room.isCallRoom() ||
-    rules?.join_rule !== JoinRule.Invite ||
-    event?.getSender() !== me ||
-    call?.creator_user_id !== me ||
-    call.agent_user_id !== agent ||
-    call.version !== 1 ||
-    room.getMyMembership() !== 'join' ||
-    (!awaitingInvite && (agentMembership !== 'join' || joined !== 2)) ||
-    !session.isJoined() ||
-    !device ||
-    members.length !== Number(!!own) + Number(!!peer) ||
-    own?.screenOnly ||
-    (peer && (!peer.deviceId || peer.deviceId !== pinnedDevice || peer.screenOnly)) ||
-    me === agent ||
-    media.state !== ConnectionState.Connected ||
-    media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device }) ||
-    media.remoteParticipants.size > 1
-  )
-    return undefined;
-
-  const [identity, remote] = media.remoteParticipants.entries().next().value ?? [];
-  if (identity !== undefined) {
-    const expected = membershipIdentity({ userId: agent, deviceId: pinnedDevice ?? '' });
-    // Before the Matrix echo, a plausible SFU identity can only keep the picker waiting.
-    const plausible =
-      pinnedDevice === undefined
-        ? identity.startsWith(expected) && identity.length > expected.length
-        : identity === expected;
-    if (!plausible || remote?.identity !== identity) return undefined;
-  }
-  const readiness = mediaReadiness(remote);
-  if (!readiness) return undefined;
-  if (awaitingInvite || readiness === 'waiting' || !own || !peer || !remote) return 'waiting';
-  return {
-    device,
-    peer,
-    stamp: JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]),
-  };
-}
-
-/** One native approval, one existing MatrixRTC media room and one generated video track. */
+/** One locally approved source, one existing MatrixRTC media room and one generated track. */
 export class CopilotShare {
   private closed = false;
   private stamp?: string;
@@ -154,6 +72,8 @@ export class CopilotShare {
   private shellOff?: () => void;
   private track?: CanvasCaptureMediaStreamTrack;
   private readonly canvas = document.createElement('canvas');
+  private camera?: AgentCameraCapture;
+  private wholeDisplay = false;
   private lastImage?: string;
   private drawnAt = -Infinity;
 
@@ -166,6 +86,7 @@ export class CopilotShare {
       return false;
     }
     const pub = this.publication;
+    const source = this.trackSource;
     try {
       const pair = agentShareBinding(this.options);
       if (
@@ -173,19 +94,20 @@ export class CopilotShare {
         pair !== 'waiting' &&
         pair.stamp === this.stamp &&
         // Recheck the hint until authenticated readiness takes over.
-        (!this.nativeVideoSelected || this.readiness === 'verified' || pair.peer.nativeVideo) &&
+        (this.camera
+          ? admitsCamera(pair)
+          : !this.nativeVideoSelected || this.readiness === 'verified' || pair.peer.nativeVideo) &&
         (!pub ||
           (pub.isEncrypted === this.options.encrypted &&
             !pub.isMuted &&
             pub.track?.mediaStreamTrack === this.track &&
             this.track?.readyState === 'live' &&
             !this.track.muted &&
-            pub.trackSid &&
+            visualTrackSid.test(pub.trackSid) &&
             (!this.consent || pub.trackSid === this.consent.trackSid) &&
-            pub.source === Track.Source.ScreenShare &&
-            pub.trackName === `mindroom.screen.v1:${this.id}` &&
-            this.options.media.localParticipant.getTrackPublication(Track.Source.ScreenShare) ===
-              pub))
+            pub.source === source &&
+            pub.trackName === this.trackName &&
+            this.options.media.localParticipant.getTrackPublication(source) === pub))
       )
         return true;
     } catch {
@@ -208,12 +130,78 @@ export class CopilotShare {
     if (user === this.options.agent) this.lost();
   };
 
-  async start() {
+  private get trackSource() {
+    return this.camera ? Track.Source.Camera : Track.Source.ScreenShare;
+  }
+
+  private get trackName() {
+    return `mindroom.${this.camera ? 'camera' : 'screen'}.v1:${this.id ?? ''}`;
+  }
+
+  private async pickScreen(offered: boolean) {
+    const { capture, agent, encrypted } = this.options;
+    if (!capture) return undefined;
+    this.unsubscribe = capture.onStop((id, reason) => {
+      if (this.id === id) this.stop(reason ? pickerFailure(reason) : undefined);
+    });
+    const picker = await capture.start({
+      agentId: agent,
+      mediaE2EE: encrypted,
+      ...(offered && { nativeVideo: true }),
+    });
+    if (!picker.ok) {
+      this.stop(picker.code === 'SCREEN_PERMISSION' ? 'permission' : 'unavailable');
+      return undefined;
+    }
+    if (this.closed) {
+      void capture.stop(picker.value).catch(() => undefined);
+      return undefined;
+    }
+    this.id = picker.value;
+    const selected = await capture.ready(this.id);
+    if (!selected.ok) {
+      this.stop(pickerFailure(selected.code));
+      return undefined;
+    }
+    const value = selected.value;
+    const mode = typeof value === 'object' ? value.mode : value === true ? 'stills' : value;
+    const kind = typeof value === 'object' ? value.kind : undefined;
+    if (mode === false) this.stop();
+    else if (
+      (mode !== 'stills' && (mode !== 'openai_live_video' || !offered)) ||
+      (kind !== undefined && kind !== 'window' && kind !== 'display')
+    )
+      this.lost();
+    else return { mode, kind };
+    return undefined;
+  }
+
+  async switchCamera(selection: MediaTrackConstraints) {
+    if (!this.camera || !this.check()) return;
+    const stream = await this.camera.open(selection);
+    if (stream && this.check()) this.options.preview(stream, this.camera.facingMode);
+  }
+
+  flipCamera() {
+    const mode = this.camera?.facingMode;
+    if (mode === 'user' || mode === 'environment') {
+      return this.switchCamera({ facingMode: { exact: mode === 'user' ? 'environment' : 'user' } });
+    }
+    return undefined;
+  }
+
+  async start(cameraSelection?: MediaTrackConstraints) {
     const { mx, room, media, agent, capture, encrypted } = this.options;
     try {
       const pair = agentShareBinding(this.options);
       if (pair === 'waiting') return this.stop();
-      if (!pair || media.localParticipant.isScreenShareEnabled) return this.lost();
+      if (
+        !pair ||
+        media.localParticipant.isScreenShareEnabled ||
+        media.localParticipant.isCameraEnabled ||
+        (cameraSelection && !admitsCamera(pair))
+      )
+        return this.lost();
       this.options.pinScreenPeer(pair.peer.deviceId);
       this.stamp = pair.stamp;
       mx.on(ClientEvent.Sync, this.check);
@@ -223,41 +211,32 @@ export class CopilotShare {
       media.on(RoomEvent.TrackUnpublished, this.check);
       media.on(RoomEvent.SignalReconnecting, this.lost);
       media.on(RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
-      this.unsubscribe = capture.onStop((id, reason) => {
-        if (this.id === id) this.stop(reason ? pickerFailure(reason) : undefined);
-      });
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
         if (event.type === 'window-hidden') this.stop();
       });
-      const offered = capture.nativeVideo === true && pair.peer.nativeVideo === true;
-      const picker = await capture.start({
-        agentId: agent,
-        mediaE2EE: encrypted,
-        ...(offered && { nativeVideo: true }),
-      });
-      if (!picker.ok)
-        return this.stop(picker.code === 'SCREEN_PERMISSION' ? 'permission' : 'unavailable');
-      if (this.closed) {
-        void capture.stop(picker.value).catch(() => undefined);
-        return;
+      let mode: CopilotCaptureMode;
+      let kind: VisualSource | undefined;
+      if (cameraSelection) {
+        this.camera = new AgentCameraCapture(() => this.stop('camera-unavailable'));
+        await this.switchCamera(cameraSelection);
+        if (!this.check()) return;
+        this.id = crypto.randomUUID();
+        mode = 'openai_live_video';
+        kind = 'camera';
+      } else {
+        const selected = await this.pickScreen(
+          capture?.nativeVideo === true && pair.peer.nativeVideo === true
+        );
+        if (!selected) return;
+        ({ mode, kind } = selected);
       }
-      this.id = picker.value;
-      const selected = await capture.ready(this.id);
-      if (!selected.ok) return this.stop(pickerFailure(selected.code));
-      if (selected.value === false) return this.stop();
-      if (
-        selected.value !== true &&
-        selected.value !== 'stills' &&
-        selected.value !== 'openai_live_video'
-      )
-        return this.lost();
-      const mode = selected.value === 'openai_live_video' ? selected.value : undefined;
-      if (mode && !offered) return this.lost();
-      this.nativeVideoSelected = !!mode;
-      if (!this.check()) return;
+      this.wholeDisplay = kind === 'display';
+      this.nativeVideoSelected = mode === 'openai_live_video';
+      if (!this.id || !this.check()) return;
       this.deadline = performance.now() + 15_000;
-      if (mode) this.startupFailure = 'live-unconfirmed';
+      if (this.nativeVideoSelected) this.startupFailure = 'live-unconfirmed';
       this.timeout = window.setTimeout(() => this.stop(this.startupFailure), 15_000);
+      this.options.publishing(mode, kind);
       // Discovering a previously untracked agent can itself emit device and trust updates.
       // Pin the signed device, then recheck it under the listeners before publishing.
       const devices = await signedModelDevices(mx, [agent]).catch(() => []);
@@ -277,14 +256,18 @@ export class CopilotShare {
       const [video] = this.canvas.captureStream(0).getVideoTracks();
       if (!video) return this.lost();
       this.track = video as CanvasCaptureMediaStreamTrack;
+      if (typeof this.track.requestFrame !== 'function') return this.lost();
       video.addEventListener('ended', this.lost);
       const publication = await media.localParticipant.publishTrack(video, {
-        source: Track.Source.ScreenShare,
-        name: `mindroom.screen.v1:${this.id}`,
+        source: this.trackSource,
+        name: this.trackName,
         videoCodec: 'h264',
         backupCodec: false,
         simulcast: false,
-        screenShareEncoding: { maxBitrate: 1_500_000, maxFramerate: 5 },
+        [this.camera ? 'videoEncoding' : 'screenShareEncoding']: {
+          maxBitrate: 1_500_000,
+          maxFramerate: 5,
+        },
       });
       if (this.closed) {
         this.unpublish(publication);
@@ -292,21 +275,23 @@ export class CopilotShare {
       }
       this.publication = publication;
       if (!this.check()) return;
-      this.consent = {
+      const consent = {
         roomId: room.roomId,
         deviceId: pair.device,
         mediaE2EE: encrypted,
-        ...(mode && { mode }),
         shareId: this.id,
         trackSid: publication.trackSid,
         to: { userId: agent, deviceId: pair.peer.deviceId },
         active: true,
       };
+      this.consent =
+        mode === 'openai_live_video'
+          ? { ...consent, mode, ...(this.camera && { source: 'camera' }) }
+          : consent;
       mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
       await this.sendConsent();
       if (this.check()) {
         this.consentSent = true;
-        this.options.publishing();
         this.pull();
       }
     } catch {
@@ -339,18 +324,7 @@ export class CopilotShare {
         : mode
           ? 'io.mindroom.screen_share_ack.v2'
           : 'io.mindroom.screen_share_ack.v1',
-      (data) =>
-        isRecord(data) &&
-        Object.keys(data).length === (mode ? 7 : 6) &&
-        data.v === (mode ? 2 : 1) &&
-        data.mode === mode &&
-        data.room_id === consent.roomId &&
-        data.device_id === runtime.deviceId &&
-        data.share_id === consent.shareId &&
-        data.track_sid === consent.trackSid &&
-        (ready ? data.active === true : typeof data.active === 'boolean')
-          ? data.active
-          : undefined,
+      (data) => parseScreenReply(data, consent, ready),
       { requireSenderDevice: true }
     );
     if (!reply?.matchRuntime([runtime])) return;
@@ -376,7 +350,7 @@ export class CopilotShare {
           this.pull();
         } else {
           this.ack = 'verified';
-          if (this.lastImage) this.activate(consent);
+          if (this.drawnAt !== -Infinity) this.activate(consent);
         }
       })
       .catch(this.lost);
@@ -412,10 +386,15 @@ export class CopilotShare {
     const { capture } = this.options;
     const { track, consent, canvas } = this;
     if (!track || !consent) return this.lost();
-    const reply = await capture.frame(consent.shareId);
-    if (!reply.ok || !this.check()) return this.lost();
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return this.lost();
+    if (this.camera) {
+      if (this.camera.draw(canvas, ctx)) this.frameDrawn(track, consent);
+      return;
+    }
+    if (!capture) return this.lost();
+    const reply = await capture.frame(consent.shareId);
+    if (!reply.ok || !this.check()) return this.lost();
     if (!reply.value) {
       if (consent.mode) return this.stop('protected');
       ctx.fillStyle = '#111827';
@@ -437,7 +416,7 @@ export class CopilotShare {
         !this.check() ||
         performance.now() - start >= 2000 ||
         image.width > 1280 ||
-        image.height > 1280
+        image.height > (this.wholeDisplay ? 720 : 1280)
       )
         return this.lost();
       if (canvas.width !== image.width || canvas.height !== image.height) {
@@ -445,14 +424,18 @@ export class CopilotShare {
         canvas.height = image.height;
       }
       ctx.drawImage(image, 0, 0);
-      track.requestFrame();
-      const first = !this.lastImage;
       this.lastImage = reply.value;
-      this.drawnAt = performance.now();
-      if (first && this.ack === 'verified') this.activate(consent);
+      this.frameDrawn(track, consent);
     } finally {
       image.close();
     }
+  }
+
+  private frameDrawn(track: CanvasCaptureMediaStreamTrack, consent: ScreenConsent) {
+    track.requestFrame();
+    const first = this.drawnAt === -Infinity;
+    this.drawnAt = performance.now();
+    if (first && this.ack === 'verified') this.activate(consent);
   }
 
   private unpublish(pub: LocalTrackPublication) {
@@ -467,7 +450,9 @@ export class CopilotShare {
     window.clearTimeout(this.timer);
     window.clearTimeout(this.retry);
     window.clearTimeout(this.timeout);
+    this.track?.removeEventListener('ended', this.lost);
     this.track?.stop();
+    this.camera?.stop();
     this.lastImage = undefined;
     this.canvas.width = 0;
     this.unsubscribe?.();
@@ -482,10 +467,10 @@ export class CopilotShare {
     media.off(RoomEvent.TrackUnpublished, this.check);
     media.off(RoomEvent.SignalReconnecting, this.lost);
     media.off(RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
-    if (this.id) void capture.stop(this.id).catch(() => undefined);
-    ended(reason);
+    if (this.id && !this.camera) void capture?.stop(this.id).catch(() => undefined);
     if (this.publication) this.unpublish(this.publication);
     if (this.consent)
       void sendScreenConsent(mx, { ...this.consent, active: false }).catch(() => undefined);
+    ended(reason);
   }
 }

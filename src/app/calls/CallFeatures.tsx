@@ -1,16 +1,24 @@
 import { useEffect } from 'react';
+import { Text } from 'folds';
+import { Surface } from '../ui/glass/GlassPrimitives';
+import { KitButton } from '../ui/kit/Button';
 import { App as NativeApp } from '@capacitor/app';
-import { useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useSelectedRoom } from '../navigation/useSelectedRoom';
+import { mainContentFocusTarget } from '../ui/page/mainContentFocus';
 import { startAgentCall } from './agent/agentCaller';
 import {
   activeCallAtom,
+  callPanelRoomAtom,
+  isActiveCallShownIn,
   dropActiveCall,
   isLiveCallPhase,
   leaveCallNow,
   useActiveCall,
   useCallActions,
+  useCallState,
 } from './callStore';
 import {
   forgetCallResume,
@@ -26,7 +34,10 @@ import { IncomingCalls } from './IncomingCalls';
 import { AgentCallTranscript } from './transcription/AgentCallTranscript';
 import { CallTranscription } from './transcription/CallTranscription';
 import * as css from './IncomingCalls.css';
+import { useVisualShareStatus } from './useVisualShareStatus';
+import * as panelCss from './CallPanel.css';
 import { CallWindowHost } from './window/CallWindowHost';
+import { useCallViewFloats } from './window/callWindowState';
 import {
   isAndroidCallServiceAvailable,
   startAndroidCallService,
@@ -80,13 +91,13 @@ const resumeCall = async (
   const room = mx.getRoom(record.roomId);
   if (room?.getMyMembership() !== KnownMembership.Join) return;
   const { microphone, devices } = record;
-  if (record.kind === 'agent' && record.agentUserId && record.origin) {
+  if (record.kind === 'agent') {
+    if (!record.agentUserId || !record.origin) return;
     await startAgentCall(mx, startCall, {
       room,
       agentUserId: record.agentUserId,
       origin: record.origin,
       microphone,
-      video: record.camera,
       devices,
     });
     return;
@@ -213,6 +224,39 @@ export function AndroidCallServiceFeature() {
   return <AndroidCallServiceSync />;
 }
 
+function AgentVisualShareNotice() {
+  const active = useActiveCall();
+  const call = active?.kind === 'agent' ? active.call : undefined;
+  const status = useVisualShareStatus(useCallState(call));
+  const panelRoom = useAtomValue(callPanelRoomAtom);
+  const selectedRoom = useSelectedRoom();
+  const floats = useCallViewFloats();
+  if (
+    !call ||
+    !status ||
+    (panelRoom && (floats || panelRoom === selectedRoom) && isActiveCallShownIn(active, panelRoom))
+  )
+    return null;
+  return (
+    <Surface className={panelCss.VisualShareNotice}>
+      <Text size="T300" role="status">
+        {status.text}
+      </Text>
+      <KitButton
+        tone="warning"
+        size="sm"
+        onClick={() => {
+          call.stopAgentVisualShare();
+          const tab = document.querySelector<HTMLElement>('[data-call-tab]');
+          (tab ?? mainContentFocusTarget(document))?.focus();
+        }}
+      >
+        {status.stopLabel}
+      </KitButton>
+    </Surface>
+  );
+}
+
 /**
  * Account-wide call features: incoming rings, why an agent call did not start, resuming after a
  * reload, the call's lifetime, transcribing this device's speech in it (reading an agent call's
@@ -231,6 +275,7 @@ export function CallFeatures() {
       <div className={css.Host}>
         <IncomingCalls />
         <AgentCallFailureNotice />
+        <AgentVisualShareNotice />
       </div>
     </>
   );

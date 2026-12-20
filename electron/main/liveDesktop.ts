@@ -11,6 +11,7 @@ import {
 import { isShellApprovalUrl } from './bundleProtocol';
 import type { CopilotSource } from './copilotCapture';
 import { bindingFromStatus } from './desktopAccessConsent';
+import { MINDROOM_APP_IDS } from './desktopAccessApps';
 import {
   activeControllerScope,
   hasControllerConfig,
@@ -95,6 +96,47 @@ function parse(args: unknown[]): LiveRequest | undefined {
   return undefined;
 }
 
+// This is the original live-control compatibility boundary, not a viewing allowlist.
+const CONTROL_WINDOWS = new Set([
+  'com.apple.TextEdit',
+  'com.apple.Preview',
+  'com.apple.iWork.Pages',
+  'com.apple.iWork.Keynote',
+  'com.apple.iWork.Numbers',
+  'com.apple.Notes',
+  'com.apple.dt.Xcode',
+  'com.apple.Safari',
+  'com.google.Chrome',
+  'org.mozilla.firefox',
+  'com.microsoft.edgemac',
+  'com.microsoft.VSCode',
+  'com.microsoft.Word',
+  'com.microsoft.Excel',
+  'com.microsoft.Powerpoint',
+  'com.figma.Desktop',
+  'md.obsidian',
+  'org.libreoffice.script',
+  'com.sublimetext.4',
+]);
+// As in the native capture helper, including credential UI hosted by the OS.
+const PRIVATE_OWNERS = [
+  'com.apple.securityagent',
+  'com.apple.localauthentication',
+  'com.apple.loginwindow',
+  'com.apple.keychainaccess',
+  'com.apple.passwords',
+  'com.1password',
+  'com.agilebits.onepassword',
+  'com.bitwarden',
+  'org.keepassxc',
+  'com.dashlane',
+  'me.proton.pass',
+  'in.sinew.enpass',
+  'com.lastpass',
+  'com.callpod.keeper',
+  'com.nordsec.nordpass',
+];
+
 // Live input currently requires PID routing. Even computer scope cannot make a display actionable.
 function selectedWindow(
   { bridge, capture }: Options,
@@ -103,8 +145,13 @@ function selectedWindow(
 ) {
   if (!bridge.supportsLiveDesktop?.()) return undefined;
   const current = capture.getCopilotCapture(owner);
-  return current?.shareId === shareId && current.source.kind === 'window'
-    ? current.source
+  const source = current?.source;
+  if (current?.shareId !== shareId || source?.kind !== 'window') return undefined;
+  const id = source.appId.toLowerCase();
+  return !MINDROOM_APP_IDS.has(source.appId) &&
+    !PRIVATE_OWNERS.some((prefix) => id.startsWith(prefix)) &&
+    CONTROL_WINDOWS.has(source.appId)
+    ? source
     : undefined;
 }
 

@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import Darwin
 import ImageIO
 import ScreenCaptureKit
@@ -11,6 +10,7 @@ struct ShareWindow: Equatable {
     var appId: String
     var birth: UInt64
     var frame: CGRect
+    var appName = "App"
 
     func sameOwner(as other: Self) -> Bool {
         id == other.id && pid == other.pid && appId == other.appId && birth == other.birth
@@ -58,7 +58,7 @@ enum PreflightFailure: String, Error {
 
 func preflight(_ scene: ShareScene?) -> Result<ShareScene, PreflightFailure> {
     guard let scene, !scene.isPrivate else { return .failure(.unverified) }
-    guard !scene.windows.isEmpty else { return .failure(scene.missingBirth ? .unverified : .noWindows) }
+    guard !scene.windows.isEmpty || !scene.displays.isEmpty else { return .failure(scene.missingBirth ? .unverified : .noWindows) }
     return .success(scene)
 }
 
@@ -96,12 +96,15 @@ func unlocked(_ session: [String: Any]?) -> Bool {
     return session["CGSSessionScreenIsLocked"] == nil || session["CGSSessionScreenIsLocked"] as? Bool == false
 }
 
-// Includes the desktop bridge's hard blocks. Even an obscured password manager
-// on a different screen pauses this share. Never infer safety from frontmost alone.
+func authOwner(_ bundle: String?) -> Bool {
+    guard let id = bundle?.lowercased() else { return false }
+    return ["com.apple.securityagent", "com.apple.localauthentication", "com.apple.loginwindow"]
+        .contains { id.hasPrefix($0) }
+}
+
 func privateOwner(_ bundle: String?) -> Bool {
     guard let id = bundle?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty else { return true }
-    return passwordManager(id) || ["com.apple.securityagent", "com.apple.localauthentication",
-        "com.apple.keychainaccess", "com.apple.loginwindow"].contains { id.hasPrefix($0) }
+    return authOwner(id) || id.hasPrefix("com.apple.keychainaccess") || passwordManager(id)
 }
 
 private func passwordManager(_ id: String) -> Bool {
@@ -110,19 +113,15 @@ private func passwordManager(_ id: String) -> Bool {
      "com.nordsec.nordpass"].contains { id.hasPrefix($0) }
 }
 
-// A new app (including a new HUD, extension or password manager) must not
-// automatically become capturable. No prefix, title or process-name matches.
-private let supported = [
-    "com.apple.TextEdit": "TextEdit", "com.apple.Preview": "Preview", "com.apple.iWork.Pages": "Pages",
-    "com.apple.iWork.Keynote": "Keynote", "com.apple.iWork.Numbers": "Numbers", "com.apple.Notes": "Notes",
-    "com.apple.dt.Xcode": "Xcode", "com.apple.Safari": "Safari", "com.google.Chrome": "Google Chrome",
-    "org.mozilla.firefox": "Firefox", "com.microsoft.edgemac": "Microsoft Edge", "com.microsoft.VSCode": "Visual Studio Code",
-    "com.microsoft.Word": "Microsoft Word", "com.microsoft.Excel": "Microsoft Excel", "com.microsoft.Powerpoint": "Microsoft PowerPoint",
-    "com.figma.Desktop": "Figma", "md.obsidian": "Obsidian", "org.libreoffice.script": "LibreOffice", "com.sublimetext.4": "Sublime Text",
-]
-func shareableApp(_ id: String) -> Bool { supported[id] != nil }
+// Never show window titles or thumbnails. Strip line and directional controls from app names.
+func displayAppName(_ label: String?, bundle: String) -> String {
+    let scalars = (label ?? "").unicodeScalars.prefix(160).filter {
+        !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0)
+    }
+    let name = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+    return String((name.isEmpty ? bundle : name).prefix(64))
+}
 
-// Another display capture may see this picker. Never use titles, thumbnails or app-supplied names.
 struct ShareChoice: Equatable {
     let source: ShareSource
     let title, detail: String
@@ -132,13 +131,15 @@ struct ShareChoice: Equatable {
 struct ShareScene {
     let windows: [ShareWindow]
     let displays: [ShareDisplay]
-    var visibleOwners: [String?]
+    var visibleOwners: [String]
+    var excludedApps: [SCRunningApplication] = []
     var missingBirth = false
     let content: SCShareableContent?
-    var isPrivate: Bool { visibleOwners.contains(where: privateOwner) }
+    var isPrivate: Bool { visibleOwners.contains(where: authOwner) }
+    var excludedPIDs: Set<pid_t> { Set(excludedApps.map(\.processID)) }
 
-    init(windows: [ShareWindow], displays: [ShareDisplay], visibleOwners: [String?] = [], content: SCShareableContent? = nil) {
-        self.windows = windows.filter { $0.id > 0 && $0.pid > 0 && shareableApp($0.appId) }
+    init(windows: [ShareWindow], displays: [ShareDisplay], visibleOwners: [String] = [], content: SCShareableContent? = nil) {
+        self.windows = windows.filter { $0.id > 0 && $0.pid > 0 && !privateOwner($0.appId) }
         self.displays = displays
         self.visibleOwners = visibleOwners + windows.map(\.appId)
         self.content = content
@@ -169,11 +170,11 @@ struct ShareScene {
         var seen: [String: Int] = [:]
         var rows = placed.compactMap { item -> ShareChoice? in
             let window = item.window, app = window.appId
-            guard let name = supported[app], let count = apps[app]?.count,
+            guard let count = apps[app]?.count,
                   let stack = stacks[app]?[NSValue(rect: window.frame)] else { return nil }
             let position = seen[app, default: 0] + 1
             seen[app] = position
-            var title = name
+            var title = window.appName
             var detail = count == 1 ? "Window" : "Window \(position) of \(count), front to back"
             if !item.region.isEmpty {
                 if count > 1 { title += " · " + item.region } else { detail += " · " + item.region }
@@ -183,21 +184,20 @@ struct ShareScene {
             }
             return ShareChoice(source: .window(window), title: title, detail: detail + item.suffix, stack: stack)
         }
-        for (index, display) in screens.enumerated() where windows.contains(where: { display.frame.intersects($0.frame) }) {
+        for (index, display) in screens.enumerated() {
             let main = display.frame.origin == .zero && displays.count > 1 ? " · Main" : ""
             rows.append(ShareChoice(source: .display(display), title: "Display \(index + 1)" + main,
-                                    detail: "Supported app windows only · " + size(display.frame)))
+                                    detail: "Whole display · " + size(display.frame)))
         }
         return rows
     }
 
     func canStart(_ choice: ShareChoice) -> Bool {
-        guard !isPrivate, let matches = included(choice.source), !matches.isEmpty else { return false }
-        if case .window(let window) = choice.source, matches.first != window { return false }
+        guard !isPrivate, included(choice.source) != nil else { return false }
         return choices.contains(choice)
     }
 
-    // nil: source lost (terminal); empty: no safe content (pause).
+    // nil means the approved source is gone. A display never has a window inclusion list.
     func included(_ source: ShareSource) -> [ShareWindow]? {
         switch source {
         case .window(let selected):
@@ -205,7 +205,7 @@ struct ShareScene {
             return matches.count == 1 ? matches : nil
         case .display(let selected):
             guard displays.contains(selected) else { return nil }
-            return windows.filter { selected.frame.intersects($0.frame) }
+            return []
         }
     }
 }
@@ -214,15 +214,9 @@ struct ShareScene {
 func protectedFrame<Image>(_ source: ShareSource, read: () async throws -> ShareScene,
                            capture: (ShareScene, [ShareWindow]) async throws -> Image,
                            encode: (Image) -> Data?, active: () -> Bool, pace: () async -> Void = {}) async -> Reply {
-    var identities: [CGWindowID: ShareWindow] = [:]
     func checked(_ scene: ShareScene) throws -> [ShareWindow] {
         guard !scene.isPrivate else { throw Uncertain.privacy }
         guard let windows = scene.included(source) else { throw Uncertain.sourceLost }
-        guard !windows.isEmpty else { throw Uncertain.privacy }
-        for window in windows {
-            if let prior = identities[window.id], !prior.sameOwner(as: window) { throw Uncertain.sourceLost }
-            identities[window.id] = window
-        }
         return windows
     }
     do {
@@ -239,6 +233,8 @@ func protectedFrame<Image>(_ source: ShareSource, read: () async throws -> Share
             let after = try await read()
             guard active() else { return .stop }
             guard try checked(after) == windows else { continue }
+            // A credential app launched during a full-display snapshot may not have been in its filter.
+            if case .display = source, before.excludedPIDs != after.excludedPIDs { continue }
             guard let bytes = encode(image) else { return .paused }
             return active() ? .frame(bytes) : .stop
         }
@@ -247,10 +243,11 @@ func protectedFrame<Image>(_ source: ShareSource, read: () async throws -> Share
     catch { return .paused }
 }
 
-func fittedSize(_ size: CGSize) -> CGSize? {
+func fittedSize(_ size: CGSize, maxHeight: CGFloat = 1280) -> CGSize? {
     guard size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1 else { return nil }
-    let scale = min(1, 1280 / max(size.width, size.height))
-    return CGSize(width: max(1, round(size.width * scale)), height: max(1, round(size.height * scale)))
+    let scale = min(1, 1280 / size.width, maxHeight / size.height)
+    func even(_ value: CGFloat) -> CGFloat { max(2, 2 * floor(value * scale / 2)) }
+    return CGSize(width: even(size.width), height: even(size.height))
 }
 
 func jpeg(_ image: CGImage) -> Data? {
@@ -263,14 +260,14 @@ func jpeg(_ image: CGImage) -> Data? {
 
 private enum Uncertain: Error { case privacy, sourceLost }
 
-func sessionReady(_ session: [String: Any]?, secureInput: Bool, frontmost: String?) -> Bool {
-    unlocked(session) && !secureInput && !privateOwner(frontmost)
+func sessionReady(_ session: [String: Any]?, frontmost: String?) -> Bool {
+    unlocked(session) && !authOwner(frontmost)
 }
 
 @MainActor
 private func sessionReady() -> Bool {
     CGPreflightScreenCaptureAccess() && sessionReady(CGSessionCopyCurrentDictionary() as? [String: Any],
-        secureInput: IsSecureEventInputEnabled(), frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
 }
 
 // SCWindow has no alpha, and its owning application can be absent.
@@ -293,24 +290,15 @@ func processBirth(_ pid: pid_t) -> UInt64? {
     return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
 }
 
-typealias WindowApp = (bundle: String, regular: Bool)
+typealias WindowApp = (bundle: String, regular: Bool, name: String?)
 
-func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays: [ShareDisplay], menuBars: [CGRect],
+func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays: [ShareDisplay],
                      ownPID: pid_t, content: SCShareableContent? = nil, birth: (pid_t) -> UInt64? = processBirth,
                      application: (pid_t) -> WindowApp?) throws -> ShareScene {
-    guard !raw.isEmpty, Set(displays.map(\.id)).count == displays.count else { throw Uncertain.privacy }
+    guard Set(displays.map(\.id)).count == displays.count else { throw Uncertain.privacy }
     let normal = NSWindow.Level.normal.rawValue
-    var visible: [String?] = []
-    func observe(_ bundle: String?, _ layer: Int, _ frame: CGRect) {
-        // Only the manager's item inside a reserved menu strip, never a popup,
-        // another window of that PID, or system authentication at any level.
-        if layer == NSWindow.Level.statusBar.rawValue || layer == NSWindow.Level.mainMenu.rawValue,
-           let bundle, passwordManager(bundle.lowercased()), menuBars.contains(where: { $0.contains(frame) }) { return }
-        visible.append(bundle)
-    }
-
+    var visible: [String] = []
     var hidden = Set<CGWindowID>()
-    var serverSurfaces = Set<CGWindowID>()
     var owners: [CGWindowID: pid_t] = [:]
     var normalIDs: [CGWindowID] = []
     var apps: [pid_t: WindowApp] = [:]
@@ -325,38 +313,30 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
             hidden.insert(id)
             continue
         }
-        guard let app = apps[pid] ?? application(pid) else {
-            // WindowServer's non-application surfaces have no bundle and are never selected.
-            guard layer != normal, info[kCGWindowOwnerName as String] as? String == "Window Server"
-                else { throw Uncertain.privacy }
-            serverSurfaces.insert(id)
-            continue
-        }
+        guard let app = apps[pid] ?? application(pid) else { continue }
         apps[pid] = app
-        observe(app.bundle, layer, frame)
+        visible.append(app.bundle)
         if layer == normal { normalIDs.append(id) }
     }
     var byID: [CGWindowID: ScreenWindow] = [:]
     for window in shareable where window.onScreen && !window.frame.isEmpty {
         guard window.id > 0, byID.updateValue(window, forKey: window.id) == nil else { throw Uncertain.privacy }
         if let pid = window.pid, let owner = owners[window.id], pid != owner { throw Uncertain.privacy }
-        if hidden.contains(window.id) { continue }
-        // A CG owner name must never mask an application identified by SCK.
-        if serverSurfaces.contains(window.id), window.appId?.isEmpty != false { continue }
-        guard let pid = window.pid, pid > 0 else { throw Uncertain.privacy }
-        if pid == ownPID { continue }
-        if let app = apps[pid], app.bundle != window.appId { throw Uncertain.privacy }
-        observe(window.appId, window.layer, window.frame)
+        guard !hidden.contains(window.id), window.pid != ownPID else { continue }
+        if let bundle = window.appId { visible.append(bundle) }
     }
     // CG's on-screen list is front to back. SCK's order need not agree.
     var births: [pid_t: UInt64] = [:]
     let windows = normalIDs.compactMap { id -> ShareWindow? in
         guard let window = byID[id], window.layer == normal, window.frame.width > 1, window.frame.height > 1,
-              let pid = window.pid, let app = apps[pid], app.regular, shareableApp(app.bundle) else { return nil }
+              let pid = window.pid, owners[id] == pid, let app = apps[pid], app.regular,
+              window.appId == app.bundle, !privateOwner(app.bundle),
+              app.bundle.range(of: #"\A[A-Za-z0-9._-]{1,255}\z"#, options: .regularExpression) != nil else { return nil }
         // Cache failures too. Omit only that app's candidates, never its privacy observations.
         if births[pid] == nil { births[pid] = birth(pid) ?? 0 }
         guard let identity = births[pid], identity > 0 else { return nil }
-        return ShareWindow(id: id, pid: pid, appId: app.bundle, birth: identity, frame: window.frame)
+        return ShareWindow(id: id, pid: pid, appId: app.bundle, birth: identity, frame: window.frame,
+                           appName: displayAppName(app.name, bundle: app.bundle))
     }
     var scene = ShareScene(windows: windows, displays: displays, visibleOwners: visible, content: content)
     scene.missingBirth = births.values.contains(0)
@@ -366,26 +346,24 @@ func classifyWindows(_ raw: [[String: Any]], shareable: [ScreenWindow], displays
 @available(macOS 15.2, *) @MainActor
 private func inspect() async throws -> ShareScene {
     guard sessionReady() else { throw Uncertain.privacy }
-    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     // CG also sees non-shareable windows, including system authentication UI.
     guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        as? [[String: Any]], let top = NSScreen.screens.first?.frame.maxY else { throw Uncertain.privacy }
-    let menuBars = NSScreen.screens.map { screen in
-        CGRect(x: screen.frame.minX, y: top - screen.frame.maxY, width: screen.frame.width,
-               height: screen.frame.maxY - screen.visibleFrame.maxY)
-    }
+        as? [[String: Any]] else { throw Uncertain.privacy }
     let shareable = content.windows.map { window in
         ScreenWindow(id: window.windowID, pid: window.owningApplication?.processID,
                      appId: window.owningApplication?.bundleIdentifier, layer: window.windowLayer,
                      frame: window.frame, onScreen: window.isOnScreen)
     }
-    let displays = content.displays.map { ShareDisplay(id: $0.displayID, frame: $0.frame) }
-    let scene = try classifyWindows(raw, shareable: shareable, displays: displays, menuBars: menuBars,
+    let displays = content.displays.filter { CGDisplayIsActive($0.displayID) != 0 }
+        .map { ShareDisplay(id: $0.displayID, frame: $0.frame) }
+    var scene = try classifyWindows(raw, shareable: shareable, displays: displays,
                                     ownPID: getpid(), content: content) { pid in
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
               let bundle = app.bundleIdentifier else { return nil }
-        return (bundle, app.activationPolicy == .regular)
+        return (bundle, app.activationPolicy == .regular, app.localizedName)
     }
+    scene.excludedApps = content.applications.filter { $0.processID == getpid() || privateOwner($0.bundleIdentifier) }
     guard sessionReady() else { throw Uncertain.privacy }
     return scene
 }
@@ -393,24 +371,26 @@ private func inspect() async throws -> ShareScene {
 @available(macOS 15.2, *) @MainActor
 private func photograph(_ source: ShareSource, _ scene: ShareScene, _ included: [ShareWindow]) async throws -> CGImage {
     guard let content = scene.content else { throw Uncertain.privacy }
-    let ids = Set(included.map(\.id))
-    let windows = content.windows.filter { ids.contains($0.windowID) }
-    guard !windows.isEmpty, windows.count == ids.count else { throw Uncertain.privacy }
     let filter: SCContentFilter
+    let maxHeight: CGFloat
     switch source {
     case .window:
-        guard windows.count == 1 else { throw Uncertain.privacy }
-        filter = SCContentFilter(desktopIndependentWindow: windows[0])
+        guard let pinned = included.first,
+              let window = content.windows.first(where: { $0.windowID == pinned.id }) else { throw Uncertain.privacy }
+        filter = SCContentFilter(desktopIndependentWindow: window)
+        guard filter.includedWindows.map(\.windowID) == [pinned.id] else { throw Uncertain.privacy }
+        maxHeight = 1280
     case .display(let selected):
-        guard let display = content.displays.first(where: { $0.displayID == selected.id }) else { throw Uncertain.privacy }
-        filter = SCContentFilter(display: display, including: windows)
-        filter.includeMenuBar = false
-        guard filter.includedDisplays.map(\.displayID) == [selected.id], !filter.includeMenuBar else { throw Uncertain.privacy }
+        guard CGDisplayIsActive(selected.id) != 0,
+              let display = content.displays.first(where: { $0.displayID == selected.id }) else { throw Uncertain.sourceLost }
+        filter = SCContentFilter(display: display, excludingApplications: scene.excludedApps, exceptingWindows: [])
+        filter.includeMenuBar = true
+        guard filter.includedDisplays.map(\.displayID) == [selected.id], filter.includeMenuBar else { throw Uncertain.privacy }
+        maxHeight = 720
     }
     let scale = CGFloat(filter.pointPixelScale)
-    guard Set(filter.includedWindows.map(\.windowID)) == ids,
-          let size = fittedSize(CGSize(width: filter.contentRect.width * scale, height: filter.contentRect.height * scale))
-        else { throw Uncertain.privacy }
+    guard let size = fittedSize(CGSize(width: filter.contentRect.width * scale, height: filter.contentRect.height * scale),
+                                maxHeight: maxHeight) else { throw Uncertain.privacy }
     let config = SCStreamConfiguration()
     config.width = Int(size.width)
     config.height = Int(size.height)
@@ -418,7 +398,7 @@ private func photograph(_ source: ShareSource, _ scene: ShareScene, _ included: 
     config.showsCursor = false
     config.ignoreShadowsDisplay = true
     config.ignoreShadowsSingleWindow = true
-    config.includeChildWindows = false
+    if case .window = source { config.includeChildWindows = false }
     guard sessionReady() else { throw Uncertain.privacy }
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
 }
@@ -740,17 +720,17 @@ private final class Share: NSObject {
     }
 
     private func confirm(_ choice: ShareChoice) {
-        let title, detail: String
-        let liveOption: CGFloat
+        let title, detail, subject: String
+        let liveOption: CGFloat = nativeVideo ? 118 : 0
         switch choice.source {
         case .window:
             title = "Share this window?"
             detail = "This whole window, including future changes and content behind other windows."
-            liveOption = nativeVideo ? 118 : 0
+            subject = "this window"
         case .display:
-            title = "Share this display?"
-            detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
-            liveOption = 0
+            title = "Share this whole display?"
+            detail = "Everything visible on this display, including the menu bar, notifications and newly opened windows. Known credential apps are excluded."
+            subject = "this whole display"
         }
         let warning: CGFloat = mediaE2EE ? 0 : 40
         let disclosure = liveOption + warning
@@ -790,7 +770,7 @@ private final class Share: NSObject {
             body.addSubview(divider)
             label("OpenAI live view", frame: NSRect(x: 0, y: 80, width: 330, height: 22), in: body,
                   font: .systemFont(ofSize: 15, weight: .semibold))
-            label("OpenAI can watch this window as it changes, even during silence. Stop ends the live view, not the call. OpenAI can still use what it already saw in this conversation.",
+            label("OpenAI can watch \(subject) as it changes, even during silence. Stop ends the live view, not the call. OpenAI can still use what it already saw in this conversation.",
                   frame: NSRect(x: 0, y: 0, width: 330, height: 74), in: body, color: .secondaryLabelColor)
             let live = approval("Start live view", mode: .openAILiveVideo, frame: NSRect(x: 350, y: 52, width: 146, height: 36))
             body.addSubview(live)
@@ -812,7 +792,12 @@ private final class Share: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let view = panel.contentView!
         // The call panel, not this local Stop control, knows whether the agent admitted a sample.
-        let status = mode == .openAILiveVideo ? "OpenAI live view controls" : "Sharing screen with"
+        let target: String
+        switch source {
+        case .window: target = "window"
+        case .display: target = "whole display"
+        }
+        let status = mode == .openAILiveVideo ? "OpenAI live view: \(target)" : "Sharing stills: \(target)"
         label("\(status)\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
               font: .monospacedSystemFont(ofSize: 13, weight: .medium), wrap: .byCharWrapping)
         let stop = StopButton(title: "Stop", target: self, action: #selector(stop))
