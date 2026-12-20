@@ -210,7 +210,8 @@ export const RenderBody = memo(function RenderBody({
       },
       canvasKeys
     );
-    return [native, prose];
+    // The parser leaves a single child unkeyed; keep it scalar rather than making a list.
+    return [native, prose.length > 1 ? prose : (prose[0] ?? null)];
   }, [
     parsedDom,
     customBody,
