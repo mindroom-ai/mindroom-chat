@@ -457,6 +457,14 @@ describe('opening a saved room permalink', () => {
                     : before,
               ]
         );
+        if (change === 'edit redaction') {
+          view.setOnline.mockReturnValue(false);
+          view.retarget('$another');
+          expect(room.getKnownEvent(eventId)).toBeUndefined();
+          view.retarget(eventId);
+          await view.openSaved();
+          expect(view.shownBodies()).toEqual([raw.content.body]);
+        }
       } finally {
         stopObserve();
         engine.stop();

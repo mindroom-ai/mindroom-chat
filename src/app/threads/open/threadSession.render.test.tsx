@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { useLayoutEffect, useMemo } from 'react';
 import {
+  ClientEvent,
   ConnectionError,
   createClient,
   Direction,
@@ -9,6 +10,8 @@ import {
   MatrixEvent,
   RelationType,
   Room,
+  RoomEvent,
+  SyncState,
   type IEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -28,7 +31,14 @@ import {
   loadCachedThreadEvent as readCachedThreadEvent,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db/cacheStoreEvents';
+import { openCacheStore } from '../../event-store/cache/db/cacheStoreDb';
+import { requestResult } from '../../event-store/cache/db/cacheStorePages';
+import {
+  buildRedactedRelationMetaKey,
+  META_STORE,
+} from '../../event-store/cache/db/cacheStoreSchema';
 import * as detachedCache from '../../event-store/cache/detachedCachedEvent';
+import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -748,6 +758,78 @@ it.each([true, false])(
   }
 );
 
+const startEditRedactionRecovery = async (
+  mx: ThreadOpenRuntime['mx'],
+  room: Room,
+  edit: IEvent
+) => {
+  const roomId = room.roomId;
+  const engine = createSyncEngine({
+    mx,
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+  });
+  const redaction: IEvent = {
+    event_id: '$missed-edit-redaction',
+    room_id: roomId,
+    sender: edit.sender,
+    type: 'm.room.redaction',
+    origin_server_ts: 5,
+    unsigned: {},
+    content: { redacts: edit.event_id },
+  };
+  const page = deferred<Awaited<ReturnType<typeof mx.createMessagesRequest>>>();
+  const messages = vi.spyOn(mx, 'createMessagesRequest').mockReturnValue(page.promise);
+  const recovered = vi.fn();
+  const unsubscribe = engine.subscribeRoomRecovery(roomId, recovered);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.TimelineReset]);
+  const stop = () => {
+    unsubscribe();
+    engine.stop();
+  };
+  try {
+    engine.start();
+    engine.noteRoomFocused(roomId);
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+    room.resetLiveTimeline('limited');
+    await room.addLiveEvents(
+      [threadMessage(roomId, '$after-gap', 6, { body: 'New room message' })],
+      { addToState: false }
+    );
+    await vi.waitFor(() =>
+      expect(messages).toHaveBeenCalledWith(
+        roomId,
+        'limited',
+        expect.any(Number),
+        Direction.Backward
+      )
+    );
+    return {
+      stop,
+      commit: async () => {
+        page.resolve({ start: 'limited', chunk: [redaction] });
+        await vi.waitFor(() =>
+          expect(recovered).toHaveBeenCalledWith(
+            expect.arrayContaining([
+              expect.objectContaining({
+                event: expect.objectContaining({ event_id: redaction.event_id }),
+              }),
+            ])
+          )
+        );
+        const db = await openCacheStore(sessionFor(mx));
+        if (!db) throw new Error('Expected a durable cache');
+        const key = buildRedactedRelationMetaKey(roomId, edit.event_id);
+        expect(
+          await requestResult(db.transaction(META_STORE).objectStore(META_STORE).getKey(key))
+        ).toBe(key);
+      },
+    };
+  } catch (error) {
+    stop();
+    throw error;
+  }
+};
+
 it.each([
   'current',
   'denied',
@@ -756,6 +838,7 @@ it.each([
   'saved reopen',
   'edited reopen',
   'unobserved edit reopen',
+  'redacted edit reopen',
   'withdrawn reopen',
   'linked reopen',
 ] as const)('only highlights an authorized SDK context target (%s)', async (mode) => {
@@ -763,18 +846,14 @@ it.each([
   const connectivity = { onLine: true };
   vi.stubGlobal('navigator', connectivity);
   const reopen = mode.endsWith(' reopen');
+  const scrubbedEdit = mode === 'redacted edit reopen';
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
   Thread.hasServerSideSupport = FeatureSupport.Stable;
   Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
   let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
+  let recovery: Awaited<ReturnType<typeof startEditRedactionRecovery>> | undefined;
   try {
-    const root = placeholderRoot(room, 2);
-    const thread = room.createThread('$root', root, [], false);
-    thread.initialEventsFetched = true;
-    thread.replayEvents = null;
-    const timelines = thread.getUnfilteredTimelineSet();
-    const live = timelines.getLiveTimeline();
     const newer = threadMessage(room.roomId, '$newer', 3, {
       threadId: '$root',
       body: 'Live reply',
@@ -794,19 +873,22 @@ it.each([
     };
     const edit: IEvent = {
       ...older,
-      event_id: '$edit',
+      event_id: scrubbedEdit ? '$scrubbed-context-edit' : '$edit',
       origin_server_ts: 4,
       content: {
         'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
         'm.new_content': { ...older.content, body: 'Edited context reply' },
       },
     };
+    const cached = scrubbedEdit
+      ? { ...older, unsigned: { 'm.relations': { 'm.replace': edit } } }
+      : older;
     const sessionId = sessionFor(mx);
     if (reopen) {
       joinReaderRoom(mx, room, `$join-${mode.replaceAll(' ', '-')}`);
       const grant = await captureRecallObservation(sessionId, mx, room);
-      const observed = mode === 'edited reopen' ? [older, edit] : [older];
-      await saveThreadEventsToCache(sessionId, room.roomId, '$root', [older]);
+      const observed = mode === 'edited reopen' ? [cached, edit] : [cached];
+      await saveThreadEventsToCache(sessionId, room.roomId, '$root', [cached]);
       await recordRecallSync(sessionId, room.roomId, grant.forEvents(observed));
       const ids = observed.map((event) => event.event_id);
       expect(await filterRecallObservations(sessionId, room.roomId, grant.generation, ids)).toEqual(
@@ -818,6 +900,14 @@ it.each([
       });
       vi.mocked(loadCachedThreadEvent).mockImplementation(readCachedThreadEvent);
     }
+    // A limited sync starts the gap fill before the reader opens this context.
+    if (scrubbedEdit) recovery = await startEditRedactionRecovery(mx, room, edit);
+    const root = placeholderRoot(room, 2);
+    const thread = room.createThread('$root', root, [], false);
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    const timelines = thread.getUnfilteredTimelineSet();
+    const live = timelines.getLiveTimeline();
     timelines.addEventsToTimeline([newer, root], true, false, live, 'live-back');
     vi.spyOn(mx, 'fetchRelations').mockImplementation(async () => {
       if (!connectivity.onLine) throw new ConnectionError('Offline');
@@ -832,7 +922,7 @@ it.each([
     const response = context.promise.then(() => {
       if (mode === 'denied') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
       return {
-        event: older,
+        event: cached,
         events_before: [],
         events_after: [],
         state: [],
@@ -885,7 +975,11 @@ it.each([
       expect(room.getKnownEvent('$older')).toBeUndefined();
     }
     if (mode === 'current' || reopen) {
-      expect(view.bodies()).toEqual(['Placeholder root', 'Context reply', 'Live reply']);
+      expect(view.bodies()).toEqual([
+        'Placeholder root',
+        scrubbedEdit ? 'Edited context reply' : 'Context reply',
+        'Live reply',
+      ]);
       expect(view.highlight()).toBe('$older');
       expect(view.targetRevision()).toBe(targetRevision + 1);
     }
@@ -896,6 +990,26 @@ it.each([
       const savedRead = vi.spyOn(detachedCache, 'readDetachedCachedEvent');
       // Back disposes the rendered row, but not this tab's room, thread or SDK index.
       await view.unmount();
+      if (recovery) {
+        const replacement = displayed.replacingEvent();
+        expect(replacement?.getId()).toBe(edit.event_id);
+        const before = await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older');
+        expect(before && getSameSenderBundledEdit(before)?.event_id).toBe(edit.event_id);
+        await recovery.commit();
+        recovery.stop();
+        const after = await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older');
+        expect(after?.content?.body).toBe('Context reply');
+        expect(after && getSameSenderBundledEdit(after)).toBeUndefined();
+        const { generation } = await captureRecallObservation(sessionId, mx, room);
+        const ids = ['$older', edit.event_id];
+        expect(await filterRecallObservations(sessionId, room.roomId, generation, ids)).toEqual(
+          new Set(ids)
+        );
+        expect(displayed.replacingEvent()).toBe(replacement);
+        expect(displayed.getContent().body).toBe('Edited context reply');
+        expect(timelines.getTimelineForEvent('$older') === indexed).toBe(true);
+        expect(live.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+      }
       connectivity.onLine = false;
       expect(room.findTimelineEventById('$older')).toBe(displayed);
       if (mode === 'withdrawn reopen' || mode === 'linked reopen') {
@@ -916,7 +1030,7 @@ it.each([
         await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
       }
       const body = mode === 'edited reopen' ? 'Edited context reply' : 'Context reply';
-      if (mode === 'withdrawn reopen' || mode === 'unobserved edit reopen') {
+      if (scrubbedEdit || mode === 'withdrawn reopen' || mode === 'unobserved edit reopen') {
         expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
         expect(view.highlight()).toBeFalsy();
       } else {
@@ -965,6 +1079,7 @@ it.each([
       expect(view.highlight()).toBeFalsy();
     }
   } finally {
+    recovery?.stop();
     view?.unmount();
     Thread.hasServerSideSupport = support;
     Thread.hasServerSideFwdPaginationSupport = forwardSupport;

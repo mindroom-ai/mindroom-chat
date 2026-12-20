@@ -51,7 +51,7 @@ export const readDetachedCachedEvent = async (
     if (bundle && !editId) return;
     const initial = editId ? [id, editId] : [id];
     const admit = (ids: string[]) =>
-      filterRecallObservations(sessionId, room.roomId, generation, ids);
+      filterRecallObservations(sessionId, room.roomId, generation, ids, { excludeRedacted: true });
     if ((await admit(initial)).size !== initial.length || !current()) return;
     // Keep the current SDK projection intact; disk authorizes its display, not its content.
     const event = indexed ?? (await hydrateLoadedEvent(mx, { ...raw, room_id: room.roomId }));

@@ -24,6 +24,7 @@ import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import {
   buildMetaKey,
+  buildRedactedRelationMetaKey,
   EVENTS_STORE,
   META_STORE,
   ROOM_LEDGER_STORE,
@@ -278,7 +279,8 @@ export async function filterRecallObservations(
   sessionId: string,
   roomId: string,
   generation: string | null,
-  ids: readonly string[]
+  ids: readonly string[],
+  { excludeRedacted = false }: { excludeRedacted?: boolean } = {}
 ): Promise<ReadonlySet<string>> {
   if (!generation || !ids.length) return new Set();
   const db = await open(sessionId);
@@ -287,10 +289,17 @@ export async function filterRecallObservations(
     requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, ACCESS))),
     Promise.all(
       [...new Set(ids)].map(async (id) => {
-        const row = await requestResult<CachedMetaRecord | undefined>(
+        const receipt = requestResult<CachedMetaRecord | undefined>(
           meta.get(buildMetaKey(roomId, receiptScope(id)))
         );
-        return row?.recallGeneration === generation ? id : undefined;
+        if (!excludeRedacted)
+          return (await receipt)?.recallGeneration === generation ? id : undefined;
+        // An exact detached read can display an SDK revision the cache scrub did not reach.
+        const [row, marker] = await Promise.all([
+          receipt,
+          requestResult(meta.getKey(buildRedactedRelationMetaKey(roomId, id))),
+        ]);
+        return marker === undefined && row?.recallGeneration === generation ? id : undefined;
       })
     ),
   ]);
