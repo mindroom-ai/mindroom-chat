@@ -13,7 +13,8 @@ import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTy
 import { isAncillaryAgentMessage } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent, roomTrustContextFor } from '../../matrix/protocol/agentTrustStore';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { collectMessageEdits, resolveMessageEdits } from '../../matrix/room';
 import { isModelPickerCommand, readModelChangePair } from '../../messages/modelChanges';
 import { MODEL_RESULT } from '../../models/modelProtocol';
 import type { MessageConversation } from '../../plugins/messageDecoration';
@@ -64,8 +65,12 @@ export function indexMessageConversations(
     (event.isThreadRoot || roots.has(eventId) || historyByRoot.has(eventId) || sdkThread(eventId)
       ? eventId
       : undefined);
-  const readContent = (event: MatrixEvent, relations: EditRelations | undefined) =>
-    getLatestMessageContent(event, getEditedEvent(event.getId()!, event, relations));
+  const readContent = (event: MatrixEvent, relations: EditRelations | undefined) => {
+    const id = event.getId()!;
+    // Filter before choosing text or borrowing metadata so local edits cannot affect chronology.
+    const edits = collectMessageEdits(id, event, relations, getSyncedEdit(id));
+    return resolveMessageEdits(event, edits.filter(confirmedEventId)).content;
+  };
   const fromAgent = (sender: string | undefined, roomId?: string) =>
     isTrustedMindroomAgent(sender, room?.myUserId, roomTrustContextFor(roomId, room));
   const isEligible = (

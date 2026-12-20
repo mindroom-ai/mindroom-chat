@@ -113,7 +113,9 @@ export function AccountMenu({
   const userIdId = useId();
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
-  const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
+  const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below, {
+    followAppViewport: below,
+  });
   const viewportRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
   // Reveal focus through both scroll areas, including when resize or zoom moves a focused row.
@@ -152,7 +154,14 @@ export function AccountMenu({
         allowOutsideClick: (event) => onAnchor(event.target),
       }}
     >
-      <Menu role="none" className={css.MenuSurface} style={{ maxBlockSize }}>
+      <Menu
+        role="none"
+        className={css.MenuSurface}
+        style={{
+          maxBlockSize,
+          translate: below ? '0 var(--app-viewport-offset-top, 0px)' : undefined,
+        }}
+      >
         <div ref={viewportRef} className={css.MenuViewport} onFocus={showFocusedItem}>
           <div className={css.MenuScrollBody}>
             <div className={css.Identity}>

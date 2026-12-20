@@ -421,11 +421,13 @@ it('uses confirmed notice prose but not streaming placeholders as conversation r
   };
   const reply = message('$reply', 'm.thread', '$root', undefined, initial, AGENT);
   const timelineSet = room.getUnfilteredTimelineSet();
-  const replace = async (id: string, ts: number, content: Record<string, unknown>) => {
+  const replacement = (id: string, ts: number, content: Record<string, unknown>) => {
     const edit = message(id, 'm.replace', '$reply', undefined, { 'm.new_content': content }, AGENT);
     edit.event.origin_server_ts = ts;
-    await timelineSet.relations.aggregateChildEvent(edit, timelineSet, reply);
+    return edit;
   };
+  const replace = (id: string, ts: number, content: Record<string, unknown>) =>
+    timelineSet.relations.aggregateChildEvent(replacement(id, ts, content), timelineSet, reply);
   const latest = () =>
     indexMessageConversations([root, reply], timelineSet, { room })(root, '$root')?.latestEventId;
   await replace('$warming', 2, {
@@ -435,8 +437,21 @@ it('uses confirmed notice prose but not streaming placeholders as conversation r
     'io.mindroom.warmup_suffix': warmup,
   });
   expect(latest()).toBe('$root');
-  await replace('$partial', 3, { ...initial, body: 'The first result is ready.' });
+  const partial = { ...initial, body: 'The first result is ready.' };
+  const local = replacement('~local', 3, partial);
+  local.setStatus(EventStatus.SENDING);
+  reply.makeReplaced(local);
+  expect(reply.getContent().body).toBe(partial.body);
+  expect(latest()).toBe('$root');
+
+  await replace('$partial', 3, partial);
+  const pending = replacement('$pending', 4, initial);
+  pending.setStatus(EventStatus.SENT);
+  reply.makeReplaced(pending);
+  expect(reply.getContent().body).toBe(initial.body);
   expect(latest()).toBe('$reply');
+  pending.setStatus(null);
+  expect(latest()).toBe('$root');
 });
 
 it('distinguishes ancillary trusted cards from independent questions and ordinary notices', () => {

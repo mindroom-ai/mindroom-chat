@@ -35,6 +35,7 @@ import {
   sampleScreenshot,
   type Rgba,
 } from '../helpers/glassVisual';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import { joinRoom, matrixFetch, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 import { serveBuild } from '../helpers/staticBuildServer';
 import { buildPollStartContent } from '../../src/app/event-store/polls/pollProtocol';
@@ -1292,6 +1293,7 @@ for (const { phone, device, layout } of readingAidDevices) {
       browser,
       {},
       async (page, data) => {
+        if (phone) await standInVisualViewport(page.context());
         const send = sendTextIn(data.roomId);
         const root = await send(data.person, 'Tell me about migratory birds.');
         const inThread = threadRelation(root);
@@ -1351,8 +1353,73 @@ for (const { phone, device, layout } of readingAidDevices) {
         await page.keyboard.press('ArrowLeft');
         await page.keyboard.press('Backspace');
         await expect(readingNote(page)).toHaveValue('Watch birs');
-        if (phone) await page.getByRole('button', { name: 'Save note' }).tap();
-        else await readingNote(page).press('Enter');
+        if (phone) {
+          const save = page.getByRole('button', { name: 'Save note' });
+          const html = page.locator('html');
+          const pageScroll = () => page.evaluate(() => [window.scrollX, window.scrollY]);
+          const before = await pageScroll();
+          const height = 200;
+          const pan = 224;
+          const setKeyboard = (height: number, top: number, event: 'resize' | 'scroll') =>
+            page.evaluate(([h, y, kind]) => window.__setKeyboardViewport!(h, y, kind), [
+              height,
+              top,
+              event,
+            ] as const);
+          const revealSave = () =>
+            save.evaluate((button) => button.scrollIntoView({ block: 'nearest' }));
+          const hitInBand = (target: Locator, start: number, end: number) =>
+            target.evaluate(
+              (element, [start, end]) => {
+                const { top, bottom, left, width, height } = element.getBoundingClientRect();
+                const hit = element.contains(
+                  document.elementFromPoint(left + width / 2, top + height / 2)
+                );
+                return (top >= start && bottom <= end && hit) || { top, bottom, hit };
+              },
+              [start, end] as const
+            );
+          const revealSaveInBand = (top: number) =>
+            expect
+              .poll(async () => {
+                await revealSave();
+                return hitInBand(save, top, top + height);
+              })
+              .toBe(true);
+
+          await expect(save).toBeEnabled();
+          await setKeyboard(height, 0, 'resize');
+          await expect(html).toHaveCSS('--app-height', `${height}px`);
+          await revealSaveInBand(0);
+          await setKeyboard(height, pan, 'scroll');
+          await expect(html).toHaveCSS('--app-viewport-offset-top', `${pan}px`);
+          await expect.poll(() => hitInBand(save, pan, pan + height)).toBe(true);
+          await expect(readingNote(page)).toBeFocused();
+          expect(await pageScroll()).toEqual(before);
+
+          await setKeyboard(layout.viewport.height, 0, 'resize');
+          await expect(html).toHaveCSS('--app-height', '');
+          await expect.poll(() => hitInBand(settings, 0, layout.viewport.height)).toBe(true);
+          await expect(readingNote(page)).toBeFocused();
+
+          // A native web view may shrink the layout viewport instead of only the visual viewport.
+          await page.setViewportSize({ width: layout.viewport.width, height });
+          await setKeyboard(height, 0, 'resize');
+          await expect(html).toHaveCSS('--app-height', '');
+          await revealSaveInBand(0);
+          await expect(readingNote(page)).toBeFocused();
+          expect(await pageScroll()).toEqual(before);
+
+          await page.setViewportSize(layout.viewport);
+          await setKeyboard(height, pan, 'resize');
+          await expect(html).toHaveCSS('--app-viewport-offset-top', `${pan}px`);
+          await revealSaveInBand(pan);
+          const box = (await save.boundingBox())!;
+          await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+          await setKeyboard(layout.viewport.height, 0, 'resize');
+          await expect(html).toHaveCSS('--app-height', '');
+          expect(await pageScroll()).toEqual(before);
+        } else await readingNote(page).press('Enter');
         await expect(menu).toHaveCount(0);
         if (!phone) await expect(account).toBeFocused();
 
