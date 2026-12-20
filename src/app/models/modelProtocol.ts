@@ -135,6 +135,15 @@ const levelOf = (
     : {};
 const scope = (v: Record<string, unknown>): boolean =>
   v.version === 1 && str(v.room_id) && (v.thread_id === undefined || str(v.thread_id));
+
+/** Structured selection sent by the picker, not a message that merely spells the command. */
+export const isModelPickerSelection = (v: unknown): boolean =>
+  record(v) &&
+  v.version === 1 &&
+  str(v.runtime_user_id) &&
+  str(v.runtime_device_id, 255) &&
+  (v.operation === 'set' ? str(v.model) : v.operation === 'reset' && v.model === undefined);
+
 /** The model and selection fields shared by live responses and the room cache. */
 export const parseModelCatalogPayload = (agents: unknown, entries: unknown, selection: unknown) => {
   if (

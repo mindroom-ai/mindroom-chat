@@ -7,6 +7,7 @@ import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryRep
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
+import { MODEL_RESULT, MODEL_SELECTION } from '../../models/modelProtocol';
 import { indexMessageConversations, useMessageConversation } from './useMessageConversation';
 
 vi.mock('../../plugins/pluginEntries', () => ({
@@ -317,6 +318,51 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
     );
   } finally {
     setKnownMindroomAgents(USER, new Set());
+  }
+});
+
+it('counts typed model commands but not picker traffic or matching router receipts', () => {
+  const room = new Room(
+    '!room:example.org',
+    createClient({ baseUrl: 'https://example.org' }),
+    USER
+  );
+  const router = '@mindroom_router:example.org';
+  const selection = {
+    version: 1,
+    operation: 'set',
+    model: 'example',
+    runtime_user_id: router,
+    runtime_device_id: 'DEVICE',
+  };
+  const result = {
+    ...selection,
+    status: 'applied',
+    override: 'example',
+    command_event_id: '$z-command',
+    room_id: room.roomId,
+    thread_id: '$root',
+  };
+  const inThread = (id: string, content: Record<string, unknown>, sender = USER) =>
+    message(id, 'm.thread', '$root', undefined, content, sender);
+  const answer = inThread('$answer', { body: 'Answer' }, AGENT);
+  const receipt = inThread('$zz-receipt', { [MODEL_RESULT]: result }, router);
+  const latest = (...events: MatrixEvent[]) =>
+    indexMessageConversations([answer, ...events], undefined, { room, threadId: '$root' })(
+      answer,
+      '$answer'
+    )?.latestEventId;
+  expect(latest(inThread('$z-command', { [MODEL_SELECTION]: selection }), receipt)).toBe('$answer');
+  for (const body of ['!model example', '/model example']) {
+    expect(latest(inThread('$z-command', { body }), receipt)).toBe('$z-command');
+  }
+  for (const event of [
+    inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, runtime_user_id: USER } }, USER),
+    inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, runtime_user_id: AGENT } }, AGENT),
+    inThread('$zz-receipt', { [MODEL_RESULT]: { ...result, thread_id: '$other' } }, router),
+    inThread('$zz-receipt', { body: 'Model is set.' }, router),
+  ]) {
+    expect(latest(event)).toBe(event.getId());
   }
 });
 

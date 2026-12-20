@@ -1000,6 +1000,23 @@ const readingNote = (page: Page) => page.getByRole('textbox', { name: 'Reading n
 const activate = (control: Locator, phone: boolean) =>
   phone ? control.tap() : control.press('Enter');
 
+const openNoteOverAnswer = async (page: Page, data: Seed, phone: boolean) => {
+  const send = sendTextIn(data.roomId);
+  const rootId = await send(data.person, 'Show a reading note.');
+  const answer = await send(data.agent, 'The native timeline answer.', {
+    ...threadRelation(rootId),
+    'com.example.reading_aid': 'Alternate prose.',
+  });
+  await signIn(page, data);
+  await page.goto(threadPath({ ...data, rootId }));
+  const reply = row(page, answer);
+  const edit = reply.getByRole('button', { name: 'Edit reading note' });
+  const note = page.getByRole('dialog', { name: 'Edit reading note', includeHidden: true });
+  await activate(edit, phone);
+  await expect(note).toBeFocused();
+  return { reply, edit, note };
+};
+
 const readingAidDevices = [
   { phone: false, device: 'desktop', layout: { viewport: { width: 1280, height: 800 } } },
   {
@@ -1016,21 +1033,9 @@ test('the phone Members shortcut withdraws the reading note without remounting i
     browser,
     {},
     async (page, data) => {
-      const send = sendTextIn(data.roomId);
-      const rootId = await send(data.person, 'Show a reading note.');
-      const answer = await send(data.agent, 'The native timeline answer.', {
-        ...threadRelation(rootId),
-        'com.example.reading_aid': 'Alternate prose.',
-      });
-      await signIn(page, data);
-      await page.goto(threadPath({ ...data, rootId }));
-      const reply = row(page, answer);
-      const edit = reply.getByRole('button', { name: 'Edit reading note' });
-      const note = page.getByRole('dialog', { name: 'Edit reading note', includeHidden: true });
+      const { reply, edit, note } = await openNoteOverAnswer(page, data, true);
       const phonePage = page.locator('[data-phone-page]');
       const sheet = page.getByTestId('phone-members-sheet');
-      await edit.tap();
-      await expect(note).toBeFocused();
       await note.getByRole('textbox').fill('Unsaved draft');
       expect(await note.evaluate((element) => element.closest('[data-phone-page]'))).toBeNull();
       const originalRow = await reply.elementHandle();
@@ -1047,8 +1052,12 @@ test('the phone Members shortcut withdraws the reading note without remounting i
 
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
+      await expect(phonePage.getByRole('heading', { name: 'Plugin room', level: 1 })).toBeFocused();
       await expect(edit).toBeVisible();
       await expect(note).toHaveCount(0);
+      expect(await reply.evaluate((element, original) => element === original, originalRow)).toBe(
+        true
+      );
       await edit.tap();
       await expect(note.getByRole('textbox')).toHaveValue('');
       await page.keyboard.press('Escape');
@@ -1072,20 +1081,8 @@ test('narrow Members modal withdraws an open reading note and keeps the native r
     browser,
     {},
     async (page, data) => {
-      const send = sendTextIn(data.roomId);
-      const rootId = await send(data.person, 'Show a note in a narrow room.');
-      const answer = await send(data.agent, 'The native answer.', {
-        ...threadRelation(rootId),
-        'com.example.reading_aid': 'Alternate prose.',
-      });
-      await signIn(page, data);
-      await page.goto(threadPath({ ...data, rootId }));
-      const reply = row(page, answer);
-      const edit = reply.getByRole('button', { name: 'Edit reading note' });
-      const note = page.getByRole('dialog', { name: 'Edit reading note', includeHidden: true });
+      const { reply, edit, note } = await openNoteOverAnswer(page, data, false);
       const members = page.getByRole('dialog', { name: 'Members', exact: true });
-      await edit.press('Enter');
-      await expect(note).toBeFocused();
       const original = await reply.elementHandle();
       await page.keyboard.press('ControlOrMeta+Shift+M');
       await expect(members).toBeVisible();
@@ -1095,7 +1092,7 @@ test('narrow Members modal withdraws an open reading note and keeps the native r
       await expect
         .poll(() => members.evaluate((el) => el.contains(document.activeElement)))
         .toBe(true);
-      await expect(reply).toContainText('The native answer.');
+      await expect(reply).toContainText('The native timeline answer.');
       expect(await reply.evaluate((el, previous) => el === previous, original)).toBe(true);
       await page.keyboard.press('Escape');
       await expect(members).toHaveCount(0);

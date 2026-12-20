@@ -172,6 +172,28 @@ describe('overlay focus', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it.each([false, true])('uses a dismissal fallback only without an opener (%s)', async (opens) => {
+    const heading = document.createElement('h1');
+    heading.tabIndex = -1;
+    trigger.after(heading);
+    const { layer } = menuLayer();
+    layer.setAttribute('role', 'dialog');
+    layer.tabIndex = -1;
+    if (opens) {
+      trigger.focus();
+      press(trigger, 'Enter');
+    }
+    document.body.append(layer);
+    await flush();
+    layer.focus();
+    const fallback = vi.fn(() => heading);
+    markOverlayDismissed(layer, fallback);
+    layer.remove();
+    await flush();
+    expect(document.activeElement).toBe(opens ? trigger : heading);
+    expect(fallback).toHaveBeenCalledTimes(opens ? 0 : 1);
+  });
+
   it('moves focus into a menu that Enter opened while focus stayed on its button', async () => {
     trigger.focus();
     press(trigger, 'Enter');

@@ -12,10 +12,17 @@ import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { readAgentNotice } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { isRoomOwnerUserId } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import {
+  MODEL_RESULT,
+  MODEL_SELECTION,
+  isModelPickerSelection,
+  parseModelSelectionResult,
+} from '../../models/modelProtocol';
 import type { MessageConversation } from '../../plugins/messageDecoration';
 import { isPluginEnabled, usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
@@ -76,8 +83,29 @@ export function indexMessageConversations(
     // A streaming notice can become an answer through an edit, but keeps the original row's place.
     if (kind === 'message') {
       const content = getLatestMessageContent(event, getEditedEvent(id, event, relations));
-      if (isThreadSummaryContent(content)) return;
-      if (owner && isTrustedMindroomAgent(event.getSender(), owner.myUserId, owner)) {
+      const original = event.getOriginalContent();
+      if (
+        isThreadSummaryContent(content) ||
+        (original.msgtype === 'm.text' && isModelPickerSelection(original[MODEL_SELECTION]))
+      )
+        return;
+      const sender = event.getSender();
+      if (owner && isTrustedMindroomAgent(sender, owner.myUserId, owner)) {
+        if (MODEL_RESULT in content && isRoomOwnerUserId(owner, sender)) {
+          const result = parseModelSelectionResult(content[MODEL_RESULT]);
+          const relation = event.getRelation();
+          if (
+            result?.status === 'applied' &&
+            result.runtime_user_id === sender &&
+            result.room_id === event.getRoomId() &&
+            result.room_id === owner.roomId &&
+            relation?.rel_type === 'm.thread' &&
+            result.thread_id &&
+            result.thread_id === relation.event_id &&
+            result.command_event_id !== id
+          )
+            return;
+        }
         const phase = readReplyPhase(content);
         if (
           readAgentNotice(content, event.getTs()) ||

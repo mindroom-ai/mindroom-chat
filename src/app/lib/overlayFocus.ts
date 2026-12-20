@@ -99,7 +99,8 @@ export const layerOf = (doc: Document, node: Node | null | undefined): Element |
 
 const explicitOpeners = new WeakMap<Element, HTMLElement>();
 const openerFallbacks = new WeakMap<HTMLElement, () => HTMLElement | false>();
-const dismissedLayers = new WeakSet<Element>();
+type DismissalFallback = () => HTMLElement | undefined;
+const dismissedLayers = new WeakMap<Element, true | DismissalFallback>();
 
 /** Links a mounting layer to its trigger, even if a lazy import outlasted the opening press. */
 export const setOverlayOpener = (from: HTMLElement, opener: HTMLElement): void => {
@@ -115,12 +116,15 @@ export const setOverlayOpenerFallback = (
   openerFallbacks.set(opener, fallback);
 };
 
-/** Opt into the fallback on an explicit dismissal, not on a navigation. */
-export const markOverlayDismissed = (from: HTMLElement | null, dismissed = true): void => {
+/** Opt into focus fallback on an explicit dismissal, optionally when there was no opener. */
+export const markOverlayDismissed = (
+  from: HTMLElement | null,
+  dismissed: boolean | DismissalFallback = true
+): void => {
   if (!from) return;
   const layer = layerOf(from.ownerDocument, from);
   if (!layer) return;
-  if (dismissed) dismissedLayers.add(layer);
+  if (dismissed) dismissedLayers.set(layer, dismissed);
   else dismissedLayers.delete(layer);
 };
 
@@ -352,18 +356,20 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
   };
 
   const returnFocusFrom = (layer: Element) => {
-    const dismissed = dismissedLayers.delete(layer);
+    const dismissed = dismissedLayers.get(layer);
+    dismissedLayers.delete(layer);
     const opener = openers.get(layer);
-    if (!opener) return;
+    if (!opener && typeof dismissed !== 'function') return;
     // Focus traps give focus back in a timeout of their own; run after them.
     win.setTimeout(() => {
       if (lastInput !== 'keyboard' && !dialogLayers.has(layer)) return;
       const active = doc.activeElement;
       if (active && active !== doc.body && active.isConnected) return;
-      const fallback = dismissed && openerFallbacks.get(opener)?.();
-      const target =
-        reachableOpener(layer) ?? (fallback && canTakeFocus(fallback) ? fallback : undefined);
-      target?.focus({ preventScroll: true });
+      const target = reachableOpener(layer);
+      const fallback = !target && dismissed && opener && openerFallbacks.get(opener)?.();
+      const next = target ?? (fallback && canTakeFocus(fallback) ? fallback : undefined);
+      const final = next ?? (typeof dismissed === 'function' ? dismissed() : undefined);
+      if (final && canTakeFocus(final)) final.focus({ preventScroll: true });
     }, 0);
   };
 
