@@ -224,3 +224,24 @@ it('only admits the exact origin from a joined agent in the selected joined room
   room.updateMyMembership(KnownMembership.Leave);
   expect(choice.current()).toBe(false);
 });
+
+it.each([502, 504])('pauses direct status and document dispatch on gateway %i', async (status) => {
+  const { route, send, signal } = fixture();
+  const gateway = () => {
+    const response = new Response(null, { status, headers: { 'Retry-After': '1000' } });
+    responseTargetKeys.set(response, origin);
+    return response;
+  };
+  send.mockResolvedValueOnce(gateway());
+  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toMatchObject({
+    state: 'paused',
+    retryAfterMs: undefined,
+  });
+  const candidate = await inspectRecallServer(route, origin, signal, () => true);
+  const provider = await candidate.resume(capability);
+  send.mockResolvedValueOnce(gateway());
+  await expect(provider.embed('document', ['Notes'], signal, () => true)).rejects.toMatchObject({
+    state: 'paused',
+    retryAfterMs: undefined,
+  });
+});

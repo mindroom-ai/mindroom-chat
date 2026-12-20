@@ -4,7 +4,6 @@ import { roomAgentServers } from '../computer/useAgentServers';
 import { isRecord } from '../lib/isRecord';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import {
-  readRetryAfterMs,
   responseTargetKeys,
   type DispatchAuthority,
   type MindroomFetch,
@@ -18,6 +17,7 @@ import {
   MAX_RECALL_REQUEST,
   MAX_RECALL_RESPONSE,
   readRecallJson,
+  recallHttpError,
   recallInputs,
   RECALL_PROBE,
   RecallProviderError,
@@ -89,12 +89,7 @@ export async function inspectRecallServer(
         void response.body?.cancel().catch(() => undefined);
         if (response.status === 413) throw new RecallRequestTooLarge();
         if (response.status === 409) throw new RecallProviderError('changed');
-        if (response.status === 429 || response.status === 503)
-          throw new RecallProviderError(
-            'paused',
-            readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
-          );
-        throw new RecallProviderError();
+        throw recallHttpError(response);
       }
       const body = await readRecallJson(response, limit);
       authorizeRecall(deadline.signal, current);

@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { sha256 } from '../lib/sha256';
 import { isRecord } from '../lib/isRecord';
-import { readRetryAfterMs, type DispatchAuthority } from '../lib/mindroomHttp';
+import type { DispatchAuthority } from '../lib/mindroomHttp';
 import {
   authorizeRecall,
   checkedVector,
@@ -11,6 +11,7 @@ import {
   MAX_RECALL_REQUEST,
   MAX_RECALL_RESPONSE,
   readRecallJson,
+  recallHttpError,
   recallInputs,
   RECALL_PROBE,
   RecallProviderError,
@@ -90,14 +91,10 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
         cache: 'no-store',
       });
       authorizeRecall(deadline.signal, authorize);
-      if (response.redirected || (response.url && response.url !== url.href) || !response.ok) {
+      const changedTarget = response.redirected || (response.url && response.url !== url.href);
+      if (changedTarget || !response.ok) {
         void response.body?.cancel().catch(() => undefined);
-        if (response.status === 429 || response.status === 503)
-          throw new RecallProviderError(
-            'paused',
-            readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
-          );
-        throw new RecallProviderError();
+        throw changedTarget ? new RecallProviderError() : recallHttpError(response);
       }
       const payload = await readRecallJson(response, MAX_RECALL_RESPONSE);
       authorizeRecall(deadline.signal, authorize);

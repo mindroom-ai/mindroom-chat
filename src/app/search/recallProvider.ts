@@ -1,4 +1,8 @@
-import { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
+import {
+  assertDispatchAuthorized,
+  readRetryAfterMs,
+  type DispatchAuthority,
+} from '../lib/mindroomHttp';
 
 export type RecallPurpose = 'query' | 'document';
 export type RecallProviderInfo = {
@@ -38,6 +42,16 @@ export class RecallProviderError extends Error {
     super(`Recall provider ${state}`);
   }
 }
+/** Gateway errors use bounded network recovery, not the quota retry path. */
+export const recallHttpError = (response: Response): RecallProviderError => {
+  if (response.status === 502 || response.status === 504) return new RecallProviderError('paused');
+  if (response.status === 429 || response.status === 503)
+    return new RecallProviderError(
+      'paused',
+      readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
+    );
+  return new RecallProviderError();
+};
 export const authorizeRecall = (signal: AbortSignal, authorize: DispatchAuthority) => {
   signal.throwIfAborted();
   assertDispatchAuthorized(authorize);
