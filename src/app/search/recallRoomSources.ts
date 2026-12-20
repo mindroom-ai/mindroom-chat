@@ -1,5 +1,6 @@
 import { filterRecallObservations } from '../event-store/cache/recallRepository';
 import {
+  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -16,7 +17,11 @@ import {
   readRoomHistoryCoverage,
 } from '../event-store/cache/eventRepository';
 import { isUndecrypted } from '../matrix/protocol/threadSummary';
-import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../matrix/editEvent';
+import {
+  cloneRawEvent,
+  getSameSenderBundledEdit,
+  getSerializedReplacementEvent,
+} from '../matrix/editEvent';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 
 /** Own only private wrappers awaiting a key, or awaiting reprojection after a key arrives. */
@@ -100,22 +105,38 @@ export const createRecallRoomSources = (
     read: (ids: string[]) =>
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, undefined, true),
     adapt: async (ids: string[], raw: Map<string, Partial<IEvent>>) => {
+      const rows = ids.map((id) => {
+        const durable = raw.get(id);
+        const live = room.findEventById(id);
+        const locked = !!live && !live.status && isUndecrypted(live);
+        // Never prefer an SDK placeholder over a private decryption of the same wire event.
+        const wire =
+          locked && durable?.type !== EventType.RoomMessageEncrypted
+            ? cloneRawEvent(live.event)
+            : durable;
+        return { id, durable, live, locked, wire };
+      });
       const admitted = await admit(
-        ids.concat([...raw.values()].flatMap((event) => bundleId(event) ?? []))
+        ids.concat(rows.flatMap(({ wire }) => (wire ? (bundleId(wire) ?? []) : [])))
       );
       const events = new Map<string, MatrixEvent>();
       await Promise.all(
-        ids.map(async (id) => {
-          if (!admitted.has(id) || removed.has(id)) return;
-          const durable = raw.get(id);
-          const live = room.findEventById(id);
-          if (durable?.unsigned?.redacted_because || live?.isRedacted()) return;
-          if (live && !live.status && (!durable || live.isEncrypted())) {
+        rows.map(async ({ id, durable, live, locked, wire }) => {
+          if (
+            !admitted.has(id) ||
+            removed.has(id) ||
+            durable?.unsigned?.redacted_because ||
+            live?.isRedacted()
+          ) {
+            decryptions.forget(id);
+            return;
+          }
+          if (live && !live.status && !locked && (!wire || live.isEncrypted())) {
             decryptions.forget(id);
             events.set(id, live);
-          } else if (durable) {
-            const copy = new MatrixEvent({ ...durable, room_id: durable.room_id ?? roomId });
-            const editId = bundleId(durable);
+          } else if (wire) {
+            const copy = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
+            const editId = bundleId(wire);
             const allowed = () =>
               editId &&
               admitted.has(editId) &&

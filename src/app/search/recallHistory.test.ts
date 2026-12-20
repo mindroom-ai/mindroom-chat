@@ -190,8 +190,8 @@ it.each(['bundled', 'standalone', 'changed after projection'] as const)(
   }
 );
 
-it.each(['key', 'superseded'] as const)(
-  'projects an admitted encrypted writer bundle without indexing old text (%s)',
+it.each(['key', 'superseded', 'standalone'] as const)(
+  'reprojects locked SDK events and edits without indexing old text (%s)',
   async (scenario) => {
     const roomId = '!bundled:example.test';
     const {
@@ -228,14 +228,24 @@ it.each(['key', 'superseded'] as const)(
       vi.spyOn(copy, 'getContent').mockReturnValue(clear.content);
       return copy;
     };
+    const liveParent = new MatrixEvent(original);
+    const liveEdit = new MatrixEvent(wire);
+    await room!.addLiveEvents(scenario === 'standalone' ? [liveParent, liveEdit] : [liveParent], {
+      addToState: false,
+    });
+    expect(room!.findEventById('$original')).toBe(liveParent);
     const writerEdit = new MatrixEvent(wire);
     decryptEdit(writerEdit);
-    const rows = serializeEventsForCache(room!, [
-      decryptParent(new MatrixEvent(original)),
-      writerEdit,
-      new MatrixEvent(unrelated),
-    ]);
-    expect(rows.map((row) => row.event_id)).toEqual(['$original', '$unrelated']);
+    const rows =
+      scenario === 'standalone'
+        ? [original, unrelated, wire]
+        : serializeEventsForCache(room!, [
+            decryptParent(new MatrixEvent(original)),
+            writerEdit,
+            new MatrixEvent(unrelated),
+          ]);
+    if (scenario !== 'standalone')
+      expect(rows.map((row) => row.event_id)).toEqual(['$original', '$unrelated']);
     expect(JSON.stringify(rows)).toContain('ciphertext only');
     expect(JSON.stringify(rows)).not.toContain('Current private text');
     const durable = new Map(rows.map((row) => [row.event_id!, row]));
@@ -252,9 +262,15 @@ it.each(['key', 'superseded'] as const)(
         new Map(ids.flatMap((id) => (durable.has(id) ? [[id, durable.get(id)!] as const] : [])))
     );
     let editCopy: MatrixEvent | undefined;
+    let keyArrived = false;
     vi.spyOn(repository, 'decryptDetachedEvents').mockImplementation(async (_client, copies) => {
       for (const copy of copies) {
-        if (copy.getId() === '$edit') editCopy = copy;
+        expect(copy).not.toBe(liveParent);
+        expect(copy).not.toBe(liveEdit);
+        if (copy.getId() === '$edit') {
+          editCopy = copy;
+          if (keyArrived) decryptEdit(copy);
+        }
         if (copy.getId() === '$original') decryptParent(copy);
       }
     });
@@ -299,6 +315,7 @@ it.each(['key', 'superseded'] as const)(
         );
         return;
       }
+      keyArrived = true;
       decryptEdit(pending);
       pending.emit(MatrixEventEvent.Decrypted, pending);
       await vi.waitFor(() =>
@@ -312,10 +329,13 @@ it.each(['key', 'superseded'] as const)(
         )
       );
       expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
-      expect(room!.findEventById('$edit')).toBeUndefined();
+      expect(liveParent.getClearContent()).toBeNull();
+      expect(liveParent.replacingEvent()).toBeNull();
+      expect(liveEdit.getClearContent()).toBeNull();
       expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
       expect(JSON.stringify(rows)).not.toContain('Current private text');
       durable.set(original.event_id, original);
+      durable.delete(wire.event_id);
       cacheChanges.notifyHistoryCacheChange('fixture', {
         roomId,
         ids: [original.event_id],
@@ -363,7 +383,7 @@ it('retries only the failed room scan without discarding other downloaded rooms'
   }
 });
 
-it('reuses a detached event when its key arrives and removes its listener on teardown', async () => {
+it('watches a locked SDK event without a durable row and releases both private copies', async () => {
   const roomId = '!room:example.test';
   const {
     mx,
@@ -371,18 +391,16 @@ it('reuses a detached event when its key arrives and removes its listener on tea
   } = setup(roomId);
   vi.spyOn(room!, 'hasEncryptionStateEvent').mockReturnValue(true);
   const first = { ...raw(roomId, '$first', ''), type: 'm.room.encrypted', content: {} };
+  const live = new MatrixEvent(first);
+  await room!.addLiveEvents([live], { addToState: false });
   const second = { ...first, event_id: '$second' };
   vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
-    events: [first, second],
+    events: [second],
     roomScopeIds: new Set(),
   });
   vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
     async (_session, _room, ids) =>
-      new Map(
-        [first, second]
-          .filter(({ event_id }) => ids.includes(event_id))
-          .map((event) => [event.event_id, event])
-      )
+      new Map(ids.includes(second.event_id) ? [[second.event_id, second]] : [])
   );
   const decrypt = vi.spyOn(repository, 'decryptDetachedEvents').mockResolvedValue(undefined);
   const upload = vi.fn();
@@ -391,8 +409,12 @@ it('reuses a detached event when its key arrives and removes its listener on tea
     await vi.waitFor(() =>
       expect(history.coverage()).toMatchObject({ warming: false, missingKeys: true })
     );
-    const [decrypted] = decrypt.mock.calls[0]![1];
-    const [stillPending] = decrypt.mock.calls[1]![1];
+    const copies = decrypt.mock.calls.flatMap(([, detached]) => detached);
+    const decrypted = copies.find((copy) => copy.getId() === first.event_id);
+    const stillPending = copies.find((copy) => copy.getId() === second.event_id);
+    expect(decrypted).toBeDefined();
+    expect(stillPending).toBeDefined();
+    expect(decrypted).not.toBe(live);
     vi.spyOn(decrypted!, 'getType').mockReturnValue('m.room.message');
     vi.spyOn(decrypted!, 'getClearContent').mockReturnValue({
       msgtype: 'm.text',
@@ -413,6 +435,8 @@ it('reuses a detached event when its key arrives and removes its listener on tea
       ])
     );
     expect(upload).not.toHaveBeenCalled();
+    expect(live.getClearContent()).toBeNull();
+    expect(decrypted!.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
     expect(stillPending!.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     history.stop();
     expect(stillPending!.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);

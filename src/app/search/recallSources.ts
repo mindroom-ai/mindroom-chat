@@ -43,7 +43,7 @@ import { isJoined } from '../matrix/state/roomList';
 import { isRoomArchived } from '../matrix/state/archivedRooms';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
-import { getSerializedReplacementEvent } from '../matrix/editEvent';
+import { getSerializedReplacementEvent, isEventOrderedAfter } from '../matrix/editEvent';
 import { getLatestMessageContent, trimReplyFromBody, resolveMessageEdits } from '../matrix/room';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
@@ -194,8 +194,13 @@ const mediaCaption = (content: Record<string, unknown>) =>
     ? getMediaCaption(content)
     : undefined;
 
-const replacements = (room: Room, event: MatrixEvent, edits: MatrixEvent[], mx?: MatrixClient) =>
-  [
+const resolveRecallEdits = (
+  room: Room,
+  event: MatrixEvent,
+  edits: MatrixEvent[],
+  mx?: MatrixClient
+) => {
+  const candidates = [
     ...edits,
     event.replacingEvent(),
     getSerializedReplacementEvent(event),
@@ -210,6 +215,12 @@ const replacements = (room: Room, event: MatrixEvent, edits: MatrixEvent[], mx?:
       edit.getRoomId() === room.roomId
     );
   });
+  const result = resolveMessageEdits(event, candidates);
+  // A known, newer edit awaiting decryption may remove or replace all of the old prose.
+  if (result.pending.some((edit) => !result.shown || isEventOrderedAfter(edit, result.shown)))
+    return undefined;
+  return result;
+};
 
 export type RecallSidecarReader = (
   source: LongTextSource
@@ -249,10 +260,9 @@ export function projectRecallMessage(
     readAgentNotice(original, event.getTs())
   )
     return undefined;
-  const { shown, content: effective } = resolveMessageEdits(
-    event,
-    replacements(room, event, edits, mx)
-  );
+  const resolved = resolveRecallEdits(room, event, edits, mx);
+  if (!resolved) return undefined;
+  const { shown, content: effective } = resolved;
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
   const mode = proseMode(effective);
   if (!compatible(originalMode, mode)) return undefined;
@@ -318,7 +328,9 @@ export function projectRecallTitle(
     !isThreadSummaryContent(notice.getOriginalContent())
   )
     return undefined;
-  const { shown, content } = resolveMessageEdits(notice, replacements(room, notice, edits, mx));
+  const resolved = resolveRecallEdits(room, notice, edits, mx);
+  if (!resolved) return undefined;
+  const { shown, content } = resolved;
   if (proseMode(content) !== 'ordinary' || !isThreadSummaryContent(content)) return undefined;
   const info = getThreadSummaryEventInfo({
     getContent: () => content,
