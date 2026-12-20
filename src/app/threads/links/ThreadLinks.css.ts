@@ -3,6 +3,14 @@ import { color, config, toRem } from 'folds';
 import { SheetRow } from '../../ui/DialogChrome.css';
 import { ButtonFace } from '../../ui/kit/Button.css';
 
+const triggerPadding = toRem(4);
+export const Trigger = style({
+  selectors: { '&&': { gap: toRem(3), paddingInline: triggerPadding } },
+});
+globalStyle(`${Trigger} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { paddingInline: triggerPadding } },
+});
+
 export const Panel = style({ inlineSize: 'min(25rem, calc(100vi - 2rem))' });
 export const Body = style({ display: 'grid', gap: config.space.S100, padding: config.space.S300 });
 export const Row = style([

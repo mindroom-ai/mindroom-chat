@@ -105,7 +105,16 @@ for (const theme of SCHEMES) {
           }
         }
 
-        await page.getByRole('button', { name: 'Linked threads (1)', exact: true }).click();
+        const linked = page.getByRole('button', { name: 'Linked threads (1)', exact: true });
+        const linkPaint = coarse ? face(linked) : linked;
+        const [linkPadding, linkGap] = await linkPaint.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [parseFloat(style.paddingInlineStart), parseFloat(style.columnGap)] as const;
+        });
+        expect(linkPadding).toBeCloseTo((4 * zoom) / 100, 0);
+        expect(linkGap).toBeCloseTo((3 * zoom) / 100, 0);
+        if (coarse) await expectTouchSize(linked);
+        await linked.click();
         const links = page.getByRole('dialog', { name: 'Linked threads', exact: true });
         const title = links.getByRole('button', { name: /^Map/ });
         await expectEdge(title, title.getByText('Map', { exact: true }), coarse);
