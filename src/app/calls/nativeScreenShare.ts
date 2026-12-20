@@ -42,10 +42,10 @@ export type NativeScreenSharePlugin = {
   ): Promise<{ remove: () => void | Promise<void> }>;
 };
 
-let plugin: NativeScreenSharePlugin | undefined;
+let plugin: (NativeScreenSharePlugin & AgentPlugin) | undefined;
 
-const getPlugin = (): NativeScreenSharePlugin => {
-  plugin ??= registerPlugin<NativeScreenSharePlugin>('MindRoomScreenShare');
+const getPlugin = () => {
+  plugin ??= registerPlugin<NativeScreenSharePlugin & AgentPlugin>('MindRoomScreenShare');
   return plugin;
 };
 
@@ -63,4 +63,43 @@ export const nativeScreenShare: NativeScreenSharePlugin = {
   heartbeat: (options) => getPlugin().heartbeat(options),
   stop: () => getPlugin().stop(),
   addListener: (event, callback) => getPlugin().addListener(event, callback),
+};
+
+export type IosScreenSource = 'ios_app' | 'ios_screen';
+export type AgentScreenStateEvent = {
+  shareId: string;
+  state: 'approved' | 'stopped';
+  reason?: string;
+};
+
+type AgentScreenStart = Pick<
+  NativeScreenShareStartOptions,
+  'url' | 'token' | 'identity' | 'encrypted' | 'keyBase64' | 'keyIndex' | 'strings'
+> & {
+  shareId: string;
+  source: IosScreenSource;
+  parentIdentity: string;
+  agentIdentity: string;
+};
+
+type AgentGrant = { shareId: string };
+type AgentPlugin = {
+  startAgent: (options: AgentScreenStart) => Promise<{ trackSid: string }>;
+  readyAgent: (options: AgentGrant & { trackSid: string }) => Promise<void>;
+  stopAgent: (options: AgentGrant) => Promise<void>;
+  heartbeatAgent: (options: AgentGrant) => Promise<void>;
+  addListener: (
+    event: 'agentStateChange',
+    callback: (event: AgentScreenStateEvent) => void
+  ) => ReturnType<NativeScreenSharePlugin['addListener']>;
+};
+
+/** The private sender uses a grant ID throughout, including Stop before publish resolves. */
+export const nativeAgentScreenShare = {
+  start: (options: AgentScreenStart) => getPlugin().startAgent(options),
+  ready: (options: AgentGrant & { trackSid: string }) => getPlugin().readyAgent(options),
+  stop: (options: AgentGrant) => getPlugin().stopAgent(options),
+  heartbeat: (options: AgentGrant) => getPlugin().heartbeatAgent(options),
+  addListener: (callback: (event: AgentScreenStateEvent) => void) =>
+    getPlugin().addListener('agentStateChange', callback),
 };

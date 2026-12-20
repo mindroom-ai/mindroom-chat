@@ -20,6 +20,10 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         CAPPluginMethod(name: "updateAllowedParticipants", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "heartbeat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startAgent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readyAgent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "heartbeatAgent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopAgent", returnType: CAPPluginReturnPromise),
     ]
 
     private struct Session {
@@ -40,6 +44,8 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     private var broadcastSubscription: AnyCancellable?
     @MainActor private var generation = 0
     @MainActor private var session: Session?
+    @MainActor private var humanStarting: Int?
+    @MainActor private var agentPublisher: AgentScreenPublisher?
     @MainActor private weak var pickerSheet: BroadcastPickerSheetController?
 
     override public func load() {
@@ -51,7 +57,13 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] isBroadcasting in
-                Task { @MainActor [weak self] in await self?.handleBroadcast(isBroadcasting) }
+                MainActor.assumeIsolated {
+                    if let sender = self?.agentPublisher {
+                        sender.broadcastChanged(isBroadcasting)
+                    } else {
+                        Task { @MainActor [weak self] in await self?.handleBroadcast(isBroadcasting) }
+                    }
+                }
             }
     }
 
@@ -66,14 +78,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         let encrypted = call.getBool("encrypted") ?? false
         let allowed = Set(call.getArray("allowedIdentities") as? [String] ?? [])
         let leaseSeconds = TimeInterval(max(5_000, call.getInt("leaseMs") ?? 90_000)) / 1_000.0
-        let rawStrings = call.getObject("strings")
-        let str = { (key: String, fallback: String) in Self.nonEmpty(rawStrings?[key] as? String) ?? fallback }
-        let strings = SheetStrings(
-            title: str("title", "Share entire screen"),
-            body: str("body", "Everything on your screen, including notifications and other apps, will be visible to the call."),
-            caption: str("caption", "Tap the button above, then tap Start Broadcast."),
-            cancel: str("cancel", "Cancel")
-        )
+        let strings = SheetStrings(call)
         let initialKey: (data: Data, index: Int32)?
         if encrypted {
             guard let decoded = Self.decodeKey(call) else { return call.reject("Invalid E2EE key payload", "INVALID") }
@@ -84,31 +89,14 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
 
         Task { @MainActor [weak self] in
             guard let self else { return call.reject("Plugin unavailable", "UNAVAILABLE") }
+            guard self.agentPublisher == nil else { return call.reject("Screen share is busy", "BUSY") }
             await self.teardown(expectedGeneration: nil, reason: "replaced")
+            guard self.agentPublisher == nil else { return call.reject("Screen share is busy", "BUSY") }
             self.generation += 1
             let gen = self.generation
-
-            var keyProvider: BaseKeyProvider?
-            var encryptionOptions: EncryptionOptions?
-            if let initialKey {
-                let provider = BaseKeyProvider(options: KeyProviderOptions(
-                    sharedKey: false, ratchetWindowSize: 10, keyRingSize: 256,
-                    discardFrameWhenCryptorNotReady: true, keyDerivationAlgorithm: .hkdf))
-                provider.setKey(keyData: initialKey.data, participantId: identity, index: initialKey.index)
-                provider.setCurrentKeyIndex(initialKey.index)
-                keyProvider = provider
-                encryptionOptions = EncryptionOptions(keyProvider: provider, encryptionType: .gcm)
-            }
-
-            let room = Room(
-                delegate: self,
-                connectOptions: ConnectOptions(autoSubscribe: false, enableMicrophone: false),
-                roomOptions: RoomOptions(
-                    defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
-                        appAudio: false, useBroadcastExtension: true, useScreenCaptureKit: false),
-                    defaultVideoPublishOptions: VideoPublishOptions(simulcast: false, preferredCodec: .vp8),
-                    suspendLocalVideoTracksInBackground: false,
-                    encryptionOptions: encryptionOptions))
+            self.humanStarting = gen
+            defer { if self.humanStarting == gen { self.humanStarting = nil } }
+            let (room, keyProvider) = Self.publisher(delegate: self, identity: identity, key: initialKey)
             do { try await room.connect(url: url, token: token) } catch {
                 let message = error.localizedDescription
                 self.log.error("Screen share connect failed: \(message, privacy: .public)")
@@ -227,6 +215,7 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
 
     @MainActor
     private func handleBroadcast(_ isBroadcasting: Bool) async {
+        guard agentPublisher == nil else { return }
         if isBroadcasting {
             guard var active = session else { return }
             guard !active.isBroadcasting else { return }
@@ -283,6 +272,66 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
     }
 
     @MainActor
+    static func publisher(delegate: RoomDelegate, identity: String, key: (data: Data, index: Int32)?) -> (Room, BaseKeyProvider?) {
+        let provider = key.map { key in
+            let provider = BaseKeyProvider(options: KeyProviderOptions(
+                sharedKey: false, ratchetWindowSize: 10, keyRingSize: 256,
+                discardFrameWhenCryptorNotReady: true, keyDerivationAlgorithm: .hkdf))
+            provider.setKey(keyData: key.data, participantId: identity, index: key.index)
+            provider.setCurrentKeyIndex(key.index)
+            return provider
+        }
+        let room = Room(
+            delegate: delegate,
+            connectOptions: ConnectOptions(autoSubscribe: false, enableMicrophone: false),
+            roomOptions: RoomOptions(
+                defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
+                    appAudio: false, useBroadcastExtension: true, useScreenCaptureKit: false),
+                defaultVideoPublishOptions: VideoPublishOptions(simulcast: false, preferredCodec: .vp8),
+                suspendLocalVideoTracksInBackground: false,
+                encryptionOptions: provider.map { EncryptionOptions(keyProvider: $0, encryptionType: .gcm) }))
+        return (room, provider)
+    }
+
+    @objc func startAgent(_ call: CAPPluginCall) {
+        guard let config = AgentScreenPublisher.Configuration(call) else {
+            return call.reject("Invalid private screen share", "INVALID")
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.agentPublisher == nil, self.session == nil, self.humanStarting == nil,
+                  !BroadcastManager.shared.isBroadcasting, let presenter = self.topPresenter() else {
+                return call.reject("Screen share unavailable", "UNAVAILABLE")
+            }
+            let id = config.id
+            let sender = AgentScreenPublisher(config, presenter: presenter, start: call) { [weak self] state, reason in
+                self?.notifyListeners("agentStateChange", data: [
+                    "shareId": id, "state": state, "reason": reason
+                ])
+            } released: { [weak self] in self?.agentPublisher = nil }
+            self.agentPublisher = sender
+            sender.start(config)
+        }
+    }
+
+    @objc func readyAgent(_ call: CAPPluginCall) { withAgent(call) { $0.ready($1.getString("trackSid")) } }
+    @objc func heartbeatAgent(_ call: CAPPluginCall) { withAgent(call) { sender, _ in sender.heartbeat() } }
+    @objc func stopAgent(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            if let sender = self?.agentPublisher, sender.id == call.getString("shareId") { sender.stop("user") }
+            call.resolve()
+        }
+    }
+
+    private func withAgent(_ call: CAPPluginCall, _ run: @escaping @MainActor (AgentScreenPublisher, CAPPluginCall) -> Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let sender = self?.agentPublisher, sender.id == call.getString("shareId"), run(sender, call) else {
+                return call.reject("Private screen share ended", "INVALID_STATE")
+            }
+            call.resolve()
+        }
+    }
+
+    @MainActor
     private func topPresenter() -> UIViewController? {
         guard var top = bridge?.viewController else { return nil }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
@@ -334,126 +383,16 @@ public final class MindRoomScreenSharePlugin: CAPPlugin, CAPBridgedPlugin, @unch
         }
     }
 
-    private static func decodeKey(_ call: CAPPluginCall) -> (data: Data, index: Int32)? {
+    static func decodeKey(_ call: CAPPluginCall) -> (data: Data, index: Int32)? {
         guard let b64 = nonEmpty(call.getString("keyBase64")),
               let data = Data(base64Encoded: b64), !data.isEmpty,
               let idx = call.getInt("keyIndex"), (0...255).contains(idx) else { return nil }
         return (data, Int32(idx))
     }
 
-    private static func nonEmpty(_ value: String?) -> String? {
+    static func nonEmpty(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
-    }
-}
-
-private struct SheetStrings: Sendable { let title, body, caption, cancel: String }
-
-private final class BroadcastPickerSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
-    private let strings: SheetStrings
-    private let onCancel: @MainActor () -> Void
-    private let pickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 72, height: 72))
-    private var didAutoTrigger = false
-    private var didReportCancel = false
-
-    init(strings: SheetStrings, onCancel: @escaping @MainActor () -> Void) {
-        self.strings = strings
-        self.onCancel = onCancel
-        super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .pageSheet
-        sheetPresentationController?.detents = [.medium()]
-        sheetPresentationController?.prefersGrabberVisible = true
-        presentationController?.delegate = self
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private static func makeLabel(_ text: String, font: UIFont, color: UIColor = .label) -> UILabel {
-        let label = UILabel()
-        label.text = text
-        label.font = font
-        label.textColor = color
-        label.adjustsFontForContentSizeCategory = true
-        label.textAlignment = .center
-        label.numberOfLines = 0
-        return label
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-
-        let titleLabel = Self.makeLabel(
-            strings.title,
-            font: UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .bold)))
-        let bodyLabel = Self.makeLabel(
-            strings.body, font: .preferredFont(forTextStyle: .subheadline), color: .secondaryLabel)
-        let captionLabel = Self.makeLabel(
-            strings.caption, font: .preferredFont(forTextStyle: .footnote), color: .secondaryLabel)
-
-        let backdrop = UIView()
-        backdrop.translatesAutoresizingMaskIntoConstraints = false
-        backdrop.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.88)
-                : UIColor.tintColor.withAlphaComponent(0.15)
-        }
-        backdrop.layer.cornerRadius = 36
-        backdrop.clipsToBounds = true
-
-        pickerView.preferredExtension = "chat.mindroom.app.broadcast"
-        pickerView.showsMicrophoneButton = false
-        pickerView.tintColor = .tintColor
-        pickerView.translatesAutoresizingMaskIntoConstraints = false
-        backdrop.addSubview(pickerView)
-
-        var cancelConfig = UIButton.Configuration.plain()
-        cancelConfig.title = strings.cancel
-        let cancelButton = UIButton(
-            configuration: cancelConfig, primaryAction: UIAction { [weak self] _ in self?.handleCancel() })
-
-        let stack = UIStackView(arrangedSubviews: [titleLabel, bodyLabel, backdrop, captionLabel, cancelButton])
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 16
-        stack.setCustomSpacing(24, after: bodyLabel)
-        stack.setCustomSpacing(20, after: captionLabel)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-
-        let centerY = stack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor)
-        centerY.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            backdrop.widthAnchor.constraint(equalToConstant: 72),
-            backdrop.heightAnchor.constraint(equalToConstant: 72),
-            pickerView.centerXAnchor.constraint(equalTo: backdrop.centerXAnchor),
-            pickerView.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
-            pickerView.widthAnchor.constraint(equalToConstant: 72),
-            pickerView.heightAnchor.constraint(equalToConstant: 72),
-            centerY,
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
-        ])
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard !didAutoTrigger else { return }
-        didAutoTrigger = true
-        pickerView.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { reportCancelOnce() }
-
-    private func handleCancel() { reportCancelOnce(); dismiss(animated: true) }
-
-    private func reportCancelOnce() {
-        guard !didReportCancel else { return }
-        didReportCancel = true
-        onCancel()
     }
 }
 
