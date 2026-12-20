@@ -49,7 +49,7 @@ import { allowMembersToCall, readCallAccess, type CallAccess } from './callAcces
 import { liveCallRequest, type LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
 import { CallControl, DeviceControl, ScreenShareControl } from './CallControls';
-import { AgentCameraControl, AgentCameraPreview } from './AgentVisualShare';
+import { AgentCameraControl, AgentCameraPreview, AgentIosScreenControl } from './AgentVisualShare';
 import { useVisualShareStatus } from './useVisualShareStatus';
 import { CallMemberAvatar } from './CallTile';
 import { CallStage } from './CallStage';
@@ -315,7 +315,9 @@ function JoinedCall({
     : t('featureUi.call.controls.turnOnMicrophone');
   const microphoneIcon = state.microphone ? Icons.Mic : Icons.MicMute;
   const webScreenShareAvailable = browserSharesScreens();
-  const nativeScreenShareAvailable = !agentCall && isNativeScreenShareAvailable();
+  const nativeIos = isNativeScreenShareAvailable();
+  const nativeScreenShareAvailable = !agentCall && nativeIos;
+  const iosAgentCall = agentCall && (nativeIos || screenShareIsInAppOnly());
   const stoppingShare = state.screenShare || (startingShare && state.visualSource !== 'camera');
   const screenShareLabel = t(
     SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
@@ -342,7 +344,11 @@ function JoinedCall({
   };
 
   let screenShareControl: ReactNode = null;
-  if (stoppingShare) {
+  if (iosAgentCall) {
+    screenShareControl = (
+      <AgentIosScreenControl call={call} state={state} agent={agentUserId ?? title} />
+    );
+  } else if (stoppingShare) {
     screenShareControl = (
       <CallControl
         label={
@@ -508,7 +514,7 @@ function JoinedCall({
         />
         <TranscriptionControls room={call.room} />
         <DeviceControl
-          cameraDisabled={state.visualSource === 'camera' && !state.copilotShare}
+          cameraDisabled={iosAgentCall || (state.visualSource === 'camera' && !state.copilotShare)}
           chosen={state.devices}
           onChoose={(kind, id) => void call.setDevice(kind, id)}
         />

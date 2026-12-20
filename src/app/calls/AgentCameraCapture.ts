@@ -13,8 +13,17 @@ export class AgentCameraCapture {
     this.video.addEventListener('error', lost);
   }
 
-  async open(selection: MediaTrackConstraints): Promise<MediaStream | undefined> {
+  async open(selection: MediaTrackConstraints, strictFacing = false) {
     if (this.opening || this.closed) return undefined;
+    const { facingMode } = selection;
+    const exact =
+      typeof facingMode === 'object' && 'exact' in facingMode ? facingMode.exact : undefined;
+    const requested = exact === 'user' || exact === 'environment' ? exact : undefined;
+    // A browser can silently ignore a constraint it does not support.
+    if (requested && navigator.mediaDevices?.getSupportedConstraints?.().facingMode !== true) {
+      this.lost();
+      return undefined;
+    }
     this.opening = true;
     this.timeout = window.setTimeout(this.lost, this.stream ? 15_000 : 60_000);
     try {
@@ -32,7 +41,14 @@ export class AgentCameraCapture {
       track.addEventListener('mute', this.lost);
       this.video.srcObject = stream;
       await this.video.play();
-      return this.closed ? undefined : stream;
+      if (this.closed) return undefined;
+      const settings = track.getSettings();
+      const actual = settings.facingMode;
+      if (requested && (strictFacing || actual !== undefined) && actual !== requested) {
+        this.lost();
+        return undefined;
+      }
+      return { stream, settings, facing: actual ?? requested };
     } catch {
       if (!this.closed) this.lost();
       return undefined;

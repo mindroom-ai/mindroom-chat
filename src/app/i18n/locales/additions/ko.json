@@ -932,6 +932,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "OpenAI에 화면을 보여줄까요?",
+        "iosViewOnly": "OpenAI는 공유하는 내용을 볼 수 있지만 기기를 제어할 수는 없습니다. 중지하면 실시간 보기만 종료되고 통화는 계속됩니다. OpenAI는 이 대화에서 이미 본 내용을 계속 사용할 수 있습니다.",
+        "iosAppDisclosure": "MindRoom만 표시됩니다. 앱을 벗어나면 공유가 중지됩니다.",
+        "iosScreenDisclosure": "OpenAI는 다른 앱과 알림을 볼 수 있습니다. Apple의 방송 확인 화면에서 승인한 후에는 MindRoom 밖에서도 공유가 계속될 수 있습니다.",
+        "iosScreenRequires": "화면 공유에는 iOS용 MindRoom과 호환되는 에이전트와의 비공개 통화가 필요합니다.",
+        "iosApp": "이 앱",
+        "iosScreen": "전체 화면",
+        "frontCamera": "전면 카메라 공유",
+        "rearCamera": "후면 카메라 공유",
         "window": "창",
         "display": "전체 디스플레이",
         "camera": "카메라",

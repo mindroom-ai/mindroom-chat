@@ -932,6 +932,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "将你的屏幕展示给 OpenAI？",
+        "iosViewOnly": "OpenAI 可以看到你分享的内容，但无法控制你的设备。停止分享只会结束实时画面，不会结束通话。OpenAI 仍可在此对话中使用已经看到的内容。",
+        "iosAppDisclosure": "仅显示 MindRoom。离开应用时将停止分享。",
+        "iosScreenDisclosure": "OpenAI 可以看到其他应用和通知。在 Apple 的直播提示中确认后，分享可能在 MindRoom 之外继续。",
+        "iosScreenRequires": "共享屏幕需要使用 iOS 版 MindRoom，并与兼容的代理进行私密通话。",
+        "iosApp": "此应用",
+        "iosScreen": "整个屏幕",
+        "frontCamera": "分享前置摄像头",
+        "rearCamera": "分享后置摄像头",
         "window": "窗口",
         "display": "整个显示器",
         "camera": "摄像头",

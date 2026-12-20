@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
+  deriveIosScreenKey,
   MatrixRtcKeyProvider,
   parseScreenReply,
   type ScreenConsent,
@@ -254,6 +255,53 @@ describe('screen consent', () => {
           ['m.room.encrypted', sentContent],
         ]);
       }
+    );
+  });
+
+  it.each(['ios_app', 'ios_screen'] as const)(
+    'sends a parent index only on encrypted %s Start',
+    async (source) => {
+      const { mx, encryptToDeviceMessages } = clientKnowing(true, true, true, true);
+      const ios = { ...consent, source, mode: 'openai_live_video' as const };
+      for (const [active, mediaE2EE] of [
+        [true, true],
+        [false, true],
+        [true, false],
+        [false, false],
+      ] as const) {
+        // eslint-disable-next-line no-await-in-loop -- verify each envelope before sending the next
+        await sendScreenConsent(mx, { ...ios, active, mediaE2EE, parentKeyIndex: 255 });
+        expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
+          'io.mindroom.screen_share.v2',
+          [agent],
+          {
+            v: 2,
+            mode: ios.mode,
+            source,
+            room_id: ios.roomId,
+            device_id: ios.deviceId,
+            share_id: ios.shareId,
+            track_sid: ios.trackSid,
+            active,
+            ...(active && mediaE2EE && { parent_key_index: 255 }),
+            ...(!mediaE2EE && { media_e2ee: false }),
+          }
+        );
+      }
+      await expect(
+        sendScreenConsent(mx, { ...ios, active: true, mediaE2EE: true, parentKeyIndex: 1.25 })
+      ).rejects.toThrow();
+      expect(encryptToDeviceMessages).toHaveBeenCalledTimes(4);
+    }
+  );
+
+  it('matches the reviewed HKDF inputs with generated parent material', async () => {
+    const raw = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const share = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
+    const expected = '8RhCcETeCPSs+Vi7oBQAMws3E1WlBsc98k+GF4wfoO0=';
+    await expect(deriveIosScreenKey(raw, share)).resolves.toBe(expected);
+    await expect(deriveIosScreenKey(raw, 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285')).resolves.not.toBe(
+      expected
     );
   });
 

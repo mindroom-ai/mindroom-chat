@@ -964,6 +964,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "Mostrare lo schermo a OpenAI?",
+        "iosViewOnly": "OpenAI può vedere ciò che condividi, ma non può controllare il tuo dispositivo. Interrompendo la condivisione termina la vista in diretta, non la chiamata. OpenAI può ancora usare ciò che ha già visto in questa conversazione.",
+        "iosAppDisclosure": "È visibile solo MindRoom. La condivisione termina quando esci dall’app.",
+        "iosScreenDisclosure": "OpenAI può vedere le altre app e le notifiche. La condivisione può continuare fuori da MindRoom dopo la conferma della trasmissione nella finestra di Apple.",
+        "iosScreenRequires": "La condivisione dello schermo richiede MindRoom per iOS e una chiamata privata con un agente compatibile.",
+        "iosApp": "questa app",
+        "iosScreen": "schermo intero",
+        "frontCamera": "Condividi fotocamera anteriore",
+        "rearCamera": "Condividi fotocamera posteriore",
         "window": "finestra",
         "display": "schermo intero",
         "camera": "fotocamera",

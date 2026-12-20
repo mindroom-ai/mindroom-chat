@@ -50,7 +50,8 @@ final class AgentScreenPublisher: NSObject {
                   let token = MindRoomScreenSharePlugin.nonEmpty(call.getString("token")),
                   let encrypted = call.getBool("encrypted") else { return nil }
             let key = MindRoomScreenSharePlugin.decodeKey(call)
-            guard encrypted ? (key?.data.count == 32 && key?.index == 0) : key == nil else { return nil }
+            guard encrypted ? (key?.data.count == 32 && key?.index == 0) :
+                (call.getString("keyBase64") == nil && call.getInt("keyIndex") == nil) else { return nil }
             self.id = id
             self.identity = identity
             self.parent = parent
@@ -124,6 +125,12 @@ final class AgentScreenPublisher: NSObject {
         }
         work = Task {
             do {
+                // Resolve buffer-track dimensions with generated pixels before there is an SFU
+                // connection. A bootstrap image cannot be mistaken for a granted sample.
+                if !wholeScreen {
+                    guard await prepareTrack() != nil else { return stop("capture_failed") }
+                }
+                guard !closed, processor.gate.valid else { return stop("authorization_lost") }
                 try await room.connect(url: config.url, token: config.token)
                 guard !closed, processor.gate.valid, UIApplication.shared.applicationState != .background,
                       room.localParticipant.identity?.stringValue == config.identity, audienceIsCurrent,
@@ -180,30 +187,42 @@ final class AgentScreenPublisher: NSObject {
         } else if approved { stop("system") }
     }
 
-    private func publish(_ room: Room) async {
-        let name = "mindroom.screen.v1:\(id)"
+    private var trackName: String { "mindroom.screen.v1:\(id)" }
+
+    private func prepareTrack() async -> LocalVideoTrack? {
         let video: LocalVideoTrack
         if wholeScreen {
-            video = await LocalVideoTrack.createBroadcastScreenCapturerTrack(name: name, options:
+            video = await LocalVideoTrack.createBroadcastScreenCapturerTrack(name: trackName, options:
                 ScreenShareCaptureOptions(fps: 5, appAudio: false, useBroadcastExtension: true, useScreenCaptureKit: false))
         } else {
-            video = await LocalVideoTrack.createBufferTrack(name: name, options: BufferCaptureOptions(fps: 5))
+            video = await LocalVideoTrack.createBufferTrack(name: trackName, options: BufferCaptureOptions(fps: 5))
         }
-        guard !closed, audienceIsCurrent, let buffer = video.capturer as? BufferCapturer else { return stop("audience") }
+        guard !closed, let buffer = video.capturer as? BufferCapturer else { return nil }
         // LiveKit's processor is weak. Keep the *closed* gate attached even if a stale SDK
         // capture callback keeps this capturer alive beyond disconnect and session release.
         objc_setAssociatedObject(buffer, &Self.processorAssociation, processor, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         buffer.processor = processor
-        track = video
         if !wholeScreen {
-            guard let slate = Self.bootstrapBuffer(), let bootstrap = processor.bootstrap else { return stop("capture_failed") }
+            guard let slate = Self.bootstrapBuffer(), let bootstrap = processor.bootstrap else { return nil }
             buffer.capture(slate, timeStampNs: bootstrap)
+            let deadline = ContinuousClock.now + .seconds(1)
+            while buffer.dimensions == nil && !closed && .now < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard buffer.dimensions != nil, !closed else { return nil }
         }
+        track = video
+        return video
+    }
+
+    private func publish(_ room: Room) async {
+        let video = wholeScreen ? await prepareTrack() : track
+        guard let video, !closed, audienceIsCurrent else { return stop("audience") }
         do {
             let publication = try await room.localParticipant.publish(videoTrack: video, options:
                 VideoPublishOptions(encoding: VideoEncoding(maxBitrate: 1_500_000, maxFps: 5), simulcast: false, preferredCodec: .vp8))
             guard !closed, audienceIsCurrent, captureIsHealthy, publication.kind == .video,
-                  publication.source == .screenShareVideo, publication.name == name,
+                  publication.source == .screenShareVideo, publication.name == trackName,
                   publication.encryptionType == (encrypted ? .gcm : .none) else { return stop("capture_failed") }
             sid = publication.sid.stringValue
             startCall?.resolve(["trackSid": publication.sid.stringValue])

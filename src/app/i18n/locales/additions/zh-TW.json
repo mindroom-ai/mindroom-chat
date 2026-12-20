@@ -932,6 +932,15 @@
         }
       },
       "visual": {
+        "iosScreenTitle": "要將你的螢幕顯示給 OpenAI 嗎？",
+        "iosViewOnly": "OpenAI 可以看到你分享的內容，但無法控制你的裝置。停止分享只會結束即時畫面，不會結束通話。OpenAI 仍可在這段對話中使用已看到的內容。",
+        "iosAppDisclosure": "只會顯示 MindRoom。離開 App 時會停止分享。",
+        "iosScreenDisclosure": "OpenAI 可以看到其他 App 和通知。在 Apple 的直播提示中確認後，分享可能會在 MindRoom 以外繼續。",
+        "iosScreenRequires": "分享螢幕需要使用 iOS 版 MindRoom，並與相容的代理進行私人通話。",
+        "iosApp": "此 App",
+        "iosScreen": "整個螢幕",
+        "frontCamera": "分享前置相機",
+        "rearCamera": "分享後置相機",
         "window": "視窗",
         "display": "整個顯示器",
         "camera": "相機",
