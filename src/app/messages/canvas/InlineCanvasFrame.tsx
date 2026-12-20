@@ -33,7 +33,12 @@ import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToo
 import { useCanvasPage } from './useCanvasPage';
 import { useCanvasSavedState } from './useCanvasSavedState';
 import { useCanvasStateShare } from './useCanvasStateShare';
-import { useCanvasHost } from './useCanvasHost';
+import {
+  useCanvasHost,
+  type CanvasUploadRecovery,
+  type RefusedCanvasUpload,
+} from './useCanvasHost';
+import type { CanvasSubmission } from './canvasMessages';
 import { CanvasAnswerBar } from './CanvasAnswerBar';
 import { CanvasPageErrors } from './CanvasPageErrors';
 import { CanvasUpdateNotice } from './CanvasUpdateNotice';
@@ -172,10 +177,12 @@ function InteractiveInlineCanvas({
   remote,
   controlsRef,
   portal,
+  uploadRecovery,
 }: InlineCanvasProps & {
   agentName: string;
   controlsRef: Ref<HTMLDivElement>;
   portal?: CanvasPortal;
+  uploadRecovery: CanvasUploadRecovery;
 }) {
   const { colorScheme, theme } = useCanvasTheme();
   const { t } = useTranslation();
@@ -261,6 +268,7 @@ function InteractiveInlineCanvas({
       canFinishUpload: authorized,
       onUploadPendingChange: (pending) => portal.onUploadPendingChange(uploadOwner, pending),
     },
+    uploadRecovery,
     onSaveState: (change, byUser) => {
       saved.save(change);
       // What the page saves before the user works in it is not theirs to share.
@@ -555,6 +563,19 @@ function InlineCanvas({
   const { room, action } = props;
   const actions = readOnly ? undefined : use(ChatUiActionContext);
   const inPanel = actions?.openCanvasId === action.eventId;
+  // The page and its saved-state hooks unmount for the panel, but refused uploads stay here.
+  const [refusedUploads, setRefusedUploads] = useState(
+    () => new Map<CanvasSubmission, RefusedCanvasUpload>()
+  );
+  const recordUpload: CanvasUploadRecovery['record'] = useCallback((submission, refused) => {
+    setRefusedUploads((current) => {
+      if (!refused && !current.has(submission)) return current;
+      const next = new Map(current);
+      if (refused) next.set(submission, refused);
+      else next.delete(submission);
+      return next;
+    });
+  }, []);
   const agentName =
     getMemberDisplayName(room, action.agentUserId) ??
     getMxIdLocalPart(action.agentUserId) ??
@@ -594,6 +615,7 @@ function InlineCanvas({
             agentName={agentName}
             controlsRef={controlsRef}
             portal={portal}
+            uploadRecovery={{ next: refusedUploads.values().next().value, record: recordUpload }}
           />
         )
       }

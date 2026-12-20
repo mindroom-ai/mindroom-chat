@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
-import { openPanelRoom, type PanelRoom } from '../helpers/sidePanels';
+import { closePanel, openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
+import { deferred } from '../helpers/threadHistory';
 
 // An inline canvas answers from the thread: the member who asked fills its form, confirms the
 // answer in the bar under the page, and sees the receipt; the form's inputs come back when the row
@@ -241,6 +242,80 @@ for (const [name, viewport] of [
     });
   });
 }
+
+test('retries the exact confirmed inline answer after the panel saves a new draft', async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const room = await openPanelRoom(context, page);
+  const detail = 'Dispatch note. '.repeat(6000);
+  const canvasId = await sendInlineForm(
+    room,
+    TITLE,
+    `${FORM}<script>
+      document.querySelector('form').addEventListener('formdata', ({ formData }) =>
+        formData.set('detail', 'Dispatch note. '.repeat(6000)));
+    </script>`
+  );
+  const release = deferred<void>();
+  const upload = (url: URL) => url.searchParams.get('filename') === 'message-content.json';
+  const bodies: unknown[] = [];
+  await context.route(upload, async (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (bodies.length === 1) {
+      await release.promise;
+      await route.fulfill({
+        status: 413,
+        headers: { 'access-control-allow-origin': '*' },
+        json: { errcode: 'M_TOO_LARGE', error: 'File too large' },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  const form = canvasPage(page);
+  const panel = panelLocator(page, 'canvas');
+  const { send } = bar(page);
+  const receipt = page.locator('[data-canvas-receipt]');
+  try {
+    await form.locator('#team').fill('Team Lark');
+    await form.getByRole('button', { name: 'Choose' }).click();
+    await page.locator('[data-canvas-inspect]').click();
+    await send.click();
+    await expect.poll(() => bodies.length).toBe(1);
+    expect(bodies[0]).toMatchObject({
+      'io.mindroom.canvas_response': {
+        canvas_event_id: canvasId,
+        canvas_revision_event_id: canvasId,
+        label: 'Plan chosen',
+        data: { team: 'Team Lark', plan: 'Basic', detail },
+      },
+    });
+
+    await page.getByRole('button', { name: 'Open canvas', exact: true }).click();
+    await expect(page.getByText('Shown in the panel')).toBeVisible();
+    await expect(page.locator(`iframe[title="${TITLE}"]`)).toHaveCount(1);
+    await panel.frameLocator('iframe').frameLocator('iframe').locator('#team').fill('Team Finch');
+    await closePanel(page, 'canvas');
+    await expect(form.locator('#team')).toHaveValue('Team Finch');
+    await expect(receipt).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+
+  await expect(page.locator('[data-canvas-status]')).toHaveText(
+    'Could not send your response. Try again.'
+  );
+  await expect(send).toBeEnabled();
+  expect(bodies).toHaveLength(1);
+  await expect(receipt).toHaveCount(0);
+  await send.click();
+  await expect(page.locator('[data-canvas-status]')).toHaveText(/Sent to .+: Plan chosen/);
+  await expect(receipt).toHaveCount(1);
+  expect(bodies).toEqual([bodies[0], bodies[0]]);
+  await expect(form.locator('#team')).toHaveValue('Team Finch');
+});
 
 test('untrusted canvas scripts cannot forge a user gesture or auto-send without an inside click', async ({
   context,
