@@ -157,6 +157,15 @@ export const SectionToggle = style({
   selectors: { '&&': { whiteSpace: 'normal' } },
 });
 
+const interactiveSectionHeader = `${SectionHeader}:has(> ${SectionToggle})`;
+globalStyle(interactiveSectionHeader, {
+  '@media': { '(pointer: coarse)': { paddingBlockStart: 0 } },
+});
+// Cancel only the list gap between consecutive toggle rows, not gaps next to cards or labels.
+globalStyle(`${Cards} > ${interactiveSectionHeader} + ${interactiveSectionHeader}`, {
+  '@media': { '(pointer: coarse)': { marginBlockStart: `calc(-1 * ${config.space.S100})` } },
+});
+
 export const PassiveSectionLabel = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -222,6 +231,7 @@ export const StaleBandDivider = style({
   flexWrap: 'wrap',
   paddingBlock: config.space.S200,
   rowGap: config.space.S100,
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
 });
 export const StaleBandHeading = style({
   display: 'inline-flex',

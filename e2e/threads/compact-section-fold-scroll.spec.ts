@@ -198,6 +198,9 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
   const clamped = await toggle('later', inside, false, ACTIVE);
   near(clamped.top, clamped.end, 'folding clamps to the true bottom');
   expect(clamped.later && clamped.done, 'both folded headers are unobscured').toBeTruthy();
+  await expect(header('later', false)).toHaveCSS('height', '44px');
+  await expect(header('done', false)).toHaveCSS('height', '44px');
+  near(clamped.doneTop - clamped.laterTop, 44, 'consecutive folded headers use one hit row each');
 
   await toggle('done', clamped, true, ACTIVE + COUNTS.done);
   const middle = await position(view, 'middle');

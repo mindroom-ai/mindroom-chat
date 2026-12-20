@@ -133,9 +133,10 @@ export const CodeBlockLabelText = style({
 
 // Each language icon carries both tints; the prism theme class on the page picks one.
 export const CodeBlockLanguageIcon = style({
-  ...square(toRem(14)),
+  ...square(toRem(18)),
   flex: 'none',
   color: 'var(--mr-code-icon-light)',
+  '@media': { '(pointer: coarse)': square(toRem(20)) },
   selectors: {
     '.prism-dark &': { color: 'var(--mr-code-icon-dark)' },
   },
@@ -146,13 +147,43 @@ export const CodeBlockActions = style({
   flex: 'none',
 });
 
+// Native actions provide the touch height; a label-only paste preview still needs padding.
+globalStyle(`${CodeBlockHeader}:has(> ${CodeBlockActions} > button)`, {
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
+});
+
+const wrapTint = `${CodeBlockActions} > &[aria-pressed]:is(:hover, [aria-pressed="true"])`;
+
 /**
  * An icon-only toolbar button; a pressed toggle (wrap) keeps the hover tint. To a finger it is
  * 44 px square in layout, so no layer reaches into the sticky thread banner above it.
  */
 export const CodeBlockAction = style([
   {
-    '@media': { '(pointer: coarse)': { minBlockSize: 44, minInlineSize: 44 } },
+    '@media': {
+      '(pointer: coarse)': {
+        minBlockSize: 44,
+        minInlineSize: 44,
+        selectors: {
+          [wrapTint]: {
+            position: 'relative',
+            isolation: 'isolate',
+            backgroundColor: 'transparent',
+          },
+          [`${wrapTint}::before`]: {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            margin: 'auto',
+            ...square(`min(${toRem(28)}, calc(100% - 8px))`),
+            borderRadius: CHIP_RADIUS,
+            backgroundColor: color.SurfaceVariant.ContainerHover,
+            pointerEvents: 'none',
+            zIndex: -1,
+          },
+        },
+      },
+    },
     display: 'inline-grid',
     placeItems: 'center',
     padding: config.space.S100,
