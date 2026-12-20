@@ -334,7 +334,7 @@ function ModelPickerPanel({
             setMovedId('');
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
           }}
-          onFocus={revealFocusedRow}
+          onFocus={revealActiveRow}
           onKeyDown={handleKeyDown}
         />
       </div>
