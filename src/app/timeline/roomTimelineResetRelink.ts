@@ -88,6 +88,8 @@ export const useRoomTimelineResetRelink = (opts: {
           }
           return;
         }
+        // A saved permalink is intentionally unregistered until real SDK context arrives.
+        if (view.eventId && view.eventId === view.timeline.cachedPermalinkEventId) return;
         const timelines = timelineSet.getTimelines();
         if (
           linkedTimelines.some(

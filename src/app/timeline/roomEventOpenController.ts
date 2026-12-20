@@ -92,7 +92,7 @@ export type ApplyLoadedEventTimeline = (
   eventId: string,
   linkedTimelines: EventTimeline[],
   absoluteIndex: number,
-  options: { highlight: boolean; scrollTo: boolean; unread?: boolean }
+  options: { highlight: boolean; scrollTo: boolean; unread?: boolean; cachedPermalink?: boolean }
 ) => void;
 
 const EMPTY_LIST: never[] = [];
@@ -207,7 +207,12 @@ export const useRoomEventOpenController = (opts: {
   );
 
   const applyLoadedEventTimeline = useCallback<ApplyLoadedEventTimeline>(
-    (evtId, linkedTimelines, eventAbsoluteIndex, { highlight, scrollTo, unread }) => {
+    (
+      evtId,
+      linkedTimelines,
+      eventAbsoluteIndex,
+      { highlight, scrollTo, unread, cachedPermalink }
+    ) => {
       const o = optsRef.current;
       if (!o.alive()) return;
       const filterOpts = o.recalibrateFilterOptsRef?.current;
@@ -280,6 +285,7 @@ export const useRoomEventOpenController = (opts: {
       const depth = o.prefetchDepthRef?.current ?? 0;
       o.setTimeline({
         linkedTimelines,
+        ...(cachedPermalink && { cachedPermalinkEventId: evtId }),
         range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
       });
     },
@@ -493,6 +499,7 @@ export const useRoomEventOpenController = (opts: {
             redirected = !returned && redirectRoomEventDeepLink(targetEventId, [detached], true);
             if (redirected) return true;
             applyLoadedEventTimeline(targetEventId, [detached], 0, {
+              cachedPermalink: true,
               highlight: true,
               scrollTo: true,
             });
