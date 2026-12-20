@@ -560,7 +560,11 @@ const runScrubRedactedRelationsTxn = async (
     });
 
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges], [...redactedEventIds]);
+      notifyHistoryCacheChange(sessionId, {
+        roomId,
+        ids: [...historyChanges],
+        removed: [...redactedEventIds],
+      });
       if (ledger.hasRecallVectors())
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve(changedRoots);
@@ -1219,7 +1223,7 @@ const runRoomDeleteBatchTxn = (
       });
     });
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges]);
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
       if (historyChanges.size && ledger.hasRecallVectors())
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve(scopesByEventId);
@@ -1887,6 +1891,7 @@ const runSaveRoomAndThreadBatchTxn = (
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
     const confirmed = new Set<string>();
+    let exhausted: boolean | undefined;
     const historyChanges = new Set<string>();
     const changed = new Set<string>();
     const fail = () => {
@@ -2055,6 +2060,7 @@ const runSaveRoomAndThreadBatchTxn = (
             existing?.offline,
             offlineProgressPatch
           );
+          if (offline.exhausted !== existing?.offline?.exhausted) exhausted = offline.exhausted;
           if (changed)
             metaStore.put({
               metaKey,
@@ -2106,7 +2112,12 @@ const runSaveRoomAndThreadBatchTxn = (
       attachmentScope.schedule(transaction, scheduleBatch);
     };
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges], undefined, [...confirmed]);
+      notifyHistoryCacheChange(sessionId, {
+        roomId,
+        ids: [...historyChanges],
+        confirmed: [...confirmed],
+        exhausted,
+      });
       if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))
         void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve([...changed]);

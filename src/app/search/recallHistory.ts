@@ -30,6 +30,7 @@ import {
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { isJoined } from '../matrix/state/roomList';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
+import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import {
   documentKey,
@@ -226,11 +227,11 @@ export function startRecallHistory(
     if (scan.encrypted) {
       const detached = [...events.values()].filter(
         (event) =>
-          event.getType() === EventType.RoomMessageEncrypted &&
+          matchesEnum(event.getType(), EventType.RoomMessageEncrypted) &&
           !scan.room.findEventById(event.getId()!)
       );
       if (detached.length) await decryptDetachedEvents(mx, detached, signal);
-      if (detached.some((event) => event.getType() === EventType.RoomMessageEncrypted))
+      if (detached.some((event) => matchesEnum(event.getType(), EventType.RoomMessageEncrypted)))
         scan.missingKeys = true;
     }
     return events;
@@ -378,26 +379,23 @@ export function startRecallHistory(
   };
   const unregisterChanges = subscribeHistoryCacheChanges(
     sessionId,
-    ({ roomId, ids, removed, confirmed }) => {
-      const scan = rooms.get(roomId);
+    ({ roomId, ids, removed, confirmed, exhausted }) => {
       if (ids === null) {
         evicted.add(roomId);
+        const scan = rooms.get(roomId);
         if (scan) dropRoom(scan);
         refreshRooms();
         return;
       }
+      if (!rooms.has(roomId)) refreshRooms();
+      const scan = rooms.get(roomId);
       if (!scan) return;
+      if (exhausted !== undefined) scan.complete = exhausted;
       removed?.forEach((id) => scan.removed.add(id));
       confirmed?.forEach((id) => scan.fresh?.add(id));
-      invalidate(scan, scan.fresh && confirmed ? new Set([...ids, ...confirmed]) : ids);
-      void readRoomOfflineProgress(sessionId, roomId)
-        .then((progress) => {
-          if (roomCurrent(scan) && scan.complete !== !!progress.exhausted) {
-            scan.complete = !!progress.exhausted;
-            changed();
-          }
-        })
-        .catch(() => undefined);
+      const affected = scan.fresh && confirmed ? new Set([...ids, ...confirmed]) : ids;
+      if (affected instanceof Set ? affected.size : affected.length) invalidate(scan, affected);
+      else changed();
     }
   );
   const unregisterLease = subscribeCacheStoreRevocation(sessionId, (roomId) => {
@@ -411,11 +409,14 @@ export function startRecallHistory(
   });
   const onRoomData = () => refreshRooms();
   const onState = (event: MatrixEvent) => {
-    if (event.getType() === EventType.RoomEncryption || event.getType() === EventType.RoomTombstone)
+    if (
+      matchesEnum(event.getType(), EventType.RoomEncryption) ||
+      matchesEnum(event.getType(), EventType.RoomTombstone)
+    )
       refreshRooms();
   };
   const onAccountData = (event: MatrixEvent) => {
-    if (event.getType() !== EventType.IgnoredUserList) return;
+    if (!matchesEnum(event.getType(), EventType.IgnoredUserList)) return;
     ignored = new Set(mx.getIgnoredUsers());
     rooms.forEach((scan) => dropRoom(scan));
     void purgeRecallVectors(sessionId).catch(() => undefined);

@@ -5,6 +5,7 @@ export type HistoryCacheChange = {
   ids: string[] | null;
   removed?: string[];
   confirmed?: string[];
+  exhausted?: boolean;
 };
 type Listener = (change: HistoryCacheChange) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -44,6 +45,7 @@ export const subscribeHistoryCacheChanges = (sessionId: string, listener: Listen
             ids: data.ids,
             removed: safeIds(data.removed),
             confirmed: safeIds(data.confirmed),
+            exhausted: typeof data.exhausted === 'boolean' ? data.exhausted : undefined,
           });
       };
   }
@@ -58,15 +60,10 @@ export const subscribeHistoryCacheChanges = (sessionId: string, listener: Listen
 };
 
 /** Only identifiers cross tabs, and only after the transaction has committed. */
-export const notifyHistoryCacheChange = (
-  sessionId: string,
-  roomId: string,
-  ids: string[] | null,
-  removed?: string[],
-  confirmed?: string[]
-) => {
-  if (ids?.length === 0 && !confirmed?.length) return;
-  const message = { sessionId, roomId, ids, removed, confirmed };
+export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCacheChange) => {
+  if (change.ids?.length === 0 && !change.confirmed?.length && change.exhausted === undefined)
+    return;
+  const message = { sessionId, ...change };
   deliver(sessionId, message);
   try {
     if (channel) channel.postMessage(message);

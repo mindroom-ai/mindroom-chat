@@ -183,7 +183,7 @@ const clearRoom = (
     txn.oncomplete = () => {
       if (cleared) {
         noteEvictionAttachmentMutation(db, !current);
-        notifyHistoryCacheChange(sessionId, roomId, null);
+        notifyHistoryCacheChange(sessionId, { roomId, ids: null });
       }
       resolve(cleared ? freedBytes : undefined);
     };

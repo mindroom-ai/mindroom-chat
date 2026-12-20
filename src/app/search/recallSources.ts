@@ -9,6 +9,7 @@ import {
 import parseHtml from 'html-dom-parser';
 import { hasChildren, isTag, isText, type AnyNode } from 'domhandler';
 import { isRecord } from '../lib/isRecord';
+import { matchesEnum } from '../lib/matchesEnum';
 import { isJoined } from '../matrix/state/roomList';
 import { isRoomArchived } from '../matrix/state/archivedRooms';
 import { isClientDeactivated } from '../matrix/client/closeClient';
@@ -57,6 +58,7 @@ const visibleHtml = (nodes: AnyNode[]): string =>
         !isTag(node) ||
         ['mx-reply', 'script', 'style', 'template'].includes(node.name) ||
         'hidden' in node.attribs ||
+        'data-mx-spoiler' in node.attribs ||
         node.attribs['aria-hidden'] === 'true'
       )
         return '';
@@ -80,7 +82,7 @@ const readable = (event: MatrixEvent, room: Room, ignored: Set<string>) => {
     !!event.getSender() &&
     !event.status &&
     event.getRoomId() === room.roomId &&
-    event.getType() === EventType.RoomMessage &&
+    matchesEnum(event.getType(), EventType.RoomMessage) &&
     !event.isDecryptionFailure() &&
     !isKnownRedactedEventId(room, id) &&
     isRenderableEvent(event, room, undefined, ignored, false, true, true, true)
