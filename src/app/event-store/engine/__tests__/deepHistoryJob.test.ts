@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { createClient, Direction, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
-import type { IEvent, MatrixClient } from 'matrix-js-sdk';
+import type { IEvent, IRoomEvent, MatrixClient } from 'matrix-js-sdk';
 import { saveAttachmentOwner } from '../../cache/__tests__/attachmentFixtures';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor } from '../gapFillExecutor';
@@ -10,6 +10,7 @@ import { enqueueRoomDeepHistoryJob } from '../deepHistoryJob';
 import { StateEvent } from '../../../matrix/types/room';
 import {
   captureCacheStoreWriteLease,
+  clearRoomCachedContent,
   loadCachedRoomEvent,
   loadRoomTailDiscontinuity,
   markRoomTailDiscontinuity,
@@ -22,6 +23,7 @@ import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import {
   bindRecallAccess,
   filterRecallObservations,
+  readRecallVerification,
   revokeRecallAccess,
 } from '../../cache/db/cacheStoreRecallAccess';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
@@ -79,7 +81,7 @@ type MockClient = MatrixClient & {
   __calls: Array<{ roomId: string; fromToken: string | null; limit: number | undefined }>;
 };
 
-const rawEvent = (id: string, ts: number): Partial<IEvent> => ({
+const rawEvent = (id: string, ts: number): IRoomEvent => ({
   event_id: id,
   origin_server_ts: ts,
   type: 'm.room.message',
@@ -466,6 +468,82 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
     expect(cached?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
   });
 });
+
+it.each(['download', 'verify', 'rejoin', 'revoke', 'cancel', 'clear'] as const)(
+  'settles a downloaded page under the original grant (%s)',
+  async (scenario) => {
+    const sessionId = `deep-profile-${scenario}`;
+    const roomId = '!room:mindroom.chat';
+    const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
+    const reader = mx.getSafeUserId();
+    const room = new Room(roomId, mx, reader);
+    const scheduler = createBackfillScheduler({ mx });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+    const join = (id: string, ts: number, replaces?: string) => {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: 'm.room.member',
+          room_id: roomId,
+          sender: reader,
+          state_key: reader,
+          event_id: id,
+          origin_server_ts: ts,
+          content: { membership: 'join', displayname: id },
+          unsigned: replaces
+            ? { replaces_state: replaces, prev_content: { membership: 'join' } }
+            : undefined,
+        }),
+      ]);
+      room.updateMyMembership(KnownMembership.Join);
+    };
+    join('$join', 1);
+    const verify = scenario === 'verify';
+    const offline = { nextToken: 'saved', savedEvents: 250, exhausted: verify };
+    await updateRoomOfflineProgress(sessionId, roomId, offline);
+    const generation = await bindRecallAccess(sessionId, mx, room);
+    expect(generation).toBeTruthy();
+    const request = vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async () => {
+      if (scenario === 'revoke') await revokeRecallAccess(sessionId, roomId);
+      if (scenario === 'rejoin') {
+        room.updateMyMembership(KnownMembership.Leave);
+        join('$rejoin', 3);
+      } else if (scenario !== 'revoke') join('$profile', 2, '$join');
+      if (scenario === 'clear') await clearRoomCachedContent(sessionId, roomId);
+      if (scenario === 'cancel') scheduler.abortAll();
+      return {
+        start: 'start',
+        end: verify ? undefined : 'next',
+        chunk: [rawEvent('$page', 10)],
+      };
+    });
+    const page = await deepHistory({
+      mx,
+      sessionId,
+      roomId,
+      scheduler,
+      verificationGeneration: verify ? generation! : undefined,
+    });
+    expect(request).toHaveBeenCalledOnce();
+    const cached = await loadCachedRoomEvent(sessionId, roomId, '$page');
+    const receipts = await filterRecallObservations(sessionId, roomId, generation, ['$page']);
+    const after = await readRoomOfflineProgress(sessionId, roomId);
+    if (scenario === 'download' || verify) {
+      expect(page).toMatchObject({ exhausted: verify });
+      expect(cached?.event_id).toBe('$page');
+      expect(receipts).toEqual(new Set(['$page']));
+      expect(after).toMatchObject(verify ? offline : { nextToken: 'next', savedEvents: 251 });
+      if (verify)
+        expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({
+          exhausted: true,
+        });
+    } else {
+      expect(page).toBeUndefined();
+      expect(cached).toBeUndefined();
+      expect(receipts.size).toBe(0);
+      expect(after).toEqual(scenario === 'clear' ? {} : expect.objectContaining(offline));
+    }
+  }
+);
 
 it('does not advance past a final page if its recall receipts fail to commit', async () => {
   const sessionId = 'recall-page-atomic';

@@ -3,6 +3,7 @@ import {
   KnownMembership,
   type IEvent,
   type MatrixClient,
+  type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
@@ -59,6 +60,12 @@ export const recallMembership = (mx: MatrixClient, room: Room) =>
     ? room.getMember?.(mx.getUserId?.() ?? '')?.events.member
     : undefined;
 
+const isRecallProfileUpdate = (member: MatrixEvent, previous: RecallAccessRecord) =>
+  !!previous.memberId &&
+  member.getTs() >= previous.memberTs &&
+  member.getPrevContent().membership === 'join' &&
+  member.getUnsigned().replaces_state === previous.memberId;
+
 export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room: Room) {
   const member = recallMembership(mx, room);
   const memberId = member?.getId();
@@ -73,10 +80,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
     if (previous?.memberId === memberId && previous.generation) return previous;
     // A stale sync snapshot in another tab must not replace a newer authenticated membership.
     if (previous && member.getTs() < previous.memberTs) return previous;
-    const profileUpdate =
-      previous?.memberId &&
-      member.getPrevContent().membership === 'join' &&
-      member.getUnsigned().replaces_state === previous.memberId;
+    const profileUpdate = previous && isRecallProfileUpdate(member, previous);
     return {
       memberId,
       memberTs: member.getTs(),
@@ -283,17 +287,35 @@ export async function filterRecallObservations(
 
 /** Pin the membership before starting an authenticated request, not after it returns. */
 export async function captureRecallObservation(sessionId: string, mx: MatrixClient, room: Room) {
-  const member = recallMembership(mx, room);
+  let member = recallMembership(mx, room);
   const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
   // Ordinary Matrix history does not require recall access. A failed bind supplies no evidence.
   const generation = member ? await bindRecallAccess(sessionId, mx, room).catch(() => null) : null;
+  const leased = () => !isClientDeactivated(mx) && isCacheStoreWriteLeaseCurrent(lease);
   const current = () =>
-    !isClientDeactivated(mx) &&
-    isCacheStoreWriteLeaseCurrent(lease) &&
+    leased() &&
     (!member || (mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
   return {
     current,
     generation,
+    // A page may cross a join-to-join profile change, but must not create a new grant.
+    settle: async () => {
+      if (!generation) return current();
+      if (!leased()) return false;
+      const access = await readRecallAccess(sessionId, room.roomId, generation).catch(
+        () => undefined
+      );
+      const active = recallMembership(mx, room);
+      if (!access?.memberId || !active) return false;
+      if (
+        active !== member &&
+        active.getId() !== access.memberId &&
+        !isRecallProfileUpdate(active, access)
+      )
+        return false;
+      member = active;
+      return current();
+    },
     forEvents: (
       events: readonly Pick<Partial<IEvent>, 'type' | 'event_id' | 'sender' | 'unsigned'>[],
       verification?: RecallVerification
@@ -309,19 +331,21 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
   };
 }
 
-export const readRecallVerification = async (
-  sessionId: string,
-  roomId: string,
-  generation: string | null
-) => {
+const readRecallAccess = async (sessionId: string, roomId: string, generation: string | null) => {
   if (!generation) return undefined;
   const db = await open(sessionId);
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
   const row = await requestResult<CachedMetaRecord | undefined>(
     meta.get(buildMetaKey(roomId, ACCESS))
   );
-  return accessForGeneration(row, generation)?.verification;
+  return accessForGeneration(row, generation);
 };
+
+export const readRecallVerification = async (
+  sessionId: string,
+  roomId: string,
+  generation: string | null
+) => (await readRecallAccess(sessionId, roomId, generation))?.verification;
 
 const coversHistory = (exhausted: boolean | undefined, hasGap: boolean) =>
   exhausted === true && !hasGap;

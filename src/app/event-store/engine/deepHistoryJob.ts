@@ -75,6 +75,7 @@ export const enqueueRoomDeepHistoryJob = ({
       if (!reservation) return undefined;
       let committedCount = 0;
       try {
+        if (!current() || !observed.current()) return;
         // SDK room pagination can advance without retaining thread replies.
         // Only our own committed cursor proves independent offline coverage.
         const from = progress.nextToken ?? null;
@@ -84,12 +85,16 @@ export const enqueueRoomDeepHistoryJob = ({
           Math.min(200, reservation.limit),
           Direction.Backward
         );
-        if (!current() || !observed.current()) return undefined;
+        if (!current()) return;
         const next = response.end || null;
         if (next && (next === from || progress.recentTokens?.includes(next))) {
           throw new Error('History pagination did not advance');
         }
         const chunk = response.chunk ?? [];
+        const gap =
+          verification ||
+          (chunk.length > 0 && (await loadRoomTailDiscontinuity(sessionId, roomId)));
+        if (!current() || !(await observed.settle()) || !current()) return;
         // Detect short server cursor cycles without growing the checkpoint.
         const recentTokens = next ? [...(progress.recentTokens ?? []).slice(-7), next] : [];
         const observation = observed.forEvents(
@@ -125,8 +130,6 @@ export const enqueueRoomDeepHistoryJob = ({
           if (!committed) throw new Error('History progress did not commit');
           return { events: [], exhausted: !next };
         }
-        const gap = verification || (await loadRoomTailDiscontinuity(sessionId, roomId));
-        if (!current() || !observed.current()) return undefined;
         const saved = await persistRoomChunkWithPreferLive({
           mx,
           sessionId,

@@ -141,7 +141,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!reservation) return 'policy-deferred';
     let committedCount = 0;
     try {
-      let observed = await captureRecallObservation(sessionId, mx, room);
+      const observed = await captureRecallObservation(sessionId, mx, room);
       if (!running() || !observed.current()) return 'policy-deferred';
       let response;
       try {
@@ -155,17 +155,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         // Keep intent for the next connection/focus change, without looping.
         return 'continuation-deferred';
       }
-      if (!running()) return 'policy-deferred';
+      if (!running() || !(await observed.settle()) || !running()) return 'policy-deferred';
       const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk) ? response.chunk : [];
-      // A profile update replaces the member object without changing its grant. Empty pages
-      // also need this check because they do not go through the receipt transaction.
-      if (!observed.current() || (observed.generation && !chunk.length)) {
-        if (!observed.generation) return 'policy-deferred';
-        const refreshed = await captureRecallObservation(sessionId, mx, room);
-        if (refreshed.generation !== observed.generation) return 'policy-deferred';
-        observed = refreshed;
-      }
-      if (!running() || !observed.current()) return 'policy-deferred';
       const overlapsCachedTail = chunk.some(
         (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
       );
