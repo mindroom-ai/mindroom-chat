@@ -592,9 +592,11 @@ for (const phone of [false, true]) {
           await test.step(`wrapped selection at ${zoom}% Page Zoom`, async () => {
             await setInlinePageZoom(page, zoom);
             await expect
-              .poll(
-                async () => (await bounds(actions.last())).top - (await bounds(actions.first())).bottom
-              )
+              .poll(async () => {
+                const first = await bounds(actions.first());
+                const last = await bounds(actions.last());
+                return last.top - first.bottom;
+              })
               .toBeGreaterThan(0);
             expect(
               await draft.evaluate((node) => {
