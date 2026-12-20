@@ -415,7 +415,7 @@ const openRoomBadge = async (page: Page, browserName: string) => {
   await page.mouse.wheel(0, area.top - area.bottom);
   await expect.poll(async () => (await scrollArea(page)).gap).toBeGreaterThan(2);
   const receipts = recordReceipts(page, (id) => id);
-  await say(message('Rain later at the wharf'));
+  const tailId = await say(message('Rain later at the wharf'));
   await expect.poll(() => sidebarCount(page, roomName)).toBe(open.badge + 1);
   await expect(inTimeline(page, 'Rain later at the wharf:')).not.toBeInViewport();
 
@@ -448,9 +448,15 @@ const openRoomBadge = async (page: Page, browserName: string) => {
   });
   expect(receipts, 'receipts after dismissing the menu').toEqual([]);
 
+  await page.keyboard.press('Escape');
+  await expect.poll(() => receipts).toEqual([{ type: 'm.read', event: tailId, thread: 'main' }]);
+  await expect(page.getByRole('textbox', { name: 'Send a message...', exact: true })).toBeFocused();
+  // Plain Escape reads the room's messages, so only the five unopened replies stay unread.
+  await expect.poll(() => serverCount(reader, roomId)).toBe(5);
+
   await openPath(page, `/home/${encodeURIComponent(otherId)}/`);
   const after = await badgeAndServer(page, reader, roomId, roomName);
-  expect(after.badge, 'badge after leaving the room').toBe(after.server);
+  expect(after, 'unread replies after leaving the room').toEqual({ badge: 5, server: 5 });
 };
 
 /**
