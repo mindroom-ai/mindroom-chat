@@ -2386,6 +2386,81 @@ describe('RoomInput', () => {
     expect(content).toHaveProperty(['m.relates_to', 'm.in_reply_to', 'event_id'], selected.eventId);
   });
 
+  it.each(['close', 'replace'] as const)(
+    'keeps a recovered file on its SDK thread after discarding captionless dictation (%s)',
+    async (transition) => {
+      const { store, board, owner, mount, close, sdk, draft, send, second } = await recoveredCompact({
+        sdkOwns: true,
+      });
+      const edit = async (renderer: ReactTestRenderer, text: string) => {
+        await act(async () => {
+          stageComposerText(text);
+          editorOutputState.emptyEditor = !text;
+          renderer.root.findByType(CustomEditor).props.onChange();
+        });
+      };
+      const cards = (renderer: ReactTestRenderer) =>
+        renderer.root.findAllByType(UploadCardRenderer).map((card) => card.props.fileItem.file);
+      await edit(owner, '');
+      expect(store.get(draft)).toEqual([]);
+      expect(cards(owner)).toEqual([second.file]);
+      const session = createDictationSession({});
+      vi.spyOn(session, 'finish').mockResolvedValue({
+        status: 'failed',
+        failedSegments: 1,
+        completedSegments: 0,
+        errorMessage: 'Transcription failed',
+      });
+      dictationState.getLiveStatus.mockReturnValue('sendable');
+      dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
+      await act(async () => send(owner));
+      dictationState.getLiveStatus.mockReturnValue('idle');
+      const [failed] = store.get(detachedDictationSendsAtom).values();
+      expect(failed?.status).toBe('failed');
+      const { useRoomInputDictation } = await vi.importActual<typeof dictationHooks>(
+        '../dictation/useRoomInputDictation'
+      );
+      const hook = vi
+        .spyOn(dictationHooks, 'useRoomInputDictation')
+        .mockImplementation(useRoomInputDictation);
+      onTestFinished(() => hook.mockRestore());
+      const surface = {
+        ...sdk,
+        view: 'replacement-sdk',
+        room: createRoom(ROOM_ID),
+        editor: createEditor(),
+      };
+      let replacement = owner;
+      if (transition === 'close') {
+        close(owner);
+        replacement = await mount(surface);
+      } else {
+        await updateRoomInput(owner, store, surface);
+      }
+      expect.soft(store.get(board).map(({ file }) => file)).toEqual([second.file]);
+      expect.soft(cards(replacement)).toEqual([]);
+      await act(async () => failed!.discard());
+      expect.soft(cards(replacement)).toEqual([second.file]);
+      expect.soft(store.get(draft)).toEqual([]);
+      const otherThread = '$other-thread';
+      await updateRoomInput(replacement, store, { ...surface, threadId: otherThread });
+      expect.soft(cards(replacement)).toEqual([]);
+      await edit(replacement, 'Independent Y');
+      await act(async () => send(replacement));
+      expect.soft(sentBodies().slice(2)).toEqual(['Independent Y']);
+      await updateRoomInput(replacement, store, surface);
+      expect.soft(cards(replacement)).toEqual([second.file]);
+      await edit(replacement, '');
+      const beforeRetry = sentBodies().length;
+      await act(async () => send(replacement));
+      expect.soft(sentBodies().slice(beforeRetry)).toEqual([second.file.name]);
+      expect(mxState.sendMessage.mock.calls[beforeRetry]?.[1]).toHaveProperty(
+        ['m.relates_to', 'event_id'],
+        sdk.threadId
+      );
+    }
+  );
+
   it.each([
     'plain reject',
     'plain sign out',
