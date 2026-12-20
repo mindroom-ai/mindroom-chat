@@ -1980,6 +1980,7 @@ describe('RoomInput', () => {
   );
 
   it('keeps an adopted dictation WAV on its original SDK thread even without a caption in the send', async () => {
+    onTestFinished(() => stageComposerText('Please review both files'));
     const { store, owner, sdk, send, retarget, second } = await recoveredCompact({ sdkOwns: true });
     const file = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
     const session = createDictationSession({});
@@ -2006,7 +2007,7 @@ describe('RoomInput', () => {
     await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/dictation' }));
     expect(sentBodies()).toEqual(['first.txt', 'second.txt', file.name]);
     expect(mxState.sendMessage.mock.calls.at(-1)?.[1]).toHaveProperty(['m.relates_to', 'event_id'], sdk.threadId);
-    expect(owner.root.findAllByType(UploadCardRenderer)).toEqual([]);
+    expect(owner.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
     await retarget(sdk.threadId);
     expect(owner.root.findByType(UploadCardRenderer).props.fileItem.file).toBe(file);
   });
@@ -2014,13 +2015,17 @@ describe('RoomInput', () => {
   it.each(['finish', 'retry', 'voice'] as const)(
     'excludes an initially unready adopted companion from dictation delivery (%s)',
     async (action) => {
-      const { store, board, owner, second, send } = await recoveredCompact({ sdkOwns: true });
+      const { store, board, owner, second, send, caption } = await recoveredCompact({ sdkOwns: true });
+      const [companion] = store.get(board);
+      expect(companion?.file).toBe(second.file);
       const wav = new File(['voice'], 'dictation.wav', { type: 'audio/wav' });
       const voice = action === 'voice';
+      const compressed = createUploadItem(new File(['prepared'], 'compressed.txt'));
       const unready: TUploadItem = voice
         ? { ...second, compression: { status: 'compressing', progressAtom: atom(0), cancel: vi.fn(), useOriginal: vi.fn() } }
         : { ...second, prepError: toMatrixUploadError(new Error('Preparation refused'), 'upload') };
-      await act(async () => store.set(board, { type: 'REPLACE', item: second, replacement: unready }));
+      await act(async () => store.set(board, { type: 'REPLACE', item: companion!, replacement: unready }));
+      stageComposerText(caption);
       const session = createDictationSession({});
       const finish = createDeferred<DictationFinishResult>();
       vi.spyOn(session, 'finish').mockReturnValue(finish.promise);
@@ -2043,7 +2048,8 @@ describe('RoomInput', () => {
           await act(async () => failed!.sendAsVoice());
           expect(mxState.uploadContent).toHaveBeenCalledWith(wav, expect.anything());
           await act(async () => {
-            store.set(board, { type: 'REPLACE', item: unready, replacement: second });
+            store.set(board, { type: 'REPLACE', item: unready, replacement: compressed });
+            store.set(roomUploadAtomFamily(compressed.file), { mxc: 'mxc://mindroom/compressed' });
             upload.resolve({ content_uri: 'mxc://mindroom/dictation' });
           });
         } else {
@@ -2053,9 +2059,9 @@ describe('RoomInput', () => {
       }
       const attempts = sentBodies().slice(2);
       expect(attempts).toHaveLength(voice ? 2 : 1);
-      expect(attempts).not.toContain(second.file.name);
+      expect(attempts).not.toContain(voice ? compressed.file.name : second.file.name);
       if (voice) expect(attempts[0]).toBe(wav.name);
-      expect(store.get(board)).toEqual([voice ? second : unready]);
+      expect(store.get(board)).toEqual([voice ? compressed : unready]);
     }
   );
 
