@@ -56,13 +56,17 @@ export class AgentCameraCapture {
     const unmutedAt = performance.now();
     this.cancelRecovery(interruption);
     const waitForFrame = () => {
-      const frame = video.requestVideoFrameCallback((_now, { presentationTime }) => {
+      const frame = video.requestVideoFrameCallback((_now, { captureTime, presentationTime }) => {
         if (this.interruption !== interruption || interruption.frame !== frame) return;
         if (!this.checkInterruption()) return;
         if (track.readyState !== 'live') return this.ended();
         if (track.muted) return;
-        // A frame already presented when unmute was observed does not count.
-        if (!(presentationTime > unmutedAt)) return waitForFrame();
+        // A queued pre-unmute frame can be presented afterward. Require a source timestamp.
+        if (
+          captureTime === undefined ||
+          !(unmutedAt < captureTime && captureTime <= presentationTime)
+        )
+          return waitForFrame();
         this.clearInterruption();
         recordDeepTraceEvent('calls.agent_camera.recovered');
       });

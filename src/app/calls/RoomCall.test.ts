@@ -4169,8 +4169,12 @@ describe('agent-only screen publishing', () => {
     };
     const pendingFrame = () => {
       const [callback] = defined(frames.mock.lastCall, 'post-unmute frame callback');
-      return (presentationTime = performance.now()) =>
-        callback(performance.now(), { presentationTime } as VideoFrameCallbackMetadata);
+      return (
+        metadata: Pick<VideoFrameCallbackMetadata, 'captureTime' | 'presentationTime'> = {
+          captureTime: performance.now(),
+          presentationTime: performance.now(),
+        }
+      ) => callback(performance.now(), metadata as VideoFrameCallbackMetadata);
     };
     return { ...f, camera, open, pendingFrame, mute };
   }
@@ -4181,6 +4185,7 @@ describe('agent-only screen publishing', () => {
     const binding = call.getState().copilotShare;
     expect(ctx.drawImage).toHaveBeenCalledOnce();
     expect(track.requestFrame).toHaveBeenCalledOnce();
+    const beforeMute = performance.now();
     mute(true);
     await vi.advanceTimersByTimeAsync(500);
     expect(call.getState().copilotShare).toBe(binding);
@@ -4190,10 +4195,9 @@ describe('agent-only screen publishing', () => {
     expect(track.requestFrame).toHaveBeenCalledOnce();
 
     mute(false);
-    const beforeUnmute = performance.now() - 1;
     await vi.advanceTimersByTimeAsync(250);
     expect(track.requestFrame).toHaveBeenCalledOnce();
-    pendingFrame()(beforeUnmute);
+    pendingFrame()({ captureTime: beforeMute, presentationTime: performance.now() });
     await vi.advanceTimersByTimeAsync(250);
     expect(ctx.drawImage).toHaveBeenCalledOnce();
     expect(track.requestFrame).toHaveBeenCalledOnce();
@@ -4224,8 +4228,10 @@ describe('agent-only screen publishing', () => {
         mute(true); // A second mute cannot extend the grace period.
         await vi.advanceTimersByTimeAsync(100);
         mute(false);
+        await vi.advanceTimersByTimeAsync(100);
         lateFrame(); // A callback from before the second mute cannot reopen the frame clock.
-        await vi.advanceTimersByTimeAsync(400);
+        pendingFrame()({ presentationTime: performance.now() }); // No capture timestamp.
+        await vi.advanceTimersByTimeAsync(300);
       } else if (reason === 'late frame') {
         vi.spyOn(performance, 'now').mockReturnValue(interruptedAt + 2000);
         lateFrame(); // The frame callback runs before the overdue timeout task.
