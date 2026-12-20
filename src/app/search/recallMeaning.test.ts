@@ -17,7 +17,7 @@ import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheSto
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { purgeRecallVectors } from '../event-store/cache/db/cacheStoreRecall';
 import type { RecallEntry } from './recallHistory';
-import { CALL_NOTES_KEY, CALL_ROW_KEY } from '../matrix/protocol/callRow';
+import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
 import { projectRecallMessage } from './recallSources';
 import { createRecallMeaning } from './recallMeaning';
@@ -221,21 +221,26 @@ it.each([429, 503])(
             ]
           : [],
     }));
-    const document = Promise.withResolvers<Float32Array[]>();
-    const question = Promise.withResolvers<Float32Array[]>();
-    embed
-      .mockImplementationOnce(() => document.promise)
-      .mockImplementationOnce(() => question.promise);
+    type VectorBatch = Awaited<ReturnType<typeof embed>>;
+    let rejectDocument!: (error: unknown) => void;
+    let finishQuestion!: (vectors: VectorBatch) => void;
+    const document = new Promise<VectorBatch>((_resolve, reject) => {
+      rejectDocument = reject;
+    });
+    const question = new Promise<VectorBatch>((resolve) => {
+      finishQuestion = resolve;
+    });
+    embed.mockImplementationOnce(() => document).mockImplementationOnce(() => question);
     const signal = new AbortController().signal;
     try {
       runtime.put(entry);
       await vi.advanceTimersByTimeAsync(700);
       const query = runtime.query('Where did we discuss this?', signal);
-      document.reject(
+      rejectDocument(
         recallHttpError(new Response(null, { status, headers: { 'Retry-After': '5' } }))
       );
       await vi.advanceTimersByTimeAsync(0);
-      question.resolve([Float32Array.of(1, 0)]);
+      finishQuestion([Float32Array.of(1, 0)]);
       const vector = await query;
       expect(embed).toHaveBeenCalledTimes(2);
       if (status === 503) {

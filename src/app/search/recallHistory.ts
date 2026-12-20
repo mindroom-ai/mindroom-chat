@@ -341,7 +341,7 @@ export function startRecallHistory(
             roomCurrent(scan) &&
             (await process(
               scan,
-              page.events.map(({ event_id }) => event_id)
+              page.events.flatMap(({ event_id }) => (event_id ? [event_id] : []))
             ))
           ) {
             scan.cursor = page.nextEventId ?? null;
