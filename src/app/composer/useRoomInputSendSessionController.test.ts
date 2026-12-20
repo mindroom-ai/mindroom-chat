@@ -200,7 +200,6 @@ const TestHarness = ({
         staged: unclaimedOnly
           ? selectedFilesRef.current.filter((item) => !isAttachmentClaimed(item))
           : selectedFilesRef.current,
-        uploads: uploadsRef.current,
       }),
       upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
       append: (_roomId, items) => {

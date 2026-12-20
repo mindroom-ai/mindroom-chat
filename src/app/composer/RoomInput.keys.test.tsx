@@ -271,7 +271,7 @@ vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
     itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
     access: {
-      snapshot: () => ({ staged: state.staged, uploads: state.uploads }),
+      snapshot: () => ({ staged: state.staged }),
       remove: (_roomId: string, files: TUploadContent[]) => {
         state.staged = state.staged.filter((item) => !files.includes(item.file));
       },

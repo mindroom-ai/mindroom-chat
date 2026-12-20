@@ -360,7 +360,7 @@ describe('ClientRoot when an account session ends', () => {
       commandsSnapshot: {},
       mindroomCommands: [],
       attachments: {
-        snapshot: () => ({ staged: [], uploads: [] }),
+        snapshot: () => ({ staged: [] }),
         upload: () => undefined,
         append: vi.fn(),
         remove: vi.fn(),

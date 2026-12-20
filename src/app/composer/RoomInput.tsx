@@ -152,8 +152,8 @@ import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissio
 import {
   claimPendingUpload,
   pendingUploadSendsAtom,
-  type PendingUploadSend,
 } from './pendingUploadSend';
+import { missingOnBoard } from './roomInputAttachmentAccess';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
@@ -641,10 +641,7 @@ export function RoomInput({
 
   const restoreDictationAttachments = useCallback(
     (targetRoomId: string, items: TUploadItem[]) => {
-      const existing = new Set(
-        attachments.access.snapshot(targetRoomId).staged.map((item) => item.file)
-      );
-      const missing = items.filter((item) => !existing.has(item.file));
+      const missing = missingOnBoard(attachments.access, targetRoomId, items);
       if (missing.length > 0) attachments.access.append(targetRoomId, missing);
     },
     [attachments.access]
@@ -1182,7 +1179,7 @@ export function RoomInput({
           recovery,
         };
         const batch = attachments.access.claim(items);
-        const pending: PendingUploadSend | undefined = claimPendingUpload(
+        const pending = claimPendingUpload(
           store,
           textKey,
           mx,
@@ -1217,7 +1214,7 @@ export function RoomInput({
         clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-        if (pending.captionDraft?.fragment) {
+        if (captionDraft.fragment) {
           composer.resetText();
           saveDraft();
           sendTypingStatus(false);

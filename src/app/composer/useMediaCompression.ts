@@ -11,7 +11,7 @@ import {
   UploadStatus,
   type ZipFailureReason,
 } from '../matrix/state/upload';
-import { canZipUploadItem } from './roomInputAttachmentAccess';
+import { isAttachmentClaimed, canZipUploadItem } from './roomInputAttachmentAccess';
 import {
   isEligibleFileForAutoZip,
   isEligibleImageForCompression,
@@ -46,7 +46,6 @@ export type UseMediaCompressionOptions = {
   deferUpload: boolean;
   sendingDeferred?: boolean;
   maxUploadSize: number | undefined;
-  isClaimed: (item: TUploadItem) => boolean;
   getTargetAtom: (roomId: string) => StagedList;
   keepNames: (roomId: string) => void;
 };
@@ -370,7 +369,7 @@ const createPendingAutoZip = (
 
 const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.isClaimed(item)) return;
+  if (opts.sendingDeferred || isAttachmentClaimed(item)) return;
   if (item.compression?.status === 'compressing') {
     item.compression.useOriginal?.();
     return;
@@ -414,7 +413,7 @@ const restoreOriginalItem = async (optsRef: OptsRef, item: TUploadItem): Promise
 
 const compressItemToZip = async (optsRef: OptsRef, item: TUploadItem): Promise<void> => {
   const opts = optsRef.current;
-  if (opts.sendingDeferred || opts.isClaimed(item)) return;
+  if (opts.sendingDeferred || isAttachmentClaimed(item)) return;
 
   const { roomId, room } = opts.current.current;
   const targetAtom = opts.getTargetAtom(roomId);

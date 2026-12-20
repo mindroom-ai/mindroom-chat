@@ -4,7 +4,6 @@ import {
   isAttachmentClaimed,
 } from '../roomInputAttachmentAccess';
 import { composerUploadItemsAtom } from '../roomInputDrafts';
-import type { Upload } from '../../matrix/state/upload';
 import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
@@ -321,7 +320,6 @@ const expectFailed = async (
 const makeAttachmentAccess = (
   staged: TUploadItem[] = [],
   store = createStore(),
-  upload: RoomInputAttachmentAccess['upload'] = (file) => store.get(roomUploadAtomFamily(file)),
   detachOnClaim = false
 ) => {
   const board = composerUploadItemsAtom('!dictation-attachments:example.org', undefined);
@@ -330,9 +328,8 @@ const makeAttachmentAccess = (
   const access: RoomInputAttachmentAccess = {
     snapshot: (roomId, unclaimedOnly = roomId === undefined) => ({
       staged: store.get(board).filter((item) => !unclaimedOnly || !isAttachmentClaimed(item)),
-      uploads: store.get(board).flatMap(({ file }) => upload(file) ?? []),
     }),
-    upload,
+    upload: (file) => store.get(roomUploadAtomFamily(file)),
     append: vi.fn((_roomId, items) => store.set(board, { type: 'PUT', item: items })),
     remove: vi.fn((_roomId, files) => store.set(board, { type: 'WITHDRAW', files })),
     release: vi.fn((_roomId, files) => store.set(board, { type: 'DETACH', files })),
@@ -364,7 +361,6 @@ const renderRealSendControllerHarness = (opts: {
   initialStaged?: TUploadItem[];
   enrollRemovesFromStaged?: boolean;
   sendMessage?: ReturnType<typeof vi.fn>;
-  getUploads?: () => Upload[];
   buildUploadMessageContent?: (item: TUploadItem, mxc: string) => Promise<Record<string, unknown>>;
   restoreComposerFallbackForRoom?: (
     roomId: string,
@@ -396,10 +392,6 @@ const renderRealSendControllerHarness = (opts: {
   const { access, getStaged } = makeAttachmentAccess(
     opts.initialStaged,
     store,
-    (file) =>
-      opts.getUploads
-        ? opts.getUploads().find((upload) => upload.file === file)
-        : store.get(roomUploadAtomFamily(file)),
     opts.enrollRemovesFromStaged
   );
 
@@ -2417,25 +2409,18 @@ describe('dictationSendHandoff', () => {
   it('keeps dictation journal alive through real useRoomInputSendSessionController pending upload until text sends or fallback restores', async () => {
     const roomId = '!attach:example.org';
     const fileItem = makeFileItem('spec.pdf', 'application/pdf', 'pdf');
-    let currentUploads: Upload[] = [
-      {
-        file: fileItem.file,
-        status: UploadStatus.Loading,
-        promise: new Promise<{ content_uri: string }>(() => undefined),
-        progress: { loaded: 0, total: fileItem.file.size },
-      },
-    ];
+    const upload = deferred<{ content_uri: string }>();
     const { store, room, mx, sendMessage, access, editor, view, getController } =
       renderRealSendControllerHarness({
         roomId,
         roomName: 'Attach Room',
         initialStaged: [fileItem],
         enrollRemovesFromStaged: true,
-        getUploads: () => currentUploads,
         restoreComposerFallbackForRoom: vi.fn(),
       });
 
     const key = getRoomInputDraftKey('@alice:example.org', roomId);
+    store.set(roomUploadAtomFamily(fileItem.file), { promise: upload.promise });
     const sAttach = makeMockSession('recording', 'journal-pending-upload');
     startDetachedDictationSend(
       makeStartInput({
@@ -2469,17 +2454,7 @@ describe('dictationSendHandoff', () => {
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
 
     // Finish upload -> Matrix receives file then caption -> journal IS deleted!
-    currentUploads = [
-      { file: fileItem.file, status: UploadStatus.Success, mxc: 'mxc://mindroom/spec.pdf' },
-    ];
-    await act(async () => {
-      store.set(roomUploadAtomFamily(fileItem.file), {
-        status: UploadStatus.Success,
-        mxc: 'mxc://mindroom/spec.pdf',
-      } as never);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/spec.pdf' }));
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
     expect(sendMessage.mock.calls[1]![1]).toMatchObject({ body: 'Caption waiting for PDF' });
     expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith('journal-pending-upload');
@@ -2711,7 +2686,7 @@ describe('dictationSendHandoff', () => {
     }
   );
 
-  it('never enrolls or uploads compressing placeholders as defense-in-depth', async () => {
+  it.each([false, true])('never sends a companion that was still compressing at capture (adopted: %s)', async (adopted) => {
     const store = createStore();
     const room = makeRoom('!video-room:example.org', 'Video Room', true);
     const rawVideo = new File(['raw'], 'clip.mov', { type: 'video/quicktime' });
@@ -2735,25 +2710,35 @@ describe('dictationSendHandoff', () => {
       metadata: { markedAsSpoiler: false },
     };
     const staged: TUploadItem[] = [placeholder, readyItem];
-    const { access: attachments, getEnrolled } = makeAttachmentAccess(staged, store);
+    const { access: attachments, getEnrolled, replace } = makeAttachmentAccess(staged, store);
 
     const uploadItem = vi.fn(async () => 'mxc://example.org/shot');
     const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
-      async () => undefined
+      async (options) => options?.batch?.settle()
     );
     const editor = withInlineElements(createEditor());
     editor.children = makeDoc();
     const s = makeMockSession();
 
-    handoffComposerDictationSend({
-      ...makeStartInput({
+    const input = makeStartInput({
         store,
         room,
         session: s.session,
         ownerKey: getRoomInputDraftKey('@alice:example.org', room.roomId),
         attachments,
         sessions: { startSendSession, restoreText: vi.fn() },
-      }),
+    });
+    handoffComposerDictationSend({
+      ...input,
+      recovery: adopted ? {
+        adopted: true,
+        store,
+        mx: input.mx,
+        key: input.draftKey,
+        roomId: room.roomId,
+        sameAccount: () => true,
+        mayRecover: () => true,
+      } : undefined,
       editor,
       room,
       roomId: room.roomId,
@@ -2768,16 +2753,19 @@ describe('dictationSendHandoff', () => {
       stopTyping: vi.fn(),
     });
 
-    expect(getEnrolled()).toEqual([readyItem]);
+    expect(getEnrolled()).toEqual(adopted ? [placeholder, readyItem] : [readyItem]);
     expect(uploadItem).toHaveBeenCalledTimes(1);
     expect(uploadItem).toHaveBeenCalledWith(readyItem);
 
+    const compressed = makeFileItem('clip.mp4');
     await act(async () => {
-      s.resolveFinish({ status: 'completed', text: 'Check the screenshot' });
+      replace(placeholder, compressed);
+      s.resolveFinish({ status: 'completed', text: 'Check the attachment' });
       await Promise.resolve();
     });
     await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledTimes(1));
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual([readyItem]);
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.sendItems).toEqual([readyItem]);
+    expect(startSendSession.mock.calls[0]?.[0]?.batch?.items).toEqual(adopted ? [compressed, readyItem] : [readyItem]);
   });
 
   it('sends failed detached dictation as voice with companion text, missingAudioPartialText, attachment, rootModel, and midTurnMode, settling journal on composer handoff', async () => {

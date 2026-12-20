@@ -149,7 +149,6 @@ it('pins a detached send through audience changes but ranks afresh on return to 
 const makeTestAttachments = (store: ReturnType<typeof createStore>) => ({
   snapshot: () => ({
     staged: store.get(roomIdToUploadItemsAtomFamily(draftKey)),
-    uploads: [],
   }),
   append: vi.fn(),
   remove: vi.fn(),
@@ -165,9 +164,9 @@ const makeTestSendRoom = () =>
 
 const startTestSend = (
   store: ReturnType<typeof createStore>,
-  startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>,
-  stagedSnapshot: TUploadItem[] = []
+  startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>
 ) => {
+  const attachments = makeTestAttachments(store);
   const room = makeTestSendRoom();
   const mx = {
     getRoom: (id: string) => (id === room.roomId ? room : null),
@@ -200,7 +199,7 @@ const startTestSend = (
       docSnapshot: [],
       savedSelection: null,
       pendingMarks: null,
-      batch: claimAttachmentBatch(store, stagedSnapshot),
+      batch: attachments.claim(attachments.snapshot().staged),
       midTurnMode: 'auto',
       explicitMidTurnMode: false,
       isMarkdown: false,
@@ -208,7 +207,7 @@ const startTestSend = (
       parseCommands: false,
       commandsSnapshot: {},
       mindroomCommands: [],
-      attachments: makeTestAttachments(store),
+      attachments,
       deferredDraft: true,
       prepareAttachmentsForSend: async (_room, items) => items,
       sessions: { startSendSession, restoreText: vi.fn() },
@@ -331,12 +330,12 @@ it.each([
     const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
       sentItems = options?.batch?.items.slice();
       // A lifecycle-complete send consumes its staged file without notifying an unmounted dock.
-      store.set(uploads, { type: 'DELETE', item });
+      store.set(uploads, { type: 'WITHDRAW', files: [item.file] });
       options?.batch?.settle();
       keepStagedFileNames(draftKey, [], store);
       options?.onTextConsumed?.();
     });
-    const finish = startTestSend(store, startSendSession, [item]);
+    const finish = startTestSend(store, startSendSession);
     if (laterDraft) {
       fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), {
         target: { value: laterDraft },

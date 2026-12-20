@@ -46,6 +46,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
   hasMissingPasteAttachmentForText,
+  missingOnBoard,
   hasPasteMarkerInText,
   type AttachmentBatch,
   type RoomInputAttachmentAccess,
@@ -554,16 +555,6 @@ const rollbackSession = (
 const canSendSession = (session: SendSession) =>
   session.composer.accountActive() && session.pending?.active() !== false;
 
-// Wire order uses the original file; the batch provides the current upload payload.
-const missingOnBoard = (
-  batch: AttachmentBatch | undefined,
-  target: RoomInputAttachmentAccess,
-  roomId: string
-) => {
-  const staged = new Set(target.snapshot(roomId).staged.map(({ file }) => file));
-  return batch?.items.filter(({ file }) => !staged.has(file)) ?? [];
-};
-
 const moveBatch = (
   batch: AttachmentBatch | undefined,
   target: RoomInputAttachmentAccess,
@@ -579,6 +570,7 @@ const moveBatch = (
   batch.origin = target;
 };
 
+// Wire order uses the original file; the batch provides the current upload payload.
 const sessionItem = (session: SendSession, file: TUploadContent) =>
   session.batch?.items.find((item) => item.originalFile === file);
 
@@ -1418,7 +1410,7 @@ export const useRoomInputSendSessionController = ({
           claimed,
           attachments,
           session.roomId,
-          missingOnBoard(claimed, attachments, session.roomId)
+          missingOnBoard(attachments, session.roomId, claimed.items)
         );
       if (pending) {
         pending.abortSession = (stop) => {
@@ -1573,7 +1565,7 @@ export const useRoomInputSendSessionController = ({
     const parked = offeredSlot(sends, draftParkKey) ?? offeredSlot(sends, composerKey);
     const session = parked?.session;
     if (!parked || !session || session.failFast) return;
-    const missing = missingOnBoard(session.batch, attachments, session.roomId);
+    const missing = missingOnBoard(attachments, session.roomId, session.batch?.items);
     if (
       draftView !== undefined &&
       missing.length > 0 &&

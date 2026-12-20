@@ -568,21 +568,17 @@ export const useRoomInputVoice = ({
             fileItem,
           ]);
           try {
-            if (composerBundle) {
-              composerBundle.handedOff = true;
-            }
+            composerBundle.handedOff = true;
             await startSendSession({
-              textContent: composerBundle?.textContent,
+              textContent: composerBundle.textContent,
               midTurnMode,
               rootModel: rootModel ?? null,
               batch,
               context: liveContext,
               completeWithinCall: true,
-              capturedDraft: composerBundle?.draft,
-              composerContext: composerBundle
-                ? { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId }
-                : undefined,
-              composerAlreadyReset: composerBundle?.composerReset,
+              capturedDraft: composerBundle.draft,
+              composerContext: { roomId: composerBundle.roomId, threadId: composerBundle.composerThreadId },
+              composerAlreadyReset: composerBundle.composerReset,
               onUploadSent: (item) => {
                 if (item.file === fileItem.file) {
                   voiceSent = true;

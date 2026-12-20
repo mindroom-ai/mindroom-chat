@@ -191,7 +191,6 @@ function Composer({
     () => ({
       snapshot: () => ({
         staged: [...selectedFilesRef.current],
-        uploads: [...uploadsRef.current],
       }),
       upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
       append: (_roomId, items) => {

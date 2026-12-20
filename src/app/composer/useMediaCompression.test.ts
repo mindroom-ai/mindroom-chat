@@ -1,16 +1,16 @@
 import React, { useRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
-import type { TUploadContent } from '../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
 import { abortAllMediaCompressions } from './mediaCompressionJobs';
+import { claimAttachmentBatch } from './roomInputAttachmentAccess';
 import {
   composerUploadItemsAtom,
   roomUploadAtomFamily,
-  uploadRowsForDraft,
+  uploadItemsForDraft,
 } from './roomInputDrafts';
 import { useMediaCompression, type UseMediaCompressionOptions } from './useMediaCompression';
 
@@ -104,7 +104,6 @@ const renderHook = (
       getRoom: (id: string) => (id === room.roomId ? room : undefined),
     } as unknown as MatrixClient);
   const keepNames = vi.fn();
-  const enrolled = new Set<TUploadContent>();
   const getTargetAtom = (targetRoomId: string) => composerUploadItemsAtom(targetRoomId, view);
   let api!: ReturnType<typeof useMediaCompression>;
 
@@ -126,7 +125,6 @@ const renderHook = (
       deferUpload: deferred,
       sendingDeferred,
       maxUploadSize: limit,
-      isClaimed: (item) => enrolled.has(item.file),
       getTargetAtom,
       keepNames,
     };
@@ -152,7 +150,6 @@ const renderHook = (
   return {
     store,
     mx: matrixClient,
-    enrolled,
     getTargetAtom,
     keepNames,
     get api() {
@@ -337,9 +334,9 @@ describe('useMediaCompression', () => {
     });
     expect(harness.store.get(targetAtom)).toEqual([replacement]);
     expect(
-      uploadRowsForDraft(harness.store.get, targetAtom, 'draft-key-1').map(({ item }) => item.file)
+      uploadItemsForDraft(harness.store.get, targetAtom, 'draft-key-1').map(({ file }) => file)
     ).toEqual([encryptedBlob]);
-    expect(uploadRowsForDraft(harness.store.get, targetAtom, 'draft-key-2')).toEqual([]);
+    expect(uploadItemsForDraft(harness.store.get, targetAtom, 'draft-key-2')).toEqual([]);
     expect(removeSpy).toHaveBeenCalledWith(rawVideo);
   });
 
@@ -387,7 +384,7 @@ describe('useMediaCompression', () => {
     await vi.waitFor(() => expect(mockCompressVideo).toHaveBeenCalledTimes(1));
 
     // User removes item mid-compression.
-    harness.store.set(targetAtom, { type: 'DELETE', item: job.placeholder });
+    harness.store.set(targetAtom, { type: 'WITHDRAW', files: [job.placeholder.file] });
     if (job.placeholder.compression?.status === 'compressing') {
       job.placeholder.compression.cancel();
     }
@@ -399,7 +396,7 @@ describe('useMediaCompression', () => {
     expect(harness.store.get(targetAtom)).toEqual([]);
   });
 
-  it('supports Use original mid-compression and post-compression (including E2EE re-encryption), ignoring enrolled items', async () => {
+  it('supports Use original mid-compression and post-compression (including E2EE re-encryption), ignoring claimed items', async () => {
     const encRoom = makeRoom(ROOM_ID, true);
     const harness = renderHook({ room: encRoom });
     const targetAtom = harness.getTargetAtom(ROOM_ID);
@@ -468,14 +465,15 @@ describe('useMediaCompression', () => {
     const inflightPromise = new Promise<{ content_uri: string }>(() => {});
     harness.store.set(roomUploadAtomFamily(encCompressedImg), { promise: inflightPromise });
 
-    // Enrolled items ignore Use original completely.
-    harness.enrolled.add(compressedItem.file);
+    // Claimed items ignore Use original completely.
+    const batch = claimAttachmentBatch(harness.store, [compressedItem]);
+    onTestFinished(batch.settle);
     await harness.api.useOriginal(compressedItem);
     expect(harness.mx.cancelUpload).not.toHaveBeenCalled();
     expect(harness.store.get(targetAtom)).toContain(compressedItem);
 
-    // Once un-enrolled, Use original cancels upload and swaps in encrypted sourceFile.
-    harness.enrolled.clear();
+    // Once released, Use original cancels upload and swaps in encrypted sourceFile.
+    batch.settle();
     prepSpy.mockClear();
     await harness.api.useOriginal(compressedItem);
     expect(harness.mx.cancelUpload).toHaveBeenCalledWith(inflightPromise);
@@ -793,7 +791,7 @@ describe('useMediaCompression', () => {
     await vi.waitFor(() => expect(capturedSignal).toBeDefined());
     const placeholder = harness.store.get(targetAtom)[0]!;
     if (placeholder.compression?.status === 'compressing') placeholder.compression.cancel();
-    harness.store.set(targetAtom, { type: 'DELETE', item: placeholder });
+    harness.store.set(targetAtom, { type: 'WITHDRAW', files: [placeholder.file] });
     expect(capturedSignal?.aborted).toBe(true);
     gate.resolve({ status: 'aborted' });
     await promise;
@@ -834,7 +832,7 @@ describe('useMediaCompression', () => {
     options?: { ignoreMinSize?: boolean }
   ) => {
     const atom = h.getTargetAtom(ROOM_ID);
-    h.store.set(atom, { type: 'DELETE', item: h.store.get(atom) });
+    h.store.set(atom, { type: 'WITHDRAW', files: h.store.get(atom).map(({ file }) => file) });
     const job = h.api.createPendingAutoZip(file, room, ROOM_ID, options);
     if (!job) throw new Error('Expected a pending auto-zip job');
     h.store.set(atom, { type: 'PUT', item: job.placeholder });

@@ -2516,7 +2516,7 @@ describe('useRoomInputDictation', () => {
     } as unknown as MatrixClient;
     const startSendSession = vi.fn(async () => undefined);
     const emptyAttachments: RoomInputAttachmentAccess = {
-      snapshot: () => ({ staged: [], uploads: [] }),
+      snapshot: () => ({ staged: [] }),
       append: vi.fn(),
       remove: vi.fn(),
       release: vi.fn(),

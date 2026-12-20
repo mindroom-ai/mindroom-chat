@@ -108,9 +108,9 @@ const setup = (
     sendMessage,
   } as unknown as MatrixClient;
 
-  const staged: TUploadItem[] = [];
+  const stagedList = extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined);
   const attachments: RoomInputAttachmentAccess = {
-    snapshot: () => ({ staged: [...staged], uploads: [] }),
+    snapshot: () => ({ staged: store.get(stagedList) }),
     append: vi.fn(),
     remove: vi.fn(),
     release: vi.fn(),
@@ -162,7 +162,7 @@ const setup = (
         sendVoiceItem,
       },
       sessions: { hasActiveSendSession: () => false, startSendSession },
-      stagedList: extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined),
+      stagedList,
       hasVisibleFiles: () => false,
       deferredDraft: extra?.prepareAttachmentsForSend !== undefined,
       prepareAttachmentsForSend:
@@ -182,7 +182,6 @@ const setup = (
       encrypted = true;
     },
     store,
-    staged,
     getVoice: () => voice,
     uploadItem,
     restoreText,
@@ -276,7 +275,7 @@ describe('useRoomInputVoice mid-turn mode', () => {
   });
 
   it('passes the picked mid-turn mode to startSendSession for voice + companion bundles', async () => {
-    const { store, staged, getVoice, startSendSession, sendVoiceItem } = setup('auto');
+    const { store, getVoice, startSendSession, sendVoiceItem } = setup('auto');
     const companionFile = new File(['photo'], 'pier.png', { type: 'image/png' });
     const companionItem: TUploadItem = {
       file: companionFile,
@@ -284,7 +283,6 @@ describe('useRoomInputVoice mid-turn mode', () => {
       encInfo: undefined,
       metadata: { markedAsSpoiler: false },
     };
-    staged.push(companionItem);
     store.set(composerUploadItemsAtom(ROOM_ID, undefined), { type: 'PUT', item: [companionItem] });
     store.set(roomUploadAtomFamily(companionFile), { mxc: 'mxc://example.org/pier.png' });
 
@@ -356,13 +354,12 @@ describe('useRoomInputVoice mid-turn mode', () => {
       storeRef.current!.set(stagedList, { type: 'REPLACE', item: rawItem, replacement: encItem });
       return [encItem];
     });
-    const { store, staged, getVoice, startSendSession } = setup('auto', {
+    const { store, getVoice, startSendSession } = setup('auto', {
       encrypted: true,
       stagedList,
       prepareAttachmentsForSend,
     });
     storeRef.current = store;
-    staged.push(rawItem);
     store.set(stagedList, { type: 'PUT', item: [rawItem] });
 
     await act(async () => {
@@ -382,8 +379,7 @@ describe('useRoomInputVoice mid-turn mode', () => {
       encInfo: undefined,
       metadata: { markedAsSpoiler: false, mindroomPasteAttachment: pasteMeta },
     };
-    const { store, staged, getVoice, uploadItem, restoreText, startSendSession } = setup('auto');
-    staged.push(pasteItem);
+    const { store, getVoice, uploadItem, restoreText, startSendSession } = setup('auto');
     store.set(composerUploadItemsAtom(ROOM_ID, undefined), { type: 'PUT', item: [pasteItem] });
     uploadItem.mockImplementation(async (item) => {
       if (item.file === pasteFile) throw new Error('paste upload failed');
@@ -412,7 +408,6 @@ describe('useRoomInputVoice mid-turn mode', () => {
       metadata: { markedAsSpoiler: false },
     };
     const next = setup('auto');
-    next.staged.push(otherItem);
     next.store.set(composerUploadItemsAtom(ROOM_ID, undefined), { type: 'PUT', item: [otherItem] });
     next.uploadItem.mockImplementation(async (item) => {
       if (item.file === otherFile) throw new Error('photo upload failed');

@@ -26,7 +26,7 @@ import {
   captionBoardAtomFamily,
   parkedUploadAtomFamily,
   adoptUploadDraft,
-  uploadRowsForDraft,
+  uploadItemsForDraft,
   captureDraftGeneration,
   composerOfferAtom,
   getBlockedCaptionDraftKey,
@@ -288,7 +288,7 @@ export const useRoomInputAttachments = ({
 
   const visibleOnBoard = useCallback(
     (board: StagedList) =>
-      uploadRowsForDraft(store.get, board, current.current.draftKey).map(({ item }) => item),
+      uploadItemsForDraft(store.get, board, current.current.draftKey),
     [store]
   );
 
@@ -303,7 +303,7 @@ export const useRoomInputAttachments = ({
       const visible =
         targetRoomId === undefined || unclaimedOnly ? visibleOnBoard(board) : store.get(board);
       const staged = unclaimedOnly ? visible.filter((item) => !isAttachmentClaimed(item)) : visible;
-      return { staged, uploads: staged.map(({ file }) => upload(file)) };
+      return { staged };
     };
 
     const append: RoomInputAttachmentAccess['append'] = (targetRoomId, items, scope) => {
@@ -533,7 +533,6 @@ export const useRoomInputAttachments = ({
     deferUpload,
     sendingDeferred: deferUpload && !!pendingUpload,
     maxUploadSize,
-    isClaimed: isAttachmentClaimed,
     getTargetAtom,
     keepNames,
   });
@@ -1026,7 +1025,7 @@ export const useRoomInputAttachments = ({
   const visibleItems = useStableList(
     useAtomValue(
       useMemo(
-        () => atom((get) => uploadRowsForDraft(get, itemsAtom, draftKey).map(({ item }) => item)),
+        () => atom((get) => uploadItemsForDraft(get, itemsAtom, draftKey)),
         [draftKey, itemsAtom]
       )
     )

@@ -643,7 +643,6 @@ type TUploadListAction =
     }
   | { type: 'ADOPT'; items: TUploadItem[]; key: string; caption: boolean }
   | { type: 'CLEAR_CAPTION'; key: string }
-  | { type: 'DELETE'; item: TUploadItem | TUploadItem[] }
   | { type: 'WITHDRAW' | 'DETACH'; files: readonly TUploadContent[] }
   | { type: 'REPLACE'; item: TUploadItem; replacement: TUploadItem }
   | { type: 'RESET' };
@@ -713,12 +712,7 @@ const createUploadListAtom = (): StagedList => {
         updateClaimedItem(action.item.file, action.replacement);
         return;
       }
-      const files =
-        action.type === 'RESET'
-          ? current.map(({ item }) => item.file)
-          : 'files' in action
-            ? action.files
-            : toItems(action.item).map(({ file }) => file);
+      const files = action.type === 'RESET' ? current.map(({ item }) => item.file) : action.files;
       const removed = new Set(files);
       const next = current.filter(({ item }) => !removed.has(item.file));
       if (next.length !== current.length) {
@@ -749,8 +743,10 @@ export const roomIdToUploadItemsAtomFamily = atomFamily((_roomId: string) =>
 export const composerUploadItemsAtom = (roomId: string, view: ConversationDraftView | undefined) =>
   roomIdToUploadItemsAtomFamily(composerStateKey(roomId, composerFileView(view)));
 
-export const uploadRowsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
-  get(board.rows).filter((row) => row.key === undefined || row.key === (key ?? null));
+export const uploadItemsForDraft = (get: Getter, board: StagedList, key: string | undefined) =>
+  get(board.rows).flatMap(({ item, key: target }) =>
+    target === undefined || target === (key ?? null) ? [item] : []
+  );
 
 export type RecoverableReply = ReplySelection & { view?: ConversationDraftView; taken?: true };
 
@@ -973,7 +969,7 @@ export const appThreadDraftsAtom = atom<ReadonlyMap<string, AppThreadDraft>>(new
 
 export const registeredBoardView = (get: Getter, key: string, board: StagedList) => {
   const [, roomId, threadId] = parseDraftKey(key);
-  if (typeof roomId !== 'string' || typeof threadId !== 'string') return undefined;
+  if (typeof roomId !== 'string' || typeof threadId !== 'string' || !threadId) return undefined;
   const owner = voiceComposerKey({ roomId, threadId, threadView: true });
   const app = get(appThreadDraftsAtom).get(owner);
   return (
@@ -1015,10 +1011,7 @@ export const composerOfferAtom = (
       : [];
     const app = threadId ? get(appThreadDraftsAtom).get(owner) : undefined;
     const board = ignore?.board;
-    const boardView =
-      board &&
-      (registered.find((entry) => entry.board === board)?.view ??
-        (app?.board === board ? app.view : undefined));
+    const boardView = board && registeredBoardView(get, draftKey, board);
     if (board && boardView === undefined) return 'busy';
     // Only a return that can bind the caption to surviving files is independent of other boards.
     const returningBoard = adoptingView === undefined && ignore?.files?.size ? board : undefined;
@@ -1049,8 +1042,8 @@ export const composerOfferAtom = (
         const ownReply =
           items === board && replyAtom === ignore?.reply?.atom && reply === ignore.reply.value;
         return (
-          uploadRowsForDraft(get, items, threadId === undefined ? undefined : draftKey).some(
-            ({ item }) => items !== board || !ignore?.files?.has(item.file)
+          uploadItemsForDraft(get, items, threadId === undefined ? undefined : draftKey).some(
+            (item) => items !== board || !ignore?.files?.has(item.file)
           ) ||
           get(items.pendingStaging) ||
           (reply && !ownReply)

@@ -1746,7 +1746,7 @@ describe('RoomInput', () => {
           .props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() });
       return { other, enter };
     };
-    const deferRetry = async () => {
+    const deferRetry = async (target = owner) => {
       const retry = createDeferred<{ event_id: string }>();
       mxState.sendMessage.mockReturnValueOnce(retry.promise);
       let retrying!: Promise<void>;
@@ -1755,7 +1755,7 @@ describe('RoomInput', () => {
         await retrying;
       });
       await act(async () => {
-        retrying = send(owner);
+        retrying = send(target);
       });
       return async (message?: string) =>
         act(async () => {
@@ -1887,33 +1887,21 @@ describe('RoomInput', () => {
   );
 
   it('readopts a file-only SDK retry while the app board keeps its own recovered file', async () => {
-    const { store, mount, sdk, send, board, draft, second } = await recoveredCompact();
+    const { store, mount, sdk, deferRetry, board, draft, second } = await recoveredCompact();
     const surface = { ...sdk, room: createRoom(ROOM_ID), editor: createEditor() };
     const renderer = await mount(surface);
     const sdkBoard = composerUploadItemsAtom(ROOM_ID, sdk.view);
     const sdkItem = createUploadItem(new File(['SDK bytes'], 'sdk-only.txt'));
-    const retry = createDeferred<{ event_id: string }>();
-    let sending!: Promise<void>;
-    onTestFinished(async () => {
-      retry.resolve({ event_id: '$unused-retry' });
-      await sending;
-    });
     await act(async () => {
       store.set(draft, []);
       store.set(sdkBoard, { type: 'PUT', item: sdkItem });
       store.set(roomUploadAtomFamily(sdkItem.file), { mxc: 'mxc://mindroom/sdk-only' });
       stageComposerText('');
     });
-    mxState.sendMessage.mockReturnValueOnce(retry.promise);
-    await act(async () => {
-      sending = send(renderer);
-    });
+    const finishRetry = await deferRetry(renderer);
     expect(sentBodies()).toEqual(['first.txt', 'second.txt', 'sdk-only.txt']);
     await updateRoomInput(renderer, store, { ...surface, threadId: '$other-thread' });
-    await act(async () => {
-      retry.reject(new Error('SDK file refused'));
-      await sending;
-    });
+    await finishRetry('SDK file refused');
     expect(renderer.root.findAllByType(UploadCardRenderer)).toEqual([]);
     await updateRoomInput(renderer, store, surface);
     expect(store.get(board).map(({ file }) => file)).toEqual([second.file]);
@@ -5324,7 +5312,7 @@ describe('RoomInput', () => {
           expect(pending?.abortSession).toBeUndefined();
           act(() => {
             pending!.cancel();
-            store.set(board, { type: 'DELETE', item: cancelled });
+            store.set(board, { type: 'WITHDRAW', files: [cancelled.file] });
           });
           expect(store.get(pendingUploadSendsAtom).size).toBe(0);
         }
@@ -5915,7 +5903,7 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     await act(async () => {
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item: removedItem });
+      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [removedItem.file] });
       const [addedItem] = await createRoomUploadItems([added], createRoom(ROOM_ID, true));
       if (!addedItem) throw new Error('Expected encrypted attachment item');
       stageUploadItems(store, [addedItem], [addedItem.file]);
@@ -7095,7 +7083,7 @@ describe('RoomInput', () => {
       if (change === 'account exit') {
         await act(async () => {
           // The file is removed while its retry is in flight, so only the recording remains.
-          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item });
+          store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [item.file] });
           forgetComposerStateOfSession(store);
         });
       }
@@ -8472,7 +8460,7 @@ describe('RoomInput', () => {
 
       // While the recording uploads, the file is removed, then the view closes.
       await act(async () => {
-        store.set(viewFiles, { type: 'DELETE', item: staged });
+        store.set(viewFiles, { type: 'WITHDRAW', files: [staged.file] });
       });
       await act(async () => {
         renderer.update(composersTree(store, null));
@@ -8508,7 +8496,7 @@ describe('RoomInput', () => {
       // The page moves to another room, and the room's composer, shown again, drops the file.
       await updateRoomInput(renderer, store, { roomId: OTHER_ROOM_ID, keyedRoomSubtree: true });
       await act(async () => {
-        store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item: staged });
+        store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [staged.file] });
       });
       await act(async () => {
         upload.resolve({ content_uri: 'mxc://mindroom/voice' });
@@ -10638,8 +10626,8 @@ describe('RoomInput media compression send and voice invariants', () => {
     const soloGate = createDeferred<{ content_uri: string }>();
     await act(async () => {
       store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), {
-        type: 'DELETE',
-        item: store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)),
+        type: 'WITHDRAW',
+        files: store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)).map(({ file }) => file),
       });
       fileInputState.onDrop?.([solo]);
       await Promise.resolve();
@@ -10721,7 +10709,7 @@ describe('RoomInput media compression send and voice invariants', () => {
 
     store.set(settingsAtom, { mediaCompression: 'balanced', autoZipLargeFiles: true } as never);
     await act(async () => {
-      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'DELETE', item: staged() });
+      store.set(roomIdToUploadItemsAtomFamily(ROOM_ID), { type: 'WITHDRAW', files: [staged().file] });
       fileInputState.onDrop?.([largeJson]);
       await Promise.resolve();
     });

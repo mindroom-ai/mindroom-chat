@@ -35,7 +35,6 @@ export const canZipUploadItem = (item: TUploadItem): boolean =>
 
 export type AttachmentSnapshot = {
   staged: TUploadItem[];
-  uploads: Upload[];
 };
 
 export type AttachmentBatch = ReturnType<typeof claimAttachmentBatch>;
@@ -200,7 +199,7 @@ export const updateClaimedItem = (file: TUploadContent, replacement?: TUploadIte
 export const hasSendableStagedFiles = ({
   staged,
   uploads,
-}: Pick<AttachmentSnapshot, 'staged' | 'uploads'>): boolean => {
+}: { staged: TUploadItem[]; uploads: Upload[] }): boolean => {
   if (staged.length === 0) return false;
   const uploadByFile = new Map(uploads.map((upload) => [upload.file, upload]));
   return staged.some(
@@ -222,6 +221,16 @@ export type RoomInputAttachmentAccess = {
   claim: (items: TUploadItem[], mode?: 'retain-unready') => AttachmentBatch;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
+};
+
+export const missingOnBoard = (
+  target: RoomInputAttachmentAccess,
+  roomId: string,
+  items: readonly TUploadItem[] = []
+): TUploadItem[] => {
+  if (!items.length) return [];
+  const existing = new Set(target.snapshot(roomId).staged.map(({ file }) => file));
+  return items.filter(({ file }) => !existing.has(file));
 };
 
 /** Whether `textContent` references a large-paste marker belonging to any item in `items`. */

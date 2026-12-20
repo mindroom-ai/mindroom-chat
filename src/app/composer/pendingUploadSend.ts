@@ -53,14 +53,13 @@ export const pendingUploadRecoveryWritesAtom = atom<
 export const hasPendingUploadWork = (store: ReturnType<typeof createStore>): boolean =>
   store.get(pendingUploadSendsAtom).size > 0 ||
   store.get(pendingUploadRecoveryWritesAtom).length > 0;
-export const claimedUploadFilesAtom = atom((get) => {
-  const sends = get(pendingUploadSendsAtom).values();
-  const writes = get(pendingUploadRecoveryWritesAtom);
-  return new Set([
-    ...[...sends].flatMap(({ batch }) => get(batch.members).map(({ file }) => file)),
-    ...writes.flatMap(({ batch }) => get(batch.members).map(({ file }) => file)),
-  ]);
-});
+export const claimedUploadFilesAtom = atom((get) =>
+  new Set(
+    [...get(pendingUploadSendsAtom).values(), ...get(pendingUploadRecoveryWritesAtom)].flatMap(
+      ({ batch }) => get(batch.members).map(({ file }) => file)
+    )
+  )
+);
 
 export const claimPendingUpload = (
   store: ReturnType<typeof createStore>,

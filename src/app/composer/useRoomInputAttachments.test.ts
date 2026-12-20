@@ -1186,7 +1186,7 @@ describe('attachment staging ownership', () => {
       ...createUploadItem('failed.txt'),
       prepError: toMatrixUploadError(new Error('preparation failed'), 'create'),
     };
-    const listener = vi.fn(() => access.snapshot());
+    const listener = vi.fn(() => access.snapshot().staged.map(({ file }) => access.upload(file)));
     const unsubscribe = access.subscribe(listener);
     act(() => {
       access.append(ROOM_ID, [item]);
@@ -1195,7 +1195,7 @@ describe('attachment staging ownership', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(listener.mock.results.at(-1)?.value.uploads).toEqual([
+    expect(listener.mock.results.at(-1)?.value).toEqual([
       { file: item.file, status: UploadStatus.Error, error: item.prepError },
     ]);
     listener.mockClear();

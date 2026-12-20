@@ -198,7 +198,7 @@ it('keeps only work, not the large file or a series of empty closed views after 
     { room, batch: claimAttachmentBatch(store, [item]) },
     vi.fn()
   );
-  store.set(files, { type: 'DELETE', item });
+  store.set(files, { type: 'WITHDRAW', files: [item.file] });
   await Promise.resolve();
   expect(store.get(files)).toEqual([]);
   expect(store.get(appThreadDraftsAtom).size).toBe(1);

@@ -320,6 +320,8 @@ export const startDetachedDictationSend = (
       ? undefined
       : spaceThreadsDestinationAtomFamily(ownerKey);
   const isDeferredSend = Boolean(ask || input.deferredDraft);
+  const mergeWithDraft = (text: string) =>
+    mergeDictatedDoc(input.docSnapshot, text, input.savedSelection, input.pendingMarks);
   let batch = input.batch;
   let createdThreadId: string | undefined;
   let aborted = false;
@@ -609,12 +611,7 @@ export const startDetachedDictationSend = (
       return;
     }
 
-    const scratch = mergeDictatedDoc(
-      input.docSnapshot,
-      result.text,
-      input.savedSelection,
-      input.pendingMarks
-    );
+    const scratch = mergeWithDraft(result.text);
     const mergedFallback = structuredClone(scratch.children);
     const blockedCommand = detectBlockedSlashCommand(scratch.children);
     if (blockedCommand) {
@@ -793,12 +790,7 @@ export const startDetachedDictationSend = (
       return markFailed(VOICE_SEND_FALLBACK_ERROR);
     }
 
-    const scratch = mergeDictatedDoc(
-      input.docSnapshot,
-      voiceAudio.missingAudioPartialText ?? '',
-      input.savedSelection,
-      input.pendingMarks
-    );
+    const scratch = mergeWithDraft(voiceAudio.missingAudioPartialText ?? '');
     const mergedFallback = structuredClone(scratch.children);
     const blockedCommand = detectBlockedSlashCommand(scratch.children);
     if (blockedCommand) {
@@ -971,12 +963,7 @@ export const startDetachedDictationSend = (
   function insertPartial() {
     if (!isLive() || currentEntry.status !== 'failed') return;
     const { text } = session.takePartialText();
-    const scratch = mergeDictatedDoc(
-      input.docSnapshot,
-      text,
-      input.savedSelection,
-      input.pendingMarks
-    );
+    const scratch = mergeWithDraft(text);
     restoreAndSettle(structuredClone(scratch.children));
   }
 
