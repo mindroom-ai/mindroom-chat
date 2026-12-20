@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import {
+  type EditRevisionFloor,
   detachedEditHint,
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
@@ -175,13 +176,13 @@ export const createThreadOpenTargetSession = ({
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
     const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
     if (!saved) return false;
-    if (saved.withheld) return 'withheld' as const;
+    if ('floor' in saved) return saved.floor;
     if (!indexed) return showReply(id, saved.event, saved.permits);
     if (!saved.permits(indexed)) return false;
     showTarget(indexed);
     return true;
   };
-  const showExact = async (id: string, indexed?: MatrixEvent) => {
+  const showExact = async (id: string, indexed?: MatrixEvent, floor?: EditRevisionFloor) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
@@ -198,7 +199,15 @@ export const createThreadOpenTargetSession = ({
       return false;
     if (!belongsToThread(raw)) return false;
     if (indexed) {
-      const permits = await resolveIndexedServerRevision(mx, room, lease, indexed, raw, current);
+      const permits = await resolveIndexedServerRevision(
+        mx,
+        room,
+        lease,
+        indexed,
+        raw,
+        current,
+        floor
+      );
       if (!permits?.()) return false;
       showTarget(indexed);
       return true;
@@ -237,9 +246,10 @@ export const createThreadOpenTargetSession = ({
         if (indexed) {
           if (retained) {
             const saved = await showSaved(id, indexed);
+            if (saved === true) return true;
             return (
-              saved !== 'withheld' &&
-              (saved || (await showExact(id, indexed)) || readRows().some(isVisibleTarget))
+              (await showExact(id, indexed, saved || undefined)) ||
+              (!saved && readRows().some(isVisibleTarget))
             );
           }
           showTarget(indexed);
@@ -283,7 +293,7 @@ export const createThreadOpenTargetSession = ({
       (room.getKnownEvent(id) === event || room.findTimelineEventById(id) === event);
     const saved = await readSaved(id, current, event);
     if (projection !== revision || !isCurrentThreadOpen()) return;
-    if (saved && !saved.withheld && saved.permits(event) && isVisibleTarget(event)) {
+    if (saved && !('floor' in saved) && saved.permits(event) && isVisibleTarget(event)) {
       showTarget(event);
       notifyEventsChanged();
     } else releaseProjection();

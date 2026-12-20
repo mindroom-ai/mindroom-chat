@@ -873,7 +873,10 @@ it.each([
   'new standalone online reopen',
   'new bundle offline reopen',
   'unreceipted standalone offline reopen',
-  'unreceipted standalone online reopen',
+  'unreceipted standalone with exact original online reopen',
+  'unreceipted bundle with exact same edit online reopen',
+  'unreceipted bundle with exact newer edit online reopen',
+  'unreceipted bundle with exact earlier edit online reopen',
   'unobserved edit reopen',
   'redacted edit reopen',
   'redacted edit with saved bundle reopen',
@@ -899,8 +902,10 @@ it.each([
   const scopedKnown = mode.includes('scoped known');
   const onlineReopen = mode.includes('online');
   const standalone = mode.includes('standalone');
-  const newSaved = standalone || mode.startsWith('new bundle');
-  const missingReceipt = mode.startsWith('unreceipted');
+  const missingReceipt = mode.startsWith('unreceipted') || mode.startsWith('withdrawn with exact');
+  const newSaved = standalone || missingReceipt || mode.startsWith('new bundle');
+  const exactSame = mode.includes('exact same edit');
+  const exactNewer = mode.includes('exact newer edit');
   const survivingBundle = mode.includes('with saved bundle');
   const scrubbedEdit = mode.startsWith('redacted edit');
   const scrubbedOriginal = mode.startsWith('redacted original');
@@ -909,7 +914,7 @@ it.each([
   const hiddenReopen =
     mode.startsWith('withdrawn') ||
     scrubbedOriginal ||
-    missingReceipt ||
+    (missingReceipt && !exactSame && !exactNewer) ||
     mode === 'unobserved edit reopen';
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
@@ -952,6 +957,15 @@ it.each([
       content: {
         ...edit.content,
         'm.new_content': { ...older.content, body: 'Earlier saved edit' },
+      },
+    };
+    const latestEdit: IEvent = {
+      ...edit,
+      event_id: '$latest-context-edit',
+      origin_server_ts: 5,
+      content: {
+        ...edit.content,
+        'm.new_content': { ...older.content, body: 'Latest exact edit' },
       },
     };
     const withEdit = (revision: IEvent) => ({
@@ -1117,6 +1131,14 @@ it.each([
         if (!missingReceipt) {
           const grant = await captureRecallObservation(sessionId, mx, room);
           await recordRecallSync(sessionId, room.roomId, grant.forEvents([edit]));
+        } else {
+          const { generation } = await captureRecallObservation(sessionId, mx, room);
+          expect(
+            await filterRecallObservations(sessionId, room.roomId, generation, [
+              '$older',
+              edit.event_id,
+            ])
+          ).toEqual(new Set(['$older']));
         }
         expect(displayed.getContent().body).toBe('Context reply');
         expect(timelines.findEventById(edit.event_id)).toBeUndefined();
@@ -1151,7 +1173,11 @@ it.each([
       }
       connectivity.onLine = onlineReopen;
       expect(room.findTimelineEventById('$older')).toBe(displayed);
-      if (exactReopen || mode === 'withdrawn reopen' || mode === 'linked reopen') {
+      if (
+        (exactReopen && !missingReceipt) ||
+        mode.startsWith('withdrawn') ||
+        mode === 'linked reopen'
+      ) {
         await revokeRecallAccess(sessionId, room.roomId);
       }
       if (mode === 'redacted edit without edit receipt reopen') {
@@ -1165,15 +1191,21 @@ it.each([
           ])
         ).toEqual(new Set(['$older']));
       }
-      if (missingReceipt && onlineReopen) fetch.mockResolvedValue(older);
       if (mode === 'withdrawn with exact denial online reopen') {
         fetch.mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
       } else if (mode === 'withdrawn with exact connection error online reopen') {
         fetch.mockRejectedValue(new ConnectionError('Offline despite navigator.onLine'));
       } else if (exactReopen) {
-        fetch.mockResolvedValue(
-          exactEarlierBundle ? withEdit(olderEdit) : scrubbedEdit ? withEdit(edit) : older
-        );
+        const serverEdit = exactNewer
+          ? latestEdit
+          : exactSame
+            ? edit
+            : exactEarlierBundle || mode.includes('exact earlier edit')
+              ? olderEdit
+              : scrubbedEdit
+                ? edit
+                : undefined;
+        fetch.mockResolvedValue(serverEdit ? withEdit(serverEdit) : older);
       }
       if (mode === 'edited reopen' || mode === 'unobserved edit reopen') {
         displayed.makeReplaced(new MatrixEvent(edit));
@@ -1189,8 +1221,9 @@ it.each([
         // Wait for the access check before asserting that an unauthorized row stayed hidden.
         await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
       }
-      const body =
-        survivingBundle || exactEarlierBundle
+      const body = exactNewer
+        ? 'Latest exact edit'
+        : survivingBundle || exactEarlierBundle
           ? 'Earlier saved edit'
           : mode === 'edited reopen' || newSaved
             ? 'Edited context reply'
@@ -1198,6 +1231,7 @@ it.each([
       if (hiddenReopen) {
         expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
         expect(view.highlight()).toBeFalsy();
+        if (missingReceipt) expect(displayed.replacingEvent()).toBeNull();
       } else {
         await waitForView(() => expect(view?.highlight()).toBe('$older'));
         expect(view.bodies()).toEqual(['Placeholder root', body, 'Live reply']);
@@ -1226,7 +1260,11 @@ it.each([
       else expect(fetch).not.toHaveBeenCalled();
       expect(room.getKnownEvent('$older')).toBeUndefined();
       expect(room.findTimelineEventById('$older')).toBe(displayed);
-      if (scrubbedEdit || (newSaved && !missingReceipt)) {
+      if (scrubbedEdit || (newSaved && !hiddenReopen)) {
+        if (exactSame || exactNewer)
+          expect(displayed.replacingEvent()?.getId()).toBe(
+            exactNewer ? latestEdit.event_id : edit.event_id
+          );
         expect(
           getLatestMessageContent(displayed, getEditedEvent('$older', displayed, timelines)).body
         ).toBe(body);
