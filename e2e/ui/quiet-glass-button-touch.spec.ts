@@ -580,6 +580,7 @@ for (const phone of [false, true]) {
         });
         const actions = selection.getByRole('button');
         await expect(actions).toHaveCount(3);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
         expect((await bounds(selection)).height).toBe(36);
         expect((await buttonFace(actions.first())).height).toBe(28);
         await expectFullBlockHits(actions);
@@ -588,12 +589,22 @@ for (const phone of [false, true]) {
           node.style.maxInlineSize = '120px';
         });
         for (const zoom of [PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MIN]) {
-          await setInlinePageZoom(page, zoom);
-          expect((await bounds(actions.last())).top).toBeGreaterThan(
-            (await bounds(actions.first())).bottom
-          );
-          await expectFullBlockHits(actions);
-          await expectNoCompetingHits(actions);
+          await test.step(`wrapped selection at ${zoom}% Page Zoom`, async () => {
+            await setInlinePageZoom(page, zoom);
+            await expect
+              .poll(
+                async () => (await bounds(actions.last())).top - (await bounds(actions.first())).bottom
+              )
+              .toBeGreaterThan(0);
+            expect(
+              await draft.evaluate((node) => {
+                const range = window.getSelection();
+                return range !== null && !range.isCollapsed && node.contains(range.anchorNode);
+              })
+            ).toBe(true);
+            for (const action of await actions.all()) await expectBoxedHits(action);
+            await expectNoCompetingHits(actions);
+          });
         }
       });
 
