@@ -95,6 +95,17 @@ const PASTE_MARKER_ATTRIBUTES = [
  * the paste attachment markers the composer writes. Styles, URL schemes and the link
  * transformers stay the base rules'.
  */
+/** The renderer discards these elements together with their text. */
+export const nonTextTags = [
+  'style',
+  'script',
+  'textarea',
+  'option',
+  'noscript',
+  'iframe',
+  'mx-reply',
+];
+
 export const customHtmlSanitizerPolicy: {
   allowedTags: string[];
   allowedAttributes: Record<string, string[]>;
@@ -348,7 +359,7 @@ const buildOptions = ({
       policy?.transformTags
     ),
     // Reply fallbacks (MSC2781) and executable or invisible content are dropped with their text.
-    nonTextTags: ['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'mx-reply'],
+    nonTextTags,
     // An image left without a source (`mxc://`, or what `imageSource` returned) is dropped.
     exclusiveFilter: (frame) => {
       // sanitize-html stores a renamed tag on frame.name and keeps the original on frame.tag.

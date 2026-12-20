@@ -736,6 +736,44 @@ describe('CommandPalette', () => {
     ]);
   });
 
+  it.each([false, true])(
+    'prefers server hits unless a history action was selected (%s)',
+    async (explicit) => {
+      const settings = vi.fn();
+      const useRecall: React.ComponentProps<typeof CommandPalette>['useRecall'] = (query) =>
+        query
+          ? {
+              items: [],
+              notes: [],
+              actions: [
+                {
+                  id: 'recall-settings',
+                  kind: 'action',
+                  title: 'History search settings',
+                  onSelect: settings,
+                },
+              ],
+            }
+          : undefined;
+      setMessages({ status: 'loading' });
+      const props = { initialTab: 'messages' as const, useRecall };
+      const renderer = renderPalette(props);
+      await type(renderer, 'walrus');
+      expect(selectedId(renderer)).toBeUndefined();
+      await press(renderer, 'Enter');
+      expect(settings).not.toHaveBeenCalled();
+      if (explicit) await press(renderer, 'ArrowDown');
+
+      const hit = messageHit(1);
+      setMessages({ status: 'done', items: [hit] });
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(selectedId(renderer)).toBe(explicit ? 'recall-settings' : hit.id);
+      await press(renderer, 'Enter');
+      expect(settings).toHaveBeenCalledTimes(explicit ? 1 : 0);
+      expect(hit.onSelect).toHaveBeenCalledTimes(explicit ? 0 : 1);
+    }
+  );
+
   it('ends the messages with See all results, which opens the search page', async () => {
     const requestClose = vi.fn();
     const renderer = renderPalette({ initialTab: 'messages', requestClose });

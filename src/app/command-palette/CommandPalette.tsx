@@ -403,11 +403,23 @@ export function CommandPalette({
     () => visibleSections.flatMap((section) => section.items),
     [visibleSections]
   );
-  const selectedIndex = getCommandPaletteHighlightIndex(
+  const highlightIndex = getCommandPaletteHighlightIndex(
     visibleItems.map((item) => item.id),
     highlight.id,
     highlight.index
   );
+  const highlightedId = visibleItems[highlightIndex]?.id;
+  const isHistoryAction = (id?: string) => recall?.actions.some((item) => item.id === id);
+  const implicitAction = highlightedId !== highlight.id && isHistoryAction(highlightedId);
+  const matchIndex = implicitAction
+    ? visibleItems.findIndex((item) => item.kind !== 'search-page' && !isHistoryAction(item.id))
+    : -1;
+  const selectedIndex =
+    matchIndex >= 0
+      ? matchIndex
+      : implicitAction && tab !== 'threads' && messages.status === 'loading'
+        ? -1
+        : highlightIndex;
   const selectedItem = visibleItems[selectedIndex];
 
   useEffect(() => {
@@ -538,7 +550,8 @@ export function CommandPalette({
       const count = visibleItems.length;
       if (count === 0) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      const next = (Math.max(selectedIndex, 0) + step + count) % count;
+      const next =
+        selectedIndex < 0 ? (step > 0 ? 0 : count - 1) : (selectedIndex + step + count) % count;
       setHighlight({ id: visibleItems[next]?.id, index: next });
       return;
     }

@@ -307,7 +307,7 @@ export function createRecallMeaning(
       state: state ?? (!navigator.onLine ? ('unavailable' as const) : undefined),
       count,
       cacheLimited,
-      ready: !!provider,
+      ready: active(),
     }),
     query: async (text: string, signal: AbortSignal) => {
       const atStart = provider;

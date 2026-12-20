@@ -74,7 +74,8 @@ it('skips controls and does not index markup or hidden payloads', () => {
   });
   const formatted = event('$formatted', 'Fallback should not win', {
     format: 'org.matrix.custom.html',
-    formatted_body: '<mx-reply>Quote</mx-reply><b>Visible</b><script>Not a message</script>',
+    formatted_body:
+      '<mx-reply>Quote</mx-reply><b>Visible</b><script>Not a message</script><textarea>hidden marker</textarea><option>hidden marker</option>',
   });
   expect(projectRecallMessage(room, control, [], undefined, new Set())).toBeUndefined();
   expect(projectRecallMessage(room, notice, [], undefined, new Set())).toBeUndefined();
@@ -302,7 +303,8 @@ const externalNotes = {
   msgtype: 'm.notice',
   body: `Release notes\n\nTranscript (Others are unidentified, not the recorder):\n\nOthers: ${turn}`,
   format,
-  formatted_body: '<p>Release notes</p>',
+  formatted_body:
+    '<textarea>quartz</textarea><option>quartz</option><noscript>quartz</noscript><iframe>quartz</iframe><p>Release notes</p><span hidden>quartz</span>',
   [CALL_NOTES_KEY]: { call_id: 'call-1' },
   [CALL_TRANSCRIPT_KEY]: {
     ...transcript,

@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
   readRecallVectorBlock,
   writeRecallVectors,
@@ -39,6 +44,8 @@ const testProvider = (embed: RecallProvider['embed']): RecallProvider => ({
   maxBatch: 4,
   embed,
 });
+const { recallRuntime } = vi.hoisted(() => ({ recallRuntime: vi.fn() }));
+vi.mock('./RecallFeature', () => ({ useRecallRuntime: recallRuntime }));
 vi.mock('../event-store/cache/recallVectorRepository', () => ({
   readRecallVectorBlock: vi.fn(),
   writeRecallVectors: vi.fn(),
@@ -51,6 +58,64 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetAllMocks();
+});
+
+it('sends only the latest offline question on reconnect, not on indexing revisions', async () => {
+  vi.useFakeTimers();
+  const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  const mx = createClient({ baseUrl: 'https://matrix.example' });
+  const meaning = createRuntime(() => true);
+  const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
+  const Probe = ({ query }: { query: string }) => {
+    useCommandPaletteRecall(query, true, false);
+    return null;
+  };
+  const view = (query: string, revision: number) => {
+    recallRuntime.mockReturnValue({ runtime: { meaning }, revision });
+    return createElement(
+      MemoryRouter,
+      null,
+      createElement(MatrixClientProvider, { value: mx }, createElement(Probe, { query }))
+    );
+  };
+  let renderer: ReturnType<typeof create> | undefined;
+  try {
+    meaning.ready(testProvider(embed));
+    act(() => {
+      renderer = create(view('', 0));
+    });
+    act(() => {
+      connected.mockReturnValue(false);
+      window.dispatchEvent(new Event('offline'));
+      renderer?.update(view('earlier question', 1));
+    });
+    act(() => renderer?.update(view('current question', 1)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(embed).not.toHaveBeenCalled();
+    act(() => {
+      connected.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      renderer?.update(view('current question', 2));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    act(() => renderer?.update(view('current question', 3)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(embed).toHaveBeenCalledExactlyOnceWith(
+      'query',
+      ['current question'],
+      expect.any(AbortSignal),
+      expect.any(Function)
+    );
+  } finally {
+    act(() => renderer?.unmount());
+    meaning.stop();
+  }
 });
 
 it('does not dispatch a query after the account revokes consent', async () => {
@@ -213,7 +278,8 @@ it.each(['native', 'external'])(
             is_falling_back: true,
             'm.in_reply_to': { event_id: '$call' },
           },
-          formatted_body: '<p>Visible notes</p>',
+          formatted_body:
+            '<textarea>hidden marker</textarea><option>hidden marker</option><noscript>hidden marker</noscript><iframe>hidden marker</iframe><p>Visible notes</p><span aria-hidden="true">hidden marker</span>',
           [CALL_NOTES_KEY]: { call_id: 'call-1' },
           [CALL_TRANSCRIPT_KEY]: source === 'native' ? call : { ...call, source },
         },

@@ -36,7 +36,7 @@ import { CANVAS_RESPONSE_KEY } from '../messages/canvas/canvasMessages';
 import { withTextBodyHtmlFallback } from '../messages/content/textBodyHtmlFallback';
 import { getFormattedMessageBody, getMediaCaption } from '../messages/content/bodyUrls';
 import { PASTE_MARKER_ATTRIBUTE } from '../messages/pasteAttachments';
-import { customHtmlSanitizerPolicy } from '../rich-text/sanitize';
+import { customHtmlSanitizerPolicy, nonTextTags } from '../rich-text/sanitize';
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isJoined } from '../matrix/state/roomList';
@@ -96,7 +96,8 @@ const visibleHtml = (nodes: readonly ChildNode[], tools: boolean) => {
     },
     element: ({ name, attribs, children: nodes }, context, children) => {
       if (
-        ['mx-reply', 'script', 'style', 'template'].includes(name) ||
+        nonTextTags.includes(name) ||
+        name === 'template' ||
         customHtmlSanitizerPolicy.allowedTags.includes(name) ||
         PASTE_MARKER_ATTRIBUTE in attribs ||
         'hidden' in attribs ||

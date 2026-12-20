@@ -68,6 +68,16 @@ it('rejects disabled and unpinned status and never falls back', async () => {
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('rejects a mismatched v1 input limit during inspection without sending any text', async () => {
+  const { route, send, signal } = fixture();
+  const response = Response.json({ ...capability, maxCharsPerText: 799 });
+  responseTargetKeys.set(response, origin);
+  send.mockResolvedValueOnce(response);
+  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[1]).toMatchObject({ method: 'GET' });
+});
+
 it('pins the advertised signature and rejects width drift and malformed base64', async () => {
   const { route, send, signal } = fixture();
   const candidate = await inspectRecallServer(route, origin, signal, () => true);

@@ -134,7 +134,7 @@ export async function inspectRecallServer(
     signature.length > 512 ||
     (dimensions !== null && !validDimensions(dimensions)) ||
     !boundedInteger(maxTextsPerRequest, 16) ||
-    !boundedInteger(maxCharsPerText, MAX_RECALL_CHARS) ||
+    maxCharsPerText !== MAX_RECALL_CHARS ||
     !boundedInteger(maxRequestBytes, MAX_RECALL_REQUEST) ||
     !boundedInteger(maxResponseBytes, MAX_RECALL_RESPONSE)
   )
