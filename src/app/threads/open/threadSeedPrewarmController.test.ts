@@ -199,6 +199,27 @@ describe('threadSeedPrewarmController cache-only seeds', () => {
   );
 });
 
+it('clears a published prewarm seed before the engine starts', async () => {
+  const mx = createClient({
+    baseUrl: 'https://seed.example.org',
+    userId: '@alice:seed.example.org',
+  });
+  const room = new SdkRoom(ROOM_ID, mx, '@alice:seed.example.org');
+  mx.store.storeRoom(room);
+  const engine = createSyncEngine({ mx });
+  try {
+    await saveThreadEventsToCache(engine.sessionId, ROOM_ID, THREAD_ID, [rawReply('$seed', 1)]);
+    await renderPrewarm(mx, room, engine);
+    expect(getThreadOpenSeedSnapshot(room, THREAD_ID).map((event) => event.getId())).toEqual([
+      '$seed',
+    ]);
+    await engine.offline.clear(ROOM_ID);
+    expect(getThreadOpenSeedSnapshot(room, THREAD_ID)).toEqual([]);
+  } finally {
+    engine.stop();
+  }
+});
+
 it('does not publish a held seed read after room clear', async () => {
   const mx = createClient({
     baseUrl: 'https://seed.example.org',
