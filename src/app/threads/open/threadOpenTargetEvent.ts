@@ -7,7 +7,10 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { readDetachedCachedEvent } from '../../event-store/cache/detachedCachedEvent';
+import {
+  readDetachedCachedEvent,
+  resolveIndexedServerRevision,
+} from '../../event-store/cache/detachedCachedEvent';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -53,7 +56,7 @@ export const createThreadOpenTargetSession = ({
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
-  const lease = sessionId && captureCacheStoreWriteLease(sessionId, room.roomId);
+  const lease = sessionId ? captureCacheStoreWriteLease(sessionId, room.roomId) : undefined;
   const leased = () => !lease || isCacheStoreWriteLeaseCurrent(lease);
   const canQueue = () => isCurrentThreadOpen() && canQueueTarget();
   const queue = (id: string) => {
@@ -99,6 +102,8 @@ export const createThreadOpenTargetSession = ({
       return indexed;
     return undefined;
   };
+  const targetCurrent = (id: string, indexed?: MatrixEvent) => () =>
+    indexed ? findIndexedTarget(id) === indexed : canShowDetached(id);
   const showReply = (id: string, target: MatrixEvent, permits: (event: MatrixEvent) => boolean) => {
     if (!leased() || !permits(target) || !isVisibleTarget(target)) return false;
 
@@ -120,18 +125,14 @@ export const createThreadOpenTargetSession = ({
     return leased() && (room.getKnownEvent(id) === reply || !!room.findTimelineEventById(id));
   };
 
-  const showSaved = async (id: string) => {
+  const showSaved = async (id: string, indexed?: MatrixEvent) => {
     if (!sessionId || !lease) return false;
-    const indexed = navigator.onLine === false ? findIndexedTarget(id) : undefined;
-    const current = indexed
-      ? () => navigator.onLine === false && findIndexedTarget(id) === indexed
-      : () => canShowDetached(id);
     const saved = await readDetachedCachedEvent(
       mx,
       room,
       lease,
       id,
-      current,
+      targetCurrent(id, indexed),
       () => loadCachedThreadEvent(sessionId, room.roomId, threadId, id),
       indexed
     );
@@ -141,12 +142,12 @@ export const createThreadOpenTargetSession = ({
     showDetachedTarget(indexed);
     return true;
   };
-  const showExact = async (id: string) => {
-    const current = () => canShowDetached(id);
+  const showExact = async (id: string, indexed?: MatrixEvent) => {
+    const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
-    if (error instanceof ConnectionError) return showSaved(id);
+    if (error instanceof ConnectionError) return !indexed && showSaved(id);
     if (
       error ||
       !raw ||
@@ -163,6 +164,12 @@ export const createThreadOpenTargetSession = ({
       relation.event_id !== threadId
     )
       return false;
+    if (indexed) {
+      const permits = await resolveIndexedServerRevision(mx, room, lease, indexed, raw, current);
+      if (!permits?.()) return false;
+      showDetachedTarget(indexed);
+      return true;
+    }
     const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
     return !hydrateError && showReply(id, target, current);
   };
@@ -182,6 +189,8 @@ export const createThreadOpenTargetSession = ({
     const thread = room.getThread(threadId);
     const timelineSet = thread?.getUnfilteredTimelineSet();
     if (thread && timelineSet) {
+      // The SDK returns an indexed timeline without requesting fresh context.
+      const retained = !!timelineSet.findEventById(id);
       const [error] = await to(mx.getEventTimeline(timelineSet, id));
       if (!isCurrentThreadOpen()) return false;
       if (!error) notifyEventsChanged();
@@ -193,6 +202,12 @@ export const createThreadOpenTargetSession = ({
       ) {
         const indexed = findIndexedTarget(id);
         if (indexed) {
+          if (retained)
+            return (
+              (await showSaved(id, indexed)) ||
+              (await showExact(id, indexed)) ||
+              readRows().some(isVisibleTarget)
+            );
           showDetachedTarget(indexed);
           return true;
         }
@@ -213,7 +228,8 @@ export const createThreadOpenTargetSession = ({
     loadCached: async () => {
       if (!targetId || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
-      if (navigator.onLine === false && (await showSaved(targetId))) queue(targetId);
+      if (navigator.onLine === false && (await showSaved(targetId, findIndexedTarget(targetId))))
+        queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = await load();

@@ -13,6 +13,7 @@ describe('createThreadOpenTargetSession', () => {
     const root = makeEvent('$root', { isThreadRoot: true });
     const threadTimeline = makeTimeline([]);
     const threadTimelineSet = {
+      findEventById: () => undefined,
       getLiveTimeline: () => threadTimeline,
     };
     const thread = {
