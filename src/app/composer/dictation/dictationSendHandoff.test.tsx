@@ -2728,9 +2728,13 @@ describe('dictationSendHandoff', () => {
         attachments,
         sessions: { startSendSession, restoreText: vi.fn() },
       });
-      if (adopted && attachments.board) store.set(attachments.board, {
-        type: 'ADOPT', key: input.draftKey, items: [placeholder, readyItem], caption: true,
-      });
+      if (adopted && attachments.board)
+        store.set(attachments.board, {
+          type: 'ADOPT',
+          key: input.draftKey,
+          items: [placeholder, readyItem],
+          caption: true,
+        });
       handoffComposerDictationSend({
         ...input,
         recovery: adopted

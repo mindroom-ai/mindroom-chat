@@ -56,8 +56,13 @@ export const captureAdoptedUploadRecovery = (
     : undefined;
 };
 
-export const companionRemainder = (batch: AttachmentBatch | undefined, externalVoice?: TUploadContent) =>
-  (batch?.items ?? []).filter(({ file, originalFile }) => file !== externalVoice && originalFile !== externalVoice);
+export const companionRemainder = (
+  batch: AttachmentBatch | undefined,
+  externalVoice?: TUploadContent
+) =>
+  (batch?.items ?? []).filter(
+    ({ file, originalFile }) => file !== externalVoice && originalFile !== externalVoice
+  );
 
 /** Rollback before or after delivery starts. Non-batch text keeps its usual restore path. */
 export const settleUploadDraft = (

@@ -1,4 +1,4 @@
-import { atom, type createStore, type Getter } from 'jotai';
+import { atom, type Atom, type createStore, type Getter } from 'jotai';
 import type { IContent, MatrixError } from 'matrix-js-sdk';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
@@ -37,7 +37,19 @@ export type AttachmentSnapshot = {
   staged: TUploadItem[];
 };
 
-export type AttachmentBatch = ReturnType<typeof createAttachmentBatch>;
+export type AttachmentBatch = {
+  members: Atom<TUploadItem[]>;
+  origin?: RoomInputAttachmentAccess;
+  readonly items: TUploadItem[];
+  readonly sendItems: TUploadItem[];
+  pastes: TUploadItem[];
+  active: () => boolean;
+  update: (items: TUploadItem[]) => void;
+  retainPrepared: (files: ReadonlySet<TUploadContent>) => void;
+  reclaim: (excluding: TUploadContent) => AttachmentBatch;
+  replace: (file: TUploadContent, replacement?: TUploadItem) => void;
+  settle: () => void;
+};
 
 type BatchMember = { item: TUploadItem; rollbackOnly?: boolean; bound?: boolean };
 // A companion capture enrolls only ready files and the exact caption's rollback remainder.
@@ -143,9 +155,14 @@ export const claimAttachmentBatch = (
   companions?: CompanionCapture
 ): AttachmentBatch => {
   const key = companions?.captionKey;
-  const boundFiles = key !== undefined && origin?.board
-    ? new Set(store.get(origin.board.rows).flatMap((row) => row.key === key && row.caption ? [row.item.file] : []))
-    : undefined;
+  const boundFiles =
+    key !== undefined && origin?.board
+      ? new Set(
+          store
+            .get(origin.board.rows)
+            .flatMap((row) => (row.key === key && row.caption ? [row.item.file] : []))
+        )
+      : undefined;
   const members = items.flatMap((item): BatchMember[] => {
     if (!companions) return [{ item }];
     const bound = boundFiles?.has(item.file);
@@ -159,7 +176,7 @@ const createAttachmentBatch = (
   store: ReturnType<typeof createStore>,
   initial: BatchMember[],
   origin?: RoomInputAttachmentAccess
-) => {
+): AttachmentBatch => {
   const entries = atom(initial);
   const members = atom((get) => get(entries).map(({ item }) => item));
   let active = true;
@@ -177,7 +194,7 @@ const createAttachmentBatch = (
       notify();
     }
   };
-  const batch = {
+  const batch: AttachmentBatch = {
     members,
     origin,
     active: () => active,
@@ -196,23 +213,30 @@ const createAttachmentBatch = (
       update(next.map((item) => ({ ...current.get(item.file), item })));
     },
     retainPrepared: (files: ReadonlySet<TUploadContent>) => {
-      update(store.get(entries).flatMap((entry) => files.has(entry.item.file)
-        ? [entry]
-        : entry.bound ? [{ ...entry, rollbackOnly: true }] : []));
+      update(
+        store
+          .get(entries)
+          .flatMap((entry) =>
+            files.has(entry.item.file)
+              ? [entry]
+              : entry.bound
+                ? [{ ...entry, rollbackOnly: true }]
+                : []
+          )
+      );
     },
-    reclaim: (excluding: TUploadContent): AttachmentBatch => createAttachmentBatch(
-      store, store.get(entries).filter(({ item }) => item.file !== excluding), batch.origin
-    ),
+    reclaim: (excluding) =>
+      createAttachmentBatch(
+        store,
+        store.get(entries).filter(({ item }) => item.file !== excluding),
+        batch.origin
+      ),
     replace: (file: TUploadContent, replacement?: TUploadItem) => {
       const current = store.get(entries);
       if (current.some(({ item }) => item.file === file))
         update(
           current.flatMap((entry) =>
-            entry.item.file !== file
-              ? entry
-              : replacement
-                ? { ...entry, item: replacement }
-                : []
+            entry.item.file !== file ? entry : replacement ? { ...entry, item: replacement } : []
           )
         );
     },

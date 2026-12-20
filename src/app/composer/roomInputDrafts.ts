@@ -1073,7 +1073,9 @@ export const composerOfferAtom = (
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   hasPendingUploadWork(store) ||
-  [...parkedUploadAtomFamily.getParams()].some((key) => store.get(parkedUploadAtomFamily(key))?.items.length) ||
+  [...parkedUploadAtomFamily.getParams()].some(
+    (key) => store.get(parkedUploadAtomFamily(key))?.items.length
+  ) ||
   store.get(liveCaptureAtom) !== undefined ||
   store.get(pendingVoiceSendDraftAtom) !== undefined ||
   store.get(captureDiscardsInFlightAtom) > 0 ||

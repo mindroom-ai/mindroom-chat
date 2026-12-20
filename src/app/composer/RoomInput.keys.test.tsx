@@ -268,39 +268,43 @@ vi.mock('../matrix/send/roomInputUploadPreparation', async (importOriginal) => (
   createRoomUploadItems: vi.fn(),
 }));
 vi.mock('./useRoomInputAttachments', () => ({
-  useRoomInputAttachments: ({ roomId }: { roomId: string }) => ({
-    itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
-    access: {
-      snapshot: () => ({ staged: state.staged }),
-      remove: (_roomId: string, files: TUploadContent[]) => {
-        state.staged = state.staged.filter((item) => !files.includes(item.file));
+  useRoomInputAttachments: ({ roomId }: { roomId: string }) => {
+    const store = useStore();
+    return {
+      itemsAtom: composerUploadItemsAtom(roomId, useConversationDraftView()),
+      access: {
+        snapshot: () => ({ staged: state.staged }),
+        remove: (_roomId: string, files: TUploadContent[]) => {
+          state.staged = state.staged.filter((item) => !files.includes(item.file));
+        },
+        protectPasteItems: () => () => {},
+        upload: (file: TUploadContent) => state.uploads.find((upload) => upload.file === file),
+        claim: (items: TUploadItem[], companions?: Parameters<typeof claimAttachmentBatch>[3]) =>
+          claimAttachmentBatch(store, items, undefined, companions),
+        release: () => {},
+        append: () => {},
+        subscribe: () => () => {},
       },
-      protectPasteItems: () => () => {},
-      upload: (file: TUploadContent) => state.uploads.find((upload) => upload.file === file),
-      claim: claimAttachmentBatch.bind(null, useStore()),
-      release: () => {},
-      append: () => {},
-      subscribe: () => () => {},
-    },
-    board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
-    hasVisibleFiles: () => state.staged.length > 0,
-    hasSendableFiles: hasSendableStagedFiles({
-      staged: state.staged,
-      uploads: state.uploads,
-    }),
-    dropZoneVisible: false,
-    onEditorChange: vi.fn(),
-    onPaste: vi.fn(),
-    pickFiles: vi.fn(),
-    lostPastes: false,
-    dismissLostPastes: vi.fn(),
-    settlePastes: () => true,
-    isPreparing: state.isPreparing,
-    isPreparingNow: () => state.isPreparing,
-    captionOnAnotherBoard: false,
-    captionOnAnotherBoardNow: () => false,
-    prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
-  }),
+      board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
+      hasVisibleFiles: () => state.staged.length > 0,
+      hasSendableFiles: hasSendableStagedFiles({
+        staged: state.staged,
+        uploads: state.uploads,
+      }),
+      dropZoneVisible: false,
+      onEditorChange: vi.fn(),
+      onPaste: vi.fn(),
+      pickFiles: vi.fn(),
+      lostPastes: false,
+      dismissLostPastes: vi.fn(),
+      settlePastes: () => true,
+      isPreparing: state.isPreparing,
+      isPreparingNow: () => state.isPreparing,
+      captionOnAnotherBoard: false,
+      captionOnAnotherBoardNow: () => false,
+      prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
+    };
+  },
 }));
 vi.mock('./useRoomInputDraft', () => ({
   useRoomInputDraft: (editor: Editor) => ({ initialValue: editor.children, saveDraft: vi.fn() }),

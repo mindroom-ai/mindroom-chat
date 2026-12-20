@@ -798,7 +798,10 @@ export const useRoomInputSendSessionController = ({
       }
       if (!canSendSession(session)) throw new BeforeSendRefusedError();
 
-      if (session.draft?.recovery?.adopted && companionRemainder(session.batch, session.draft.externalVoice).length) {
+      if (
+        session.draft?.recovery?.adopted &&
+        companionRemainder(session.batch, session.draft.externalVoice).length
+      ) {
         if (session.pending) session.pending.finish('restore');
         else if (sendSlot) clearSendSession(mx, sendSlot, 'restore');
         else rollbackSession(mx, session, 'restore', true);

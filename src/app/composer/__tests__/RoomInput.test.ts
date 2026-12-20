@@ -2088,9 +2088,11 @@ describe('RoomInput', () => {
         }
       }
       expect.soft(sentBodies().slice(2)).toEqual(voice ? [wav.name] : []);
-      expect.soft(store.get(draft)).toMatchObject([
-        { children: [{ text: voice ? caption : expect.stringContaining(caption) }] },
-      ]);
+      expect
+        .soft(store.get(draft))
+        .toMatchObject([
+          { children: [{ text: voice ? caption : expect.stringContaining(caption) }] },
+        ]);
       if (!voice) expect(JSON.stringify(store.get(draft))).toContain(spoken.text);
       expect(store.get(board)).toEqual([unready]);
     }
@@ -2121,7 +2123,9 @@ describe('RoomInput', () => {
   it.each(['repaired during upload', 'failed during upload'] as const)(
     'keeps an unrelated picked file separate from the recovered primary recorder caption (%s)',
     async (scenario) => {
-      const { store, board, owner, send, caption, second } = await recoveredCompact({ sdkOwns: true });
+      const { store, board, owner, send, caption, second } = await recoveredCompact({
+        sdkOwns: true,
+      });
       const voice = new File(['voice'], 'voice.wav', { type: 'audio/wav' });
       const own = createUploadItem(new File(['picked'], 'picked.txt'));
       const repair = scenario === 'repaired during upload';
@@ -2133,11 +2137,15 @@ describe('RoomInput', () => {
       queuePrimaryVoiceSend(voice, 900);
       const upload = createDeferred<{ content_uri: string }>();
       const companion = createDeferred<{ content_uri: string }>();
-      mxState.uploadContent.mockImplementation((file) => (file === voice ? upload.promise : companion.promise));
+      mxState.uploadContent.mockImplementation((file) =>
+        file === voice ? upload.promise : companion.promise
+      );
       let sending!: Promise<void>;
       await act(async () => {
         sending = send(owner);
-        await vi.waitFor(() => expect(mxState.uploadContent.mock.calls.some(([file]) => file === voice)).toBe(true));
+        await vi.waitFor(() =>
+          expect(mxState.uploadContent.mock.calls.some(([file]) => file === voice)).toBe(true)
+        );
       });
       await act(async () => {
         if (repair) {
@@ -2157,11 +2165,18 @@ describe('RoomInput', () => {
 
   it('does not keep a caption-only recovery busy after another tab consumes it', async () => {
     stubDraftStorage();
-    const { store, owner, sdk, source, close, send, key, doc, second } = await recoveredCompact({ sdkOwns: true });
-    await act(async () => store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), createReplyDraft('$reply-target')));
+    const { store, owner, sdk, source, close, send, key, doc, second } = await recoveredCompact({
+      sdkOwns: true,
+    });
+    await act(async () =>
+      store.set(composerReplyDraftAtom(ROOM_ID, sdk.view), createReplyDraft('$reply-target'))
+    );
     const session = createDictationSession({});
     vi.spyOn(session, 'finish').mockResolvedValue({
-      status: 'failed', failedSegments: 1, completedSegments: 0, errorMessage: 'Transcription failed',
+      status: 'failed',
+      failedSegments: 1,
+      completedSegments: 0,
+      errorMessage: 'Transcription failed',
     });
     dictationState.getLiveStatus.mockReturnValue('sendable');
     dictationState.detachForSend.mockReturnValueOnce({ session, savedSelection: null });
@@ -2179,7 +2194,9 @@ describe('RoomInput', () => {
     expect(readStoredMsgDraft(blocked)).toEqual(doc);
     const another = createStore();
     const mounted = await renderRoomInput(another, sdk);
-    onTestFinished(() => act(() => mounted.renderer.unmount()));
+    onTestFinished(() => {
+      act(() => mounted.renderer.unmount());
+    });
     expect(another.get(roomIdToMsgDraftAtomFamily(key))).toEqual(doc);
     expect(another.get(composerReplyDraftAtom(ROOM_ID, sdk.view))).toBeUndefined();
     expect(readStoredMsgDraft(blocked)).toEqual([]);
