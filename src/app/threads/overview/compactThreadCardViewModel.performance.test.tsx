@@ -10,11 +10,16 @@ import {
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+} from '../../event-store/threads/threadTags';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { HOOK_SOURCE_KEY } from '../../matrix/protocol/todoPoke';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
 import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
@@ -185,6 +190,66 @@ it('only compacts a positively identified hook root until its first reply or enr
   });
   harness.unmount();
 });
+
+it.each([
+  { when: 'before', requestedTs: 100, waitingKind: undefined },
+  { when: 'after', requestedTs: 300, waitingKind: 'approval' },
+])(
+  'only shows approvals requested after resolution without an index entry ($when)',
+  ({ requestedTs, waitingKind }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(400);
+    vi.spyOn(state.mx!, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(state.mx!.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const root = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$a',
+      origin_server_ts: 10,
+      type: 'm.room.message',
+      sender: room.myUserId,
+      content: { msgtype: 'm.text', body: 'Draft' },
+    });
+    const approval = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$approval',
+      origin_server_ts: requestedTs,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+      sender: '@mindroom_helper:server',
+      content: {
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+        approval_id: 'example-approval',
+        tool_name: 'example_tool',
+        arguments: {},
+        agent_name: 'helper',
+        requester_id: room.myUserId,
+        approver_user_id: room.myUserId,
+        approvable: true,
+        status: 'pending',
+        requested_at: new Date(requestedTs).toISOString(),
+        expires_at: new Date(1000).toISOString(),
+        thread_id: '$a',
+      },
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    room.createThread('$a', root, [approval], false);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: room.roomId,
+        event_id: '$resolved',
+        origin_server_ts: 200,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key: buildPerTagStateKey('$a', 'resolved'),
+        sender: room.myUserId,
+        content: { set_by: room.myUserId, set_at: new Date(200).toISOString() },
+      }),
+    ]);
+    const resolved = record('$a');
+    resolved.status.isResolved = true;
+    const harness = mount(room, [resolved]);
+    onTestFinished(harness.unmount);
+    expect(harness.models[0]?.waitingKind).toBe(waitingKind);
+  }
+);
 
 describe('compact card formatting work', () => {
   it('skips formatting unchanged cards after a sync with no member updates', () => {

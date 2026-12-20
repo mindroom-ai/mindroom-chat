@@ -47,6 +47,7 @@ import {
   type ThreadWorkflowBucket,
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
+import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import {
@@ -476,6 +477,7 @@ export const useCompactThreadCardViewModels = ({
       currentUserId && typeof mx.on === 'function' ? getThreadSignalsReader(mx) : undefined;
     const signalNow = Date.now();
     let expiry: number | undefined;
+    let tagSnapshots: ReturnType<typeof getRoomThreadTagSnapshotMap> | undefined;
     // SDK member objects mutate in place, including people only named in the preview text.
     const members =
       memberVersion ??
@@ -517,9 +519,18 @@ export const useCompactThreadCardViewModels = ({
 
       let signals: ThreadSignals | undefined;
       if (reader && currentUserId) {
+        const indexedEntry = entries.get(threadRootId);
+        if (!indexedEntry && record.status.isResolved && room.getLiveTimeline)
+          tagSnapshots ??= getRoomThreadTagSnapshotMap(room);
         const signalsEntry =
-          entries.get(threadRootId) ??
-          buildRoomThreadSignalsEntry(room, threadRootId, currentUserId, record);
+          indexedEntry ??
+          buildRoomThreadSignalsEntry(
+            room,
+            threadRootId,
+            currentUserId,
+            record,
+            tagSnapshots?.get(threadRootId)?.resolvedTs
+          );
         if (signalsEntry) signals = reader.read(room, signalsEntry, currentUserId, signalNow);
       }
       const waitingKind = threadWaitingKind(signals, record.status);
