@@ -1,5 +1,7 @@
-import { CSSProperties, ReactNode, RefObject, useEffect, useState } from 'react';
+import { CSSProperties, RefObject, useEffect, useState } from 'react';
 import classNames from 'classnames';
+import { Icon, Icons } from 'folds';
+import { IconButton } from './glass/GlassPrimitives';
 import * as css from './ScrollTopContainer.css';
 
 type ScrollTopContainerProps = {
@@ -9,11 +11,11 @@ type ScrollTopContainerProps = {
   threshold?: number;
   className?: string;
   style?: CSSProperties;
-  children: ReactNode;
+  label: string;
 };
 
 /**
- * Shows its children (usually a "scroll to top" button) floating over the top of the scrolling
+ * Shows a floating "scroll to top" button over the scrolling
  * content, while that content is scrolled away from its start.
  */
 export function ScrollTopContainer({
@@ -21,7 +23,7 @@ export function ScrollTopContainer({
   threshold = 200,
   className,
   style,
-  children,
+  label,
 }: ScrollTopContainerProps) {
   const [scrolledAway, setScrolledAway] = useState(false);
 
@@ -37,7 +39,17 @@ export function ScrollTopContainer({
   if (!scrolledAway) return null;
   return (
     <div className={classNames(css.ScrollTopContainer, className)} style={style}>
-      {children}
+      <IconButton
+        size="300"
+        radii="Pill"
+        variant="Surface"
+        fill="Soft"
+        outlined
+        aria-label={label}
+        onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+      >
+        <Icon size="200" src={Icons.ChevronTop} />
+      </IconButton>
     </div>
   );
 }

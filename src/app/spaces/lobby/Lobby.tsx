@@ -1,6 +1,5 @@
-import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text, config, toRem } from 'folds';
+import { Box, Text, config, toRem } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -332,18 +331,11 @@ function LobbyContent() {
             })}
           </Box>
         </PageScroll>
-        <ScrollTopContainer scrollRef={scrollRef} style={SCROLL_TOP_PLACE}>
-          <IconButton
-            size="300"
-            radii="Pill"
-            variant="Surface"
-            outlined
-            aria-label={t('featureUi.lobby.scrollToTop')}
-            onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-          >
-            <Icon size="200" src={Icons.ChevronTop} />
-          </IconButton>
-        </ScrollTopContainer>
+        <ScrollTopContainer
+          scrollRef={scrollRef}
+          style={SCROLL_TOP_PLACE}
+          label={t('featureUi.lobby.scrollToTop')}
+        />
       </Page>
       {membersPanel}
     </PowerLevelsContextProvider>

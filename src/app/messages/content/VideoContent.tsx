@@ -1,3 +1,4 @@
+import { floatingChipSurface } from '../../ui/glass/Surface.css';
 import { CSSProperties, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -104,6 +105,7 @@ export function VideoContent({
       <Box style={{ position: 'absolute' }} direction="Column" alignItems="Center" gap="200">
         {!revealed && (
           <Chip
+            className={floatingChipSurface({ variant: 'Secondary' })}
             variant="Secondary"
             radii="Pill"
             data-message-disclosure-toggle=""

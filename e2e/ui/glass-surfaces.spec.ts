@@ -9,9 +9,15 @@ import {
 } from '../helpers/glassVisual';
 import { DARK_THEME_NAMES, LIGHT_THEME_NAMES } from '../../src/app/preferences/themeNames';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
-import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+import { bounds, expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES];
+
+const expectNoGlassDepth = async (control: Locator) => {
+  await expect(control).toHaveCSS('backdrop-filter', 'none');
+  await expect(control).toHaveCSS('box-shadow', 'none');
+  expect(await control.evaluate((node) => getComputedStyle(node, '::before').content)).toBe('none');
+};
 
 test.describe('phone approvals', () => {
   test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
@@ -30,11 +36,10 @@ test.describe('phone approvals', () => {
     const toggleBox = (await toggle.boundingBox())!;
     expect((await deny.boundingBox())!.y - toggleBox.y - toggleBox.height).toBe(12);
     await expectNoCompetingHits(buttons);
-    expect(
-      await buttons.evaluateAll((nodes) =>
-        nodes.map((node) => getComputedStyle(node, '::after').height)
-      )
-    ).toEqual(['44px', '44px', '44px']);
+    for (const button of await buttons.all()) {
+      expect((await bounds(button)).height).toBeGreaterThanOrEqual(44);
+      expect((await bounds(button.locator(':scope > span'))).height).toBe(36);
+    }
     expect(await measureHitAreas(page, buttons)).toEqual({ checked: 3, misses: [] });
 
     await deny.tap();
@@ -42,6 +47,8 @@ test.describe('phone approvals', () => {
     await expect(reason).toBeFocused();
     await expect(reason).toHaveCSS('height', '44px');
     await expectNoCompetingHits(approval.getByRole('button').or(reason));
+    await approval.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(deny).toBeFocused();
   });
 });
 
@@ -106,7 +113,6 @@ for (const theme of ['light', 'dark']) {
         page.getByTestId(id).locator(':scope > *')
       ),
       page.getByTestId('link'),
-      page.getByRole('button', { name: 'Show full message', exact: true }),
       page.getByRole('button', { name: 'Jump to Latest', exact: true }),
     ];
     for (const surface of surfaces) {
@@ -138,7 +144,7 @@ for (const theme of ['light', 'dark']) {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('status')).toHaveText('Jump to Latest');
     await page.emulateMedia({ contrast: 'more' });
-    for (const surface of [page.getByTestId('link'), jump, disclosure]) {
+    for (const surface of [page.getByTestId('link'), jump]) {
       await expect(surface).toHaveCSS('backdrop-filter', 'none');
       expect(
         await surface.evaluate((element) => getComputedStyle(element, '::before').display)
@@ -196,11 +202,7 @@ for (const theme of ['light', 'dark']) {
       const row = page.getByTestId(id).locator('[data-message-disclosure] > button').first();
       await expect(row).toBeInViewport({ ratio: 1 });
       await expect(row).toHaveCSS('background-image', 'none');
-      await expect(row).toHaveCSS('backdrop-filter', 'none');
-      await expect(row).toHaveCSS('box-shadow', 'none');
-      expect(await row.evaluate((element) => getComputedStyle(element, '::before').content)).toBe(
-        'none'
-      );
+      await expectNoGlassDepth(row);
     }
   });
 
@@ -737,36 +739,45 @@ test('real controls keep focus, editing, playback, and narrow layout', async ({ 
   }
 });
 
-// Outlined rail buttons sit on the opaque rail and use glassSurface for their rim and shadow.
-// Leaving backdrop-filter on creates a WebKit backdrop layer that paints over sibling
-// unread badges while the clipped phone navigation drawer slides in.
-test('outlined rail buttons drop backdrop-filter while keeping their glass rim @webkit', async ({
-  page,
-}) => {
+// A backdrop layer here paints over sibling unread badges in the clipped phone drawer in WebKit.
+test('rail buttons and resting utility chips have no glass depth @webkit', async ({ page }) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html?theme=dark');
   const workspace = page.getByRole('button', { name: 'Open workspace' });
   await expect(workspace).toBeVisible();
-  await expect(workspace).toHaveCSS('backdrop-filter', 'none');
+  await expectNoGlassDepth(workspace);
   expect(
-    await workspace.evaluate((element) => {
-      const style = getComputedStyle(element);
-      const webkitFilter = style.getPropertyValue('-webkit-backdrop-filter');
-      const rim = getComputedStyle(element, '::before');
-      return {
-        webkitFilter,
-        backgroundImage: style.backgroundImage,
-        rimBackgroundImage: rim.backgroundImage,
-        rimDisplay: rim.display,
-        rimContent: rim.content,
-      };
-    })
-  ).toEqual({
-    webkitFilter: expect.stringMatching(/^(none|)$/),
-    backgroundImage: 'none',
-    rimBackgroundImage: expect.stringContaining('linear-gradient('),
-    rimDisplay: expect.not.stringMatching(/^none$/),
-    rimContent: expect.not.stringMatching(/^none$/),
-  });
+    await workspace.evaluate((node) =>
+      getComputedStyle(node).getPropertyValue('-webkit-backdrop-filter')
+    )
+  ).toMatch(/^(none|)$/);
+  await expect(workspace).toHaveCSS('background-image', 'none');
+
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls&theme=dark');
+  const utility = page.getByRole('button', { name: 'Utility', exact: true });
+  const filled = page.getByRole('button', { name: 'Filled utility', exact: true });
+  const chip = page.getByRole('button', { name: 'Jump to Unread', exact: true });
+  const disclosure = page.getByRole('button', { name: 'Show full message', exact: true });
+  for (const control of [utility, filled, chip, disclosure]) await expectNoGlassDepth(control);
+  await expect(utility).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(filled).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  for (const control of [utility, filled, chip]) {
+    await control.hover();
+    await expect(control).toHaveCSS('scale', '1.025');
+  }
+  await page.mouse.move(0, 0);
+  const resting = await chip.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await chip.press('Enter');
+  await expect(chip).toBeFocused();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await utility.focus();
+  await expect(chip).not.toHaveCSS('background-color', resting);
+  await page.emulateMedia({ forcedColors: 'active' });
+  if (await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+    await expect(chip).not.toHaveCSS(
+      'background-color',
+      await filled.evaluate((node) => getComputedStyle(node).backgroundColor)
+    );
+  }
 });
 
 test('only horizontal menu dividers get an inline inset', async ({ page }) => {

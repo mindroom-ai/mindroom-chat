@@ -1,7 +1,9 @@
 import { KitButton } from '../ui/kit/Button';
+import { FieldCompanionButton } from '../ui/kit/Button.css';
+import { FieldCompanion } from '../ui/kit/Fields.css';
 import { TextField } from '../ui/kit/TextField';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import {
@@ -24,6 +26,7 @@ export function ApprovalDecisionControls({
   index,
 }: ApprovalControlProps & { showDurations?: boolean; offersDurations?: boolean; index?: number }) {
   const { t } = useTranslation();
+  const broadWarningId = useId();
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState('');
   const reasonInput = useRef<HTMLInputElement>(null);
@@ -111,28 +114,27 @@ export function ApprovalDecisionControls({
             )}
           </div>
           {scheduledScopes.includes('any_arguments') && (
-            <div className={css.Stack}>
-              <div className={css.Actions}>
-                <KitButton
-                  type="button"
-                  tone="warning"
-                  disabled={disabled}
-                  onClick={() => {
-                    if (canSend)
-                      void submit(record, { status: 'approved', scheduledScope: 'any_arguments' });
-                  }}
-                >
-                  <Text as="span" size="B300">
-                    {t('mindroomUi.messages.approvalDecisionControls.approveAnyArguments')}
-                  </Text>
-                </KitButton>
-              </div>
-              <Text size="T200">
+            <div className={css.DenyRow}>
+              <Text id={broadWarningId} size="T200" className={css.BroadWarning}>
                 {t('mindroomUi.messages.approvalDecisionControls.anyArgumentsWarning', {
                   tool: record.approval.toolName,
                   minutes: (schedule?.windowSeconds ?? 0) / 60,
                 })}
               </Text>
+              <KitButton
+                tone="warning"
+                className={css.BroadAction}
+                aria-describedby={broadWarningId}
+                disabled={disabled}
+                onClick={() => {
+                  if (canSend)
+                    void submit(record, { status: 'approved', scheduledScope: 'any_arguments' });
+                }}
+              >
+                <Text as="span" size="B300">
+                  {t('mindroomUi.messages.approvalDecisionControls.approveAnyArguments')}
+                </Text>
+              </KitButton>
             </div>
           )}
           <ApprovalDurations
@@ -159,6 +161,8 @@ export function ApprovalDecisionControls({
         >
           <div className={css.DenyField}>
             <TextField
+              className={FieldCompanion}
+              size="sm"
               ref={reasonInput}
               aria-label={
                 index === undefined
@@ -174,6 +178,7 @@ export function ApprovalDecisionControls({
           </div>
           <div className={css.Actions}>
             <KitButton
+              className={FieldCompanionButton}
               type="button"
               disabled={disabled}
               onClick={() => {
@@ -187,7 +192,12 @@ export function ApprovalDecisionControls({
                 {t('mindroomUi.messages.approvalDecisionControls.cancel')}
               </Text>
             </KitButton>
-            <KitButton type="submit" tone="critical" disabled={disabled}>
+            <KitButton
+              className={FieldCompanionButton}
+              type="submit"
+              tone="critical"
+              disabled={disabled}
+            >
               <Text as="span" size="B300">
                 {index === undefined
                   ? t('mindroomUi.messages.approvalDecisionControls.confirmDeny')

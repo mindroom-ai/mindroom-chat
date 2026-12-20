@@ -1,4 +1,5 @@
 import { Chip } from '../ui/glass/GlassPrimitives';
+import { floatingChipSurface } from '../ui/glass/Surface.css';
 import {
   useLayoutEffect,
   useRef,
@@ -72,11 +73,12 @@ export function FloatingAction({
   onSelect: () => void;
   primary?: boolean;
 }) {
+  const variant = primary ? 'Primary' : 'SurfaceVariant';
   return (
     <Chip
-      className={css.FloatingAction}
+      className={classNames(css.FloatingAction, floatingChipSurface({ variant }))}
       onClick={onSelect}
-      variant={primary ? 'Primary' : 'SurfaceVariant'}
+      variant={variant}
       outlined
       radii="Pill"
       before={<Icon src={icon} size="50" />}
@@ -169,7 +171,7 @@ export function JumpToLatestAction({
       {showLatest && (
         <Chip
           ref={latestRef}
-          className={classNames(css.FloatingAction, css.JumpToLatestButton)}
+          className={classNames(css.FloatingAction, css.JumpToLatestButton, floatingChipSurface())}
           onMouseDown={(event) => {
             // Like dragging the timeline, tapping its arrow leaves the keyboard open.
             const doc = event.currentTarget.ownerDocument;
@@ -226,13 +228,14 @@ export function ReplyAboveAction({
   };
   const active = kind === 'streaming';
   const label = t(`mindroomUi.threads.mindroomRoomTimeline.replyAbove.${kind}`, { agent });
+  const variant = active ? 'SurfaceVariant' : 'Primary';
   return (
     <div className={css.ReplyAboveActions}>
       <Chip
-        className={css.FloatingAction}
+        className={classNames(css.FloatingAction, floatingChipSurface({ variant }))}
         onClick={(event) => activate(event, onView)}
         aria-label={label}
-        variant={active ? 'SurfaceVariant' : 'Primary'}
+        variant={variant}
         outlined={active}
         radii="Pill"
         before={
@@ -250,7 +253,7 @@ export function ReplyAboveAction({
       </Chip>
       {!active && (
         <Chip
-          className={css.FloatingAction}
+          className={classNames(css.FloatingAction, floatingChipSurface({ variant: 'Primary' }))}
           onClick={(event) => activate(event, onDismiss)}
           variant="Primary"
           radii="Pill"

@@ -162,7 +162,7 @@ function WorkflowRunAttemptControls({
       )}
       {resumeMode === 'runAgain' && confirmingRunAgain && !resuming ? (
         <div
-          className={css.ConfirmActions}
+          className={css.Row}
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             event.stopPropagation();

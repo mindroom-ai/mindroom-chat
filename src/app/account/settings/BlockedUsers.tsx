@@ -1,5 +1,7 @@
 import { KitButton } from '../../ui/kit/Button';
 import { Chip } from '../../ui/glass/GlassPrimitives';
+import { FieldCompanionButton } from '../../ui/kit/Button.css';
+import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
@@ -62,8 +64,9 @@ export function BlockedUsers() {
           description={t(`${KEY}.preventReceivingMessagesOrInvitesFromUser`)}
         >
           <Box as="form" gap="200" alignItems="Center" onSubmit={block}>
-            <Box grow="Yes" direction="Column">
+            <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
               <TextField
+                className={FieldCompanion}
                 aria-label={t(`${KEY}.selectUser`)}
                 placeholder="@user:server"
                 value={draft}
@@ -74,6 +77,7 @@ export function BlockedUsers() {
               />
             </Box>
             <KitButton
+              className={FieldCompanionButton}
               type="submit"
               tone="critical"
               disabled={!canBlock || saving}

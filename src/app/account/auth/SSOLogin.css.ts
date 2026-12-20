@@ -4,18 +4,6 @@ import { ButtonFace } from '../../ui/kit/Button.css';
 
 const coarse = '(pointer: coarse)';
 
-/** The sign-in screen uses a taller control than a compact toolbar action. */
-export const ProviderControl = style({
-  maxInlineSize: '100%',
-  selectors: { '&&': { minBlockSize: '2.75rem', paddingInline: '1rem' } },
-  '@media': {
-    [coarse]: { selectors: { '&&&&&': { minBlockSize: 'max(44px, 2.75rem)' } } },
-  },
-});
-globalStyle(`button.${ProviderControl} > .${ButtonFace}`, {
-  '@media': { [coarse]: { minBlockSize: '2.5rem', paddingInline: '1rem' } },
-});
-
 /** A provider's mark in front of its button label, sized to the label's line. */
 export const ProviderMark = style({
   display: 'block',

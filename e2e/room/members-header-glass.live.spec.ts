@@ -190,6 +190,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       }
       const toTop = drawer.getByRole('button', { name: 'Scroll to Top', exact: true });
       await expect(toTop).toBeVisible();
+      await expect(toTop).toHaveCSS('background-color', /^rgb\(/);
       expect((await toTop.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
       await expectInsetScrollbar(page, scroll, header);
       await scroll.getByRole('scrollbar').press('End');

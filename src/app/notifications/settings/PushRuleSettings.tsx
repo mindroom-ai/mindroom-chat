@@ -1,5 +1,7 @@
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { FieldCompanionButton } from '../../ui/kit/Button.css';
+import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
 import { FormEvent, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
@@ -306,8 +308,9 @@ export function KeywordNotifications() {
         description={t(`${key}.setANotificationPreferenceForMessageContaining`)}
       >
         <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
-          <Box grow="Yes" direction="Column">
+          <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
             <TextField
+              className={FieldCompanion}
               aria-label={t(`${key}.selectKeyword`)}
               value={draft}
               onChange={(event) => setDraft(event.currentTarget.value)}
@@ -316,6 +319,7 @@ export function KeywordNotifications() {
             />
           </Box>
           <KitButton
+            className={FieldCompanionButton}
             type="submit"
             tone="primary"
             fill="Soft"
