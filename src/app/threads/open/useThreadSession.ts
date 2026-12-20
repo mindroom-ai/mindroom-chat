@@ -407,6 +407,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
+        const initialFocus = runtime.readFocusToken?.();
+        const readerHadScrolled = runtime.hasUserScrolled?.();
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
         logTimelineDebug(
           debugTraceId,
@@ -586,10 +588,22 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((page) => {
             settledCachePage = page;
             if (cacheCompleteForWindow()) firstPaint.ready();
+            // The SDK may be unavailable even though the exact reply is now renderable.
+            if (
+              eventId &&
+              isCurrentTarget() &&
+              !runtime.hasUserScrolled?.() &&
+              page?.hydratedEvents?.some((row) => row.getId() === eventId)
+            )
+              targetSession.queueCachedReply(readRows());
           });
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
         const targetSession = createThreadOpenTargetSession({
+          canQueueTarget: () =>
+            nextRequestId === initialRequest &&
+            runtime.readFocusToken?.() === initialFocus &&
+            (readerHadScrolled || !runtime.hasUserScrolled?.()),
           eventId,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: isCurrentTarget,

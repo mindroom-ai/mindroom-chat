@@ -186,6 +186,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     eventId,
     threadReadingMemory
   );
+  const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
+  const focusItemRef = useLatestRef(focusItem);
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && !threadUserScrolled;
@@ -291,11 +293,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
       onThreadHistoryUnavailable,
       readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
+      hasUserScrolled: () => readerScrolledRef.current.value,
+      readFocusToken: () => focusItemRef.current,
     }),
     [
       beginThreadCacheWrite,
       engine.scheduler,
       forkAt,
+      focusItemRef,
       mx,
       onThreadHistoryUnavailable,
       onThreadLoadErrorRef,
@@ -316,7 +321,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
-  const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
   const focusEventId = focusItem?.eventId;
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);

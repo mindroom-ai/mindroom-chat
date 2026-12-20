@@ -12,6 +12,7 @@ import { isRecord } from '../../lib/isRecord';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
+  canQueueTarget = () => true,
   eventId,
   isCurrentThreadOpen,
   isForkDraft,
@@ -23,6 +24,7 @@ export const createThreadOpenTargetSession = ({
   targets,
   threadId,
 }: {
+  canQueueTarget?: () => boolean;
   eventId?: string;
   isCurrentThreadOpen: () => boolean;
   isForkDraft?: boolean;
@@ -35,12 +37,10 @@ export const createThreadOpenTargetSession = ({
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
-  const queue = (id: string) =>
-    targets.queue({
-      threadId,
-      eventId: id,
-      highlight: true,
-    });
+  const queue = (id: string) => {
+    if (isCurrentThreadOpen() && canQueueTarget())
+      targets.queue({ threadId, eventId: id, highlight: true });
+  };
   let ownedTarget: MatrixEvent | undefined;
 
   const canShowDetached = (id: string) => {
@@ -83,6 +83,14 @@ export const createThreadOpenTargetSession = ({
   };
 
   return {
+    queueCachedReply: (rows: MatrixEvent[]) => {
+      if (!targetId) return;
+      const reply = rows.find((row) => row.getId() === targetId);
+      if (reply && reply.threadRootId === threadId && isVisibleThreadReplyEvent(reply, room)) {
+        const sender = reply.getSender();
+        if (!sender || !mx.isUserIgnored(sender)) queue(targetId);
+      }
+    },
     onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = targetId && (await showVerifiedTarget(targetId));
       if (!isCurrentThreadOpen()) return;

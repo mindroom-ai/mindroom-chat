@@ -605,6 +605,77 @@ describe('thread session opening', () => {
     }
   );
 
+  it.each(['cache-first', 'network-first'] as const)(
+    'highlights the cached explicit reply when SDK context fails (%s)',
+    async (order) => {
+      const fixture = openFixture();
+      fixture.getThread.mockReturnValue(null);
+      vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
+      fixture.context.mockReturnValue(context.promise);
+      const view = renderOpen(fixture.runtime, {
+        roomId: fixture.runtime.room.roomId,
+        threadId: '$a',
+        eventId: '$reply',
+      });
+      expect(fixture.context).toHaveBeenCalled();
+      const settleCache = () => act(async () => cache.resolve(fixture.cache()));
+      const failContext = () => act(async () => context.reject(new Error('offline')));
+      if (order === 'network-first') await failContext();
+      await settleCache();
+      expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
+      const { targets } = view.session;
+      expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+      act(() => targets.complete(targets.getPending()!.requestId, true));
+      if (order === 'cache-first') await failContext();
+      expect(targets.getPending()).toBeUndefined();
+    }
+  );
+
+  it.each(['handled', 'new-jump', 'reader', 'route', 'wrong-thread', 'unmounted'] as const)(
+    'does not jump to a late cached reply after %s',
+    async (changed) => {
+      const fixture = openFixture();
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      fixture.getThread.mockReturnValue(null);
+      vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
+      fixture.context.mockReturnValueOnce(context.promise);
+      let readerScrolled = false;
+      let focus: object | undefined;
+      const runtime = {
+        ...fixture.runtime,
+        hasUserScrolled: () => readerScrolled,
+        readFocusToken: () => focus,
+      };
+      const route = { roomId: runtime.room.roomId, threadId: '$a', eventId: '$reply' };
+      const view = renderOpen(runtime, route);
+      const { targets } = view.session;
+      if (changed === 'handled') focus = { eventId: '$reply' };
+      if (changed === 'new-jump') {
+        act(() => {
+          targets.queue({ threadId: '$a', eventId: '$next', highlight: true });
+          targets.complete(targets.getPending()!.requestId, true);
+        });
+      }
+      if (changed === 'reader') readerScrolled = true;
+      if (changed === 'route') view.rerender({ ...route, eventId: undefined });
+      if (changed === 'unmounted') view.unmount();
+      const snapshot =
+        changed === 'wrong-thread'
+          ? cachedSnapshot(fixture.root, [
+              threadMessage(runtime.room.roomId, '$reply', 2, { threadId: '$other' }),
+            ])
+          : fixture.cache();
+      await act(async () => cache.resolve(snapshot));
+      await act(async () => context.reject(new Error('offline')));
+      expect(targets.getPending()).toBeUndefined();
+    }
+  );
+
   it('ignores a late cache read after unmounting and reopening the same thread', async () => {
     const fixture = openFixture();
     const oldCache = deferred<ReturnType<typeof fixture.cache>>();
@@ -1312,8 +1383,12 @@ describe('thread session opening', () => {
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
         expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
       }
+      const cachedTarget = view.session.targets.getPending();
+      if (mode === 'error') expect(cachedTarget).toBeUndefined();
+      else expect(cachedTarget).toMatchObject({ eventId: '$reply', highlight: true });
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      if (cachedTarget) expect(view.session.targets.getPending()).toBe(cachedTarget);
       const live = threadTimelines.getLiveTimeline();
       if (mode === 'partial') expect(live.getPaginationToken(Direction.Backward)).toBe('older');
       expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
@@ -1321,6 +1396,23 @@ describe('thread session opening', () => {
       view.unmount();
     }
   );
+
+  it('does not repeat a completed SDK jump when the cache arrives later', async () => {
+    const fixture = openFixture();
+    const cache = deferred<ReturnType<typeof fixture.cache>>();
+    vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+      eventId: '$reply',
+    });
+    await act(async () => undefined);
+    const { targets } = view.session;
+    expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+    act(() => targets.complete(targets.getPending()!.requestId, true));
+    await act(async () => cache.resolve(fixture.cache()));
+    expect(targets.getPending()).toBeUndefined();
+  });
 
   it.each([false, true])(
     'shows only real older IDB pages after an open error (local pages: %s)',
