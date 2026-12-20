@@ -20,7 +20,7 @@ import {
 import { customRecallCandidate } from './recallDirect';
 import { startRecallConnection } from './recallConnection';
 import { inspectRecallServer, recallRoomAdmission } from './recallServer';
-import { RecallProviderError, type RecallProvider } from './recallProvider';
+import { RECALL_PROBE, RecallProviderError, type RecallProvider } from './recallProvider';
 
 export type RecallRuntime = { history: RecallHistory; meaning?: RecallMeaning };
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();
@@ -111,13 +111,19 @@ function RecallMeaningFeature({
         clearRecallSettings(session);
       }
     };
+    let connection: ReturnType<typeof startRecallConnection> | undefined;
     const meaning = createRecallMeaning(
       mx,
       session,
       runtime.history,
       authorize,
       () => notify(mx),
-      onDrift
+      onDrift,
+      {
+        failed: (error) => connection?.failed(error),
+        succeeded: () => connection?.succeeded(),
+        request: () => connection?.request(),
+      }
     );
     runtime.meaning = meaning;
     runtime.history.entries.forEach((entry) => {
@@ -129,24 +135,33 @@ function RecallMeaningFeature({
       meaning.stop();
     };
     const unlisten = onClientDeactivate(mx, stop);
-    const connect = async () => {
+    const resume = async () => {
       const verified = approved.get(mx);
       if (approval.kind === 'custom' && verified?.approval === approval) return verified.provider;
-      const route =
-        approval.kind === 'mindroom'
-          ? directMindroomTransport(mx, approval.destination)
-          : undefined;
-      const candidate =
-        approval.kind === 'custom'
-          ? customRecallCandidate(approval.settings)
-          : route
-            ? await inspectRecallServer(route, approval.destination, signal, authorize, admission)
-            : undefined;
-      if (!candidate) throw new RecallProviderError();
-      return candidate.resume(approval);
+      if (approval.kind === 'custom')
+        return customRecallCandidate(approval.settings).resume(approval);
+      const route = directMindroomTransport(mx, approval.destination);
+      if (!route) throw new RecallProviderError();
+      return (
+        await inspectRecallServer(route, approval.destination, signal, authorize, admission)
+      ).resume(approval);
     };
+    const connect = async (checkEmbed: boolean) => {
+      const provider = await resume();
+      // A failed POST might be a permanent CORS or endpoint error. Check with synthetic input,
+      // not repeated disclosure of the user's query or history.
+      if (checkEmbed) await provider.embed('query', [RECALL_PROBE], signal, authorize);
+      return provider;
+    };
+    const routeCurrent = () => authorize() && (!admission || admission.current());
     if (routeAvailable)
-      startRecallConnection(connect, authorize, meaning.ready, meaning.failure, signal);
+      connection = startRecallConnection(
+        connect,
+        routeCurrent,
+        meaning.ready,
+        meaning.failure,
+        signal
+      );
     else if (!waiting) meaning.failure(new RecallProviderError());
     return () => {
       stop();

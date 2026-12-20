@@ -55,6 +55,7 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   const calls: string[][] = [];
   let usedAuthorization = false;
   let down = false;
+  let rejectFetch = false;
   const embed = (input: string[], authenticated: boolean) => {
     calls.push(input);
     usedAuthorization ||= authenticated;
@@ -76,6 +77,10 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
     otherDisplayName: 'Writer',
     handleRequest: (request, response, url, cors) => {
       if (request.method === 'POST' && url.pathname === LOOPBACK_PATH) {
+        if (rejectFetch) {
+          response.destroy();
+          return true;
+        }
         let body = '';
         request.setEncoding('utf8');
         request.on('data', (chunk: string) => {
@@ -203,6 +208,9 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         { sessionId, roomId: RECALL_ROOM, events: old }
       ),
     madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
+    rejectEmbeddings: (reject: boolean) => {
+      rejectFetch = reject;
+    },
     failEmbeddings: () => {
       down = true;
     },
@@ -217,6 +225,10 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         };
         if (request.method() === 'OPTIONS') {
           await route.fulfill({ status: 204, headers });
+          return;
+        }
+        if (rejectFetch) {
+          await route.abort('failed');
           return;
         }
         const { input } = request.postDataJSON() as { input: string[] };

@@ -147,12 +147,23 @@ test.describe('phone', () => {
       });
       await hit.tap();
       await expectFocusedReply(page);
-      fixture.failEmbeddings();
-      const offline = await findInHistory(page, 'solstice-retry', true);
+      fixture.rejectEmbeddings(true);
+      const recovering = await findInHistory(page, 'solstice-retry', true);
       await expect(
-        offline.getByText('Meaning search paused. Showing keyword matches.')
+        recovering.getByText(/Meaning search (paused|unavailable)\. Showing keyword matches\./)
       ).toBeVisible();
-      await expect(offline.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      await recovering.getByRole('combobox').fill(QUESTION);
+      fixture.rejectEmbeddings(false);
+      await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toContainText(
+        'Related'
+      );
+      fixture.failEmbeddings();
+      await recovering.getByRole('combobox').fill('solstice-retry');
+      await expect(
+        recovering.getByText('Meaning search paused. Showing keyword matches.')
+      ).toBeVisible();
+      await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
       expect(fixture.madeAuthenticatedEmbeddingRequest()).toBe(false);
       expect(fixture.sent).toEqual([]);
     } finally {

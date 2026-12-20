@@ -70,6 +70,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
     };
   }, [history, key, revision, text, titlesOnly]);
   useEffect(() => {
+    if (!meaning || !text) return;
+    const timer = window.setTimeout(meaning.requestConnection, 250);
+    return () => window.clearTimeout(timer);
+  }, [meaning, text]);
+  useEffect(() => {
     if (!meaning || !text || !ready) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {

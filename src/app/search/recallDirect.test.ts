@@ -81,3 +81,16 @@ it('rejects redirects and derives different consent identities for literal prefi
   await expect(first.embed('query', ['no retry'], signal, allow)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+
+it('keeps the custom consent identity on plain HTTP LAN Chat', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => response())
+  );
+  const provider = await customRecallCandidate(config).probe(signal, allow);
+  const { crypto } = globalThis;
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  await expect(customRecallCandidate(config).resume(provider)).resolves.toMatchObject({
+    signature: provider.signature,
+  });
+});

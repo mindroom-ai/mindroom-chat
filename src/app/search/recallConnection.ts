@@ -1,40 +1,76 @@
 import { RecallProviderError, type RecallProvider } from './recallProvider';
 
-/** Recheck the same approved route after a transient status response, never another destination. */
+/** Own the backoff for both initial connection and failures on an established provider. */
 export const startRecallConnection = (
-  connect: () => Promise<RecallProvider>,
+  connect: (checkEmbed: boolean) => Promise<RecallProvider>,
   authorized: () => boolean,
   ready: (provider: RecallProvider) => void,
   failure: (error: unknown) => void,
   signal: AbortSignal
 ) => {
-  let running = false;
-  let after = 0;
+  let retryAt: number | undefined = 0;
+  let parkedUntil: number | undefined;
   let timer: number | undefined;
-  const retry = () => {
-    window.clearTimeout(timer);
-    if (signal.aborted || !authorized() || !navigator.onLine || running) return;
-    if (after > Date.now()) {
-      timer = window.setTimeout(retry, Math.min(2147483647, after - Date.now()));
+  let attempts = 0;
+  let quotaRetries = 0;
+  let checkEmbed = false;
+  const current = () => !signal.aborted && authorized();
+  const failed = (error: unknown) => {
+    if (!current()) return;
+    failure(error);
+    if (!(error instanceof RecallProviderError) || error.state !== 'paused') return;
+    const quota = error.retryAfterMs;
+    if (quota === undefined && attempts >= 3) {
+      parkedUntil = Date.now() + 30_000;
       return;
     }
-    running = true;
-    void connect()
+    // Quota responses are explicit retry instructions. Honor them without burning the finite
+    // network retry budget, but back off repeated short (or zero) Retry-After responses.
+    const delay =
+      quota === undefined
+        ? 1000 * 4 ** attempts++
+        : Math.max(quota, Math.min(60_000, 700 * 4 ** quotaRetries++));
+    retryAt = Date.now() + delay;
+    retry();
+  };
+  const retry = () => {
+    window.clearTimeout(timer);
+    if (retryAt === undefined || !current() || !navigator.onLine) return;
+    const wait = retryAt - Date.now();
+    if (wait > 0) {
+      timer = window.setTimeout(retry, Math.min(2147483647, wait));
+      return;
+    }
+    retryAt = undefined;
+    void connect(checkEmbed)
       .then((provider) => {
-        if (!signal.aborted && authorized()) ready(provider);
+        if (current()) ready(provider);
       })
-      .catch((error: unknown) => {
-        if (signal.aborted || !authorized()) return;
-        if (error instanceof RecallProviderError && error.state === 'paused')
-          after = Date.now() + Math.max(700, error.retryAfterMs ?? 30_000);
-        failure(error);
-      })
-      .finally(() => {
-        running = false;
-        if (after > Date.now()) retry();
-      });
+      .catch(failed);
   };
   signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-  window.addEventListener('online', retry, { signal });
+  const request = (networkReturned: boolean) => {
+    if (parkedUntil !== undefined && current()) {
+      retryAt = networkReturned ? 0 : parkedUntil;
+      parkedUntil = undefined;
+      attempts = 0;
+    }
+    retry();
+  };
+  window.addEventListener('online', () => request(true), { signal });
   retry();
+  return {
+    request: () => request(false),
+    failed: (error: unknown) => {
+      checkEmbed =
+        error instanceof RecallProviderError &&
+        error.state === 'paused' &&
+        error.retryAfterMs === undefined;
+      failed(error);
+    },
+    succeeded: () => {
+      attempts = 0;
+      quotaRetries = 0;
+    },
+  };
 };

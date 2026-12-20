@@ -1,3 +1,4 @@
+import { isMindroomAbort, MindroomServerError } from '../lib/mindroomRequestError';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { roomAgentServers } from '../computer/useAgentServers';
 import { isRecord } from '../lib/isRecord';
@@ -91,13 +92,22 @@ export async function inspectRecallServer(
         if (response.status === 429 || response.status === 503)
           throw new RecallProviderError(
             'paused',
-            readRetryAfterMs(response.headers.get('Retry-After'))
+            readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
           );
         throw new RecallProviderError();
       }
       const body = await readRecallJson(response, limit);
       authorizeRecall(deadline.signal, current);
       return body;
+    } catch (error) {
+      if (
+        !init.signal?.aborted &&
+        current() &&
+        (deadline.expired() ||
+          (error instanceof MindroomServerError && error.status === 0 && !isMindroomAbort(error)))
+      )
+        throw new RecallProviderError('paused');
+      throw error;
     } finally {
       deadline.stop();
     }

@@ -1,6 +1,7 @@
 import { isLoopbackOrigin } from '../computer/agentServer';
 import { Capacitor } from '@capacitor/core';
 import { abortDeadline } from '../lib/combineAbortSignals';
+import { sha256 } from '../lib/sha256';
 import { isRecord } from '../lib/isRecord';
 import { readRetryAfterMs, type DispatchAuthority } from '../lib/mindroomHttp';
 import {
@@ -55,8 +56,8 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
     const bytes = new TextEncoder().encode(
       JSON.stringify([url.href, model, dimensions, queryPrefix, documentPrefix, width])
     );
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    return `custom-v1:${btoa(String.fromCharCode(...new Uint8Array(digest)))}`;
+    const digest = await sha256(bytes);
+    return `custom-v1:${btoa(String.fromCharCode(...digest))}`;
   };
   const maxBatch = (width: number) =>
     Math.max(1, Math.min(16, Math.floor((MAX_RECALL_RESPONSE - 1024) / (width * 26 + 64))));
@@ -94,7 +95,7 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
         if (response.status === 429 || response.status === 503)
           throw new RecallProviderError(
             'paused',
-            readRetryAfterMs(response.headers.get('Retry-After'))
+            readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000
           );
         throw new RecallProviderError();
       }
@@ -125,6 +126,10 @@ export function customRecallCandidate(settings: CustomRecallSettings, key = ''):
         vectors.set(row.index, checkedVector(Float32Array.from(row.embedding)));
       }
       return texts.map((_, i) => vectors.get(i)!);
+    } catch (error) {
+      if (!signal.aborted && authorize() && (error instanceof TypeError || deadline.expired()))
+        throw new RecallProviderError('paused');
+      throw error;
     } finally {
       deadline.stop();
     }

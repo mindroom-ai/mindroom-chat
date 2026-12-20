@@ -32,7 +32,8 @@ export function createRecallMeaning(
   history: Pick<RecallHistory, 'worker' | 'entries' | 'current' | 'evidence'>,
   authorized: () => boolean,
   changed: () => void,
-  onDrift: () => void
+  onDrift: () => void,
+  connection?: { failed: (error: unknown) => void; succeeded: () => void; request: () => void }
 ) {
   const pending = new Map<string, RecallEntry>();
   const completed = new Map<string, string>();
@@ -45,15 +46,13 @@ export function createRecallMeaning(
   let provider: RecallProvider | undefined;
   let state: RecallProviderState | undefined;
   let stopped = false;
-  let pausedUntil = 0;
   let indexing: { controller: AbortController; keys: Set<string> } | undefined;
   let queryCount = 0;
   let timer: number | undefined;
   let cacheLimited = false;
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
-  const active = () =>
-    baseAuthority() && !!provider && (!state || (state === 'paused' && Date.now() >= pausedUntil));
+  const active = () => baseAuthority() && !!provider;
   const background = () =>
     active() &&
     !cacheLimited &&
@@ -81,21 +80,13 @@ export function createRecallMeaning(
   };
   const failure = (error: unknown) => {
     state = error instanceof RecallProviderError ? error.state : 'unavailable';
-    if (state === 'paused')
-      pausedUntil =
-        Date.now() +
-        Math.max(
-          DELAY,
-          error instanceof RecallProviderError ? (error.retryAfterMs ?? 30_000) : 30_000
-        );
-    else {
-      provider = undefined;
-      indexing?.controller.abort();
-      resetHot();
-      if (state === 'changed') onDrift();
-    }
+    provider = undefined;
+    indexing?.controller.abort();
+    if (state !== 'paused') resetHot();
+    if (state === 'changed') onDrift();
     changed();
   };
+  const failed = (error: unknown) => (connection?.failed ?? failure)(error);
   const limitCache = () => {
     if (cacheLimited) return;
     cacheLimited = true;
@@ -184,9 +175,7 @@ export function createRecallMeaning(
         canSend
       );
       if (!canSend()) return;
-      const resumed = state === 'paused';
-      state = undefined;
-      if (resumed) changed();
+      connection?.succeeded();
       await Promise.all(
         unique.map(async (entry, i) => {
           const proof = proofs[i];
@@ -232,7 +221,7 @@ export function createRecallMeaning(
         })
       );
     } catch (error) {
-      if (isCurrent()) failure(error);
+      if (isCurrent()) failed(error);
     } finally {
       indexing = undefined;
       if (!stopped) {
@@ -257,13 +246,10 @@ export function createRecallMeaning(
       mx.getSyncState() !== SyncState.Syncing
     )
       return;
-    timer = window.setTimeout(
-      () => {
-        timer = undefined;
-        void fill();
-      },
-      Math.min(2147483647, Math.max(DELAY, pausedUntil - Date.now()))
-    );
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      void fill();
+    }, DELAY);
   };
   const connectivity = () => {
     if (!background()) indexing?.controller.abort();
@@ -286,6 +272,7 @@ export function createRecallMeaning(
   window.addEventListener('offline', connectivity);
   mx.on(ClientEvent.Sync, connectivity);
   return {
+    requestConnection: () => connection?.request(),
     ready: (next: RecallProvider) => {
       if (stopped) return;
       provider = next;
@@ -327,14 +314,11 @@ export function createRecallMeaning(
       try {
         const [result] = await atStart.embed('query', [text], signal, allowed);
         if (allowed() && result) {
-          if (state) {
-            state = undefined;
-            changed();
-          }
+          connection?.succeeded();
           return normalizeRecallQuery(result);
         }
       } catch (error) {
-        if (allowed()) failure(error);
+        if (allowed()) failed(error);
       } finally {
         queryCount--;
         schedule();
