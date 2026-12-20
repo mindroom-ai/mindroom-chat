@@ -1,0 +1,149 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  ANSWER,
+  MOCK_ENDPOINT,
+  QUESTION,
+  RECALL_ROOM,
+  expectFocusedReply,
+  findInHistory,
+  setupRecallFixture,
+} from './recallFixture';
+
+async function closeSettings(page: Page, phone = false) {
+  if (phone) await page.getByRole('button', { name: 'Back', exact: true }).tap();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+}
+
+async function enableKeywords(page: Page, phone = false) {
+  await page.goto('/settings/storage');
+  const group = page.getByRole('group', { name: 'Search downloaded history' });
+  await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await group.getByRole('button', { name: 'Keywords', exact: true }).click();
+  await closeSettings(page, phone);
+}
+
+async function downloadRoom(page: Page, allowDownload: () => void, phone = false) {
+  await page.getByRole('option', { name: 'Download more history for this room' }).click();
+  const button = page.getByRole('button', { name: 'Download entire room' });
+  await expect(button).toBeEnabled();
+  allowDownload();
+  await button.click();
+  await closeSettings(page, phone);
+}
+
+test('downloaded history opens an old reply by keyboard and survives offline @webkit', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(150_000);
+  const fixture = await setupRecallFixture(page, 25_004);
+  try {
+    await enableKeywords(page);
+    await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+    const palette = await findInHistory(page, 'solstice-retry');
+    await expect(palette.getByText('Older messages may not be downloaded yet.')).toBeVisible();
+    await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
+    await downloadRoom(page, fixture.allowDownload);
+    const results = await findInHistory(page, 'solstice-retry');
+    const row = results.getByRole('option').filter({ hasText: ANSWER });
+    await expect(row).toBeVisible({ timeout: 90_000 });
+    const input = results.getByRole('combobox');
+    await expect(input).toHaveAttribute('aria-activedescendant', (await row.getAttribute('id'))!);
+    await input.press('Enter');
+    await expectFocusedReply(page);
+    fixture.disconnectMatrix();
+    await page.reload();
+    await context.setOffline(true);
+    const offline = await findInHistory(page, 'solstice-retry');
+    await expect(offline.getByText('Showing downloaded history')).toBeVisible();
+    const cached = offline.getByRole('option').filter({ hasText: ANSWER });
+    await expect(cached).toBeVisible();
+    await offline.getByRole('combobox').press('Enter');
+    await expectFocusedReply(page);
+    expect(fixture.sent).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test.describe('phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('only approved meaning search sends text to a mock provider @webkit', async ({
+    page,
+    browserName,
+    baseURL,
+  }) => {
+    // WebKit cannot fulfill an intercepted preflight to an invented HTTPS host.
+    // Chromium covers the hosted choice; WebKit covers the allowed web loopback choice.
+    const endpoint =
+      browserName === 'webkit'
+        ? new URL('/__recall_fixture__/embeddings', baseURL).href
+        : MOCK_ENDPOINT;
+    const fixture = await setupRecallFixture(page);
+    const calls: string[][] = [];
+    let down = false;
+    await page.route(endpoint, async (route) => {
+      const request = route.request();
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      };
+      if (request.method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      expect(request.headers().authorization).toBeUndefined();
+      const { input } = request.postDataJSON() as { input: string[] };
+      calls.push(input);
+      await route.fulfill({
+        status: down ? 503 : 200,
+        headers: cors,
+        json: {
+          data: input.map((body, index) => ({
+            index,
+            embedding: body === QUESTION || body === ANSWER ? [1, 0] : [0, 1],
+          })),
+        },
+      });
+    });
+    try {
+      await enableKeywords(page, true);
+      await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
+      await findInHistory(page, 'solstice-retry', true);
+      await downloadRoom(page, fixture.allowDownload, true);
+      const downloaded = await findInHistory(page, 'solstice-retry', true);
+      await expect(downloaded.getByRole('option').filter({ hasText: ANSWER })).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.goto('/settings/storage');
+      await page.getByRole('button', { name: 'Keywords + meaning' }).click();
+      await page.getByLabel('Embeddings URL').fill(endpoint);
+      await page.getByLabel('Model', { exact: true }).fill('fixture');
+      expect(calls).toEqual([]);
+      await page.getByRole('button', { name: 'Test with sample text' }).tap();
+      await expect(page.getByText(`Destination: ${endpoint}`, { exact: false })).toBeVisible();
+      expect(calls).toEqual([['Search embedding connection test']]);
+      await page.getByRole('button', { name: 'Allow meaning search' }).tap();
+      await closeSettings(page, true);
+      await expect.poll(() => calls.flat().includes(ANSWER), { timeout: 30_000 }).toBe(true);
+      const results = await findInHistory(page, QUESTION, true);
+      const hit = results.getByRole('option').filter({ hasText: ANSWER });
+      await expect(hit).toContainText('Related');
+      await hit.tap();
+      await expectFocusedReply(page);
+      down = true;
+      const offline = await findInHistory(page, 'solstice-retry', true);
+      await expect(
+        offline.getByText('Meaning search paused. Showing keyword matches.')
+      ).toBeVisible();
+      await expect(offline.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      expect(fixture.sent).toEqual([]);
+    } finally {
+      await fixture.close();
+    }
+  });
+});

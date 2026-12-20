@@ -205,12 +205,12 @@ Other app preferences, such as language, theme, zoom, layout, media loading, lin
 
 ### Creating rooms
 
-| Key                               | Type    | Default | Effect                                                                                          |
-| --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted.       |
-| `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                           |
-| `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                                |
-| `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                       |
+| Key                               | Type    | Default | Effect                                                                                    |
+| --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------- |
+| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted. |
+| `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                     |
+| `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                          |
+| `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                 |
 
 With `showEncryptionOption: false` and `defaultEncryption: false` together, the welcome page also stops asking people to set up key backup.
 
@@ -429,17 +429,17 @@ Every push carries the notification category `MINDROOM_EVENT` (`aps.category` in
 
 Each account's pusher also puts the account's random tag on the device into its pushes (`mindroom_account` in the pusher's `default_payload`, which Sygnal merges into each push). Tapping a push of a signed-in account that is not the active one makes that account active and opens the message there. An account's pusher gets the tag the next time the account is active in the app. A tapped push opens its message as a page opened from outside the app: the back chevron of the thread it opens leads to the thread's room, not to the page the app was left on.
 
-| Key                          | Type               | Default                                        | Effect                                                                                                                    |
-| ---------------------------- | ------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `push.ios.enabled`           | boolean            | `false`                                        | Turns push on.                                                                                                            |
-| `push.ios.appId`             | string             | none                                           | The pusher's `app_id`, as the push gateway knows the app.                                                                 |
-| `push.ios.gatewayUrl`        | string (HTTPS URL) | none                                           | The push gateway's notify URL (pusher `data.url`).                                                                        |
-| `push.ios.appDisplayName`    | string             | `MindRoom iOS`                                 | The pusher's `app_display_name`; also the title of `event_id_only` notifications.                                         |
-| `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                                       |
-| `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                                               |
-| `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                                                    |
-| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message".                        |
-| `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                                                      |
+| Key                          | Type               | Default                                        | Effect                                                                                             |
+| ---------------------------- | ------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `push.ios.enabled`           | boolean            | `false`                                        | Turns push on.                                                                                     |
+| `push.ios.appId`             | string             | none                                           | The pusher's `app_id`, as the push gateway knows the app.                                          |
+| `push.ios.gatewayUrl`        | string (HTTPS URL) | none                                           | The push gateway's notify URL (pusher `data.url`).                                                 |
+| `push.ios.appDisplayName`    | string             | `MindRoom iOS`                                 | The pusher's `app_display_name`; also the title of `event_id_only` notifications.                  |
+| `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                |
+| `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                        |
+| `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                             |
+| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message". |
+| `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                               |
 
 Publishing a Cloudflare Access advert does not change push behavior on a fresh Chat install: the app does not discover it. The override applies only if Chat already has a saved policy for the homeserver. In that case, `"push": false` hides the push switch and blocks registration; otherwise new or updated pushers use `event_id_only` even when configured for `"full"`.
 
@@ -526,3 +526,25 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 | `org.matrix.msc4143.rtc_foci`    | The first `livekit` entry's `livekit_service_url` is the MatrixRTC service for calls. The client reads it from `https://<server name>/.well-known/matrix/client` first, then asks the homeserver's `/rtc/transports`, then reads the well-known at the homeserver's base URL. |
 | `io.mindroom.bug_reports.admins` | Matrix user IDs that receive bug reports.                                                                                                                                                                                                                                     |
 | `io.mindroom.emoji.room`         | Alias or ID of the room that holds the server's shared custom emoji.                                                                                                                                                                                                          |
+
+## Search downloaded history
+
+In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
+This setting is off by default, and existing title and server search remain available independently.
+Use the room's offline download to include older events that are not on the device yet.
+
+**Keywords + meaning** requires approval for a specific provider, destination and model per account.
+The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
+Encrypted room content is never sent, and a provider can charge for processing.
+
+A discovered MindRoom server must offer recall at its authenticated HTTPS origin.
+Its operator configures embedding access, the model and the provider destination; Chat pins the server's signature and vector width and does not fall back to Matrix HTTP or a different host.
+For a **Custom OpenAI-compatible endpoint**, enter the complete embeddings URL, model and any literal prefixes the model expects.
+The endpoint must accept `POST` with `model`, `input`, `encoding_format: "float"` and optional `dimensions`, and return an indexed float vector for each input.
+The endpoint must use browser-trusted HTTPS, except for HTTP loopback where supported by the web browser.
+A cross-origin endpoint must permit the Chat origin through CORS, including `Content-Type` and, if you enter a key, `Authorization`.
+Browser local-network and mixed-content policies still apply, and redirects are not followed.
+A custom access key is only held in memory, so a keyed provider must be tested and approved again after reopening the app.
+
+Changing destinations or settings requires new consent.
+If the provider fails or changes its signature or vector width, keyword search continues without silently resending text to another provider.
