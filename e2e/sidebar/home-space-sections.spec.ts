@@ -8,6 +8,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectNoCompetingHits } from '../helpers/hitAreas';
 import {
   addRoomToSpace,
   joinRoom,
@@ -365,6 +366,7 @@ test.describe('narrow touch drawer', () => {
   test.use({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true });
 
   const cases = [
+    { location: 'Home space', nested: true, zoom: 50 },
     { location: 'Home space', nested: true, zoom: 100 },
     { location: 'Home space', nested: true, zoom: 125 },
     { location: 'Home space', nested: false, zoom: 125 },
@@ -412,7 +414,14 @@ test.describe('narrow touch drawer', () => {
       await seedSettings(page, { pageZoom: zoom });
       await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
       await page.goto('/home/');
-      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      if (zoom === 50) {
+        // Check the app's zoom rather than the browser's minimum computed font size.
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
+          .toBe('50%');
+      } else {
+        await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      }
       if (location === 'focused Space') {
         await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Studio' }).tap();
       } else if (location === 'Home space') {
@@ -440,16 +449,25 @@ test.describe('narrow touch drawer', () => {
       const unread = await badge.boundingBox();
       const roomLink = await link.boundingBox();
       const disclosure = await toggle.boundingBox();
-      if (!title || !siblingTitle || !unread || !roomLink || !disclosure) {
-        throw new Error('Expected label, sibling, unread, link and toggle boxes');
+      const child = await childLink.boundingBox();
+      if (!title || !siblingTitle || !unread || !roomLink || !disclosure || !child) {
+        throw new Error('Expected label, sibling, unread, link, toggle and child boxes');
       }
-      expect(title.width, 'show several letters, not just an ellipsis').toBeGreaterThanOrEqual(35);
+      const minTitleWidth = (35 * Math.min(zoom, 100)) / 100;
+      expect(title.width, 'show several letters, not just an ellipsis').toBeGreaterThanOrEqual(
+        minTitleWidth
+      );
       expect(title.x).toBeCloseTo(siblingTitle.x, 0);
       expect(title.x + title.width).toBeLessThanOrEqual(unread.x);
       expect(unread.x + unread.width).toBeLessThanOrEqual(roomLink.x + roomLink.width);
       expect(roomLink.x + roomLink.width).toBeLessThanOrEqual(disclosure.x);
       expect(disclosure.width).toBeGreaterThanOrEqual(44);
-      expect(disclosure.height).toBe((36 * zoom) / 100);
+      const pitch = Math.max(24, (36 * zoom) / 100);
+      expect(disclosure.height).toBe(pitch);
+      expect(roomLink.height).toBe(pitch);
+      expect(child.height).toBe(pitch);
+      expect(child.y).toBeCloseTo(roomLink.y + pitch, 0);
+      await expectNoCompetingHits(link.or(toggle).or(childLink));
 
       const url = page.url();
       await toggle.tap();

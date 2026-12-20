@@ -1,9 +1,8 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
-import { MIN_TARGET } from '../../ui/styles/touchTarget';
-import { roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
+import { navItemMinBlockSize, navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
+import { RoomRow, roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and (not (any-pointer: coarse))`;
@@ -14,11 +13,17 @@ export const RoomListRowSize = style({
     [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
     '(pointer: coarse)': {
       vars: {
-        [navItemMinBlockSizeVar]: `max(${MIN_TARGET}, ${toRem(36)})`,
+        // Keep flush rows at least 24px tall (WCAG 2.5.8) even at minimum Page Zoom.
+        [navItemMinBlockSizeVar]: `max(24px, ${toRem(36)})`,
         [roomRowSpacingVar]: config.space.S100,
       },
     },
   },
+});
+
+// Room links follow the same pitch as the branch guides, not NavAction's 44px block floor.
+globalStyle(`${RoomListRowSize} ${RoomRow} > a`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: navItemMinBlockSize } },
 });
 
 /** Stack of groups; each group gives its rows their own pitch. */
