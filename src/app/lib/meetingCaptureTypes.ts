@@ -101,7 +101,7 @@ export type MeetingCaptureHost = {
   stop: (sessionId: string, silentEnd?: true) => Promise<void>;
   requestManualPrompt: (pid?: number) => Promise<void>;
   openPermissionSettings: (kind: 'microphone' | 'system-audio') => Promise<void>;
-  updateCompletion: (sessionId: string, stage: MeetingCompletionStage) => Promise<void>;
+  updateCompletion?: (sessionId: string, stage: MeetingCompletionStage) => Promise<void>;
   notifySaved: (
     sessionId: string,
     summary: { destinationLabel: string; roomId: string; eventId?: string; partial?: true }

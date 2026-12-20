@@ -200,6 +200,47 @@ it.each([false, true])(
   }
 );
 
+it.each([
+  ['missing', false],
+  ['missing', true],
+  ['throwing', true],
+  ['rejecting', true],
+] as const)('settles and rearms with %s completion IPC (speech: %s)', async (failure, speech) => {
+  const x = rig();
+  if (failure === 'missing') Reflect.deleteProperty(x.host, 'updateCompletion');
+  else if (failure === 'throwing')
+    x.host.updateCompletion.mockImplementation(() => {
+      throw new Error('Completion IPC unavailable');
+    });
+  else x.host.updateCompletion.mockRejectedValue(new Error('Completion IPC unavailable'));
+
+  x.controller.setWatcher(suggestedRooms);
+  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+  const armed = x.host.setWatcherConfig.mock.lastCall?.[0];
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  if (speech) x.speech('self');
+  x.controller.control('stop');
+  if (speech) {
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+    x.report('$row');
+  }
+
+  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(2));
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    enabled: true,
+    offerId: expect.any(String),
+  });
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0].offerId).not.toBe(armed?.offerId);
+  expect(x.controller.get()).toMatchObject({
+    finishing: false,
+    progress: undefined,
+    issue: undefined,
+  });
+  if (speech) expect(x.controller.get().result?.eventId).toBe('$row');
+  else expect(x.controller.get().empty).toBe(true);
+});
+
 it('shows an empty result on both surfaces when Stop cancels a warm-up retry with no speech', async () => {
   vi.useFakeTimers();
   try {

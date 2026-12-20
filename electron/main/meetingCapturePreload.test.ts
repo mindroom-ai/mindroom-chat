@@ -22,7 +22,7 @@ it('replays only newer device snapshots and removes exact payload-only listeners
   const host = expose.mock.calls[0]?.[1].meetingCapture;
   expect(host?.subscribeInputDevices).toBeTypeOf('function');
   ipc.invoke.mockResolvedValueOnce({ ok: true });
-  await host?.updateCompletion('delayed', 'preparing');
+  await host?.updateCompletion?.('delayed', 'preparing');
   expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith(
     'desktop:meeting:update-completion',
     'delayed',

@@ -90,7 +90,11 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     if (!view.stopping) update({ stopping: true, progress: progress('stopping') });
   };
   const nativeCompletion = (item: Session, stage: MeetingCompletionStage) => {
-    void host.updateCompletion(item.native.sessionId, stage).catch(() => undefined);
+    try {
+      void host.updateCompletion?.(item.native.sessionId, stage).catch(() => undefined);
+    } catch {
+      /* Native presentation must not interrupt transcript delivery or cleanup. */
+    }
   };
   const gap = (item: Session) => {
     if (owns(item)) update({ gap: true });

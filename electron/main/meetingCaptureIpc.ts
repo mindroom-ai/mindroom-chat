@@ -157,7 +157,7 @@ export const registerMeetingCaptureHandlers = (
   );
   register(
     'update-completion',
-    ([id, stage, ...rest]): Parameters<MeetingCaptureHost['updateCompletion']> | undefined =>
+    ([id, stage, ...rest]): Parameters<MeetingCaptureManager['updateCompletion']> | undefined =>
       !rest.length &&
       meetingId(id) &&
       (stage === 'preparing' || stage === 'empty' || stage === 'failed' || stage === 'unconfirmed')
