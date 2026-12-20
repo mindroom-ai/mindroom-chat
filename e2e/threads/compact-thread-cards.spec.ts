@@ -37,7 +37,7 @@ const openColumns = async (page: Page, flag: string) => {
   await page.goto(`/e2e/fixtures/compact-thread-cards.html?${flag}=1`);
 };
 
-test('a crowded Working column keeps the approval icon on the visible metadata line', async ({
+test('a long trigger cannot push the approval icon out of a crowded Working column', async ({
   page,
 }) => {
   await openColumns(page, 'waitingColumn');
@@ -63,6 +63,10 @@ test('a crowded Working column keeps the approval icon on the visible metadata l
   expect(
     await pill.locator(':scope > span').evaluate((el) => el.scrollWidth > el.clientWidth)
   ).toBe(true);
+  const triggerText = card
+    .locator('[data-thread-triggers="true"]')
+    .getByText('Watch for new release notes in the documentation project');
+  expect(await triggerText.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 });
 
 const jumpToBottom = (column: Locator) =>

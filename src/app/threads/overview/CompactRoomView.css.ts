@@ -633,9 +633,15 @@ export const Chips = style({
   alignItems: 'center',
   alignContent: 'flex-start',
   columnGap: config.space.S200,
-  minWidth: 0,
+  minInlineSize: 0,
   blockSize: toRem(24),
   overflow: 'hidden',
+  selectors: {
+    [`&:has(> ${WaitingBadge})`]: {
+      // Keep the icon, its label gap, and both sides of the pill ahead of schedule text.
+      minInlineSize: `calc(${toRem(12)} + ${config.space.S100} + 2 * ${config.space.S200})`,
+    },
+  },
   // A zero-width strut makes the first line the row's height, so its marks sit centred on it.
   '::before': {
     content: "''",

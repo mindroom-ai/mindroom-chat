@@ -451,6 +451,7 @@ const waitingColumnSample = laterSample({
   messageCount: 124,
   isStreaming: true,
   waitingKind: 'approval',
+  trigger,
 });
 
 function ColumnsFixture() {
