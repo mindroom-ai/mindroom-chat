@@ -200,6 +200,62 @@ it.each([false, true])(
   }
 );
 
+it('shows an empty result on both surfaces when Stop cancels a warm-up retry with no speech', async () => {
+  vi.useFakeTimers();
+  try {
+    const x = rig();
+    await x.controller.start(shared.id);
+    x.request
+      .mockResolvedValueOnce(shared)
+      .mockRejectedValueOnce(new MindroomServerError('Warming up', 503, { code: 'unavailable' }));
+    x.consent();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(x.posts()).toHaveLength(1);
+    expect(x.controller.get().recording?.phase).toBe('starting');
+
+    x.controller.control('stop');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(x.controller.get()).toMatchObject({
+      finishing: false,
+      empty: true,
+      issue: undefined,
+      result: undefined,
+    });
+    expect(x.host.updateCompletion).toHaveBeenCalledExactlyOnceWith('native-1', 'empty');
+    expect(x.posts()).toHaveLength(1);
+    expect(x.send).not.toHaveBeenCalled();
+    expect(x.confirmDelivery).not.toHaveBeenCalled();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('ends native preparation when a result observer rechecks lost authority before notifySaved', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.speech('self');
+  x.controller.control('stop');
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  const unsubscribe = x.controller.subscribe(() => {
+    if (x.controller.get().result) {
+      unsubscribe();
+      x.revoke();
+      x.controller.recheckRoom(shared.id);
+    }
+  });
+  x.report('$row');
+  await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+  expect(x.controller.get().progress).toBeUndefined();
+  expect(x.host.notifySaved).not.toHaveBeenCalled();
+  expect(x.host.updateCompletion.mock.calls).toEqual([
+    ['native-1', 'preparing'],
+    ['native-1', 'unconfirmed'],
+  ]);
+});
+
 it('preserves a confirmed row and marks the native save partial after a pause gap', async () => {
   const x = rig();
   await x.controller.start(shared.id);

@@ -9,12 +9,14 @@ const wrap = {
   flexWrap: 'wrap',
   gap: config.space.S200,
 } as const;
+const narrow = '(max-width: 25rem)';
 
 export const Strip = style([
   glassSurface({ variant: 'SurfaceVariant' }),
   glassOutline,
   wrap,
   {
+    containerType: 'inline-size',
     position: 'relative',
     flexShrink: 0,
     marginInline: config.space.S300,
@@ -24,12 +26,26 @@ export const Strip = style([
     borderRadius: corner.composer,
     overflowWrap: 'anywhere',
     color: color.SurfaceVariant.OnContainer,
+    '@media': {
+      // Keep the shared Dismiss button's extended touch target inside the strip, even at low zoom.
+      '(pointer: coarse)': { paddingInlineEnd: `max(${config.space.S200}, 15px)` },
+    },
   },
 ]);
 
 // Controls can move to their own trailing line instead of squeezing out the status.
-export const Details = style([wrap, { flex: `1 1 ${toRem(200)}`, minInlineSize: 0 }]);
-export const Actions = style([wrap, { marginInlineStart: 'auto', justifyContent: 'flex-end' }]);
+export const Details = style([
+  wrap,
+  {
+    flex: `1 1 ${toRem(200)}`,
+    minInlineSize: 0,
+    '@container': { [narrow]: { flexBasis: toRem(160), rowGap: config.space.S100 } },
+  },
+]);
+export const Actions = style([
+  wrap,
+  { marginInlineStart: 'auto', justifyContent: 'flex-end', maxInlineSize: '100%' },
+]);
 export const Action = style({ selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } });
 
 const inline = { display: 'flex', alignItems: 'center', minInlineSize: 0 } as const;
@@ -67,6 +83,8 @@ export const WaitTime = style({
   color: color.SurfaceVariant.OnContainer,
   minInlineSize: '5ch',
 });
+// Don't let shorter phase copy pull the context up and shift the conversation header.
+export const Stopped = style({ '@container': { [narrow]: { flexBasis: '100%' } } });
 
 export const Context = style([inline, { gap: config.space.S100 }]);
 export const App = style({

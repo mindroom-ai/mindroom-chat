@@ -335,6 +335,31 @@ describe('meeting capture host', () => {
     expect(events.slice(-2).map(({ type }) => type)).toEqual(['audio-stretch', 'session-ended']);
   });
 
+  it('discards a renderer-rejected session without forwarding speech or retaining its destination', () => {
+    const { helper, manager, events, focus } = fixture();
+    manager.configure(config);
+    helper.emitMessage(session);
+
+    manager.control('stop', session.sessionId, true);
+    const stop = { type: 'stop', sessionId: session.sessionId, silentEnd: true };
+    expect(helper.commands.at(-1)).toEqual(stop);
+    helper.emitMessage(stretch);
+    helper.emitMessage({
+      type: 'session-ended',
+      sessionId: session.sessionId,
+      reason: 'user-stop',
+    });
+
+    expect(events.filter(({ type }) => type !== 'status').map(({ type }) => type)).toEqual([
+      'session-started',
+      'session-ended',
+    ]);
+    manager.updateCompletion(session.sessionId, 'preparing');
+    expect(helper.commands.at(-1)).toEqual(stop);
+    helper.emitMessage({ type: 'open-destination', roomId: destination.id });
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     'ends before idle when destinations become empty (watcher=%s)',
     (enabled) => {

@@ -890,7 +890,7 @@ describe('external call transport', () => {
       if (end === 'dispose') call.dispose();
       const finished = call.finish();
       await flush();
-      await expect(finished).resolves.toBeNull();
+      await expect(finished).resolves.toBe(end === 'dispose' ? null : 'empty');
       await flush(60_000);
       expect(request).toHaveBeenCalledOnce();
       expect(send).not.toHaveBeenCalled();

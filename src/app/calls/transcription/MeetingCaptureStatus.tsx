@@ -274,8 +274,9 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             ? 'empty'
             : undefined;
   const phase = progress?.stage;
+  const statusKey = phase ?? message;
   const dismissible = !recording && !pending && !prompting && !progress;
-  if (!message && !phase && !issue && !gap) return null;
+  if (!statusKey && !issue && !gap) return null;
 
   const problem = issue && t(`${copy}.issue.${issueKind(issue)}`);
   const gapNotice = gap && t(`${copy}.gap`);
@@ -311,16 +312,12 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             </span>
           )}
           <Text as="span" size="B300" role="status">
-            {phase
-              ? t(`${copy}.${phase}`)
-              : message
-                ? t(`${copy}.${message}`)
-                : problem || gapNotice}
+            {statusKey ? t(`${copy}.${statusKey}`) : problem || gapNotice}
           </Text>
           {progress && <MeetingWaitTime since={progress.since} />}
         </div>
         {phase && phase !== 'stopping' && (
-          <Text as="span" size="T200">
+          <Text as="span" size="T200" className={css.Stopped}>
             {t(`${copy}.stopped`)}
           </Text>
         )}
@@ -336,12 +333,12 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             </Text>
           </div>
         )}
-        {(message || phase) && problem && (
+        {statusKey && problem && (
           <Text as="span" size="T200" role="alert">
             {problem}
           </Text>
         )}
-        {gapNotice && (message || phase || problem) && (
+        {gapNotice && (statusKey || problem) && (
           <Text as="span" size="T200">
             {gapNotice}
           </Text>

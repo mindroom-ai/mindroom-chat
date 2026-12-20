@@ -156,12 +156,13 @@ export class MeetingCaptureManager {
     if (this.active?.sessionId !== sessionId) return;
     if (type === 'stop') {
       this.stopping = true;
+      if (silentEnd) this.discarding = true;
       this.clearLive();
     }
     this.write({
       type,
       sessionId,
-      ...(type === 'stop' && (silentEnd || this.discarding) && { silentEnd: true }),
+      ...(type === 'stop' && this.discarding && { silentEnd: true }),
     });
   }
 

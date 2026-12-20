@@ -1,6 +1,9 @@
 #!/bin/bash
 # Build only. Test modes link separate entry points with synthetic fixtures.
 set -euo pipefail
+if [[ $# -gt 1 || ($# -eq 1 && ! "$1" =~ ^(--test|--test-headless|--check-build)$) ]]; then
+  echo 'Usage: build-meeting-helper.sh [--test|--test-headless|--check-build]' >&2; exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ "${DEVELOPER_DIR:-}" == /nix/store/* ]]; then unset DEVELOPER_DIR; fi
 if [[ "${SDKROOT:-}" == /nix/store/* ]]; then unset SDKROOT; fi
@@ -13,9 +16,6 @@ flags=(-parse-as-library -framework AppKit -framework AVFoundation -framework Co
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 if [[ "$sdk" =~ ^([0-9]+)(\.|$) && "${BASH_REMATCH[1]}" -ge 26 ]]; then
   flags+=(-D MACOS_SDK_26_OR_LATER)
-fi
-if [[ $# -gt 1 || ! "${1:-}" =~ ^(--test|--test-headless|--check-build)?$ ]]; then
-  echo 'Usage: build-meeting-helper.sh [--test|--test-headless|--check-build]' >&2; exit 2
 fi
 # Embed native Stop and completion copy from the same overlays as the conversation strip.
 /usr/bin/python3 - > "$scratch/meeting_panel_strings.swift" <<'PYCODE'
@@ -39,8 +39,10 @@ if [[ "${1:-}" == --test* ]]; then
   /usr/bin/xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors \
     "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_episodes_test.swift" -o "$scratch/episodes-test"
   "$scratch/episodes-test"
-  # Measure the drain loop at shipping optimization, without querying hardware routes.
-  /usr/bin/xcrun --sdk macosx swiftc "${flags[@]}" -warnings-as-errors -O -D MEETING_TEST_NO_HAL \
+  # Measure the drain loop at shipping optimization. Only the headless gate skips HAL polling.
+  audioTestFlags=("${flags[@]}" -warnings-as-errors -O)
+  if [[ "$1" == --test-headless ]]; then audioTestFlags+=(-D MEETING_TEST_NO_HAL); fi
+  /usr/bin/xcrun --sdk macosx swiftc "${audioTestFlags[@]}" \
     -target "$(uname -m)-apple-macosx14.2" "${common[@]}" \
     "$native/meeting_helper_test.swift" "$native/meeting_bleed_test.swift" -o "$scratch/test"
   "$scratch/test"
