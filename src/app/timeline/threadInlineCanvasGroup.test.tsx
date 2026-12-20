@@ -141,6 +141,7 @@ const project = (
   options: Partial<Parameters<typeof threadInlineCanvasGroup>[0]> = {}
 ) => {
   const { room } = makeUiRoom();
+  const { hiddenCanvasIds } = options;
   const continuesAfterMetadata = threadInlineCanvasGroup({
     events: threadEvents,
     room,
@@ -154,12 +155,14 @@ const project = (
     threadEvents,
     compactLayout: false,
     continuesAfterMetadata,
+    hiddenIds: hiddenCanvasIds,
   });
   const shown: TimelineMessageRow[] = [];
   const tiles = renderTimelineTiles({
     threadId: ROOT,
     threadEvents,
     continuesAfterMetadata,
+    hiddenCanvasIds,
     virtualItems: indexes.map((index) => ({
       index,
       key: sizing.getItemKey(index),
@@ -185,7 +188,20 @@ const project = (
     renderer = create(<>{tiles}</>);
   });
   act(() => renderer?.unmount());
-  return { shown, ...sizing };
+  const matchingIds = (query: string, alwaysShowSender = false) =>
+    buildTimelineFindIndex(
+      timelineFindEntries({
+        events: threadEvents,
+        isSkipped: (row) => hiddenCanvasIds?.has(row.getId() ?? '') ?? false,
+        roomFor: () => room,
+        timelineSetFor: () => undefined,
+        voiceEchoes: NO_VOICE_TRANSCRIPTS.byVoiceId,
+        continuesAfterMetadata,
+        alwaysShowSender,
+      }),
+      query
+    ).map(({ eventId }) => eventId);
+  return { shown, ...sizing, matchingIds };
 };
 
 it.for([
@@ -307,31 +323,53 @@ const metadata = () => edit('$update', 5, '$prose', 'Updated forecast');
 const framedPage = { title: 'Forecast', html: '<p>Mostly sunny</p>' };
 
 it('finds the continued canvas by body, but only indexes its sender in Compact', () => {
-  const { room } = makeUiRoom();
-  const events = [prose(), metadata(), canvas()];
-  const options = {
-    events,
-    isSkipped: () => false,
-    roomFor: () => room,
-    timelineSetFor: () => undefined,
-    voiceEchoes: NO_VOICE_TRANSCRIPTS.byVoiceId,
-    continuesAfterMetadata: threadInlineCanvasGroup({
-      events,
-      room,
-      threadId: ROOT,
-      viewerId,
-      getContent: (row) => row.getContent(),
-      isSeparate: () => false,
-    }),
-  };
-  const matchingIds = (query: string, alwaysShowSender = false) =>
-    buildTimelineFindIndex(timelineFindEntries({ ...options, alwaysShowSender }), query).map(
-      ({ eventId }) => eventId
-    );
+  const { matchingIds } = project([prose(), metadata(), canvas()]);
   expect(matchingIds('mindroom_helper')).toEqual(['$prose']);
   expect(matchingIds('mindroom_helper', true)).toEqual(['$prose', '$canvas']);
   expect(matchingIds('Open the forecast')).toEqual(['$canvas']);
 });
+
+it.each([false, true])(
+  'keeps one author after placed Canvas notices (with extra metadata: %s)',
+  (extra) => {
+    const reply = prose();
+    const placed = canvas({ reply_id: 'forecast-reply' });
+    const between = extra
+      ? [
+          edit('$progress', 24, '$prose', noticeText('More details'), 'streaming'),
+          event('$another-placed', 25, placed.getOriginalContent()),
+        ]
+      : [];
+    const standalone = event('$standalone', 26, canvas().getOriginalContent());
+    const prompt = event(
+      '$prompt',
+      -1,
+      { ...text('How is tomorrow?'), 'm.relates_to': inThread },
+      viewerId
+    );
+    const finish = edit('$finished', 27, '$prose', 'Mostly sunny.', 'completed');
+    const working = edit(
+      '$working',
+      5,
+      '$prose',
+      noticeText('Looking up the forecast.'),
+      'streaming'
+    );
+    const rows = [prompt, reply, working, placed, ...between, standalone, finish];
+    applyCachedReplaceRelations(rows);
+    const hiddenCanvasIds = new Set(extra ? ['$canvas', '$another-placed'] : ['$canvas']);
+    const index = rows.indexOf(standalone);
+    const { shown, estimateSize, matchingIds } = project(rows, undefined, { hiddenCanvasIds });
+    expect(shown.map(({ eventId }) => eventId)).toEqual(['$prompt', '$prose', '$standalone']);
+    expect.soft(shown.at(-1)?.collapse).toBe(true);
+    expect.soft(project(rows, [index], { hiddenCanvasIds }).shown[0]?.collapse).toBe(true);
+    expect.soft(estimateSize(index)).toBe(project([reply, standalone]).estimateSize(1));
+    expect.soft(matchingIds('mindroom_helper')).toEqual(['$prose']);
+    expect(matchingIds('Open the forecast')).toEqual(['$standalone']);
+    const loadOlderAt = rows.indexOf(placed);
+    expect(project(rows, [index], { hiddenCanvasIds, loadOlderAt }).shown[0]?.collapse).toBe(false);
+  }
+);
 
 const expectSeparate = (rows: MatrixEvent[]) => {
   const last = rows.length - 1;

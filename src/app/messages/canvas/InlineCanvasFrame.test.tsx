@@ -13,8 +13,9 @@ import {
   vi,
   type MockInstance,
 } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { KnownMembership, MatrixEvent } from 'matrix-js-sdk';
 import { RoomCanvasPanel } from '../../canvas/RoomCanvasPanel';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
@@ -28,7 +29,10 @@ import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameC
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { agentId, makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
-import { InlineCanvasFrame } from './InlineCanvasFrame';
+import { SecretRequestRowScopeContext } from '../inlineSecretRequests';
+import { InlineCanvasAnswerSlot, InlineCanvasFrame, InlineCanvasOwners } from './InlineCanvasFrame';
+import { createCanvasPlacementSlots } from './canvasPlacementSlots';
+import { InlineCanvasPlacementContext } from './inlineCanvasPlacement';
 import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
 import { inlineCanvasScale } from './SizedInlineCanvasFrame';
 import {
@@ -770,6 +774,74 @@ describe('InlineCanvasFrame as a host', () => {
   const sendButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-send]');
   const discardButton = () => container.querySelector<HTMLButtonElement>('[data-canvas-discard]');
   const status = () => container.querySelector('[data-canvas-status]')?.textContent ?? '';
+  const boundCanvas = () => {
+    fixture.room.updateMyMembership(KnownMembership.Join);
+    const request = makeUiEvent({ action: 'show_canvas', inline: true, canvas, reply_id: 'reply' });
+    const eventId = request.getId()!;
+    const slots = createCanvasPlacementSlots();
+    const placement = { byReply: new Map(), notices: new Map([[eventId, request]]), slots };
+    const rowScope = { mounted: true };
+    const work = createUnsavedAnswers();
+    const step = vi.fn(() => true);
+    const renderRow = (
+      visible: boolean,
+      enabled = true,
+      { panel = false, timeline = true, removed = false, notice = false } = {}
+    ) => {
+      rowScope.mounted = visible;
+      render(request, enabled, false, {
+        read: (e) => readChatUiAction(e, fixture.mx.getSafeUserId(), fixture.room),
+        openCanvasId: panel ? eventId : undefined,
+        wrap: () => (
+          <UnsavedAnswersContext value={work}>
+            <ThreadBannerStepShortcuts editingTitle={false} step={step} />
+            {timeline && (
+              <InlineCanvasPlacementContext value={placement}>
+                {visible && !removed && (
+                  <SecretRequestRowScopeContext value={rowScope}>
+                    <InlineCanvasAnswerSlot eventId={eventId} label="Draft" fallback={null} />
+                  </SecretRequestRowScopeContext>
+                )}
+                {notice && <InlineCanvasFrame event={request} />}
+                <InlineCanvasOwners />
+              </InlineCanvasPlacementContext>
+            )}
+          </UnsavedAnswersContext>
+        ),
+      });
+      const slot = slots.locationOf(eventId);
+      if (typeof slot === 'object') {
+        vi.spyOn(slot.node, 'getClientRects').mockReturnValue([new DOMRect()] as never);
+      }
+    };
+    const evict = () => {
+      const previousFrame = frame();
+      renderRow(false);
+      expect(slots.locationOf(eventId)).toBe('offscreen');
+      expect(previousFrame.isConnected).toBe(false);
+      expect(frame()).toBeNull();
+    };
+    renderRow(true);
+    return { request, evict, renderRow, location: () => slots.locationOf(eventId) };
+  };
+  const startLongAnswer = async (label = 'Draft') => {
+    let finishUpload: (() => void) | undefined;
+    const upload = vi.spyOn(fixture.mx, 'uploadContent').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = () => resolve({ content_uri: 'mxc://example.org/answer' });
+        }) as never
+    );
+    const previousUploads = upload.mock.calls.length;
+    post(submit(true, label, { text: 'A long paragraph. '.repeat(4000) }));
+    await later(CANVAS_SEND_ARM_DELAY_MS + CANVAS_UNDO_DELAY_MS);
+    expect(upload).toHaveBeenCalledTimes(previousUploads);
+    await act(async () => sendButton()!.click());
+    expect(upload).toHaveBeenCalledTimes(previousUploads + 1);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(status()).not.toMatch(/^Sent to /);
+    return () => act(async () => finishUpload!());
+  };
   const edit = (request: MatrixEvent, html: string, width?: number) =>
     new MatrixEvent({
       event_id: '$edit',
@@ -1232,6 +1304,118 @@ describe('InlineCanvasFrame as a host', () => {
     });
   });
 
+  it.each(['row eviction', 'panel handoff', 'leaving the timeline'])(
+    'finishes a confirmed bound canvas upload after %s',
+    async (change) => {
+      const { evict, renderRow } = boundCanvas();
+      const finishUpload = await startLongAnswer();
+      if (change === 'row eviction') evict();
+      else
+        renderRow(true, true, {
+          panel: change === 'panel handoff',
+          timeline: change === 'panel handoff',
+        });
+      expect(frame()).toBeNull();
+      expect(container.querySelector('[data-auto-send]')).toBeNull();
+      if (change === 'panel handoff')
+        expect(container.querySelector('[data-canvas-in-panel]')).not.toBeNull();
+      await finishUpload();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+        msgtype: 'm.file',
+        url: 'mxc://example.org/answer',
+        [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Draft' },
+      });
+      expect(status()).toBe('');
+    }
+  );
+
+  it('lets thread shortcuts step while a removed placement waits for its offscreen notice', async () => {
+    const { renderRow } = boundCanvas();
+    const next = () => runShortcut('nextThread', new KeyboardEvent('keydown'));
+    frame().focus();
+    post(submit(true, 'Draft', { plan: 'pro' }, true), frame().contentWindow!);
+    expect(next()).toBe(false);
+    renderRow(true, true, { removed: true });
+    expect(frame()).toBeNull();
+    expect(next()).toBe(true);
+    await later(CANVAS_UNDO_DELAY_MS);
+    expect(sendMessage).not.toHaveBeenCalled();
+    renderRow(true, true, { removed: true, notice: true });
+    expect(sendButton()?.textContent).toBe('Send now');
+    expect(container.querySelector('[data-auto-send]')).toBeNull();
+    expect(next()).toBe(false);
+  });
+
+  it('does not start a countdown or send from a hidden bound canvas slot', async () => {
+    const { location } = boundCanvas();
+    const slot = location();
+    if (typeof slot !== 'object') throw new Error('Missing canvas slot');
+    frame().focus();
+    slot.node.style.visibility = 'hidden';
+    post(submit(true, 'Draft', { plan: 'pro' }, true), frame().contentWindow!);
+    expect(container.querySelector('[data-auto-send]')).toBeNull();
+    act(() => sendButton()!.click());
+    await later(CANVAS_UNDO_DELAY_MS);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'redacted', 'ignored', 'left', 'signed out'])(
+    'does not finish an evicted bound canvas upload when %s',
+    async (change) => {
+      const { request, evict, renderRow } = boundCanvas();
+      const finishUpload = await startLongAnswer();
+      if (change === 'left' || change === 'signed out') renderRow(true, true, { timeline: false });
+      else evict();
+      if (change === 'disabled') {
+        renderRow(false, false);
+      } else if (change === 'redacted') {
+        const redaction = makeUiEvent({}, { type: 'm.room.redaction', event_id: '$redact' });
+        await act(async () => request.makeRedacted(redaction, fixture.room));
+      } else if (change === 'ignored') {
+        vi.spyOn(fixture.mx, 'isUserIgnored').mockImplementation((id) => id === agentId);
+      } else if (change === 'signed out') {
+        markClientDeactivated(fixture.mx);
+      } else {
+        fixture.room.updateMyMembership(KnownMembership.Leave);
+      }
+      await finishUpload();
+      expect(sendMessage).not.toHaveBeenCalled();
+    }
+  );
+
+  it('can discard a pending bound canvas upload after its answer row returns', async () => {
+    const { evict, renderRow } = boundCanvas();
+    const finishUpload = await startLongAnswer();
+    evict();
+    renderRow(true);
+    expect(discardButton()?.textContent).toBe('Discard');
+    act(() => discardButton()!.click());
+    await finishUpload();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(status()).toBe('');
+  });
+
+  it('keeps Discard for the new host when a detached host finishes its upload', async () => {
+    const { evict, renderRow } = boundCanvas();
+    const finishFirst = await startLongAnswer('First');
+    renderRow(true, true, { panel: true });
+    renderRow(true);
+    expect(discardButton()).toBeNull();
+    const finishSecond = await startLongAnswer('Second');
+
+    await finishFirst();
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+      [CANVAS_RESPONSE_KEY]: { label: 'First' },
+    });
+    evict();
+    renderRow(true);
+    expect(discardButton()?.textContent).toBe('Discard');
+    act(() => discardButton()!.click());
+    await finishSecond();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps an answer still uploading, and its Discard, when the page starts again', async () => {
     let failUpload: () => void = () => undefined;
     vi.spyOn(fixture.mx, 'uploadContent').mockImplementation(
@@ -1331,6 +1515,62 @@ describe('InlineCanvasFrame as a host', () => {
     expect(pageSource()).toContain('{\\"step\\":5}');
     expect(sendButton()).toBeNull();
   });
+
+  it.each([960, undefined])(
+    'keeps the placed Find caption while a revision is held (width: %s)',
+    (width) => {
+      stubResizeObserver();
+      const request = makeUiEvent({
+        action: 'show_canvas',
+        inline: true,
+        canvas,
+        reply_id: 'reply',
+      });
+      const eventId = request.getId()!;
+      const placement = {
+        byReply: new Map<string, ReadonlyMap<string, MatrixEvent>>(),
+        notices: new Map([[eventId, request]]),
+        slots: createCanvasPlacementSlots(),
+      };
+      const reportHeldFraming = vi.fn();
+      const view = (placed: boolean) =>
+        render(request, true, false, {
+          wrap: (notice) => (
+            <HeldInlineCanvasFramingContext value={reportHeldFraming}>
+              <InlineCanvasPlacementContext value={placement}>
+                {placed ? (
+                  <InlineCanvasAnswerSlot eventId={eventId} label="Canvas" fallback={null} />
+                ) : (
+                  notice
+                )}
+                <InlineCanvasOwners />
+              </InlineCanvasPlacementContext>
+            </HeldInlineCanvasFramingContext>
+          ),
+        });
+      view(true);
+      const caption = () => container.querySelector<HTMLElement>('[data-find-active-only]');
+      expect.soft(caption()?.textContent).toBe(canvas.title);
+      expect(caption()?.hidden).toBe(true);
+      act(() => frame().focus());
+      act(() => request.makeReplaced(edit(request, '<p>Latest</p>', width)));
+      expect(buttonNamed('Load update')).toBeDefined();
+      expect.soft(caption()?.textContent).toBe(canvas.title);
+      expect(reportHeldFraming).not.toHaveBeenCalled();
+
+      if (width === undefined) {
+        act(() => buttonNamed('Load update')!.click());
+        expect(caption()?.textContent).toBe('Step 2');
+        expect(caption()?.hidden).toBe(true);
+        return;
+      }
+
+      view(false);
+      expect(reportHeldFraming).toHaveBeenLastCalledWith(request, false);
+      act(() => buttonNamed('Load update')!.click());
+      expect(reportHeldFraming).toHaveBeenLastCalledWith(request, undefined);
+    }
+  );
 
   it('still offers a held update after the page it holds starts again', () => {
     const request = event();

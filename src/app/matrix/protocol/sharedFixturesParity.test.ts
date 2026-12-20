@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -37,14 +37,26 @@ const sharedFixtures = [
 const readChatFixture = (path: string) =>
   readFileSync(new URL(`../../../../${path}`, import.meta.url), 'utf8');
 
+const expectBackendParity = (backendPath: string, chatPath: string) => {
+  if (!mindroomCheckout) throw new Error('E2E_MINDROOM_CHECKOUT is required');
+  const source = join(mindroomCheckout, backendPath);
+  expect(readChatFixture(chatPath), `Fixture drift: copy ${source} to ${chatPath}`).toBe(
+    readFileSync(source, 'utf8')
+  );
+};
+
 describe.skipIf(!mindroomCheckout)('shared backend fixture parity', () => {
-  it.each(sharedFixtures)('matches MindRoom %s', (backendPath, chatPath) => {
-    if (!mindroomCheckout) throw new Error('E2E_MINDROOM_CHECKOUT is required');
-    const source = join(mindroomCheckout, backendPath);
-    expect(readChatFixture(chatPath), `Fixture drift: copy ${source} to ${chatPath}`).toBe(
-      readFileSync(source, 'utf8')
-    );
-  });
+  it.each(sharedFixtures)('matches MindRoom %s', expectBackendParity);
+
+  const placementCapability = 'tests/test_inline_canvas_placement_contract.py';
+  it.skipIf(!mindroomCheckout || !existsSync(join(mindroomCheckout, placementCapability)))(
+    'matches the backend inline Canvas placement fixture',
+    () =>
+      expectBackendParity(
+        'tests/fixtures/inline-canvas-placement-v1.json',
+        'src/app/ui-actions/__fixtures__/inline-canvas-placement-v1.json'
+      )
+  );
 
   it.skipIf(!chatUiContractFixture)('matches the generated Chat UI contract', () => {
     if (!chatUiContractFixture) throw new Error('CHAT_UI_CONTRACT_FIXTURE is required');

@@ -9,14 +9,22 @@ import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { isDomElementNode } from './toolRefDom';
 
 export const REPLY_SLOT = Symbol('mindroomReplySlot');
-export type ReplySlot = { kind: 'restartSeam'; count: number } | { kind: 'questionCard' };
+export type ReplySlot =
+  | { kind: 'restartSeam'; count: number }
+  | { kind: 'questionCard' }
+  | { kind: 'canvas'; eventId: string; label: string };
 type SlotElement = Element & { [REPLY_SLOT]?: ReplySlot };
 
-export const createReplySlotNode = (slot: ReplySlot): Element =>
-  Object.assign(new Element('p', {}, []), { [REPLY_SLOT]: slot });
+export const createReplySlotNode = (slot: ReplySlot, paragraph?: Element): Element =>
+  Object.assign(new Element('p', paragraph?.attribs ?? {}, paragraph?.children ?? []), {
+    [REPLY_SLOT]: slot,
+  });
 
 export const getReplySlot = (node: DOMNode | ChildNode | undefined): ReplySlot | undefined =>
   node && isDomElementNode(node) ? (node as SlotElement)[REPLY_SLOT] : undefined;
+
+export const firstCanvasSlotIndex = (nodes: readonly ChildNode[]): number =>
+  nodes.findIndex((node) => getReplySlot(node)?.kind === 'canvas');
 
 const INLINE_TAGS = new Set('a b br code del em font i s span strike strong sub sup u'.split(' '));
 const BLOCK_TAGS = new Set(

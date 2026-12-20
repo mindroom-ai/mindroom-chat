@@ -4,3 +4,4 @@ src/app/event-store/threads/__tests__/traces/*.json
 
 # Byte-identical protocol fixture shared with the MindRoom backend.
 src/app/matrix/protocol/__fixtures__/thread-links-v2.json
+src/app/ui-actions/__fixtures__/inline-canvas-placement-v1.json

@@ -187,6 +187,26 @@ it('separates block text and falls back to the closest range in the requested fi
   ).toBeNull();
 });
 
+it('reveals only the Canvas label intersecting the active match, never passive matches', () => {
+  const root = pane(`
+    <div data-message-id="$row"><div data-find-searchable="body">
+      <p>Before</p><div data-find-active-only hidden>Canvas: First</div>
+      <p>Between</p><div data-find-active-only hidden>Canvas: Second</div>
+    </div></div>
+  `);
+  const hidden = () =>
+    [...root.querySelectorAll<HTMLElement>('[data-find-active-only]')].map((label) => label.hidden);
+  const { all } = collectPaneFindRanges(root, timelineFindTermsPattern(['Canvas'])!, undefined);
+  expect(all.map(String)).toEqual(['Canvas', 'Canvas']);
+  expect(hidden()).toEqual([true, true]);
+  collectPaneFindRanges(root, 'Before Canvas: First Between', occurrence());
+  expect(hidden()).toEqual([false, true]);
+  collectPaneFindRanges(root, 'Canvas', occurrence({ occurrenceInField: 1 }));
+  expect(hidden()).toEqual([true, false]);
+  collectPaneFindRanges(root, '  ', undefined);
+  expect(hidden()).toEqual([true, true]);
+});
+
 it('moves and clears the active-row fallback with no highlight API', () => {
   vi.stubGlobal('CSS', undefined);
   const root = pane('<div data-message-id="$row"></div><div data-message-id="$side"></div>');

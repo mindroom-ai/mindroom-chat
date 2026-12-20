@@ -454,6 +454,35 @@ describe('a reply above newer rows', () => {
     }
   );
 
+  it.each([true, false])(
+    'reads a visible finish according to whether its intervening Canvas row is suppressed (%s)',
+    (embedded) => {
+      const viewport = offscreenViewport();
+      const { scroller } = viewport;
+      document.body.append(scroller);
+      mountRow(viewport, '$reply', 50);
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const reply = stream();
+      const notice = event('$canvas', 110, { msgtype: 'm.notice' });
+      edit(reply, '$finish', 120, 'completed');
+      const { rerender, unmount, onVisibleFinish } = renderViewport(viewport, [reply, notice], {
+        isHidden: (row) => embedded && row === notice,
+      });
+      try {
+        if (!embedded) {
+          expect(onVisibleFinish).not.toHaveBeenCalled();
+          mountRow(viewport, '$canvas', 150);
+          rerender();
+        }
+        expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+      } finally {
+        focus.mockRestore();
+        unmount();
+        scroller.remove();
+      }
+    }
+  );
+
   it.each([false, true])(
     'allows past a read row unless it has an unread finish (%s)',
     (hasFinish) => {

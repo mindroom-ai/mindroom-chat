@@ -5,6 +5,7 @@ import { createFindText, findPreservesWhitespace, isFindBlock } from './timeline
 const ALL = 'mindroom-find';
 const ACTIVE = 'mindroom-find-active';
 const ACTIVE_ROW = 'data-find-active-row';
+const ACTIVE_ONLY = '[data-find-active-only]';
 const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
 const OVERVIEW_TITLE = '[data-find-overview-searchable="true"]';
@@ -42,6 +43,21 @@ export function setPaneFindHighlights(paneId: string, all: Range[], active: Rang
 
 export function clearPaneFindHighlights(paneId: string): void {
   if (panes.delete(paneId)) rebuildHighlights();
+}
+
+const clearActiveRows = (root: HTMLElement): void => {
+  root.querySelectorAll(`[${ACTIVE_ROW}]`).forEach((row) => row.removeAttribute(ACTIVE_ROW));
+};
+
+const revealActiveLabels = (root: HTMLElement, range: Range | null): void => {
+  for (const label of root.querySelectorAll(ACTIVE_ONLY)) {
+    label.toggleAttribute('hidden', !range?.intersectsNode(label));
+  }
+};
+
+export function clearPaneFindMarkers(root: HTMLElement): void {
+  clearActiveRows(root);
+  revealActiveLabels(root, null);
 }
 
 type Segment = { node: Text; start: number; end: number; offset: number; length: number };
@@ -98,14 +114,17 @@ export function collectPaneFindRanges(
   activeOccurrence: TimelineFindOccurrence | undefined,
   includeOverviewTitle = false
 ): { all: Range[]; activeRange: Range | null } {
-  root.querySelectorAll(`[${ACTIVE_ROW}]`).forEach((row) => row.removeAttribute(ACTIVE_ROW));
   const pattern =
     typeof patternOrQuery === 'string' ? timelineFindPattern(patternOrQuery) : patternOrQuery;
   const selector = includeOverviewTitle ? `${SEARCHABLE}, ${OVERVIEW_TITLE}` : SEARCHABLE;
   const all: Range[] = [];
   let activeRange: Range | null = null;
-  if (!pattern) return { all, activeRange };
+  if (!pattern) {
+    clearPaneFindMarkers(root);
+    return { all, activeRange };
+  }
 
+  clearActiveRows(root);
   const fallback = !highlightRegistry();
   for (const row of root.querySelectorAll<HTMLElement>(ROW)) {
     const active =
@@ -145,6 +164,8 @@ export function collectPaneFindRanges(
       counts.set(field, index);
     }
   }
+  // Hidden labels keep their text offsets but need layout before Find measures the active range.
+  revealActiveLabels(root, activeRange);
   return { all, activeRange };
 }
 

@@ -29,6 +29,7 @@ export const threadInlineCanvasGroup =
     viewerId: string;
     openCanvasId?: string;
     heldFraming?: ReadonlyMap<MatrixEvent, boolean>;
+    hiddenCanvasIds?: ReadonlySet<string>;
     loadOlderAt?: number;
     getContent: (event: MatrixEvent) => Record<string, unknown>;
     isSeparate: (event: MatrixEvent) => boolean;
@@ -37,7 +38,7 @@ export const threadInlineCanvasGroup =
     const before = o.events[index - 1];
     if (
       !before ||
-      !reactionOrEditEvent(before) ||
+      (!reactionOrEditEvent(before) && !o.hiddenCanvasIds?.has(before.getId() ?? '')) ||
       notice.getOriginalContent().msgtype !== 'm.notice'
     )
       return false;
@@ -54,12 +55,12 @@ export const threadInlineCanvasGroup =
     )
       return false;
 
-    // Inspect only the intervening metadata and its immediate predecessor, even if unmounted.
+    // Look past rowless relation traffic and suppressed Canvases, even if unmounted.
     for (let i = index - 1; i >= 0; i -= 1) {
       const previous = o.events[i];
       if (!previous?.getId() || i === o.loadOlderAt || !inSameDay(previous.getTs(), notice.getTs()))
         return false;
-      if (reactionOrEditEvent(previous)) continue;
+      if (reactionOrEditEvent(previous) || o.hiddenCanvasIds?.has(previous.getId() ?? '')) continue;
       const relation = previous.getRelation();
       if (
         previous.getType() !== 'm.room.message' ||

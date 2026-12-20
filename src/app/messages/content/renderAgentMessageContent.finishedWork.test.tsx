@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import React from 'react';
+import React, { type ContextType } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLReactParserOptions } from 'html-react-parser';
@@ -21,6 +21,9 @@ import {
 } from '../inlineSecretRequests';
 import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { MINDROOM_THINKING_PLACEHOLDER_BODY } from '../../matrix/protocol/thinkingPlaceholder';
+import { createCanvasPlacementSlots } from '../canvas/canvasPlacementSlots';
+import { InlineCanvasPlacementContext } from '../canvas/inlineCanvasPlacement';
+import { InlineCanvasAnswerSlot } from '../canvas/InlineCanvasFrame';
 
 // The folded work shows its tool calls once open, so these tests show them.
 beforeEach(showToolCalls);
@@ -179,6 +182,7 @@ let manualExpansionState = new Map<string, boolean>();
 const mockMx = { getUserId: () => '@reader:example.org' } as unknown as MatrixClient;
 // The deployment's configuration, as a test sets it.
 let clientConfig: ClientConfig = {};
+let canvasPlacement: ContextType<typeof InlineCanvasPlacementContext>;
 const render = (
   content: Record<string, unknown>,
   fromMindroomAgent = true,
@@ -210,8 +214,11 @@ const render = (
         </ManualExpansionStateContext.Provider>
       </MatrixClientProvider>
     );
-    if (renderer) renderer.update(tree);
-    else renderer = create(tree);
+    const placed = (
+      <InlineCanvasPlacementContext value={canvasPlacement}>{tree}</InlineCanvasPlacementContext>
+    );
+    if (renderer) renderer.update(placed);
+    else renderer = create(placed);
   });
 const text = () => JSON.stringify(renderer?.toJSON());
 const textOf = (node: ReactTestInstance | string): string =>
@@ -239,6 +246,7 @@ describe('finished agent work', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     clientConfig = {};
+    canvasPlacement = undefined;
   });
 
   it('folds the work of a finished reply and keeps its answer', () => {
@@ -622,6 +630,46 @@ describe('finished agent work', () => {
     expect(workedRow().props['aria-expanded']).toBe(true);
     expect(thoughtToggle().props['aria-expanded']).toBe(true);
     expect(toolRunButtons()[0]!.props['aria-expanded']).toBe(true);
+  });
+
+  it('keeps thinking and tools open when the first Canvas arrives in the finished answer', () => {
+    replyId = mEvent.getId()!;
+    const canvas = new MatrixEvent({ event_id: '$canvas' });
+    canvasPlacement = {
+      byReply: new Map([[replyId, new Map([['$canvas', canvas]])]]),
+      notices: new Map([['$canvas', canvas]]),
+      slots: createCanvasPlacementSlots(),
+    };
+    const thought = 'Checking the sources.';
+    const search = () =>
+      renderer!.root.find((node) => node.type === 'button' && textOf(node).includes('web_search'));
+    render({
+      ...reply('streaming', WORK),
+      msgtype: 'm.notice',
+      body: BODY.replace('\n\nThe answer.', ''),
+      [LIVE_REASONING_KEY]: thought,
+    });
+    act(() => {
+      reasoningToggle().props.onClick();
+      search().props.onClick();
+    });
+    expect(reasoningToggle().props['aria-expanded']).toBe(true);
+    expect(search().props['aria-expanded']).toBe(true);
+
+    const href = 'https://matrix.to/#/%21room%3Aexample.org/%24canvas';
+    const link = `<a href="${href}">Canvas</a>`;
+    render({
+      ...reply('completed', `${WORK}<p>The answer.</p><p>${link}</p>`),
+      body: `${BODY}\n\n[Canvas](${href})`,
+      'io.mindroom.reasoning': { text: thought },
+    });
+    expect(renderer!.root.findByType(InlineCanvasAnswerSlot).props.eventId).toBe('$canvas');
+    expect(workedRow().props['aria-expanded']).toBe(true);
+    const thinking = renderer!.root.find(
+      (node) => node.type === 'button' && textOf(node).startsWith('Thought')
+    );
+    expect(thinking.props['aria-expanded']).toBe(true);
+    expect(search().props['aria-expanded']).toBe(true);
   });
 
   it('still folds finished work when the reader opened and then closed thinking before completion', () => {

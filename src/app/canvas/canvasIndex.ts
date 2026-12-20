@@ -20,6 +20,7 @@ import {
   readCanvasEdit,
   readCanvasVersion,
   readChatUiAction,
+  readReplyId,
 } from '../matrix/protocol/chatUiProtocol';
 import {
   type CanvasListEntry,
@@ -75,8 +76,9 @@ export const recordCanvasEvent = (
   const relation = event.getRelation();
   if (relation?.rel_type === RelationType.Replace) {
     const newContent = content['m.new_content'];
+    const data = isRecord(newContent) ? newContent[CHAT_UI_ACTION_KEY] : undefined;
     // Only canvas updates reach the store; agents stream many other edits.
-    if (!relation.event_id || !isRecord(newContent) || !isRecord(newContent[CHAT_UI_ACTION_KEY])) {
+    if (!relation.event_id || !isRecord(data)) {
       return undefined;
     }
     // The panel's rule for an update, held against the authority the listed request carries.
@@ -92,6 +94,7 @@ export const recordCanvasEvent = (
         thread_id: known.threadId ?? null,
         ...(known.shared ? { share_state: true } : {}),
         ...(known.inline ? { inline: true } : {}),
+        reply_id: known.replyId,
       });
       return version && { title: version.canvas.title, revisionId: version.revisionEventId };
     };
@@ -100,7 +103,8 @@ export const recordCanvasEvent = (
       relation.event_id,
       event.getTs(),
       versionFor,
-      (known) => recoverInline(mx, known, event)
+      (known) => recoverInline(mx, known, event),
+      data.action === 'show_canvas' && data.inline === true && !!readReplyId(data.reply_id)
     );
   }
   const data = content[CHAT_UI_ACTION_KEY];
@@ -115,6 +119,11 @@ export const recordCanvasEvent = (
   const entry = readCanvasEntry(mx, event);
   return entry && recordCanvas(canvasSessionId(mx), entry);
 };
+
+const inlineAuthority = ({ inline, replyId }: { inline?: true; replyId?: string }) => ({
+  inline: !!inline,
+  ...(replyId ? { replyId } : {}),
+});
 
 /** The row for a canvas request this user can open, at the version it shows. */
 const readCanvasEntry = (mx: MatrixClient, event: MatrixEvent): CanvasListEntry | undefined => {
@@ -133,7 +142,7 @@ const readCanvasEntry = (mx: MatrixClient, event: MatrixEvent): CanvasListEntry 
     createdTs: event.getTs(),
     updatedTs: shown?.getTs() ?? event.getTs(),
     shared: !!action.shareState,
-    inline: !!action.inline,
+    ...inlineAuthority(action),
   };
 };
 
@@ -158,7 +167,7 @@ const recoverInline = async (mx: MatrixClient, known: CanvasListEntry, edit: Mat
     return action?.action === 'show_canvas' &&
       action.eventId === known.canvasId &&
       action.agentUserId === known.agentUserId
-      ? !!action.inline
+      ? inlineAuthority(action)
       : undefined;
   } catch {
     return undefined;

@@ -21,6 +21,10 @@ import {
   prepareAgentReplyDom,
 } from '../../messages/agent-run/replyDom';
 import { stripTrailingRunErrorText } from '../../messages/agent-run/runErrorHtml';
+import {
+  canvasFindCaption,
+  type CanvasFindTitle,
+} from '../../messages/canvas/canvasPlacementSlots';
 import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
 import { projectChronologicalMessageDom } from '../../messages/html/chronologicalMessageDom';
 import { hasRoomMention } from '../../messages/html/roomMentions';
@@ -47,6 +51,7 @@ export type TimelineFindEntry = {
   voiceTranscript?: string;
   chronologicalRoom?: boolean;
   sanitizeOptions?: Pick<SanitizeCustomHtmlOptions, 'additionalAllowedUriSchemes'>;
+  canvasTitles?: ReadonlyMap<string, CanvasFindTitle>;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -74,19 +79,28 @@ const cachedVisibleBodyText = (key: string, project: () => string): string => {
 
 const projectHtmlText = (
   dom: readonly ChildNode[],
-  agentReply?: { questionText?: string }
+  agentReply?: { questionText?: string; canvasTitles?: TimelineFindEntry['canvasTitles'] }
 ): string => {
   const projection = createFindText();
+  const canvases = agentReply?.canvasTitles;
+  const remaining = canvases && new Map(canvases);
+  const addBlock = (text: string) => {
+    projection.blockBreak();
+    projection.add(text, false);
+    projection.blockBreak();
+  };
   const read = (nodes: readonly ChildNode[], preserve = false, toolBlocks = !!agentReply) => {
     for (const node of nodes) {
       if (isText(node)) projection.add(node.data, preserve);
       if (!isTag(node)) continue;
       const slot = getReplySlot(node);
       if (slot) {
-        if (slot.kind === 'questionCard' && agentReply?.questionText) {
-          projection.blockBreak();
-          projection.add(agentReply.questionText, false);
-          projection.blockBreak();
+        if (slot.kind === 'canvas') {
+          const title = remaining?.get(slot.eventId);
+          remaining?.delete(slot.eventId);
+          addBlock(title ? canvasFindCaption(title, slot.label) : slot.label);
+        } else if (slot.kind === 'questionCard' && agentReply?.questionText) {
+          addBlock(agentReply.questionText);
         }
         continue;
       }
@@ -105,6 +119,8 @@ const projectHtmlText = (
     }
   };
   read(dom);
+  // A live answer may draw a slot before its link is written to Matrix.
+  remaining?.forEach(([title]) => addBlock(title));
   return projection.text();
 };
 
@@ -117,34 +133,46 @@ export const visibleHtmlText = (html: string): string =>
 const visibleBodyText = (
   display: Record<string, unknown>,
   content: Record<string, unknown>,
-  event: MatrixEvent,
   agentReply: boolean,
   chronological: boolean,
-  sanitizeOptions: TimelineFindEntry['sanitizeOptions']
+  { event, sanitizeOptions, canvasTitles }: TimelineFindEntry
 ): string => {
   const html = getFormattedMessageBody(display);
   const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
   const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
-  if (!html) return runError ? stripTrailingRunErrorText(body, runError).body : body;
+  if (!html) {
+    const text = runError ? stripTrailingRunErrorText(body, runError).body : body;
+    return agentReply && canvasTitles
+      ? [text, ...Array.from(canvasTitles.values(), ([title]) => title)].join(' ')
+      : text;
+  }
   if (!agentReply && !chronological) return visibleHtmlText(html);
   const question = agentReply
     ? readInteractiveQuestion(content, event.getOriginalContent())
     : undefined;
   const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
   const schemes = chronological ? sanitizeOptions?.additionalAllowedUriSchemes : undefined;
+  const roomId = event.getRoomId();
   const project = () => {
     const canonicalDom = parseFindHtml(html, { additionalAllowedUriSchemes: schemes });
     const plan = agentReply
-      ? prepareAgentReplyDom({ canonicalDom, runErrorEnabled: true, runError, question })
+      ? prepareAgentReplyDom({
+          canonicalDom,
+          runErrorEnabled: true,
+          runError,
+          question,
+          canvases: roomId && canvasTitles ? { roomId, ids: canvasTitles } : undefined,
+        })
       : undefined;
-    if (plan?.bodyEmpty) return '';
     const nodes = plan?.nodes ?? canonicalDom;
     // Only inline slots show question text. The appended fallback card is controls-only.
     return projectHtmlText(
       chronological ? projectChronologicalMessageDom(nodes, mentionBody) : nodes,
-      agentReply ? { questionText: question?.text } : undefined
+      agentReply ? { questionText: question?.text, canvasTitles } : undefined
     );
   };
+  // A placed header can change independently of the reply HTML.
+  if (canvasTitles) return project();
   return cachedVisibleBodyText(
     `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question, schemes])}\0${html}`,
     project
@@ -155,8 +183,7 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions } =
-    entry;
+  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom } = entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -201,10 +228,9 @@ export function extractSearchableFields(
     const body = visibleBodyText(
       display,
       content,
-      event,
       fromAgent && (!!sidecar || isText),
       !!chronologicalRoom && (!!sidecar || isText),
-      sanitizeOptions
+      entry
     );
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));
