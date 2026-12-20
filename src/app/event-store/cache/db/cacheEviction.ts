@@ -1,3 +1,5 @@
+import { RECALL_VECTORS_STORE } from './cacheStoreSchema';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { recordDeepTraceEvent } from '../../../diagnostics/deepTrace';
 import {
   captureCacheStoreWriteLease,
@@ -82,6 +84,7 @@ const clearRoom = (
         ATTACHMENTS_STORE,
         ATTACHMENT_REFERENCES_STORE,
         EMBEDDED_EVENTS_STORE,
+        ...(db.objectStoreNames.contains(RECALL_VECTORS_STORE) ? [RECALL_VECTORS_STORE] : []),
       ],
       'readwrite'
     );
@@ -104,6 +107,8 @@ const clearRoom = (
       // Embedded owners and the room's listing marker all have the room ID as their first key part.
       txn.objectStore(EMBEDDED_EVENTS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
 
+      if (txn.objectStoreNames.contains(RECALL_VECTORS_STORE))
+        txn.objectStore(RECALL_VECTORS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
       metaStore.delete(roomKeyRange);
 
       // Thread summaries: has by_room index.
@@ -176,7 +181,10 @@ const clearRoom = (
       ledgerStore.delete(roomId);
     };
     txn.oncomplete = () => {
-      if (cleared) noteEvictionAttachmentMutation(db, !current);
+      if (cleared) {
+        noteEvictionAttachmentMutation(db, !current);
+        notifyHistoryCacheChange(sessionId, roomId, null);
+      }
       resolve(cleared ? freedBytes : undefined);
     };
     txn.onabort = () => reject(txn.error);

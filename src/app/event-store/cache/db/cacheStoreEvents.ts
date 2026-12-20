@@ -1,3 +1,5 @@
+import { purgeRecallVectors } from './cacheStoreRecall';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
@@ -298,6 +300,7 @@ const runScrubRedactedRelationsTxn = async (
 ): Promise<ReadonlySet<string>> =>
   new Promise((resolve, reject) => {
     const changedRoots = new Set<string>();
+    const historyChanges = new Set(redactedEventIds);
     const transaction = db.transaction(
       [
         EVENTS_STORE,
@@ -392,6 +395,11 @@ const runScrubRedactedRelationsTxn = async (
       const rawEvent = repairRawEvent(before, eventId);
       // A reconciled root edit may live in the tail instead of the root metadata.
       const relation = before.content?.['m.relates_to'];
+      if (rawEvent !== before) {
+        historyChanges.add(eventId);
+        if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
+          historyChanges.add(relation.event_id);
+      }
       if (
         scope !== ROOM_SCOPE &&
         relation?.rel_type === 'm.replace' &&
@@ -442,6 +450,7 @@ const runScrubRedactedRelationsTxn = async (
       if (listed) list();
       else listAfterCursors.push(list);
       if (rootEvent !== previousRoot) {
+        if (previousRoot.event_id) historyChanges.add(previousRoot.event_id);
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
         if (!isOtherRoomEvent(previousRoot, roomId) && rootRevisionChanged(previousRoot, rootEvent))
           changedRoots.add(currentMeta.scope);
@@ -550,7 +559,12 @@ const runScrubRedactedRelationsTxn = async (
       };
     });
 
-    transaction.oncomplete = () => resolve(changedRoots);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges], [...redactedEventIds]);
+      if (ledger.hasRecallVectors())
+        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve(changedRoots);
+    };
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
@@ -973,7 +987,7 @@ type SchedulePutsOptions = {
   probeKey: 'roomEventPuts' | 'threadEventPuts';
   attachmentOwners: readonly SnapshotAttachmentOwner[];
   onComplete: (earliestPersistedEventId: string | undefined) => void;
-  onChanged?: () => void;
+  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
   onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
@@ -1020,8 +1034,7 @@ const scheduleEventPutsWithLedger = ({
         previous,
         relationSnapshotMode
       );
-      if (onChanged && JSON.stringify(previous?.rawEvent) !== JSON.stringify(eventRecord.rawEvent))
-        onChanged();
+      onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
       countCacheProbe(probeKey);
       if (ledger) ledger.notePut(eventRecord, previous);
       eventStore.put(eventRecord);
@@ -1156,6 +1169,7 @@ const runRoomDeleteBatchTxn = (
       ledger
     );
     const scopesByEventId = new Map<string, Set<string>>();
+    const historyChanges = new Set(removedIds);
     const deleteScopedKeys = () => {
       let pendingReads = scopedKeys.size;
       if (!pendingReads) {
@@ -1169,6 +1183,7 @@ const runRoomDeleteBatchTxn = (
           const previous = request.result as CachedEventRecord | undefined;
           if (previous) {
             ledger.noteDelete(previous);
+            historyChanges.add(previous.eventId);
             eventStore.delete(key);
           }
           if (--pendingReads === 0) ledger.finalize(ledgerStore);
@@ -1203,7 +1218,12 @@ const runRoomDeleteBatchTxn = (
         };
       });
     });
-    transaction.oncomplete = () => resolve(scopesByEventId);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges]);
+      if (historyChanges.size && ledger.hasRecallVectors())
+        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve(scopesByEventId);
+    };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
@@ -1711,7 +1731,7 @@ const saveCacheScopes = async (
         if (!writable()) return Promise.resolve(undefined);
         const ready = writes.filter(hasCurrentLease);
         return room || ready.length || chunk?.offlineProgressPatch
-          ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+          ? runSaveRoomAndThreadBatchTxn(db, sessionId, roomId, room, ready, scope, chunk)
           : Promise.resolve([]);
       });
     } finally {
@@ -1831,6 +1851,7 @@ export const saveThreadEventsToCache = async (
 
 const runSaveRoomAndThreadBatchTxn = (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   roomSave: PreparedRoomSave | undefined,
   threadSaves: readonly PreparedThreadSave[],
@@ -1865,6 +1886,8 @@ const runSaveRoomAndThreadBatchTxn = (
     const ledgerStore = hasEvents ? transaction.objectStore(ROOM_LEDGER_STORE) : undefined;
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
+    const confirmed = new Set<string>();
+    const historyChanges = new Set<string>();
     const changed = new Set<string>();
     const fail = () => {
       /* Request errors abort the transaction; wait for onabort. */
@@ -1938,8 +1961,11 @@ const runSaveRoomAndThreadBatchTxn = (
           const nextRoot = cacheableRootEvent
             ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
             : previousRoot;
-          if (!changed.has(scope) && rootRevisionChanged(previousRoot, nextRoot))
+          if (rootRevisionChanged(previousRoot, nextRoot)) {
             changed.add(scope);
+            historyChanges.add(scope);
+            if (nextRoot?.event_id && cacheableRootEvent) confirmed.add(scope);
+          }
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
@@ -1993,7 +2019,17 @@ const runSaveRoomAndThreadBatchTxn = (
         relationSnapshotMode,
         probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',
         onComplete: scheduleMetaPut,
-        onChanged: thread ? () => changed.add(scope) : undefined,
+        onChanged: (raw, previous) => {
+          if (thread && JSON.stringify(previous) !== JSON.stringify(raw)) changed.add(scope);
+          const revisionChanged = rootRevisionChanged(previous, raw);
+          if (raw.event_id && (revisionChanged || chunk?.offlineProgressPatch))
+            confirmed.add(raw.event_id);
+          if (!revisionChanged) return;
+          if (raw.event_id) historyChanges.add(raw.event_id);
+          const relation = raw.content?.['m.relates_to'];
+          if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
+            historyChanges.add(relation.event_id);
+        },
       });
     };
     const finish = () => {
@@ -2069,7 +2105,12 @@ const runSaveRoomAndThreadBatchTxn = (
       }
       attachmentScope.schedule(transaction, scheduleBatch);
     };
-    transaction.oncomplete = () => resolve([...changed]);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, roomId, [...historyChanges], undefined, [...confirmed]);
+      if (historyChanges.size && (!ledger || ledger.hasRecallVectors()))
+        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve([...changed]);
+    };
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });

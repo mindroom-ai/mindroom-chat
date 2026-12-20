@@ -1,0 +1,50 @@
+import { expect, it } from 'vitest';
+import { RecallIndex, fuseRecallRanks, quantizeRecallVector, recallCosine } from './recallIndex';
+
+it('keeps independent replies and the best passage of a long message', () => {
+  const index = new RecallIndex();
+  index.put('title', [{ start: 0, text: 'release checklist' }]);
+  index.put('reply', [
+    { start: 0, text: 'generic release checklist'.repeat(22) },
+    { start: 700, text: 'Solstice upload workaround' },
+  ]);
+  index.put('another', [{ start: 0, text: 'Solstice workaround' }]);
+  const results = index.search('solstice upload');
+  expect(results[0]).toMatchObject({ key: 'reply', start: 700 });
+  expect(results[1]?.key).toBe('another');
+  index.remove('reply');
+  expect(index.search('upload')).toEqual([]);
+});
+
+it('protects exact identifiers and ranks a meaning-only match independently', () => {
+  const keyword = [
+    { key: 'exact', start: 0, exact: true },
+    { key: 'words', start: 0 },
+  ];
+  const semantic = [
+    { key: 'paraphrase', start: 700 },
+    { key: 'words', start: 0 },
+  ];
+  expect(fuseRecallRanks(keyword, semantic).map((row) => [row.key, row.related])).toEqual([
+    ['exact', false],
+    ['words', false],
+    ['paraphrase', true],
+  ]);
+});
+
+it('quantization retains the ordering and approximates cosine', () => {
+  const query = Float32Array.of(1, 0, 0);
+  const close = quantizeRecallVector(Float32Array.of(4, 3, 0));
+  const far = quantizeRecallVector(Float32Array.of(3, 4, 0));
+  expect(recallCosine(query, close)).toBeCloseTo(0.8, 2);
+  expect(recallCosine(query, close)).toBeGreaterThan(recallCosine(query, far));
+});
+
+it('keeps title-only matches and accounts for excerpts retained outside the worker', () => {
+  const index = new RecallIndex(1000);
+  expect(index.put('large', [{ start: 0, text: 'a '.repeat(800) }])).toBe(false);
+  expect(index.search('a')).toEqual([]);
+  expect(index.put('["title","room","root"]', [{ start: 0, text: 'space' }])).toBe(true);
+  expect(index.put('["message","room","reply"]', [{ start: 0, text: 'space' }])).toBe(true);
+  expect(index.search('space', true).map(({ key }) => key)).toEqual(['["title","room","root"]']);
+});

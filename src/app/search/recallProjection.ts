@@ -1,0 +1,126 @@
+import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  isThreadSummaryContent,
+  pickLatestThreadSummaryInfo,
+  type ThreadSummaryInfo,
+} from '../matrix/protocol/threadSummary';
+import { projectRecallMessage, projectRecallTitle, type RecallDocument } from './recallSources';
+
+const threadRoot = (event?: MatrixEvent) => {
+  const relation = event?.getRelation();
+  return (
+    event?.threadRootId ??
+    (relation?.rel_type === RelationType.Thread ? relation.event_id : undefined)
+  );
+};
+export const editTarget = (event: MatrixEvent) => {
+  const relation = event.getRelation();
+  return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
+};
+export const addTo = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
+  const values = map.get(key) ?? new Set();
+  values.add(value);
+  map.set(key, values);
+};
+
+export const createRecallProjection = () => ({
+  edits: new Map<string, Set<string>>(),
+  editOwners: new Map<string, string>(),
+  notices: new Map<string, Set<string>>(),
+  noticeRoots: new Map<string, string>(),
+  deferred: new Map<string, Set<string>>(),
+});
+
+/** A page can contain edits, title notices or replies whose originals arrive independently. */
+export async function projectRecallBatch(
+  projection: ReturnType<typeof createRecallProjection>,
+  room: Room,
+  ids: string[],
+  initial: Map<string, MatrixEvent>,
+  winners: ReadonlyMap<string, ThreadSummaryInfo>,
+  removed: ReadonlySet<string>,
+  ignored: Set<string>,
+  mx: MatrixClient | undefined,
+  load: (ids: string[]) => Promise<Map<string, MatrixEvent>>
+) {
+  const dirty = new Set(ids);
+  for (const id of ids) {
+    const event = initial.get(id);
+    const previousOwner = projection.editOwners.get(id);
+    if (previousOwner) dirty.add(previousOwner);
+    const owner = event && editTarget(event);
+    if (owner) {
+      projection.editOwners.set(id, owner);
+      addTo(projection.edits, owner, id);
+      dirty.add(owner);
+    } else if (previousOwner) {
+      projection.editOwners.delete(id);
+      projection.edits.get(previousOwner)?.delete(id);
+    }
+    const noticeRoot = projection.noticeRoots.get(owner ?? previousOwner ?? id);
+    if (noticeRoot) dirty.add(noticeRoot);
+    projection.deferred.get(id)?.forEach((reply) => dirty.add(reply));
+    projection.deferred.delete(id);
+  }
+  const collect = async (known: Map<string, MatrixEvent>, needed: Iterable<string>) => {
+    const unread = [...new Set(needed)].filter((id) => !known.has(id) && !ids.includes(id));
+    if (unread.length) (await load(unread)).forEach((event, id) => known.set(id, event));
+  };
+  const all = initial;
+  await collect(all, dirty);
+  // An edit or title can be the only new row. Resolve its owning root first.
+  for (const id of dirty) {
+    const event = all.get(id);
+    const root = threadRoot(event);
+    if (root && root !== id && event && isThreadSummaryContent(event.getOriginalContent())) {
+      addTo(projection.notices, root, id);
+      projection.noticeRoots.set(id, root);
+      dirty.add(root);
+    }
+  }
+  const noticesFor = (id: string) => {
+    const known = new Set(projection.notices.get(id));
+    const winner = winners.get(id)?.eventId;
+    if (winner) known.add(winner);
+    return known;
+  };
+  const needed = [...dirty].flatMap((id) => {
+    const root = threadRoot(all.get(id));
+    const notices = [...noticesFor(id)];
+    const winnerEdit = winners.get(id)?.replacingEventId;
+    return [
+      ...(root ? [root] : []),
+      ...(winnerEdit ? [winnerEdit] : []),
+      ...notices,
+      ...[id, ...notices].flatMap((target) => [...(projection.edits.get(target) ?? [])]),
+    ];
+  });
+  await collect(all, needed);
+  const candidates: RecallDocument[] = [];
+  const editsFor = (id: string) =>
+    [...(projection.edits.get(id) ?? [])].flatMap((editId) => all.get(editId) ?? []);
+  for (const id of dirty) {
+    const event = all.get(id);
+    const root = threadRoot(event);
+    const rootEvent = root ? all.get(root) : undefined;
+    if (event && root && root !== id && !rootEvent && !removed.has(root))
+      addTo(projection.deferred, root, id);
+    const message =
+      event && projectRecallMessage(room, event, editsFor(id), rootEvent, ignored, mx);
+    if (message) candidates.push(message);
+    if (!event) continue;
+    const titles = [...noticesFor(id)].flatMap((noticeId) => {
+      const notice = all.get(noticeId);
+      if (!notice || threadRoot(notice) !== id) return [];
+      const winnerEdit = winners.get(id)?.replacingEventId;
+      const edits = editsFor(noticeId);
+      if (winnerEdit && all.has(winnerEdit)) edits.push(all.get(winnerEdit)!);
+      const title = projectRecallTitle(room, event, notice, edits, ignored, mx);
+      return title ? [title] : [];
+    });
+    const winner = pickLatestThreadSummaryInfo(...titles.map(({ info }) => info));
+    const title = titles.find(({ info }) => info === winner);
+    if (title) candidates.push(title.document);
+  }
+  return { dirty, candidates };
+}

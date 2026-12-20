@@ -1,0 +1,147 @@
+export type RecallRank = { key: string; start: number; exact?: boolean };
+export type RecallRankedHit = RecallRank & { related: boolean };
+export type RecallIndexPart = { start: number; text: string };
+export type QuantizedRecallVector = { vector: Int8Array; scale: number };
+export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
+
+const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+export const recallTerms = (text: string) =>
+  fold(text).match(/[\p{L}\p{N}]+(?:[_-][\p{L}\p{N}]+)*/gu) ?? [];
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const limit = 50;
+
+type Part = RecallRank & { length: number; textBytes: number; termCounts: Map<string, number> };
+
+/** The worker keeps postings and lengths, not a second copy of the body. */
+export class RecallIndex {
+  private readonly terms = new Map<string, Map<Part, number>>();
+  private readonly docs = new Map<string, Part[]>();
+  private length = 0;
+  private partCount = 0;
+  private bytes = 0;
+
+  constructor(private readonly budget = 24 * 1024 * 1024) {}
+
+  remove(key: string) {
+    for (const part of this.docs.get(key) ?? []) {
+      for (const term of part.termCounts.keys()) {
+        const posting = this.terms.get(term)!;
+        posting.delete(part);
+        if (!posting.size) this.terms.delete(term);
+        this.bytes -= 64 + term.length * 2;
+      }
+      this.length -= part.length;
+      this.partCount--;
+      this.bytes -= 64 + part.textBytes;
+    }
+    this.docs.delete(key);
+  }
+
+  put(key: string, parts: RecallIndexPart[]) {
+    this.remove(key);
+    const next = parts.map(({ start, text }) => {
+      const terms = recallTerms(text);
+      const termCounts = new Map<string, number>();
+      for (const term of terms) termCounts.set(term, (termCounts.get(term) ?? 0) + 1);
+      return { key, start, length: terms.length, textBytes: text.length * 2, termCounts };
+    });
+    const size = next.reduce(
+      (sum, part) =>
+        sum +
+        64 +
+        part.textBytes +
+        [...part.termCounts.keys()].reduce((bytes, term) => bytes + 64 + term.length * 2, 0),
+      0
+    );
+    if (this.bytes + size > this.budget) return false;
+    this.bytes += size;
+    this.docs.set(key, next);
+    for (const part of next) {
+      this.length += part.length;
+      this.partCount++;
+      for (const [term, count] of part.termCounts) {
+        const postings = this.terms.get(term) ?? new Map();
+        this.terms.set(term, postings);
+        postings.set(part, count);
+      }
+    }
+    return true;
+  }
+
+  search(query: string, titlesOnly = false): RecallRank[] {
+    const terms = [...new Set(recallTerms(query.slice(0, 2000)))].slice(0, 40);
+    const average = Math.max(1, this.length / Math.max(1, this.partCount));
+    const scores = new Map<Part, number>();
+    for (const term of terms) {
+      const postings = this.terms.get(term);
+      if (!postings) continue;
+      const idf = Math.log1p((this.partCount - postings.size + 0.5) / (postings.size + 0.5));
+      for (const [part, count] of postings) {
+        if (titlesOnly && !part.key.startsWith('["title",')) continue;
+        const normalization = 1.2 * (0.25 + (0.75 * part.length) / average);
+        scores.set(part, (scores.get(part) ?? 0) + (idf * count * 2.2) / (count + normalization));
+      }
+    }
+    const winners = new Map<string, RecallRank & { score: number }>();
+    for (const [part, score] of scores) {
+      const exact = terms.length === 1 && part.termCounts.has(terms[0]!);
+      if (score > (winners.get(part.key)?.score ?? 0))
+        winners.set(part.key, { key: part.key, start: part.start, score, exact });
+    }
+    return [...winners.values()]
+      .sort((a, b) => b.score - a.score || order(a.key, b.key))
+      .slice(0, limit);
+  }
+}
+
+export function quantizeRecallVector(vector: Float32Array): QuantizedRecallVector {
+  let peak = 0;
+  for (const value of vector) peak = Math.max(peak, Math.abs(value));
+  const norm = Math.hypot(...vector);
+  const step = peak / 127;
+  return {
+    vector: Int8Array.from(vector, (value) => Math.round(value / step)),
+    scale: step / norm,
+  };
+}
+export const normalizeRecallQuery = (vector: Float32Array) => {
+  const norm = Math.hypot(...vector);
+  return Float32Array.from(vector, (value) => value / norm);
+};
+export const recallCosine = (query: Float32Array, row: QuantizedRecallVector) => {
+  let dot = 0;
+  for (let i = 0; i < query.length; i++) dot += query[i]! * row.vector[i]!;
+  return dot * row.scale;
+};
+
+export const fuseRecallRanks = (word: RecallRank[], meaning: RecallRank[]): RecallRankedHit[] => {
+  const hits = new Map<string, RecallRankedHit & { score: number }>();
+  word.forEach((entry, rank) =>
+    hits.set(entry.key, { ...entry, related: false, score: 1 / (61 + rank) })
+  );
+  meaning.forEach((entry, rank) => {
+    const previous = hits.get(entry.key);
+    if (previous) previous.score += 1 / (61 + rank);
+    else hits.set(entry.key, { ...entry, related: true, score: 1 / (61 + rank) });
+  });
+  return [...hits.values()].sort(
+    (a, b) => Number(!!b.exact) - Number(!!a.exact) || b.score - a.score || order(a.key, b.key)
+  );
+};
+
+export function rankRecallVectors(
+  query: Float32Array,
+  rows: RecallVectorPart[],
+  previous: (RecallRank & { score: number })[]
+) {
+  const hits = new Map(previous.map((row) => [row.key, row]));
+  for (const row of rows) {
+    if (row.vector.length !== query.length) continue;
+    const score = recallCosine(query, row);
+    if (score <= 0 || score <= (hits.get(row.key)?.score ?? 0)) continue;
+    hits.set(row.key, { key: row.key, start: row.start, score });
+  }
+  return [...hits.values()]
+    .sort((a, b) => b.score - a.score || order(a.key, b.key))
+    .slice(0, limit);
+}

@@ -50,7 +50,7 @@ export type LedgerStoreLike = {
 
 type LedgerBaseline = Pick<
   CachedRoomLedgerRecord,
-  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned' | 'threadBytes'
+  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned' | 'threadBytes' | 'recallBytes'
 >;
 
 type LedgerAccumulator = {
@@ -87,7 +87,7 @@ const readOrBootstrapBaseline = (
       [roomId, '', 0, ''],
       [roomId, MAX_EVENT_ID, MAX_EVENT_TS, MAX_EVENT_ID]
     );
-    let approxBytes = currentLedger?.threadBytes ?? 0;
+    let approxBytes = (currentLedger?.threadBytes ?? 0) + (currentLedger?.recallBytes ?? 0);
     let eventCount = 0;
     let lastActivityTs = 0;
 
@@ -138,6 +138,7 @@ const writeUpdatedLedger = (
     roomId,
     approxBytes: nextBytes,
     ...(threadBytes && { threadBytes }),
+    ...(baseline.recallBytes && { recallBytes: baseline.recallBytes }),
     eventCount: nextCount,
     lastActivityTs: nextLastActivityTs,
     ...(baseline.pinned !== undefined ? { pinned: baseline.pinned } : {}),
@@ -156,6 +157,24 @@ export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: nu
     const threadDelta = delta === 'clear' ? -(previous?.threadBytes ?? 0) : delta;
     if (threadDelta)
       writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), threadDelta });
+  };
+};
+
+/** Optional history vectors count toward eviction, but never toward text download depth. */
+export const adjustRecallBytes = (txn: IDBTransaction, roomId: string, delta: number) => {
+  if (!delta) return;
+  const ledger = txn.objectStore(ROOM_LEDGER_STORE);
+  const request = ledger.get(roomId);
+  request.onsuccess = () => {
+    const current = request.result as CachedRoomLedgerRecord | undefined;
+    if (!current) return;
+    const previous = current.recallBytes ?? 0;
+    const next = Math.max(0, previous + delta);
+    ledger.put({
+      ...current,
+      recallBytes: next,
+      approxBytes: current.approxBytes - previous + next,
+    });
   };
 };
 
@@ -185,6 +204,7 @@ export type LedgerTracker = {
     eventsStore: EventsStoreLike,
     onReady: () => void
   ) => void;
+  hasRecallVectors: () => boolean;
   noteFacts: (delta: number) => void;
   notePut: (newRecord: CachedEventRecord, previous: CachedEventRecord | undefined) => void;
   noteDelete: (previous: CachedEventRecord | undefined) => void;
@@ -206,6 +226,7 @@ export const createLedgerTracker = (roomId: string): LedgerTracker => {
         onReady();
       });
     },
+    hasRecallVectors: () => !!baseline?.recallBytes,
     noteFacts: (delta) => {
       acc.threadDelta += delta;
     },
@@ -266,7 +287,8 @@ export const readRoomTextBytesInDb = (db: IDBDatabase, roomId: string): Promise<
         if (!row.mxcUri || !row.essential || row.status !== 'cached') continue;
         bytesByUri.set(row.mxcUri, Math.max(row.byteLength, bytesByUri.get(row.mxcUri) ?? 0));
       }
-      const textBytes = (ledger.result as CachedRoomLedgerRecord | undefined)?.approxBytes ?? 0;
+      const row = ledger.result as CachedRoomLedgerRecord | undefined;
+      const textBytes = (row?.approxBytes ?? 0) - (row?.recallBytes ?? 0);
       resolve([...bytesByUri.values()].reduce((total, bytes) => total + bytes, textBytes));
     };
     txn.onabort = txn.onerror = () => reject(txn.error);

@@ -18,8 +18,8 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 // `getCacheStoreDbName` in `cacheStoreDb.ts` via `getSessionScopedStorageKey`.
 
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
-// Schema v9 indexes thread facts by room/activity and by referenced event in meta.
-export const CACHE_STORE_DB_VERSION = 9;
+// Schema v10 adds optional history-search vectors without rewriting existing cache stores.
+export const CACHE_STORE_DB_VERSION = 10;
 export const META_THREAD_INDEX = 'by_thread';
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
@@ -28,6 +28,7 @@ export const ATTACHMENT_REFERENCES_BY_OWNER_INDEX = 'by_owner';
 export const ATTACHMENTS_STORE = 'attachments';
 export const ATTACHMENT_REFERENCES_STORE = 'attachment_references';
 export const EVENTS_STORE = 'events';
+export const RECALL_VECTORS_STORE = 'recall_vectors';
 export const META_STORE = 'meta';
 export const META_BY_ROOM_OPENED_INDEX = 'by_room_opened';
 export const ROOM_LEDGER_STORE = 'room_ledger';
@@ -230,6 +231,7 @@ export type CachedRoomLedgerRecord = {
   approxBytes: number;
   /** Portion of approxBytes attributable to indexed facts, not event history. */
   threadBytes?: number;
+  recallBytes?: number;
   eventCount: number;
   lastActivityTs: number;
   federated?: boolean;

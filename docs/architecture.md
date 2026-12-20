@@ -105,6 +105,18 @@ The event repository indexes one summary per room and root by activity and refer
 
 All and Space restore up to 5,000 distinct roots across their eligible rooms, saved anchors first, without trimming the live list or deleting older history. Space can read more scoped pages near the end. Compact pages through room history as usual. Space can show live cards during the first local read when plain activity order and the room scope already apply. Totals and empty matches wait for a complete local catalogue. All retains its visit, and each client separately keeps its last completed Space first page for a compatible return. A paged Space rebuilds its bounded catalogue around saved anchors on remount. The current cards, counts and filters use the same entries, including cached-only cards. Warm Space counts include the current standalone scan and require completed search evidence for the requested encrypted rooms. Both recheck live entries, SDK changes, room state and receipt boundaries before reusing a card, and still reread stored discoveries on Back. The SDK Room tracks a redaction revision because cached history can redact a placed reply in place without `RoomEvent.Redaction`. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
+### Searching downloaded history
+
+Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
+A bounded worker indexes text in memory, including readable encrypted messages, and the client verifies the original target under the current room lease before opening it.
+Cache pages and committed changes can fill gaps without fetching history on a keystroke.
+
+The v10 cache adds one optional vector store for meaning search, keyed by room, canonical result and passage offset.
+Its rows carry the provider signature, a source revision digest and a quantized vector, not passage text or vectors from encrypted rooms.
+Writes require current committed source revisions and a room lease; source changes invalidate projections and scrub optional derivatives, while eviction removes them with the room.
+Vector bytes count toward eviction without increasing the room's downloaded text depth.
+If the optional store is unavailable, existing history is retained and text search can continue.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.

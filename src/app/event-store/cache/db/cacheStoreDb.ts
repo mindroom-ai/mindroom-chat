@@ -25,6 +25,7 @@ import {
   MINDROOM_CACHE_DB_BASE_NAME,
   PRE_V7_ROWS_KEY,
   ROOM_LEDGER_STORE,
+  RECALL_VECTORS_STORE,
   THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
@@ -133,6 +134,10 @@ const applyUpgrade = (
   }
   if (!db.objectStoreNames.contains(META_STORE)) {
     db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+  }
+  if (!db.objectStoreNames.contains(RECALL_VECTORS_STORE)) {
+    const recall = db.createObjectStore(RECALL_VECTORS_STORE, { keyPath: ['roomId', 'key'] });
+    recall.createIndex('sources', 'sources', { multiEntry: true });
   }
   const meta = transaction.objectStore(META_STORE);
   if (!meta.indexNames.contains(META_BY_ROOM_OPENED_INDEX)) {
