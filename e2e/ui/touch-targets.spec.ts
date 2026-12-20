@@ -10,6 +10,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { expectPageZoom } from '../helpers/hitAreas';
 import { sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -114,6 +115,11 @@ const openThread = async (page: Page, world: World) => {
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(REPLIES[2], { exact: true })).toBeVisible({ timeout: 60_000 });
+  // The banner can be visible while it still slides into place behind the swipe shield.
+  const liveSlide = page.locator(
+    '[data-swipe-thread-stage], [data-swipe-stage], [data-swipe-hold-shield], [data-swipe-dim]'
+  );
+  await expect(liveSlide).toHaveCount(0);
   return banner;
 };
 
@@ -187,6 +193,11 @@ const measureRow = async (row: Locator[]) => {
           probe(`start ${where}`, -x, 0, inside);
           probe(`end ${where}`, x, 0, inside);
           probe(`corner ${where}`, x, y, inside);
+          if (name === 'Send message') {
+            probe(`top start corner ${where}`, -x, -y, inside);
+            probe(`top end corner ${where}`, x, -y, inside);
+            probe(`bottom start corner ${where}`, -x, y, inside);
+          }
         }
       });
       return { hits, widths: rects.map((rect) => rect.width), pitch };
@@ -219,6 +230,15 @@ const surface = (target: Locator) =>
       pressed: element.getAttribute('aria-pressed'),
     };
   });
+
+const setPageZoom = (page: Page, zoom: number) =>
+  page.evaluate((pageZoom) => {
+    const key = 'settings';
+    const settings = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+    const newValue = JSON.stringify({ ...settings, pageZoom });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+  }, zoom);
 
 const checkPhone = async (page: Page, world: World, engine: string) => {
   await expect
@@ -264,6 +284,29 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   );
   await expectRow(composer.slice(0, 2), `${engine} composer start`);
   await expectRow(composer.slice(2), `${engine} composer end`);
+  // Leave the More actions trigger so the empty composer can collapse before the text tap.
+  await more.blur();
+  await setPageZoom(page, 75);
+  await expectPageZoom(page, 75);
+  await expectRow(composer.slice(2), `${engine} composer end at 75% Page Zoom`);
+
+  // The whole text column must take a tap, not just the line of text.
+  const footer = page.locator('[data-footer-of="room"]');
+  const textBox = footer.locator('[data-editable-name="RoomInput"]');
+  const collapsed = footer.locator('[data-editor-layout="row"]');
+  await expect(collapsed).toBeVisible();
+  await expect(textBox).not.toBeFocused();
+  const field = await textBox.boundingBox();
+  const row = await collapsed.boundingBox();
+  if (!field || !row) throw new Error('no collapsed composer');
+  await page.touchscreen.tap(field.x + field.width / 2, row.y + row.height - 4);
+  await expect(
+    textBox,
+    `${engine}: a tap near the bottom of the text field focuses it`
+  ).toBeFocused();
+
+  await setPageZoom(page, 100);
+  await expect(page.locator('html')).toHaveCSS('font-size', '16px');
 
   const banner = await openThread(page, world);
   await shot(page, banner, `banner-${engine}-phone`);

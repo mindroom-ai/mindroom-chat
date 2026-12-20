@@ -1,11 +1,15 @@
 import { fallbackVar, globalStyle, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import {
   compactControlGap,
   compactControlPadding,
   inlineControlSize,
   Editor,
   EditorFrame,
+  EditorGrid,
+  editorRowMinHeight,
+  EditorSlotAfter,
+  EditorSlotBefore,
   tinyFrame,
 } from '../editor/Editor.css';
 import {
@@ -13,7 +17,7 @@ import {
   Trigger as ModelPickerTrigger,
   TriggerDivider,
 } from '../models/ModelPicker.css';
-import { touchTarget } from '../ui/styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../ui/styles/touchTarget';
 
 const noSelect = {
   userSelect: 'none',
@@ -136,7 +140,34 @@ export const ComposerPickerButton = style([
 ]);
 
 /** Send on a phone, alone beside the text box: 44 px wide to a finger too. */
-export const ComposerLoneButton = style([touchTarget('6px'), noSelect]);
+export const ComposerLoneButton = style([
+  touchTarget('6px'),
+  touchTarget(MIN_TARGET, `${ConversationTools} `),
+  noSelect,
+]);
+
+const loneReach = `calc(${MIN_TARGET} / 2 - ${toRem(16)})`;
+const loneGrid = `${ConversationTools} ${EditorGrid}:has(> ${EditorSlotAfter} > ${ComposerLoneButton})`;
+// Share the floor with the text field, leaving 2px above and below the square at small zooms.
+globalStyle(loneGrid, {
+  '@media': {
+    '(pointer: coarse)': { vars: { [editorRowMinHeight]: `calc(${MIN_TARGET} + 4px)` } },
+  },
+});
+globalStyle(`${loneGrid} > :is(${EditorSlotBefore}, ${EditorSlotAfter})`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: editorRowMinHeight } },
+});
+globalStyle(`${loneGrid} > ${EditorSlotAfter}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      paddingInlineStart: `max(${config.space.S200}, ${loneReach})`,
+      // Clear the rounded card corner without changing the card's clip.
+      paddingInlineEnd: `max(${config.space.S200}, calc(${loneReach} + ${toRem(9)}))`,
+      // Make room for AI edit without moving Send; the extra pixel covers hit test rounding.
+      columnGap: `max(${config.space.S100}, calc(2 * ${loneReach} + 1px))`,
+    },
+  },
+});
 
 export const ComposerSendMenu = style(noSelect);
 
