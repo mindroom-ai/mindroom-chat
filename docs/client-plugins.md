@@ -622,11 +622,14 @@ Room and open-thread views agree for the same loaded history, but a supplemental
 An SDK thread's `replyToEvent` can point to a bundled summary reply that is not in the loaded timeline, so these fields do not use it or fetch replies to fill gaps.
 Sorting or filtering the room timeline or focusing an older loaded window does not change that order.
 A poll can advance the conversation, but reactions, replacements, and messages in another thread do not.
-Ordinary notices can advance it, but agent progress notices, thread titles, silent scheduled wakes, and thread link markers do not.
+Ordinary notices can advance it, but agent progress notices, native streaming thinking placeholders, thread titles, silent scheduled wakes, and thread link markers do not.
 A completed streaming reply counts at its original row, and loading older pages does not advance an already loaded later answer.
 
 Render `children` to keep the native prose and append a detail, or replace `children` with alternate prose.
 `children` holds only complete trailing prose blocks the app can safely separate, and may be absent if none is separable.
+`canReplaceWholeAnswer` is true only when those children cover the event's entire native answer, including a fully loaded prose-only long-text attachment.
+Mixed replies with native blocks or sliced work keep this flag false, but decorations can still retain or replace eligible trailing prose and append controls.
+For a reply spread across several events, the flag describes only the decorated event, even if an alternative on the first event summarizes the whole reply.
 Native work, links, approvals, checklists, and other controls stay in the host, outside the decoration.
 Plain answers with native links stay together in the host.
 If a component throws or suspends, its children render instead.
@@ -634,6 +637,8 @@ Decorations can unmount and remount when an answer or its proof changes or when 
 Decorations compose in build and list order, with the first on the outside, so replacing its children also replaces any inner decorations.
 A detail can open its own editor, such as an SDK `ActionDialog`, without opening or looking up the account menu.
 The example plugin shares a reading note between a small form in the account menu and an editor opened from an answer detail via `usePluginStorage`.
+The demo saves only on submission, so parking or closing the editor discards any unsaved text.
+Plugins that need drafts to survive unmounts should own them outside the decoration, scope them to the signed-in account, and clear them when that account is forgotten.
 
 ## Room header slot
 

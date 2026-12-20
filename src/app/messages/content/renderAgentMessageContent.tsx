@@ -487,7 +487,13 @@ function AgentReplyBody({
     );
   };
 
-  const renderAnswer = (nodes: readonly ChildNode[] | undefined) => renderDom(nodes, decoration);
+  const renderAnswer = (nodes: readonly ChildNode[] | undefined) =>
+    renderDom(
+      nodes,
+      decoration && (nodes !== displayDom || question || runError)
+        ? { ...decoration, canReplaceWholeAnswer: false }
+        : decoration
+    );
   const split = fold?.split;
   return (
     <FootnoteScopeProvider>

@@ -19,8 +19,9 @@ const PROSE = new Set(
   'p br strong em b i s del u ul ol li blockquote h1 h2 h3 h4 h5 h6'.split(' ')
 );
 
-export type AnswerDecoration = Omit<MessageDecorationProps, 'children'> & {
+export type AnswerDecoration = Pick<MessageDecorationProps, 'event' | 'conversation'> & {
   encryptedRevision?: EncryptedRevision;
+  canReplaceWholeAnswer?: false;
 };
 
 export const isPlainAnswerProse = (text: string, linkifyOpts: LinkifyOpts): boolean =>
@@ -61,7 +62,7 @@ export function DecoratedAnswer({
   children,
   encryptedRevision,
   ...props
-}: AnswerDecoration & { children: ReactNode }) {
+}: MessageDecorationProps & Pick<AnswerDecoration, 'encryptedRevision'>) {
   const config = usePluginClientConfig();
   const parked = useContext(ParkedConversationContext);
   const paused = usePanePaused();
@@ -85,17 +86,17 @@ type Slots = { Component: ComponentType<MessageDecorationProps>; tag: string; in
 
 function EncryptedAnswer({
   event,
-  conversation,
   revision,
   slots,
   children,
+  ...props
 }: MessageDecorationProps & {
   revision: EncryptedRevision;
   slots: Slots;
 }) {
-  const revisionProof = useRevisionProof(event, revision, conversation.threadId);
+  const revisionProof = useRevisionProof(event, revision, props.conversation.threadId);
   return revisionProof
-    ? renderSlots({ event: { ...event, revisionProof }, conversation, children }, slots)
+    ? renderSlots({ ...props, event: { ...event, revisionProof }, children }, slots)
     : children;
 }
 

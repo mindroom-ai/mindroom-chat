@@ -31,14 +31,18 @@ vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOrigina
 // on a chart until the chart has its series, as a reply that streams in does.
 vi.mock('../../plugins/pluginEntries', () => {
   const pending = new Promise<never>(() => undefined);
-  const Decorate = ({ event, children }: MessageDecorationProps) => {
+  const Decorate = ({ event, children, canReplaceWholeAnswer }: MessageDecorationProps) => {
     mocks.decoratedEvent(event);
     if (event.content.decoration === 'throw') throw new Error('Failed decoration');
     if (event.content.decoration === 'wait') return use(pending);
     return (
       <>
         {event.content.decoration === 'alternate' && children ? 'Alternate prose' : children}
-        <span data-effective-event-id={event.effectiveEventId} data-proof={event.revisionProof}>
+        <span
+          data-effective-event-id={event.effectiveEventId}
+          data-proof={event.revisionProof}
+          data-can-replace-whole-answer={canReplaceWholeAnswer}
+        >
           Reading detail for {event.eventId}
         </span>
       </>
@@ -260,6 +264,7 @@ describe('RenderMessageContent with client plugins', () => {
     const appended = render(AGENT, content, { timelineAnswer: true });
     expect(appended).toContain('Reading detail for ');
     expect(appended).toContain('Fallback body');
+    expect(appended).toContain('"data-can-replace-whole-answer":true');
     await act(async () => {
       renderer!.update(message(AGENT, text({ decoration: 'wait' }), { timelineAnswer: true }));
     });
@@ -295,6 +300,7 @@ describe('RenderMessageContent with client plugins', () => {
     expect(output).toContain('Alternate prose');
     expect(output).not.toContain('Native answer');
     expect(output).toContain('Source');
+    expect(output).toContain('"data-can-replace-whole-answer":false');
     expect(renderer!.root.findAllByType('button')).not.toHaveLength(0);
   });
 
@@ -304,14 +310,15 @@ describe('RenderMessageContent with client plugins', () => {
       text({
         decoration: 'alternate',
         format: 'org.matrix.custom.html',
-        formatted_body: '<p>Read the checklist.</p><ul><li>[x] Done</li><li>[ ] Next</li></ul>',
+        formatted_body: '<ul><li>[x] Done</li><li>[ ] Next</li></ul><p>Checklist complete.</p>',
       }),
       { timelineAnswer: true }
     );
     expect(shown).toContain('Done');
     expect(shown).toContain('Next');
     expect(shown).toContain('checkbox');
-    expect(shown).not.toContain('Alternate prose');
+    expect(shown).toContain('Alternate prose');
+    expect(shown).toContain('"data-can-replace-whole-answer":false');
   });
 
   it('retries a failed decorator on a corrected revision', () => {
@@ -362,6 +369,7 @@ describe('RenderMessageContent with client plugins', () => {
     if (trailing) expect(shown).toContain('Alternate prose');
     else expect(shown).not.toContain('Alternate prose');
     expect(shown).toContain('Reading detail');
+    expect(shown).toContain('"data-can-replace-whole-answer":false');
   });
 
   it.each([
@@ -446,7 +454,9 @@ describe('RenderMessageContent with client plugins', () => {
         expect(event?.content).not.toHaveProperty('formatted_body');
       }
       expect(event?.content).not.toHaveProperty('io.mindroom.event_nonce');
-      expect(JSON.stringify(renderer!.toJSON())).not.toContain('Alternate prose');
+      const shown = JSON.stringify(renderer!.toJSON());
+      expect(shown).not.toContain('Alternate prose');
+      expect(shown).toContain('"data-can-replace-whole-answer":true');
     }
   );
 
@@ -562,6 +572,7 @@ describe('RenderMessageContent with client plugins', () => {
       expect(container.querySelector('[data-effective-event-id]')).toBeNull();
       await finish(0);
       expect(proof()).toBe(Buffer.alloc(32).toString('base64url'));
+      expect(container.querySelector('[data-can-replace-whole-answer="false"]')).not.toBeNull();
 
       render(edit);
       expect(container.querySelector('[data-effective-event-id]')).toBeNull();

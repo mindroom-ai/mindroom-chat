@@ -1031,6 +1031,7 @@ test('the phone Members shortcut withdraws the reading note without remounting i
       const sheet = page.getByTestId('phone-members-sheet');
       await edit.tap();
       await expect(note).toBeFocused();
+      await note.getByRole('textbox').fill('Unsaved draft');
       expect(await note.evaluate((element) => element.closest('[data-phone-page]'))).toBeNull();
       const originalRow = await reply.elementHandle();
 
@@ -1047,6 +1048,10 @@ test('the phone Members shortcut withdraws the reading note without remounting i
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       await expect(edit).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await edit.tap();
+      await expect(note.getByRole('textbox')).toHaveValue('');
+      await page.keyboard.press('Escape');
       await expect(note).toHaveCount(0);
 
       const menu = page.locator('#phone-nav-menu-button');
@@ -1248,8 +1253,8 @@ for (const { phone, device, layout } of readingAidDevices) {
             formatted_body: `<p>Reference: ${url}</p><p>${prose}</p>`,
           })
         );
-        await expect(reply).toContainText('Birds migrate to find food.');
-        await expect(reply).not.toContainText('A long explanation');
+        await expect(reply).toContainText(prose);
+        await expect(reply).not.toContainText('Birds migrate to find food.');
         await expect(reply.locator(`a[href="${url}"]`)).toBeVisible();
         await expect(reply.getByText('Latest in loaded conversation')).toBeVisible();
 

@@ -182,7 +182,7 @@ export const RenderBody = memo(function RenderBody({
     setCanvasKeys(canvasKeys);
   }
   const decorate = answerDecoration !== undefined;
-  const [customContent, answerProse] = useMemo((): [ReactNode, ReactNode] => {
+  const [customContent, answerProse, wholeProse] = useMemo((): [ReactNode, ReactNode, boolean?] => {
     if (parsedDom === undefined && !customBody) return [undefined, null];
     const options = withHighlight(
       resolveHtmlReactParserOptions(htmlReactParserOptions),
@@ -216,7 +216,8 @@ export const RenderBody = memo(function RenderBody({
       canvasKeys
     );
     // The parser leaves a single child unkeyed; keep it scalar rather than making a list.
-    return [native, prose.length > 1 ? prose : (prose[0] ?? null)];
+    const children = prose.length > 1 ? prose : (prose[0] ?? null);
+    return [native, children, start === 0 && prose.some((part) => part != null)];
   }, [
     parsedDom,
     customBody,
@@ -252,13 +253,17 @@ export const RenderBody = memo(function RenderBody({
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;
+  const canReplaceWholeAnswer =
+    answerDecoration?.canReplaceWholeAnswer !== false && (wholeProse || plainProse != null);
   return (
     <FootnoteScopeProvider>
       <LinkFaviconContext value={linkFavicons}>
         <InlineMediaContext value={inlineMedia}>
           {content}
           {answerDecoration && (
-            <DecoratedAnswer {...answerDecoration}>{answerProse ?? plainProse}</DecoratedAnswer>
+            <DecoratedAnswer {...answerDecoration} canReplaceWholeAnswer={canReplaceWholeAnswer}>
+              {answerProse ?? plainProse}
+            </DecoratedAnswer>
           )}
         </InlineMediaContext>
       </LinkFaviconContext>

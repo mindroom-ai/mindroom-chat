@@ -276,22 +276,19 @@ it('counts visible notices and ignores protocol titles and trusted status rows',
   }
 });
 
-it('counts a finished streaming answer at its original position and ID', () => {
+it('skips trusted thinking text until a finished edit counts at its original position', () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room('!room:example.org', mx, USER);
   setKnownMindroomAgents(USER, new Set([AGENT]));
   const root = message('$root');
-  const checkpoint = (id: string) =>
+  const checkpoint = (id: string, body = 'Thinking...', sender = AGENT) =>
     message(
       id,
       'm.thread',
       '$root',
       'm.room.message',
-      {
-        msgtype: 'm.notice',
-        'io.mindroom.stream_status': 'streaming',
-      },
-      AGENT
+      { body, 'io.mindroom.ai_run': { version: 1 } },
+      sender
     );
   const answer = checkpoint('$answer');
   const waiting = checkpoint('$waiting');
@@ -301,7 +298,11 @@ it('counts a finished streaming answer at its original position and ID', () => {
     '$answer',
     'm.room.message',
     {
-      'm.new_content': { msgtype: 'm.text', body: 'Finished' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Finished',
+        'io.mindroom.ai_run': { version: 1, status: 'completed' },
+      },
     },
     AGENT
   );
@@ -313,6 +314,10 @@ it('counts a finished streaming answer at its original position and ID', () => {
     );
   try {
     expect(lookup(rows)?.latestEventId).toBe('$root');
+    const partial = checkpoint('$partial', 'Some answer prose');
+    expect(lookup([...rows, partial])?.latestEventId).toBe('$partial');
+    const lookalike = checkpoint('$lookalike', 'Thinking...', USER);
+    expect(lookup([...rows, lookalike])?.latestEventId).toBe('$lookalike');
     answer.makeReplaced(edit);
     expect(lookup(rows)).toEqual({
       threadId: '$root',

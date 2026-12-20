@@ -38,13 +38,14 @@ export function ReadingMenu({ closeMenu }: AccountMenuSlotProps) {
   return <ReadingNote close={closeMenu} />;
 }
 
-export function ReadingAnswer({ event, conversation, children }: MessageDecorationProps) {
+export function ReadingAnswer(props: MessageDecorationProps) {
+  const { event, conversation, children, canReplaceWholeAnswer } = props;
   const [editing, setEditing] = useState(false);
   const summary = event.content['com.example.reading_aid'];
   if (typeof summary !== 'string') return children;
   return (
     <>
-      {summary && children ? <bdi>{summary}</bdi> : children}
+      {summary && canReplaceWholeAnswer ? <bdi>{summary}</bdi> : children}
       <Box alignItems="Center" gap="100" wrap="Wrap">
         <span>
           {conversation.isLatestInConversation

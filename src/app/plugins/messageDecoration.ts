@@ -20,6 +20,8 @@ export type MessageDecorationProps = {
     revisionProof?: string;
   };
   conversation: MessageConversation;
+  /** Whether children covers this event's complete native answer, not just trailing prose. */
+  canReplaceWholeAnswer: boolean;
   /** Replaceable native prose, if it can be separated from controls. Render it to keep it. */
   children: ReactNode;
 };

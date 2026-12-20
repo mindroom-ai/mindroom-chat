@@ -11,7 +11,8 @@ import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimeli
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { readAgentNotice } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { readReplyPhase } from '../../matrix/protocol/aiRun';
+import { isAiRunStreaming, readReplyPhase } from '../../matrix/protocol/aiRun';
+import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
 import type { MessageConversation } from '../../plugins/messageDecoration';
@@ -60,7 +61,10 @@ export function indexMessageConversations(
         const phase = readReplyPhase(content);
         if (
           readAgentNotice(content, event.getTs()) ||
-          (content.msgtype === 'm.notice' && (phase === 'live' || phase === 'paused'))
+          (content.msgtype === 'm.notice' && (phase === 'live' || phase === 'paused')) ||
+          (content.msgtype === 'm.text' &&
+            isAiRunStreaming(content) &&
+            isThinkingPlaceholderBody(content))
         )
           return;
       }
