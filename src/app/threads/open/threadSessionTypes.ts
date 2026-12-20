@@ -81,7 +81,7 @@ export type ThreadOpenRuntime = {
   onThreadLoadError?: (threadId: string) => void;
   onThreadHistoryUnavailable?: () => void;
   readInitialPlace?: () => InitialThreadPlace | undefined;
-  hasUserScrolled?: () => boolean;
+  readGestureGeneration?: () => number;
   readFocusToken?: () => object | undefined;
 };
 export type ThreadPageCommit =

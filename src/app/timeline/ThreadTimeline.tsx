@@ -186,8 +186,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     eventId,
     threadReadingMemory
   );
-  const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
-  const focusItemRef = useLatestRef(focusItem);
+  const [focusItem, updateFocusItem] = useState<RoomTimelineFocusItem>();
+  const focusToken = useRef<RoomTimelineFocusItem>(undefined);
+  const setFocusItem = useCallback<typeof updateFocusItem>((next) => {
+    // Expiry and clearing a highlight do not start another jump.
+    if (next && typeof next !== 'function') focusToken.current = next;
+    updateFocusItem(next);
+  }, []);
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && !threadUserScrolled;
@@ -293,14 +298,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
       onThreadHistoryUnavailable,
       readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
-      hasUserScrolled: () => readerScrolledRef.current.value,
-      readFocusToken: () => focusItemRef.current,
+      readGestureGeneration: () => readerScrolledRef.current.generation ?? 0,
+      readFocusToken: () => focusToken.current,
     }),
     [
       beginThreadCacheWrite,
       engine.scheduler,
       forkAt,
-      focusItemRef,
       mx,
       onThreadHistoryUnavailable,
       onThreadLoadErrorRef,

@@ -408,7 +408,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
         const initialFocus = runtime.readFocusToken?.();
-        const readerHadScrolled = runtime.hasUserScrolled?.();
+        const initialGesture = runtime.readGestureGeneration?.();
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
         logTimelineDebug(
           debugTraceId,
@@ -588,14 +588,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((page) => {
             settledCachePage = page;
             if (cacheCompleteForWindow()) firstPaint.ready();
-            // The SDK may be unavailable even though the exact reply is now renderable.
-            if (
-              eventId &&
-              isCurrentTarget() &&
-              !runtime.hasUserScrolled?.() &&
-              page?.hydratedEvents?.some((row) => row.getId() === eventId)
-            )
-              targetSession.queueCachedReply(readRows());
           });
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
@@ -603,13 +595,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           canQueueTarget: () =>
             nextRequestId === initialRequest &&
             runtime.readFocusToken?.() === initialFocus &&
-            (readerHadScrolled || !runtime.hasUserScrolled?.()),
+            runtime.readGestureGeneration?.() === initialGesture,
           eventId,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: isCurrentTarget,
           mx,
           room,
           threadId,
+          sessionId: runtime.sessionId,
+          readRows,
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
@@ -788,6 +782,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           const cacheWork = startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
+          void cacheWork
+            .then(() => targetSession.loadCached())
+            .catch(() => logTimelineDebug(debugTraceId, 'thread-cache-target-error'));
           void load(cacheWork).catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
         // React can start the open effect inside the native click, and Chromium

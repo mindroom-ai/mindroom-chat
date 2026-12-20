@@ -5,6 +5,7 @@ import {
   makeTimeline,
 } from '../../timeline/test-utils/RoomTimeline.test.shared';
 import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
+import { threadMessage } from './test-utils/threadOpenFixtures';
 
 describe('createThreadOpenTargetSession', () => {
   it('loads targeted event context into the thread timeline and queues pending scroll', async () => {
@@ -23,6 +24,7 @@ describe('createThreadOpenTargetSession', () => {
     const notifyEventsChanged = vi.fn();
     const mx = {
       getEventTimeline: vi.fn(async () => threadTimeline),
+      isUserIgnored: vi.fn(() => false),
     };
 
     await createThreadOpenTargetSession({
@@ -30,6 +32,7 @@ describe('createThreadOpenTargetSession', () => {
       notifyEventsChanged,
       isCurrentThreadOpen: () => true,
       mx: mx as never,
+      readRows: () => [threadMessage(room.roomId, '$reply', 2, { threadId: '$root' })],
       room: room as never,
       targets: { queue: pending } as never,
       showDetachedTarget: vi.fn(),
@@ -56,6 +59,7 @@ describe('createThreadOpenTargetSession', () => {
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
+        readRows: () => [],
         room: room as never,
         targets: { queue: pending } as never,
         showDetachedTarget: vi.fn(),
@@ -69,6 +73,7 @@ describe('createThreadOpenTargetSession', () => {
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
+        readRows: () => [],
         room: room as never,
         targets: { queue: pending } as never,
         showDetachedTarget: vi.fn(),
@@ -100,6 +105,7 @@ describe('createThreadOpenTargetSession', () => {
       notifyEventsChanged: vi.fn(),
       isCurrentThreadOpen: () => false,
       mx: mx as never,
+      readRows: () => [],
       room: room as never,
       targets: { queue: pending } as never,
       showDetachedTarget: vi.fn(),

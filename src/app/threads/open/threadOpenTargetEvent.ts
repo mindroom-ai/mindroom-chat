@@ -1,5 +1,12 @@
-import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { loadCachedThreadEvent } from '../../event-store/cache/eventRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
@@ -19,7 +26,9 @@ export const createThreadOpenTargetSession = ({
   mx,
   notifyEventsChanged,
   onThreadLoadError,
+  readRows,
   room,
+  sessionId,
   showDetachedTarget,
   targets,
   threadId,
@@ -31,15 +40,17 @@ export const createThreadOpenTargetSession = ({
   mx: MatrixClient;
   notifyEventsChanged: () => void;
   onThreadLoadError?: (threadId: string) => void;
+  readRows: () => MatrixEvent[];
   room: Room;
+  sessionId?: string;
   showDetachedTarget: (event: MatrixEvent) => void;
   targets: ThreadTargetCommands;
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
+  const canQueue = () => isCurrentThreadOpen() && canQueueTarget();
   const queue = (id: string) => {
-    if (isCurrentThreadOpen() && canQueueTarget())
-      targets.queue({ threadId, eventId: id, highlight: true });
+    if (canQueue()) targets.queue({ threadId, eventId: id, highlight: true });
   };
   let ownedTarget: MatrixEvent | undefined;
 
@@ -52,12 +63,22 @@ export const createThreadOpenTargetSession = ({
     return (findThreadRoom(mx.getRooms(), threadId)?.roomId ?? room.roomId) === room.roomId;
   };
 
-  // Verify the reply independently of the absent root, before the SDK mapper can reuse a copy.
-  const showVerifiedTarget = async (id: string) => {
-    if (!canShowDetached(id)) return false;
-    const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
-    if (error || !isCurrentThreadOpen() || raw?.event_id !== id || raw.room_id !== room.roomId)
-      return false;
+  const isVisibleTarget = (event: MatrixEvent) => {
+    const sender = event.getSender();
+    return (
+      event.getId() === targetId &&
+      event.getRoomId() === room.roomId &&
+      event.threadRootId === threadId &&
+      isVisibleThreadReplyEvent(event, room) &&
+      (!sender || !mx.isUserIgnored(sender))
+    );
+  };
+  const showVerifiedReply = async (
+    id: string,
+    raw: Partial<IEvent>,
+    stillCurrent: () => boolean
+  ) => {
+    if (!stillCurrent() || raw.event_id !== id || raw.room_id !== room.roomId) return false;
     const relation: unknown = raw.content?.['m.relates_to'];
     if (
       raw.state_key !== undefined ||
@@ -68,28 +89,41 @@ export const createThreadOpenTargetSession = ({
     )
       return false;
     const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
-    if (hydrateError || !canShowDetached(id)) return false;
-    if (target.threadRootId !== threadId || !isVisibleThreadReplyEvent(target, room)) return false;
-    const sender = target.getSender();
-    if (sender && mx.isUserIgnored(sender)) return false;
+    if (hydrateError || !stillCurrent() || !isVisibleTarget(target)) return false;
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
     const wasKnown = room.getKnownEvent(id);
     const reply = room.addKnownEvent(target);
     if (!wasKnown && room.getKnownEvent(id) === reply) ownedTarget = reply;
-    if (reply.isRedacted()) return false;
+    if (!isVisibleTarget(reply)) return false;
     showDetachedTarget(reply);
     return true;
   };
 
+  const showVerifiedTarget = async (id: string) => {
+    if (!canShowDetached(id)) return false;
+    const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
+    return !error && !!raw && showVerifiedReply(id, raw, () => canShowDetached(id));
+  };
+
   return {
-    queueCachedReply: (rows: MatrixEvent[]) => {
-      if (!targetId) return;
-      const reply = rows.find((row) => row.getId() === targetId);
-      if (reply && reply.threadRootId === threadId && isVisibleThreadReplyEvent(reply, room)) {
-        const sender = reply.getSender();
-        if (!sender || !mx.isUserIgnored(sender)) queue(targetId);
-      }
+    loadCached: async () => {
+      if (!targetId || !canQueue()) return;
+      if (readRows().some(isVisibleTarget)) return queue(targetId);
+      const canShowSavedReply = () =>
+        canQueue() && !isForkDraft && room.getMyMembership() === 'join';
+      if (!sessionId || !canShowSavedReply()) return;
+      const raw = await loadCachedThreadEvent(sessionId, room.roomId, threadId, targetId);
+      // A saved reply outside the render window is a permalink row, not thread coverage.
+      if (
+        raw &&
+        (await showVerifiedReply(
+          targetId,
+          { ...raw, room_id: raw.room_id ?? room.roomId },
+          canShowSavedReply
+        ))
+      )
+        queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = targetId && (await showVerifiedTarget(targetId));
@@ -104,9 +138,10 @@ export const createThreadOpenTargetSession = ({
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();
-        else if (isThreadHistoryUnavailable(error)) await showVerifiedTarget(targetId);
+        else if (isThreadHistoryUnavailable(error) && (await showVerifiedTarget(targetId)))
+          return queue(targetId);
       }
-      if (isCurrentThreadOpen()) queue(targetId);
+      if (readRows().some(isVisibleTarget)) queue(targetId);
     },
     cleanup: () => {
       if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)

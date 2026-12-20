@@ -30,6 +30,7 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSessionTypes';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import {
+  loadCachedThreadEvent,
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
@@ -44,12 +45,14 @@ const rendererCleanup = createRendererCleanup();
 
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
+  loadCachedThreadEvent: vi.fn(),
   loadThreadCachedSnapshot: vi.fn(),
 }));
 
 afterEach(rendererCleanup.unmountAll);
 
 beforeEach(() => {
+  vi.mocked(loadCachedThreadEvent).mockReset().mockResolvedValue(undefined);
   vi.mocked(loadThreadCachedSnapshot).mockReset();
 });
 
@@ -644,11 +647,11 @@ describe('thread session opening', () => {
       vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
       vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
       fixture.context.mockReturnValueOnce(context.promise);
-      let readerScrolled = false;
+      let gesture = 0;
       let focus: object | undefined;
       const runtime = {
         ...fixture.runtime,
-        hasUserScrolled: () => readerScrolled,
+        readGestureGeneration: () => gesture,
         readFocusToken: () => focus,
       };
       const route = { roomId: runtime.room.roomId, threadId: '$a', eventId: '$reply' };
@@ -661,7 +664,7 @@ describe('thread session opening', () => {
           targets.complete(targets.getPending()!.requestId, true);
         });
       }
-      if (changed === 'reader') readerScrolled = true;
+      if (changed === 'reader') gesture += 1;
       if (changed === 'route') view.rerender({ ...route, eventId: undefined });
       if (changed === 'unmounted') view.unmount();
       const snapshot =
@@ -673,6 +676,64 @@ describe('thread session opening', () => {
       await act(async () => cache.resolve(snapshot));
       await act(async () => context.reject(new Error('offline')));
       expect(targets.getPending()).toBeUndefined();
+    }
+  );
+
+  it.each(['saved', 'later-cache-gesture', 'later-sdk-gesture', 'older-saved'] as const)(
+    'retargets a mounted thread after a prior gesture (%s)',
+    async (mode) => {
+      const fixture = openFixture();
+      const { room } = fixture.runtime;
+      vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      let gesture = 0;
+      const route = { roomId: room.roomId, threadId: '$a' };
+      const runtime = {
+        ...fixture.runtime,
+        readGestureGeneration: () => gesture,
+      };
+      const view = renderOpen(runtime, route);
+      await act(async () => undefined);
+      gesture += 1;
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
+      if (mode === 'older-saved') {
+        vi.mocked(loadCachedThreadEvent).mockResolvedValue({
+          ...fixture.reply.event,
+          event_id: '$reply',
+          origin_server_ts: 2,
+        });
+      }
+      if (mode === 'saved') {
+        fixture.getThread.mockReturnValue(null);
+        vi.mocked(room.findEventById).mockReturnValue(undefined);
+      }
+      fixture.context.mockClear().mockReturnValueOnce(context.promise);
+      view.rerender({ ...route, eventId: '$reply' });
+      await act(async () => undefined);
+      expect(fixture.context).toHaveBeenCalled();
+      const { targets } = view.session;
+      if (mode.startsWith('later-')) gesture += 1;
+      if (mode === 'later-sdk-gesture') {
+        fixture.rendered.set('$reply', fixture.reply);
+        await act(async () => context.resolve(fixture.timeline));
+      } else {
+        await act(async () => context.reject(new Error('offline')));
+      }
+      // An SDK lookup that had no row must not burn the single jump before storage arrives.
+      expect(targets.getPending()).toBeUndefined();
+      await act(async () =>
+        cache.resolve(mode === 'older-saved' ? cachedSnapshot(fixture.root, []) : fixture.cache())
+      );
+      if (mode.startsWith('later-')) {
+        expect(targets.getPending()).toBeUndefined();
+      } else {
+        expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+        if (mode === 'older-saved') {
+          expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
+          expect(fixture.rendered.has('$reply')).toBe(false);
+        }
+      }
     }
   );
 
@@ -1360,7 +1421,10 @@ describe('thread session opening', () => {
       const { room } = fixture.runtime;
       const threadTimelines = new EventTimelineSet(room, { timelineSupport: true });
       fixture.thread.getUnfilteredTimelineSet = () => threadTimelines;
-      fixture.context.mockResolvedValue(threadTimelines.getLiveTimeline());
+      fixture.context.mockImplementation(async () => {
+        fixture.rendered.set('$reply', fixture.reply);
+        return threadTimelines.getLiveTimeline();
+      });
       const pending = deferred<ReturnType<typeof fixture.cache>>();
       const sdk = deferred<boolean>();
       vi.mocked(loadThreadCachedSnapshot).mockReturnValue(pending.promise);
@@ -1401,6 +1465,10 @@ describe('thread session opening', () => {
     const fixture = openFixture();
     const cache = deferred<ReturnType<typeof fixture.cache>>();
     vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
+    fixture.context.mockImplementation(async () => {
+      fixture.rendered.set('$reply', fixture.reply);
+      return fixture.timeline;
+    });
     const view = renderOpen(fixture.runtime, {
       roomId: fixture.runtime.room.roomId,
       threadId: '$a',

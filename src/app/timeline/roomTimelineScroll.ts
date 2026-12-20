@@ -277,8 +277,10 @@ export const useReaderGestureNotification = ({
   onFirstGesture: () => void;
 }) =>
   useCallback(() => {
-    if (readerScrolledRef.current.value) return;
-    readerScrolledRef.current.value = true;
+    const reader = readerScrolledRef.current;
+    reader.generation = (reader.generation ?? 0) + 1;
+    if (reader.value) return;
+    reader.value = true;
     onFirstGesture();
   }, [onFirstGesture, readerScrolledRef]);
 
