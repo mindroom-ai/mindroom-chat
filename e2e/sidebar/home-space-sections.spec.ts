@@ -414,7 +414,14 @@ test.describe('narrow touch drawer', () => {
       await seedSettings(page, { pageZoom: zoom });
       await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
       await page.goto('/home/');
-      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      if (zoom === 50) {
+        // Check the app's zoom rather than the browser's minimum computed font size.
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
+          .toBe('50%');
+      } else {
+        await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      }
       if (location === 'focused Space') {
         await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Studio' }).tap();
       } else if (location === 'Home space') {
