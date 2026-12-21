@@ -354,6 +354,40 @@ const savedReplyFixture = async () => {
   return { mx, room, reply };
 };
 
+it('cold-opens a saved standalone reply edit from another cache scope before Recall runs', async () => {
+  const roomId = '!cold-reply:example.org';
+  const writer = makeReaderRoom(false, roomId);
+  joinReaderRoom(writer.mx, writer.room, '$join');
+  const sessionId = sessionFor(writer.mx);
+  const reply = {
+    ...threadMessage(roomId, '$old-reply', 2, { threadId: '$root', body: 'Original reply' }).event,
+    event_id: '$old-reply',
+  };
+  const edit = {
+    ...reply,
+    event_id: '$reply-edit',
+    origin_server_ts: 3,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id },
+      'm.new_content': { ...reply.content, body: 'Revised reply' },
+    },
+  };
+  const grant = await captureRecallObservation(sessionId, writer.mx, writer.room);
+  await saveThreadEventsToCache(sessionId, roomId, '$root', [reply]);
+  await saveRoomEventsToCache(sessionId, roomId, [edit]);
+  await recordRecallSync(sessionId, roomId, grant.forEvents([reply, edit]));
+  vi.stubGlobal('navigator', { onLine: false });
+  const { mx, room } = makeReaderRoom(false, roomId);
+  joinReaderRoom(mx, room, '$join');
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent');
+  vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+  const view = await mountThreadSession({ mx, room, eventId: reply.event_id });
+  await waitForView(() => expect(view.highlight()).toBe(reply.event_id));
+  expect(view.bodies()).toEqual(['Revised reply']);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(room.findTimelineEventById(reply.event_id)).toBeUndefined();
+});
+
 it.each(['denied', 'missing', 'unreachable', 'server', 'unplaced'] as const)(
   'uses the explicit server target before disk (%s)',
   async (outcome) => {
@@ -922,7 +956,6 @@ it.each([
   Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
   let view: Awaited<ReturnType<typeof mountThreadSession>> | undefined;
   let recovery: Awaited<ReturnType<typeof startContextRedactionRecovery>> | undefined;
-  let releaseHint: (() => void) | undefined;
   try {
     const newer = threadMessage(room.roomId, '$newer', 3, {
       threadId: '$root',
@@ -1123,8 +1156,6 @@ it.each([
           expect(
             await readCachedThreadEvent(sessionId, room.roomId, '$root', edit.event_id)
           ).toMatchObject(edit);
-          // Exercise the existing Recall discovery port, not an edit placed by the SDK.
-          releaseHint = detachedCache.registerDetachedEditHint(mx, () => edit.event_id);
         } else {
           await saveRoomEventsToCache(sessionId, room.roomId, [withEdit(edit)]);
         }
@@ -1236,13 +1267,10 @@ it.each([
         await waitForView(() => expect(view?.highlight()).toBe('$older'));
         expect(view.bodies()).toEqual(['Placeholder root', body, 'Live reply']);
         if (mode !== 'linked reopen') {
-          expect(loadCachedEventsAcrossRoomScopes).toHaveBeenCalledExactlyOnceWith(
-            sessionId,
-            room.roomId,
-            standalone ? ['$older', edit.event_id] : ['$older'],
-            undefined,
-            true
-          );
+          const reads = vi.mocked(loadCachedEventsAcrossRoomScopes).mock.calls;
+          expect(reads[0]).toEqual([sessionId, room.roomId, ['$older'], undefined, true]);
+          const replacementRead = [[sessionId, room.roomId, [edit.event_id], undefined, true]];
+          if (standalone || reads.length > 1) expect(reads.slice(1)).toEqual(replacementRead);
         }
       }
       if (mode === 'linked reopen') {
@@ -1302,7 +1330,6 @@ it.each([
       expect(view.highlight()).toBeFalsy();
     }
   } finally {
-    releaseHint?.();
     recovery?.stop();
     view?.unmount();
     Thread.hasServerSideSupport = support;

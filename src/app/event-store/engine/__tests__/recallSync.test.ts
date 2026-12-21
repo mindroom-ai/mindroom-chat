@@ -9,10 +9,12 @@ import {
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { bindRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
-import { filterRecallObservations } from '../../cache/recallRepository';
+import { putLegacyRows } from '../../cache/db/__tests__/legacyRows';
 import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreEvents';
 import {
+  filterRecallObservations,
+  readRecallReplacementPages,
   readRecallVectorBlock,
   recallRawEvidence,
   writeRecallVectors,
@@ -44,7 +46,16 @@ const replayed = {
     },
   },
 };
-const response = (events: (typeof original)[]) => ({
+const standalone = {
+  ...original,
+  event_id: '$standalone',
+  origin_server_ts: 4,
+  content: {
+    'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+    'm.new_content': { msgtype: 'm.text', body: 'Standalone revision' },
+  },
+};
+const response = (events: (typeof original | typeof standalone)[]) => ({
   next_batch: 'position',
   rooms: {
     invite: {},
@@ -82,7 +93,7 @@ it.each([false, true])(
       vi.spyOn(store, 'getSavedSync').mockResolvedValue({
         accountData: [],
         nextBatch: 'saved',
-        roomsData: response([replayed]).rooms,
+        roomsData: response([replayed, standalone]).rooms,
       });
     let deliver: ((value: Response) => void) | undefined;
     const mx = createClient({
@@ -103,13 +114,30 @@ it.each([false, true])(
         return Response.json({});
       },
     });
-    const engine = createSyncEngine({ mx });
+    const engine = createSyncEngine({
+      mx,
+      writeThrough: { handleLiveEvent: vi.fn(), flush: vi.fn() },
+    });
+    await putLegacyRows(engine.sessionId, roomId, {
+      events: [{ scope: '$thread', rawEvent: standalone }],
+    });
+    const replacementIds = async () => {
+      const ids: string[] = [];
+      for await (const page of readRecallReplacementPages(
+        engine.sessionId,
+        roomId,
+        original.event_id
+      ))
+        ids.push(...page.map((key) => key[4]));
+      return ids;
+    };
     const observed = async () => {
       const room = mx.getRoom(roomId)!;
       const generation = await bindRecallAccess(engine.sessionId, mx, room);
       return filterRecallObservations(engine.sessionId, roomId, generation, [
         '$original',
         '$cached-edit',
+        standalone.event_id,
       ]);
     };
     engine.start();
@@ -119,9 +147,13 @@ it.each([false, true])(
       if (saved) {
         await vi.waitFor(() => expect(mx.getSyncState()).toBe(SyncState.Prepared));
         expect(await observed()).toEqual(new Set());
+        expect(await replacementIds()).toEqual([]);
       }
-      deliver!(Response.json(response([original])));
-      await vi.waitFor(async () => expect(await observed()).toEqual(new Set(['$original'])));
+      deliver!(Response.json(response([original, standalone])));
+      await vi.waitFor(async () =>
+        expect(await observed()).toEqual(new Set(['$original', standalone.event_id]))
+      );
+      expect(await replacementIds()).toEqual([standalone.event_id]);
       if (saved)
         expect(mx.getRoom(roomId)?.findEventById('$original')?.getUnsigned()).toMatchObject(
           replayed.unsigned

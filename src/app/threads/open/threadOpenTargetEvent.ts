@@ -10,7 +10,6 @@ import {
 import to from 'await-to-js';
 import {
   type EditRevisionFloor,
-  detachedEditHint,
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
   resolveIndexedServerRevision,
@@ -168,7 +167,7 @@ export const createThreadOpenTargetSession = ({
       id,
       current,
       async () => {
-        const raw = await loadCanonicalDetachedEvent(lease, id, detachedEditHint(mx, room, id));
+        const raw = await loadCanonicalDetachedEvent(lease, id);
         return raw && belongsToThread(raw) ? raw : undefined;
       },
       retained

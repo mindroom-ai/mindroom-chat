@@ -17,7 +17,6 @@ import {
   subscribeHistoryCacheChanges,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
-import { registerDetachedEditHint } from '../event-store/cache/detachedCachedEvent';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -438,23 +437,10 @@ export function startRecallHistory(
       entry.sourceIds.every((id) => !scan.removed.has(id) && !isKnownRedactedEventId(scan.room, id))
     );
   };
-  const unregisterHint = registerDetachedEditHint(mx, (room, id) => {
-    const scan = rooms.get(room.roomId);
-    const entry = entries.get(recallTargetKey('message', room.roomId, id));
-    if (
-      scan?.room === room &&
-      entry &&
-      current(entry) &&
-      scan.projection.edits.get(id)?.has(entry.revision)
-    )
-      return entry.revision;
-    return undefined;
-  });
   const stop = () => {
     if (signal.aborted) return;
     controller.abort();
     window.clearTimeout(retry);
-    unregisterHint();
     unregisterChanges();
     unregisterLease();
     unregisterTrust();

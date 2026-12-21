@@ -11,6 +11,7 @@ import {
   Room,
   RoomEvent,
   SyncState,
+  type IEvent,
 } from 'matrix-js-sdk';
 import { createElement, useCallback, useRef, useState, type SetStateAction } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -19,7 +20,13 @@ import {
   clearRoomCachedContent,
   loadCachedRoomEvent as readSavedEvent,
   saveRoomEventsToCache,
+  saveThreadEventsToCache,
 } from '../event-store/cache/db';
+import { captureCacheStoreWriteLease, openCacheStore } from '../event-store/cache/db/cacheStoreDb';
+import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
+import { requestResult, transactionComplete } from '../event-store/cache/db/cacheStorePages';
+import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
+import { EMBEDDED_EVENTS_STORE, EMBED_REPLACEMENT } from '../event-store/cache/db/cacheStoreSchema';
 import {
   captureRecallObservation,
   recordRecallSync,
@@ -87,7 +94,7 @@ describe('opening a saved room permalink', () => {
   const receipt = async (
     session: string,
     { mx, room }: ReturnType<typeof clientRoom>,
-    events = [raw]
+    events: readonly Partial<IEvent>[] = [raw]
   ) => {
     const observed = await captureRecallObservation(session, mx, room);
     await recordRecallSync(session, roomId, observed.forEvents(events));
@@ -234,6 +241,87 @@ describe('opening a saved room permalink', () => {
     };
   };
 
+  it('cold-opens a saved standalone edit from another cache scope before Recall runs', async () => {
+    const edit = {
+      ...raw,
+      event_id: '$standalone-edit',
+      origin_server_ts: 3,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        'm.new_content': { ...raw.content, body: 'Revised saved message.' },
+      },
+    };
+    const older = {
+      ...edit,
+      event_id: '$older-edit',
+      origin_server_ts: 2,
+      content: { ...edit.content, 'm.new_content': { ...raw.content, body: 'Earlier revision.' } },
+    };
+    const bundled = { ...raw, unsigned: { 'm.relations': { 'm.replace': older } } };
+    vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
+    await putLegacyRows(sessionId, roomId, { events: [{ scope: '$thread', rawEvent: edit }] });
+    const { mx, room } = clientRoom();
+    const observed = await captureRecallObservation(sessionId, mx, room);
+    expect(
+      await saveRoomChunkToCacheCommitted({
+        sessionId,
+        roomId,
+        writeLease: captureCacheStoreWriteLease(sessionId, roomId),
+        roomSave: { rawEvents: [bundled] },
+        threadSaves: [{ threadId: '$thread', rawEvents: [edit] }],
+        recallObservation: observed.forEvents([bundled, edit]),
+      })
+    ).toBe(true);
+    // More than one key page of newer edits cannot replace another sender's message.
+    await saveThreadEventsToCache(
+      sessionId,
+      roomId,
+      '$thread',
+      Array.from({ length: 33 }, (_, i) => ({
+        ...edit,
+        event_id: `$unauthorized-${i}`,
+        origin_server_ts: 4 + i,
+        sender: '@other:example.org',
+      }))
+    );
+
+    const view = mount();
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual(['Revised saved message.']);
+    expect(view.setFocusItem).toHaveBeenCalledWith({
+      eventId,
+      index: 0,
+      highlight: true,
+      scrollTo: true,
+    });
+    expect(view.fetch).not.toHaveBeenCalled();
+    expect(view.room.findTimelineEventById(eventId)).toBeUndefined();
+    view.unmount();
+
+    await saveThreadEventsToCache(sessionId, roomId, '$duplicate', [edit]);
+    await saveRoomEventsToCache(sessionId, roomId, [
+      {
+        event_id: '$edit-redaction',
+        origin_server_ts: 38,
+        room_id: roomId,
+        sender: raw.sender,
+        type: 'm.room.redaction',
+        redacts: edit.event_id,
+        content: {},
+      },
+    ]);
+    const reopened = mount();
+    await reopened.openSaved();
+    expect(reopened.shownBodies()).toEqual(['Earlier revision.']);
+    await clearRoomCachedContent(sessionId, roomId);
+    const db = await openCacheStore(sessionId);
+    const embeds = db!.transaction(EMBEDDED_EVENTS_STORE).objectStore(EMBEDDED_EVENTS_STORE);
+    expect(
+      await requestResult(embeds.getKey([roomId, eventId, EMBED_REPLACEMENT, 3, edit.event_id]))
+    ).toBeUndefined();
+  });
+
   it('requires renewed receipts for the saved message and its edit after rejoining', async () => {
     const edit = {
       ...raw,
@@ -245,10 +333,9 @@ describe('opening a saved room permalink', () => {
         'm.new_content': { ...raw.content, body: 'Revised saved message.' },
       },
     };
-    vi.mocked(loadCachedRoomEvent).mockResolvedValue({
-      ...raw,
-      unsigned: { 'm.relations': { 'm.replace': edit } },
-    });
+    vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
+    await saveRoomEventsToCache(sessionId, roomId, [raw, edit]);
+    await receipt(sessionId, clientRoom(), [edit]);
     const view = mount();
     join(view.room, '$next-join', 3);
     await view.openSaved();
@@ -256,10 +343,63 @@ describe('opening a saved room permalink', () => {
     await receipt(sessionId, view);
     await view.openSaved();
     expect(view.shownBodies()).toEqual([]);
+    // Simulate a pre-lookup cache row. Authenticated sync can reverify it without rewriting it.
+    const db = await openCacheStore(sessionId);
+    const txn = db!.transaction(EMBEDDED_EVENTS_STORE, 'readwrite');
+    txn
+      .objectStore(EMBEDDED_EVENTS_STORE)
+      .delete([roomId, eventId, EMBED_REPLACEMENT, 2, edit.event_id]);
+    await transactionComplete(txn);
     await receipt(sessionId, view, [edit]);
     await view.openSaved();
     expect(view.shownBodies()).toEqual(['Revised saved message.']);
   });
+
+  it.each([true, false])(
+    'cold-opens an encrypted standalone edit only with a readable private copy (key: %s)',
+    async (unlocked) => {
+      const original = {
+        ...raw,
+        type: 'm.room.encrypted',
+        content: { ciphertext: 'sealed original' },
+      };
+      const edit = {
+        ...original,
+        event_id: '$sealed-edit',
+        origin_server_ts: 2,
+        content: {
+          ciphertext: 'sealed edit',
+          'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        },
+      };
+      vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
+      await saveRoomEventsToCache(sessionId, roomId, [original, edit]);
+      await receipt(sessionId, clientRoom(), [original, edit]);
+      const view = mount();
+      const decryptEvent = vi.fn(async (event: MatrixEvent) => {
+        if (event.getId() === eventId)
+          return { clearEvent: { type: raw.type, content: raw.content } };
+        if (!unlocked) throw new Error('No key for edit');
+        return {
+          clearEvent: {
+            type: raw.type,
+            content: { 'm.new_content': { ...raw.content, body: 'Revised encrypted message.' } },
+          },
+        };
+      });
+      vi.spyOn(view.mx, 'getCrypto').mockReturnValue({ decryptEvent } as unknown as ReturnType<
+        typeof view.mx.getCrypto
+      >);
+      await view.openSaved();
+      expect(view.shownBodies()).toEqual(unlocked ? ['Revised encrypted message.'] : []);
+      expect(decryptEvent.mock.calls.map(([event]) => event.getId())).toEqual([
+        eventId,
+        edit.event_id,
+      ]);
+      expect(view.room.findEventById(edit.event_id)).toBeUndefined();
+      expect(await readSavedEvent(sessionId, roomId, edit.event_id)).toMatchObject(edit);
+    }
+  );
 
   it.each([false, true])(
     'focuses a single detached saved row without network context (thread count: %s)',

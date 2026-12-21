@@ -2,7 +2,6 @@ import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import {
-  detachedEditHint,
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
 } from '../event-store/cache/detachedCachedEvent';
@@ -99,7 +98,7 @@ export const openCachedRoomPermalink = async (
   let release: (() => void) | undefined;
   try {
     const saved = await readDetachedCachedEvent(mx, room, lease, eventId, isCurrentRoute, () =>
-      loadCanonicalDetachedEvent(lease, eventId, detachedEditHint(mx, room, eventId), true)
+      loadCanonicalDetachedEvent(lease, eventId, true)
     );
     if (!saved || 'floor' in saved) return false;
     const { event, permits } = saved;

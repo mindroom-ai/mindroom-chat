@@ -643,12 +643,14 @@ export const mergeSameIdEventRevision = ({
   mapEvent,
   room,
   acceptsReplacement,
+  preparedReplacement,
 }: {
   liveEvent: MatrixEvent;
   rawEvent: Partial<IEvent>;
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent;
   room: Room;
   acceptsReplacement?: (edit: MatrixEvent) => boolean;
+  preparedReplacement?: MatrixEvent;
 }): MatrixEvent => {
   const mapDetached = (raw: Partial<IEvent>): MatrixEvent => mapEventDetached(room, mapEvent, raw);
 
@@ -667,7 +669,7 @@ export const mergeSameIdEventRevision = ({
   // Snapshot all replacement candidates before mutating the live event, so a
   // stale bundled edit can never transiently downgrade a newer streamed edit.
   const incomingEvent = new MatrixEvent(rawEvent);
-  const incomingReplacement = getSerializedReplacementEvent(incomingEvent);
+  const incomingReplacement = preparedReplacement ?? getSerializedReplacementEvent(incomingEvent);
   const currentReplacement = liveEvent.replacingEvent() ?? undefined;
   const serializedLiveReplacement = getSerializedReplacementEvent(liveEvent);
   const isKnownRedactedEvent = createIsKnownRedacted(room, new Set<string>());
@@ -711,7 +713,10 @@ export const mergeSameIdEventRevision = ({
 
   let resolvedReplacement = latestReplacement;
   if (latestReplacement && latestReplacement !== currentReplacement) {
-    const mappedReplacement = mapDetached(latestReplacement.event);
+    const mappedReplacement =
+      latestReplacement === preparedReplacement
+        ? latestReplacement
+        : mapDetached(latestReplacement.event);
     resolvedReplacement =
       isSameSenderEditEvent(liveEvent, mappedReplacement) &&
       !isKnownRedacted(mappedReplacement) &&

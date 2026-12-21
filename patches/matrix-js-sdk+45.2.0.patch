@@ -52,7 +52,7 @@ index 23a753a..a03ad98 100644
      [ClientEvent.Room]: (room: Room) => void;
      [ClientEvent.DeleteRoom]: (roomId: string) => void;
 -    [ClientEvent.SyncUnexpectedError]: (error: Error) => void;
-+    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Pick<IEvent, "type" | "event_id" | "sender" | "unsigned">[]) => void;
++    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Partial<IEvent>[]) => void;
 +    /** `fromCache`: the error was thrown while the saved sync was replayed. */
 +    [ClientEvent.SyncUnexpectedError]: (error: Error, fromCache?: boolean) => void;
      [ClientEvent.ClientWellKnown]: (data: IClientWellKnown) => void;
@@ -6493,8 +6493,8 @@ index 3299c62..79887ed 100644
 +      // Preserve wire IDs and relation evidence before the mapper reuses held events.
 +      const wireTimeline = !syncEventData.fromCache && client.listenerCount(ClientEvent.SyncTimeline) > 0
 +          && Array.isArray(joinObj.timeline?.events)
-+          ? joinObj.timeline.events.filter(noUnsafeEventProps).map(({ type, event_id, sender, unsigned }) => ({
-+              type, event_id, sender, unsigned: unsigned && deepCopy(unsigned),
++          ? joinObj.timeline.events.filter(noUnsafeEventProps).map(({ type, event_id, sender, unsigned, origin_server_ts, room_id, state_key, content }) => ({
++              type, event_id, sender, origin_server_ts, room_id, state_key, unsigned: unsigned && deepCopy(unsigned), content: content?.["m.relates_to"]?.rel_type === "m.replace" ? { "m.relates_to": deepCopy(content["m.relates_to"]) } : undefined,
 +          }))
 +          : undefined;
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -6735,7 +6735,7 @@ index 994f4ca..f0387d5 100644
      [ClientEvent.Room]: (room: Room) => void;
      [ClientEvent.DeleteRoom]: (roomId: string) => void;
 -    [ClientEvent.SyncUnexpectedError]: (error: Error) => void;
-+    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Pick<IEvent, "type" | "event_id" | "sender" | "unsigned">[]) => void;
++    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Partial<IEvent>[]) => void;
 +    /** `fromCache`: the error was thrown while the saved sync was replayed. */
 +    [ClientEvent.SyncUnexpectedError]: (error: Error, fromCache?: boolean) => void;
      [ClientEvent.ClientWellKnown]: (data: IClientWellKnown) => void;
@@ -12677,8 +12677,8 @@ index 6ff02fb..25fe988 100644
 +                // Preserve wire IDs and relation evidence before the mapper reuses held events.
 +                const wireTimeline = !syncEventData.fromCache && client.listenerCount(ClientEvent.SyncTimeline) > 0
 +                    && Array.isArray(joinObj.timeline?.events)
-+                    ? joinObj.timeline.events.filter(noUnsafeEventProps).map(({ type, event_id, sender, unsigned }) => ({
-+                        type, event_id, sender, unsigned: unsigned && deepCopy(unsigned),
++                    ? joinObj.timeline.events.filter(noUnsafeEventProps).map(({ type, event_id, sender, unsigned, origin_server_ts, room_id, state_key, content }) => ({
++                        type, event_id, sender, origin_server_ts, room_id, state_key, unsigned: unsigned && deepCopy(unsigned), content: content?.["m.relates_to"]?.rel_type === "m.replace" ? { "m.relates_to": deepCopy(content["m.relates_to"]) } : undefined,
 +                    }))
 +                    : undefined;
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);

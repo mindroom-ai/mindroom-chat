@@ -20,6 +20,8 @@ import { adjustRecallBytes } from './db/cacheStoreLedger';
 import {
   RECALL_VECTORS_STORE,
   META_STORE,
+  EMBEDDED_EVENTS_STORE,
+  EMBED_REPLACEMENT,
   EVENTS_STORE,
   EVENTS_BY_ROOM_EVENT_INDEX,
   ROOM_LEDGER_STORE,
@@ -93,6 +95,34 @@ export async function readExactRecallEvidence(
     ),
   ]);
   return { admitted, redacted };
+}
+
+/** Only this target's candidate keys, newest first. The rows still need validation. */
+export async function* readRecallReplacementPages(sessionId: string, roomId: string, id: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) throw new Error('History cache unavailable');
+  const prefix = [roomId, id, EMBED_REPLACEMENT];
+  let before: IDBValidKey = [...prefix, []];
+  while (true) {
+    const page: [string, string, number, number, string][] = [];
+    const request = db
+      .transaction(EMBEDDED_EVENTS_STORE)
+      .objectStore(EMBEDDED_EVENTS_STORE)
+      .openKeyCursor(IDBKeyRange.bound(prefix, before, true, true), 'prev');
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise<void>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || page.length === 32) return resolve();
+        page.push(cursor.key as (typeof page)[number]);
+        cursor.continue();
+      };
+    });
+    if (page.length) yield page;
+    if (page.length < 32) return;
+    before = page[page.length - 1]!;
+  }
 }
 
 /** Transient proof of an input's committed revision. Never written to the vector store. */

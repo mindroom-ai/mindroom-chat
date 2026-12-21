@@ -24,10 +24,12 @@ import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import {
   buildMetaKey,
+  EMBEDDED_EVENTS_STORE,
   EVENTS_STORE,
   META_STORE,
   ROOM_LEDGER_STORE,
   ROOM_SCOPE,
+  standaloneReplacementKey,
   type CachedMetaRecord,
 } from './cacheStoreSchema';
 
@@ -182,6 +184,7 @@ export const accessForGeneration = (
 export type RecallObservation = {
   generation: string;
   ids: string[];
+  replacementKeys: IDBValidKey[];
   verification?: RecallVerification;
   current: () => boolean;
 };
@@ -265,13 +268,21 @@ export async function recordRecallSync(
   if (!isCacheWritable() || !observation?.ids.length || !observation.current()) return;
   const db = await openRecallAccessStore(sessionId);
   if (!isCacheWritable()) return;
-  const txn = db.transaction([META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE], 'readwrite');
+  const { replacementKeys } = observation;
+  const stores = [META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE];
+  if (replacementKeys.length) stores.push(EMBEDDED_EVENTS_STORE);
+  const txn = db.transaction(stores, 'readwrite');
   const done = transactionComplete(txn);
   let admitted: string[] | undefined;
   let bytes = 0;
   scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids, added = 0) => {
     admitted = ids;
     bytes = added;
+    // An authenticated duplicate may have refreshed its receipt without rewriting a legacy row.
+    if (ids && replacementKeys.length) {
+      const store = txn.objectStore(EMBEDDED_EVENTS_STORE);
+      for (const key of replacementKeys) store.put(1, key);
+    }
   });
   await done;
   if (bytes) maybeScheduleEvictionCheck(sessionId);
@@ -310,7 +321,7 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
       return current();
     },
     forEvents: (
-      events: readonly Pick<Partial<IEvent>, 'type' | 'event_id' | 'sender' | 'unsigned'>[],
+      events: readonly Partial<IEvent>[],
       verification?: RecallVerification
     ): RecallObservation | undefined =>
       generation
@@ -319,6 +330,10 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
             current,
             verification,
             ids: [...new Set(events.flatMap(collectRecallSourceIds))],
+            replacementKeys: events.flatMap((event) => {
+              const key = standaloneReplacementKey(room.roomId, event);
+              return key ? [key] : [];
+            }),
           }
         : undefined,
   };

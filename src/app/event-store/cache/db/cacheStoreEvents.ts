@@ -75,6 +75,7 @@ import {
   buildEventCacheKey,
   buildMetaKey,
   redactedRelationScope,
+  standaloneReplacementKey,
   buildRoomEmbedsListedKey,
   estimateRawEventBytes,
   type CachedEventRecord,
@@ -1055,6 +1056,8 @@ const scheduleEventPutsWithLedger = ({
       countCacheProbe(probeKey);
       if (ledger) ledger.notePut(eventRecord, previous);
       eventStore.put(eventRecord);
+      const replacement = standaloneReplacementKey(roomId, eventRecord.rawEvent);
+      if (replacement) embeddedStore.put(1, replacement);
       listEmbeddedEvents(
         embeddedStore,
         roomId,
