@@ -6,6 +6,7 @@ import {
   EventStatus,
   EventType,
   type IEvent,
+  MatrixError,
   MatrixEvent,
   RelationType,
   RoomEvent,
@@ -25,10 +26,12 @@ import {
 } from '../event-store/cache/threadOpenSeedCache';
 import { createSyncEngine, scheduleReconcile } from '../event-store/engine';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { getReplyTiming } from '../messages/replyTiming';
 import { deferred } from '../threads/open/test-utils/deferred';
 import type { ThreadOpenRuntime } from '../threads/open/threadSessionTypes';
 import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadSession } from '../threads/open/useThreadSession';
+import { getSendStateEvent } from './pluginMessageGroups';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { old1, reply, roomId, setup } from './test-utils/matrixSdkContextTimelineFixture';
 import { useThreadTimelineState } from './useThreadTimelineState';
@@ -216,10 +219,14 @@ const prepare = async () => {
           liveSeedEvents
         ),
       getEvents: () => current.getThreadRenderEvents(threadId),
-      content: (id: string) => {
+      readRow: (id: string) => {
         const row = current.threadEvents.find((event) => event.getId() === id)!;
         const set = current.threadTimelineSet ?? room.getUnfilteredTimelineSet();
-        return getLatestMessageContent(row, getEditedEvent(id, row, set));
+        const edited = getEditedEvent(id, row, set);
+        return {
+          content: getLatestMessageContent(row, edited),
+          send: getSendStateEvent(row, edited),
+        };
       },
     };
   };
@@ -375,7 +382,7 @@ it.each(['cache', 'SDK'] as const)(
       set.relations
         .getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)
         ?.getRelations() ?? [];
-    expect(view.content(id)).toMatchObject({
+    expect(view.readRow(id).content).toMatchObject({
       body: 'latest revision',
       [streamStatus]: 'complete',
       [streamStatusTs]: older.getTs(),
@@ -388,7 +395,7 @@ it.each(['cache', 'SDK'] as const)(
 
     await act(() => engine.offline.clear(roomId));
     expect(view.getEvents().find((event) => event.getId() === id)).toBe(target);
-    expect(view.content(id)).toEqual({
+    expect(view.readRow(id).content).toEqual({
       msgtype: 'm.text',
       body: source === 'SDK' ? 'latest revision' : id,
       ...(source === 'cache' && { 'm.relates_to': target.getRelation() }),
@@ -411,21 +418,57 @@ it('keeps seeded metadata when a later SDK edit takes over the row', async () =>
   set.addEventsToTimeline([target], true, false, set.getLiveTimeline(), null);
   saveThreadOpenSeedSnapshot(room, threadId, [target, older]);
   const view = await mount(null);
-  expect(view.content('$edited')).toMatchObject({
+  expect(view.readRow('$edited').content).toMatchObject({
     body: 'checkpoint',
     [streamStatus]: 'completed',
   });
 
   await act(() => sync([latest]));
   expect(target.replacingEvent()?.getId()).toBe('$later');
-  expect(view.content('$edited')).toMatchObject({
+  expect(view.readRow('$edited').content).toMatchObject({
     body: 'final text',
     [streamStatus]: 'completed',
   });
   expect(target.getContent()).toEqual({ body: 'final text', msgtype: 'm.text' });
 
   await act(() => engine.offline.clear(roomId));
-  expect(view.content('$edited')).toEqual({ body: 'final text', msgtype: 'm.text' });
+  expect(view.readRow('$edited').content).toEqual({ body: 'final text', msgtype: 'm.text' });
+});
+
+it('keeps the SDK action event for a pending or failed edit on a projected row', async () => {
+  const { engine, mount, room } = await prepare();
+  const id = '$reply';
+  const target = reply(id, 20);
+  const cached = edit('$checkpoint', id, 'from cache', 21);
+  const local = edit('~local-edit', id, 'local text', 22);
+  const statusKey = 'io.mindroom.stream_status';
+  cached.getContent()[statusKey] = 'completed';
+  const thread = room.createThread(threadId, room.findEventById(threadId), [], false, true);
+  const set = thread.getUnfilteredTimelineSet();
+  set.addEventsToTimeline([target], true, false, set.getLiveTimeline(), null);
+  saveThreadOpenSeedSnapshot(room, threadId, [target, cached]);
+  const view = await mount(null);
+  const original = structuredClone(local.getContent());
+  local.setStatus(EventStatus.SENDING);
+  local.setTxnId('edit-transaction');
+  await act(async () => room.addPendingEvent(local, 'edit-transaction'));
+  expect(target.replacingEvent()).toBe(local);
+  expect.soft(view.readRow(id).send).toBe(local);
+
+  local.error = new MatrixError({ errcode: 'M_FORBIDDEN', error: 'Send failed' });
+  await act(async () => room.updatePendingEvent(local, EventStatus.NOT_SENT));
+  const { send, content } = view.readRow(id);
+  expect.soft(send).toBe(local);
+  expect.soft(send.getTxnId()).toBe('edit-transaction');
+  expect.soft(send.error).toBe(local.error);
+  expect(content).toMatchObject({ body: 'local text', [statusKey]: 'completed' });
+  expect(getReplyTiming(target.getTs(), content, send)?.endTs).toBe(cached.getTs());
+  expect(local.getContent()).toEqual(original);
+
+  await act(() => engine.offline.clear(roomId));
+  const cleared = view.readRow(id);
+  expect(cleared.send).toBe(local);
+  expect(cleared.content).toEqual({ msgtype: 'm.text', body: 'local text' });
 });
 
 it('does not republish an opening cache read released after clear', async () => {

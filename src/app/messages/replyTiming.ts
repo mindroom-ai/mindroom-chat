@@ -3,6 +3,7 @@ import {
   getStreamStatusFromContent,
   TERMINAL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
+import { STREAM_STATUS_TS_KEY } from '../matrix/protocol/editMetadata';
 import { getEditStreamFinishTs } from '../matrix/room';
 import { formatDurationParts, formatNow, inSameDay, timeHourMinute } from '../lib/time';
 
@@ -37,7 +38,9 @@ export const getReplyTiming = (
     return { startTs, streaming: true, revisionTs: Math.max(startTs, edit?.getTs() ?? 0) };
   }
   if (!edit || !status || !TERMINAL_STREAM_STATUSES.has(status)) return undefined;
-  return { startTs, endTs: getEditStreamFinishTs(edit), streaming: false };
+  const borrowedTs = content[STREAM_STATUS_TS_KEY];
+  const endTs = typeof borrowedTs === 'number' ? borrowedTs : getEditStreamFinishTs(edit);
+  return { startTs, endTs, streaming: false };
 };
 
 /** What a reply's time adds to its start: the end, and its duration's short form and exact tail. */

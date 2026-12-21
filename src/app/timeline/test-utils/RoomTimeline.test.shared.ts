@@ -729,6 +729,8 @@ vi.mock('../../matrix/matrix', () => ({
 }));
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
+  projectedThreadEdits: (await importOriginal<typeof import('../../matrix/room')>())
+    .projectedThreadEdits,
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
     .getReadableContent,

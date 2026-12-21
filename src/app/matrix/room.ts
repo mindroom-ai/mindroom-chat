@@ -4,12 +4,12 @@ import {
   Direction,
   EventTimeline,
   EventType,
-  MatrixEvent,
   NotificationCountType,
   RelationType,
   type EventTimelineSet,
   type IContent,
   type MatrixClient,
+  type MatrixEvent,
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
@@ -503,7 +503,10 @@ const getRelationEdits = (
 /** Extra edit candidates on a derived thread row only, never on an SDK event or Relations. */
 export const projectedThreadEdits = Symbol('projectedThreadEdits');
 export type ProjectedThreadRow = MatrixEvent & {
-  [projectedThreadEdits]?: readonly MatrixEvent[];
+  [projectedThreadEdits]?: {
+    edits: readonly MatrixEvent[];
+    timelineSet: Pick<EventTimelineSet, 'relations'>;
+  };
 };
 
 // Optional call: thread tests pass edit stand-ins without decryption state.
@@ -567,6 +570,24 @@ export const collectMessageEdits = (
   return candidates;
 };
 
+const readableMessageEdits = (
+  eventId: string,
+  event: ProjectedThreadRow,
+  timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
+  bundled?: MatrixEvent
+) => {
+  const candidates = collectMessageEdits(
+    eventId,
+    event,
+    timelineSet,
+    getSyncedEdit(eventId),
+    bundled
+  );
+  const projected = event[projectedThreadEdits];
+  if (projected) candidates.push(...projected.edits.filter((edit) => !edit.isRedacted()));
+  return candidates.filter(isReadableEdit);
+};
+
 /**
  * The edit to show for `mEvent`: the newest readable replacement by its sender among the SDK's
  * applied replacement, the relation edits in `timelineSet`, and the replacement bundled by the
@@ -580,33 +601,16 @@ export const getEditedEvent = (
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
   serializedReplacementCandidate?: MatrixEvent
 ): MatrixEvent | undefined => {
-  const candidates = collectMessageEdits(
+  const readable = readableMessageEdits(
     eventId,
     mEvent,
     timelineSet,
-    getSyncedEdit(eventId),
     serializedReplacementCandidate
-  );
-  const cached = mEvent[projectedThreadEdits];
-  if (cached?.length) {
-    // Resolve at read time: the SDK can receive a newer edit while the seed is still mounted.
-    const { shown, content } = resolveMessageEdits(mEvent, [...candidates, ...cached]);
-    if (!shown) return undefined;
-    const view = new MatrixEvent({
-      ...shown.event,
-      type: shown.getType(),
-      content: { ...shown.getContent(), 'm.new_content': content },
-    });
-    view.status = shown.status;
-    return view;
-  }
-  const readable = candidates.filter(
-    // An edit the client cannot read yet shows once it decrypts; until then the newest one it can.
-    isReadableEdit
   );
 
   const latest = getLatestEdit(mEvent, readable);
-  if (!latest) return undefined;
+  // A projected row borrows into its rendered content, never into the SDK action event.
+  if (!latest || mEvent[projectedThreadEdits]) return latest;
 
   const newContent = getNewContent(latest);
   if (newContent)
@@ -698,7 +702,7 @@ const getOwnContent = (event: MatrixEvent): IContent =>
  * The content to render: the edit's `m.new_content` with the MindRoom metadata the edit carries
  * at its top level, or the event's own content without a readable edit by its sender.
  */
-export const getLatestMessageContent = (
+const getMessageContent = (
   targetEvent: MatrixEvent,
   editedEvent: MatrixEvent | undefined
 ): IContent => {
@@ -714,6 +718,23 @@ export const getLatestMessageContent = (
   return content;
 };
 
+export const getLatestMessageContent = (
+  targetEvent: ProjectedThreadRow,
+  editedEvent: MatrixEvent | undefined
+): IContent => {
+  const content = getMessageContent(targetEvent, editedEvent);
+  const projected = targetEvent[projectedThreadEdits];
+  if (!projected || !isSameSenderEditEvent(targetEvent, editedEvent) || !getNewContent(editedEvent))
+    return content;
+  const id = targetEvent.getId();
+  if (!id) return content;
+  const older = readableMessageEdits(id, targetEvent, projected.timelineSet).filter(
+    (edit) => isSameSenderEditEvent(targetEvent, edit) && isEventOrderedAfter(editedEvent, edit)
+  );
+  fillMetadataFromOlderEdits(content, editedEvent.getContent(), olderEdits(editedEvent, older));
+  return content;
+};
+
 /** Resolve just the supplied replacements, without mutating the events or their content. */
 export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly MatrixEvent[]) => {
   const eligible = candidates.filter(
@@ -721,7 +742,7 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   );
   const readable = eligible.filter(isReadableEdit);
   const shown = getLatestEdit(target, readable);
-  const content = getLatestMessageContent(target, shown);
+  const content = getMessageContent(target, shown);
   const pending = eligible.filter(
     (edit) => isUnreadableYet(edit) && !readable.some((copy) => copy.getId() === edit.getId())
   );

@@ -176,9 +176,16 @@ const projectSupplement = (
       stripRedactedRelationsFromRawEvent(event.event, redacted) !== event.event
     ) {
       const copy = snapshotRow(event);
-      copy[projectedThreadEdits] = edits?.filter(
+      const usableEdits = edits?.filter(
         (edit) => !accepted.has(edit.getId() ?? '') && !isKnownRedacted(edit)
       );
+      if (usableEdits?.length) {
+        // The SDK shares the room's Relations with its thread timeline sets.
+        copy[projectedThreadEdits] = {
+          edits: usableEdits,
+          timelineSet: room.getUnfilteredTimelineSet(),
+        };
+      }
       return copy;
     }
     return event;
@@ -243,7 +250,8 @@ const buildThreadEvents = ({
   initialRenderMode: ThreadInitialRenderMode;
 } => {
   const collectedEvents: MatrixEvent[] = [];
-  let seedEdits: Map<string, readonly MatrixEvent[]> | undefined;
+  let seedEdits:
+    Map<string, NonNullable<ProjectedThreadRow[typeof projectedThreadEdits]>> | undefined;
   const initializationComplete =
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
@@ -271,7 +279,7 @@ const buildThreadEvents = ({
       addThreadEvent(event, false);
       const edits = (event as ProjectedThreadRow)[projectedThreadEdits];
       const id = event.getId();
-      if (id && edits?.length) (seedEdits ??= new Map()).set(id, edits);
+      if (id && edits) (seedEdits ??= new Map()).set(id, edits);
     }
   }
 
