@@ -584,7 +584,13 @@ export class RoomCall {
     // LiveKit already removed this publication. Refresh checks the exact current
     // track, so retiring a late publication cannot cancel a new picker.
     publication.track?.off(TrackEvent.Restarted, this.refresh);
-    this.refresh();
+    if (this.copilot instanceof NativeAgentCamera) {
+      const media = this.media;
+      // LiveKit can unpublish synchronously before Disconnected identifies an automatic rejoin.
+      queueMicrotask(() => {
+        if (this.media === media) this.refresh();
+      });
+    } else this.refresh();
   };
 
   private mediaParticipant(identity: string): Participant | undefined {
@@ -774,7 +780,8 @@ export class RoomCall {
         // LiveKit clears the old participants before emitting Reconnecting on a full restart.
         // Missing media pauses immediately; only an actual departure cancels the choice.
         queueMicrotask(() => {
-          if (this.copilot === share && !mediaReconnecting(media)) share.stop('unavailable');
+          if (this.copilot === share && this.media === media && !mediaReconnecting(media))
+            share.stop('unavailable');
         });
       } else share?.stop('unavailable');
       this.refresh();
@@ -903,8 +910,7 @@ export class RoomCall {
     const nativeShare = this.nativeScreenShare;
     this.nativeScreenShare = undefined;
     void nativeShare?.stop().catch(() => undefined);
-    this.copilot?.stop(undefined, 'binding_or_publication');
-    const retired = this.detachMedia();
+    const retired = this.detachMedia(true);
     void retired?.dispose().catch(() => undefined);
     this.worker?.terminate();
     this.worker = undefined;
@@ -1453,7 +1459,7 @@ export class RoomCall {
     this.refreshCopilotWaiting();
   };
 
-  private shareOptions(retainedCamera = false) {
+  private shareOptions() {
     const agent = this.options.agentUserId;
     const media = this.media;
     if (!agent || !media || this.sharedOutsideCall || this.state.phase !== 'connected') return;
@@ -1464,7 +1470,7 @@ export class RoomCall {
       agent,
       media,
       pinnedDevice: this.agentDevice,
-      mediaReadiness: (peer?: Participant) => this.shareMediaReadiness(media, peer, retainedCamera),
+      mediaReadiness: (peer?: Participant) => this.shareMediaReadiness(media, peer),
     };
   }
 
@@ -1580,7 +1586,7 @@ export class RoomCall {
     const native = isNativeScreenShareAvailable();
     const capture = native ? undefined : desktopBridge()?.copilotCapture;
     const nativeCamera = native ? camera : undefined;
-    const options = camera || capture || ios ? this.shareOptions(!!nativeCamera) : undefined;
+    const options = camera || capture || ios ? this.shareOptions() : undefined;
     const binding = this.shareBinding(options);
     if (!options || !binding || binding === 'waiting') {
       recordDeepTraceEvent('call.agent_share.preflight_rejected', {
@@ -1641,8 +1647,16 @@ export class RoomCall {
     };
     const share = nativeCamera
       ? new NativeAgentCamera(
-          shareOptions,
-          binding.stamp,
+          () => {
+            const media = this.media;
+            return {
+              ...shareOptions,
+              media,
+              mediaReadiness: (peer?: Participant) =>
+                !!media && this.shareMediaReadiness(media, peer, true),
+            };
+          },
+          binding,
           nativeCamera,
           (copilotStatus) =>
             this.update({
@@ -1879,12 +1893,15 @@ export class RoomCall {
   }
 
   /** Lets go of the media room: none of its events reach this call any more. */
-  private detachMedia(): MediaRoom | undefined {
+  private detachMedia(rejoining = false): MediaRoom | undefined {
     this.liveDesktop?.stop();
-    this.copilot?.stop();
+    const camera =
+      rejoining && this.copilot instanceof NativeAgentCamera ? this.copilot : undefined;
+    if (!camera) this.copilot?.stop();
     this.localKeyInstalled = false;
     const media = this.media;
     this.media = undefined;
+    camera?.pauseForRejoin();
     this.watchInputTrack('microphone');
     this.watchInputTrack('camera');
     this.screenShareStart = undefined;

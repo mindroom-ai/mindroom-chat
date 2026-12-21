@@ -2,12 +2,15 @@ import { App as NativeApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { agentShareBinding, isShareDocumentHidden } from './agentShareBinding';
+import type { CallMember } from './callMemberships';
 import {
   CopilotShare,
   type CopilotShareOptions,
   type CopilotStatus,
   type ShareEndCause,
 } from './CopilotShare';
+
+type CameraOptions = Omit<CopilotShareOptions, 'media'> & { media?: CopilotShareOptions['media'] };
 
 /** Retains the selected lens for this call, not the capture or its publication. */
 export class NativeAgentCamera {
@@ -20,14 +23,19 @@ export class NativeAgentCamera {
   private draining?: Promise<void>;
   private timer?: number;
   private backoff = 0;
+  private stamp?: string;
+  private readonly peer: CallMember;
 
   constructor(
-    private readonly options: CopilotShareOptions,
-    private readonly stamp: string,
+    private readonly options: () => CameraOptions,
+    { stamp, peer }: { stamp: string; peer: CallMember },
     private selection: MediaTrackConstraints,
     private readonly showPending: (status: 'camera-paused' | 'publishing') => void,
     private readonly ended: (reason?: CopilotStatus, drain?: Promise<void>) => void
-  ) {}
+  ) {
+    this.stamp = stamp;
+    this.peer = peer;
+  }
 
   async start() {
     if (this.closed) return;
@@ -65,7 +73,10 @@ export class NativeAgentCamera {
     if (this.closed) return;
     let pair: ReturnType<typeof agentShareBinding>;
     try {
-      pair = agentShareBinding({ ...this.options, cameraStamp: this.stamp });
+      pair = agentShareBinding({
+        ...this.options(),
+        retainedCamera: { peer: this.peer, stamp: this.stamp },
+      });
     } catch {
       /* A torn-down Matrix session is not an audience. */
     }
@@ -78,16 +89,26 @@ export class NativeAgentCamera {
       this.pause();
       return;
     }
+    this.stamp ??= pair.stamp;
     return pair;
   };
+
+  pauseForRejoin() {
+    // Only RoomCall's automatic recovery can replace the caller's membership.
+    this.stamp = undefined;
+    this.pause();
+  }
 
   visibilityChanged() {
     this.check();
   }
 
   private acquire() {
+    const { media, ...options } = this.options();
+    if (!media) return Promise.resolve();
     const attempt = new CopilotShare({
-      ...this.options,
+      ...options,
+      media,
       nativeCamera: {
         binding: this.binding,
         denied: () => this.stop('camera-unavailable', 'permission'),
@@ -96,7 +117,7 @@ export class NativeAgentCamera {
         this.backoff = 0;
         if (this.paused) recordDeepTraceEvent('calls.agent_camera.recovered');
         this.paused = false;
-        this.options.started(binding);
+        options.started(binding);
       },
       ended: (reason, cause) => {
         if (this.attempt !== attempt) return;

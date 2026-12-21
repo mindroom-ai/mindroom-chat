@@ -265,7 +265,8 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   Chat does not send camera video in the iOS background.
   A camera permission denial also stops sharing.
   **Stop Camera** is available while paused and cancels automatic resume.
-  Ending or rejoining the call, reloading, or losing the private sharing conditions also cancels automatic resume.
+  Camera sharing can also resume after the app automatically reconnects the same call with the same agent.
+  Ending the call, manually leaving and rejoining, reloading, or losing the private sharing conditions cancels automatic resume.
   Outside the native iOS app, hiding the browser tab stops camera sharing and it does not resume automatically.
 
 Hiding or minimizing the Chat desktop window stops every visual share.

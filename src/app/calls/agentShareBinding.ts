@@ -8,7 +8,7 @@ import {
 import { SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import { JoinRule, StateEvent } from '../matrix/types/room';
-import { activeMemberships, membershipIdentity } from './callMemberships';
+import { activeMemberships, membershipIdentity, type CallMember } from './callMemberships';
 import { visualTrackSid } from './callKeyProvider';
 
 export type IosPublisherBinding = {
@@ -23,11 +23,11 @@ type Audience = {
   mx: MatrixClient;
   room: Room;
   session: MatrixRTCSession;
-  media: MediaRoom;
+  media?: MediaRoom;
   agent: string;
   pinnedDevice?: string;
   iosPublisher?: IosPublisherBinding;
-  cameraStamp?: string;
+  retainedCamera?: { peer: CallMember; stamp?: string };
   mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
 };
 
@@ -42,7 +42,7 @@ export function agentShareBinding({
   agent,
   pinnedDevice,
   iosPublisher,
-  cameraStamp,
+  retainedCamera,
   mediaReadiness,
 }: Audience) {
   const me = mx.getSafeUserId();
@@ -53,16 +53,16 @@ export function agentShareBinding({
   const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
   const call = event?.getContent();
   const sync = mx.getSyncState();
-  const reconnecting = mediaReconnecting(media);
+  const recovering = retainedCamera && retainedCamera.stamp === undefined;
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
   const agentMembership = room.getMember(agent)?.membership;
   const joined = room.getJoinedMemberCount();
   const awaitingInvite =
     agentMembership === 'invite' && joined === 1 && room.getInvitedMemberCount() === 1;
   if (
-    (isShareDocumentHidden() && !iosPublisher?.backgroundApproved && !cameraStamp) ||
+    (isShareDocumentHidden() && !iosPublisher?.backgroundApproved && !retainedCamera) ||
     !mx.clientRunning ||
-    (cameraStamp ? !sync || sync === SyncState.Stopped : sync !== SyncState.Syncing) ||
+    (retainedCamera ? !sync || sync === SyncState.Stopped : sync !== SyncState.Syncing) ||
     mx.getRoom(room.roomId) !== room ||
     !room.isCallRoom() ||
     rules?.join_rule !== JoinRule.Invite ||
@@ -72,13 +72,33 @@ export function agentShareBinding({
     call.version !== 1 ||
     room.getMyMembership() !== 'join' ||
     (!awaitingInvite && (agentMembership !== 'join' || joined !== 2)) ||
-    !session.isJoined() ||
+    (!recovering && !session.isJoined()) ||
     !device ||
     members.length !== Number(!!own) + Number(!!peer) ||
     own?.screenOnly ||
     (peer && (!peer.deviceId || peer.deviceId !== pinnedDevice || peer.screenOnly)) ||
-    me === agent ||
-    (media.state !== ConnectionState.Connected && !(cameraStamp && reconnecting)) ||
+    me === agent
+  )
+    return undefined;
+
+  const stamp =
+    own && peer && JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]);
+  if (
+    retainedCamera &&
+    (awaitingInvite ||
+      peer?.deviceId !== retainedCamera.peer.deviceId ||
+      peer.createdTs !== retainedCamera.peer.createdTs ||
+      !peer.nativeVideo ||
+      !peer.nativeCamera ||
+      (!recovering && stamp !== retainedCamera.stamp))
+  )
+    return undefined;
+  if (recovering && (!own || media?.state !== ConnectionState.Connected)) return 'waiting';
+
+  const reconnecting = media && mediaReconnecting(media);
+  if (
+    !media ||
+    (media.state !== ConnectionState.Connected && !(retainedCamera && reconnecting)) ||
     media.localParticipant.identity !== membershipIdentity({ userId: me, deviceId: device })
   )
     return undefined;
@@ -132,13 +152,7 @@ export function agentShareBinding({
   }
   const readiness = mediaReadiness(remote);
   if (!readiness) return undefined;
-  const stamp =
-    own && peer && JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]);
-  if (cameraStamp) {
-    if (awaitingInvite || stamp !== cameraStamp || !peer?.nativeVideo || !peer.nativeCamera)
-      return undefined;
-    if (reconnecting || sync !== SyncState.Syncing) return 'waiting';
-  }
+  if (retainedCamera && (reconnecting || sync !== SyncState.Syncing)) return 'waiting';
   if (awaitingInvite || readiness === 'waiting' || !stamp || !peer || !remote) return 'waiting';
   return { device, peer, stamp };
 }

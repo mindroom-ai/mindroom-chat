@@ -4165,12 +4165,9 @@ describe('agent-only screen publishing', () => {
       return publication;
     });
     unpublishTrack.mockImplementation(async () => {
-      const retired = defined(
-        media.localParticipant.trackPublications.get('camera'),
-        'published camera'
-      );
+      const retired = media.localParticipant.trackPublications.get('camera');
       media.localParticipant.trackPublications.delete('camera');
-      media.emit('LocalTrackUnpublished', retired);
+      if (retired) media.emit('LocalTrackUnpublished', retired);
     });
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(shareId);
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -4203,15 +4200,15 @@ describe('agent-only screen publishing', () => {
     vi.mocked(crypto.randomUUID).mockImplementation(
       () => `94bf7b48-db00-484f-8a87-${String(++grants).padStart(12, '0')}`
     );
-    const publish = async (track: typeof f.track, options: { name: string }) => {
+    const publish = async (track: typeof f.track, options: { name: string }, media = f.media) => {
       const pub = {
         ...f.publication,
         trackName: options.name,
         trackSid: `TR_${canvases.indexOf(track)}`,
         track: Object.assign(new EventEmitter(), { mediaStreamTrack: track }),
       };
-      f.media.localParticipant.trackPublications.set('camera', pub);
-      f.media.emit('LocalTrackPublished', pub);
+      media.localParticipant.trackPublications.set('camera', pub);
+      media.emit('LocalTrackPublished', pub);
       return pub;
     };
     f.publishTrack.mockImplementation(publish);
@@ -4376,6 +4373,87 @@ describe('agent-only screen publishing', () => {
     await acknowledge();
     await call.leave();
   });
+
+  it.each(['resume', 'Stop', 'hangup', 'replacement agent'])(
+    'handles %s during automatic camera recovery on new media',
+    async (action) => {
+      const { call, confirm, session, media, camera, open, publish, grant, tick, acknowledge } =
+        await nativeCameraFixture();
+      setVisibility('hidden');
+      setVisibility('visible');
+      await call.startAgentCamera(confirm, 'environment');
+      await acknowledge();
+      const old = grant();
+      const agent = defined(
+        session.memberships.find((member) => member.userId === OTHER),
+        'agent'
+      );
+      session.leave.mockImplementationOnce(async () => {
+        session.joined = false;
+        session.setMemberships([agent]);
+        return true;
+      });
+      fakes.connect = async (room) => {
+        const next = room as FakeMediaRoom;
+        Object.assign(next, { isE2EEEnabled: false });
+        remoteDevice(next, OTHER_IDENTITY, false);
+        next.localParticipant.trackPublications.set('microphone', {
+          ...inputPublication('microphone'),
+          isEncrypted: false,
+        });
+        Object.assign(next.localParticipant, {
+          identity: OWN_IDENTITY,
+          isE2EEEnabled: false,
+          publishTrack: (
+            track: Parameters<typeof publish>[0],
+            options: Parameters<typeof publish>[1]
+          ) => publish(track, options, next),
+          unpublishTrack: async () => next.localParticipant.trackPublications.delete('camera'),
+        });
+      };
+
+      // LiveKit can synchronously unpublish local tracks before reporting Disconnected.
+      const retired = media.localParticipant.trackPublications.get('camera');
+      media.localParticipant.trackPublications.delete('camera');
+      media.emit('LocalTrackUnpublished', retired);
+      media.remoteParticipants.clear();
+      media.state = 'disconnected';
+      media.emit('Disconnected', DisconnectReason.SIGNAL_CLOSE);
+      expect(call.getState()).toMatchObject({
+        phase: 'reconnecting',
+        copilotStatus: 'camera-paused',
+      });
+      expect(camera.track.stop).toHaveBeenCalledOnce();
+      await tick(1000);
+      expect(call.getState()).toMatchObject({
+        phase: 'connected',
+        copilotStatus: 'camera-paused',
+      });
+      expect(open).toHaveBeenCalledOnce(); // The new local membership has not arrived yet.
+
+      if (action === 'Stop') call.stopAgentVisualShare();
+      if (action === 'hangup') await call.leave();
+      const next = syntheticCamera('environment');
+      open.mockResolvedValueOnce(next.stream);
+      const peer =
+        action === 'replacement agent'
+          ? membership(OTHER, OTHER_DEVICE, 2, agent.applicationData)
+          : agent;
+      session.setMemberships([membership(ME, DEVICE, 2), peer]);
+      await tick(1000);
+      if (action === 'resume') {
+        expect(grant().trackSid).not.toBe(old.trackSid);
+        await acknowledge();
+        expect(call.getState().cameraPreview).toBe(next.stream);
+        call.stopAgentVisualShare();
+        expect(next.track.stop).toHaveBeenCalledOnce();
+      } else {
+        expect(open).toHaveBeenCalledOnce();
+        expect(call.getState().visualSource).toBeUndefined();
+      }
+      await call.leave();
+    }
+  );
 
   it('rechecks ordinary signed-device trust before publishing a resumed camera', async () => {
     const { call, signed, open, publishTrack, activeGrants, tick } =

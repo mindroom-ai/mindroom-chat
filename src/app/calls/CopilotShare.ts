@@ -1,4 +1,9 @@
-import { RoomEvent, Track, type LocalTrackPublication } from 'livekit-client';
+import {
+  RoomEvent,
+  Track,
+  type LocalTrackPublication,
+  type Room as MediaRoom,
+} from 'livekit-client';
 import { ClientEvent, ConnectionError, RoomStateEvent } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
@@ -52,6 +57,7 @@ export type ShareEndCause = CameraLoss | 'binding_or_publication' | 'peer_refusa
 type CameraBinding = Exclude<ReturnType<typeof agentShareBinding>, 'waiting'>;
 
 export type CopilotShareOptions = Parameters<typeof agentShareBinding>[0] & {
+  media: MediaRoom;
   capture?: CopilotCaptureBridge;
   ios?: AgentScreenOptions;
   nativeCamera?: { binding: () => CameraBinding; denied: () => void };
