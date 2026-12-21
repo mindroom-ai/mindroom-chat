@@ -63,15 +63,21 @@ export class NativeAgentCamera {
 
   private binding = () => {
     if (this.closed) return;
-    let pair;
+    let pair: ReturnType<typeof agentShareBinding>;
     try {
       pair = agentShareBinding({ ...this.options, cameraStamp: this.stamp });
     } catch {
       /* A torn-down Matrix session is not an audience. */
     }
-    if (!pair) return this.stop('unavailable');
+    if (!pair) {
+      this.stop('unavailable');
+      return;
+    }
     if (this.active === undefined) return;
-    if (pair === 'waiting' || !this.active || isShareDocumentHidden()) return this.pause();
+    if (pair === 'waiting' || !this.active || isShareDocumentHidden()) {
+      this.pause();
+      return;
+    }
     return pair;
   };
 

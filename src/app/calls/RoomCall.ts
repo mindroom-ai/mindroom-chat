@@ -993,7 +993,7 @@ export class RoomCall {
       if (own !== this.ownKey || keyProvider !== this.keyProvider || this.stopped) return;
       this.localKeyInstalled = result;
       if (result === 'failed') this.copilot?.stop('unavailable');
-      this.refreshCopilotWaiting();
+      this.refreshShareAudience();
     };
     void keyProvider.setParticipantKey(own.key, own.index, this.identity).then(
       () => installed(true),

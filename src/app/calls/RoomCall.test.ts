@@ -4335,7 +4335,7 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it('keeps lens intent through a same-call reconnect and ordinary media key rotation', async () => {
+  it('resumes the selected lens after reconnect and local key installation without another sync', async () => {
     const { call, media, participant, session, open, grant, tick, acknowledge } =
       await acknowledgedNativeCamera(true);
     const old = grant();
@@ -4356,11 +4356,21 @@ describe('agent-only screen publishing', () => {
     expect(call.getState().copilotStatus).toBe('camera-paused');
     expect(open).toHaveBeenCalledOnce();
 
+    const installed = pending();
+    Object.assign(defined(media.options.encryption?.keyProvider, 'key provider'), {
+      setParticipantKey: () => installed.promise,
+    });
+    emitKey(session, 100, 2, joinedAs(session), OWN_IDENTITY);
     open.mockResolvedValueOnce(syntheticCamera('environment').stream);
     media.remoteParticipants.set(OTHER_IDENTITY, participant);
     media.emit('ParticipantConnected', participant);
     media.state = 'connected';
     media.emit('Reconnected');
+    await tick(1000);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    expect(open).toHaveBeenCalledOnce();
+
+    installed.resolve();
     await tick(1000);
     expect(grant().trackSid).not.toBe(old.trackSid);
     await acknowledge();
@@ -4451,7 +4461,7 @@ describe('agent-only screen publishing', () => {
 
   it('releases a native camera granted after Stop without opening a second input early', async () => {
     const { call, confirm, camera, open, tick, publishTrack } = await nativeCameraFixture();
-    const permission = pending<MediaStream>();
+    const permission = pending<Awaited<ReturnType<typeof open>>>();
     open.mockReset().mockReturnValueOnce(permission.promise);
     const starting = call.startAgentCamera(confirm, 'environment');
     await tick();
@@ -4469,7 +4479,7 @@ describe('agent-only screen publishing', () => {
 
   it('ends the retained choice if the permission sheet denies access while inactive', async () => {
     const { call, confirm, open, tick, publishTrack } = await nativeCameraFixture();
-    const permission = pending<MediaStream>();
+    const permission = pending<Awaited<ReturnType<typeof open>>>();
     open.mockReset().mockReturnValueOnce(permission.promise);
     const starting = call.startAgentCamera(confirm, 'environment');
     await tick();
