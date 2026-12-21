@@ -336,6 +336,13 @@ it.each(['open', 'pagination', 'late open'] as const)(
     const view = await mountThreadSession(f);
     f.relations.mockClear();
     if (source === 'pagination') {
+      // The open proved the original SDK edge. The replacement SDK window has no visit proof.
+      const set = f.room.getThread('$root')!.getUnfilteredTimelineSet();
+      const events = [...f.start.getEvents()];
+      act(() => {
+        set.resetLiveTimeline();
+        set.addEventsToTimeline(events, true, false, set.getLiveTimeline(), null);
+      });
       expect(view.showsOlder()).toBe(true);
       await act(async () => view.paginateBack());
       expect(f.relations).not.toHaveBeenCalled();
@@ -343,6 +350,7 @@ it.each(['open', 'pagination', 'late open'] as const)(
     if (source === 'late open') await act(async () => f.loadCache());
     expect(view.bodies()).toContain('Cached reply');
     expect(view.showsOlder()).toBe(true);
+    expect(view.backwardBoundaryConfirmed()).toBe(false);
     expect(view.backwardToken()).toBeNull();
 
     f.relations
@@ -358,8 +366,7 @@ it.each(['open', 'pagination', 'late open'] as const)(
     ]);
     expect(view.bodies()).toContain('Older server reply');
     expect(view.showsOlder()).toBe(true);
-    if (source === 'pagination')
-      f.relations.mockResolvedValueOnce({ chunk: [], next_batch: 'server-older' });
+    f.relations.mockResolvedValueOnce({ chunk: [] });
     await act(async () => view.paginateBack());
     expect(f.relations).toHaveBeenLastCalledWith(
       f.room.roomId,
@@ -373,12 +380,17 @@ it.each(['open', 'pagination', 'late open'] as const)(
       })
     );
     expect(view.showsOlder()).toBe(false);
+    expect(view.backwardBoundaryConfirmed()).toBe(true);
     expect(f.paginateSdk).not.toHaveBeenCalled();
-    expect(f.start.getBackwardPaginationTokenForCache()).toBeNull();
+    expect(f.room.getThread('$root')?.liveTimeline.getBackwardPaginationTokenForCache()).toBeNull();
 
     act(() => revokeRoomCacheStoreWrites(renderEngine.sessionId, f.room.roomId));
     expect(view.bodies()).not.toContain('Cached reply');
     expect(view.bodies()).toContain('Older server reply');
+    // Clear revokes the continuation's proof, not an independent proof for the same SDK edge.
+    expect(view.backwardBoundaryConfirmed()).toBe(source !== 'pagination');
+    expect(view.showsOlder()).toBe(false);
+    expect(view.backwardToken()).toBeNull();
   }
 );
 

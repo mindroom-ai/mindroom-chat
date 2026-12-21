@@ -24,6 +24,7 @@ import {
   saveThreadOpenSeedSnapshot,
 } from '../event-store/cache/threadOpenSeedCache';
 import { createSyncEngine, scheduleReconcile } from '../event-store/engine';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { deferred } from '../threads/open/test-utils/deferred';
 import type { ThreadOpenRuntime } from '../threads/open/threadSessionTypes';
 import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
@@ -102,7 +103,11 @@ const prepare = async () => {
   engine.start();
   mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
 
-  const mount = async (target: string | null = eventId) => {
+  const mount = async (
+    target: string | null = eventId,
+    deferWork = false,
+    initialId = threadId
+  ) => {
     const commits: string[][] = [];
     let reconciliation: ReturnType<typeof scheduleReconcile> | undefined;
     let current!: ReturnType<typeof useThreadTimelineState>;
@@ -110,7 +115,7 @@ const prepare = async () => {
     const Row = memo(({ event }: { event: MatrixEvent }) => (
       <span>{event.getContent<{ body?: string }>().body}</span>
     ));
-    const View = () => {
+    const View = ({ threadId }: { threadId: string }) => {
       const session = useThreadSession({ roomId, threadId, eventId: target ?? undefined });
       detached = session.snapshot.open.detachedTarget;
       current = useThreadTimelineState({
@@ -119,6 +124,7 @@ const prepare = async () => {
         threadId,
         threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,
         threadInitialSdkLoaded: session.snapshot.open.sdkReady,
+        threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
         timelineRevision: session.snapshot.timelineRevision,
         detachedTarget: detached,
       });
@@ -145,7 +151,10 @@ const prepare = async () => {
         }),
         []
       );
-      useLayoutEffect(() => session.commands.startOpen(runtime), [session.commands, runtime]);
+      useLayoutEffect(
+        () => session.commands.startOpen(runtime, deferWork),
+        [session.commands, runtime, threadId]
+      );
       useThreadGapRecovery({ engine, room, threadId, append: runtime.render.append });
       useRoomLiveRenderController({
         mx,
@@ -182,7 +191,7 @@ const prepare = async () => {
     };
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(<View />);
+      renderer = create(<View threadId={initialId} />);
     });
     let mounted = true;
     const unmount = async () => {
@@ -195,6 +204,7 @@ const prepare = async () => {
       commits,
       reconciliation: () => reconciliation,
       unmount,
+      switchTo: (id: string) => act(async () => renderer.update(<View threadId={id} />)),
       bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
       detached: () => detached,
       append: (event: MatrixEvent) => current.setSupplementalThreadEvents(threadId, [event]),
@@ -206,6 +216,11 @@ const prepare = async () => {
           liveSeedEvents
         ),
       getEvents: () => current.getThreadRenderEvents(threadId),
+      content: (id: string) => {
+        const row = current.threadEvents.find((event) => event.getId() === id)!;
+        const set = current.threadTimelineSet ?? room.getUnfilteredTimelineSet();
+        return getLatestMessageContent(row, getEditedEvent(id, row, set));
+      },
     };
   };
   return { engine, mount, mx, room, sync };
@@ -324,6 +339,95 @@ it.each(['supplemental', 'SDK'] as const)(
   }
 );
 
+it.each(['cache', 'SDK'] as const)(
+  'borrows metadata from an older seeded edit while the latest edit comes from %s',
+  async (source) => {
+    const { engine, mount, room } = await prepare();
+    const id = '$reply';
+    const target = reply(id, 20);
+    const latest = edit('$latest', id, 'latest revision', 23);
+    const older = edit('$older', id, 'earlier revision', 21);
+    const streamStatus = 'io.mindroom.stream_status';
+    const streamStatusTs = 'io.mindroom.stream_status_ts';
+    const toolTrace = 'io.mindroom.tool_trace';
+    const trace = { version: 2, events: [{ tool_name: 'read' }] };
+    Object.assign(older.getContent(), { [streamStatus]: 'complete', [toolTrace]: trace });
+    const thread = room.createThread(threadId, room.findEventById(threadId), [], false, true);
+    const set = thread.getUnfilteredTimelineSet();
+    set.addEventsToTimeline([target], true, false, set.getLiveTimeline(), null);
+    if (source === 'SDK') {
+      set.relations.aggregateChildEvent(latest, set);
+      target.makeReplaced(latest);
+    }
+    const originalReplacement = target.replacingEvent();
+    const originalLatest = structuredClone(latest.getContent());
+    const originalOlder = structuredClone(older.getContent());
+    // The seed deliberately keeps an older edit that can still lend its metadata.
+    saveThreadOpenSeedSnapshot(
+      room,
+      threadId,
+      [target, older, latest].filter((event) => source === 'cache' || event !== latest)
+    );
+    expect(getThreadOpenSeedSnapshot(room, threadId)).toContain(older);
+
+    const view = await mount(null);
+    const relations = () =>
+      set.relations
+        .getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)
+        ?.getRelations() ?? [];
+    expect(view.content(id)).toMatchObject({
+      body: 'latest revision',
+      [streamStatus]: 'complete',
+      [streamStatusTs]: older.getTs(),
+      [toolTrace]: trace,
+    });
+    expect(relations()).toEqual(source === 'SDK' ? [latest] : []);
+    expect(target.replacingEvent()).toBe(originalReplacement);
+    expect(latest.getContent()).toEqual(originalLatest);
+    expect(older.getContent()).toEqual(originalOlder);
+
+    await act(() => engine.offline.clear(roomId));
+    expect(view.getEvents().find((event) => event.getId() === id)).toBe(target);
+    expect(view.content(id)).toEqual({
+      msgtype: 'm.text',
+      body: source === 'SDK' ? 'latest revision' : id,
+      ...(source === 'cache' && { 'm.relates_to': target.getRelation() }),
+    });
+    expect(target.replacingEvent()).toBe(originalReplacement);
+    expect(latest.getContent()).toEqual(originalLatest);
+    expect(older.getContent()).toEqual(originalOlder);
+  }
+);
+
+it('keeps seeded metadata when a later SDK edit takes over the row', async () => {
+  const { engine, mount, room, sync } = await prepare();
+  const target = reply('$edited', 20);
+  const older = edit('$checkpoint', '$edited', 'checkpoint', 21);
+  const latest = edit('$later', '$edited', 'final text', 22);
+  const streamStatus = 'io.mindroom.stream_status';
+  older.getContent()[streamStatus] = 'completed';
+  const thread = room.createThread(threadId, room.findEventById(threadId), [], false, true);
+  const set = thread.getUnfilteredTimelineSet();
+  set.addEventsToTimeline([target], true, false, set.getLiveTimeline(), null);
+  saveThreadOpenSeedSnapshot(room, threadId, [target, older]);
+  const view = await mount(null);
+  expect(view.content('$edited')).toMatchObject({
+    body: 'checkpoint',
+    [streamStatus]: 'completed',
+  });
+
+  await act(() => sync([latest]));
+  expect(target.replacingEvent()?.getId()).toBe('$later');
+  expect(view.content('$edited')).toMatchObject({
+    body: 'final text',
+    [streamStatus]: 'completed',
+  });
+  expect(target.getContent()).toEqual({ body: 'final text', msgtype: 'm.text' });
+
+  await act(() => engine.offline.clear(roomId));
+  expect(view.content('$edited')).toEqual({ body: 'final text', msgtype: 'm.text' });
+});
+
 it('does not republish an opening cache read released after clear', async () => {
   const { engine, mount, room } = await prepare();
   const read = repository.loadThreadCachedSnapshot;
@@ -419,6 +523,58 @@ it.each([false, true])(
     expect(room.findEventById(eventId)).toBeUndefined();
   }
 );
+
+it('adjudicates only the current thread seed before the deferred click-open paints it', async () => {
+  const { mount, room, sync } = await prepare();
+  const otherId = '$other';
+  const otherReply = new MatrixEvent({
+    ...reply('$other-reply', 2).event,
+    content: { 'm.relates_to': { rel_type: RelationType.Thread, event_id: otherId } },
+  });
+  saveThreadOpenSeedSnapshot(room, otherId, [otherReply]);
+  const captured = reply(eventId, 2);
+  saveThreadOpenSeedSnapshot(room, threadId, [captured, reply('$cache-1', 3)]);
+  const held = deferred<undefined>();
+  const read = vi.spyOn(repository, 'loadThreadCachedSnapshot').mockReturnValue(held.promise);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+    setTimeout(() => frame(16), 16)
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  onTestFinished(() => {
+    held.resolve(undefined);
+    read.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const view = await mount(null, true, otherId);
+  await view.switchTo(threadId);
+  expect(read).not.toHaveBeenCalled();
+  expect(view.bodies()).not.toContain(eventId);
+  const denied = redaction('$denied', '$cache-1', stranger, true);
+  const allowed = redaction('$allowed', eventId, alice, true);
+  const inactive = redaction('$inactive', '$other-reply', alice, true);
+  await act(() => sync([inactive, denied, allowed]));
+
+  expect(inactive.getAssociatedId()).toBeUndefined();
+  expect(denied.getAssociatedId()).toBeUndefined();
+  expect.soft(denied.getWireContent().redacts).toBeUndefined();
+  expect(room.findEventById(eventId)).toBeUndefined();
+  expect.soft(allowed.getAssociatedId()).toBe(eventId);
+  expect.soft(getThreadOpenSeedSnapshot(room, threadId)[0]?.isRedacted()).toBe(true);
+  expect(captured.isRedacted()).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(16);
+  });
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(read).toHaveBeenCalled();
+  expect(view.bodies()).toContain('$cache-1');
+  expect(view.commits.flat()).not.toContain(eventId);
+});
 
 it('does not adjudicate cached room replay against mounted thread rows', async () => {
   const { mount, mx, room, sync } = await prepare();

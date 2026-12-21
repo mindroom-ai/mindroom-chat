@@ -4,12 +4,12 @@ import {
   Direction,
   EventTimeline,
   EventType,
+  MatrixEvent,
   NotificationCountType,
   RelationType,
   type EventTimelineSet,
   type IContent,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
@@ -500,6 +500,12 @@ const getRelationEdits = (
   );
 };
 
+/** Extra edit candidates on a derived thread row only, never on an SDK event or Relations. */
+export const projectedThreadEdits = Symbol('projectedThreadEdits');
+export type ProjectedThreadRow = MatrixEvent & {
+  [projectedThreadEdits]?: readonly MatrixEvent[];
+};
+
 // Optional call: thread tests pass edit stand-ins without decryption state.
 const isUndecryptable = (edit: MatrixEvent): boolean => !!edit.isDecryptionFailure?.();
 
@@ -570,7 +576,7 @@ export const collectMessageEdits = (
  */
 export const getEditedEvent = (
   eventId: string,
-  mEvent: MatrixEvent,
+  mEvent: ProjectedThreadRow,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
   serializedReplacementCandidate?: MatrixEvent
 ): MatrixEvent | undefined => {
@@ -580,17 +586,31 @@ export const getEditedEvent = (
     timelineSet,
     getSyncedEdit(eventId),
     serializedReplacementCandidate
-  ).filter(
+  );
+  const cached = mEvent[projectedThreadEdits];
+  if (cached?.length) {
+    // Resolve at read time: the SDK can receive a newer edit while the seed is still mounted.
+    const { shown, content } = resolveMessageEdits(mEvent, [...candidates, ...cached]);
+    if (!shown) return undefined;
+    const view = new MatrixEvent({
+      ...shown.event,
+      type: shown.getType(),
+      content: { ...shown.getContent(), 'm.new_content': content },
+    });
+    view.status = shown.status;
+    return view;
+  }
+  const readable = candidates.filter(
     // An edit the client cannot read yet shows once it decrypts; until then the newest one it can.
     isReadableEdit
   );
 
-  const latest = getLatestEdit(mEvent, candidates);
+  const latest = getLatestEdit(mEvent, readable);
   if (!latest) return undefined;
 
   const newContent = getNewContent(latest);
   if (newContent)
-    fillMetadataFromOlderEdits(newContent, latest.getContent(), olderEdits(latest, candidates));
+    fillMetadataFromOlderEdits(newContent, latest.getContent(), olderEdits(latest, readable));
   return latest;
 };
 

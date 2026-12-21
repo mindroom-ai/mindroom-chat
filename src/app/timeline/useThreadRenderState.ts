@@ -30,12 +30,14 @@ import {
 import {
   copyWithAcceptedRedaction,
   getThreadOpenSeedRedaction,
+  getThreadOpenSeedSnapshot,
   redactThreadOpenSeed,
 } from '../event-store/cache/threadOpenSeedCache';
 import type { SyncEngine } from '../event-store/engine/types';
-import { findPlacedEvent } from '../matrix/room';
+import { findPlacedEvent, projectedThreadEdits, type ProjectedThreadRow } from '../matrix/room';
 import {
   collectExplicitRedactedEventIds,
+  createIsKnownRedacted,
   stripRedactedRelationsFromRawEvent,
 } from '../matrix/eventRevision';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
@@ -125,6 +127,13 @@ const mergeSupplement = (
       )
     : current;
 
+const snapshotRow = (event: MatrixEvent): ProjectedThreadRow => {
+  const copy = event.toSnapshot();
+  // The SDK snapshot retains clear content but also copies the event emitter's fields.
+  copy.removeAllListeners();
+  return copy;
+};
+
 // Only the projection may acquire a revision from a cache-only relation.
 const projectSupplement = (
   room: Room,
@@ -133,18 +142,18 @@ const projectSupplement = (
 ) => {
   const liveIdentities = new Set(live);
   const cacheOnly = cache.filter((event) => !liveIdentities.has(event));
-  const editTargets = new Set(
-    cacheOnly.flatMap((event) => {
-      const relation = event.getRelation();
-      return relation?.rel_type === RelationType.Replace && relation.event_id
-        ? [relation.event_id]
-        : [];
-    })
-  );
+  const editsByTarget = new Map<string, MatrixEvent[]>();
+  for (const event of cacheOnly) {
+    const relation = event.getRelation();
+    if (relation?.rel_type !== RelationType.Replace || !relation.event_id) continue;
+    const edits = editsByTarget.get(relation.event_id);
+    if (edits) edits.push(event);
+    else editsByTarget.set(relation.event_id, [event]);
+  }
   const sdkTargets: MatrixEvent[] = [];
-  if (editTargets.size) {
+  if (editsByTarget.size) {
     const heldIds = new Set([...live, ...cache].map((event) => event.getId()));
-    for (const id of editTargets) {
+    for (const id of editsByTarget.keys()) {
       if (heldIds.has(id)) continue;
       const target = findPlacedEvent(room, id);
       if (target && eventBelongsToThread(target, threadId)) sdkTargets.push(target);
@@ -154,19 +163,22 @@ const projectSupplement = (
     ? mergeSupplement(room, threadId, sdkTargets, [...cacheOnly, ...live])
     : live;
   const redacted = collectExplicitRedactedEventIds(cacheOnly.map((event) => event.event));
+  const isKnownRedacted = createIsKnownRedacted(room, redacted);
   const events = winners.map((event) => {
     const id = event.getId();
     if (!id) return event;
     const editId = redacted.size ? getAppliedEdit(event)?.getId() : undefined;
+    const edits = editsByTarget.get(id);
     if (
-      editTargets.has(id) ||
+      edits ||
       (!event.isRedacted() && (redacted.has(id) || accepted.has(id))) ||
       (editId && redacted.has(editId)) ||
       stripRedactedRelationsFromRawEvent(event.event, redacted) !== event.event
     ) {
-      const copy = event.toSnapshot();
-      // The SDK snapshot retains clear content but also copies the event emitter's fields.
-      copy.removeAllListeners();
+      const copy = snapshotRow(event);
+      copy[projectedThreadEdits] = edits?.filter(
+        (edit) => !accepted.has(edit.getId() ?? '') && !isKnownRedacted(edit)
+      );
       return copy;
     }
     return event;
@@ -231,6 +243,7 @@ const buildThreadEvents = ({
   initialRenderMode: ThreadInitialRenderMode;
 } => {
   const collectedEvents: MatrixEvent[] = [];
+  let seedEdits: Map<string, readonly MatrixEvent[]> | undefined;
   const initializationComplete =
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
@@ -254,13 +267,28 @@ const buildThreadEvents = ({
   }
 
   if (fallbackEvents.length > 0) {
-    fallbackEvents.forEach((mEvent) => addThreadEvent(mEvent, false));
+    for (const event of fallbackEvents) {
+      addThreadEvent(event, false);
+      const edits = (event as ProjectedThreadRow)[projectedThreadEdits];
+      const id = event.getId();
+      if (id && edits?.length) (seedEdits ??= new Map()).set(id, edits);
+    }
   }
 
   getPendingThreadEvents(room, threadId).forEach((event) => addThreadEvent(event));
 
   const resolveConfirmedId = buildResolveConfirmedEventId(room, collectedEvents);
-  const ownEvents = mergeThreadRenderEvents([], collectedEvents, resolveConfirmedId, threadId);
+  let ownEvents = mergeThreadRenderEvents([], collectedEvents, resolveConfirmedId, threadId);
+  if (seedEdits) {
+    // A newer SDK revision can win the row without evicting the seed's older edit candidates.
+    ownEvents = ownEvents.map((event: ProjectedThreadRow) => {
+      const edits = seedEdits.get(event.getId() ?? '');
+      if (!edits || event.isRedacted() || event[projectedThreadEdits] === edits) return event;
+      const copy = snapshotRow(event);
+      copy[projectedThreadEdits] = edits;
+      return copy;
+    });
+  }
   // A verified off-timeline permalink has no bearing on history coverage or read state.
   const ownRows =
     detachedTarget && !ownEvents.some((event) => event.getId() === detachedTarget.getId())
@@ -488,18 +516,29 @@ export const useThreadRenderState = ({
     () =>
       room.observeMountedRedactionTarget?.(
         (id) => {
+          const mounted = acceptedRedactions.current;
+          if (mounted.room !== room || mounted.threadId !== threadId) return undefined;
           const inputs = inputsRef.current;
-          if (inputs.threadId !== threadId) return undefined;
           const matches = (event: MatrixEvent) =>
             event.getId() === id && !event.status && !!event.getSender();
-          return inputs.live.find(matches) ?? inputs.cache.find(matches);
+          return (
+            (inputs.threadId === threadId
+              ? (inputs.live.find(matches) ?? inputs.cache.find(matches))
+              : undefined) ??
+            // Click-open captures the seed before the deferred paint publishes its rows.
+            getThreadOpenSeedSnapshot(room, threadId).find(
+              (event) => matches(event) && belongsInSupplement(event, threadId)
+            )
+          );
         },
         (redaction) => {
+          const mounted = acceptedRedactions.current;
           const id = redaction.getAssociatedId();
-          if (!id) return;
-          acceptedRedactions.current.byTarget.set(id, redaction);
+          if (!id || mounted.room !== room || mounted.threadId !== threadId) return;
+          mounted.byTarget.set(id, redaction);
           redactThreadOpenSeed(room, threadId, redaction);
-          publishSupplement(inputsRef.current);
+          const inputs = inputsRef.current;
+          if (inputs.threadId === threadId) publishSupplement(inputs);
         }
       ),
     [publishSupplement, room, threadId]
