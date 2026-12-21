@@ -101,17 +101,19 @@ export class CopilotShare {
 
   check = (): boolean => {
     if (this.closed) return false;
-    if (performance.now() >= this.deadline) {
-      this.stop(this.startupFailure, 'timeout');
-      return false;
-    }
     const { nativeCamera } = this.options;
     const pub = this.publication;
     try {
+      // After suspension, the first lifecycle callback can arrive past the handshake deadline.
+      const cameraBinding = nativeCamera?.binding();
+      if (nativeCamera && !cameraBinding) return false;
+      if (performance.now() >= this.deadline) {
+        this.stop(this.startupFailure, 'timeout');
+        return false;
+      }
       const pair = nativeCamera
-        ? nativeCamera.binding()
+        ? cameraBinding
         : agentShareBinding({ ...this.options, iosPublisher: this.sender?.binding });
-      if (nativeCamera && !pair) return false; // The lens intent already paused or stopped.
       if (
         pair &&
         pair !== 'waiting' &&
@@ -349,7 +351,10 @@ export class CopilotShare {
   private setDeadline(ms: number) {
     window.clearTimeout(this.timeout);
     this.deadline = performance.now() + ms;
-    this.timeout = window.setTimeout(() => this.stop(this.startupFailure, 'timeout'), ms);
+    this.timeout = window.setTimeout(() => {
+      const { nativeCamera } = this.options;
+      if (!nativeCamera || nativeCamera.binding()) this.stop(this.startupFailure, 'timeout');
+    }, ms);
   }
 
   private async publishCanvas() {

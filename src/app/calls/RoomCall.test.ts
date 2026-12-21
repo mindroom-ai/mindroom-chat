@@ -4299,6 +4299,53 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
+  it.each(['inactive callback', 'hidden at deadline'])(
+    'pauses an expired native camera attempt on the first %s',
+    async (interruption) => {
+      const { call, confirm, camera, grant, open, tick, acknowledge } = await nativeCameraFixture();
+      // Keep Start pending so the timeout itself can be the first observer of a hidden page.
+      const delivery = pending();
+      vi.mocked(sendScreenConsent).mockReturnValueOnce(delivery.promise);
+      const starting = call.startAgentCamera(confirm, 'environment');
+      await tick();
+      const old = grant();
+      if (interruption === 'inactive callback') {
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 15_001);
+        setAppActive(false);
+        clock.mockRestore();
+      } else {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        await tick(15_000);
+      }
+      expect(call.getState().copilotStatus).toBe('camera-paused');
+      expect(camera.track.stop).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledOnce();
+      delivery.resolve();
+      await starting;
+
+      open.mockResolvedValueOnce(syntheticCamera('environment').stream);
+      setVisibility('visible');
+      setAppActive(true);
+      await tick(1000);
+      expect(grant().trackSid).not.toBe(old.trackSid);
+      await acknowledge();
+      await call.leave();
+    }
+  );
+
+  it('stops at the ordinary handshake deadline while the native camera stays in the foreground', async () => {
+    const { call, confirm, open, tick } = await nativeCameraFixture();
+    await call.startAgentCamera(confirm, 'environment');
+    await tick(14_999);
+    expect(call.getState().copilotStatus).toBe('publishing');
+    await tick(1);
+    expect(call.getState().copilotStatus).toBe('live-unconfirmed');
+    await tick(15_000);
+    expect(open).toHaveBeenCalledOnce();
+    expect(call.getState().visualSource).toBeUndefined();
+    await call.leave();
+  });
+
   it('publishes a fresh tuple on flip and retries the selected lens after muted or busy input', async () => {
     const { call, camera, open, grant, tick, acknowledge } = await acknowledgedNativeCamera();
     const old = grant();
