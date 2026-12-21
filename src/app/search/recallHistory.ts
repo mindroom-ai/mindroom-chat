@@ -14,9 +14,9 @@ import {
   loadRoomOfflineEventBatch,
   purgeRecallVectors,
   subscribeCacheStoreRevocation,
-  subscribeHistoryCacheChanges,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
+import { subscribeHistoryCacheChanges } from '../event-store/cache/recallRepository';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,

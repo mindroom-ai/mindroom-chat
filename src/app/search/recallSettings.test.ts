@@ -5,11 +5,12 @@ import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
   getRecallSettings,
   setRecallSettings,
+  subscribeRecallSettings,
   useRecallSettings,
   type RecallSettingsValue,
   type RecallApproval,
 } from './recallSettings';
-import { clearRecallSettings, subscribeRecallSettings } from './recallSettingsStorage';
+import { clearRecallSettings } from './recallSettingsStorage';
 
 it('isolates approval per account, validates reloaded destinations, and resets on logout', () => {
   const destination = 'https://embeddings.example/v1/embeddings';

@@ -84,7 +84,6 @@ import {
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { PAGE_SIZE, loadRoomOfflineEventBatch } from './db/cacheStoreEvents';
-export { subscribeHistoryCacheChanges } from './historyCacheChanges';
 export { readRoomOfflineProgress } from './db/cacheStoreMeta';
 export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';

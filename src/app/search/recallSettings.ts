@@ -4,9 +4,8 @@ import { createSessionId } from '../matrix/session/sessions';
 import { isRecord } from '../lib/isRecord';
 import { validDimensions } from './recallProvider';
 import {
-  readRecallSettingsCached,
-  storeRecallSettings,
-  subscribeRecallSettings,
+  recallSettingsKey,
+  setRecallSettingsClearListener,
   type RecallSettingsValue,
 } from './recallSettingsStorage';
 
@@ -89,10 +88,66 @@ const parse = (raw: string | null): RecallSettingsValue => {
   }
 };
 
+const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
+const listeners = new Map<string, Set<() => void>>();
+const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
+const onStorage = (event: StorageEvent) => {
+  if (event.storageArea && event.storageArea !== localStorage) return;
+  // The latest raw value may match the old value after a revoke and reapproval.
+  // Retire the old approval identity once, before any subscriber reads the new snapshot.
+  if (event.key === null) {
+    values.clear();
+    listeners.forEach((_, storageKey) => publish(storageKey));
+  } else {
+    values.delete(event.key);
+    publish(event.key);
+  }
+};
+
+const readRecallSettingsCached = (session: string): RecallSettingsValue => {
+  const storageKey = recallSettingsKey(session);
+  const raw = localStorage.getItem(storageKey);
+  const old = values.get(storageKey);
+  if (old?.raw === raw) return old.value;
+  const value = parse(raw);
+  values.set(storageKey, { raw, value });
+  return value;
+};
+
+const storeRecallSettings = (session: string, value: RecallSettingsValue) => {
+  const storageKey = recallSettingsKey(session);
+  const raw = JSON.stringify(value);
+  localStorage.setItem(storageKey, raw);
+  values.set(storageKey, { raw, value });
+  publish(storageKey);
+};
+
+setRecallSettingsClearListener((storageKey) => {
+  values.delete(storageKey);
+  publish(storageKey);
+});
+
+export const subscribeRecallSettings = (session: string | undefined, notify: () => void) => {
+  if (!session) return () => undefined;
+  const storageKey = recallSettingsKey(session);
+  if (!listeners.size) window.addEventListener('storage', onStorage);
+  const group = listeners.get(storageKey) ?? new Set();
+  group.add(notify);
+  listeners.set(storageKey, group);
+  return () => {
+    group.delete(notify);
+    if (!group.size) listeners.delete(storageKey);
+    if (!listeners.size) {
+      window.removeEventListener('storage', onStorage);
+      values.clear();
+    }
+  };
+};
+
 export function getRecallSettings(session?: string): RecallSettingsValue {
   if (!session) return OFF;
   try {
-    return readRecallSettingsCached(session, parse);
+    return readRecallSettingsCached(session);
   } catch {
     return OFF;
   }

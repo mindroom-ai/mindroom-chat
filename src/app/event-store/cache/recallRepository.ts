@@ -1,5 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { isCacheWritable } from './cacheHealth';
+import { isRecord } from '../../lib/isRecord';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
 import {
   isCacheStoreWriteLeaseCurrent,
@@ -38,6 +39,72 @@ import {
   recallVectorRoomRange,
   type CachedRecallVector,
 } from './db/cacheStoreRecall';
+import {
+  setHistoryCacheChangePublisher,
+  type HistoryCacheChange,
+  type HistoryCacheChangeListener,
+} from './historyCacheChanges';
+
+const listeners = new Map<string, Set<HistoryCacheChangeListener>>();
+let channel: BroadcastChannel | undefined;
+const deliver = (sessionId: string, change: HistoryCacheChange) =>
+  listeners.get(sessionId)?.forEach((listener) => {
+    try {
+      listener(change);
+    } catch {
+      /* Optional readers cannot interrupt the committed write. */
+    }
+  });
+
+export const subscribeHistoryCacheChanges = (
+  sessionId: string,
+  listener: HistoryCacheChangeListener
+) => {
+  const group = listeners.get(sessionId) ?? new Set();
+  group.add(listener);
+  listeners.set(sessionId, group);
+  const safeIds = (value: unknown) =>
+    Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : undefined;
+  if (!channel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel('mindroom-cache-history');
+    } catch {
+      /* Local reads remain available. */
+    }
+    if (channel)
+      channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (
+          isRecord(data) &&
+          typeof data.sessionId === 'string' &&
+          typeof data.roomId === 'string' &&
+          (data.ids === null ||
+            (Array.isArray(data.ids) && data.ids.every((id) => typeof id === 'string')))
+        )
+          deliver(data.sessionId, {
+            roomId: data.roomId,
+            ids: data.ids,
+            removed: safeIds(data.removed),
+            accessChanged: data.accessChanged === true,
+            coverageChanged: data.coverageChanged === true,
+          });
+      };
+  }
+  return () => {
+    group.delete(listener);
+    if (!group.size) listeners.delete(sessionId);
+    if (!listeners.size) {
+      channel?.close();
+      channel = undefined;
+    }
+  };
+};
+
+setHistoryCacheChangePublisher((message) => {
+  deliver(message.sessionId, message);
+  if (!channel) return false;
+  channel.postMessage(message);
+  return true;
+});
 
 export type { CachedRecallVector };
 
