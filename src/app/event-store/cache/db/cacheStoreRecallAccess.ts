@@ -193,7 +193,7 @@ export type RecallObservation = {
 export const scheduleRecallReceipts = (
   meta: IDBObjectStore,
   roomId: string,
-  { generation, ids, current, verification }: RecallObservation,
+  { generation, ids, replacementKeys, current, verification }: RecallObservation,
   complete: (ids?: string[], addedBytes?: number) => void
 ) => {
   const request = meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE));
@@ -217,6 +217,11 @@ export const scheduleRecallReceipts = (
           ...row,
           recallAccess: { ...access, receiptBytes, ...(verification && { verification }) },
         });
+      }
+      // A verified page or sync can admit an edit without rewriting its legacy standalone row.
+      if (replacementKeys.length) {
+        const store = meta.transaction.objectStore(EMBEDDED_EVENTS_STORE);
+        for (const key of replacementKeys) store.put(1, key);
       }
       adjustRecallBytes(meta.transaction, roomId, added);
       complete(ids, added);
@@ -268,9 +273,8 @@ export async function recordRecallSync(
   if (!isCacheWritable() || !observation?.ids.length || !observation.current()) return;
   const db = await openRecallAccessStore(sessionId);
   if (!isCacheWritable()) return;
-  const { replacementKeys } = observation;
   const stores = [META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE];
-  if (replacementKeys.length) stores.push(EMBEDDED_EVENTS_STORE);
+  if (observation.replacementKeys.length) stores.push(EMBEDDED_EVENTS_STORE);
   const txn = db.transaction(stores, 'readwrite');
   const done = transactionComplete(txn);
   let admitted: string[] | undefined;
@@ -278,11 +282,6 @@ export async function recordRecallSync(
   scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids, added = 0) => {
     admitted = ids;
     bytes = added;
-    // An authenticated duplicate may have refreshed its receipt without rewriting a legacy row.
-    if (ids && replacementKeys.length) {
-      const store = txn.objectStore(EMBEDDED_EVENTS_STORE);
-      for (const key of replacementKeys) store.put(1, key);
-    }
   });
   await done;
   if (bytes) maybeScheduleEvictionCheck(sessionId);

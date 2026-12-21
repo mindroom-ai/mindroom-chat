@@ -26,12 +26,24 @@ import { captureCacheStoreWriteLease, openCacheStore } from '../event-store/cach
 import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
 import { requestResult, transactionComplete } from '../event-store/cache/db/cacheStorePages';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
-import { EMBEDDED_EVENTS_STORE, EMBED_REPLACEMENT } from '../event-store/cache/db/cacheStoreSchema';
 import {
+  buildEventCacheKey,
+  EMBEDDED_EVENTS_STORE,
+  EMBED_REPLACEMENT,
+  EVENTS_STORE,
+  ROOM_SCOPE,
+  type CachedEventRecord,
+} from '../event-store/cache/db/cacheStoreSchema';
+import {
+  bindRecallAccess,
   captureRecallObservation,
   recordRecallSync,
 } from '../event-store/cache/db/cacheStoreRecallAccess';
+import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import * as repository from '../event-store/cache/eventRepository';
+import { filterRecallObservations } from '../event-store/cache/recallRepository';
+import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
+import { enqueueRoomDeepHistoryJob } from '../event-store/engine/deepHistoryJob';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
@@ -320,6 +332,80 @@ describe('opening a saved room permalink', () => {
     expect(
       await requestResult(embeds.getKey([roomId, eventId, EMBED_REPLACEMENT, 3, edit.event_id]))
     ).toBeUndefined();
+  });
+
+  it('cold-opens a legacy standalone edit verified by a page after the winner is redacted', async () => {
+    const cacheSession = 'verified-legacy-permalink';
+    const older = {
+      ...raw,
+      event_id: '$legacy-edit',
+      origin_server_ts: 2,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        'm.new_content': { ...raw.content, body: 'Earlier verified edit.' },
+      },
+    };
+    const winner = {
+      ...older,
+      event_id: '$winning-edit',
+      origin_server_ts: 3,
+      content: { ...older.content, 'm.new_content': { ...raw.content, body: 'Winning edit.' } },
+    };
+    vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
+    await putLegacyRows(cacheSession, roomId, { events: [{ scope: ROOM_SCOPE, rawEvent: older }] });
+    await updateRoomOfflineProgress(cacheSession, roomId, { exhausted: true, savedEvents: 1 });
+    const { mx, room } = clientRoom();
+    const generation = await bindRecallAccess(cacheSession, mx, room);
+    const ids = [eventId, older.event_id, winner.event_id];
+    expect(await filterRecallObservations(cacheSession, roomId, generation, ids)).toEqual(
+      new Set()
+    );
+    expect(await readSavedEvent(cacheSession, roomId, eventId)).toBeUndefined();
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      start: 'verification',
+      chunk: [winner, older, raw],
+    });
+    const page = await enqueueRoomDeepHistoryJob({
+      mx,
+      sessionId: cacheSession,
+      scheduler: createBackfillScheduler({ mx }),
+      roomId,
+      writeLease: captureCacheStoreWriteLease(cacheSession, roomId),
+      canRun: () => true,
+      reservePage: () => ({ limit: 200, settle: () => undefined }),
+      verificationGeneration: generation!,
+    });
+    expect(page?.exhausted).toBe(true);
+    expect(await filterRecallObservations(cacheSession, roomId, generation, ids)).toEqual(
+      new Set(ids)
+    );
+    const cached = await readSavedEvent(cacheSession, roomId, eventId);
+    expect(cached?.unsigned?.['m.relations']?.['m.replace']).toMatchObject(winner);
+    expect(await readSavedEvent(cacheSession, roomId, winner.event_id)).toBeUndefined();
+    const db = await openCacheStore(cacheSession);
+    const events = db!.transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
+    // The serializer left the legacy standalone row untouched.
+    expect(
+      await requestResult<CachedEventRecord>(
+        events.get(buildEventCacheKey(roomId, ROOM_SCOPE, older.event_id))
+      )
+    ).toMatchObject({ rawEvent: older, approxBytes: 0 });
+
+    await saveRoomEventsToCache(cacheSession, roomId, [
+      {
+        event_id: '$winning-edit-redacted',
+        origin_server_ts: 4,
+        room_id: roomId,
+        sender: raw.sender,
+        type: 'm.room.redaction',
+        redacts: winner.event_id,
+        content: {},
+      },
+    ]);
+    const view = mount(false, false, cacheSession);
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual(['Earlier verified edit.']);
   });
 
   it('requires renewed receipts for the saved message and its edit after rejoining', async () => {
