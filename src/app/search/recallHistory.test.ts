@@ -35,6 +35,7 @@ import * as repository from '../event-store/cache/eventRepository';
 import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { startRecallHistory } from './recallHistory';
+import { RecallIndex } from './recallIndex';
 import { createRecallMeaning } from './recallMeaning';
 import type { RecallWork } from './recall.worker';
 import type { RecallProvider } from './recallProvider';
@@ -238,6 +239,147 @@ it.each(['bundled', 'standalone', 'unreceipted bundle', 'changed after projectio
   }
 );
 
+it.each(['restart', 'committed while open'] as const)(
+  'withholds an original behind a saved but unreceipted edit (%s)',
+  async (scenario) => {
+    const roomId = '!revision:example.test';
+    const session = `recall-unverified-edit-${scenario}`;
+    const { mx, room } = coldRoom(roomId);
+    const original = { ...raw(roomId, '$original', 'Obsolete walrus'), origin_server_ts: 2 };
+    const replacement = (eventId: string, body: string, ts: number) => ({
+      ...raw(roomId, eventId, `* ${body}`),
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${body}`,
+        'm.new_content': { msgtype: 'm.text', body },
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+      },
+    });
+    const edit = replacement('$edit', 'Current narwhal', 3);
+    const old = replacement('$older', 'Unrelated porpoise', 1);
+    const forged = { ...replacement('$forged', 'Unrelated dolphin', 4), sender: viewer };
+    const redaction = {
+      ...raw(roomId, '$redaction', ''),
+      type: 'm.room.redaction',
+      origin_server_ts: 5,
+      redacts: edit.event_id,
+      content: { redacts: edit.event_id },
+    };
+    const writeLease = repository.captureCacheStoreWriteLease(session, roomId);
+    const observe = async () => captureRecallObservation(session, mx, room);
+    expect(
+      await saveRoomChunkToCacheCommitted({
+        sessionId: session,
+        roomId,
+        writeLease,
+        roomSave: { rawEvents: [original] },
+        threadSaves: [{ threadId: '$thread', rawEvents: [old, forged] }],
+        recallObservation: (await observe()).forEvents([original]),
+      })
+    ).toBe(true);
+    const saveEdit = async () => {
+      // Reconciliation writes the standalone row, but did not observe it on the authenticated wire.
+      expect(
+        await saveRoomChunkToCacheCommitted({
+          sessionId: session,
+          roomId,
+          writeLease,
+          threadSaves: [{ threadId: '$thread', rawEvents: [edit] }],
+        })
+      ).toBe(true);
+    };
+    if (scenario === 'restart') await saveEdit();
+    const provider = fixtureProvider();
+    let meaning: ReturnType<typeof createRecallMeaning> | undefined;
+    const history = startRecallHistory(
+      mx,
+      session,
+      vi.fn(),
+      (entry) => meaning?.put(entry),
+      (key) => meaning?.remove(key)
+    );
+    const index = new RecallIndex();
+    vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+      if (work.action === 'search')
+        return { id: 0, ranks: index.search(work.query, work.titlesOnly) };
+      if (work.action !== 'update') return undefined;
+      work.removes.forEach((key) => index.remove(key));
+      return {
+        id: 0,
+        admitted: work.puts.filter(({ key, parts }) => index.put(key, parts)).map(({ key }) => key),
+      };
+    });
+    const keyword = (query: string) =>
+      history.worker.send({ action: 'search', query, titlesOnly: false });
+    const startMeaning = () => {
+      meaning = createRecallMeaning(mx, session, history, () => true, vi.fn(), vi.fn());
+      meaning.ready(provider);
+      history.entries.forEach((entry) => meaning?.put(entry));
+    };
+    const settle = async () => vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+    try {
+      if (scenario === 'committed while open') {
+        await settle();
+        expect((await keyword('walrus'))?.ranks).toHaveLength(1);
+        startMeaning();
+        await saveEdit();
+      } else startMeaning();
+      await settle();
+      await new Promise((resolve) => window.setTimeout(resolve, 850));
+      const open = vi.fn(() => true);
+      await expect(
+        openCachedRoomPermalink(
+          mx,
+          room,
+          writeLease,
+          original.event_id,
+          () => true,
+          () => true,
+          open
+        )
+      ).resolves.toBe(false);
+      expect(open).not.toHaveBeenCalled();
+      expect({
+        passages: history.entries.size,
+        oldHits: (await keyword('walrus'))?.ranks,
+        unverifiedHits: (await keyword('narwhal'))?.ranks,
+        sends: provider.embed.mock.calls.map((call) => call.slice(0, 2)),
+      }).toEqual({ passages: 0, oldHits: [], unverifiedHits: [], sends: [] });
+
+      if (scenario === 'restart') {
+        await recordRecallSync(session, roomId, (await observe()).forEvents([edit]));
+      } else {
+        expect(
+          await saveRoomChunkToCacheCommitted({
+            sessionId: session,
+            roomId,
+            writeLease,
+            roomSave: { rawEvents: [redaction] },
+          })
+        ).toBe(true);
+      }
+      const restored =
+        scenario === 'restart' ? edit.content['m.new_content'].body : original.content.body;
+      const token = scenario === 'restart' ? 'narwhal' : 'walrus';
+      await vi.waitFor(async () => expect((await keyword(token))?.ranks).toHaveLength(1));
+      await vi.waitFor(
+        () =>
+          expect(provider.embed).toHaveBeenCalledExactlyOnceWith(
+            'document',
+            [restored],
+            expect.any(AbortSignal),
+            expect.any(Function)
+          ),
+        { timeout: 2000 }
+      );
+    } finally {
+      meaning?.stop();
+      history.stop();
+    }
+  }
+);
+
 it.each(['message', 'reply'] as const)(
   'never publishes an obsolete %s while a committed standalone edit is on a held later page',
   async (kind) => {
@@ -404,6 +546,7 @@ it.each([
   'key',
   'superseded',
   'standalone',
+  'unreceipted standalone',
   'original unlocks first',
   'initially unlocked',
 ] as const)(
@@ -447,22 +590,26 @@ it.each([
     const liveParent = new MatrixEvent(original);
     if (scenario === 'initially unlocked') decryptParent(liveParent);
     const liveEdit = new MatrixEvent(wire);
-    await room!.addLiveEvents(scenario === 'standalone' ? [liveParent, liveEdit] : [liveParent], {
+    const standalone = scenario === 'standalone' || scenario === 'unreceipted standalone';
+    let editReceipted = scenario !== 'unreceipted standalone';
+    vi.mocked(recallRepository.filterRecallObservations).mockImplementation(
+      async (_session, _room, _generation, ids) =>
+        new Set(ids.filter((id) => id !== wire.event_id || editReceipted))
+    );
+    await room!.addLiveEvents(standalone ? [liveParent, liveEdit] : [liveParent], {
       addToState: false,
     });
     expect(room!.findEventById('$original')).toBe(liveParent);
     const writerEdit = new MatrixEvent(wire);
     decryptEdit(writerEdit);
-    const rows =
-      scenario === 'standalone'
-        ? [original, unrelated, wire]
-        : serializeEventsForCache(room!, [
-            decryptParent(new MatrixEvent(original)),
-            writerEdit,
-            new MatrixEvent(unrelated),
-          ]);
-    if (scenario !== 'standalone')
-      expect(rows.map((row) => row.event_id)).toEqual(['$original', '$unrelated']);
+    const rows = standalone
+      ? [original, unrelated, wire]
+      : serializeEventsForCache(room!, [
+          decryptParent(new MatrixEvent(original)),
+          writerEdit,
+          new MatrixEvent(unrelated),
+        ]);
+    if (!standalone) expect(rows.map((row) => row.event_id)).toEqual(['$original', '$unrelated']);
     expect(JSON.stringify(rows)).toContain('ciphertext only');
     expect(JSON.stringify(rows)).not.toContain('Current private text');
     const durable = new Map(rows.map((row) => [row.event_id!, row]));
@@ -500,6 +647,17 @@ it.each([
     const send = vi.fn();
     const history = startRecallHistory(mx, 'fixture', vi.fn(), send, vi.fn());
     try {
+      if (!editReceipted) {
+        await vi.waitFor(() =>
+          expect(history.coverage()).toMatchObject({ warming: false, missingKeys: false })
+        );
+        expect([...history.entries.values()].map(({ text }) => text)).toEqual([
+          'Unchanged private text',
+        ]);
+        expect(editCopy).toBeUndefined();
+        editReceipted = true;
+        cacheChanges.notifyHistoryCacheChange('fixture', { roomId, ids: [wire.event_id] });
+      }
       await vi.waitFor(() =>
         expect(history.coverage()).toMatchObject({ warming: false, missingKeys: true })
       );

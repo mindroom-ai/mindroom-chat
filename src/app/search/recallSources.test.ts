@@ -14,7 +14,12 @@ import { withLongTextSidecarMetadata } from '../matrix/protocol/longText';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { RecallIndex } from './recallIndex';
 import { getSearchResultBodySnippet } from './searchResultPreview';
-import { projectRecallMessage, projectRecallTitle, splitRecallText } from './recallSources';
+import {
+  projectRecallMessage,
+  projectRecallTitle,
+  splitRecallText,
+  type RecallSidecarReader,
+} from './recallSources';
 
 const roomId = '!r:example.test';
 const sender = '@writer:example.test';
@@ -123,6 +128,7 @@ it('finds an independent reply before the root arrives and only titles readable 
         return item ? [[id, item] as const] : [];
       })
     );
+  const hidden = new Set<string>();
   const apply = async (...ids: string[]) =>
     (
       await projectRecallBatch(
@@ -133,7 +139,12 @@ it('finds an independent reply before the root arrives and only titles readable 
         winners,
         new Set(),
         client,
-        async (needed) => read(needed)
+        async (needed) => read(needed),
+        undefined,
+        {
+          admitted: new Set([...durable.keys()].filter((id) => !hidden.has(id))),
+          privateEdits: new Map(),
+        }
       )
     ).candidates;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
@@ -155,6 +166,9 @@ it('finds an independent reply before the root arrives and only titles readable 
   });
   durable.set('$edit', ownEdit);
   durable.set('$forged', forged);
+  hidden.add('$edit');
+  expect((await apply('$edit', '$forged')).find((item) => item.kind === 'title')).toBeUndefined();
+  hidden.delete('$edit');
   expect((await apply('$edit', '$forged')).find((item) => item.kind === 'title')).toMatchObject({
     text: 'Current title',
     sourceIds: ['$root', '$title', '$edit'],
@@ -472,19 +486,33 @@ it('keeps the fully downloaded current revision of an ordinary edited sidecar', 
     sender,
     2
   );
+  const read = vi.fn(async (source: Parameters<RecallSidecarReader>[0]) => {
+    expect(source).toMatchObject({
+      mxcUri: 'mxc://example.test/new',
+      owner: { eventId: '$reply', revisionTs: 2 },
+    });
+    return { msgtype: 'm.text', body: 'The fully downloaded edit' };
+  });
+  expect(
+    projectRecallMessage(
+      room,
+      original,
+      [replacement],
+      new Set(),
+      client,
+      read,
+      new Set(['$reply'])
+    )
+  ).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
   const result = await projectRecallMessage(
     room,
     original,
     [replacement],
     new Set(),
     client,
-    async (source) => {
-      expect(source).toMatchObject({
-        mxcUri: 'mxc://example.test/new',
-        owner: { eventId: '$reply', revisionTs: 2 },
-      });
-      return { msgtype: 'm.text', body: 'The fully downloaded edit' };
-    }
+    read,
+    new Set(['$reply', '$edit'])
   );
   expect(result).toMatchObject({ text: 'The fully downloaded edit', revision: '$edit' });
 });

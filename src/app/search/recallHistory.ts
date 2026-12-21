@@ -36,7 +36,7 @@ import {
 } from './recallSources';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
 import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
-import { createRecallRoomSources } from './recallRoomSources';
+import { createRecallRoomSources, type RecallBatchEditSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
@@ -200,9 +200,9 @@ export function startRecallHistory(
   };
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
-    const privateEdits = new Map<string, MatrixEvent>();
+    const editSources: RecallBatchEditSources = { admitted: new Set(), privateEdits: new Map() };
     const load = async (needed: string[]) =>
-      scan.sources.adapt(needed, await scan.sources.read(needed), privateEdits);
+      scan.sources.adapt(needed, await scan.sources.read(needed), editSources);
     const initial = await load(ids);
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     const { dirty, candidates } = await projectRecallBatch(
@@ -215,7 +215,7 @@ export function startRecallHistory(
       mx,
       load,
       (source) => readDownloadedLongText(sessionId, source),
-      privateEdits
+      editSources
     );
     const requeue = () => {
       if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));

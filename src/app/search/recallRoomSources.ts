@@ -9,6 +9,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
+import { isRecord } from '../lib/isRecord';
 import {
   bindRecallAccess,
   decryptDetachedEvents,
@@ -23,6 +24,7 @@ import {
   getSerializedReplacementEvent,
 } from '../matrix/editEvent';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { getSyncedEdit } from '../matrix/client/syncedEdits';
 
 /** Own only private wrappers awaiting a key, or awaiting reprojection after a key arrives. */
 function watchDecryptions(
@@ -83,6 +85,33 @@ function watchDecryptions(
   };
 }
 
+export type RecallBatchEditSources = {
+  admitted: Set<string>;
+  privateEdits: Map<string, MatrixEvent>;
+};
+
+/** A saved edit can establish a revision floor without lending any of its prose. */
+const replacementHint = (raw: Partial<IEvent> | undefined, roomId: string) => {
+  const relation = raw?.content?.['m.relates_to'];
+  if (!raw || relation?.rel_type !== RelationType.Replace || typeof relation.event_id !== 'string')
+    return undefined;
+  const { event_id, sender, origin_server_ts, type, room_id, state_key } = raw;
+  const clear = type === EventType.RoomMessage && isRecord(raw.content?.['m.new_content']);
+  if (!clear && type !== EventType.RoomMessageEncrypted) return undefined;
+  return new MatrixEvent({
+    event_id,
+    sender,
+    origin_server_ts,
+    type,
+    room_id: room_id ?? roomId,
+    state_key,
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: relation.event_id },
+      ...(clear && { 'm.new_content': {} }),
+    },
+  });
+};
+
 /** One admission path for both paged sources and their root, edit and title dependencies. */
 export const createRecallRoomSources = (
   mx: MatrixClient,
@@ -104,10 +133,7 @@ export const createRecallRoomSources = (
   let generation: string | null | undefined;
   const admit = (ids: readonly string[]) =>
     filterRecallObservations(sessionId, roomId, generation ?? null, ids);
-  const bundleId = (event: Partial<IEvent>) => {
-    const edit = getSameSenderBundledEdit(event);
-    return edit?.type === 'm.room.encrypted' ? edit.event_id : undefined;
-  };
+  const bundleId = (event?: Partial<IEvent>) => event && getSameSenderBundledEdit(event)?.event_id;
   return {
     membershipCurrent: () => memberId === recallMembership(mx, room)?.getId(),
     bind: async () => {
@@ -121,7 +147,7 @@ export const createRecallRoomSources = (
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      privateEdits: Map<string, MatrixEvent>
+      { admitted, privateEdits }: RecallBatchEditSources
     ) => {
       const rows = ids.map((id) => {
         const durable = raw.get(id);
@@ -129,32 +155,47 @@ export const createRecallRoomSources = (
         const locked = !!live && !live.status && isUndecrypted(live);
         // Never prefer an SDK placeholder over a private decryption of the same wire event.
         const wire =
-          locked && durable?.type !== EventType.RoomMessageEncrypted
-            ? cloneRawEvent(live.event)
-            : durable;
+          locked && durable?.type !== EventType.RoomMessageEncrypted ? live.event : durable;
         return { id, durable, live, locked, wire };
       });
-      const admitted = await admit(
-        ids.concat(rows.flatMap(({ wire }) => (wire ? (bundleId(wire) ?? []) : [])))
+      const receipts = await admit(
+        rows.flatMap(({ id, wire, live }) =>
+          [
+            id,
+            bundleId(wire),
+            bundleId(live?.event),
+            live?.replacingEvent()?.getId(),
+            getSyncedEdit(id, mx)?.getId(),
+          ].filter((source): source is string => !!source)
+        )
       );
+      receipts.forEach((id) => admitted.add(id));
       const events = new Map<string, MatrixEvent>();
       await Promise.all(
         rows.map(async ({ id, durable, live, locked, wire }) => {
           if (
-            !admitted.has(id) ||
             removed.has(id) ||
+            isKnownRedactedEventId(room, id) ||
             durable?.unsigned?.redacted_because ||
             live?.isRedacted()
           ) {
             decryptions.forget(id);
             return;
           }
+          if (!receipts.has(id)) {
+            decryptions.forget(id);
+            const hint = replacementHint(wire ?? (!live?.status ? live?.event : undefined), roomId);
+            if (hint) events.set(id, hint);
+            return;
+          }
           const readableLive =
             live && !live.status && !locked && (!wire || live.isEncrypted()) ? live : undefined;
-          const editId = wire && bundleId(wire);
+          const bundled = wire && getSameSenderBundledEdit(wire);
+          const editId =
+            bundled?.type === EventType.RoomMessageEncrypted ? bundled.event_id : undefined;
           const allowed = () =>
             editId &&
-            admitted.has(editId) &&
+            receipts.has(editId) &&
             !removed.has(editId) &&
             !isKnownRedactedEventId(room, editId);
           if (readableLive && !allowed()) {
@@ -163,7 +204,10 @@ export const createRecallRoomSources = (
             return;
           }
           if (!wire) return;
-          const copy = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
+          const copy = new MatrixEvent({
+            ...(wire === live?.event ? cloneRawEvent(wire) : wire),
+            room_id: wire.room_id ?? roomId,
+          });
           const bundle = allowed() ? getSerializedReplacementEvent(copy) : undefined;
           const replaces = (edit: MatrixEvent) =>
             edit.getRoomId() === roomId &&

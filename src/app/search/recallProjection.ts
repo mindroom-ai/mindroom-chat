@@ -11,6 +11,7 @@ import {
   type RecallDocument,
   type RecallSidecarReader,
 } from './recallSources';
+import type { RecallBatchEditSources } from './recallRoomSources';
 
 export const editTarget = (event: MatrixEvent) => {
   const relation = event.getRelation();
@@ -40,9 +41,12 @@ export async function projectRecallBatch(
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
   readSidecar?: RecallSidecarReader,
-  privateEdits?: ReadonlyMap<string, MatrixEvent>
+  editSources?: RecallBatchEditSources
 ) {
   const dirty = new Set(ids);
+  // Unreceipted replacements can discover an owner, but cannot serve as prose evidence.
+  const contentEvent = (id: string) =>
+    !editSources || editSources.admitted.has(id) ? events.get(id) : undefined;
   for (const id of ids) {
     const event = events.get(id);
     const previousOwner = projection.editOwners.get(id);
@@ -66,7 +70,7 @@ export async function projectRecallBatch(
   await collect(dirty);
   // An edit or title can be the only new row. Resolve its owning root first.
   for (const id of dirty) {
-    const event = events.get(id);
+    const event = contentEvent(id);
     const root = recallThreadRootId(event);
     if (root && root !== id && event && isThreadSummaryContent(event.getOriginalContent())) {
       addTo(projection.notices, root, id);
@@ -96,25 +100,42 @@ export async function projectRecallBatch(
     const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
       (editId) => events.get(editId) ?? []
     );
-    const bundled = privateEdits?.get(id);
+    const bundled = editSources?.privateEdits.get(id);
     return bundled ? [...standalone, bundled] : standalone;
   };
   for (const id of dirty) {
-    const event = events.get(id);
+    const event = contentEvent(id);
     const message =
-      event && projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar);
+      event &&
+      projectRecallMessage(
+        room,
+        event,
+        editsFor(id),
+        ignored,
+        mx,
+        readSidecar,
+        editSources?.admitted
+      );
     // A page can contain many large downloaded sidecars. Read them one at a time.
     // eslint-disable-next-line no-await-in-loop
     const document = message instanceof Promise ? await message : message;
     if (document) candidates.push(document);
     if (!event) continue;
     const titles = [...noticesFor(id)].flatMap((noticeId) => {
-      const notice = events.get(noticeId);
+      const notice = contentEvent(noticeId);
       if (!notice || recallThreadRootId(notice) !== id) return [];
       const winnerEdit = winners.get(id)?.replacingEventId;
       const edits = editsFor(noticeId);
       if (winnerEdit && events.has(winnerEdit)) edits.push(events.get(winnerEdit)!);
-      const title = projectRecallTitle(room, event, notice, edits, ignored, mx);
+      const title = projectRecallTitle(
+        room,
+        event,
+        notice,
+        edits,
+        ignored,
+        mx,
+        editSources?.admitted
+      );
       return title ? [title] : [];
     });
     // The title owner can know about a revision whose notice is not downloaded. A cache
