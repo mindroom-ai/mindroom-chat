@@ -1,5 +1,5 @@
 import { RoomEvent, Track, type LocalTrackPublication } from 'livekit-client';
-import { ClientEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { ClientEvent, ConnectionError, RoomStateEvent } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import {
@@ -8,7 +8,6 @@ import {
   signedModelDevices,
   type ModelRuntime,
 } from '../matrix/runtimeDeviceTrust';
-import { abortDeadline } from '../lib/combineAbortSignals';
 import type { CopilotCaptureBridge, CopilotCaptureMode } from '../lib/desktopBridge';
 import type { LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
@@ -19,7 +18,6 @@ import { membershipIdentity } from './callMemberships';
 import type { IosScreenSource } from './nativeScreenShare';
 import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
 import {
-  cameraStartRetryDelay,
   parseScreenReply,
   sendCallKey,
   sendScreenConsent,
@@ -45,20 +43,18 @@ export type CopilotStatus =
   | 'live-unconfirmed'
   | 'stopped';
 
-const CONSENT_STARTUP_MS = 15_000;
-
 const pickerFailure = (code: string | boolean) => {
   if (code === 'live-timeout') return 'live-unconfirmed';
   return code === 'no-windows' || code === 'unverified' ? code : 'unavailable';
 };
 
-export type ShareEndCause =
-  CameraLoss | 'binding_or_publication' | 'peer_refusal' | 'stop' | 'hidden';
+export type ShareEndCause = CameraLoss | 'binding_or_publication' | 'peer_refusal' | 'hidden';
+type CameraBinding = Exclude<ReturnType<typeof agentShareBinding>, 'waiting'>;
 
 export type CopilotShareOptions = Parameters<typeof agentShareBinding>[0] & {
   capture?: CopilotCaptureBridge;
   ios?: AgentScreenOptions;
-  nativeCamera?: { runtime: ModelRuntime; current: () => boolean; denied: () => void };
+  nativeCamera?: { binding: () => CameraBinding; denied: () => void };
   encrypted: boolean;
   pinScreenPeer: (device: string) => void;
   publishing: (mode: CopilotCaptureMode, source?: VisualSource) => void;
@@ -92,25 +88,36 @@ export class CopilotShare {
   private wholeDisplay = false;
   private sourceAdmission: 'waiting' | 'admitting' | 'admitted' = 'waiting';
 
-  private sending?: Promise<void>;
-  private readonly nativeStart?: AbortController;
-  released?: Promise<unknown>;
+  private canvasWork?: Promise<string | undefined>;
+  private unpublishing?: Promise<unknown>;
 
-  constructor(private readonly options: CopilotShareOptions) {
-    if (options.nativeCamera) this.nativeStart = new AbortController();
-  }
+  constructor(private readonly options: CopilotShareOptions) {}
 
   check = (): boolean => {
-    if (this.closed || (this.options.nativeCamera && !this.options.nativeCamera.current()))
-      return false;
+    if (this.closed) return false;
     if (performance.now() >= this.deadline) {
       this.stop(this.startupFailure, 'timeout');
       return false;
     }
+    const { nativeCamera } = this.options;
     const pub = this.publication;
     try {
+      const pair = nativeCamera
+        ? nativeCamera.binding()
+        : agentShareBinding({ ...this.options, iosPublisher: this.sender?.binding });
+      if (nativeCamera && !pair) return false; // The lens intent already paused or stopped.
       if (
-        (this.options.nativeCamera || this.matchesAudience()) &&
+        pair &&
+        pair !== 'waiting' &&
+        pair.stamp === this.stamp &&
+        // Recheck the hint until authenticated readiness takes over.
+        (this.camera
+          ? admitsAgentVisual(pair, 'nativeCamera')
+          : this.sender
+            ? admitsAgentVisual(pair, 'nativeIosScreen')
+            : !this.nativeVideoSelected ||
+              this.readiness === 'verified' ||
+              pair.peer.nativeVideo) &&
         (!this.sender ||
           !this.sender.binding.trackSid ||
           !this.consent ||
@@ -134,26 +141,16 @@ export class CopilotShare {
     return false;
   };
 
-  private matchesAudience(): boolean {
-    const pair = agentShareBinding({ ...this.options, iosPublisher: this.sender?.binding });
-    if (!pair || pair === 'waiting' || pair.stamp !== this.stamp) return false;
-    // Recheck the hint until authenticated readiness takes over.
-    if (this.camera) return admitsAgentVisual(pair, 'nativeCamera');
-    if (this.sender) return admitsAgentVisual(pair, 'nativeIosScreen');
-    return (
-      !this.nativeVideoSelected || this.readiness === 'verified' || pair.peer.nativeVideo === true
-    );
-  }
-
   private watchAudience(operation: 'on' | 'off') {
-    const { mx, room, media } = this.options;
+    const { mx, room, media, nativeCamera } = this.options;
+    media[operation](RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
+    if (nativeCamera) return; // RoomCall watches its audience, including between attempts.
     mx[operation](ClientEvent.Sync, this.check);
     room[operation](RoomStateEvent.Events, this.check);
     room[operation](RoomStateEvent.Members, this.check);
     media[operation](RoomEvent.TrackPublished, this.check);
     media[operation](RoomEvent.TrackUnpublished, this.check);
     media[operation](RoomEvent.SignalReconnecting, this.lost);
-    media[operation](RoomEvent.ParticipantEncryptionStatusChanged, this.encryptionChanged);
   }
 
   private lost = () => this.stop('unavailable');
@@ -248,20 +245,17 @@ export class CopilotShare {
         !pair ||
         media.localParticipant.isScreenShareEnabled ||
         media.localParticipant.isCameraEnabled ||
-        (nativeCamera && media.localParticipant.getTrackPublication(Track.Source.Camera)) ||
         (cameraSelection && !admitsAgentVisual(pair, 'nativeCamera')) ||
         (ios && !admitsAgentVisual(pair, 'nativeIosScreen'))
       )
         return this.lost();
       this.options.pinScreenPeer(pair.peer.deviceId);
       this.stamp = pair.stamp;
-      if (!nativeCamera) {
-        this.watchAudience('on');
-        if (ios) window.addEventListener('pagehide', this.lost);
-        this.shellOff = desktopBridge()?.onShellEvent((event) => {
-          if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.hidden();
-        });
-      }
+      this.watchAudience('on');
+      if (ios) window.addEventListener('pagehide', this.lost);
+      this.shellOff = desktopBridge()?.onShellEvent((event) => {
+        if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.hidden();
+      });
       let mode: CopilotCaptureMode;
       let kind: VisualSource | undefined;
       if (ios) {
@@ -273,7 +267,7 @@ export class CopilotShare {
         if (!this.prepareCanvas()) return this.stop('camera-unavailable');
         this.camera = new AgentCameraCapture((cause) => {
           if (cause === 'permission' && nativeCamera) nativeCamera.denied();
-          else if (!nativeCamera || this.check()) this.stop('camera-unavailable', cause);
+          else this.stop('camera-unavailable', cause);
         }, !!nativeCamera);
         await this.switchCamera(cameraSelection);
         if (!this.check()) return;
@@ -291,19 +285,16 @@ export class CopilotShare {
       this.nativeVideoSelected = mode === 'openai_live_video';
       if (!this.id || !this.check()) return;
       if (this.nativeVideoSelected) this.startupFailure = 'live-unconfirmed';
-      this.setDeadline(ios ? 60_000 : CONSENT_STARTUP_MS);
+      this.setDeadline(ios ? 60_000 : 15_000);
       this.options.publishing(mode, kind);
       // Discovering a previously untracked agent can itself emit device and trust updates.
       // Pin the signed device, then recheck it under the listeners before publishing.
-      if (nativeCamera) this.runtime = nativeCamera.runtime;
-      else {
-        const devices = await signedModelDevices(mx, [agent]).catch(() => []);
-        if (!this.check()) return;
-        this.runtime = devices.find((device) => device.deviceId === pair.peer.deviceId);
-        if (!this.runtime) return this.stop('agent');
-        mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
-        mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
-      }
+      const devices = await signedModelDevices(mx, [agent]).catch(() => []);
+      if (!this.check()) return;
+      this.runtime = devices.find((device) => device.deviceId === pair.peer.deviceId);
+      if (!this.runtime) return this.stop('agent');
+      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
+      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
       if (!(await isCurrentModelRuntime(mx, this.runtime))) return this.stop('agent');
       if (!this.check()) return;
       const trackSid =
@@ -317,10 +308,10 @@ export class CopilotShare {
               this.check,
               (cancelled) => this.stop(cancelled ? undefined : 'unavailable')
             )
-          : await this.publishCanvas();
+          : await (this.canvasWork = this.publishCanvas());
       if (!this.check()) return;
       if (!trackSid || !visualTrackSid.test(trackSid)) return this.lost();
-      if (ios) this.setDeadline(CONSENT_STARTUP_MS);
+      if (ios) this.setDeadline(15_000);
       const consent = {
         roomId: room.roomId,
         deviceId: pair.device,
@@ -339,9 +330,11 @@ export class CopilotShare {
               ...(ios?.parentKey && { parentKeyIndex: ios.parentKey.index }),
             }
           : consent;
-      // An undelivered Start does not consume the peer confirmation window.
-      if (nativeCamera) this.setDeadline(Infinity);
       await this.sendConsent(request);
+      if (!nativeCamera && this.check()) {
+        this.consentSent = true;
+        this.pull();
+      }
     } catch {
       this.lost();
     }
@@ -350,11 +343,7 @@ export class CopilotShare {
   private setDeadline(ms: number) {
     window.clearTimeout(this.timeout);
     this.deadline = performance.now() + ms;
-    if (ms === Infinity) return;
-    this.timeout = window.setTimeout(() => {
-      if (!this.options.nativeCamera || this.options.nativeCamera.current())
-        this.stop(this.startupFailure, 'timeout');
-    }, ms);
+    this.timeout = window.setTimeout(() => this.stop(this.startupFailure, 'timeout'), ms);
   }
 
   private async publishCanvas() {
@@ -378,12 +367,10 @@ export class CopilotShare {
 
   // A call membership may precede the agent's vision handler. Retransmit the
   // identical tuple, never a new approval, serially until the first sample.
-  private async sendConsent(consent: ScreenConsent, backoff = 2000) {
+  private async sendConsent(consent: ScreenConsent) {
     const current = () => this.ack === 'waiting' && this.check();
     const { mx, media, ios, encrypted } = this.options;
     if (!current()) return;
-    let retryIn = 2000;
-    const delivery = this.nativeStart && abortDeadline(5000, this.nativeStart.signal);
     try {
       if (ios && encrypted && this.readiness === 'waiting') {
         const { runtime } = this;
@@ -420,28 +407,17 @@ export class CopilotShare {
         this.consent = consent;
         mx.on(ClientEvent.ReceivedToDeviceMessage, this.onReply);
       }
-      await (this.sending = delivery
-        ? sendScreenConsent(mx, consent, current, delivery.signal)
-        : sendScreenConsent(mx, consent, current));
-      if (!this.consentSent && this.check()) this.confirmDelivery();
+      await sendScreenConsent(mx, consent, current);
+      if (this.options.nativeCamera && !this.consentSent && this.check()) {
+        this.consentSent = true;
+        this.pull();
+      }
     } catch (error) {
       if (!current()) return;
-      const base = this.consentSent ? retryIn : backoff;
-      const delay = delivery && (delivery.expired() ? base : cameraStartRetryDelay(error, base));
-      if (delay === undefined) return this.stop('agent');
-      retryIn = delay;
-    } finally {
-      delivery?.stop();
+      if (!this.options.nativeCamera || !(error instanceof ConnectionError))
+        return this.stop('agent');
     }
-    const nextBackoff = Math.min(2 * backoff, 15_000);
-    if (current())
-      this.retry = window.setTimeout(() => void this.sendConsent(consent, nextBackoff), retryIn);
-  }
-
-  private confirmDelivery() {
-    if (!this.consentSent && this.nativeStart) this.setDeadline(CONSENT_STARTUP_MS);
-    this.consentSent = true;
-    this.pull();
+    if (current()) this.retry = window.setTimeout(() => void this.sendConsent(consent), 2000);
   }
 
   private onReply = (event: ReceivedToDeviceMessage) => {
@@ -472,7 +448,7 @@ export class CopilotShare {
       if (
         this.ack !== 'waiting' ||
         (mode && !this.canPull()) ||
-        ((this.sender || this.options.nativeCamera) && this.sourceAdmission === 'waiting')
+        (this.sender && this.sourceAdmission === 'waiting')
       )
         return;
       this.ack = 'checking';
@@ -484,8 +460,7 @@ export class CopilotShare {
         if (!this.check()) return;
         if (ready) {
           this.readiness = 'verified';
-          if (this.nativeStart) this.confirmDelivery();
-          else this.pull();
+          this.pull();
         } else {
           this.ack = 'verified';
           this.maybeActivate();
@@ -565,9 +540,15 @@ export class CopilotShare {
   }
 
   private unpublish(pub: LocalTrackPublication) {
-    if (pub.track)
-      return this.options.media.localParticipant.unpublishTrack(pub.track).catch(() => undefined);
-    return undefined;
+    return (
+      pub.track &&
+      this.options.media.localParticipant.unpublishTrack(pub.track).catch(() => undefined)
+    );
+  }
+
+  async releaseCamera() {
+    // Stop the camera and canvas immediately; only local capture and publication can hold the slot.
+    await Promise.allSettled([this.camera?.acquiring, this.canvasWork, this.unpublishing]);
   }
 
   stop(reason?: CopilotStatus, cause?: ShareEndCause) {
@@ -584,34 +565,17 @@ export class CopilotShare {
     this.camera?.stop();
     this.unsubscribe?.();
     this.shellOff?.();
-    if (!this.options.nativeCamera) this.watchAudience('off');
+    this.watchAudience('off');
     mx.off(ClientEvent.ReceivedToDeviceMessage, this.onReply);
     mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     window.removeEventListener('pagehide', this.lost);
     if (this.id && !this.camera && !this.sender) void capture?.stop(this.id).catch(() => undefined);
-    const release = this.publication && this.unpublish(this.publication);
-    const revoke = this.revokeConsent().catch(() => undefined);
-    if (this.options.nativeCamera) this.released = Promise.all([release, revoke]);
-    ended(reason, cause);
-  }
-
-  private async revokeConsent() {
-    if (!this.consent) return;
-    const { mx } = this.options;
-    const { parentKeyIndex: _index, ...consent } = this.consent;
-    const revoke = { ...consent, active: false };
-    if (!this.nativeStart) return sendScreenConsent(mx, revoke);
-
-    // Cancel Start before Stop so it cannot dispatch later from Olm or token refresh.
-    // The agent tombstones Stop's exact tuple even if an already-dispatched Start is in flight.
-    this.nativeStart.abort();
-    await this.sending?.catch(() => undefined);
-    const deadline = abortDeadline(3000);
-    try {
-      await sendScreenConsent(mx, revoke, undefined, deadline.signal);
-    } finally {
-      deadline.stop();
+    if (this.publication) this.unpublishing = this.unpublish(this.publication);
+    if (this.consent) {
+      const { parentKeyIndex: _index, ...revocation } = this.consent;
+      void sendScreenConsent(mx, { ...revocation, active: false }).catch(() => undefined);
     }
+    ended(reason, cause);
   }
 }

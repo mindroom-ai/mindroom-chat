@@ -4,12 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import {
   ClientEvent,
   ConnectionError,
-  HTTPError,
-  MatrixError,
   RoomStateEvent,
-  SyncState,
-  TokenRefreshError,
-  TokenRefreshLogoutError,
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
@@ -23,7 +18,6 @@ import type {
   DesktopResult,
 } from '../lib/desktopBridge';
 import type { LiveDesktopBridge, LiveEvent } from '../lib/liveDesktop';
-import { untilAborted } from '../lib/mindroomRequestError';
 import { RoomCall, type RoomCallOptions } from './RoomCall';
 import { getLivekitServiceUrl, requestSfuGrant } from './rtcFocus';
 import {
@@ -3371,10 +3365,6 @@ describe('agent-only screen publishing', () => {
     const events = new EventEmitter();
     const signed = vi.fn(async () => ({ signedByOwner: true }));
     const getIdentityKey = vi.fn(() => 'signed-key');
-    const refreshDeviceIdentityKey = vi.fn(
-      async (_user: string, _device: string, _signal: AbortSignal): Promise<string | undefined> =>
-        getIdentityKey()
-    );
     Object.assign(mx, {
       clientRunning: true,
       getHomeserverUrl: () => 'https://calls.test',
@@ -3383,7 +3373,6 @@ describe('agent-only screen publishing', () => {
       off: events.off.bind(events),
       getCrypto: () => ({
         getDeviceVerificationStatus: signed,
-        refreshDeviceIdentityKey,
         getUserDeviceInfo: async () =>
           new Map([[OTHER, new Map([[OTHER_DEVICE, { getIdentityKey }]])]]),
       }),
@@ -3518,7 +3507,6 @@ describe('agent-only screen publishing', () => {
       rules,
       envelope,
       getIdentityKey,
-      refreshDeviceIdentityKey,
       signed,
       track,
       ctx,
@@ -4233,6 +4221,8 @@ describe('agent-only screen publishing', () => {
         .mock.calls.filter(([, c]) => c.active)
         .map(([, c]) => c);
     const grant = () => defined(activeGrants().at(-1), 'grant');
+    const frameTrack = (tuple = grant()) =>
+      defined(canvases[Number(tuple.trackSid.slice(3))], 'published canvas');
     const reply = (type: 'ready' | 'ack', active = true, tuple = grant()) =>
       f.liveReply(type, {
         source: 'camera',
@@ -4240,11 +4230,6 @@ describe('agent-only screen publishing', () => {
         track_sid: tuple.trackSid,
         active,
       });
-    const foreground = pending<boolean>();
-    const requestFreshSync = vi.fn((signal: AbortSignal) =>
-      untilAborted(foreground.promise, signal)
-    );
-    Object.assign(f.mx, { requestFreshSync });
     const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
     const acknowledge = async () => {
       reply('ready');
@@ -4253,25 +4238,18 @@ describe('agent-only screen publishing', () => {
       await tick();
       expect(f.call.getState().copilotShare?.trackSid).toBe(grant().trackSid);
     };
-    const mute = (input = camera) => {
-      input.track.muted = true;
-      input.track.dispatchEvent(new Event('mute'));
-    };
     vi.useFakeTimers();
     return {
       ...f,
       camera,
-      canvases,
+      frameTrack,
       open,
       activeGrants,
       grant,
       reply,
       tick,
       acknowledge,
-      mute,
       publish,
-      foreground,
-      requestFreshSync,
     };
   }
 
@@ -4282,33 +4260,27 @@ describe('agent-only screen publishing', () => {
     return f;
   }
 
-  it('retires a muted native camera while inactive, then sends only fresh Ready/ACK-bound frames', async () => {
-    const { call, camera, canvases, ctx, grant, open, publishTrack, reply, tick, mute } =
-      await acknowledgedNativeCamera();
-    const retired = await defined(publishTrack.mock.results[0], 'first publication').value;
-    expect(retired.track.listenerCount('restarted')).toBe(1);
+  it('resumes an iOS camera after a hidden interruption with only the standard Matrix SDK', async () => {
+    const { call, camera, open, grant, reply, frameTrack, tick, acknowledge } =
+      await acknowledgedNativeCamera(true);
     const old = grant();
-    const first = defined(canvases.at(-1), 'canvas');
-    expect(first.requestFrame).toHaveBeenCalledOnce();
-    setAppActive(false);
-    mute();
-    await tick(4500);
-    expect(call.getState()).toMatchObject({ copilotStatus: 'camera-paused', microphone: true });
-    expect(call.getState().copilotShare).toBeUndefined();
-    expect(call.getState().cameraPreview).toBeUndefined();
-    expect(camera.track.stop).toHaveBeenCalledOnce();
-    expect(first.stop).toHaveBeenCalledOnce();
-    expect(retired.track.listenerCount('restarted')).toBe(0);
-    expect(first.requestFrame).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledOnce();
-    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).toEqual({
-      ...old,
-      active: false,
-    });
-
     const next = syntheticCamera('environment');
     open.mockResolvedValueOnce(next.stream);
+    setVisibility('hidden');
+    setAppActive(false);
+    await tick(60_000);
+    expect(call.getState()).toMatchObject({ copilotStatus: 'camera-paused', microphone: true });
+    expect(call.getState().cameraPreview).toBeUndefined();
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    const first = frameTrack(old);
+    expect(first.stop).toHaveBeenCalledOnce();
+    expect(first.requestFrame).toHaveBeenCalledOnce();
+    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).toEqual({ ...old, active: false });
+
     setAppActive(true);
+    await tick(1000);
+    expect(open).toHaveBeenCalledOnce();
+    setVisibility('visible');
     await tick(1000);
     const fresh = grant();
     expect(fresh.shareId).not.toBe(old.shareId);
@@ -4317,778 +4289,232 @@ describe('agent-only screen publishing', () => {
       audio: false,
       video: { facingMode: { exact: 'environment' } },
     });
-    const second = defined(canvases.at(-1), 'fresh canvas');
     reply('ready', true, old);
     reply('ack', false, old);
-    reply('ack'); // No fresh sample exists yet.
+    reply('ack');
     await tick();
+    const second = frameTrack(fresh);
     expect(second.requestFrame).not.toHaveBeenCalled();
     expect(call.getState().copilotShare).toBeUndefined();
-    reply('ready');
-    await tick();
+    await acknowledge();
     expect(second.requestFrame).toHaveBeenCalledOnce();
-    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
-    expect(call.getState().copilotShare).toBeUndefined();
-    reply('ack');
-    await tick();
-    expect(call.getState().copilotShare?.trackSid).toBe(fresh.trackSid);
     expect(call.getState().cameraPreview).toBe(next.stream);
-    const current = await defined(publishTrack.mock.results[1], 'fresh publication').value;
-    expect(current.track.listenerCount('restarted')).toBe(1);
     await call.leave();
-    expect(current.track.listenerCount('restarted')).toBe(0);
   });
 
-  it.each(['resume', 'Stop'])(
-    'does not block %s on a stalled revocation after backgrounding',
-    async (action) => {
-      const { call, foreground, grant, open, reply, tick, acknowledge, unpublishTrack } =
-        await acknowledgedNativeCamera();
-      const old = grant();
-      const revocation = pending<void>();
-      vi.mocked(sendScreenConsent).mockImplementationOnce((_mx, _consent, _current, signal) =>
-        untilAborted(revocation.promise, signal)
-      );
-      const release = pending<void>();
-      const unpublish = unpublishTrack.getMockImplementation();
-      unpublishTrack.mockImplementationOnce(async () => {
-        await release.promise;
-        await unpublish?.();
-      });
-      setAppActive(false);
-      setVisibility('hidden');
-      await tick();
-      expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).toEqual({
-        ...old,
-        active: false,
-      });
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-      if (action === 'Stop') {
-        call.stopAgentVisualShare();
-        expect(call.getState().visualSource).toBeUndefined();
-      } else open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-
-      setVisibility('visible');
-      setAppActive(true);
-      foreground.resolve(true);
-      await tick(10_000);
-      expect(open).toHaveBeenCalledOnce(); // The LiveKit release still fences a new capture.
-      expect(call.getState().agentScreenAvailable).toBe(false);
-      release.resolve();
-      await tick(1000);
-      if (action === 'Stop') {
-        expect(open).toHaveBeenCalledOnce();
-        expect(call.getState()).toMatchObject({
-          agentCameraAvailable: true,
-          agentScreenAvailable: true,
-        });
-      } else {
-        expect(grant().shareId).not.toBe(old.shareId);
-        await acknowledge();
-      }
-      revocation.resolve();
-      reply('ack', false, old);
-      await tick();
-      if (action === 'Stop') expect(open).toHaveBeenCalledOnce();
-      else expect(call.getState().copilotShare?.trackSid).toBe(grant().trackSid);
-      await call.leave();
-    }
-  );
-
-  it('cancels a stalled native camera Start before revoking its tuple and resuming', async () => {
-    const { call, confirm, grant, open, reply, tick, acknowledge } = await nativeCameraFixture();
-    const delivery = pending<void>();
-    const send = vi.mocked(sendScreenConsent);
-    send.mockImplementationOnce((_mx, _consent, _current, signal) =>
-      untilAborted(delivery.promise, signal)
-    );
-    const starting = call.startAgentCamera(confirm, 'environment');
-    await tick();
+  it('publishes a fresh tuple on flip and retries the selected lens after muted or busy input', async () => {
+    const { call, camera, open, grant, tick, acknowledge } = await acknowledgedNativeCamera();
     const old = grant();
-    const signal = send.mock.lastCall?.[3];
-    expect(signal?.aborted).toBe(false);
-    setAppActive(false);
-    expect(signal?.aborted).toBe(true);
-    await starting;
-    expect(send.mock.calls.map(([, consent]) => consent)).toEqual([old, { ...old, active: false }]);
-
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    setAppActive(true);
-    await tick(1000);
-    expect(grant().shareId).not.toBe(old.shareId);
-    await acknowledge();
-    delivery.resolve();
-    reply('ack', false, old);
-    await tick();
-    expect(call.getState().copilotShare?.trackSid).toBe(grant().trackSid);
-    await call.leave();
-  });
-
-  it.each(['recover', 'Stop'])('bounds a stalled undelivered Start (%s)', async (action) => {
-    const {
-      call,
-      camera,
-      canvases,
-      confirm,
-      activeGrants,
-      grant,
-      open,
-      reply,
-      tick,
-      mute,
-      acknowledge,
-    } = await nativeCameraFixture();
-    const send = vi.mocked(sendScreenConsent);
-    const blocked = pending<void>();
-    let reachable = false;
-    send.mockImplementation((_mx, consent, _current, signal) =>
-      consent.active && !reachable ? untilAborted(blocked.promise, signal) : Promise.resolve()
-    );
-    const starting = call.startAgentCamera(confirm, 'environment');
-    await tick();
-    const tuple = grant();
-    const canvas = defined(canvases.at(-1), 'published canvas');
-    const signal = send.mock.lastCall?.[3];
-    await tick(17_001);
-    expect(signal?.aborted).toBe(true);
-    expect(call.getState().visualSource).toBe('camera');
-    expect(canvas.requestFrame).not.toHaveBeenCalled();
-    const pendingSend = send.mock.lastCall?.[3];
-    expect(pendingSend?.aborted).toBe(false);
-    if (action === 'Stop') {
-      call.stopAgentVisualShare();
-      expect(pendingSend?.aborted).toBe(true);
-    }
-    reachable = true;
-    await starting;
-    await tick(13_000);
-    const starts = activeGrants();
-    expect(starts.length).toBe(action === 'recover' ? 4 : 3);
-    starts.forEach((start) => expect(start).toEqual(tuple));
-    expect(canvas.requestFrame).not.toHaveBeenCalled();
-    reply('ready');
-    await tick();
-    expect(canvas.requestFrame).toHaveBeenCalledTimes(action === 'recover' ? 1 : 0);
-    expect(call.getState().copilotShare).toBeUndefined();
-    reply('ack');
-    await tick();
-    blocked.resolve();
-    if (action === 'recover') {
-      expect(call.getState().copilotShare?.trackSid).toBe(tuple.trackSid);
-      mute();
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-      open
-        .mockRejectedValueOnce(new DOMException('Busy', 'NotReadableError'))
-        .mockResolvedValueOnce(syntheticCamera('environment').stream);
-      await tick(2500);
-      expect(grant().shareId).not.toBe(tuple.shareId);
-      await acknowledge();
-    } else {
-      expect(call.getState().visualSource).toBeUndefined();
-      expect(open).toHaveBeenCalledOnce();
-    }
-    expect(camera.track.stop).toHaveBeenCalledOnce();
-    await call.leave();
-  });
-
-  it('honors Retry-After on an undelivered 503 before completing Ready and ACK', async () => {
-    const { call, confirm, activeGrants, grant, tick, acknowledge } = await nativeCameraFixture();
-    const send = vi.mocked(sendScreenConsent);
-    send.mockRejectedValueOnce(new HTTPError('Busy', 503, new Headers({ 'Retry-After': '25' })));
-    await call.startAgentCamera(confirm, 'environment');
-    const tuple = grant();
-    await tick(24_999);
-    expect(call.getState().visualSource).toBe('camera');
-    expect(activeGrants()).toHaveLength(1);
-    await tick(1);
-    expect(activeGrants()).toEqual([tuple, tuple]);
-    await acknowledge();
-    await call.leave();
-  });
-
-  it('starts the confirmation window on verified Ready even when delivery has not returned', async () => {
-    const { call, canvases, confirm, reply, tick } = await nativeCameraFixture();
-    const send = vi.mocked(sendScreenConsent);
-    const blocked = pending<void>();
-    send.mockImplementation((_mx, consent, _current, signal) =>
-      consent.active ? untilAborted(blocked.promise, signal) : Promise.resolve()
-    );
-    const starting = call.startAgentCamera(confirm, 'environment');
-    await tick(10_000);
-    const canvas = defined(canvases.at(-1), 'published canvas');
-    reply('ready');
-    await tick();
-    expect(canvas.requestFrame).toHaveBeenCalledOnce();
-    expect(call.getState().copilotShare).toBeUndefined();
-    await tick(14_000);
-    reply('ready');
-    await tick(999);
-    expect(call.getState().visualSource).toBe('camera');
-    await tick(1);
-    expect(call.getState().copilotStatus).toBe('live-unconfirmed');
-    expect(call.getState().visualSource).toBeUndefined();
-    await starting;
-    await call.leave();
-  });
-
-  it('does not treat an interrupted video play as a camera permission denial', async () => {
-    const { call, confirm, open, tick, acknowledge } = await nativeCameraFixture();
-    const playback = pending<void>();
-    vi.mocked(HTMLMediaElement.prototype.play).mockReturnValueOnce(playback.promise);
-    const starting = call.startAgentCamera(confirm, 'environment');
-    await tick();
-    setAppActive(false);
-    playback.reject(new DOMException('Interrupted', 'NotAllowedError'));
-    await starting;
-    expect(call.getState().copilotStatus).toBe('camera-paused');
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    setAppActive(true);
-    await tick(1000);
-    await acknowledge();
-    await call.leave();
-  });
-
-  it('retires the old grant during a slow foreground lens flip', async () => {
-    const { call, camera, canvases, grant, open, reply, tick, acknowledge } =
-      await acknowledgedNativeCamera();
-    const old = grant();
-    const first = defined(canvases.at(-1), 'first canvas');
-    const front = syntheticCamera('user');
-    const acquisition = pending<typeof front.stream>();
-    open.mockReturnValueOnce(acquisition.promise);
-    const flip = call.flipAgentCamera();
-    expect(call.getState().copilotStatus).toBe('publishing');
-    expect(call.getState().copilotShare).toBeUndefined();
-    expect(call.getState().cameraPreview).toBeUndefined();
-    await tick(4500);
-    reply('ack', false, old);
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(call.getState().visualSource).toBe('camera');
-    expect(call.getState().copilotShare).toBeUndefined();
-    expect(call.getState().cameraPreview).toBeUndefined();
-    expect(camera.track.stop).toHaveBeenCalledOnce();
-    expect(first.stop).toHaveBeenCalledOnce();
-    expect(first.requestFrame).toHaveBeenCalledOnce();
-    expect(vi.mocked(sendScreenConsent).mock.lastCall?.[1]).toEqual({
-      ...old,
-      active: false,
-    });
-
-    acquisition.resolve(front.stream);
-    await flip;
-    await tick();
-    expect(open).toHaveBeenLastCalledWith({
-      audio: false,
-      video: { facingMode: { exact: 'user' } },
-    });
-    expect(grant().shareId).not.toBe(old.shareId);
-    expect(grant().trackSid).not.toBe(old.trackSid);
-    const fresh = defined(canvases.at(-1), 'new canvas');
-    reply('ready', true, old);
-    reply('ack');
-    await tick();
-    expect(fresh.requestFrame).not.toHaveBeenCalled();
-    expect(call.getState().copilotShare).toBeUndefined();
-    await acknowledge();
-    expect(fresh.requestFrame).toHaveBeenCalledOnce();
-    expect(call.getState().cameraPreview).toBe(front.stream);
-    await call.leave();
-  });
-
-  it('does not reopen on the old Matrix snapshot after foregrounding', async () => {
-    const { call, events, foreground, open, publishTrack, roomEvents, rules, tick } =
-      await acknowledgedNativeCamera();
-    setAppActive(false);
-    setVisibility('hidden');
-    await tick(180_000);
-    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
-      nextSyncToken: 'while-hidden',
-    });
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    setVisibility('visible');
-    setAppActive(true);
-    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
-      nextSyncToken: 'cached',
-      fromCache: true,
-    });
-    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
-      nextSyncToken: 'catching-up',
-      catchingUp: true,
-    });
-    events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
-      nextSyncToken: 'buffered-before-return',
-    });
-    await tick(5000);
-    expect(call.getState().copilotStatus).toBe('camera-paused');
-    expect(open).toHaveBeenCalledOnce();
-    expect(publishTrack).toHaveBeenCalledOnce();
-
-    // The pending server sync applies room state before announcing its completed batch.
-    rules.mockReturnValue({ join_rule: 'public' });
-    roomEvents.emit(RoomStateEvent.Events);
-    foreground.resolve(true);
-    await tick(5000);
-    expect(call.getState().visualSource).toBeUndefined();
-    expect(open).toHaveBeenCalledOnce();
-    expect(publishTrack).toHaveBeenCalledOnce();
-    await call.leave();
-  });
-
-  it.each(['Stop', 'rehide'])('invalidates a requested foreground sync on %s', async (action) => {
-    const { call, open, foreground, requestFreshSync, tick } = await acknowledgedNativeCamera();
-    setVisibility('hidden');
-    setAppActive(false);
-    setVisibility('visible');
-    expect(requestFreshSync).not.toHaveBeenCalled();
-    setAppActive(true);
-    expect(requestFreshSync).toHaveBeenCalledOnce();
-    const [signal] = defined(requestFreshSync.mock.lastCall, 'freshness request');
-    if (action === 'Stop') call.stopAgentVisualShare();
-    else setVisibility('hidden');
-    expect(signal.aborted).toBe(true);
-    foreground.resolve(true);
-    await tick(10_000);
-    expect(open).toHaveBeenCalledOnce();
-    await call.leave();
-  });
-
-  it.each(['signed-key', 'replacement-key', undefined])(
-    'waits for a fresh device query before using the pinned runtime (reported: %s)',
-    async (key) => {
-      const { call, open, publishTrack, foreground, refreshDeviceIdentityKey, tick, acknowledge } =
-        await acknowledgedNativeCamera();
-      const query = pending<string | undefined>();
-      refreshDeviceIdentityKey.mockReturnValueOnce(query.promise);
-      setVisibility('hidden');
-      setVisibility('visible');
-      await tick(1500);
-      expect(refreshDeviceIdentityKey).not.toHaveBeenCalled();
-      open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-      foreground.resolve(true);
-      await tick(5000);
-      expect(refreshDeviceIdentityKey).toHaveBeenCalledExactlyOnceWith(
-        OTHER,
-        OTHER_DEVICE,
-        expect.any(AbortSignal)
-      );
-      expect(open).toHaveBeenCalledOnce();
-      expect(publishTrack).toHaveBeenCalledOnce();
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-      // The SDK cache can still report the old signed key; only the new query can release the gate.
-      query.resolve(key);
-      await tick(1000);
-      if (key === 'signed-key') await acknowledge();
-      else {
-        expect(open).toHaveBeenCalledOnce();
-        expect(call.getState().visualSource).toBeUndefined();
-      }
-      await call.leave();
-    }
-  );
-
-  it.each(['Stop', 'rehide'])('cancels the fresh device query on %s', async (action) => {
-    const { call, open, foreground, refreshDeviceIdentityKey, tick } =
-      await acknowledgedNativeCamera();
-    const query = pending<string | undefined>();
-    refreshDeviceIdentityKey.mockReturnValueOnce(query.promise);
-    setVisibility('hidden');
-    setVisibility('visible');
-    foreground.resolve(true);
-    await tick();
-    const [, , signal] = defined(refreshDeviceIdentityKey.mock.lastCall, 'pending query');
-    expect(signal.aborted).toBe(false);
-    if (action === 'Stop') call.stopAgentVisualShare();
-    else setVisibility('hidden');
-    expect(signal.aborted).toBe(true);
-    query.resolve('signed-key');
-    await tick(10_000);
-    expect(open).toHaveBeenCalledOnce();
-    await call.leave();
-  });
-
-  it('stays paused on an unavailable device query and retries before resuming', async () => {
-    const { call, open, foreground, refreshDeviceIdentityKey, tick, acknowledge } =
-      await acknowledgedNativeCamera();
-    const query = pending<string | undefined>();
-    refreshDeviceIdentityKey
-      .mockRejectedValueOnce(new Error('Device query unavailable'))
-      .mockReturnValueOnce(query.promise);
-    setVisibility('hidden');
-    setVisibility('visible');
-    foreground.resolve(true);
-    await tick();
-    expect(refreshDeviceIdentityKey).toHaveBeenCalledOnce();
-    expect(call.getState().copilotStatus).toBe('camera-paused');
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    await tick(5000);
-    expect(refreshDeviceIdentityKey).toHaveBeenCalledTimes(2);
-    expect(open).toHaveBeenCalledOnce();
-    query.resolve('signed-key');
-    await tick(1000);
-    await acknowledge();
-    await call.leave();
-  });
-
-  it.each([true, false])(
-    'resumes the exact flipped lens after minutes hidden (visible first: %s)',
-    async (visibleFirst) => {
-      const { call, activeGrants, foreground, open, tick, acknowledge, mute } =
-        await acknowledgedNativeCamera();
-      const front = syntheticCamera('user');
-      open.mockResolvedValueOnce(front.stream);
-      await call.flipAgentCamera();
-      await tick(1000);
-      expect(call.getState().cameraFacing).toBe('user');
-      await acknowledge();
-      setAppActive(false);
-      setVisibility('hidden');
-      await tick(180_000);
-      expect(open).toHaveBeenCalledTimes(2);
-      expect(front.track.stop).toHaveBeenCalledOnce();
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-
-      if (visibleFirst) setVisibility('visible');
-      else setAppActive(true);
-      await tick(1000);
-      expect(open).toHaveBeenCalledTimes(2);
-      const next = syntheticCamera('user');
-      open.mockResolvedValueOnce(next.stream);
-      if (visibleFirst) setAppActive(true);
-      else setVisibility('visible');
-      await tick(1000);
-      expect(open).toHaveBeenCalledTimes(2);
-      foreground.resolve(true);
-      await tick(1000);
-      await acknowledge();
-      expect(open).toHaveBeenLastCalledWith({
-        audio: false,
-        video: { facingMode: { exact: 'user' } },
-      });
-
-      // A track-only interruption still retires; repeated busy or muted acquisitions do not flap.
-      const busy = syntheticCamera('user');
-      busy.track.muted = true;
-      open
-        .mockRejectedValueOnce(new DOMException('Busy', 'NotReadableError'))
-        .mockResolvedValueOnce(busy.stream)
-        .mockImplementation(() => Promise.reject(new DOMException('Busy', 'NotReadableError')));
-      mute(next);
-      await tick(20_000);
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-      expect(busy.track.stop).toHaveBeenCalledOnce();
-      expect(open.mock.calls.length).toBeLessThan(11);
-      expect(activeGrants()).toHaveLength(3);
-      await call.leave();
-    }
-  );
-
-  it('discards a late flip capture and resumes only the lens selected by that flip', async () => {
-    const { call, open, tick, acknowledge, publishTrack } = await acknowledgedNativeCamera();
-    const late = syntheticCamera('user');
-    const pendingFlip = pending<typeof late.stream>();
-    open.mockReturnValueOnce(pendingFlip.promise);
-    const flip = call.flipAgentCamera();
-    await tick(1000);
-    expect(open).toHaveBeenCalledTimes(2);
-    setAppActive(false);
-    setAppActive(true);
-    await tick(5000);
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(call.getState().cameraPreview).toBeUndefined();
     const front = syntheticCamera('user');
     open.mockResolvedValueOnce(front.stream);
-    pendingFlip.resolve(late.stream);
-    await flip;
+    await call.flipAgentCamera();
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    expect(call.getState().cameraPreview).toBeUndefined();
     await tick(1000);
-    expect(late.track.stop).toHaveBeenCalledOnce();
-    expect(call.getState().cameraPreview).toBe(front.stream);
+    const flipped = grant();
+    expect(flipped.trackSid).not.toBe(old.trackSid);
+    expect(call.getState().copilotShare).toBeUndefined();
+    await acknowledge();
+
+    open.mockRejectedValueOnce(new DOMException('Camera in use', 'NotReadableError'));
+    const fresh = syntheticCamera('user');
+    open.mockResolvedValueOnce(fresh.stream);
+    front.track.muted = true;
+    front.track.dispatchEvent(new Event('mute'));
+    await tick(600);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    expect(front.track.stop).toHaveBeenCalledOnce();
+    expect(grant()).toBe(flipped);
+    await tick(1000);
     expect(open).toHaveBeenLastCalledWith({
       audio: false,
       video: { facingMode: { exact: 'user' } },
     });
-    expect(publishTrack).toHaveBeenCalledTimes(2);
     await acknowledge();
+    expect(call.getState().cameraPreview).toBe(fresh.stream);
     await call.leave();
   });
 
-  it.each(['granted', 'denied'])(
-    'handles the initial OS permission prompt (%s) while inactive',
-    async (result) => {
-      const { call, confirm, open, camera, publishTrack, tick, acknowledge } =
-        await nativeCameraFixture();
-      const permission = pending<typeof camera.stream>();
-      open
-        .mockReset()
-        .mockReturnValueOnce(permission.promise)
-        .mockResolvedValueOnce(syntheticCamera('environment').stream);
-      const starting = call.startAgentCamera(confirm, 'environment');
-      await tick();
-      expect(open).toHaveBeenCalledOnce();
-      setAppActive(false);
-      await tick(65_000);
-      if (result === 'granted') permission.resolve(camera.stream);
-      else permission.reject(new DOMException('Denied', 'NotAllowedError'));
-      await starting;
-      expect(publishTrack).not.toHaveBeenCalled();
-      setAppActive(true);
-      await tick(1000);
-      if (result === 'granted') await acknowledge();
-      else {
-        expect(open).toHaveBeenCalledOnce();
-        expect(call.getState().visualSource).toBeUndefined();
-      }
-      await call.leave();
-    }
-  );
-
-  it.each([false, true])(
-    'keeps the initially paused camera bound to the signed runtime (changed: %s)',
-    async (changed) => {
-      const { call, confirm, mx, events, getIdentityKey, open, publishTrack, tick, acknowledge } =
-        await nativeCameraFixture();
-      let catchingUp = true;
-      Object.assign(mx, { getSyncStateData: () => ({ catchingUp }) });
-      events.emit(ClientEvent.Sync, SyncState.Syncing);
-      await call.startAgentCamera(confirm, 'environment');
-      expect(call.getState().copilotStatus).toBe('camera-paused');
-      expect(open).not.toHaveBeenCalled();
-      expect(publishTrack).not.toHaveBeenCalled();
-
-      if (changed) {
-        // The agent account, device and call membership are unchanged; only the signed key differs.
-        getIdentityKey.mockReturnValue('replacement-key');
-        events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
-        await tick();
-      }
-      const statusWhileWaiting = call.getState().copilotStatus;
-      catchingUp = false;
-      events.emit(ClientEvent.Sync, SyncState.Syncing);
-      await tick(1000);
-      if (changed) {
-        expect(open).not.toHaveBeenCalled();
-        expect(publishTrack).not.toHaveBeenCalled();
-        expect(sendScreenConsent).not.toHaveBeenCalled();
-        expect(statusWhileWaiting).toBe('agent');
-        expect(call.getState().visualSource).toBeUndefined();
-      } else {
-        expect(open).toHaveBeenCalledOnce();
-        await acknowledge();
-      }
-      await call.leave();
-    }
-  );
-
-  it('waits for Matrix catchup and SFU reconnection with the same call and peer', async () => {
-    const { call, mx, media, participant, events, open, tick, acknowledge } =
-      await acknowledgedNativeCamera();
+  it('keeps lens intent through a same-call reconnect and ordinary media key rotation', async () => {
+    const { call, media, participant, session, open, grant, tick, acknowledge } =
+      await acknowledgedNativeCamera(true);
+    const old = grant();
+    emitKey(session, 99, 1, joinedAs(session), OWN_IDENTITY);
+    await tick();
+    expect(call.getState().copilotShare?.trackSid).toBe(old.trackSid);
     setAppActive(false);
-    let catchingUp = true;
-    Object.assign(mx, { getSyncStateData: () => ({ catchingUp }) });
+    setVisibility('hidden');
     media.remoteParticipants.delete(OTHER_IDENTITY);
-    media.emit('TrackUnpublished');
     media.emit('ParticipantDisconnected', participant);
     media.state = 'reconnecting';
     media.emit('Reconnecting');
-    setAppActive(true);
-    await tick(5000);
+    setVisibility('visible');
+    await tick(1000);
     expect(open).toHaveBeenCalledOnce();
+    setAppActive(true);
+    await tick(1000);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    expect(open).toHaveBeenCalledOnce();
+
+    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
     media.remoteParticipants.set(OTHER_IDENTITY, participant);
     media.emit('ParticipantConnected', participant);
     media.state = 'connected';
     media.emit('Reconnected');
-    await tick(5000);
-    expect(open).toHaveBeenCalledOnce();
-    expect(call.getState().copilotStatus).toBe('camera-paused');
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    catchingUp = false;
-    events.emit(ClientEvent.Sync, SyncState.Syncing);
     await tick(1000);
+    expect(grant().trackSid).not.toBe(old.trackSid);
     await acknowledge();
     await call.leave();
   });
 
-  it('waits for unchanged signed runtime trust to revalidate during resume', async () => {
-    const { call, events, signed, open, tick, acknowledge } = await acknowledgedNativeCamera();
-    const verification = pending<{ signedByOwner: boolean }>();
+  it('rechecks ordinary signed-device trust before publishing a resumed camera', async () => {
+    const { call, signed, open, publishTrack, activeGrants, tick } =
+      await acknowledgedNativeCamera();
     setAppActive(false);
-    signed.mockReturnValueOnce(verification.promise);
-    events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
+    signed.mockResolvedValue({ signedByOwner: false });
+    const next = syntheticCamera('environment');
+    open.mockResolvedValueOnce(next.stream);
     setAppActive(true);
-    await tick(5000);
-    expect(call.getState().copilotStatus).toBe('camera-paused');
-    expect(open).toHaveBeenCalledOnce();
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    verification.resolve({ signedByOwner: true });
     await tick(1000);
-    await acknowledge();
-    await call.leave();
-  });
-
-  it.each([
-    'Stop',
-    'hangup',
-    'pagehide',
-    'peer leaves',
-    'membership',
-    'privacy',
-    'runtime',
-    'encryption',
-    'key',
-  ])('ends the paused choice on %s', async (reason) => {
-    const {
-      call,
-      open,
-      media,
-      participant,
-      events,
-      roomEvents,
-      rules,
-      getIdentityKey,
-      session,
-      tick,
-    } = await acknowledgedNativeCamera(reason === 'key');
-    setVisibility('hidden');
-    await tick();
-    if (reason === 'Stop') call.stopAgentVisualShare();
-    else if (reason === 'hangup') await call.leave();
-    else if (reason === 'pagehide') window.dispatchEvent(new Event('pagehide'));
-    else if (reason === 'peer leaves') {
-      media.remoteParticipants.delete(OTHER_IDENTITY);
-      media.emit('ParticipantDisconnected', participant);
-    } else if (reason === 'membership')
-      session.setMemberships([
-        membership(ME, DEVICE),
-        membership(OTHER, OTHER_DEVICE, 2, { ...hint, 'io.mindroom.native_camera': true }),
-      ]);
-    else if (reason === 'privacy') {
-      rules.mockReturnValue({ join_rule: 'public' });
-      roomEvents.emit(RoomStateEvent.Events);
-    } else if (reason === 'runtime') {
-      getIdentityKey.mockReturnValue('different-key');
-      events.emit(CryptoEvent.DevicesUpdated, [OTHER]);
-    } else if (reason === 'encryption') media.emit(encryptionEvent, true);
-    else emitKey(session, 99, 0, joinedAs(session), OWN_IDENTITY);
-    setVisibility('visible');
-    setAppActive(true);
-    await tick(30_000);
-    expect(open).toHaveBeenCalledOnce();
+    expect(publishTrack).toHaveBeenCalledOnce();
+    expect(activeGrants()).toHaveLength(1);
+    expect(next.track.stop).toHaveBeenCalledOnce();
     expect(call.getState().visualSource).toBeUndefined();
     await call.leave();
   });
 
-  it.each(['Stop', 'hangup', 'interrupt'])(
-    'drains a delayed publish during resume on %s',
+  it('retransmits the same resumed Start after a connection error', async () => {
+    const { call, open, grant, activeGrants, tick, acknowledge } = await acknowledgedNativeCamera();
+    setAppActive(false);
+    await tick();
+    vi.mocked(sendScreenConsent).mockRejectedValueOnce(new ConnectionError('network changed'));
+    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
+    setAppActive(true);
+    await tick(1000);
+    const fresh = grant();
+    await tick(2000);
+    expect(activeGrants().slice(1)).toEqual([fresh, fresh]);
+    expect(open).toHaveBeenCalledTimes(2);
+    await acknowledge();
+    await call.leave();
+  });
+
+  it('can restart after Stop even if the previous Matrix Start and Stop never settle', async () => {
+    const { call, confirm, grant, open, reply, tick, acknowledge } = await nativeCameraFixture();
+    const send = vi.mocked(sendScreenConsent);
+    const start = pending<void>();
+    send.mockReturnValueOnce(start.promise).mockReturnValueOnce(pending<void>().promise);
+    const starting = call.startAgentCamera(confirm, 'environment');
+    await tick();
+    const old = grant();
+    call.stopAgentVisualShare();
+    expect(send.mock.lastCall?.[1]).toEqual({ ...old, active: false });
+    await tick();
+    expect(call.getState().agentCameraAvailable).toBe(true);
+    open.mockResolvedValueOnce(syntheticCamera('user').stream);
+    await call.startAgentCamera(confirm, 'user');
+    const fresh = grant();
+    expect(fresh.trackSid).not.toBe(old.trackSid);
+    await acknowledge();
+    start.resolve();
+    await starting;
+    reply('ack', false, old);
+    await tick(2500);
+    expect(call.getState().copilotShare?.trackSid).toBe(fresh.trackSid);
+    expect(send.mock.calls.filter(([, consent]) => consent.shareId === old.shareId)).toHaveLength(
+      2
+    );
+    await call.leave();
+  });
+
+  it('unpublishes a late canvas and never sends its Start after Stop', async () => {
+    const { call, confirm, publish, publishTrack, unpublishTrack, activeGrants, tick } =
+      await nativeCameraFixture();
+    const publication = pending<void>();
+    publishTrack.mockImplementationOnce(async (...args) => {
+      await publication.promise;
+      return publish(...args);
+    });
+    const starting = call.startAgentCamera(confirm, 'environment');
+    await tick();
+    expect(publishTrack).toHaveBeenCalledOnce();
+    call.stopAgentVisualShare();
+    expect(call.getState().agentCameraAvailable).toBe(false);
+    publication.resolve();
+    await starting;
+    await tick();
+    expect(call.getState().agentCameraAvailable).toBe(true);
+    expect(unpublishTrack).toHaveBeenCalledOnce();
+    expect(activeGrants()).toHaveLength(0);
+    await call.leave();
+  });
+
+  it('releases a native camera granted after Stop without opening a second input early', async () => {
+    const { call, confirm, camera, open, tick, publishTrack } = await nativeCameraFixture();
+    const permission = pending<MediaStream>();
+    open.mockReset().mockReturnValueOnce(permission.promise);
+    const starting = call.startAgentCamera(confirm, 'environment');
+    await tick();
+    call.stopAgentVisualShare();
+    await call.startAgentCamera(confirm, 'user');
+    expect(open).toHaveBeenCalledOnce();
+    permission.resolve(camera.stream);
+    await starting;
+    await tick();
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    expect(call.getState().agentCameraAvailable).toBe(true);
+    expect(publishTrack).not.toHaveBeenCalled();
+    await call.leave();
+  });
+
+  it('ends the retained choice if the permission sheet denies access while inactive', async () => {
+    const { call, confirm, open, tick, publishTrack } = await nativeCameraFixture();
+    const permission = pending<MediaStream>();
+    open.mockReset().mockReturnValueOnce(permission.promise);
+    const starting = call.startAgentCamera(confirm, 'environment');
+    await tick();
+    setAppActive(false);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    permission.reject(new DOMException('Camera permission denied', 'NotAllowedError'));
+    await starting;
+    setAppActive(true);
+    await tick(1000);
+    expect(call.getState()).toMatchObject({ copilotStatus: 'camera-unavailable' });
+    expect(call.getState().visualSource).toBeUndefined();
+    expect(open).toHaveBeenCalledOnce();
+    expect(publishTrack).not.toHaveBeenCalled();
+    await call.leave();
+  });
+
+  it.each(['Stop', 'hangup', 'pagehide', 'peer leaves'])(
+    'ends the paused choice on %s',
     async (reason) => {
-      const { call, activeGrants, open, publishTrack, unpublishTrack, tick, publish, acknowledge } =
-        await acknowledgedNativeCamera();
-      setAppActive(false);
-      const next = syntheticCamera('environment');
-      open.mockResolvedValueOnce(next.stream);
-      const publishing = pending<void>();
-      publishTrack.mockImplementationOnce(async (...args) => {
-        await publishing.promise;
-        return publish(...args);
-      });
-      setAppActive(true);
-      await tick(1000);
-      expect(publishTrack).toHaveBeenCalledTimes(2);
+      const { call, open, media, participant, tick } = await acknowledgedNativeCamera();
+      setVisibility('hidden');
       if (reason === 'Stop') call.stopAgentVisualShare();
       else if (reason === 'hangup') await call.leave();
+      else if (reason === 'pagehide') window.dispatchEvent(new Event('pagehide'));
       else {
-        setAppActive(false);
-        setAppActive(true);
+        media.remoteParticipants.delete(OTHER_IDENTITY);
+        media.emit('ParticipantDisconnected', participant);
+        await tick();
+        media.remoteParticipants.set(OTHER_IDENTITY, participant);
+        media.emit('ParticipantConnected', participant);
       }
-      expect(call.getState().cameraPreview).toBeUndefined();
-      expect(next.track.stop).toHaveBeenCalledOnce();
-      await tick(5000);
-      expect(open).toHaveBeenCalledTimes(2);
-      const unpublishing = pending<void>();
-      const finishUnpublish = unpublishTrack.getMockImplementation();
-      unpublishTrack.mockImplementationOnce(async () => {
-        await unpublishing.promise;
-        await finishUnpublish?.();
-      });
-      publishing.resolve();
+      setVisibility('visible');
       await tick(1000);
-      expect(unpublishTrack).toHaveBeenCalledTimes(2);
-      expect(open).toHaveBeenCalledTimes(2);
-      expect(activeGrants()).toHaveLength(1);
-      open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-      unpublishing.resolve();
-      await tick(1000);
-      if (reason === 'interrupt') await acknowledge();
-      else expect(open).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenCalledOnce();
+      expect(call.getState().visualSource).toBeUndefined();
       await call.leave();
     }
   );
 
-  it.each([
-    { error: new ConnectionError('network changed'), failures: 1 },
-    {
-      error: new TokenRefreshError(new MatrixError({ errcode: 'M_UNKNOWN_TOKEN' }, 401)),
-      failures: 1,
-    },
-    { error: new HTTPError('temporarily unavailable', 503), failures: 9 },
-  ])(
-    'retries a transient resumed Start on the same grant ($error.name, $failures failed sends)',
-    async ({ error, failures }) => {
-      const { call, canvases, activeGrants, grant, open, publishTrack, tick, acknowledge } =
-        await acknowledgedNativeCamera();
-      setAppActive(false);
-      await tick();
-      open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-      const send = vi.mocked(sendScreenConsent);
-      for (let n = 0; n < failures; n += 1) send.mockRejectedValueOnce(error);
-      setAppActive(true);
-      await tick(1000);
-      const fresh = grant();
-      const canvas = defined(canvases.at(-1), 'resume canvas');
-      expect(call.getState().visualSource).toBe('camera');
-      expect(call.getState().copilotShare).toBeUndefined();
-      expect(canvas.requestFrame).not.toHaveBeenCalled();
-
-      await tick(failures === 1 ? 2000 : 104_000);
-      expect(activeGrants().slice(1)).toEqual(Array.from({ length: failures + 1 }, () => fresh));
-      expect(open).toHaveBeenCalledTimes(2);
-      expect(publishTrack).toHaveBeenCalledTimes(2);
-      expect(canvas.requestFrame).not.toHaveBeenCalled();
-      await acknowledge();
-      expect(canvas.requestFrame).toHaveBeenCalledOnce();
-      await call.leave();
-    }
-  );
-
-  it.each([
-    new TokenRefreshLogoutError(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)),
-    new MatrixError({ errcode: 'M_UNKNOWN_TOKEN' }, 401),
-  ])('ends the native Start on a terminal auth error (%s)', async (error) => {
-    const { call, camera, confirm, grant, tick } = await nativeCameraFixture();
-    const send = vi.mocked(sendScreenConsent);
-    send.mockRejectedValueOnce(error);
-    await call.startAgentCamera(confirm, 'environment');
-    const tuple = grant();
-    await tick(30_000);
-    expect(send.mock.calls.map(([, consent]) => consent)).toEqual([
-      tuple,
-      { ...tuple, active: false },
-    ]);
-    expect(camera.track.stop).toHaveBeenCalledOnce();
-    expect(call.getState().visualSource).toBeUndefined();
-    await call.leave();
-  });
-
-  it('does not retry a current authenticated refusal', async () => {
+  it('traces a native camera encryption failure separately from Stop', async () => {
     const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
-    const { call, open, reply, tick } = await acknowledgedNativeCamera();
-    setAppActive(false);
-    open.mockResolvedValueOnce(syntheticCamera('environment').stream);
-    setAppActive(true);
-    await tick(1000);
-    reply('ack', false);
-    await tick(30_000);
-    expect(trace).toHaveBeenCalledWith('calls.agent_camera.stopped.peer_refusal');
-    expect(call.getState().visualSource).toBeUndefined();
-    expect(open).toHaveBeenCalledTimes(2);
+    const { call, media } = await acknowledgedNativeCamera();
+    media.emit('EncryptionError');
+    expect(call.getState().copilotShare).toBeUndefined();
+    expect(trace).toHaveBeenCalledWith('calls.agent_camera.stopped.binding_or_publication');
     await call.leave();
   });
 

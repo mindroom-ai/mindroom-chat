@@ -137,9 +137,7 @@ export function agentShareBinding({
   if (cameraStamp) {
     if (awaitingInvite || stamp !== cameraStamp || !peer?.nativeVideo || !peer.nativeCamera)
       return undefined;
-    const data = mx.getSyncStateData?.();
-    if (reconnecting || sync !== SyncState.Syncing || data?.catchingUp || data?.fromCache)
-      return 'waiting';
+    if (reconnecting || sync !== SyncState.Syncing) return 'waiting';
   }
   if (awaitingInvite || readiness === 'waiting' || !stamp || !peer || !remote) return 'waiting';
   return { device, peer, stamp };

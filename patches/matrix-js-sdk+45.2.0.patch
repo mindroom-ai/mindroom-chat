@@ -14,7 +14,7 @@ index f59bbd4..7040f7a 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/lib/client.d.ts b/node_modules/matrix-js-sdk/lib/client.d.ts
-index 23a753a..08c6dc3 100644
+index 23a753a..febad5c 100644
 --- a/node_modules/matrix-js-sdk/lib/client.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/client.d.ts
 @@ -15,7 +15,7 @@ import { type AutoDiscoveryAction } from "./autodiscovery.ts";
@@ -76,16 +76,7 @@ index 23a753a..08c6dc3 100644
      /**
       * High level helper method to stop the client from polling and allow a
       * clean shutdown.
-@@ -1133,6 +1146,8 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
-      * @returns True if this resulted in a request being retried.
-      */
-     retryImmediately(): boolean;
-+    /** Wait for an applied, caught-up sync requested after this call. False if cancelled or sync stops. */
-+    requestFreshSync(signal: AbortSignal): Promise<boolean>;
-     /**
-      * Return the global notification EventTimelineSet, if any
-      *
-@@ -2307,7 +2322,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
+@@ -2307,7 +2320,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
       * @returns Promise which resolves to a Filter object.
       * @returns Rejects: with an error response.
       */
@@ -94,7 +85,7 @@ index 23a753a..08c6dc3 100644
      /**
       * Retrieve a filter.
       * @param userId - The user ID of the filter owner
-@@ -2317,11 +2332,11 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
+@@ -2317,11 +2330,11 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
       * @returns Promise which resolves: a Filter object
       * @returns Rejects: with an error response.
       */
@@ -108,7 +99,7 @@ index 23a753a..08c6dc3 100644
      /**
       * Gets a bearer token from the homeserver that the user can
       * present to a third party in order to prove their ownership
-@@ -2543,6 +2558,8 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
+@@ -2543,6 +2556,8 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
          list: FeatureSupport;
          fwdPagination: FeatureSupport;
      }>;
@@ -117,7 +108,7 @@ index 23a753a..08c6dc3 100644
      /**
       * Get if lazy loading members is being used.
       * @returns Whether or not members are lazy loaded by this client
-@@ -2838,7 +2855,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
+@@ -2838,7 +2853,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
       * @returns Promise which resolves to an object containing the event.
       * @returns Rejects: with an error response.
       */
@@ -126,7 +117,7 @@ index 23a753a..08c6dc3 100644
      /**
       * @param includeMembership - the membership type to include in the response
       * @param excludeMembership - the membership type to exclude from the response
-@@ -3241,7 +3258,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
+@@ -3241,7 +3256,7 @@ export declare class MatrixClient extends TypedEventEmitter<EmittedEvents, Clien
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -136,7 +127,7 @@ index 23a753a..08c6dc3 100644
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index d1cbfe6..2aecfae 100644
+index d1cbfe6..e1e7618 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -333,19 +324,7 @@ index d1cbfe6..2aecfae 100644
      if (!this.clientRunning) return; // already stopped
  
      this.logger.debug("stopping MatrixClient");
-@@ -1008,6 +1084,11 @@ export class MatrixClient extends TypedEventEmitter {
-     return this.syncApi?.retryImmediately() ?? false;
-   }
- 
-+  /** Wait for an applied, caught-up sync requested after this call. False if cancelled or sync stops. */
-+  requestFreshSync(signal) {
-+    return this.syncApi?.requestFreshSync(signal) ?? Promise.resolve(false);
-+  }
-+
-   /**
-    * Return the global notification EventTimelineSet, if any
-    *
-@@ -3471,20 +3552,20 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3471,20 +3547,20 @@ export class MatrixClient extends TypedEventEmitter {
      // events_after is already backwards; events_before is forwards.
      ...res.events_after.reverse().map(mapper), event, ...res.events_before.map(mapper)];
  
@@ -372,7 +351,7 @@ index d1cbfe6..2aecfae 100644
      unknownRelations.forEach(event => timelineSet.relations.aggregateChildEvent(event));
  
      // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
-@@ -3527,31 +3608,36 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3527,31 +3603,36 @@ export class MatrixClient extends TypedEventEmitter {
            from: res.end,
            recurse: recurse || undefined
          });
@@ -418,7 +397,7 @@ index d1cbfe6..2aecfae 100644
  
          // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
          // timeline) - so check the room's index again. On the other hand, there's no guarantee the event ended up
-@@ -3592,12 +3678,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3592,12 +3673,14 @@ export class MatrixClient extends TypedEventEmitter {
          // summaries.
          const timeline = timelineSet.getLiveTimeline();
          timeline.getState(EventTimeline.BACKWARDS).setUnknownStateEvents(res.state.map(mapper));
@@ -436,7 +415,7 @@ index d1cbfe6..2aecfae 100644
          timeline.setPaginationToken(null, Direction.Forward);
          this.processAggregatedTimelineEvents(timelineSet.room, events);
          return timeline;
-@@ -3748,10 +3836,19 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3748,10 +3831,19 @@ export class MatrixClient extends TypedEventEmitter {
     *    events and we reached either end of the timeline; else true.
     */
    paginateEventTimeline(eventTimeline, opts) {
@@ -459,7 +438,7 @@ index d1cbfe6..2aecfae 100644
  
      // TODO: we should implement a backoff (as per scrollback()) to deal more
      // nicely with HTTP errors.
-@@ -3764,6 +3861,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3764,6 +3856,7 @@ export class MatrixClient extends TypedEventEmitter {
      }
      const dir = backwards ? EventTimeline.BACKWARDS : EventTimeline.FORWARDS;
      const token = eventTimeline.getPaginationToken(dir);
@@ -467,7 +446,7 @@ index d1cbfe6..2aecfae 100644
      const pendingRequest = eventTimeline.paginationRequests[dir];
      if (pendingRequest) {
        // already a request in progress - return the existing promise
-@@ -3782,6 +3880,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3782,6 +3875,7 @@ export class MatrixClient extends TypedEventEmitter {
          params.from = token;
        }
        promise = this.http.authedRequest(Method.Get, path, params).then(async res => {
@@ -475,7 +454,7 @@ index d1cbfe6..2aecfae 100644
          const token = res.next_token;
          const matrixEvents = [];
          res.notifications = res.notifications.filter(noUnsafeEventProps);
-@@ -3798,7 +3897,6 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3798,7 +3892,6 @@ export class MatrixClient extends TypedEventEmitter {
  
          // No need to partition events for threads here, everything lives
          // in the notification timeline set
@@ -483,7 +462,7 @@ index d1cbfe6..2aecfae 100644
          timelineSet.addEventsToTimeline(matrixEvents, backwards, false, eventTimeline, token);
          this.processAggregatedTimelineEvents(timelineSet.room, matrixEvents);
  
-@@ -3821,17 +3919,21 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3821,17 +3914,21 @@ export class MatrixClient extends TypedEventEmitter {
          throw new Error("Cannot paginate threads forwards without server-side support for MSC 3715");
        }
        promise = this.createThreadListMessagesRequest(eventTimeline.getRoomId(), token, opts.limit, dir, threadListType, eventTimeline.getFilter()).then(res => {
@@ -509,7 +488,7 @@ index d1cbfe6..2aecfae 100644
  
          // if we've hit the end of the timeline, we need to stop trying to
          // paginate. We need to keep the 'forwards' token though, to make sure
-@@ -3849,40 +3951,57 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3849,40 +3946,57 @@ export class MatrixClient extends TypedEventEmitter {
        if (!room) {
          throw new Error("Unknown room " + eventTimeline.getRoomId());
        }
@@ -576,7 +555,7 @@ index d1cbfe6..2aecfae 100644
        }).finally(() => {
          eventTimeline.paginationRequests[dir] = null;
        });
-@@ -3892,6 +4011,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3892,6 +4006,7 @@ export class MatrixClient extends TypedEventEmitter {
          throw new Error("Unknown room " + eventTimeline.getRoomId());
        }
        promise = this.createMessagesRequest(eventTimeline.getRoomId(), token, opts.limit, dir, eventTimeline.getFilter()).then(res => {
@@ -584,7 +563,7 @@ index d1cbfe6..2aecfae 100644
          if (res.state) {
            const roomState = eventTimeline.getState(dir);
            const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -3899,9 +4019,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3899,9 +4014,8 @@ export class MatrixClient extends TypedEventEmitter {
          }
          const token = res.end;
          const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
@@ -595,7 +574,7 @@ index d1cbfe6..2aecfae 100644
          this.processAggregatedTimelineEvents(room, timelineEvents);
          this.processThreadRoots(room, timelineEvents.filter(it => it.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)), false);
          unknownRelations.forEach(event => room.relations.aggregateChildEvent(event));
-@@ -3910,10 +4029,10 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3910,10 +4024,10 @@ export class MatrixClient extends TypedEventEmitter {
          // if we've hit the end of the timeline, we need to stop trying to
          // paginate. We need to keep the 'forwards' token though, to make sure
          // we can recover from gappy syncs.
@@ -608,7 +587,7 @@ index d1cbfe6..2aecfae 100644
        }).finally(() => {
          eventTimeline.paginationRequests[dir] = null;
        });
-@@ -4401,11 +4520,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4401,11 +4515,11 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to a Filter object.
     * @returns Rejects: with an error response.
     */
@@ -622,7 +601,7 @@ index d1cbfe6..2aecfae 100644
        // persist the filter
        const filter = Filter.fromJson(this.credentials.userId, response.filter_id, content);
        this.store.storeFilter(filter);
-@@ -4422,7 +4541,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4422,7 +4536,7 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves: a Filter object
     * @returns Rejects: with an error response.
     */
@@ -631,7 +610,7 @@ index d1cbfe6..2aecfae 100644
      if (allowCached) {
        const filter = this.store.getFilter(userId, filterId);
        if (filter) {
-@@ -4433,7 +4552,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4433,7 +4547,7 @@ export class MatrixClient extends TypedEventEmitter {
        $userId: userId,
        $filterId: filterId
      });
@@ -640,7 +619,7 @@ index d1cbfe6..2aecfae 100644
        // persist the filter
        const filter = Filter.fromJson(userId, filterId, response);
        this.store.storeFilter(filter);
-@@ -4444,13 +4563,13 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4444,13 +4558,13 @@ export class MatrixClient extends TypedEventEmitter {
    /**
     * @returns Filter ID
     */
@@ -656,7 +635,7 @@ index d1cbfe6..2aecfae 100644
          if (existingFilter) {
            const oldDef = existingFilter.getDefinition();
            const newDef = filter.getDefinition();
-@@ -4482,7 +4601,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4482,7 +4596,7 @@ export class MatrixClient extends TypedEventEmitter {
      }
  
      // create a new filter
@@ -665,7 +644,7 @@ index d1cbfe6..2aecfae 100644
      this.store.setFilterIdByName(filterName, createdFilter.filterId);
      return createdFilter.filterId;
    }
-@@ -4902,18 +5021,28 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4902,18 +5016,28 @@ export class MatrixClient extends TypedEventEmitter {
        return this.serverVersionsPromise;
      }
  
@@ -701,7 +680,7 @@ index d1cbfe6..2aecfae 100644
    }
  
    /**
-@@ -4958,27 +5087,32 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4958,27 +5082,32 @@ export class MatrixClient extends TypedEventEmitter {
      return unstableFeatures && !!unstableFeatures[`io.element.e2ee_forced.${versionsPresetName}`];
    }
    async doesServerSupportThread() {
@@ -755,7 +734,7 @@ index d1cbfe6..2aecfae 100644
    }
  
    /**
-@@ -5025,7 +5159,10 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5025,7 +5154,10 @@ export class MatrixClient extends TypedEventEmitter {
      dir: Direction.Backward
    }) {
      const fetchedEventType = eventType ? this.getEncryptedIfNeededEventType(roomId, eventType) : null;
@@ -767,7 +746,7 @@ index d1cbfe6..2aecfae 100644
      const mapper = this.getEventMapper();
      const originalEvent = eventResult ? mapper(eventResult) : undefined;
      let events = result.chunk.map(mapper);
-@@ -5502,7 +5639,12 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5502,7 +5634,12 @@ export class MatrixClient extends TypedEventEmitter {
    fetchRelations(roomId, eventId, relationType, eventType, opts = {
      dir: Direction.Backward
    }) {
@@ -781,7 +760,7 @@ index d1cbfe6..2aecfae 100644
      if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
        params = replaceParam("dir", "org.matrix.msc3715.dir", params);
      }
-@@ -5528,7 +5670,9 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5528,7 +5665,9 @@ export class MatrixClient extends TypedEventEmitter {
        $eventType: eventType
      });
      return this.http.authedRequest(Method.Get, path, undefined, undefined, {
@@ -792,7 +771,7 @@ index d1cbfe6..2aecfae 100644
      });
    }
  
-@@ -5549,12 +5693,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5549,12 +5688,14 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to an object containing the event.
     * @returns Rejects: with an error response.
     */
@@ -809,7 +788,7 @@ index d1cbfe6..2aecfae 100644
    }
  
    /**
-@@ -5647,7 +5793,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5647,5 +5788,6 @@ export class MatrixClient extends TypedEventEmitter {
      if (stateKey !== undefined) {
        path = utils.encodeUri(path + "/$stateKey", pathParams);
      }
@@ -817,9 +796,7 @@ index d1cbfe6..2aecfae 100644
 +    // MindRoom: serialize the post-encryption wire document, not a guarded reader view.
 +    return this.http.authedRequest(Method.Put, path, undefined, event.event.content || {}, opts);
    }
-   async encryptStateEventIfNeeded(event, room) {
-     if (!this.enableEncryptedStateEvents) {
-@@ -5762,7 +5909,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5762,7 +5904,7 @@ export class MatrixClient extends TypedEventEmitter {
          limit,
          since
        } = _ref2,
@@ -828,7 +805,7 @@ index d1cbfe6..2aecfae 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
-@@ -6355,8 +6502,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -6355,8 +6497,8 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to the push rules.
     * @returns Rejects: with an error response.
     */
@@ -839,7 +816,7 @@ index d1cbfe6..2aecfae 100644
        this.setPushRules(rules);
        return this.pushRules;
      });
-@@ -7311,7 +7458,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
+@@ -7311,7 +7453,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
    // if it's actually read. We therefore skip anything that isn't in the room. This isn't
    // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
    // remove this workaround.
@@ -4988,7 +4965,7 @@ index 97a0159..fbdc88f 100644
            logger.error("Error processing backup request for rust crypto-sdk", err);
            if (err instanceof MatrixError) {
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
-index 7de928a..07ad7c5 100644
+index 7de928a..0fe3fdc 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
 @@ -49,6 +49,9 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
@@ -5009,15 +4986,7 @@ index 7de928a..07ad7c5 100644
      /**
       * Implementation of {@link CryptoApi#getOwnDeviceKeys}.
       */
-@@ -149,6 +153,7 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
-      * @returns A map `{@link DeviceMap}`.
-      */
-     getUserDeviceInfo(userIds: string[], downloadUncached?: boolean): Promise<DeviceMap>;
-+    refreshDeviceIdentityKey(userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined>;
-     /**
-      * Get the device list for the given user from the olm machine
-      * @param userId - Rust SDK UserId
-@@ -452,7 +457,10 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
+@@ -452,7 +456,10 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
       * @param room - in which the event was received
       * @param event - encryption event to be processed
       */
@@ -5030,7 +4999,7 @@ index 7de928a..07ad7c5 100644
       *
       *
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
-index 53fc917..794b79f 100644
+index 53fc917..5e423c7 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 @@ -28,7 +28,7 @@ import { OutgoingRequestProcessor } from "./OutgoingRequestProcessor.js";
@@ -5134,7 +5103,7 @@ index 53fc917..794b79f 100644
    }
    async exportRoomKeys() {
      const raw = await this.olmMachine.exportRoomKeys(() => true);
-@@ -393,30 +424,50 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -393,26 +424,40 @@ export class RustCrypto extends TypedEventEmitter {
  
      // Convert RustSdkCryptoJs.UserId to a `Set<string>`
      const trackedUsers = new Set();
@@ -5182,17 +5151,7 @@ index 53fc917..794b79f 100644
      }
      return deviceMapByUserId;
    }
- 
-+  async refreshDeviceIdentityKey(userId, deviceId, signal) {
-+    signal.throwIfAborted();
-+    const query = this.getOlmMachineOrThrow().queryKeysForUsers([new RustSdkCryptoJs.UserId(userId)]);
-+    return this.outgoingRequestProcessor.refreshDeviceIdentityKey(query, userId, deviceId, signal);
-+  }
-+
-   /**
-    * Get the device list for the given user from the olm machine
-    * @param userId - Rust SDK UserId
-@@ -1429,7 +1480,14 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1429,7 +1474,14 @@ export class RustCrypto extends TypedEventEmitter {
              // received a new room key bundle that we might be able to download.
              if (isRoomKeyBundleMessage(parsedMessage)) {
                const roomId = parsedMessage.content.room_id;
@@ -5208,7 +5167,7 @@ index 53fc917..794b79f 100644
                // Only accept the key bundle if we joined the room less than 24 hours ago.
                if (!pendingDetails) {
                  this.logger.debug(`Not yet accepting key bundle for room where we are not awaiting a bundle: ${roomId}`);
-@@ -1470,16 +1528,46 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1470,16 +1522,46 @@ export class RustCrypto extends TypedEventEmitter {
     * @param room - in which the event was received
     * @param event - encryption event to be processed
     */
@@ -5226,12 +5185,12 @@ index 53fc917..794b79f 100644
        // Among other situations, this happens if the crypto state event is redacted.
 -      this.logger.warn(`Room ${room.roomId}: ignoring crypto event with invalid algorithm ${config.algorithm}`);
 +      this.logger.warn(`Room ${roomId}: ignoring crypto event with invalid algorithm ${algorithm}`);
-+      return;
-+    }
-+    if (fromCache) {
-+      if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
        return;
      }
++    if (fromCache) {
++      if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
++      return;
++    }
 +    // Initialize cached settings first in case Rust rejects the live event.
 +    const previous = this.ensureRoomCrypto(roomId);
 +    const apply = () => this.applyCryptoEvent(room, event);
@@ -5262,7 +5221,7 @@ index 53fc917..794b79f 100644
      if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
        this.logger.info("crypto Enabling state event encryption...");
        settings.encryptStateEvents = true;
-@@ -1493,6 +1581,7 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1493,6 +1575,7 @@ export class RustCrypto extends TypedEventEmitter {
        return;
      }
  
@@ -5270,7 +5229,7 @@ index 53fc917..794b79f 100644
      // If we got this far, the SDK found the event acceptable.
      // We need to either create or update the active RoomEncryptor.
      const existingEncryptor = this.roomEncryptors[room.roomId];
-@@ -1559,6 +1648,7 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1559,6 +1642,7 @@ export class RustCrypto extends TypedEventEmitter {
     * @param oldMembership - The previous membership state. Null if it's a new member.
     */
    onRoomMembership(event, member, oldMembership) {
@@ -5278,7 +5237,7 @@ index 53fc917..794b79f 100644
      const roomId = event.getRoomId();
  
      // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
-@@ -1568,12 +1658,15 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1568,12 +1652,15 @@ export class RustCrypto extends TypedEventEmitter {
          this.logger.error(`Error clearing room pending key bundle indicator for ${roomId}: ${e}`);
        });
      }
@@ -5299,7 +5258,7 @@ index 53fc917..794b79f 100644
    }
  
    /**
-@@ -1600,13 +1693,14 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1600,13 +1687,14 @@ export class RustCrypto extends TypedEventEmitter {
     * membership goes from `leave` to `leave`).
     */
    onRoomStateEvent(event, _state, _prevEvent) {
@@ -5315,7 +5274,7 @@ index 53fc917..794b79f 100644
      }
    }
  
-@@ -1748,6 +1842,8 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1748,6 +1836,8 @@ export class RustCrypto extends TypedEventEmitter {
        }
      }
  
@@ -5324,7 +5283,7 @@ index 53fc917..794b79f 100644
      // Important to call this after handling the secrets as good hygiene.
      await this.olmMachine.deleteSecretsFromInbox(name);
    }
-@@ -1854,6 +1950,11 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1854,6 +1944,11 @@ export class RustCrypto extends TypedEventEmitter {
      });
    }
  }
@@ -5336,7 +5295,7 @@ index 53fc917..794b79f 100644
  class EventDecryptor {
    constructor(logger, olmMachine, perSessionBackupDownloader) {
      /**
-@@ -1871,7 +1972,9 @@ class EventDecryptor {
+@@ -1871,7 +1966,9 @@ class EventDecryptor {
      // then, if the key turns up while decryption is in progress (and
      // decryption fails), we will schedule a retry.
      // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -5347,7 +5306,7 @@ index 53fc917..794b79f 100644
      let trustRequirement;
      switch (isolationMode.kind) {
        case DeviceIsolationModeKind.AllDevicesIsolationMode:
-@@ -1921,7 +2024,9 @@ class EventDecryptor {
+@@ -1921,7 +2018,9 @@ class EventDecryptor {
  
      // If the error looks like it might be recoverable from backup, queue up a request to try that.
      if (err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey || err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex) {
@@ -5899,17 +5858,10 @@ index 01f60ef..02ebe93 100644
          this.emitter.emit("degraded", e);
          try {
 diff --git a/node_modules/matrix-js-sdk/lib/sync.d.ts b/node_modules/matrix-js-sdk/lib/sync.d.ts
-index 974ac3f..012776e 100644
+index 974ac3f..f366a4a 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/sync.d.ts
-@@ -80,15 +80,19 @@ export declare class SyncApi {
-     private readonly syncOpts;
-     private _peekRoom;
-     private currentSyncRequest?;
-+    private freshSync?;
-+    private wakePoll?;
-     private abortController?;
-     private syncState;
+@@ -85,10 +85,12 @@ export declare class SyncApi {
      private syncStateData?;
      private catchingUp;
      private running;
@@ -5922,7 +5874,7 @@ index 974ac3f..012776e 100644
      private presence?;
      /**
       * Construct an entity which is able to sync with a homeserver.
-@@ -146,6 +150,7 @@ export declare class SyncApi {
+@@ -146,6 +148,7 @@ export declare class SyncApi {
       * this object.
       */
      getSyncStateData(): ISyncStateData | null;
@@ -5930,7 +5882,7 @@ index 974ac3f..012776e 100644
      recoverFromSyncStartupError(savedSyncPromise: Promise<void> | undefined, error: Error): Promise<void>;
      private shouldAbortSync;
      private getPushRules;
-@@ -162,6 +167,10 @@ export declare class SyncApi {
+@@ -162,6 +165,10 @@ export declare class SyncApi {
      private storeClientOptions;
      private getFilter;
      private savedSyncPromise?;
@@ -5941,16 +5893,7 @@ index 974ac3f..012776e 100644
      /**
       * Main entry point
       */
-@@ -176,6 +185,8 @@ export declare class SyncApi {
-      * @returns True if this resulted in a request being retried.
-      */
-     retryImmediately(): boolean;
-+    /** Wake the ordinary incremental sync, not a second sync stream. */
-+    requestFreshSync(signal: AbortSignal): Promise<boolean>;
-     /**
-      * Process a single set of cached sync data.
-      * @param savedSync - a saved sync that was persisted by a store. This
-@@ -194,6 +205,14 @@ export declare class SyncApi {
+@@ -194,6 +201,14 @@ export declare class SyncApi {
       */
      setPresence(presence?: SetPresence): void;
      private onSyncError;
@@ -6039,7 +5982,7 @@ index 10477ca13..23871db75 100644
      this.accumulateAccountData(syncResponse);
      this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..b177abe 100644
+index 3299c62..e91847e 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -6111,15 +6054,7 @@ index 3299c62..b177abe 100644
  export let SyncState = /*#__PURE__*/function (SyncState) {
    /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
     * times and are still failing. Or when we enounter a hard error like the
-@@ -121,32 +163,41 @@ export class SyncApi {
-     _defineProperty(this, "syncOpts", void 0);
-     _defineProperty(this, "_peekRoom", null);
-     _defineProperty(this, "currentSyncRequest", void 0);
-+    _defineProperty(this, "freshSync", void 0);
-+    _defineProperty(this, "wakePoll", void 0);
-     _defineProperty(this, "abortController", void 0);
-     _defineProperty(this, "syncState", null);
-     _defineProperty(this, "syncStateData", void 0);
+@@ -127,26 +169,33 @@ export class SyncApi {
      // additional data (eg. error object for failed sync)
      _defineProperty(this, "catchingUp", false);
      _defineProperty(this, "running", false);
@@ -6154,7 +6089,7 @@ index 3299c62..b177abe 100644
          return this.getPushRules(); // try again
        }
      });
-@@ -183,7 +234,9 @@ export class SyncApi {
+@@ -183,7 +232,9 @@ export class SyncApi {
          if (!this.opts.filter) {
            this.opts.filter = this.buildDefaultFilter();
          }
@@ -6165,7 +6100,7 @@ index 3299c62..b177abe 100644
        }
      });
      _defineProperty(this, "storeClientOptions", async () => {
-@@ -197,6 +250,7 @@ export class SyncApi {
+@@ -197,6 +248,7 @@ export class SyncApi {
        }
      });
      _defineProperty(this, "getFilter", async () => {
@@ -6173,7 +6108,7 @@ index 3299c62..b177abe 100644
        this.syncOpts.logger.debug("Getting filter...");
        let filter;
        if (this.opts.filter) {
-@@ -206,8 +260,9 @@ export class SyncApi {
+@@ -206,8 +258,9 @@ export class SyncApi {
        }
        let filterId;
        try {
@@ -6184,7 +6119,7 @@ index 3299c62..b177abe 100644
          this.syncOpts.logger.error("Getting filter failed", err);
          if (this.shouldAbortSync(err)) return {};
          // wait for saved sync to complete before doing anything else,
-@@ -222,6 +277,8 @@ export class SyncApi {
+@@ -222,6 +275,8 @@ export class SyncApi {
        };
      });
      _defineProperty(this, "savedSyncPromise", void 0);
@@ -6193,7 +6128,7 @@ index 3299c62..b177abe 100644
      /**
       * Event handler for the 'online' event
       * This event is generally unreliable and precise behaviour
-@@ -530,17 +587,27 @@ export class SyncApi {
+@@ -530,17 +585,27 @@ export class SyncApi {
    getSyncStateData() {
      return this.syncStateData ?? null;
    }
@@ -6222,7 +6157,7 @@ index 3299c62..b177abe 100644
    }
    shouldAbortSync(error) {
      if (error.errcode === "M_UNKNOWN_TOKEN") {
-@@ -554,10 +621,28 @@ export class SyncApi {
+@@ -554,10 +619,28 @@ export class SyncApi {
      }
      return false;
    }
@@ -6251,7 +6186,7 @@ index 3299c62..b177abe 100644
      this.running = true;
      this.abortController = new AbortController();
      globalThis.window?.addEventListener?.("online", this.onOnline, false);
-@@ -565,23 +650,11 @@ export class SyncApi {
+@@ -565,23 +648,11 @@ export class SyncApi {
        // no push rules for guests, no access to POST filter for guests.
        return this.doSync({});
      }
@@ -6280,7 +6215,7 @@ index 3299c62..b177abe 100644
  
      // We need to do one-off checks before we can begin the /sync loop.
      // These are:
-@@ -595,14 +668,17 @@ export class SyncApi {
+@@ -595,14 +666,17 @@ export class SyncApi {
      // take a while so if we set it going now, we can wait for it
      // to finish while we process our saved sync data.
      await this.getPushRules();
@@ -6299,7 +6234,7 @@ index 3299c62..b177abe 100644
  
      // reset the notifications timeline to prepare it to paginate from
      // the current point in time.
-@@ -623,11 +699,16 @@ export class SyncApi {
+@@ -623,11 +697,16 @@ export class SyncApi {
          firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
        }
  
@@ -6316,7 +6251,7 @@ index 3299c62..b177abe 100644
      }
  
      // Now wait for the saved sync to finish...
-@@ -644,6 +725,7 @@ export class SyncApi {
+@@ -644,6 +723,7 @@ export class SyncApi {
     */
    stop() {
      this.syncOpts.logger.debug("SyncApi.stop");
@@ -6324,13 +6259,7 @@ index 3299c62..b177abe 100644
      // It is necessary to check for the existance of
      // globalThis.window AND globalThis.window.removeEventListener.
      // Some platforms (e.g. React Native) register globalThis.window,
-@@ -651,10 +733,16 @@ export class SyncApi {
-     globalThis.window?.removeEventListener?.("online", this.onOnline, false);
-     this.running = false;
-     this.abortController?.abort();
-+    this.wakePoll?.();
-+    this.freshSync?.(false);
-     if (this.keepAliveTimer) {
+@@ -655,6 +735,10 @@ export class SyncApi {
        clearTimeout(this.keepAliveTimer);
        this.keepAliveTimer = undefined;
      }
@@ -6341,30 +6270,7 @@ index 3299c62..b177abe 100644
    }
  
    /**
-@@ -669,12 +757,30 @@ export class SyncApi {
-     this.startKeepAlives(0);
-     return true;
-   }
-+
-+  /** Wake the ordinary incremental sync, not a second sync stream. */
-+  requestFreshSync(signal) {
-+    if (!this.running || signal.aborted) return Promise.resolve(false);
-+    this.freshSync?.(false);
-+    const { promise, resolve } = Promise.withResolvers();
-+    const cancel = () => finish(false);
-+    const finish = (applied) => {
-+      signal.removeEventListener("abort", cancel);
-+      if (this.freshSync === finish) this.freshSync = undefined;
-+      resolve(applied);
-+    };
-+    this.freshSync = finish;
-+    signal.addEventListener("abort", cancel, { once: true });
-+    this.wakePoll?.();
-+    return promise;
-+  }
-+
-   /**
-    * Process a single set of cached sync data.
+@@ -674,7 +758,7 @@ export class SyncApi {
     * @param savedSync - a saved sync that was persisted by a store. This
     * should have been acquired via client.store.getSavedSync().
     */
@@ -6373,7 +6279,7 @@ index 3299c62..b177abe 100644
      this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
      const nextSyncToken = savedSync.nextBatch;
  
-@@ -695,10 +801,16 @@ export class SyncApi {
+@@ -695,10 +779,16 @@ export class SyncApi {
        }
      };
      try {
@@ -6391,46 +6297,7 @@ index 3299c62..b177abe 100644
      this.updateSyncState(SyncState.Prepared, syncEventData);
    }
  
-@@ -708,17 +820,33 @@ export class SyncApi {
-   async doSync(syncOptions) {
-     while (this.running) {
-       const syncToken = this.client.store.getSyncToken();
-+      const fresh = syncOptions.hasSyncedBefore ? this.freshSync : undefined;
-       let data;
-       try {
--        if (!this.currentSyncRequest) {
--          this.currentSyncRequest = this.doSyncRequest(syncOptions, syncToken);
-+        if (syncOptions.hasSyncedBefore) {
-+          const poll = new AbortController();
-+          const wake = Promise.withResolvers();
-+          this.wakePoll = () => {
-+            // Do not consume an old token, even if the transport ignores abort.
-+            wake.resolve(undefined);
-+            poll.abort();
-+          };
-+          if (fresh) this.catchingUp = true; // Drain queued to-device messages with timeout=0.
-+          data = await Promise.race([this.doSyncRequest(syncOptions, syncToken, poll.signal), wake.promise]);
-+        } else {
-+          this.currentSyncRequest ??= this.doSyncRequest(syncOptions, syncToken);
-+          data = await this.currentSyncRequest;
-         }
--        data = await this.currentSyncRequest;
-+        if (!data) continue;
-       } catch (e) {
--        const abort = await this.onSyncError(e);
--        if (abort) return;
-+        this.wakePoll = undefined;
-+        if (await this.onSyncError(e)) {
-+          this.freshSync?.(false);
-+          return;
-+        }
-         continue;
-       } finally {
-+        this.wakePoll = undefined;
-         this.currentSyncRequest = undefined;
-       }
- 
-@@ -737,9 +865,19 @@ export class SyncApi {
+@@ -737,6 +827,15 @@ export class SyncApi {
        try {
          await this.processSyncResponse(syncEventData, data);
        } catch (e) {
@@ -6446,21 +6313,7 @@ index 3299c62..b177abe 100644
          // log the exception with stack if we have it, else fall back
          // to the plain description
          this.syncOpts.logger.error("Caught /sync error", e);
-+        this.freshSync?.(false);
- 
-         // Emit the exception for client handling
-         this.client.emit(ClientEvent.SyncUnexpectedError, e);
-@@ -766,6 +904,9 @@ export class SyncApi {
- 
-       // keep emitting SYNCING -> SYNCING for clients who want to do bulk updates
-       this.updateSyncState(SyncState.Syncing, syncEventData);
-+      if (fresh && fresh === this.freshSync && syncEventData.nextSyncToken && !syncEventData.catchingUp) {
-+        fresh(true);
-+      }
-       if (this.client.store.wantsSave()) {
-         // tell databases that everything is now in a consistent state and can be saved.
-         await this.client.store.save();
-@@ -773,18 +914,14 @@ export class SyncApi {
+@@ -773,11 +872,7 @@ export class SyncApi {
      }
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -6472,17 +6325,8 @@ index 3299c62..b177abe 100644
 +      if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
      }
    }
--  doSyncRequest(syncOptions, syncToken) {
-+  doSyncRequest(syncOptions, syncToken, signal = this.abortController?.signal) {
-     const qps = this.getSyncParams(syncOptions, syncToken);
-     return this.client.http.authedRequest(Method.Get, "/sync", qps, undefined, {
-       localTimeoutMs: qps.timeout + BUFFER_PERIOD_MS,
--      abortSignal: this.abortController?.signal
-+      abortSignal: signal
-     });
-   }
-   getSyncParams(syncOptions, syncToken) {
-@@ -846,11 +983,7 @@ export class SyncApi {
+   doSyncRequest(syncOptions, syncToken) {
+@@ -846,11 +941,7 @@ export class SyncApi {
    async onSyncError(err) {
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -6495,7 +6339,7 @@ index 3299c62..b177abe 100644
        return true; // abort
      }
      this.syncOpts.logger.error("/sync error %s", err);
-@@ -873,7 +1006,14 @@ export class SyncApi {
+@@ -873,7 +964,14 @@ export class SyncApi {
      this.updateSyncState(this.failedSyncCount >= FAILED_SYNC_ERROR_THRESHOLD ? SyncState.Error : SyncState.Reconnecting, {
        error: err
      });
@@ -6511,7 +6355,7 @@ index 3299c62..b177abe 100644
  
      // Only emit CATCHUP if we detected a connectivity error: if we didn't,
      // it's quite likely the sync will fail again for the same reason and we
-@@ -887,6 +1027,56 @@ export class SyncApi {
+@@ -887,6 +985,54 @@ export class SyncApi {
      return false;
    }
  
@@ -6545,13 +6389,11 @@ index 3299c62..b177abe 100644
 +    } catch (e) {
 +      if (changes.toDeviceEvents.length === 0) {
 +        this.syncOpts.logger.error("Error passing sync changes to the crypto layer", e);
-+        this.freshSync?.(false);
 +        return [];
 +      }
 +      if (this.toDeviceFailures < TO_DEVICE_RETRY_LIMIT) throw new ToDeviceProcessingError(e);
 +      // Retrying did not help: apply the rest of the response rather than stall sync.
 +      this.syncOpts.logger.error("Dropping to-device messages the crypto layer could not process", e);
-+      this.freshSync?.(false);
 +      this.client.emit(ClientEvent.SyncUnexpectedError, e);
 +      // The server does not report this response's device list changes and key counts again.
 +      try {
@@ -6568,7 +6410,7 @@ index 3299c62..b177abe 100644
    /**
     * Process data returned from a sync response and propagate it
     * into the model objects
-@@ -894,9 +1084,27 @@ export class SyncApi {
+@@ -894,9 +1040,27 @@ export class SyncApi {
     * @param syncEventData - Object containing sync tokens associated with this sync
     * @param data - The response from /sync
     */
@@ -6597,7 +6439,7 @@ index 3299c62..b177abe 100644
      // data looks like:
      // {
      //    next_batch: $token,
-@@ -1009,25 +1217,8 @@ export class SyncApi {
+@@ -1009,25 +1173,8 @@ export class SyncApi {
        }
      }
  
@@ -6625,7 +6467,7 @@ index 3299c62..b177abe 100644
      if (toDeviceEvents.length === 0) {
        // no more to-device events: we can stop polling with a short timeout.
        this.catchingUp = false;
-@@ -1075,7 +1266,7 @@ export class SyncApi {
+@@ -1075,7 +1222,7 @@ export class SyncApi {
      }));
  
      // Handle joins
@@ -6634,7 +6476,7 @@ index 3299c62..b177abe 100644
        const room = joinObj.room;
        const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
        const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1084,7 +1275,9 @@ export class SyncApi {
+@@ -1084,7 +1231,9 @@ export class SyncApi {
        // room::decryptCriticalEvent is in charge of decrypting all the events
        // required for a client to function properly
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -6645,7 +6487,7 @@ index 3299c62..b177abe 100644
        const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
        const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1120,6 +1313,10 @@ export class SyncApi {
+@@ -1120,6 +1269,10 @@ export class SyncApi {
          }
        }
        const unreadThreadNotifications = joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName];
@@ -6656,7 +6498,7 @@ index 3299c62..b177abe 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1160,9 +1357,12 @@ export class SyncApi {
+@@ -1160,9 +1313,12 @@ export class SyncApi {
          // which we'll try to paginate but not get any new events (which
          // will stop us linking the empty timeline into the chain).
          //
@@ -6670,7 +6512,7 @@ index 3299c62..b177abe 100644
              this.syncOpts.logger.debug(`Already have event ${eventId} in limited sync - not resetting`);
              limited = false;
  
-@@ -1199,7 +1399,7 @@ export class SyncApi {
+@@ -1199,7 +1355,7 @@ export class SyncApi {
        if (this.syncOpts.cryptoCallbacks) {
          for (const e of eventsFormingFinalState) {
            if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -6679,7 +6521,7 @@ index 3299c62..b177abe 100644
            }
          }
        }
-@@ -1208,8 +1408,10 @@ export class SyncApi {
+@@ -1208,8 +1364,10 @@ export class SyncApi {
        // events we need them immediately, so we handle them here. Specifically, consumers
        // (e.g. Element Web) expect state events to be unencrypted upon receipt.
        for (const ev of timelineEvents.filter(ev => ev.isState())) {
@@ -6690,18 +6532,15 @@ index 3299c62..b177abe 100644
        try {
          if ("org.matrix.msc4222.state_after" in joinObj) {
            await this.injectRoomEvents(room, undefined, stateAfterEvents, timelineEvents, syncEventData.fromCache);
-@@ -1218,8 +1420,10 @@ export class SyncApi {
-         }
-       } catch (e) {
+@@ -1220,6 +1378,7 @@ export class SyncApi {
          this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
-+        this.freshSync?.(false);
        }
  
 +      if (syncEventData.fromCache && this.stopped) return;
        // set summary after processing events,
        // because it will trigger a name calculation
        // which needs the room state to be up to date
-@@ -1252,12 +1456,10 @@ export class SyncApi {
+@@ -1252,12 +1411,10 @@ export class SyncApi {
        // this fires a couple of times for some events. (eg state events are in the timeline and the state)
        // should this get a sync section as an additional event emission param (e, syncSection))?
        stateEvents.forEach(emitEvent);
@@ -6718,7 +6557,7 @@ index 3299c62..b177abe 100644
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
-@@ -1269,7 +1471,22 @@ export class SyncApi {
+@@ -1269,7 +1426,22 @@ export class SyncApi {
        // And decrypt all events after the recorded read receipt to ensure an accurate
        // notification count
        room.decryptCriticalEvents();
@@ -6742,7 +6581,7 @@ index 3299c62..b177abe 100644
  
      // Handle leaves (e.g. kicked rooms)
      await Promise.all(leaveRooms.map(async leaveObj => {
-@@ -1357,6 +1574,8 @@ export class SyncApi {
+@@ -1357,6 +1529,8 @@ export class SyncApi {
      }
      if (!this.connectionReturnedResolvers) {
        this.connectionReturnedResolvers = Promise.withResolvers();
@@ -6751,7 +6590,7 @@ index 3299c62..b177abe 100644
      }
      return this.connectionReturnedResolvers.promise;
    }
-@@ -1371,17 +1590,10 @@ export class SyncApi {
+@@ -1371,17 +1545,10 @@ export class SyncApi {
     * @param connDidFail - True if a connectivity failure has been detected. Optional.
     */
    pokeKeepAlive(connDidFail = false) {
@@ -6772,7 +6611,7 @@ index 3299c62..b177abe 100644
        clearTimeout(this.keepAliveTimer);
        if (this.connectionReturnedResolvers) {
          this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1394,12 +1606,15 @@ export class SyncApi {
+@@ -1394,12 +1561,15 @@ export class SyncApi {
      // data
      {
        prefix: "",
@@ -6825,7 +6664,7 @@ index aa04137..f403bb1 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 994f4ca..d707b4c 100644
+index 994f4ca..81837f5 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -7057,19 +6896,7 @@ index 994f4ca..d707b4c 100644
  
          if (!this.clientRunning) return; // already stopped
  
-@@ -1975,6 +2061,11 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
-         return this.syncApi?.retryImmediately() ?? false;
-     }
- 
-+    /** Wait for an applied, caught-up sync requested after this call. False if cancelled or sync stops. */
-+    public requestFreshSync(signal: AbortSignal): Promise<boolean> {
-+        return this.syncApi?.requestFreshSync(signal) ?? Promise.resolve(false);
-+    }
-+
-     /**
-      * Return the global notification EventTimelineSet, if any
-      *
-@@ -4933,21 +5024,25 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4933,21 +5019,25 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              ...res.events_before.map(mapper),
          ];
  
@@ -7101,7 +6928,7 @@ index 994f4ca..d707b4c 100644
          unknownRelations.forEach((event) => timelineSet.relations.aggregateChildEvent(event));
  
          // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
-@@ -5004,6 +5099,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5004,6 +5094,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      null,
                      { dir: Direction.Forward, from: res.end, recurse: recurse || undefined },
                  );
@@ -7112,7 +6939,7 @@ index 994f4ca..d707b4c 100644
                  const events = [
                      // Order events from most recent to oldest (reverse-chronological).
                      // We start with the last event, since that's the point at which we have known state.
-@@ -5013,27 +5112,34 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5013,27 +5107,34 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      ...resOlder.chunk.filter(getRelationsThreadFilter(thread.id)).map(mapper),
                  ];
  
@@ -7155,7 +6982,7 @@ index 994f4ca..d707b4c 100644
  
                  // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
                  // timeline) - so check the room's index again. On the other hand, there's no guarantee the event ended up
-@@ -5083,12 +5189,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5083,12 +5184,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  const timeline = timelineSet.getLiveTimeline();
                  timeline.getState(EventTimeline.BACKWARDS)!.setUnknownStateEvents(res.state.map(mapper));
  
@@ -7173,7 +7000,7 @@ index 994f4ca..d707b4c 100644
                  timeline.setPaginationToken(null, Direction.Forward);
                  this.processAggregatedTimelineEvents(timelineSet.room, events);
  
-@@ -5285,10 +5393,20 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5285,10 +5388,20 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       *    events and we reached either end of the timeline; else true.
       */
      public paginateEventTimeline(eventTimeline: EventTimeline, opts: IPaginateOpts): Promise<boolean> {
@@ -7197,7 +7024,7 @@ index 994f4ca..d707b4c 100644
  
          // TODO: we should implement a backoff (as per scrollback()) to deal more
          // nicely with HTTP errors.
-@@ -5304,6 +5422,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5304,6 +5417,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          const dir = backwards ? EventTimeline.BACKWARDS : EventTimeline.FORWARDS;
  
          const token = eventTimeline.getPaginationToken(dir);
@@ -7205,7 +7032,7 @@ index 994f4ca..d707b4c 100644
          const pendingRequest = eventTimeline.paginationRequests[dir];
  
          if (pendingRequest) {
-@@ -5329,6 +5448,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5329,6 +5443,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              promise = this.http
                  .authedRequest<INotificationsResponse>(Method.Get, path, params)
                  .then(async (res) => {
@@ -7213,7 +7040,7 @@ index 994f4ca..d707b4c 100644
                      const token = res.next_token;
                      const matrixEvents: MatrixEvent[] = [];
  
-@@ -5348,7 +5468,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5348,7 +5463,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
  
                      // No need to partition events for threads here, everything lives
                      // in the notification timeline set
@@ -7221,7 +7048,7 @@ index 994f4ca..d707b4c 100644
                      timelineSet.addEventsToTimeline(matrixEvents, backwards, false, eventTimeline, token);
                      this.processAggregatedTimelineEvents(timelineSet.room, matrixEvents);
  
-@@ -5382,6 +5501,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5382,6 +5496,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  eventTimeline.getFilter(),
              )
                  .then((res) => {
@@ -7229,7 +7056,7 @@ index 994f4ca..d707b4c 100644
                      if (res.state) {
                          const roomState = eventTimeline.getState(dir)!;
                          const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -5389,12 +5509,15 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5389,12 +5504,15 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      }
  
                      const token = res.end;
@@ -7249,7 +7076,7 @@ index 994f4ca..d707b4c 100644
  
                      // if we've hit the end of the timeline, we need to stop trying to
                      // paginate. We need to keep the 'forwards' token though, to make sure
-@@ -5414,14 +5537,17 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5414,14 +5532,17 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  throw new Error("Unknown room " + eventTimeline.getRoomId());
              }
  
@@ -7267,7 +7094,7 @@ index 994f4ca..d707b4c 100644
                      const mapper = this.getEventMapper();
                      const matrixEvents = res.chunk
                          .filter(noUnsafeEventProps)
-@@ -5431,6 +5557,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5431,6 +5552,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      // Process latest events first
                      for (const event of matrixEvents.slice().reverse()) {
                          await thread?.processEvent(event);
@@ -7275,7 +7102,7 @@ index 994f4ca..d707b4c 100644
                          const sender = event.getSender()!;
                          if (!backwards || thread?.getEventReadUpTo(sender) === null) {
                              room.addLocalEchoReceipt(sender, event, ReceiptType.Read);
-@@ -5439,23 +5566,31 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5439,23 +5561,31 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
  
                      const newToken = res.next_batch;
  
@@ -7317,7 +7144,7 @@ index 994f4ca..d707b4c 100644
                  })
                  .finally(() => {
                      eventTimeline.paginationRequests[dir] = null;
-@@ -5474,6 +5609,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5474,6 +5604,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  eventTimeline.getFilter(),
              )
                  .then((res) => {
@@ -7325,7 +7152,7 @@ index 994f4ca..d707b4c 100644
                      if (res.state) {
                          const roomState = eventTimeline.getState(dir)!;
                          const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -5482,9 +5618,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5482,9 +5613,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      const token = res.end;
                      const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
  
@@ -7336,7 +7163,7 @@ index 994f4ca..d707b4c 100644
                      this.processAggregatedTimelineEvents(room, timelineEvents);
                      this.processThreadRoots(
                          room,
-@@ -5498,10 +5633,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5498,10 +5628,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      // if we've hit the end of the timeline, we need to stop trying to
                      // paginate. We need to keep the 'forwards' token though, to make sure
                      // we can recover from gappy syncs.
@@ -7349,7 +7176,7 @@ index 994f4ca..d707b4c 100644
                  })
                  .finally(() => {
                      eventTimeline.paginationRequests[dir] = null;
-@@ -6068,11 +6203,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6068,11 +6198,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to a Filter object.
       * @returns Rejects: with an error response.
       */
@@ -7366,7 +7193,7 @@ index 994f4ca..d707b4c 100644
              // persist the filter
              const filter = Filter.fromJson(this.credentials.userId, response.filter_id, content);
              this.store.storeFilter(filter);
-@@ -6089,7 +6227,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6089,7 +6222,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves: a Filter object
       * @returns Rejects: with an error response.
       */
@@ -7380,7 +7207,7 @@ index 994f4ca..d707b4c 100644
          if (allowCached) {
              const filter = this.store.getFilter(userId, filterId);
              if (filter) {
-@@ -6102,7 +6245,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6102,7 +6240,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              $filterId: filterId,
          });
  
@@ -7389,7 +7216,7 @@ index 994f4ca..d707b4c 100644
              // persist the filter
              const filter = Filter.fromJson(userId, filterId, response);
              this.store.storeFilter(filter);
-@@ -6113,14 +6256,18 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6113,14 +6251,18 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
      /**
       * @returns Filter ID
       */
@@ -7410,7 +7237,7 @@ index 994f4ca..d707b4c 100644
                  if (existingFilter) {
                      const oldDef = existingFilter.getDefinition();
                      const newDef = filter.getDefinition();
-@@ -6154,7 +6301,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6154,7 +6296,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          }
  
          // create a new filter
@@ -7419,7 +7246,7 @@ index 994f4ca..d707b4c 100644
  
          this.store.setFilterIdByName(filterName, createdFilter.filterId);
          return createdFilter.filterId!;
-@@ -6659,22 +6806,32 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6659,22 +6801,32 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              return this.serverVersionsPromise;
          }
  
@@ -7459,7 +7286,7 @@ index 994f4ca..d707b4c 100644
      }
  
      /**
-@@ -6725,37 +6882,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6725,37 +6877,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          list: FeatureSupport;
          fwdPagination: FeatureSupport;
      }> {
@@ -7517,7 +7344,7 @@ index 994f4ca..d707b4c 100644
      }
  
      /**
-@@ -6812,7 +6960,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6812,7 +6955,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
      }> {
          const fetchedEventType = eventType ? this.getEncryptedIfNeededEventType(roomId, eventType) : null;
          const [eventResult, result] = await Promise.all([
@@ -7526,7 +7353,7 @@ index 994f4ca..d707b4c 100644
              this.fetchRelations(roomId, eventId, relationType, fetchedEventType, opts),
          ]);
          const mapper = this.getEventMapper();
-@@ -7327,7 +7475,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7327,7 +7470,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          eventType?: EventType | string | null,
          opts: IRelationsRequestOpts = { dir: Direction.Backward },
      ): Promise<IRelationsResponse> {
@@ -7536,7 +7363,7 @@ index 994f4ca..d707b4c 100644
          if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
              params = replaceParam("dir", "org.matrix.msc3715.dir", params);
          }
-@@ -7356,6 +7505,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7356,6 +7500,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          });
          return this.http.authedRequest(Method.Get, path, undefined, undefined, {
              prefix: ClientPrefix.V1,
@@ -7545,7 +7372,7 @@ index 994f4ca..d707b4c 100644
          });
      }
  
-@@ -7374,12 +7525,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7374,12 +7520,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to an object containing the event.
       * @returns Rejects: with an error response.
       */
@@ -7567,7 +7394,7 @@ index 994f4ca..d707b4c 100644
      }
  
      /**
-@@ -7487,7 +7645,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7487,5 +7640,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          if (stateKey !== undefined) {
              path = utils.encodeUri(path + "/$stateKey", pathParams);
          }
@@ -7575,9 +7402,7 @@ index 994f4ca..d707b4c 100644
 +        // MindRoom: serialize the post-encryption wire document, not a guarded reader view.
 +        return this.http.authedRequest(Method.Put, path, undefined, event.event.content || {}, opts);
      }
- 
-     private async encryptStateEventIfNeeded(event: MatrixEvent, room?: Room): Promise<void> {
-@@ -8252,8 +8411,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8252,8 +8406,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -7588,7 +7413,7 @@ index 994f4ca..d707b4c 100644
              this.setPushRules(rules);
              return this.pushRules!;
          });
-@@ -9390,7 +9549,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
+@@ -9390,7 +9544,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
      // if it's actually read. We therefore skip anything that isn't in the room. This isn't
      // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
      // remove this workaround.
@@ -11390,7 +11215,7 @@ index 684c083..b5b9263 100644
                      logger.error("Error processing backup request for rust crypto-sdk", err);
                      if (err instanceof MatrixError) {
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
-index 3904a9d..d0bef8f 100644
+index 3904a9d..f758fcf 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 +++ b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 @@ -74,7 +74,7 @@ import {
@@ -11516,7 +11341,7 @@ index 3904a9d..d0bef8f 100644
          const untrackedUsers: Set<string> = new Set();
  
          for (const userId of userIds) {
-@@ -569,24 +599,41 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -569,19 +599,30 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              // (NB: this is probably ok even if we race with a leave event such that we stop tracking the user's
              // devices: the rust-sdk will return the last-known device list, which will be good enough.)
              if (trackedUsers.has(userId)) {
@@ -11553,18 +11378,7 @@ index 3904a9d..d0bef8f 100644
          }
  
          return deviceMapByUserId;
-     }
- 
-+    public async refreshDeviceIdentityKey(userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined> {
-+        signal.throwIfAborted();
-+        const query = this.getOlmMachineOrThrow().queryKeysForUsers([new RustSdkCryptoJs.UserId(userId)]);
-+        return this.outgoingRequestProcessor.refreshDeviceIdentityKey(query, userId, deviceId, signal);
-+    }
-+
-     /**
-      * Get the device list for the given user from the olm machine
-      * @param userId - Rust SDK UserId
-@@ -1781,9 +1828,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1781,9 +1822,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
                      // received a new room key bundle that we might be able to download.
                      if (isRoomKeyBundleMessage(parsedMessage)) {
                          const roomId = parsedMessage.content.room_id;
@@ -11584,7 +11398,7 @@ index 3904a9d..d0bef8f 100644
                          // Only accept the key bundle if we joined the room less than 24 hours ago.
                          if (!pendingDetails) {
                              this.logger.debug(
-@@ -1832,17 +1886,50 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1832,17 +1880,50 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * @param room - in which the event was received
       * @param event - encryption event to be processed
       */
@@ -11643,7 +11457,7 @@ index 3904a9d..d0bef8f 100644
  
          if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
              this.logger.info("crypto Enabling state event encryption...");
-@@ -1858,6 +1945,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1858,6 +1939,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              return;
          }
  
@@ -11651,7 +11465,7 @@ index 3904a9d..d0bef8f 100644
          // If we got this far, the SDK found the event acceptable.
          // We need to either create or update the active RoomEncryptor.
          const existingEncryptor = this.roomEncryptors[room.roomId];
-@@ -1943,6 +2031,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1943,6 +2025,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * @param oldMembership - The previous membership state. Null if it's a new member.
       */
      public onRoomMembership(event: MatrixEvent, member: RoomMember, oldMembership?: string): void {
@@ -11659,7 +11473,7 @@ index 3904a9d..d0bef8f 100644
          const roomId = event.getRoomId()!;
  
          // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
-@@ -1957,12 +2046,15 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1957,12 +2040,15 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              });
          }
  
@@ -11680,7 +11494,7 @@ index 3904a9d..d0bef8f 100644
      }
  
      /**
-@@ -1989,6 +2081,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1989,6 +2075,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * membership goes from `leave` to `leave`).
       */
      public onRoomStateEvent(event: MatrixEvent, _state: RoomState, _prevEvent: MatrixEvent | null): void {
@@ -11688,7 +11502,7 @@ index 3904a9d..d0bef8f 100644
          if (event.getType() != EventType.RoomMember) {
              // Ignore all events that aren't member updates.
              return;
-@@ -1999,7 +2092,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1999,7 +2086,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              event.getContent().membership !== KnownMembership.Join
          ) {
              this.logger.info(`Rotating session for room ${event.getRoomId()} due to member leaving the room`);
@@ -11697,7 +11511,7 @@ index 3904a9d..d0bef8f 100644
          }
      }
  
-@@ -2151,6 +2244,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -2151,6 +2238,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              }
          }
  
@@ -11706,7 +11520,7 @@ index 3904a9d..d0bef8f 100644
          // Important to call this after handling the secrets as good hygiene.
          await this.olmMachine.deleteSecretsFromInbox(name);
      }
-@@ -2277,6 +2372,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -2277,6 +2366,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
      }
  }
  
@@ -11719,7 +11533,7 @@ index 3904a9d..d0bef8f 100644
  class EventDecryptor {
      /**
       * Events which we couldn't decrypt due to unknown sessions / indexes.
-@@ -2301,7 +2402,9 @@ class EventDecryptor {
+@@ -2301,7 +2396,9 @@ class EventDecryptor {
          // then, if the key turns up while decryption is in progress (and
          // decryption fails), we will schedule a retry.
          // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -11730,7 +11544,7 @@ index 3904a9d..d0bef8f 100644
  
          let trustRequirement;
  
-@@ -2363,7 +2466,9 @@ class EventDecryptor {
+@@ -2363,7 +2460,9 @@ class EventDecryptor {
              err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey ||
              err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex
          ) {
@@ -12313,7 +12127,7 @@ index 8870bed4a..da9b4f18d 100644
          this.accumulateAccountData(syncResponse);
          this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..eda9279 100644
+index 6ff02fb..5a08f04 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -12395,14 +12209,7 @@ index 6ff02fb..eda9279 100644
  export enum SyncState {
      /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
       * times and are still failing. Or when we enounter a hard error like the
-@@ -206,15 +248,19 @@ export class SyncApi {
- 
-     private _peekRoom: Room | null = null;
-     private currentSyncRequest?: Promise<ISyncResponse>;
-+    private freshSync?: (applied: boolean) => void;
-+    private wakePoll?: () => void;
-     private abortController?: AbortController;
-     private syncState: SyncState | null = null;
+@@ -211,10 +253,12 @@ export class SyncApi {
      private syncStateData?: ISyncStateData; // additional data (eg. error object for failed sync)
      private catchingUp = false;
      private running = false;
@@ -12415,7 +12222,7 @@ index 6ff02fb..eda9279 100644
      private presence?: SetPresence;
  
      /**
-@@ -579,15 +625,22 @@ export class SyncApi {
+@@ -579,15 +623,22 @@ export class SyncApi {
          return this.syncStateData ?? null;
      }
  
@@ -12439,7 +12246,7 @@ index 6ff02fb..eda9279 100644
      }
  
      private shouldAbortSync(error: MatrixError): boolean {
-@@ -602,19 +655,23 @@ export class SyncApi {
+@@ -602,19 +653,23 @@ export class SyncApi {
      }
  
      private getPushRules = async (): Promise<void> => {
@@ -12464,7 +12271,7 @@ index 6ff02fb..eda9279 100644
              return this.getPushRules(); // try again
          }
      };
-@@ -654,9 +711,13 @@ export class SyncApi {
+@@ -654,9 +709,13 @@ export class SyncApi {
              if (!this.opts.filter) {
                  this.opts.filter = this.buildDefaultFilter();
              }
@@ -12479,7 +12286,7 @@ index 6ff02fb..eda9279 100644
              );
          }
      };
-@@ -676,6 +737,7 @@ export class SyncApi {
+@@ -676,6 +735,7 @@ export class SyncApi {
          filterId?: string;
          filter?: Filter;
      }> => {
@@ -12487,7 +12294,7 @@ index 6ff02fb..eda9279 100644
          this.syncOpts.logger.debug("Getting filter...");
          let filter: Filter;
          if (this.opts.filter) {
-@@ -686,8 +748,13 @@ export class SyncApi {
+@@ -686,8 +746,13 @@ export class SyncApi {
  
          let filterId: string;
          try {
@@ -12502,7 +12309,7 @@ index 6ff02fb..eda9279 100644
              this.syncOpts.logger.error("Getting filter failed", err);
              if (this.shouldAbortSync(<MatrixError>err)) return {};
              // wait for saved sync to complete before doing anything else,
-@@ -700,11 +767,36 @@ export class SyncApi {
+@@ -700,11 +765,36 @@ export class SyncApi {
      };
  
      private savedSyncPromise?: Promise<void>;
@@ -12539,7 +12346,7 @@ index 6ff02fb..eda9279 100644
          this.running = true;
          this.abortController = new AbortController();
  
-@@ -715,26 +807,11 @@ export class SyncApi {
+@@ -715,26 +805,11 @@ export class SyncApi {
              return this.doSync({});
          }
  
@@ -12571,7 +12378,7 @@ index 6ff02fb..eda9279 100644
  
          // We need to do one-off checks before we can begin the /sync loop.
          // These are:
-@@ -748,12 +825,15 @@ export class SyncApi {
+@@ -748,12 +823,15 @@ export class SyncApi {
          // take a while so if we set it going now, we can wait for it
          // to finish while we process our saved sync data.
          await this.getPushRules();
@@ -12588,7 +12395,7 @@ index 6ff02fb..eda9279 100644
  
          // reset the notifications timeline to prepare it to paginate from
          // the current point in time.
-@@ -776,9 +856,14 @@ export class SyncApi {
+@@ -776,9 +854,14 @@ export class SyncApi {
                  firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
              }
  
@@ -12603,7 +12410,7 @@ index 6ff02fb..eda9279 100644
          }
  
          // Now wait for the saved sync to finish...
-@@ -793,6 +878,7 @@ export class SyncApi {
+@@ -793,6 +876,7 @@ export class SyncApi {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -12611,13 +12418,7 @@ index 6ff02fb..eda9279 100644
          // It is necessary to check for the existance of
          // globalThis.window AND globalThis.window.removeEventListener.
          // Some platforms (e.g. React Native) register globalThis.window,
-@@ -800,10 +886,16 @@ export class SyncApi {
-         globalThis.window?.removeEventListener?.("online", this.onOnline, false);
-         this.running = false;
-         this.abortController?.abort();
-+        this.wakePoll?.();
-+        this.freshSync?.(false);
-         if (this.keepAliveTimer) {
+@@ -804,6 +888,10 @@ export class SyncApi {
              clearTimeout(this.keepAliveTimer);
              this.keepAliveTimer = undefined;
          }
@@ -12628,30 +12429,7 @@ index 6ff02fb..eda9279 100644
      }
  
      /**
-@@ -818,12 +910,30 @@ export class SyncApi {
-         this.startKeepAlives(0);
-         return true;
-     }
-+
-+    /** Wake the ordinary incremental sync, not a second sync stream. */
-+    public requestFreshSync(signal: AbortSignal): Promise<boolean> {
-+        if (!this.running || signal.aborted) return Promise.resolve(false);
-+        this.freshSync?.(false);
-+        const { promise, resolve } = Promise.withResolvers<boolean>();
-+        const cancel = () => finish(false);
-+        const finish = (applied: boolean) => {
-+            signal.removeEventListener("abort", cancel);
-+            if (this.freshSync === finish) this.freshSync = undefined;
-+            resolve(applied);
-+        };
-+        this.freshSync = finish;
-+        signal.addEventListener("abort", cancel, { once: true });
-+        this.wakePoll?.();
-+        return promise;
-+    }
-+
-     /**
-      * Process a single set of cached sync data.
+@@ -823,7 +911,7 @@ export class SyncApi {
       * @param savedSync - a saved sync that was persisted by a store. This
       * should have been acquired via client.store.getSavedSync().
       */
@@ -12660,7 +12438,7 @@ index 6ff02fb..eda9279 100644
          this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
  
          const nextSyncToken = savedSync.nextBatch;
-@@ -847,11 +957,16 @@ export class SyncApi {
+@@ -847,11 +935,16 @@ export class SyncApi {
          };
  
          try {
@@ -12678,47 +12456,7 @@ index 6ff02fb..eda9279 100644
          this.updateSyncState(SyncState.Prepared, syncEventData);
      }
  
-@@ -862,17 +977,33 @@ export class SyncApi {
-         while (this.running) {
-             const syncToken = this.client.store.getSyncToken();
- 
--            let data: ISyncResponse;
-+            const fresh = syncOptions.hasSyncedBefore ? this.freshSync : undefined;
-+            let data: ISyncResponse | undefined;
-             try {
--                if (!this.currentSyncRequest) {
--                    this.currentSyncRequest = this.doSyncRequest(syncOptions, syncToken);
-+                if (syncOptions.hasSyncedBefore) {
-+                    const poll = new AbortController();
-+                    const wake = Promise.withResolvers<undefined>();
-+                    this.wakePoll = () => {
-+                        // Do not consume an old token, even if the transport ignores abort.
-+                        wake.resolve(undefined);
-+                        poll.abort();
-+                    };
-+                    if (fresh) this.catchingUp = true; // Drain queued to-device messages with timeout=0.
-+                    data = await Promise.race([this.doSyncRequest(syncOptions, syncToken, poll.signal), wake.promise]);
-+                } else {
-+                    this.currentSyncRequest ??= this.doSyncRequest(syncOptions, syncToken);
-+                    data = await this.currentSyncRequest;
-                 }
--                data = await this.currentSyncRequest;
-+                if (!data) continue;
-             } catch (e) {
--                const abort = await this.onSyncError(<MatrixError>e);
--                if (abort) return;
-+                this.wakePoll = undefined;
-+                if (await this.onSyncError(<MatrixError>e)) {
-+                    this.freshSync?.(false);
-+                    return;
-+                }
-                 continue;
-             } finally {
-+                this.wakePoll = undefined;
-                 this.currentSyncRequest = undefined;
-             }
- 
-@@ -893,9 +1024,22 @@ export class SyncApi {
+@@ -893,6 +986,18 @@ export class SyncApi {
              try {
                  await this.processSyncResponse(syncEventData, data);
              } catch (e) {
@@ -12737,21 +12475,7 @@ index 6ff02fb..eda9279 100644
                  // log the exception with stack if we have it, else fall back
                  // to the plain description
                  this.syncOpts.logger.error("Caught /sync error", e);
-+                this.freshSync?.(false);
- 
-                 // Emit the exception for client handling
-                 this.client.emit(ClientEvent.SyncUnexpectedError, <Error>e);
-@@ -922,6 +1066,9 @@ export class SyncApi {
- 
-             // keep emitting SYNCING -> SYNCING for clients who want to do bulk updates
-             this.updateSyncState(SyncState.Syncing, syncEventData);
-+            if (fresh && fresh === this.freshSync && syncEventData.nextSyncToken && !syncEventData.catchingUp) {
-+                fresh(true);
-+            }
- 
-             if (this.client.store.wantsSave()) {
-                 // tell databases that everything is now in a consistent state and can be saved.
-@@ -931,19 +1078,19 @@ export class SyncApi {
+@@ -931,11 +1036,7 @@ export class SyncApi {
  
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -12764,21 +12488,7 @@ index 6ff02fb..eda9279 100644
          }
      }
  
--    private doSyncRequest(syncOptions: ISyncOptions, syncToken: string | null): Promise<ISyncResponse> {
-+    private doSyncRequest(
-+        syncOptions: ISyncOptions,
-+        syncToken: string | null,
-+        signal = this.abortController?.signal,
-+    ): Promise<ISyncResponse> {
-         const qps = this.getSyncParams(syncOptions, syncToken);
-         return this.client.http.authedRequest<ISyncResponse>(Method.Get, "/sync", qps as any, undefined, {
-             localTimeoutMs: qps.timeout + BUFFER_PERIOD_MS,
--            abortSignal: this.abortController?.signal,
-+            abortSignal: signal,
-         });
-     }
- 
-@@ -1014,11 +1161,7 @@ export class SyncApi {
+@@ -1014,11 +1115,7 @@ export class SyncApi {
      private async onSyncError(err: MatrixError): Promise<boolean> {
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -12791,7 +12501,7 @@ index 6ff02fb..eda9279 100644
              return true; // abort
          }
  
-@@ -1048,7 +1191,14 @@ export class SyncApi {
+@@ -1048,7 +1145,14 @@ export class SyncApi {
              { error: err },
          );
  
@@ -12807,7 +12517,7 @@ index 6ff02fb..eda9279 100644
  
          // Only emit CATCHUP if we detected a connectivity error: if we didn't,
          // it's quite likely the sync will fail again for the same reason and we
-@@ -1062,6 +1212,49 @@ export class SyncApi {
+@@ -1062,6 +1166,47 @@ export class SyncApi {
          return false;
      }
  
@@ -12836,13 +12546,11 @@ index 6ff02fb..eda9279 100644
 +        } catch (e) {
 +            if (changes.toDeviceEvents.length === 0) {
 +                this.syncOpts.logger.error("Error passing sync changes to the crypto layer", e);
-+                this.freshSync?.(false);
 +                return [];
 +            }
 +            if (this.toDeviceFailures < TO_DEVICE_RETRY_LIMIT) throw new ToDeviceProcessingError(e);
 +            // Retrying did not help: apply the rest of the response rather than stall sync.
 +            this.syncOpts.logger.error("Dropping to-device messages the crypto layer could not process", e);
-+            this.freshSync?.(false);
 +            this.client.emit(ClientEvent.SyncUnexpectedError, e as Error);
 +            // The server does not report this response's device list changes and key counts again.
 +            try {
@@ -12857,7 +12565,7 @@ index 6ff02fb..eda9279 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
-@@ -1069,9 +1262,35 @@ export class SyncApi {
+@@ -1069,9 +1214,35 @@ export class SyncApi {
       * @param syncEventData - Object containing sync tokens associated with this sync
       * @param data - The response from /sync
       */
@@ -12894,7 +12602,7 @@ index 6ff02fb..eda9279 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1187,27 +1406,8 @@ export class SyncApi {
+@@ -1187,27 +1358,8 @@ export class SyncApi {
              }
          }
  
@@ -12924,7 +12632,7 @@ index 6ff02fb..eda9279 100644
  
          if (toDeviceEvents.length === 0) {
              // no more to-device events: we can stop polling with a short timeout.
-@@ -1262,8 +1462,8 @@ export class SyncApi {
+@@ -1262,8 +1414,8 @@ export class SyncApi {
          );
  
          // Handle joins
@@ -12935,7 +12643,7 @@ index 6ff02fb..eda9279 100644
                  const room = joinObj.room;
                  const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
                  const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1272,7 +1472,9 @@ export class SyncApi {
+@@ -1272,7 +1424,9 @@ export class SyncApi {
                  // room::decryptCriticalEvent is in charge of decrypting all the events
                  // required for a client to function properly
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -12946,7 +12654,7 @@ index 6ff02fb..eda9279 100644
                  const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
                  const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1320,6 +1522,13 @@ export class SyncApi {
+@@ -1320,6 +1474,13 @@ export class SyncApi {
  
                  const unreadThreadNotifications =
                      joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName!];
@@ -12960,7 +12668,7 @@ index 6ff02fb..eda9279 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1372,9 +1581,15 @@ export class SyncApi {
+@@ -1372,9 +1533,15 @@ export class SyncApi {
                      // which we'll try to paginate but not get any new events (which
                      // will stop us linking the empty timeline into the chain).
                      //
@@ -12977,7 +12685,7 @@ index 6ff02fb..eda9279 100644
                              this.syncOpts.logger.debug(`Already have event ${eventId} in limited sync - not resetting`);
                              limited = false;
  
-@@ -1417,7 +1632,7 @@ export class SyncApi {
+@@ -1417,7 +1584,7 @@ export class SyncApi {
                  if (this.syncOpts.cryptoCallbacks) {
                      for (const e of eventsFormingFinalState) {
                          if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -12986,7 +12694,7 @@ index 6ff02fb..eda9279 100644
                          }
                      }
                  }
-@@ -1426,9 +1641,11 @@ export class SyncApi {
+@@ -1426,9 +1593,11 @@ export class SyncApi {
                  // events we need them immediately, so we handle them here. Specifically, consumers
                  // (e.g. Element Web) expect state events to be unencrypted upon receipt.
                  for (const ev of timelineEvents.filter((ev) => ev.isState())) {
@@ -12998,18 +12706,15 @@ index 6ff02fb..eda9279 100644
                  try {
                      if ("org.matrix.msc4222.state_after" in joinObj) {
                          await this.injectRoomEvents(
-@@ -1449,8 +1666,10 @@ export class SyncApi {
-                     }
-                 } catch (e) {
+@@ -1451,6 +1620,7 @@ export class SyncApi {
                      this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
-+                    this.freshSync?.(false);
                  }
  
 +                if (syncEventData.fromCache && this.stopped) return;
                  // set summary after processing events,
                  // because it will trigger a name calculation
                  // which needs the room state to be up to date
-@@ -1488,15 +1707,10 @@ export class SyncApi {
+@@ -1488,15 +1658,10 @@ export class SyncApi {
                  // this fires a couple of times for some events. (eg state events are in the timeline and the state)
                  // should this get a sync section as an additional event emission param (e, syncSection))?
                  stateEvents.forEach(emitEvent);
@@ -13029,7 +12734,7 @@ index 6ff02fb..eda9279 100644
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents
-@@ -1512,8 +1726,22 @@ export class SyncApi {
+@@ -1512,8 +1677,22 @@ export class SyncApi {
                  // And decrypt all events after the recorded read receipt to ensure an accurate
                  // notification count
                  room.decryptCriticalEvents();
@@ -13054,7 +12759,7 @@ index 6ff02fb..eda9279 100644
  
          // Handle leaves (e.g. kicked rooms)
          await Promise.all(
-@@ -1606,6 +1834,8 @@ export class SyncApi {
+@@ -1606,6 +1785,8 @@ export class SyncApi {
          }
          if (!this.connectionReturnedResolvers) {
              this.connectionReturnedResolvers = Promise.withResolvers();
@@ -13063,7 +12768,7 @@ index 6ff02fb..eda9279 100644
          }
          return this.connectionReturnedResolvers.promise;
      }
-@@ -1620,18 +1850,10 @@ export class SyncApi {
+@@ -1620,18 +1801,10 @@ export class SyncApi {
       * @param connDidFail - True if a connectivity failure has been detected. Optional.
       */
      private pokeKeepAlive(connDidFail = false): void {
@@ -13084,7 +12789,7 @@ index 6ff02fb..eda9279 100644
              clearTimeout(this.keepAliveTimer);
              if (this.connectionReturnedResolvers) {
                  this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1647,7 +1869,7 @@ export class SyncApi {
+@@ -1647,7 +1820,7 @@ export class SyncApi {
                  undefined, // data
                  {
                      prefix: "",
@@ -13093,7 +12798,7 @@ index 6ff02fb..eda9279 100644
                      abortSignal: this.abortController?.signal,
                  },
              )
-@@ -1656,7 +1878,10 @@ export class SyncApi {
+@@ -1656,7 +1829,10 @@ export class SyncApi {
                      success();
                  },
                  (err) => {
@@ -13124,285 +12829,3 @@ index 7422fb4..d7550b1 100644
 +        return relation.event_id !== threadId || relation.rel_type === THREAD_RELATION_TYPE.name;
 +    };
  }
-diff --git a/node_modules/matrix-js-sdk/lib/crypto-api/index.d.ts b/node_modules/matrix-js-sdk/lib/crypto-api/index.d.ts
-index 1c0d544..bceb7f5 100644
---- a/node_modules/matrix-js-sdk/lib/crypto-api/index.d.ts
-+++ b/node_modules/matrix-js-sdk/lib/crypto-api/index.d.ts
-@@ -182,6 +182,13 @@ export interface CryptoApi {
-      * @returns A map `{@link DeviceMap}`.
-      */
-     getUserDeviceInfo(userIds: string[], downloadUncached?: boolean): Promise<DeviceMap>;
-+
-+    /**
-+     * Apply an explicit server device list query using the crypto backend. Returns the device's
-+     * reported Curve25519 key (undefined if missing), which must still be checked against trust.
-+     * Rejects on query failure rather than returning cached device data.
-+     */
-+    refreshDeviceIdentityKey(userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined>;
-     /**
-      * Set whether to trust other user's signatures of their devices.
-      *
-diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
-index 08426ee..766add7 100644
---- a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
-+++ b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.d.ts
-@@ -1,4 +1,4 @@
--import { type OlmMachine, type OutgoingRequest, PutDehydratedDeviceRequest, UploadSigningKeysRequest } from "@matrix-org/matrix-sdk-crypto-wasm";
-+import { type KeysQueryRequest, type OlmMachine, type OutgoingRequest, PutDehydratedDeviceRequest, UploadSigningKeysRequest } from "@matrix-org/matrix-sdk-crypto-wasm";
- import { type Logger } from "../logger.ts";
- import { type IHttpOpts, type MatrixHttpApi } from "../http-api/index.ts";
- import { type UIAuthCallback } from "../interactive-auth.ts";
-@@ -18,10 +18,14 @@ export declare class OutgoingRequestProcessor {
-     private readonly logger;
-     private readonly olmMachine;
-     private readonly http;
-+    private readonly pendingKeyQueries;
-     constructor(logger: Logger, olmMachine: OlmMachine, http: MatrixHttpApi<IHttpOpts & {
-         onlyData: true;
-     }>);
-     makeOutgoingRequest<T>(msg: OutgoingRequest | UploadSigningKeysRequest | PutDehydratedDeviceRequest, uiaCallback?: UIAuthCallback<T>): Promise<void>;
-+    refreshDeviceIdentityKey(query: KeysQueryRequest, userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined>;
-+    private trackKeyQuery;
-+    private markRequestAsSent;
-     /**
-      * Send the HTTP request for a `ToDeviceRequest`
-      *
-diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
-index 2813aee..b5e4cf5 100644
---- a/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
-+++ b/node_modules/matrix-js-sdk/lib/rust-crypto/OutgoingRequestProcessor.js
-@@ -19,6 +19,7 @@ import { KeysBackupRequest, KeysClaimRequest, KeysQueryRequest, KeysUploadReques
- import { calculateRetryBackoff, Method } from "../http-api/index.js";
- import { logDuration, sleep } from "../utils.js";
- import { ToDeviceMessageId } from "../@types/event.js";
-+import { isRecord } from "../@types/type-guards.js";
- import { UnstablePrefix as DehydrationUnstablePrefix } from "./DehydratedDeviceManager.js";
- 
- /**
-@@ -38,6 +39,7 @@ export class OutgoingRequestProcessor {
-     this.logger = logger;
-     this.olmMachine = olmMachine;
-     this.http = http;
-+    this.pendingKeyQueries = new Map();
-   }
-   async makeOutgoingRequest(msg, uiaCallback) {
-     let resp;
-@@ -48,7 +50,11 @@ export class OutgoingRequestProcessor {
-     if (msg instanceof KeysUploadRequest) {
-       resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/upload", {}, msg.body);
-     } else if (msg instanceof KeysQueryRequest) {
--      resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
-+      const body = msg.body;
-+      return this.trackKeyQuery(userId => Object.hasOwn(JSON.parse(body).device_keys, userId), async () => {
-+        const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, body);
-+        await this.markRequestAsSent(msg, response);
-+      });
-     } else if (msg instanceof KeysClaimRequest) {
-       resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/claim", {}, msg.body);
-     } else if (msg instanceof SignatureUploadRequest) {
-@@ -75,6 +81,48 @@ export class OutgoingRequestProcessor {
-       this.logger.warn("Unsupported outgoing message", Object.getPrototypeOf(msg));
-       resp = "";
-     }
-+    await this.markRequestAsSent(msg, resp);
-+  }
-+  async refreshDeviceIdentityKey(query, userId, deviceId, signal) {
-+    const aborted = Promise.withResolvers();
-+    const wake = () => aborted.resolve();
-+    signal.addEventListener("abort", wake, { once: true });
-+    try {
-+      // Ordinary requests never wait here. Drain only overlapping writes before dispatching the refresh.
-+      while (!signal.aborted) {
-+        const earlier = [...this.pendingKeyQueries].filter(([, includes]) => includes(userId));
-+        if (earlier.length === 0) break;
-+        await Promise.race([Promise.all(earlier.map(([done]) => done)), aborted.promise]);
-+      }
-+    } finally {
-+      signal.removeEventListener("abort", wake);
-+    }
-+    signal.throwIfAborted();
-+    return this.trackKeyQuery(target => target === userId, async () => {
-+      const raw = await this.rawJsonRequest(Method.Post, "/_matrix/client/v3/keys/query", {}, query.body, signal);
-+      signal.throwIfAborted();
-+      const response = JSON.parse(raw);
-+      if (!isRecord(response?.device_keys) || (response.failures !== undefined &&
-+          (!isRecord(response.failures) || Object.keys(response.failures).length > 0))) {
-+        throw new Error("Incomplete device key query");
-+      }
-+      await this.markRequestAsSent(query, raw);
-+      signal.throwIfAborted();
-+      return response.device_keys[userId]?.[deviceId]?.keys?.[`curve25519:${deviceId}`];
-+    });
-+  }
-+
-+  async trackKeyQuery(includes, task) {
-+    const done = Promise.withResolvers();
-+    this.pendingKeyQueries.set(done.promise, includes);
-+    try {
-+      return await task();
-+    } finally {
-+      this.pendingKeyQueries.delete(done.promise);
-+      done.resolve();
-+    }
-+  }
-+  async markRequestAsSent(msg, resp) {
-     if (msg.id) {
-       try {
-         await logDuration(this.logger, `Mark Request as sent ${msg.type}`, async () => {
-@@ -146,7 +194,7 @@ export class OutgoingRequestProcessor {
-       }
-     }
-   }
--  async rawJsonRequest(method, path, queryParams, body) {
-+  async rawJsonRequest(method, path, queryParams, body, abortSignal) {
-     const opts = {
-       // inhibit the JSON stringification and parsing within HttpApi.
-       json: false,
-@@ -161,7 +209,8 @@ export class OutgoingRequestProcessor {
-       // request loop (cf https://github.com/element-hq/element-web/issues/29534).
-       //
-       // (XXX: should we do this in the whole of the js-sdk?)
--      localTimeoutMs: 60000
-+      localTimeoutMs: 60000,
-+      abortSignal
-     };
-     return await this.http.authedRequest(method, path, queryParams, body, opts);
-   }
-diff --git a/node_modules/matrix-js-sdk/src/crypto-api/index.ts b/node_modules/matrix-js-sdk/src/crypto-api/index.ts
-index 218e6e1..dda9d43 100644
---- a/node_modules/matrix-js-sdk/src/crypto-api/index.ts
-+++ b/node_modules/matrix-js-sdk/src/crypto-api/index.ts
-@@ -221,6 +221,13 @@ export interface CryptoApi {
-      */
-     getUserDeviceInfo(userIds: string[], downloadUncached?: boolean): Promise<DeviceMap>;
- 
-+    /**
-+     * Apply an explicit server device list query using the crypto backend. Returns the device's
-+     * reported Curve25519 key (undefined if missing), which must still be checked against trust.
-+     * Rejects on query failure rather than returning cached device data.
-+     */
-+    refreshDeviceIdentityKey(userId: string, deviceId: string, signal: AbortSignal): Promise<string | undefined>;
-+
-     /**
-      * Set whether to trust other user's signatures of their devices.
-      *
-diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts b/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
-index 83ae208..77c2bed 100644
---- a/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
-+++ b/node_modules/matrix-js-sdk/src/rust-crypto/OutgoingRequestProcessor.ts
-@@ -33,6 +33,8 @@ import { calculateRetryBackoff, type IHttpOpts, type MatrixHttpApi, Method } fro
- import { logDuration, type QueryDict, sleep } from "../utils.ts";
- import { type AuthDict, type UIAuthCallback } from "../interactive-auth.ts";
- import { ToDeviceMessageId } from "../@types/event.ts";
-+import { isRecord } from "../@types/type-guards.ts";
-+import type { IDownloadKeyResult, IQueryKeysRequest } from "../client.ts";
- import { UnstablePrefix as DehydrationUnstablePrefix } from "./DehydratedDeviceManager.ts";
- 
- /**
-@@ -48,6 +50,8 @@ import { UnstablePrefix as DehydrationUnstablePrefix } from "./DehydratedDeviceM
-  * @internal
-  */
- export class OutgoingRequestProcessor {
-+    private readonly pendingKeyQueries = new Map<Promise<void>, (userId: string) => boolean>();
-+
-     public constructor(
-         private readonly logger: Logger,
-         private readonly olmMachine: OlmMachine,
-@@ -66,7 +70,14 @@ export class OutgoingRequestProcessor {
-         if (msg instanceof KeysUploadRequest) {
-             resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/upload", {}, msg.body);
-         } else if (msg instanceof KeysQueryRequest) {
--            resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, msg.body);
-+            const body = msg.body;
-+            return this.trackKeyQuery(
-+                (userId) => Object.hasOwn((JSON.parse(body) as IQueryKeysRequest).device_keys, userId),
-+                async () => {
-+                    const response = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/query", {}, body);
-+                    await this.markRequestAsSent(msg, response);
-+                },
-+            );
-         } else if (msg instanceof KeysClaimRequest) {
-             resp = await this.requestWithRetry(Method.Post, "/_matrix/client/v3/keys/claim", {}, msg.body);
-         } else if (msg instanceof SignatureUploadRequest) {
-@@ -105,6 +116,58 @@ export class OutgoingRequestProcessor {
-             resp = "";
-         }
- 
-+        await this.markRequestAsSent(msg, resp);
-+    }
-+
-+    public async refreshDeviceIdentityKey(
-+        query: KeysQueryRequest,
-+        userId: string,
-+        deviceId: string,
-+        signal: AbortSignal,
-+    ): Promise<string | undefined> {
-+        const aborted = Promise.withResolvers<void>();
-+        const wake = () => aborted.resolve();
-+        signal.addEventListener("abort", wake, { once: true });
-+        try {
-+            // Ordinary requests never wait here. Drain only overlapping writes before dispatching the refresh.
-+            while (!signal.aborted) {
-+                const earlier = [...this.pendingKeyQueries].filter(([, includes]) => includes(userId));
-+                if (earlier.length === 0) break;
-+                await Promise.race([Promise.all(earlier.map(([done]) => done)), aborted.promise]);
-+            }
-+        } finally {
-+            signal.removeEventListener("abort", wake);
-+        }
-+        signal.throwIfAborted();
-+        return this.trackKeyQuery((target) => target === userId, async () => {
-+            const raw = await this.rawJsonRequest(Method.Post, "/_matrix/client/v3/keys/query", {}, query.body, signal);
-+            signal.throwIfAborted();
-+            const response: IDownloadKeyResult = JSON.parse(raw);
-+            if (
-+                !isRecord(response?.device_keys) ||
-+                (response.failures !== undefined &&
-+                    (!isRecord(response.failures) || Object.keys(response.failures).length > 0))
-+            ) {
-+                throw new Error("Incomplete device key query");
-+            }
-+            await this.markRequestAsSent(query, raw);
-+            signal.throwIfAborted();
-+            return response.device_keys[userId]?.[deviceId]?.keys?.[`curve25519:${deviceId}`];
-+        });
-+    }
-+
-+    private async trackKeyQuery<T>(includes: (userId: string) => boolean, task: () => Promise<T>): Promise<T> {
-+        const done = Promise.withResolvers<void>();
-+        this.pendingKeyQueries.set(done.promise, includes);
-+        try {
-+            return await task();
-+        } finally {
-+            this.pendingKeyQueries.delete(done.promise);
-+            done.resolve();
-+        }
-+    }
-+
-+    private async markRequestAsSent(msg: OutgoingRequest, resp: string): Promise<void> {
-         if (msg.id) {
-             try {
-                 await logDuration(this.logger, `Mark Request as sent ${msg.type}`, async () => {
-@@ -206,7 +269,13 @@ export class OutgoingRequestProcessor {
-         }
-     }
- 
--    private async rawJsonRequest(method: Method, path: string, queryParams: QueryDict, body: string): Promise<string> {
-+    private async rawJsonRequest(
-+        method: Method,
-+        path: string,
-+        queryParams: QueryDict,
-+        body: string,
-+        abortSignal?: AbortSignal,
-+    ): Promise<string> {
-         const opts = {
-             // inhibit the JSON stringification and parsing within HttpApi.
-             json: false,
-@@ -225,6 +294,7 @@ export class OutgoingRequestProcessor {
-             //
-             // (XXX: should we do this in the whole of the js-sdk?)
-             localTimeoutMs: 60000,
-+            abortSignal,
-         };
- 
-         return await this.http.authedRequest<string>(method, path, queryParams, body, opts);

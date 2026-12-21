@@ -7,6 +7,7 @@ export class AgentCameraCapture {
   private closed = false;
   private opening = false;
   private timeout?: number;
+  acquiring?: Promise<MediaStream>;
 
   constructor(
     private readonly lost: (reason: CameraLoss) => void,
@@ -41,19 +42,24 @@ export class AgentCameraCapture {
     try {
       // Some phones can only open one camera at a time. No new pixels until the swap is ready.
       this.release();
-      const stream = await navigator.mediaDevices
-        .getUserMedia({ audio: false, video: selection })
-        .catch((error: unknown) => {
-          const name = error instanceof DOMException ? error.name : undefined;
-          if (this.nativeIos && (name === 'NotAllowedError' || name === 'SecurityError'))
-            this.lost('permission');
-          else if (!this.closed) {
-            if (this.nativeIos && (name === 'NotReadableError' || name === 'AbortError'))
-              this.lost('busy');
-            else this.inputError();
-          }
-          return undefined;
-        });
+      const stream = await (this.acquiring = navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: selection,
+      })).catch((error: unknown) => {
+        const name = error instanceof DOMException ? error.name : undefined;
+        if (this.nativeIos && (name === 'NotAllowedError' || name === 'SecurityError'))
+          this.lost('permission');
+        else if (!this.closed) {
+          if (
+            this.nativeIos &&
+            (name === 'NotReadableError' || name === 'AbortError' || name === 'NotFoundError')
+          )
+            this.lost('busy');
+          else this.inputError();
+        }
+        return undefined;
+      });
+      this.acquiring = undefined;
       if (!stream) return undefined;
       const [track] = stream.getVideoTracks();
       if (this.closed || !track || track.readyState !== 'live') {

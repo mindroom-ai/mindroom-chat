@@ -308,7 +308,7 @@ export class RoomCall {
 
   private keyProvider?: MatrixRtcKeyProvider;
   private copilot?: CopilotShare | NativeAgentCamera;
-  private cameraDrain?: Promise<unknown>;
+  private cameraDrain?: Promise<void>;
   private wkManualCamera?: boolean;
   private localKeyInstalled: boolean | 'failed' = false;
   private sharedOutsideCall = false;
@@ -779,19 +779,12 @@ export class RoomCall {
       } else share?.stop('unavailable');
       this.refresh();
     },
-    [RoomEvent.Moved]: () => {
-      if (this.copilot instanceof NativeAgentCamera) this.copilot.stop('unavailable');
-    },
     [RoomEvent.EncryptionError]: () => {
       this.copilot?.stop('unavailable');
     },
     [RoomEvent.TrackPublished]: () => this.refreshShareAudience(),
     [RoomEvent.TrackUnpublished]: () => this.refreshShareAudience(),
-    [RoomEvent.ParticipantEncryptionStatusChanged]: (enabled: boolean) => {
-      if (this.copilot instanceof NativeAgentCamera && enabled !== this.encrypted)
-        this.copilot.stop('unavailable');
-      this.refreshShareAudience();
-    },
+    [RoomEvent.ParticipantEncryptionStatusChanged]: () => this.refreshShareAudience(),
     [RoomEvent.SignalReconnecting]: () => this.refreshShareAudience(),
     [RoomEvent.TrackMuted]: this.refresh,
     [RoomEvent.TrackUnmuted]: this.refresh,
@@ -970,7 +963,7 @@ export class RoomCall {
         previous &&
         previous.key.length === key.length &&
         previous.key.every((byte, i) => byte === key[i]);
-      if (this.copilot?.iosPublisherIdentity || this.copilot instanceof NativeAgentCamera) {
+      if (this.copilot?.iosPublisherIdentity) {
         if (sameKey && previous?.index === keyIndex) return;
         this.copilot.stop('unavailable');
       }
@@ -1600,7 +1593,7 @@ export class RoomCall {
         });
       return;
     }
-    const ended = (reason?: CopilotStatus, drain?: Promise<unknown>) => {
+    const ended = (reason?: CopilotStatus, drain?: Promise<void>) => {
       const active =
         this.state.copilotShare ||
         this.state.copilotStatus === 'publishing' ||

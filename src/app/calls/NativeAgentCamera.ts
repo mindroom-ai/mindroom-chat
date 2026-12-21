@@ -1,14 +1,6 @@
 import { App as NativeApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
-import { abortDeadline } from '../lib/combineAbortSignals';
-import { untilAborted } from '../lib/mindroomRequestError';
 import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
-import {
-  isCurrentModelRuntime,
-  signedModelDevices,
-  type ModelRuntime,
-} from '../matrix/runtimeDeviceTrust';
 import { agentShareBinding, isShareDocumentHidden } from './agentShareBinding';
 import {
   CopilotShare,
@@ -17,20 +9,15 @@ import {
   type ShareEndCause,
 } from './CopilotShare';
 
-/** A local choice for one confirmed call. Only the disposable CopilotShare can send pixels. */
+/** Retains the selected lens for this call, not the capture or its publication. */
 export class NativeAgentCamera {
   readonly iosPublisherIdentity = undefined;
   private closed = false;
   private active?: boolean;
-  private foregroundSync?: 'required' | AbortController;
-  private foregroundRetry?: number;
-  private paused = false;
   private listener?: PluginListenerHandle;
-  private runtime?: ModelRuntime;
-  private trustCheck?: Promise<boolean>;
+  private paused = false;
   private attempt?: CopilotShare;
-  private work?: Promise<unknown>;
-  private draining?: Promise<unknown>;
+  private draining?: Promise<void>;
   private timer?: number;
   private backoff = 0;
 
@@ -39,129 +26,64 @@ export class NativeAgentCamera {
     private readonly stamp: string,
     private selection: MediaTrackConstraints,
     private readonly showPending: (status: 'camera-paused' | 'publishing') => void,
-    private readonly ended: (reason?: CopilotStatus, drain?: Promise<unknown>) => void
+    private readonly ended: (reason?: CopilotStatus, drain?: Promise<void>) => void
   ) {}
 
-  start() {
-    if (this.closed) return Promise.resolve();
+  async start() {
+    if (this.closed) return;
     window.addEventListener('pagehide', this.pageHidden);
-    return this.run(async () => {
-      // Bind the approval now so it can wait for the app and call without accepting a new key.
-      const { mx, agent } = this.options;
-      const devices = await signedModelDevices(mx, [agent]);
-      if (this.closed) return;
-      this.runtime = devices.find((runtime) => runtime.deviceId === this.options.pinnedDevice);
-      if (!this.runtime) return this.stop('agent');
-      mx.on(CryptoEvent.DevicesUpdated, this.devicesChanged);
-      mx.on(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
-
+    try {
       const listener = await NativeApp.addListener('appStateChange', ({ isActive }) => {
         this.active = isActive;
         this.check();
       });
-      if (this.closed) return listener.remove();
+      if (this.closed) return await listener.remove();
       this.listener = listener;
       if (this.active === undefined) {
         const { isActive } = await NativeApp.getState();
-        this.active ??= isActive; // A newer event wins over the initial bridge read.
+        this.active ??= isActive; // A newer bridge event wins.
       }
-      await this.acquire();
-    });
+      if (!this.attempt && !this.draining && this.binding()) {
+        this.cancelRetry();
+        await this.acquire();
+      }
+    } catch {
+      this.stop('unavailable');
+    }
   }
 
-  check = (): boolean => this.attempt?.check() ?? this.current();
+  check = () => {
+    if (this.attempt) this.attempt.check();
+    else if (this.binding() && !this.draining && this.timer === undefined)
+      this.timer = window.setTimeout(() => {
+        this.timer = undefined;
+        if (this.binding()) void this.acquire();
+      }, this.backoff);
+  };
 
-  private current(): boolean {
-    if (this.closed) return false;
+  private binding = () => {
+    if (this.closed) return;
     let pair;
     try {
       pair = agentShareBinding({ ...this.options, cameraStamp: this.stamp });
     } catch {
       /* A torn-down Matrix session is not an audience. */
     }
-    if (!pair) {
-      this.stop('unavailable');
-      return false;
-    }
-    if (isShareDocumentHidden() || (!this.active && this.foregroundSync)) {
-      this.cancelForegroundSync();
-      this.foregroundSync = 'required';
-    } else if (this.active && this.foregroundSync === 'required') {
-      const request = new AbortController();
-      this.foregroundSync = request;
-      void this.resumeAfterSync(request.signal);
-    }
-    if (this.active === undefined) return false;
-    if (pair === 'waiting' || this.trustCheck || !this.active || this.foregroundSync) {
-      this.pause();
-      return false;
-    }
-    if (!this.attempt && !this.work && !this.draining && this.timer === undefined) {
-      this.timer = window.setTimeout(() => {
-        this.timer = undefined;
-        void this.run(() => this.acquire());
-      }, this.backoff || 250);
-    }
-    return true;
-  }
-
-  private cancelForegroundSync() {
-    window.clearTimeout(this.foregroundRetry);
-    if (this.foregroundSync !== 'required') this.foregroundSync?.abort();
-  }
-
-  private async resumeAfterSync(signal: AbortSignal) {
-    const applied = await this.options.mx.requestFreshSync(signal).catch(() => false);
-    if (signal.aborted) return;
-    if (!applied) return this.stop('unavailable');
-    await this.refreshForegroundDevice(signal);
-  }
-
-  private async refreshForegroundDevice(signal: AbortSignal, backoff = 500) {
-    if (signal.aborted) return;
-    const { runtime } = this;
-    const crypto = this.options.mx.getCrypto();
-    if (!runtime || !crypto) return this.stop('agent');
-    const query = abortDeadline(15_000, signal);
-    let key;
-    try {
-      // Applying /sync invalidates device lists, but the normal SDK key query can still be pending.
-      key = await untilAborted(
-        crypto.refreshDeviceIdentityKey(runtime.userId, runtime.deviceId, query.signal),
-        query.signal
-      );
-    } catch {
-      if (!signal.aborted)
-        this.foregroundRetry = window.setTimeout(() => {
-          void this.refreshForegroundDevice(signal, Math.min(backoff * 2, 15_000));
-        }, backoff);
-      return;
-    } finally {
-      query.stop();
-    }
-    if (signal.aborted) return;
-    if (key !== runtime.curveKey) return this.stop('agent');
-    this.foregroundSync = undefined;
-    this.refreshTrust();
-  }
+    if (!pair) return this.stop('unavailable');
+    if (this.active === undefined) return;
+    if (pair === 'waiting' || !this.active || isShareDocumentHidden()) return this.pause();
+    return pair;
+  };
 
   visibilityChanged() {
     this.check();
   }
 
-  private async acquire() {
-    const { runtime } = this;
-    if (this.closed || !runtime) return;
-    if (!(await isCurrentModelRuntime(this.options.mx, runtime))) return this.stop('agent');
-    if (!this.check()) return;
-
-    const attempt: CopilotShare = new CopilotShare({
+  private acquire() {
+    const attempt = new CopilotShare({
       ...this.options,
       nativeCamera: {
-        runtime,
-        current: () => this.attempt === attempt && this.current(),
-        // A permission sheet may have made the app inactive during this very acquisition.
-        // Cleanup holds off replacement attempts until the acquisition settles.
+        binding: this.binding,
         denied: () => this.stop('camera-unavailable', 'permission'),
       },
       started: (binding) => {
@@ -173,13 +95,13 @@ export class NativeAgentCamera {
       ended: (reason, cause) => {
         if (this.attempt !== attempt) return;
         if (cause === 'muted' || cause === 'ended' || cause === 'busy') {
-          this.backoff = Math.min(15_000, this.backoff ? 2 * this.backoff : 500);
+          this.backoff = Math.min(2 * (this.backoff || 250), 15_000);
           this.pause();
         } else this.stop(reason, cause);
       },
     });
     this.attempt = attempt;
-    await attempt.start(this.selection);
+    return attempt.start(this.selection);
   }
 
   flipCamera(facing: 'user' | 'environment') {
@@ -189,28 +111,19 @@ export class NativeAgentCamera {
     if (!this.closed && !this.paused) this.showPending('publishing');
   }
 
-  private run<T>(task: () => Promise<T>) {
-    const work = Promise.resolve()
-      .then(task)
-      .catch(() => this.stop('unavailable'));
-    this.work = work;
-    void work.then(() => {
-      if (this.work === work) this.work = undefined;
-      this.check();
-    });
-    return work;
+  private cancelRetry() {
+    window.clearTimeout(this.timer);
+    this.timer = undefined;
   }
 
   private retire() {
-    window.clearTimeout(this.timer);
-    this.timer = undefined;
+    this.cancelRetry();
     const attempt = this.attempt;
     if (!attempt) return;
     this.attempt = undefined;
-    const work = this.work;
-    // Reserve the drain before unpublish can synchronously notify RoomCall listeners.
+    // Reserve the local drain before unpublishing can synchronously notify RoomCall.
     this.draining = Promise.resolve()
-      .then(() => Promise.all([work, attempt.released]))
+      .then(() => attempt.releaseCamera())
       .then(() => {
         this.draining = undefined;
         this.check();
@@ -227,36 +140,13 @@ export class NativeAgentCamera {
   }
 
   private pageHidden = () => this.stop(undefined, 'hidden');
-  private devicesChanged = (users: string[]) => {
-    if (users.includes(this.options.agent)) this.refreshTrust();
-  };
-  private trustChanged = (user: string) => {
-    if (user === this.options.agent) this.refreshTrust();
-  };
-
-  private refreshTrust() {
-    if (!this.runtime || this.closed) return;
-    const pending = isCurrentModelRuntime(this.options.mx, this.runtime).catch(() => false);
-    this.trustCheck = pending;
-    this.pause();
-    void pending.then((valid) => {
-      if (this.trustCheck !== pending || this.closed) return;
-      this.trustCheck = undefined;
-      if (valid) this.check();
-      else this.stop('agent');
-    });
-  }
 
   stop(reason?: CopilotStatus, cause?: ShareEndCause) {
     if (this.closed) return;
     this.closed = true;
     this.retire();
     window.removeEventListener('pagehide', this.pageHidden);
-    void Promise.resolve(this.listener?.remove()).catch(() => undefined);
-    const { mx } = this.options;
-    this.cancelForegroundSync();
-    mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
-    mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
+    void this.listener?.remove().catch(() => undefined);
     recordDeepTraceEvent(
       `calls.agent_camera.stopped.${cause ?? (reason ? 'binding_or_publication' : 'stop')}`
     );

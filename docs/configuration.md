@@ -263,13 +263,9 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   If iOS interrupts the camera or you switch apps, Chat pauses camera sharing and automatically resumes the same camera when it is available again in the same private call.
   Flipping the camera in the native iOS app clears the old preview and waits for the agent to acknowledge video from the newly selected lens before showing it as live.
   Chat does not send camera video in the iOS background.
-  After returning from the background, Chat waits for a fresh server sync to confirm the call’s private sharing conditions before opening the camera again.
-  Chat retries a temporary failure to deliver the camera request without asking for new approval.
-  If the agent receives the request but does not confirm viewing in time, Chat stops sharing.
   A camera permission denial also stops sharing.
   **Stop Camera** is available while paused and cancels automatic resume.
   Ending or rejoining the call, reloading, or losing the private sharing conditions also cancels automatic resume.
-  A change to the agent’s verified device or its identity key cancels automatic resume, even before the first frame.
   Outside the native iOS app, hiding the browser tab stops camera sharing and it does not resume automatically.
 
 Hiding or minimizing the Chat desktop window stops every visual share.

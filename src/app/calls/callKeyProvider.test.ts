@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HTTPError, type MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
-  cameraStartRetryDelay,
   deriveIosScreenKey,
   MatrixRtcKeyProvider,
   parseScreenReply,
@@ -13,13 +12,6 @@ import {
 } from './callKeyProvider';
 
 import visualV2 from './__fixtures__/matrixRtcVisualShareV2.json';
-
-it('keeps the native Start timer bounded for invalid or oversized retry hints', () => {
-  const unavailable = (hint: string) =>
-    new HTTPError('Busy', 503, new Headers({ 'Retry-After': hint }));
-  expect(cameraStartRetryDelay(unavailable('Invalid Date'), 2000)).toBe(2000);
-  expect(cameraStartRetryDelay(unavailable('3000000'), 2000)).toBe(2_147_483_647);
-});
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
@@ -42,15 +34,12 @@ const clientKnowing = (...known: boolean[]) => {
   const encryptToDeviceMessages = vi.fn(async () => batchFor(known.shift() ?? false));
   const getUserDeviceInfo = vi.fn(async () => new Map());
   const sendToDevice = vi.fn(async () => ({}));
-  const authedRequest = vi.fn(async () => ({}));
   const mx = {
-    http: { authedRequest },
-    makeTxnId: () => 'txn/one',
     getCrypto: () => ({ encryptToDeviceMessages, getUserDeviceInfo }),
     getDeviceId: () => 'MYDEVICE',
     sendToDevice,
   } as unknown as MatrixClient;
-  return { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice, authedRequest };
+  return { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice };
 };
 
 const sentContent = new Map([[agent.userId, new Map([[agent.deviceId, { ciphertext: 'olm' }]])]]);
@@ -330,42 +319,6 @@ describe('screen consent', () => {
     await expect(deriveIosScreenKey(raw, 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285')).resolves.not.toBe(
       expected
     );
-  });
-
-  const cameraConsent = { ...consent, mode: 'openai_live_video', source: 'camera' } as const;
-
-  it('cancels a stalled authenticated send without changing the Olm recipient or wire format', async () => {
-    const { mx, authedRequest, sendToDevice } = clientKnowing(true);
-    authedRequest.mockReturnValueOnce(new Promise(() => undefined));
-    const controller = new AbortController();
-    const { signal } = controller;
-    const sending = sendScreenConsent(mx, cameraConsent, undefined, signal);
-    await vi.waitFor(() => expect(authedRequest).toHaveBeenCalledOnce());
-    expect(authedRequest).toHaveBeenCalledWith(
-      'PUT',
-      '/sendToDevice/m.room.encrypted/txn%2Fone',
-      undefined,
-      { messages: { [agent.userId]: { [agent.deviceId]: { ciphertext: 'olm' } } } },
-      { abortSignal: signal }
-    );
-    const cancelled = expect(sending).rejects.toMatchObject({ name: 'AbortError' });
-    controller.abort();
-    await cancelled;
-    expect(sendToDevice).not.toHaveBeenCalled();
-  });
-
-  it('does not dispatch consent when Olm completes after cancellation', async () => {
-    const { mx, authedRequest, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
-    const controller = new AbortController();
-    let finish!: (batch: ReturnType<typeof batchFor>) => void;
-    encryptToDeviceMessages.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
-    const sending = sendScreenConsent(mx, cameraConsent, undefined, controller.signal);
-    controller.abort();
-    await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
-    finish(batchFor(true));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(authedRequest).not.toHaveBeenCalled();
-    expect(sendToDevice).not.toHaveBeenCalled();
   });
 
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
