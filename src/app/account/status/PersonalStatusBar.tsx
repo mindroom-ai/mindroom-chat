@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Text } from 'folds';
-import { ClientEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { ClientEvent, EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { formatEndTime, minutesToMs } from '../../lib/time';
 import { getSyncedReplyPhase } from '../../matrix/client/syncedEdits';
@@ -16,15 +16,17 @@ import { personalStatusAtom } from './personalStatusState';
 import * as css from './PersonalStatusBar.css';
 
 const MAX_TEXT = 60;
+const MESSAGE_TYPES = new Set<string>([EventType.RoomMessage, EventType.RoomMessageEncrypted]);
 
-/** Asks again soon after an agent's reply in the room ends: the agent may have set a status. */
+/** Asks again soon after an agent wrote in the room: it may have set a status, or answered `/now`. */
 function useRefreshAfterReply(room: Room, refresh?: () => void) {
   useEffect(() => {
     if (!refresh) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The sync announces every edit here, also one the SDK holds back from an unopened thread.
     const onEvent = (event: MatrixEvent) => {
-      if (event.getRoomId() !== room.roomId || getSyncedReplyPhase(event) !== 'ended') return;
+      if (event.getRoomId() !== room.roomId || !MESSAGE_TYPES.has(event.getType())) return;
+      if (getSyncedReplyPhase(event) === 'live') return;
       if (!isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId)) return;
       clearTimeout(timer);
       timer = setTimeout(refresh, 1_000);

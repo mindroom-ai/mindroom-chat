@@ -240,7 +240,7 @@ it('sets a new status for two hours from when it is saved, unless another end is
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('asks again every minute, on focus, and soon after an agent finishes a reply here', async () => {
+it('asks again every minute, on focus, and soon after an agent wrote here', async () => {
   const { calls, mx, server } = setup(null);
   await waitFor(() => expect(calls('GET')).toHaveLength(1));
   await act(() => vi.advanceTimersByTimeAsync(60_500));
@@ -249,7 +249,7 @@ it('asks again every minute, on focus, and soon after an agent finishes a reply 
   await waitFor(() => expect(calls('GET')).toHaveLength(3));
   // The sync announces an edit here also when the SDK holds it back from an unopened thread.
   // An encrypted one says in its envelope that the reply ended.
-  const reply = (id: string, status: string, sender = agentId, room_id = roomId) =>
+  const reply = (id: string, status?: string, sender = agentId, room_id = roomId) =>
     act(async () => {
       const content = {
         msgtype: 'm.text',
@@ -276,4 +276,9 @@ it('asks again every minute, on focus, and soon after an agent finishes a reply 
   await reply('$done', 'completed');
   expect(calls('GET')).toHaveLength(4);
   expect(bar()).not.toBeNull();
+  // The answer to `/now clear` is no run, so it has no status of its own.
+  server.status = null;
+  await reply('$now');
+  expect(calls('GET')).toHaveLength(5);
+  expect(bar()).toBeNull();
 });
