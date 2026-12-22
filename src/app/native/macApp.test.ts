@@ -168,6 +168,35 @@ describe('useMacAppDownloadUrl', () => {
     vi.unstubAllGlobals();
   });
 
+  const wrapperFor =
+    (downloadUrl: string) =>
+    ({ children }: { children: ReactNode }) =>
+      createElement(ClientConfigProvider, { value: { macApp: { downloadUrl } } }, children);
+
+  it('uses the deployment’s disk image without asking GitHub', async () => {
+    answer([release('v2', ['MindRoom-Chat.dmg'])]);
+    const downloadUrl = 'https://chat.example.com/download/MindRoom-Chat.dmg';
+    const { result } = renderHook(() => useMacAppDownloadUrl(), {
+      wrapper: wrapperFor(downloadUrl),
+    });
+    await act(async () => {});
+    expect(fetchReleases).not.toHaveBeenCalled();
+    expect(result.current).toBe(downloadUrl);
+  });
+
+  it.each(['http://example.com/Chat.dmg', 'javascript:alert(1)', 'https://'])(
+    'falls back to the public disk image for an invalid downloadUrl (%s)',
+    async (downloadUrl) => {
+      answer([release('v2', ['MindRoom-Chat.dmg'])]);
+      const { result } = renderHook(() => useMacAppDownloadUrl(), {
+        wrapper: wrapperFor(downloadUrl),
+      });
+      await act(async () => {});
+      expect(fetchReleases).toHaveBeenCalledOnce();
+      expect(result.current).toBe(dmg('v2'));
+    }
+  );
+
   it('links the releases page until GitHub names the disk image, then the image', async () => {
     let respond!: (response: Response) => void;
     fetchReleases.mockReturnValue(

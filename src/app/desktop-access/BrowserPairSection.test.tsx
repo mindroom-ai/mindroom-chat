@@ -2,22 +2,35 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import {
+  MAC_APP_BREW_COMMAND,
+  MAC_APP_RELEASES_URL,
+  resetMacAppDownloadUrlForTests,
+} from '../native/macApp';
 import type { relayPairToMac } from './browserPairRelay';
 import { BrowserPairSection } from './BrowserPairSection';
 import type { DesktopPairedComputer } from './desktopPairingProtocol';
 
-const mocks = vi.hoisted(() => ({ relay: vi.fn<typeof relayPairToMac>() }));
+const mocks = vi.hoisted(() => ({ relay: vi.fn<typeof relayPairToMac>(), hasMacs: true }));
 vi.mock('./browserPairRelay', () => ({
   relayPairToMac: mocks.relay,
-  useRegisteredMacDevices: () => [
-    { device_id: 'CHAT_STUDIO', label: 'Studio Mac', updated_at: 1 },
-    { device_id: 'CHAT_TRAVEL', label: 'Travel Mac', updated_at: 2 },
-    { device_id: 'CHAT_SPARE', label: 'Spare Mac', updated_at: 3 },
-  ],
+  useRegisteredMacDevices: () =>
+    mocks.hasMacs
+      ? [
+          { device_id: 'CHAT_STUDIO', label: 'Studio Mac', updated_at: 1 },
+          { device_id: 'CHAT_TRAVEL', label: 'Travel Mac', updated_at: 2 },
+          { device_id: 'CHAT_SPARE', label: 'Spare Mac', updated_at: 3 },
+        ]
+      : [],
 }));
-vi.mock('../native/macApp', () => ({ useMacAppDownloadUrl: () => '' }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.hasMacs = true;
+  resetMacAppDownloadUrlForTests();
+  vi.unstubAllGlobals();
+});
 
 const userId = '@alice:example.org';
 const mx = { getUserId: () => userId } as MatrixClient;
@@ -162,3 +175,33 @@ it('requires shared eligibility for each relay and preselects the next unused Ch
   ]);
   expect(screen.queryByRole('button', { name: 'Pair another Mac' })).toBeNull();
 });
+
+it.each([
+  ['https://chat.example.com/download/MindRoom-Chat.dmg', false],
+  ['javascript:alert(1)', true],
+])(
+  'offers the right download without a Mac session or macApp.offer: %s',
+  (downloadUrl, publicApp) => {
+    mocks.hasMacs = false;
+    const fetchReleases = vi.fn(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal('fetch', fetchReleases);
+    render(
+      <ClientConfigProvider value={{ macApp: { downloadUrl } }}>
+        <BrowserPairSection mx={mx} agent={agent} onClose={vi.fn()} onRelayTargetChange={vi.fn()} />
+      </ClientConfigProvider>
+    );
+
+    const download = screen.getByRole('link', { name: 'Download MindRoom Chat for Mac' });
+    expect(download.getAttribute('href')).toBe(publicApp ? MAC_APP_RELEASES_URL : downloadUrl);
+    if (publicApp) {
+      expect(screen.getByText(MAC_APP_BREW_COMMAND)).toBeTruthy();
+      expect(screen.getByText('Or install with Homebrew:')).toBeTruthy();
+      expect(fetchReleases).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByText(MAC_APP_BREW_COMMAND)).toBeNull();
+      expect(screen.queryByText('Or install with Homebrew:')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull();
+      expect(fetchReleases).not.toHaveBeenCalled();
+    }
+  }
+);

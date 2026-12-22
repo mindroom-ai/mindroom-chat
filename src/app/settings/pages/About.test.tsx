@@ -906,6 +906,7 @@ describe('About tour', () => {
 });
 
 describe('About Mac app', () => {
+  const fetchReleases = vi.fn(() => new Promise<Response>(() => undefined));
   const macTile = (renderer: ReactTestRenderer) =>
     renderer.root.findAllByProps({ 'data-setting-id': 'macApp' });
 
@@ -915,10 +916,7 @@ describe('About Mac app', () => {
     mocks.config = { macApp: { offer: true } };
     resetMacAppDownloadUrlForTests();
     // GitHub's list of releases never answers here: the download stays on the releases page.
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => new Promise<Response>(() => undefined))
-    );
+    vi.stubGlobal('fetch', fetchReleases);
   });
 
   afterEach(() => {
@@ -962,6 +960,34 @@ describe('About Mac app', () => {
       MAC_APP_BREW_COMMAND
     );
     mac.unmount();
+  });
+
+  it.each([
+    ['https://chat.example.com/download/MindRoom-Chat.dmg', false],
+    ['http://example.com/Chat.dmg', true],
+  ])('shows the right download and Homebrew controls for %s', (downloadUrl, publicApp) => {
+    mocks.isMacOS.mockReturnValue(true);
+    mocks.config = { macApp: { offer: true, downloadUrl } };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    const download = renderer.root.findByProps({ 'data-mac-app-download': 'about' });
+    expect(download.props.href).toBe(publicApp ? MAC_APP_RELEASES_URL : downloadUrl);
+    const copy = renderer.root
+      .findAllByType('button')
+      .some((button) => button.props['data-mac-app-copy-brew'] === '');
+    expect(copy).toBe(publicApp);
+    const [tile] = macTile(renderer);
+    const command = tile?.findAllByType('span').map((text) => text.children.join(''));
+    if (publicApp) {
+      expect(command).toContain(MAC_APP_BREW_COMMAND);
+      expect(fetchReleases).toHaveBeenCalledOnce();
+    } else {
+      expect(command).not.toContain(MAC_APP_BREW_COMMAND);
+      expect(fetchReleases).not.toHaveBeenCalled();
+    }
+    renderer.unmount();
   });
 
   it.each([
