@@ -1334,7 +1334,7 @@
       "downloadDmg": "ダウンロード (.dmg)",
       "copyCommand": "コマンドをコピー",
       "copyFailed": "コピーできませんでした",
-      "keywords": "mac, macos, デスクトップ, アプリ, ダウンロード, dmg"
+      "keywords": "mac, macos, デスクトップ, アプリ, ダウンロード, dmg, homebrew, brew"
     },
     "call": {
       "controls": {

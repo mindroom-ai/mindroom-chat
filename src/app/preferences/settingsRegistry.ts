@@ -45,8 +45,8 @@ export type SettingsContext = {
   railButtons: Readonly<Record<string, boolean>>;
   /** The packaged Electron desktop app's updater bridge is present (native/nativeUpdate.ts). */
   nativeUpdate: boolean;
-  /** The Mac app offered in this browser, if any (native/macApp.ts). */
-  macApp: false | 'public' | 'custom';
+  /** The deployment offers the Mac app and this is a browser on a Mac (native/macApp.ts). */
+  macApp: boolean;
   /** At least one bundled client plugin is left enabled by deployment config.json. */
   hasPlugins: boolean;
   /** Native Mac Computer Access is exposed by the Electron desktop shell. */
@@ -175,8 +175,6 @@ export type SettingDefinition = {
   descriptionKey?: TranslationKey;
   /** Comma-separated search words in each language. */
   keywordsKey?: TranslationKey;
-  /** Additional search words that do not need translation. */
-  extraKeywords?: readonly string[];
   scope: SettingScope;
   /** Sits in the page's closed Advanced fold. */
   advanced?: boolean;
@@ -1053,10 +1051,6 @@ export const getSettingDefinition = (id: string): SettingDefinition | undefined 
 
 /** The settings search can lead to now: their page and the setting itself are offered. */
 export const getShownSettings = (context: SettingsContext): SettingDefinition[] =>
-  (SETTINGS as readonly SettingDefinition[])
-    .filter((setting) => isSettingsPageShown(setting.page, context) && !setting.hidden?.(context))
-    .map((setting) =>
-      setting.id === 'macApp' && context.macApp === 'public'
-        ? { ...setting, extraKeywords: ['homebrew', 'brew'] }
-        : setting
-    );
+  (SETTINGS as readonly SettingDefinition[]).filter(
+    (setting) => isSettingsPageShown(setting.page, context) && !setting.hidden?.(context)
+  );

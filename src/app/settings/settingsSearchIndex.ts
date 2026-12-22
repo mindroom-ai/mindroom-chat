@@ -69,13 +69,10 @@ export const getSettingText = (
   return {
     label: text(setting.labelKey),
     description: text(setting.descriptionKey),
-    keywords: [
-      ...text(setting.keywordsKey)
-        .split(KEYWORD_SEPARATORS)
-        .map((keyword) => keyword.trim())
-        .filter(Boolean),
-      ...(setting.extraKeywords ?? []),
-    ],
+    keywords: text(setting.keywordsKey)
+      .split(KEYWORD_SEPARATORS)
+      .map((keyword) => keyword.trim())
+      .filter(Boolean),
     location: [page, group, setting.advanced ? text('featureUi.settings.advanced') : '']
       .filter(Boolean)
       .filter((part, index, parts) => parts.indexOf(part) === index),

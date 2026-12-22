@@ -16,10 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../diagnostics/debugMode', () => ({ getDebugModeEnabled: mocks.getDebugModeEnabled }));
 vi.mock('../local-mindroom/useShowLocalMindroom', () => ({ useShowLocalMindroom: () => false }));
-vi.mock('../native/macApp', () => ({
-  useOffersMacApp: () => false,
-  usePublicMacAppDownload: () => true,
-}));
+vi.mock('../native/macApp', () => ({ useOffersMacApp: () => false }));
 vi.mock('./railButtons', () => ({ useOfferedRailButtons: () => [] }));
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
 vi.mock('../matrix/hooks/useCapabilities', () => ({ useCapabilities: () => undefined }));

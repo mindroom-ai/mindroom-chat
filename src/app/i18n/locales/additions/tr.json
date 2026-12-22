@@ -1354,7 +1354,7 @@
       "downloadDmg": "İndir (.dmg)",
       "copyCommand": "Komutu kopyala",
       "copyFailed": "Kopyalanamadı",
-      "keywords": "mac, macos, masaüstü, uygulama, indir, dmg"
+      "keywords": "mac, macos, masaüstü, uygulama, indir, dmg, homebrew, brew"
     },
     "call": {
       "controls": {

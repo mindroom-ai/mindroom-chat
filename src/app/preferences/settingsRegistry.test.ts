@@ -205,10 +205,8 @@ describe('settings registry', () => {
         translateFromEn(key, values)
       ).map(({ setting }) => setting.id);
     expect(getShownSettings(WEB).map((setting) => setting.id)).not.toContain('macApp');
-    expect(found({ ...WEB, macApp: 'public' }, 'mac')).toContain('macApp');
-    expect(found({ ...WEB, macApp: 'public' }, 'homebrew')).toEqual(['macApp']);
-    expect(found({ ...WEB, macApp: 'custom' }, 'dmg')).toContain('macApp');
-    expect(found({ ...WEB, macApp: 'custom' }, 'homebrew')).toEqual([]);
+    expect(found({ ...WEB, macApp: true }, 'mac')).toContain('macApp');
+    expect(found({ ...WEB, macApp: true }, 'homebrew')).toEqual(['macApp']);
   });
 
   it('keeps This Mac between Agents & servers and Local MindRoom, with searchable access settings', () => {

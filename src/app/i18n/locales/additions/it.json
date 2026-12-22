@@ -1374,7 +1374,7 @@
       "downloadDmg": "Scarica (.dmg)",
       "copyCommand": "Copia il comando",
       "copyFailed": "Copia non riuscita",
-      "keywords": "mac, macos, desktop, app, applicazione, scarica, dmg"
+      "keywords": "mac, macos, desktop, app, applicazione, scarica, dmg, homebrew, brew"
     },
     "call": {
       "controls": {

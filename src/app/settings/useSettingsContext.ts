@@ -7,7 +7,7 @@ import {
 import { useAtomValue } from 'jotai';
 import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 import { useShowLocalMindroom } from '../local-mindroom/useShowLocalMindroom';
-import { useOffersMacApp, usePublicMacAppDownload } from '../native/macApp';
+import { useOffersMacApp } from '../native/macApp';
 import { isNativeAndroid, isNativeApp, isNativeIOS } from '../native/nativeSso';
 import { useNativeAndroidPushConfigured } from '../notifications/push/useIOSPushEnabled';
 import { isNativeUpdateAvailable } from '../native/nativeUpdate';
@@ -33,7 +33,6 @@ export const useSettingsContext = (): SettingsContext => {
   const errorReporting = parseDsn(clientConfig.errorReporting?.dsn) !== undefined;
   const serverAdmin = isServerAdmin(useCapabilities());
   const macApp = useOffersMacApp();
-  const publicMacApp = usePublicMacAppDownload();
   const androidPushConfigured = useNativeAndroidPushConfigured();
   const { state } = useMeetingCapture();
   // Check raw deployment config so default-off or user-disabled plugins still show Settings -> Plugins.
@@ -53,7 +52,7 @@ export const useSettingsContext = (): SettingsContext => {
     errorReporting,
     railButtons,
     nativeUpdate: isNativeUpdateAvailable(),
-    macApp: macApp && (publicMacApp ? 'public' : 'custom'),
+    macApp,
     hasPlugins,
     desktopAccess: isDesktopAccessAvailable(),
     meetingCapture: Boolean(desktopBridge()?.meetingCapture && state?.status?.supported),
