@@ -14,10 +14,10 @@ import { defined } from '../../src/test/utils/defined';
 // disposable homeserver: the room header's call button opens it on the call's prescreen, its title
 // bar moves it and its bottom end corner sizes it, Minimize turns it into a one-line bar and Expand
 // gives the height back, Dock puts the call view in the room's side column and Float brings the
-// window back where it was, Ctrl+Shift+L goes from the room list to the call view wherever it is,
-// it stays while another room opens, and after a reload it opens again in the same place. The
-// homeserver names a call service, so the app offers calls; nothing joins a call, so the service is
-// never reached. A joined call in the window is e2e/calls/calls.spec.ts's.
+// window back where it was, Ctrl+Shift+L goes from the room list to the call view wherever it is
+// (folded to its tab, the side panel unfolds first), it stays while another room opens, and after a
+// reload it opens again in the same place. The homeserver names a call service, so the app offers
+// calls; nothing joins a call, so the service is never reached. A joined call in the window is e2e/calls/calls.spec.ts's.
 
 const VIEWPORT = { width: 1440, height: 900 };
 test.use({ viewport: VIEWPORT });
@@ -140,6 +140,10 @@ test('the call window moves, resizes, minimizes, docks and stays put', async ({
   await expect(callWindow).toHaveCount(0);
   const dockedTitle = sidePanel.getByRole('heading', { name: callRoom, exact: true });
   await expect(dockedTitle).toBeFocused();
+  await expectShortcutFocuses(page, callRoom, dockedTitle);
+  // Folded to its tab at the room's edge, the panel unfolds and its title takes the focus.
+  await sidePanel.getByRole('button', { name: 'Fold Call to the edge', exact: true }).click();
+  await expect(dockedTitle).toBeHidden();
   await expectShortcutFocuses(page, callRoom, dockedTitle);
   await sidePanel.getByRole('button', { name: 'Float', exact: true }).click();
   await expect(sidePanel).toHaveCount(0);

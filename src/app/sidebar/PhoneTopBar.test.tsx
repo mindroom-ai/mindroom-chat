@@ -7,6 +7,7 @@ import type { CallState } from '../calls/RoomCall';
 import { focusHandOffAtom } from '../calls/window/callWindowState';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
+import { runShortcut } from '../shortcuts/useShortcut';
 import { PhoneTopBar } from './PhoneTopBar';
 
 const unread = vi.hoisted(() => ({
@@ -314,6 +315,17 @@ describe('PhoneTopBar return to call', () => {
       expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
     }
   );
+
+  it('returns to the call from the keyboard, also while the drawer and its rail are away', () => {
+    vi.stubGlobal('document', { ...documentButton.ownerDocument, activeElement: null });
+    const { store } = renderBar(callStore({ panel: null }));
+    act(() => {
+      expect(runShortcut('callView', {} as KeyboardEvent)).toBe(true);
+    });
+    expect(store.get(callPanelRoomAtom)).toBe(HOME);
+    expect(store.get(focusHandOffAtom)).toEqual({ to: 'panel', roomId: HOME, from: null });
+    expect(navigation.navigateRoom).toHaveBeenCalledWith(HOME);
+  });
 
   it('hides the button without a live call, including a failure awaiting dismissal', () => {
     expect(renderBar().buttons(RETURN)).toHaveLength(0);

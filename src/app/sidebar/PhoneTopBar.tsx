@@ -17,6 +17,7 @@ import {
   type ActiveCall,
 } from '../calls/callStore';
 import { useActiveCallShortcut } from '../calls/useActiveCallShortcut';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { hasCustomTitlebar } from '../lib/nativeShell';
 import { CommandPaletteSearchField } from '../command-palette/CommandPaletteSearchField';
 import { allRoomsAtom } from '../matrix/state/roomList';
@@ -107,6 +108,16 @@ function ReturnToCallButton({ active }: { active: ActiveCall }) {
   const { t } = useTranslation();
   const { label, icon, microphone, speaking, openHome } = useActiveCallShortcut(active);
   const mutedId = useId();
+  // The rail, which has this shortcut on wider screens, is away with the drawer.
+  useShortcut(
+    'callView',
+    () => {
+      openHome();
+      return true;
+    },
+    true,
+    { priority: -1 }
+  );
 
   return (
     <div className={css.ReturnToCallRow}>
