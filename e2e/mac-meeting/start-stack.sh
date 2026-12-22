@@ -14,7 +14,9 @@ python3 -m pip install uv
 uv venv "$work/synapse-venv"
 # Newer Synapse releases dropped Intel macOS wheels and compiled three Rust
 # packages for ~9 minutes. This last x86 wheel is for the loopback-only test.
-uv pip install --only-binary=:all: --python "$work/synapse-venv/bin/python" matrix-synapse==1.143.0
+# prometheus-client 0.27 changed Collector inheritance; 1.143.0 fails at import.
+uv pip install --only-binary=:all: --python "$work/synapse-venv/bin/python" \
+  matrix-synapse==1.143.0 prometheus-client==0.23.1
 cat > "$work/synapse/homeserver.yaml" <<EOF_CONFIG
 server_name: matrix.localhost
 pid_file: "$work/synapse/homeserver.pid"
