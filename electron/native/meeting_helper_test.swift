@@ -449,6 +449,10 @@ struct MeetingHelperTests {
         let inbox = MeetingAudioInbox(format)
         for _ in 0..<101 { inbox.push(buffer.audioBufferList, hostTime: 0) }
         precondition(inbox.take().count == 100) // at most two seconds of queued PCM
+        buffer.frameLength = 128
+        for _ in 0..<251 { inbox.push(buffer.audioBufferList, hostTime: 0) }
+        precondition(inbox.take().count == 250) // Small callbacks are bounded by frames, not their count.
+        buffer.frameLength = 320
         inbox.push(buffer.audioBufferList, hostTime: 0)
         inbox.seal(discard: true)
         inbox.push(buffer.audioBufferList, hostTime: 0)
@@ -469,11 +473,12 @@ struct MeetingHelperTests {
         }
         let stereo = format(48_000, 2, true)
         let planar = format(48_000, 2, false)
+        let mono = format(48_000, 1, true)
         precondition(MeetingMicFormat.layout([stereo])?.format == stereo)
-        precondition(MeetingMicFormat.layout([planar])?.format == planar)
+        precondition(MeetingMicFormat.layout([planar]) == nil)
         precondition(MeetingMicFormat.layout([stereo, format(44_100, 1, true)]) == nil)
         precondition(MeetingMicFormat.layout(Array(repeating: stereo, count: 17)) == nil)
-        guard let layout = MeetingMicFormat.layout([stereo, planar]),
+        guard let layout = MeetingMicFormat.layout([stereo, mono, mono]),
               layout.buffers == [2, 1, 1], layout.format.channelCount == 4, layout.format.isInterleaved else {
             fatalError("Expected a four-channel packed format with three source buffers")
         }
