@@ -24,7 +24,7 @@ jobs:
           system_profiler SPAudioDataType SPDisplaysDataType || true
           p=$$; while [ "$p" -gt 1 ]; do ps -o pid=,ppid=,comm= -p "$p"; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
       - name: Audio devices before
-        run: swiftc .github/mac-meeting/devices.swift -o "$RUNNER_TEMP/devices" && "$RUNNER_TEMP/devices"
+        run: swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/devices" && "$RUNNER_TEMP/devices"
       - name: Permission databases
         run: |
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -32,13 +32,6 @@ jobs:
             sudo sqlite3 "$db" '.schema access' || true
             sudo sqlite3 "$db" "select service,client,client_type,auth_value from access where service in ('kTCCServiceMicrophone','kTCCServiceAudioCapture','kTCCServiceScreenCapture','kTCCServiceAccessibility','kTCCServicePostEvent')" || true
           done
-      - name: Install BlackHole
-        run: |
-          brew install --cask blackhole-2ch blackhole-16ch || true
-          ls -la /Library/Audio/Plug-Ins/HAL || true
-          sudo killall coreaudiod || true
-          sleep 5
-          "$RUNNER_TEMP/devices"
       - name: Build the recorder
         run: |
           bash scripts/build-meeting-helper.sh
