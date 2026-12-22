@@ -86,37 +86,50 @@ jobs:
             while IFS= read -r line; do echo "::notice title=Audio and TCC::${line:0:3800}"; done || true
       - name: Install offline Whisper and the small English model
         id: whisper
-        if: ${{ steps.capture.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.capture.outcome == 'success' || (matrix.os == 'macos-15-intel' && steps.capture.outcome == 'failure')) }}
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
       - name: Verify transcripts are isolated to their capture lanes
-        id: isolated
-        if: ${{ !cancelled() && steps.whisper.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.capture.outcome == 'success' && steps.whisper.outcome == 'success' }}
         timeout-minutes: 3
         run: |
           python3 e2e/mac-meeting/transcribe.py "$RUNNER_TEMP/mac-meeting/ggml-small.en.bin" "$RUNNER_TEMP/mac-meeting/evidence"
+      # Stage A already passed on this runner label in 51151914924. Keep recording
+      # failures visible, but don't let a flaky repeat prevent an independent desktop attempt.
       - uses: actions/setup-node@v7
-        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        id: node
+        if: ${{ !cancelled() && steps.whisper.outcome == 'success' && matrix.os == 'macos-15-intel' }}
         with:
           node-version: '24.15.0'
       - uses: actions/setup-python@v6
-        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        id: python
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         with:
           python-version: '3.13'
       - name: Build the real unpackaged desktop app
-        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        id: desktop
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         timeout-minutes: 9
         run: |
           npm ci
           npm run build:desktop
       - name: Start local Synapse, Whisper and the real MindRoom backend
-        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        id: stack
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         timeout-minutes: 11
         run: bash e2e/mac-meeting/start-stack.sh
       - name: Verify the real Electron live and saved transcript
-        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
-        timeout-minutes: 5
+        id: app-test
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        timeout-minutes: 6
         run: npx --no-install playwright test -c e2e/mac-meeting/playwright.config.ts
+      - name: Read Electron recorder TCC attribution
+        if: ${{ !cancelled() && steps.app-test.outcome != 'skipped' && steps.stack.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          sudo log show --last 8m --info --style compact \
+            --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "kTCCServiceAudioCapture"' \
+            > "$RUNNER_TEMP/mac-meeting/evidence/desktop-tcc.log"
       - name: Upload recorder evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
