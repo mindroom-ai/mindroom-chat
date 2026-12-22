@@ -346,7 +346,7 @@ it.each(['supplemental', 'SDK'] as const)(
   }
 );
 
-it.each(['cache', 'SDK'] as const)(
+it.each(['cache', 'SDK', 'SDK with a same-ID seed copy'] as const)(
   'borrows metadata from an older seeded edit while the latest edit comes from %s',
   async (source) => {
     const { engine, mount, room } = await prepare();
@@ -362,7 +362,8 @@ it.each(['cache', 'SDK'] as const)(
     const thread = room.createThread(threadId, room.findEventById(threadId), [], false, true);
     const set = thread.getUnfilteredTimelineSet();
     set.addEventsToTimeline([target], true, false, set.getLiveTimeline(), null);
-    if (source === 'SDK') {
+    const sdkLatest = source !== 'cache';
+    if (sdkLatest) {
       set.relations.aggregateChildEvent(latest, set);
       target.makeReplaced(latest);
     }
@@ -370,12 +371,12 @@ it.each(['cache', 'SDK'] as const)(
     const originalLatest = structuredClone(latest.getContent());
     const originalOlder = structuredClone(older.getContent());
     // The seed deliberately keeps an older edit that can still lend its metadata.
-    saveThreadOpenSeedSnapshot(
-      room,
-      threadId,
-      [target, older, latest].filter((event) => source === 'cache' || event !== latest)
-    );
-    expect(getThreadOpenSeedSnapshot(room, threadId)).toContain(older);
+    const seed = [target, older];
+    if (source === 'cache') seed.push(latest);
+    if (source === 'SDK with a same-ID seed copy')
+      seed.push(new MatrixEvent(structuredClone(latest.event)));
+    saveThreadOpenSeedSnapshot(room, threadId, seed);
+    expect(getThreadOpenSeedSnapshot(room, threadId)).toEqual(seed);
 
     const view = await mount(null);
     const relations = () =>
@@ -388,16 +389,18 @@ it.each(['cache', 'SDK'] as const)(
       [streamStatusTs]: older.getTs(),
       [toolTrace]: trace,
     });
-    expect(relations()).toEqual(source === 'SDK' ? [latest] : []);
+    expect(relations()).toEqual(sdkLatest ? [latest] : []);
+    expect(room.findEventById('$latest')).toBeUndefined();
     expect(target.replacingEvent()).toBe(originalReplacement);
     expect(latest.getContent()).toEqual(originalLatest);
     expect(older.getContent()).toEqual(originalOlder);
 
     await act(() => engine.offline.clear(roomId));
+    expect.soft(relations()).toEqual(sdkLatest ? [latest] : []);
     expect(view.getEvents().find((event) => event.getId() === id)).toBe(target);
     expect(view.readRow(id).content).toEqual({
       msgtype: 'm.text',
-      body: source === 'SDK' ? 'latest revision' : id,
+      body: sdkLatest ? 'latest revision' : id,
       ...(source === 'cache' && { 'm.relates_to': target.getRelation() }),
     });
     expect(target.replacingEvent()).toBe(originalReplacement);
@@ -405,6 +408,31 @@ it.each(['cache', 'SDK'] as const)(
     expect(older.getContent()).toEqual(originalOlder);
   }
 );
+
+it('cleans up the cached reaction it actually added, not an independent same-ID reaction', async () => {
+  const { engine, mount, room } = await prepare();
+  const set = room.getUnfilteredTimelineSet();
+  const reaction = (id: string) =>
+    new MatrixEvent({
+      ...reply(id, 20).event,
+      type: EventType.Reaction,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Annotation, event_id: threadId, key: '👍' },
+      },
+    });
+  const independent = reaction('$independent');
+  const cached = reaction('$cached');
+  set.relations.aggregateChildEvent(independent, set);
+  const view = await mount(null);
+  act(() => view.appendCached([cached, reaction('$independent')]));
+  const relations = () =>
+    set.relations
+      .getChildEventsForEvent(threadId, RelationType.Annotation, EventType.Reaction)
+      ?.getRelations() ?? [];
+  expect(relations()).toEqual([independent, cached]);
+  await act(() => engine.offline.clear(roomId));
+  expect(relations()).toEqual([independent]);
+});
 
 it('keeps seeded metadata when a later SDK edit takes over the row', async () => {
   const { engine, mount, room, sync } = await prepare();

@@ -112,6 +112,10 @@ const belongsInSupplement = (event: MatrixEvent, threadId: string) => {
   );
 };
 
+// Cache-only edits belong to the projection, not SDK Relations (which mutate their target).
+const canAggregateCacheRelation = (event: MatrixEvent) =>
+  event.getRelation()?.rel_type !== RelationType.Replace;
+
 const mergeSupplement = (
   room: Room,
   threadId: string,
@@ -477,11 +481,7 @@ export const useThreadRenderState = ({
       inputs.live = mergeSupplement(room, expectedThreadId, retain(inputs.live), live);
       inputs.cache = mergeSupplement(room, expectedThreadId, retain(inputs.cache), cached);
       inputsRef.current = inputs;
-      // Cache-only edits belong to this projection, not SDK Relations (which mutate their target).
-      publishSupplement(inputs, [
-        ...live,
-        ...cached.filter((event) => event.getRelation()?.rel_type !== RelationType.Replace),
-      ]);
+      publishSupplement(inputs, [...live, ...cached.filter(canAggregateCacheRelation)]);
     },
     [openThreadIdRef, publishSupplement, room]
   );
@@ -500,6 +500,7 @@ export const useThreadRenderState = ({
           !id ||
           !relation?.event_id ||
           !relation.rel_type ||
+          !canAggregateCacheRelation(event) ||
           retainedIds.has(id) ||
           findPlacedEvent(room, id)
         )
@@ -510,8 +511,8 @@ export const useThreadRenderState = ({
             relation.rel_type,
             event.getType()
           );
-          const cached = relations?.getRelations().find((candidate) => candidate.getId() === id);
-          if (cached) void relations?.removeEvent(cached);
+          // Relations removes by object identity, not by ID shared with an SDK copy.
+          void relations?.removeEvent(event);
         }
         inputs.relationIds.delete(id);
       }
