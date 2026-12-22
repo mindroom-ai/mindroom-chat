@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  DESKTOP_PROBE: '0' # Fast native picker iteration; flip to 1 after proving both choices.
+  DESKTOP_PROBE: '1' # Both pickers proved in 51176185478; enable the full desktop run.
 jobs:
   probe:
     strategy:

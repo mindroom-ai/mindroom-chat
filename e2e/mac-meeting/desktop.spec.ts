@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { lobbyEvents, type AgentStack } from '../helpers/agentStack';
@@ -43,6 +43,21 @@ test('native meeting lanes become live and saved named turns', async () => {
     await expect(menu).toBeVisible();
     await page.screenshot({ path: path.join(evidence, '01-room.png') });
     console.log('::notice title=Stage B desktop::Signed in and opened the real agent-stack lobby');
+    await page.exposeFunction('probeNativeEvent', (event: unknown) => {
+      appendFileSync(path.join(evidence, 'native-events.jsonl'), `${JSON.stringify(event)}\n`);
+    });
+    await page.evaluate(() => {
+      const send = (window as Window & { probeNativeEvent: (event: unknown) => Promise<void> }).probeNativeEvent;
+      window.mindroomDesktop?.meetingCapture?.subscribe((event) => {
+        if (event.type === 'status') return;
+        if (event.type === 'session-ended') document.documentElement.dataset.probeSessionEnded = event.reason;
+        // Observe real preload events without changing them or logging audio payloads.
+        const summary = event.type === 'audio-stretch'
+          ? { type: event.type, source: event.source, durationMs: event.durationMs }
+          : event;
+        void send(summary).catch(() => undefined);
+      });
+    });
     await menu.click();
     await page.getByRole('menuitem', { name: 'Transcribe a meeting' }).click();
     const parent = String(app.process().pid);
@@ -69,20 +84,12 @@ test('native meeting lanes become live and saved named turns', async () => {
     }
     const strip = page.locator('[data-meeting-capture]');
     await expect(strip.getByRole('status')).toHaveText('Recording');
-    await page.getByRole('button', { name: 'Live transcript', exact: true }).first().click();
-    const live = page.getByRole('log').filter({ has: page.locator('[data-live-transcript-text]') });
+    // The external capture's onReady opens this panel itself in the selected room.
+    const live = page.getByTestId('live-transcript-panel').getByRole('log');
     await expect(live).toContainText(micSentence, { timeout: 90_000 });
     await expect(live).toContainText(appSentence, { timeout: 60_000 });
     await page.screenshot({ path: path.join(evidence, '02-live.png') });
     console.log('::notice title=Stage B live::Both fixture sentences appeared before Stop');
-    await page.evaluate(() => {
-      const off = window.mindroomDesktop?.meetingCapture?.subscribe((event) => {
-        if (event.type === 'session-ended') {
-          document.documentElement.dataset.probeSessionEnded = event.reason;
-          off?.();
-        }
-      });
-    });
     await strip.getByRole('button', { name: 'Stop transcription' }).click();
     try {
       await page.waitForFunction(() => document.documentElement.dataset.probeSessionEnded, undefined, { timeout: 10_000 });
@@ -117,16 +124,17 @@ test('native meeting lanes become live and saved named turns', async () => {
     const card = page.locator(`[data-message-id="${message.event_id}"] [data-call-transcript]`);
     await expect(card).toBeVisible();
     await page.reload();
-    if (!(await card.isVisible())) {
-      const reopen = page.getByRole('button', { name: 'Notes and transcript', exact: true });
-      if (await reopen.isVisible()) await reopen.click();
-    }
+    const reopen = page.getByRole('button', { name: 'Notes and transcript', exact: true });
+    await reopen.click();
     await expect(card).toBeVisible();
     const names = card.locator('[data-call-transcript-name]');
     if (!(await names.first().isVisible())) await card.getByRole('button', { name: /Transcript/ }).click();
     await expect(card).toContainText(micSentence);
     await expect(card).toContainText(appSentence);
-    await expect(names.filter({ hasText: /^Others$/ }).first()).toBeVisible();
+    const othersName = page.locator('[data-call-transcript-name]').filter({ hasText: /^Others$/ });
+    const groups = card.locator('[data-call-transcript-group]');
+    await expect(groups.filter({ has: othersName, hasText: appSentence }).first()).toBeVisible();
+    await expect(groups.filter({ hasNot: othersName, hasText: micSentence }).first()).toBeVisible();
     await page.screenshot({ path: path.join(evidence, '03-saved-after-reload.png') });
     console.log('::notice title=Stage B saved::Reopened the finished transcript after reloading Electron');
   } catch (error) {
