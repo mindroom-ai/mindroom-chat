@@ -58,7 +58,7 @@ test('native meeting lanes become live and saved named turns', async () => {
     await expect.poll(findHelper).toMatch(/^\d+$/);
     const click = spawnSync(path.join(work, 'click'), [
       findHelper(), 'Transcribe', 'Select an app', `Test Meeting (${pid})`,
-      'Choose who can read them', 'Shared · ',
+      'Choose who can read them', 'Shared · Lobby',
     ], { encoding: 'utf8', timeout: 55_000 });
     const ax = (click.stdout ?? '') + (click.stderr ?? '');
     writeFileSync(path.join(evidence, 'ax.txt'), ax);
@@ -75,7 +75,26 @@ test('native meeting lanes become live and saved named turns', async () => {
     await expect(live).toContainText(appSentence, { timeout: 60_000 });
     await page.screenshot({ path: path.join(evidence, '02-live.png') });
     console.log('::notice title=Stage B live::Both fixture sentences appeared before Stop');
+    await page.evaluate(() => {
+      const off = window.mindroomDesktop?.meetingCapture?.subscribe((event) => {
+        if (event.type === 'session-ended') {
+          document.documentElement.dataset.probeSessionEnded = event.reason;
+          off?.();
+        }
+      });
+    });
     await strip.getByRole('button', { name: 'Stop transcription' }).click();
+    try {
+      await page.waitForFunction(() => document.documentElement.dataset.probeSessionEnded, undefined, { timeout: 10_000 });
+    } catch {
+      const helper = findHelper();
+      if (helper) {
+        const sample = spawnSync('sample', [helper, '3', '-file', path.join(evidence, 'stop-sample.txt')],
+          { encoding: 'utf8', timeout: 8000 });
+        writeFileSync(path.join(evidence, 'stop-sample.log'), (sample.stdout ?? '') + (sample.stderr ?? ''));
+      }
+      console.log('::warning title=Stage B Stop::No session-ended within 10 seconds');
+    }
     await expect(strip.getByRole('status')).toHaveText(/^Transcript saved(?: with gaps)?$/, { timeout: 90_000 });
     await strip.getByRole('button', { name: 'Open transcript' }).click();
 

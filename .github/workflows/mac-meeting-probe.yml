@@ -80,7 +80,7 @@ jobs:
           mkdir -p "$evidence"
           cp "$RUNNER_TEMP/devices.txt" "$evidence/" 2>/dev/null || true
           csrutil status | tee "$evidence/sip.txt" || true
-          sudo log show --last 8m --info --debug --style compact \
+          sudo log show --last 3m --info --debug --style compact \
             --predicate 'subsystem == "com.apple.TCC" OR process == "mindroom-meeting-helper" OR process == "mic-probe" OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/tcc-and-fixture.log"
           changes=$(grep -c 'mindroom-meeting-helper.*iounit configuration changed > posting notification' "$evidence/tcc-and-fixture.log" || true)
           echo "::notice title=Audio graph::AVAudioEngine configuration changes during helper lifetime: $changes"
@@ -125,13 +125,16 @@ jobs:
         if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         timeout-minutes: 6
         run: npx --no-install playwright test -c e2e/mac-meeting/playwright.config.ts
-      - name: Read Electron recorder TCC attribution
+      - name: Read Electron recorder audio diagnostics
         if: ${{ !cancelled() && steps.app-test.outcome != 'skipped' && steps.stack.outcome == 'success' }}
         timeout-minutes: 2
         run: |
-          sudo log show --last 8m --info --style compact \
-            --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "kTCCServiceAudioCapture"' \
-            > "$RUNNER_TEMP/mac-meeting/evidence/desktop-tcc.log"
+          evidence="$RUNNER_TEMP/mac-meeting/evidence"
+          sudo log show --last 8m --info --debug --style compact \
+            --predicate '(subsystem == "com.apple.TCC" AND eventMessage CONTAINS "kTCCServiceAudioCapture") OR (process == "mindroom-meeting-helper" AND eventMessage CONTAINS "iounit configuration changed")' \
+            > "$evidence/desktop-tcc.log"
+          changes=$(grep -c 'mindroom-meeting-helper.*iounit configuration changed' "$evidence/desktop-tcc.log" || true)
+          echo "::notice title=Stage B audio graph::AVAudioEngine configuration changes: $changes"
       - name: Upload recorder evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7

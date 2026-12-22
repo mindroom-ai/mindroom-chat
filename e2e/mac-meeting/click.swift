@@ -68,6 +68,37 @@ func fail(_ reason: String, popup: AXUIElement? = nil) -> Never {
     exit(1)
 }
 
+func clickAtCenter(_ element: AXUIElement) -> Bool {
+    guard CGPreflightPostEventAccess(),
+          let position = attribute(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+          let dimensions = attribute(element, kAXSizeAttribute), CFGetTypeID(dimensions) == AXValueGetTypeID()
+    else { return false }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &point),
+          AXValueGetValue(unsafeDowncast(dimensions, to: AXValue.self), .cgSize, &size),
+          size.width > 0, size.height > 0 else { return false }
+    point.x += size.width / 2
+    point.y += size.height / 2
+    guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+          let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+    else { return false }
+    trace("Mouse click at \(point)")
+    down.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.06)
+    up.post(tap: .cghidEventTap)
+    return true
+}
+
+func visibleMenu(_ popup: AXUIElement) -> AXUIElement? {
+    if let menu = attribute(popup, "AXShownMenuUIElement"), CFGetTypeID(menu) == AXUIElementGetTypeID() {
+        return unsafeDowncast(menu, to: AXUIElement.self)
+    }
+    return (attribute(popup, kAXChildrenAttribute) as? [AXUIElement] ?? []).first {
+        attribute($0, kAXRoleAttribute) as? String == kAXMenuRole
+    }
+}
+
 let pairs = Array(CommandLine.arguments.dropFirst(3))
 for i in stride(from: 0, to: pairs.count, by: 2) {
     let label = pairs[i], prefix = pairs[i + 1]
@@ -79,10 +110,17 @@ for i in stride(from: 0, to: pairs.count, by: 2) {
     } }) else {
         fail("Missing pop-up: \(label)")
     }
-    let open = AXUIElementPerformAction(popup, kAXPressAction as CFString)
-    trace("AXPress pop-up \(label): \(open.rawValue)")
+    // AXPress succeeded on Select an app but left the destination menu closed on a hosted run.
+    let mouse = i > 0
+    if mouse {
+        guard clickAtCenter(popup) else { fail("Could not mouse-click \(label); PostEvent=\(CGPreflightPostEventAccess())") }
+    } else {
+        let open = AXUIElementPerformAction(popup, kAXPressAction as CFString)
+        trace("AXPress pop-up \(label): \(open.rawValue)")
+    }
     guard let item = locate({
-        for root in [popup, window, app] {
+        let roots = [visibleMenu(popup), popup, window, app].compactMap { $0 }
+        for root in roots {
             if let match = find(root, matching: { element in
                 attribute(element, kAXRoleAttribute) as? String == kAXMenuItemRole &&
                 (attribute(element, kAXTitleAttribute) as? String)?.hasPrefix(prefix) == true
@@ -92,9 +130,19 @@ for i in stride(from: 0, to: pairs.count, by: 2) {
     }) else {
         fail("Missing option \(prefix) in \(label)", popup: popup)
     }
-    let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
-    trace("AXPress menu item \(prefix): \(pressed.rawValue)")
-    guard pressed == .success else { fail("AXPress did not select \(prefix)", popup: popup) }
+    if mouse {
+        guard clickAtCenter(item) else { fail("Could not mouse-click option \(prefix)", popup: popup) }
+    } else {
+        let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        trace("AXPress menu item \(prefix): \(pressed.rawValue)")
+        guard pressed == .success else { fail("AXPress did not select \(prefix)", popup: popup) }
+    }
+    guard locate({
+        (attribute(popup, kAXValueAttribute) as? String)?.hasPrefix(prefix) == true && visibleMenu(popup) == nil
+            ? popup : nil
+    }) != nil else { fail("Selection not committed or menu still open in \(label)", popup: popup) }
+    trace("Selected \(attribute(popup, kAXValueAttribute) as? String ?? "-"); \(label) menu closed")
+    Thread.sleep(forTimeInterval: 0.25)
 }
 
 guard let button = locate({ find(window) { element in
