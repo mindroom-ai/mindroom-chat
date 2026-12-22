@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { PHONE_NAV_MENU_BUTTON_ID, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { playLiveSlide, skipActiveLiveSlide } from '../navigation/phonePageSlide';
+import { runShortcut } from '../shortcuts/useShortcut';
 import { ActiveCallTab } from './ActiveCallTab';
 import {
   activeCallAtom,
@@ -261,6 +262,32 @@ describe("the rail's call button", () => {
     expect(store.get(focusHandOffAtom)).toBe(
       action === 'starts a newer hand-off' ? newer : undefined
     );
+  });
+
+  it("goes to a docked call's conversation from the keyboard and hands its title the focus", () => {
+    store.set(getCallWindowSettingsAtom(USER), { mode: 'docked' });
+    const { container } = renderTab();
+    const composer = document.createElement('textarea');
+    container.append(composer);
+    composer.focus();
+
+    let acted = false;
+    act(() => {
+      acted = runShortcut('callView', new KeyboardEvent('keydown'));
+    });
+    expect(acted).toBe(true);
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ORIGIN, '$plan');
+    expect(store.get(callPanelRoomAtom)).toBe(ORIGIN);
+    expect(store.get(callPanelRequestAtom)).toEqual({ roomId: ORIGIN });
+
+    // The composer goes with the room left; the call's room then shows its panel.
+    composer.remove();
+    render(
+      <Provider store={store}>
+        <LateHeading />
+      </Provider>
+    );
+    expect(document.activeElement).toBe(screen.getByRole('heading'));
   });
 
   it('can reopen an already failed call to dismiss it', () => {

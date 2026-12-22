@@ -33,10 +33,11 @@ export function useActiveCallShortcut(active: ActiveCall) {
   const homeRoomId = callHomeRoomId(active);
   const name = revealDirectionControls(useRoomName(mx.getRoom(homeRoomId) ?? active.call.room));
 
-  const openHome = (button: HTMLButtonElement) => {
+  /** `button` is the one pressed; the keyboard shortcut has none and leaves the focus as it is. */
+  const openHome = (button?: HTMLButtonElement) => {
     if (store.get(activeCallAtom) !== active) return;
     skipActiveLiveSlide();
-    const doc = button.ownerDocument;
+    const doc = button?.ownerDocument ?? document;
     const focused = doc.activeElement;
     const drawerOpen = store.get(phoneNavDrawerOpenAtom);
     const threadId = active.origin?.threadId;
@@ -45,7 +46,7 @@ export function useActiveCallShortcut(active: ActiveCall) {
       (!threadId || new URLSearchParams(location.search).get('threadId') === threadId);
     // Establish the source for touch and assistive clicks too.
     if (doc.activeElement === focused || doc.activeElement === doc.body) {
-      button.focus({ preventScroll: true });
+      button?.focus({ preventScroll: true });
       let pending: FocusHandOff = { to: 'panel', roomId: homeRoomId, from: doc.activeElement };
       const cancel = () => {
         if (store.get(focusHandOffAtom) !== pending) return;
