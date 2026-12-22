@@ -38,6 +38,11 @@ index 23a753a..febad5c 100644
      /**
       * If this is an OAuth2-native session (as per MSC2965/MSC3861), the OAuth client ID this
       * application is registered with the delegated auth server under.
+@@ -808,3 +813,3 @@
+     [ClientEvent.Sync]: (state: SyncState, prevState: SyncState | null, data?: ISyncStateData) => void;
+-    [ClientEvent.Event]: (event: MatrixEvent) => void;
++    [ClientEvent.Event]: (event: MatrixEvent, timelineFromCache?: boolean) => void;
+     [ClientEvent.ToDeviceEvent]: (event: MatrixEvent) => void;
 @@ -812,7 +817,8 @@ export type ClientEventHandlerMap = {
      [ClientEvent.AccountData]: (event: MatrixEvent, lastEvent?: MatrixEvent) => void;
      [ClientEvent.Room]: (room: Room) => void;
@@ -6567,7 +6572,7 @@ index 3299c62..e91847e 100644
 +      // MindRoom: as in 41.7, `state_after` (MSC4222) is not emitted here (upstream #5542 is
 +      // left out). A server repeats known state in it, such as a sender's lazily loaded
 +      // membership, and the app takes a state event on this channel for a change.
-+      timelineEvents.forEach(emitEvent);
++      timelineEvents.forEach((e) => client.emit(ClientEvent.Event, e, syncEventData.fromCache === true));
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
@@ -6710,6 +6715,11 @@ index 994f4ca..81837f5 100644
      /**
       * If this is an OAuth2-native session (as per MSC2965/MSC3861), the OAuth client ID this
       * application is registered with the delegated auth server under.
+@@ -1181,3 +1189,3 @@
+     [ClientEvent.Sync]: (state: SyncState, prevState: SyncState | null, data?: ISyncStateData) => void;
+-    [ClientEvent.Event]: (event: MatrixEvent) => void;
++    [ClientEvent.Event]: (event: MatrixEvent, timelineFromCache?: boolean) => void;
+     [ClientEvent.ToDeviceEvent]: (event: MatrixEvent) => void;
 @@ -1185,7 +1193,8 @@ export type ClientEventHandlerMap = {
      [ClientEvent.AccountData]: (event: MatrixEvent, lastEvent?: MatrixEvent) => void;
      [ClientEvent.Room]: (room: Room) => void;
@@ -12763,7 +12773,7 @@ index 6ff02fb..5a08f04 100644
 +                // MindRoom: as in 41.7, `state_after` (MSC4222) is not emitted here (upstream #5542 is
 +                // left out). A server repeats known state in it, such as a sender's lazily loaded
 +                // membership, and the app takes a state event on this channel for a change.
-+                timelineEvents.forEach(emitEvent);
++                timelineEvents.forEach((e) => client.emit(ClientEvent.Event, e, syncEventData.fromCache === true));
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents

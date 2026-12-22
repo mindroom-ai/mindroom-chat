@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, SyncState } from 'matrix-js-sdk';
 import {
   ChatUiActionContext,
   useChatUiActions,
@@ -61,6 +61,7 @@ describe('Chat UI request buttons', () => {
 
   const setup = (event = makeUiEvent()) => {
     const { mx, room } = makeUiRoom();
+    vi.spyOn(room, 'findTimelineEventById').mockReturnValue(event);
     vi.spyOn(mx, 'isInitialSyncComplete').mockReturnValue(true);
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
     const perform = vi.fn();
@@ -96,14 +97,9 @@ describe('Chat UI request buttons', () => {
       inline: true,
       canvas: { title: 'Preview', html: '<p>Mockup</p>' },
     });
-    const { mx, room, perform } = setup(event);
+    const { mx, perform } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() =>
-      mx.emit(RoomEvent.Timeline, event, room, false, false, {
-        liveEvent: true,
-        timeline: room.getLiveTimeline(),
-      })
-    );
+    await act(() => mx.emit(ClientEvent.Event, event, false));
     expect(perform).not.toHaveBeenCalled();
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledWith(
@@ -164,14 +160,9 @@ describe('Chat UI request buttons', () => {
         requester_id: '@bob:example.org',
         canvas: { title: 'Chapter 1', html: '<p>Once</p>' },
       });
-      const { mx, room, perform } = setup(event);
+      const { mx, perform } = setup(event);
       event.event.origin_server_ts = Date.now();
-      await act(() =>
-        mx.emit(RoomEvent.Timeline, event, room, false, false, {
-          liveEvent: true,
-          timeline: room.getLiveTimeline(),
-        })
-      );
+      await act(() => mx.emit(ClientEvent.Event, event, false));
       expect(perform).not.toHaveBeenCalled();
       expect(container.querySelector('button')?.textContent).toBe('Open canvas');
       await act(async () => container.querySelector('button')!.click());
@@ -188,15 +179,10 @@ describe('Chat UI request buttons', () => {
 
   it('keeps an unlisted homeserver passive while allowing the explicit button', async () => {
     const event = makeUiEvent();
-    const { mx, room, perform, render } = setup(event);
+    const { mx, perform, render } = setup(event);
     render({ autoOpenFromHomeservers: ['elsewhere.org'] });
     event.event.origin_server_ts = Date.now();
-    await act(() =>
-      mx.emit(RoomEvent.Timeline, event, room, false, false, {
-        liveEvent: true,
-        timeline: room.getLiveTimeline(),
-      })
-    );
+    await act(() => mx.emit(ClientEvent.Event, event, false));
     expect(perform).not.toHaveBeenCalled();
     expect(container.querySelector('button')!.disabled).toBe(false);
     await act(async () => container.querySelector('button')!.click());
@@ -209,14 +195,9 @@ describe('Chat UI request buttons', () => {
       value: { isWindowFocused: () => false },
     });
     const event = makeUiEvent();
-    const { mx, room, perform } = setup(event);
+    const { mx, perform } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() =>
-      mx.emit(RoomEvent.Timeline, event, room, false, false, {
-        liveEvent: true,
-        timeline: room.getLiveTimeline(),
-      })
-    );
+    await act(() => mx.emit(ClientEvent.Event, event, false));
     expect(perform).not.toHaveBeenCalled();
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledTimes(1);
@@ -224,14 +205,9 @@ describe('Chat UI request buttons', () => {
 
   it('executes a fresh request once without executing the card during rerender', async () => {
     const event = makeUiEvent({}, { origin_server_ts: Date.now() + 5 });
-    const { mx, room, perform, render } = setup(event);
+    const { mx, perform, render } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() =>
-      mx.emit(RoomEvent.Timeline, event, room, false, false, {
-        liveEvent: true,
-        timeline: room.getLiveTimeline(),
-      })
-    );
+    await act(() => mx.emit(ClientEvent.Event, event, false));
     expect(perform).toHaveBeenCalledTimes(1);
     render();
     expect(perform).toHaveBeenCalledTimes(1);
@@ -241,7 +217,7 @@ describe('Chat UI request buttons', () => {
     'uses committed callbacks while a replacement render suspends (blocked: %s)',
     async (blocked) => {
       const event = makeUiEvent();
-      const { mx, room, perform, render } = setup(event);
+      const { mx, perform, render } = setup(event);
       const uncommittedPerform = vi.fn();
       const suspended = new Promise<void>(() => {
         // Keep the replacement render suspended while the committed listener receives an event.
@@ -263,12 +239,7 @@ describe('Chat UI request buttons', () => {
       expect(attemptedReplacement).toBe(true);
       expect(container.textContent).toContain('View computer');
       event.event.origin_server_ts = Date.now();
-      await act(() =>
-        mx.emit(RoomEvent.Timeline, event, room, false, false, {
-          liveEvent: true,
-          timeline: room.getLiveTimeline(),
-        })
-      );
+      await act(() => mx.emit(ClientEvent.Event, event, false));
       expect(perform).toHaveBeenCalledTimes(1);
       expect(uncommittedPerform).not.toHaveBeenCalled();
     }

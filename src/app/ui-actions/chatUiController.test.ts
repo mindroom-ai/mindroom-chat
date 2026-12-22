@@ -1,4 +1,4 @@
-import { MatrixEvent, MatrixEventEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listenForChatUiActions } from './chatUiController';
@@ -31,11 +31,11 @@ const setup = (
   };
   const stop = listenForChatUiActions(options);
   cleanups.push(stop);
-  const emit = (event = makeUiEvent(), liveEvent = true, toStart = false, removed = false) =>
-    mx.emit(RoomEvent.Timeline, event, room, toStart, removed, {
-      liveEvent,
-      timeline: room.getLiveTimeline(),
-    });
+  const place = vi.spyOn(room, 'findTimelineEventById');
+  const emit = (event = makeUiEvent(), fromCache = false) => {
+    place.mockReturnValue(event);
+    mx.emit(ClientEvent.Event, event, fromCache);
+  };
   return {
     ...options,
     stop,
@@ -136,11 +136,17 @@ describe('live Chat UI action delivery', () => {
     expect(fixture.onAction).not.toHaveBeenCalled();
   });
 
-  it('never executes history, removals, initial sync, old events, or future timestamps', () => {
+  it('never executes history, replay, initial sync, old events, or future timestamps', () => {
     const fixture = setup();
-    fixture.emit(makeUiEvent({}, { event_id: '$history' }), false);
-    fixture.emit(makeUiEvent({}, { event_id: '$backfill' }), true, true);
-    fixture.emit(makeUiEvent({}, { event_id: '$removed' }), true, false, true);
+    const history = makeUiEvent({}, { event_id: '$history' });
+    fixture.mx.emit(RoomEvent.Timeline, history, fixture.room, true, false, {
+      liveEvent: false,
+      timeline: fixture.room.getLiveTimeline(),
+    });
+    const saved = makeUiEvent({}, { event_id: '$saved' });
+    fixture.emit(saved, true);
+    fixture.emit(saved);
+    fixture.mx.emit(ClientEvent.Event, makeUiEvent({}, { event_id: '$non-timeline' }));
     fixture.emit(makeUiEvent({}, { event_id: '$old', origin_server_ts: 99_999 }));
     fixture.emit(makeUiEvent({}, { event_id: '$future', origin_server_ts: 200_000 }));
     vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(false);
