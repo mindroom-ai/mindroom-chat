@@ -78,7 +78,7 @@ jobs:
           csrutil status | tee "$evidence/sip.txt" || true
           sudo log show --last 8m --info --debug --style compact \
             --predicate 'subsystem == "com.apple.TCC" OR process == "mindroom-meeting-helper" OR process == "mic-probe" OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/tcc-and-fixture.log"
-          grep -E '(Handling access request to kTCCServiceAudioCapture|MindRoom fixture|AUHAL.*(fail|Error))' "$evidence/tcc-and-fixture.log" | tail -8 |
+          grep -E '(Handling access request to kTCCServiceAudioCapture.*hosted-compute-agent|MindRoom fixture|formats don.t match|InitializeActiveNodesInInputChain)' "$evidence/tcc-and-fixture.log" | tail -8 |
             while IFS= read -r line; do echo "::notice title=Audio and TCC::${line:0:3800}"; done || true
       - name: Install offline Whisper and the small English model
         id: whisper

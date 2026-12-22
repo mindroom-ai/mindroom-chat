@@ -38,7 +38,8 @@ for device in devices {
     if name == "Test Microphone", transport == kAudioDeviceTransportTypeUSB,
        streams(device, kAudioObjectPropertyScopeInput) == 1,
        streams(device, kAudioObjectPropertyScopeOutput) == 0 { testMic = device }
-    print("\(device) \(name) transport=\(code) in=\(streams(device, kAudioObjectPropertyScopeInput)) " +
+    let rate = read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+    print("\(device) \(name) rate=\(rate) transport=\(code) in=\(streams(device, kAudioObjectPropertyScopeInput)) " +
         "out=\(streams(device, kAudioObjectPropertyScopeOutput))")
 }
 

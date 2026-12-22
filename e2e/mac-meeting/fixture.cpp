@@ -5,7 +5,7 @@
 #include <os/log.h>
 
 namespace {
-constexpr auto sampleRate = 48000;
+constexpr auto sampleRate = FIXTURE_SAMPLE_RATE;
 constexpr auto bundleID = "chat.mindroom.fixture-audio";
 
 class Microphone final : public aspl::Device {
