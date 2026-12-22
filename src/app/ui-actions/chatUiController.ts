@@ -93,11 +93,12 @@ export const listenForChatUiActions = ({
     pending.delete(id);
     deliver(event);
   };
-  // Only joined-room /sync timeline items carry provenance; placement can come from history.
-  const syncEvent = (received: MatrixEvent, timelineFromCache?: boolean) => {
+  // Sync notifies even when relations have already placed the event in a timeline.
+  const syncEvent = (received: MatrixEvent) => {
     const id = received.getId();
-    if (!active || timelineFromCache === undefined || received.getRoomId() !== room.roomId || !id)
-      return;
+    if (!active || !id || received.getRoomId() !== room.roomId) return;
+    // This channel also reports state and sticky snapshots, which are not UI requests.
+    if (received.isState() || received.event.msc4354_sticky !== undefined) return;
     const encrypted = received.isEncrypted();
     if (!encrypted && !received.getOriginalContent()[CHAT_UI_ACTION_KEY]) return;
     // Relations may already have placed this ID. Use the held copy for edits and decryption.
@@ -113,7 +114,8 @@ export const listenForChatUiActions = ({
     });
     if (seen.has(id)) return;
     seen.set(id, now());
-    if (timelineFromCache || !ready() || !fresh(event)) return;
+    // Saved sync emits before Prepared; remember its IDs without acting on them.
+    if (!ready() || !fresh(event)) return;
     if (!encrypted) {
       deliver(event);
       return;

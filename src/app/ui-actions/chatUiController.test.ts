@@ -32,9 +32,9 @@ const setup = (
   const stop = listenForChatUiActions(options);
   cleanups.push(stop);
   const place = vi.spyOn(room, 'findTimelineEventById');
-  const emit = (event = makeUiEvent(), fromCache = false) => {
-    place.mockReturnValue(event);
-    mx.emit(ClientEvent.Event, event, fromCache);
+  const emit = (event = makeUiEvent()) => {
+    place.mockImplementation((id) => (id === event.getId() ? event : undefined));
+    mx.emit(ClientEvent.Event, event);
   };
   return {
     ...options,
@@ -136,17 +136,13 @@ describe('live Chat UI action delivery', () => {
     expect(fixture.onAction).not.toHaveBeenCalled();
   });
 
-  it('never executes history, replay, initial sync, old events, or future timestamps', () => {
+  it('never executes history, initial sync, old events, or future timestamps', () => {
     const fixture = setup();
     const history = makeUiEvent({}, { event_id: '$history' });
     fixture.mx.emit(RoomEvent.Timeline, history, fixture.room, true, false, {
       liveEvent: false,
       timeline: fixture.room.getLiveTimeline(),
     });
-    const saved = makeUiEvent({}, { event_id: '$saved' });
-    fixture.emit(saved, true);
-    fixture.emit(saved);
-    fixture.mx.emit(ClientEvent.Event, makeUiEvent({}, { event_id: '$non-timeline' }));
     fixture.emit(makeUiEvent({}, { event_id: '$old', origin_server_ts: 99_999 }));
     fixture.emit(makeUiEvent({}, { event_id: '$future', origin_server_ts: 200_000 }));
     vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(false);
@@ -156,6 +152,46 @@ describe('live Chat UI action delivery', () => {
     fixture.emit(makeUiEvent({}, { event_id: '$catchup' }));
     expect(fixture.onAction).not.toHaveBeenCalled();
   });
+
+  it('remembers a saved request received before Prepared when it is delivered again while syncing', () => {
+    const fixture = setup();
+    const saved = makeUiEvent({}, { event_id: '$saved' });
+    vi.mocked(fixture.mx.getSyncState).mockReturnValue(null);
+    vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(false);
+    fixture.emit(saved);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+    vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Syncing);
+    vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(true);
+    fixture.emit(saved);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+  });
+
+  it('keeps account data and an off-timeline known event passive', () => {
+    const fixture = setup();
+    const event = makeUiEvent();
+    fixture.mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'io.mindroom.ui_action',
+        content: event.getOriginalContent(),
+      })
+    );
+    fixture.room.addKnownEvent(event);
+    expect(fixture.room.findEventById(event.getId()!)).toBe(event);
+    fixture.mx.emit(ClientEvent.Event, event);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+    fixture.emit(event);
+    expect(fixture.onAction).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ state_key: '' }, { msc4354_sticky: { duration_ms: 1_000 } }])(
+    'does not treat a state or sticky snapshot as a live request (%j)',
+    (fields) => {
+      const fixture = setup();
+      fixture.emit(makeUiEvent({}, fields));
+      expect(fixture.onAction).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not replay a request first received in a hidden client after focus returns', () => {
     const fixture = setup();

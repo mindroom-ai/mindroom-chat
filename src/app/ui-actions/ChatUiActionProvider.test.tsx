@@ -99,7 +99,7 @@ describe('Chat UI request buttons', () => {
     });
     const { mx, perform } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() => mx.emit(ClientEvent.Event, event, false));
+    await act(() => mx.emit(ClientEvent.Event, event));
     expect(perform).not.toHaveBeenCalled();
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledWith(
@@ -162,7 +162,7 @@ describe('Chat UI request buttons', () => {
       });
       const { mx, perform } = setup(event);
       event.event.origin_server_ts = Date.now();
-      await act(() => mx.emit(ClientEvent.Event, event, false));
+      await act(() => mx.emit(ClientEvent.Event, event));
       expect(perform).not.toHaveBeenCalled();
       expect(container.querySelector('button')?.textContent).toBe('Open canvas');
       await act(async () => container.querySelector('button')!.click());
@@ -182,7 +182,7 @@ describe('Chat UI request buttons', () => {
     const { mx, perform, render } = setup(event);
     render({ autoOpenFromHomeservers: ['elsewhere.org'] });
     event.event.origin_server_ts = Date.now();
-    await act(() => mx.emit(ClientEvent.Event, event, false));
+    await act(() => mx.emit(ClientEvent.Event, event));
     expect(perform).not.toHaveBeenCalled();
     expect(container.querySelector('button')!.disabled).toBe(false);
     await act(async () => container.querySelector('button')!.click());
@@ -197,7 +197,7 @@ describe('Chat UI request buttons', () => {
     const event = makeUiEvent();
     const { mx, perform } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() => mx.emit(ClientEvent.Event, event, false));
+    await act(() => mx.emit(ClientEvent.Event, event));
     expect(perform).not.toHaveBeenCalled();
     await act(async () => container.querySelector('button')!.click());
     expect(perform).toHaveBeenCalledTimes(1);
@@ -207,7 +207,7 @@ describe('Chat UI request buttons', () => {
     const event = makeUiEvent({}, { origin_server_ts: Date.now() + 5 });
     const { mx, perform, render } = setup(event);
     event.event.origin_server_ts = Date.now();
-    await act(() => mx.emit(ClientEvent.Event, event, false));
+    await act(() => mx.emit(ClientEvent.Event, event));
     expect(perform).toHaveBeenCalledTimes(1);
     render();
     expect(perform).toHaveBeenCalledTimes(1);
@@ -239,7 +239,7 @@ describe('Chat UI request buttons', () => {
       expect(attemptedReplacement).toBe(true);
       expect(container.textContent).toContain('View computer');
       event.event.origin_server_ts = Date.now();
-      await act(() => mx.emit(ClientEvent.Event, event, false));
+      await act(() => mx.emit(ClientEvent.Event, event));
       expect(perform).toHaveBeenCalledTimes(1);
       expect(uncommittedPerform).not.toHaveBeenCalled();
     }
