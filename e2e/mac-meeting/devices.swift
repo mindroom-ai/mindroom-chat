@@ -66,5 +66,10 @@ if CommandLine.arguments.contains("--select-fixture") {
           output != input, streams(output, kAudioObjectPropertyScopeOutput) > 0 else {
         fatalError("No separate default output")
     }
-    print("Selected input \(input) (Test Microphone), separate output \(output)")
+    let inputRate = read(input, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+    let outputRate = read(output, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+    if let expected = ProcessInfo.processInfo.environment["FIXTURE_SAMPLE_RATE"].flatMap(Double.init) {
+        precondition(inputRate == expected && outputRate == 44100, "Unexpected input/output rates")
+    }
+    print("Selected input \(input) (Test Microphone) at \(inputRate), separate output \(output) at \(outputRate)")
 }

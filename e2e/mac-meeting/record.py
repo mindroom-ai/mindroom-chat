@@ -12,7 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
-work, evidence = map(Path, sys.argv[1:])
+work, evidence = map(Path, sys.argv[1:3])
+loss = "--device-loss" in sys.argv[3:]
+result = dict(started=False, ended=False, clean_stop=False)
 
 
 def notice(title, message):
@@ -62,7 +64,7 @@ def record(pid, stderr):
             if event_kind == "telemetry":
                 for key in peaks:
                     peaks[key] = max(peaks[key], event[key])
-            if event_kind in {"status", "session-started", "session-ended", "prompt-dismissed", "capture-error"}:
+            if event_kind in {"status", "session-started", "session-ended", "prompt-dismissed", "capture-error", "session-paused"}:
                 notice("Native helper", json.dumps(event))
             if event_kind in {"prompt-dismissed", "capture-error"} or (event_kind == "session-ended" and kind != event_kind):
                 raise RuntimeError(f"Unexpected helper event: {event}")
@@ -74,40 +76,39 @@ def record(pid, stderr):
 
     try:
         with (evidence / "helper.jsonl").open("w") as log:
-            send("configure", watcherEnabled=False, offerId=offer, defaultDestinationId=None,
-                 destinations=[dict(id="alternate", label="Alternate room", personal=False),
-                               dict(id="fixture", label="Fixture transcript", personal=False)])
-            send("prompt-manual", pid=None)
-            args = [str(work / "click"), str(helper.pid), "Transcribe", "Select an app", f"Test Meeting ({pid})",
-                    "Choose who can read them", "Shared · Fixture transcript"]
-            with (evidence / "ax.txt").open("w") as ax:
-                try:
-                    click = subprocess.run(args, stdout=ax, stderr=subprocess.STDOUT, timeout=50)
-                finally:
-                    summary = (evidence / "ax.txt").read_text().split("Prompt AX dump:", 1)[0]
-                    notice("Native consent", " | ".join(summary.splitlines())[:3800])
+            send("configure", watcherEnabled=False, offerId=offer, defaultDestinationId="fixture",
+                 destinations=[dict(id="fixture", label="Fixture transcript", personal=True)])
+            send("prompt-manual", pid=pid)
+            click = subprocess.run([str(work / "click"), str(helper.pid), "Transcribe"],
+                                   capture_output=True, text=True, timeout=30)
+            (evidence / "ax.txt").write_text(click.stdout + click.stderr)
+            notice("Native consent", " | ".join(click.stdout.splitlines()))
             if click.returncode:
                 wait_for(None, 1, log)  # Drain a possible prompt-dismissed or capture-error for diagnostics.
                 click.check_returncode()
             started = wait_for("session-started", 20, log)
-            assert started["offerId"] == offer and started["pid"] == pid and started["manual"], started
+            result["started"] = True
             assert started["destinationId"] == "fixture", started
-            wait_for(None, 25, log)
+            assert started["offerId"] == offer and started["pid"] == pid and started["manual"], started
+            if loss:
+                wait_for(None, 6, log)
+                subprocess.run(["sudo", "rm", "-rf", "/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver"],
+                               check=True, timeout=8)
+                subprocess.run(["sudo", "killall", "coreaudiod"], check=True, timeout=8)
+                paused = wait_for("session-paused", 12, log)
+                result["paused"] = paused["paused"]
+                assert paused["paused"], paused
+            else:
+                wait_for(None, 20, log)
             send("stop", sessionId=started["sessionId"])
-            try:
-                ended = wait_for("session-ended", 10, log)
-            except TimeoutError:
-                with (evidence / "stop-sample.log").open("w") as dump:
-                    try:
-                        subprocess.run(["sample", str(helper.pid), "3", "-file", str(evidence / "stop-sample.txt")],
-                                       stdout=dump, stderr=subprocess.STDOUT, timeout=8)
-                    except subprocess.TimeoutExpired:
-                        dump.write("sample timed out\n")
-                raise
+            ended = wait_for("session-ended", 10, log)
+            result["ended"] = True
             assert ended["reason"] == "user-stop" and ended["errorCode"] is None, ended
+            result["clean_stop"] = True
             send("quit")
             assert helper.wait(timeout=5) == 0
     finally:
+        result.update(counts)
         notice("Captured lanes", f"stretches={counts}; peak telemetry={peaks}")
         if helper.poll() is None:
             helper.terminate()
@@ -118,24 +119,33 @@ def record(pid, stderr):
                 helper.wait(timeout=5)
 
 
-for source in ("self", "remote"):
-    (evidence / source).mkdir(parents=True, exist_ok=True)
-ready = work / "meeting.pid"
-ready.unlink(missing_ok=True)
-player_log = evidence / "player.stderr"
-player_log.touch()
-subprocess.run(["open", "-n", "--stderr", str(player_log), str(work / "Test Meeting.app"),
-                "--args", str(ready)], check=True, timeout=10)
-for _ in range(100):
-    if ready.exists():
-        break
-    time.sleep(0.1)
-if not ready.exists():
-    sys.exit("Test Meeting did not start CoreAudio playback; see player.stderr")
-pid = int(ready.read_text())
+def run():
+    for source in ("self", "remote"):
+        (evidence / source).mkdir(parents=True, exist_ok=True)
+    ready = work / "meeting.pid"
+    ready.unlink(missing_ok=True)
+    player_log = evidence / "player.stderr"
+    player_log.touch()
+    subprocess.run(["open", "-n", "--stderr", str(player_log), str(work / "Test Meeting.app"),
+                    "--args", str(ready)], check=True, timeout=10)
+    for _ in range(100):
+        if ready.exists():
+            break
+        time.sleep(0.1)
+    if not ready.exists():
+        raise RuntimeError("Test Meeting did not start CoreAudio playback; see player.stderr")
+    pid = int(ready.read_text())
+    try:
+        notice("Playback app", f"Test Meeting launched via open; pid={pid}")
+        with (evidence / "helper.stderr").open("w") as stderr:
+            record(pid, stderr)
+    finally:
+        os.kill(pid, signal.SIGTERM)
+
 try:
-    notice("Playback app", f"Test Meeting launched via open; pid={pid}")
-    with (evidence / "helper.stderr").open("w") as stderr:
-        record(pid, stderr)
+    run()
+except Exception as error:
+    result["error"] = str(error)
+    raise
 finally:
-    os.kill(pid, signal.SIGTERM)
+    (evidence / "capture.json").write_text(json.dumps(result) + "\n")

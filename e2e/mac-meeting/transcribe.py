@@ -1,5 +1,6 @@
 """Transcribe both recorder lanes offline and check for speech isolation."""
 
+import json
 import re
 import subprocess
 import sys
@@ -23,7 +24,9 @@ for lane in markers:
     print(f"::notice title=Whisper {lane}::{len(files)} stretches: {transcript or '(empty)'}", flush=True)
     results[lane] = re.sub(r"[^a-z]+", " ", re.sub(r"\b7\b", "seven", transcript.lower()))
 
-for lane, other in (("self", "remote"), ("remote", "self")):
-    assert sentences[lane] in results[lane], f"{lane} did not contain {sentences[lane]!r}"
-    for phrase in markers[lane]:
-        assert phrase not in results[other], f"{phrase!r} leaked from {lane} into {other}"
+isolated = {
+    lane: sentences[lane] in results[lane] and all(phrase not in results[other] for phrase in markers[lane])
+    for lane, other in (("self", "remote"), ("remote", "self"))
+}
+(evidence / "whisper.json").write_text(json.dumps(isolated) + "\n")
+sys.exit(0 if all(isolated.values()) else 1)

@@ -3,9 +3,8 @@ set -euo pipefail
 src=e2e/mac-meeting
 work="$RUNNER_TEMP/mac-meeting"
 mkdir -p "$work"
-# With 48 kHz input and the runner's 44.1 kHz output, the unmodified helper's
-# AVAudioEngine fails graph initialization (-10868). Match the runner's rate.
-sample_rate=44100
+sample_rate=${FIXTURE_SAMPLE_RATE:-44100}
+[[ "$sample_rate" == 44100 || "$sample_rate" == 48000 ]]
 # libASPL v3.1.2 (MIT). Check the exact commit as well as the release tag.
 git clone --depth 1 --branch v3.1.2 https://github.com/gavv/libASPL "$work/libASPL"
 test "$(git -C "$work/libASPL" rev-parse HEAD)" = 47f688ed6bb637ab8b7f4b36864734b2b1f69b6b

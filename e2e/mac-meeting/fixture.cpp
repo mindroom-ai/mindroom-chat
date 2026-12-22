@@ -68,7 +68,7 @@ std::shared_ptr<aspl::Driver> makeDriver() {
     aspl::DeviceParameters output;
     output.Name = "Test Speaker";
     output.DeviceUID = std::string(bundleID) + ".speaker";
-    output.SampleRate = sampleRate;
+    output.SampleRate = 44100;
     auto speaker = std::make_shared<aspl::Device>(context, output);
     speaker->AddStreamWithControlsAsync(aspl::Direction::Output);
     // Default output handler discards the samples; no route back to input.
