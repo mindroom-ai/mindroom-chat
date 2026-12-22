@@ -15,7 +15,7 @@ test('native meeting lanes become live and saved named turns', async () => {
   const work = path.join(runner, 'mac-meeting');
   const evidence = path.join(work, 'evidence', 'desktop');
   mkdirSync(evidence, { recursive: true });
-  const stack = JSON.parse(readFileSync(path.join(work, 'stack-result.json'), 'utf8')) as AgentStack;
+  const stack = JSON.parse(readFileSync(path.join(work, 'stack', 'slot-0', 'state.json'), 'utf8')) as AgentStack;
   const ready = path.join(work, 'desktop-meeting.pid');
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {

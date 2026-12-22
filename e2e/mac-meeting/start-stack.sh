@@ -49,7 +49,7 @@ if ! curl -fsS --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 --ret
 fi
 echo '::notice title=Stage B Synapse::Client versions endpoint reachable'
 
-# The upstream speaker endpoint accepted a connection but never returned in
+# The upstream Whisper endpoint accepted a connection but never returned in
 # the hosted smoke test. Use the same real CLI that passed Stage A instead.
 nohup python3 e2e/mac-meeting/whisper-http.py "$work/ggml-small.en.bin" \
   > "$work/evidence/whisper-http.log" 2>&1 < /dev/null &
@@ -64,18 +64,19 @@ fi
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["text"].strip()' "$work/whisper-probe.json"
 echo '::notice title=Stage B Whisper::Local OpenAI-compatible multipart transcription returned text'
 
-# stdout includes the disposable account's credentials; never print or upload it.
+# stdout includes the disposable account's credentials and is not guaranteed pure JSON.
+# Discard it and read the private state file stack.py writes after readiness.
 if ! python3 scripts/agent-stack/stack.py 0 up --checkout "$work/backend" --ref "$backend" --model stub \
-  > "$work/stack-result.json" 2> >(tee "$work/stack-start.log" | grep -E '^agent-stack: (copying MindRoom|installing its environment|ready:)'); then
+  > /dev/null 2> >(tee "$work/stack-start.log" | grep -E '^agent-stack: (copying MindRoom|installing its environment|ready:)'); then
   grep '^agent-stack:' "$work/stack-start.log" | tail -12 || true
   exit 1
 fi
-python3 - "$work/stack-result.json" <<'PY'
+python3 - "$E2E_AGENT_STACK_ROOT/slot-0/state.json" <<'PY'
 import json
 import sys
 from pathlib import Path
 state = json.loads(Path(sys.argv[1]).read_text())
-assert state["transcription"] is not None
+assert state["ready"] and state["transcription"] is not None
 path = Path(state["dir"]) / "config.yaml"
 old = f'    host: {state["stubUrl"]}\n    model: stub-transcribe\n'
 config = path.read_text()
