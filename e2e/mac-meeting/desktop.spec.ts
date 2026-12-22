@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
@@ -56,11 +56,17 @@ test('native meeting lanes become live and saved named turns', async () => {
       }
     };
     await expect.poll(findHelper).toMatch(/^\d+$/);
-    const click = execFileSync(path.join(work, 'click'), [
+    const click = spawnSync(path.join(work, 'click'), [
       findHelper(), 'Transcribe', 'Select an app', `Test Meeting (${pid})`,
       'Choose who can read them', 'Shared · ',
     ], { encoding: 'utf8', timeout: 55_000 });
-    console.log(`::notice title=Stage B native consent::${click.trim().replaceAll('\n', ' | ')}`);
+    const ax = (click.stdout ?? '') + (click.stderr ?? '');
+    writeFileSync(path.join(evidence, 'ax.txt'), ax);
+    console.log(`::notice title=Stage B native consent::${ax.split('Prompt AX dump:', 1)[0]?.trim().replaceAll('\n', ' | ').slice(0, 3500)}`);
+    if (click.status !== 0) {
+      console.log(ax);
+      throw new Error(`Native consent automation failed (${click.status}): ${click.error?.message ?? 'see ax.txt'}`);
+    }
     const strip = page.locator('[data-meeting-capture]');
     await expect(strip.getByRole('status')).toHaveText('Recording');
     await page.getByRole('button', { name: 'Live transcript', exact: true }).first().click();

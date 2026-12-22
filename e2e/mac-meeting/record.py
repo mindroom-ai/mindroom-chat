@@ -74,21 +74,36 @@ def record(pid, stderr):
 
     try:
         with (evidence / "helper.jsonl").open("w") as log:
-            send("configure", watcherEnabled=False, offerId=offer, defaultDestinationId="fixture",
-                 destinations=[dict(id="fixture", label="Fixture transcript", personal=True)])
-            send("prompt-manual", pid=pid)
-            click = subprocess.run([str(work / "click"), str(helper.pid), "Transcribe"],
-                                   capture_output=True, text=True, timeout=30)
-            (evidence / "ax.txt").write_text(click.stdout + click.stderr)
-            notice("Native consent", " | ".join(click.stdout.splitlines()))
+            send("configure", watcherEnabled=False, offerId=offer, defaultDestinationId=None,
+                 destinations=[dict(id="alternate", label="Alternate room", personal=False),
+                               dict(id="fixture", label="Fixture transcript", personal=False)])
+            send("prompt-manual", pid=None)
+            args = [str(work / "click"), str(helper.pid), "Transcribe", "Select an app", f"Test Meeting ({pid})",
+                    "Choose who can read them", "Shared · Fixture transcript"]
+            with (evidence / "ax.txt").open("w") as ax:
+                try:
+                    click = subprocess.run(args, stdout=ax, stderr=subprocess.STDOUT, timeout=50)
+                finally:
+                    summary = (evidence / "ax.txt").read_text().split("Prompt AX dump:", 1)[0]
+                    notice("Native consent", " | ".join(summary.splitlines())[:3800])
             if click.returncode:
                 wait_for(None, 1, log)  # Drain a possible prompt-dismissed or capture-error for diagnostics.
                 click.check_returncode()
             started = wait_for("session-started", 20, log)
             assert started["offerId"] == offer and started["pid"] == pid and started["manual"], started
+            assert started["destinationId"] == "fixture", started
             wait_for(None, 25, log)
             send("stop", sessionId=started["sessionId"])
-            ended = wait_for("session-ended", 10, log)
+            try:
+                ended = wait_for("session-ended", 10, log)
+            except TimeoutError:
+                with (evidence / "stop-sample.log").open("w") as dump:
+                    try:
+                        subprocess.run(["sample", str(helper.pid), "3", "-file", str(evidence / "stop-sample.txt")],
+                                       stdout=dump, stderr=subprocess.STDOUT, timeout=8)
+                    except subprocess.TimeoutExpired:
+                        dump.write("sample timed out\n")
+                raise
             assert ended["reason"] == "user-stop" and ended["errorCode"] is None, ended
             send("quit")
             assert helper.wait(timeout=5) == 0

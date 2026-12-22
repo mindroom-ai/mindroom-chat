@@ -5,12 +5,14 @@ on:
     branches: [wip/mac-meeting-e2e]
 permissions:
   contents: read
+env:
+  DESKTOP_PROBE: '0' # Fast native picker iteration; flip to 1 after proving both choices.
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 43
     steps:
@@ -86,7 +88,7 @@ jobs:
             while IFS= read -r line; do echo "::notice title=Audio and TCC::${line:0:3800}"; done || true
       - name: Install offline Whisper and the small English model
         id: whisper
-        if: ${{ !cancelled() && (steps.capture.outcome == 'success' || (matrix.os == 'macos-15-intel' && steps.capture.outcome == 'failure')) }}
+        if: ${{ !cancelled() && env.DESKTOP_PROBE == '1' && (steps.capture.outcome == 'success' || (matrix.os == 'macos-15-intel' && steps.capture.outcome == 'failure')) }}
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
       - name: Verify transcripts are isolated to their capture lanes
