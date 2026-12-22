@@ -10,7 +10,7 @@ evidence = work / "evidence"
 
 
 def read(path):
-    return path.read_text() if path.exists() else ""
+    return path.read_text(errors="replace") if path.exists() else ""
 
 
 def load(path):

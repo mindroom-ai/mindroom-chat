@@ -5,6 +5,9 @@ on:
     branches: [wip/mac-meeting-replay]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   replay:
     strategy:
@@ -38,6 +41,7 @@ jobs:
           "$RUNNER_TEMP/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/mac-meeting/evidence/devices.txt"
           tail -1 "$RUNNER_TEMP/mac-meeting/evidence/devices.txt" | while IFS= read -r line; do echo "::notice title=HAL::$line"; done
       - name: Build recorder with identical test-only graph counters
+        id: build
         timeout-minutes: 4
         run: |
           python3 - <<'PY'
@@ -51,9 +55,6 @@ jobs:
           path.write_text(text)
           PY
           bash scripts/build-meeting-helper.sh
-      - name: Run Swift tests
-        timeout-minutes: 5
-        run: bash scripts/build-meeting-helper.sh --test
       - name: Build offline Whisper and fetch the English model
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
@@ -68,6 +69,10 @@ jobs:
             args+=(--device-loss)
           fi
           python3 e2e/mac-meeting/replay.py "$RUNNER_TEMP/mac-meeting" "${args[@]}"
+      - name: Run Swift tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/build-meeting-helper.sh --test
       - name: Save system audio diagnostics
         if: ${{ always() }}
         timeout-minutes: 2

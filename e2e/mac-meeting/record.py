@@ -17,8 +17,8 @@ loss = "--device-loss" in sys.argv[3:]
 result = dict(started=False, ended=False, clean_stop=False)
 
 
-def notice(title, message):
-    print(f"::notice title={title}::{message}", flush=True)
+def trace(title, message):
+    print(f"{title}: {message}", flush=True)
 
 
 def record(pid, stderr):
@@ -65,7 +65,7 @@ def record(pid, stderr):
                 for key in peaks:
                     peaks[key] = max(peaks[key], event[key])
             if event_kind in {"status", "session-started", "session-ended", "prompt-dismissed", "capture-error", "session-paused"}:
-                notice("Native helper", json.dumps(event))
+                trace("Native helper", json.dumps(event))
             if event_kind in {"prompt-dismissed", "capture-error"} or (event_kind == "session-ended" and kind != event_kind):
                 raise RuntimeError(f"Unexpected helper event: {event}")
             if event_kind == kind:
@@ -82,7 +82,7 @@ def record(pid, stderr):
             click = subprocess.run([str(work / "click"), str(helper.pid), "Transcribe"],
                                    capture_output=True, text=True, timeout=30)
             (evidence / "ax.txt").write_text(click.stdout + click.stderr)
-            notice("Native consent", " | ".join(click.stdout.splitlines()))
+            trace("Native consent", " | ".join(click.stdout.splitlines()))
             if click.returncode:
                 wait_for(None, 1, log)  # Drain a possible prompt-dismissed or capture-error for diagnostics.
                 click.check_returncode()
@@ -109,7 +109,7 @@ def record(pid, stderr):
             assert helper.wait(timeout=5) == 0
     finally:
         result.update(counts)
-        notice("Captured lanes", f"stretches={counts}; peak telemetry={peaks}")
+        trace("Captured lanes", f"stretches={counts}; peak telemetry={peaks}")
         if helper.poll() is None:
             helper.terminate()
             try:
@@ -136,7 +136,7 @@ def run():
         raise RuntimeError("Test Meeting did not start CoreAudio playback; see player.stderr")
     pid = int(ready.read_text())
     try:
-        notice("Playback app", f"Test Meeting launched via open; pid={pid}")
+        trace("Playback app", f"Test Meeting launched via open; pid={pid}")
         with (evidence / "helper.stderr").open("w") as stderr:
             record(pid, stderr)
     finally:

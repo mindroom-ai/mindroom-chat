@@ -21,7 +21,7 @@ for lane in markers:
                            check=True, timeout=120)
     transcript = " ".join(path.with_suffix(".wav.txt").read_text().strip() for path in files)
     (evidence / f"{lane}.txt").write_text(transcript + "\n")
-    print(f"::notice title=Whisper {lane}::{len(files)} stretches: {transcript or '(empty)'}", flush=True)
+    print(f"Whisper {lane}: {len(files)} stretches: {transcript or '(empty)'}", flush=True)
     results[lane] = re.sub(r"[^a-z]+", " ", re.sub(r"\b7\b", "seven", transcript.lower()))
 
 isolated = {
