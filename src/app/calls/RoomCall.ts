@@ -786,8 +786,24 @@ export class RoomCall {
       } else share?.stop('unavailable');
       this.refresh();
     },
-    [RoomEvent.EncryptionError]: () => {
-      this.copilot?.stop('unavailable');
+    [RoomEvent.EncryptionError]: (error, participant) => {
+      const { copilot: share, media, agentDevice } = this;
+      const agent = this.options.agentUserId;
+      // LiveKit 2.26.2 exposes the worker's reason only as a fixed Error message prefix.
+      if (
+        share instanceof NativeAgentCamera &&
+        agent &&
+        agentDevice &&
+        participant &&
+        media?.remoteParticipants.get(
+          membershipIdentity({ userId: agent, deviceId: agentDevice })
+        ) === participant &&
+        error instanceof Error &&
+        error.name === 'Error' &&
+        error.message.startsWith('MissingKey: ')
+      )
+        share.check();
+      else share?.stop('unavailable');
     },
     [RoomEvent.TrackPublished]: () => this.refreshShareAudience(),
     [RoomEvent.TrackUnpublished]: () => this.refreshShareAudience(),

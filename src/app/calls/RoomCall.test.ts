@@ -4421,11 +4421,11 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it.each(['resume', 'Stop', 'hangup', 'replacement agent'])(
+  it.each(['incoming MissingKey', 'Stop', 'hangup', 'replacement agent'])(
     'handles %s during automatic camera recovery on new media',
     async (action) => {
       const { call, confirm, session, media, camera, open, publish, grant, tick, acknowledge } =
-        await nativeCameraFixture();
+        await nativeCameraFixture(true);
       setVisibility('hidden');
       setVisibility('visible');
       await call.startAgentCamera(confirm, 'environment');
@@ -4442,15 +4442,15 @@ describe('agent-only screen publishing', () => {
       });
       fakes.connect = async (room) => {
         const next = room as FakeMediaRoom;
-        Object.assign(next, { isE2EEEnabled: false });
-        remoteDevice(next, OTHER_IDENTITY, false);
+        Object.assign(next, { isE2EEEnabled: true });
+        remoteDevice(next, OTHER_IDENTITY, true);
         next.localParticipant.trackPublications.set('microphone', {
           ...inputPublication('microphone'),
-          isEncrypted: false,
+          isEncrypted: true,
         });
         Object.assign(next.localParticipant, {
           identity: OWN_IDENTITY,
-          isE2EEEnabled: false,
+          isE2EEEnabled: true,
           publishTrack: (
             track: Parameters<typeof publish>[0],
             options: Parameters<typeof publish>[1]
@@ -4481,15 +4481,26 @@ describe('agent-only screen publishing', () => {
       if (action === 'Stop') call.stopAgentVisualShare();
       if (action === 'hangup') await call.leave();
       const next = syntheticCamera('environment');
-      open.mockResolvedValueOnce(next.stream);
+      open.mockImplementationOnce(async () => {
+        // The fresh local key is ready when capture opens, but there is no camera publication yet.
+        const current = defined(mediaRooms()[1], 'rejoined LiveKit room');
+        current.emit(
+          'EncryptionError',
+          new Error('MissingKey: synthetic'),
+          defined(current.remoteParticipants.get(OTHER_IDENTITY), 'original agent on new media')
+        );
+        return next.stream;
+      });
       const peer =
         action === 'replacement agent'
           ? membership(OTHER, OTHER_DEVICE, 2, agent.applicationData)
           : agent;
       session.setMemberships([membership(ME, DEVICE, 2), peer]);
+      emitKey(session, 8, 0, defined(session.join.mock.calls[1], 'rejoin')[0], OWN_IDENTITY);
       await tick(1000);
-      if (action === 'resume') {
+      if (action === 'incoming MissingKey') {
         expect(grant().trackSid).not.toBe(old.trackSid);
+        expect(call.getState().copilotShare).toBeUndefined();
         await acknowledge();
         expect(call.getState().cameraPreview).toBe(next.stream);
         call.stopAgentVisualShare();
@@ -4644,14 +4655,27 @@ describe('agent-only screen publishing', () => {
     }
   );
 
-  it('traces a native camera encryption failure separately from Stop', async () => {
-    const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
-    const { call, media } = await acknowledgedNativeCamera();
-    media.emit('EncryptionError');
-    expect(call.getState().copilotShare).toBeUndefined();
-    expect(trace).toHaveBeenCalledWith('calls.agent_camera.stopped.binding_or_publication');
-    await call.leave();
-  });
+  it.each(['local', 'unattributed', 'stale participant', 'unknown reason'] as const)(
+    'stops the native camera on an encryption error: %s',
+    async (failure) => {
+      const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
+      const { call, media, participant } = await acknowledgedNativeCamera(true);
+      const source = {
+        local: media.localParticipant,
+        unattributed: undefined,
+        'stale participant': { ...participant },
+        'unknown reason': participant,
+      }[failure];
+      const message =
+        failure === 'unknown reason'
+          ? 'synthetic MissingKey: not a reason prefix'
+          : 'MissingKey: synthetic';
+      media.emit('EncryptionError', new Error(message), source);
+      expect(call.getState().copilotShare).toBeUndefined();
+      expect(trace).toHaveBeenCalledWith('calls.agent_camera.stopped.binding_or_publication');
+      await call.leave();
+    }
+  );
 
   it.each([false, true])('opens an iPad camera with bridge present: %s', async (native) => {
     const { call, confirm, publishTrack } = await cameraFixture({ videoinput: 'external-camera' });
