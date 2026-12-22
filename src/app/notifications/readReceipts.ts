@@ -25,7 +25,7 @@ import { isClientClosed } from '../matrix/client/closeClient';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { exactThreadReceiptState } from '../matrix/receiptReadTs';
+import { exactThreadReceiptState, setThreadReceiptFailed } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -144,7 +144,8 @@ const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply
 const send = (promise: Promise<unknown> | undefined): Promise<void> =>
   Promise.resolve(promise).then(
     () => undefined,
-    // A receipt that fails to send is retried by the next read; it is never worth an error.
+    // A receipt that fails to send leaves its thread unread (`sendThreadReceipt`) for the next
+    // read to send again; it is never worth an error.
     () => undefined
   );
 
@@ -277,7 +278,8 @@ const forThreadReceipt = (event: MatrixEvent, roomId: string, rootId: string): M
   return copy;
 };
 
-const sendThreadReceipt = (
+/** The SDK echoes the receipt before the server answers; a failed request takes that read back. */
+const sendThreadReceipt = async (
   mx: MatrixClient,
   room: Room,
   rootId: string,
@@ -285,7 +287,7 @@ const sendThreadReceipt = (
   hideActivity: boolean,
   parent?: MatrixEvent
 ) => {
-  if (isClientClosed(mx)) return undefined;
+  if (isClientClosed(mx)) return;
   const type = receiptTypeFor(hideActivity);
   const userId = mx.getUserId();
   if (userId) {
@@ -302,7 +304,14 @@ const sendThreadReceipt = (
       },
     ]);
   }
-  return mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
+  const eventId = event.getId() ?? '';
+  setThreadReceiptFailed(mx, room, eventId, false);
+  try {
+    await mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
+  } catch (error) {
+    setThreadReceiptFailed(mx, room, eventId, true);
+    throw error;
+  }
 };
 
 /**
