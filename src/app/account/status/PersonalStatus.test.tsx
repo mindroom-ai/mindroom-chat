@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -65,7 +65,7 @@ function setup(initial: object | null, supported = true) {
     send.mock.calls.filter(
       ([path, init]) => path === '/api/personal-status' && init?.method === method
     );
-  return { calls, room, server, store };
+  return { calls, mx, send, server, store };
 }
 
 const bar = () => screen.queryByRole('group', { name: 'Status' });
@@ -80,9 +80,23 @@ it('names the agent, the text and the end, and Keep saves the same status as the
   press('Keep');
   await waitFor(() => expect(bar()).toBeNull());
   expect(calls('PUT').map(([, init]) => init?.body)).toEqual([
-    JSON.stringify({ text: tired.text, expires_at: tired.expires_at }),
+    JSON.stringify({ text: tired.text, expires_at: '2026-12-22T20:15:30.000Z' }),
   ]);
-  expect(store.get(personalStatusAtom)?.status).toEqual({ ...tired, set_by_agent: null });
+  expect(store.get(personalStatusAtom)?.status).toMatchObject({
+    text: 'Tired',
+    set_by_agent: null,
+  });
+});
+
+it('Keep in the last minute asks for an end the server accepts', async () => {
+  const { calls } = setup({ ...tired, expires_at: '2026-12-22T18:00:40Z' });
+  await screen.findByRole('button', { name: 'Keep' });
+  press('Keep');
+  await waitFor(() => expect(calls('PUT')).toHaveLength(1));
+  const body = JSON.parse(calls('PUT')[0]?.[1]?.body as string) as { expires_at: string };
+  const left = Date.parse(body.expires_at) - Date.now();
+  expect(left).toBeGreaterThan(110_000);
+  expect(left).toBeLessThanOrEqual(120_000);
 });
 
 it('Discard removes the agent’s status', async () => {
@@ -123,6 +137,52 @@ it('says that a save failed, in the bar and in the dialog, and keeps what the pe
   expect(textField().value).toBe('Resting');
 });
 
+it('forgets a failed Keep when the agent sets another status', async () => {
+  const { server } = setup(tired);
+  await screen.findByRole('button', { name: 'Keep' });
+  server.failing = true;
+  press('Keep');
+  await screen.findByRole('alert');
+  server.failing = false;
+  fireEvent.focus(window);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(screen.queryByRole('alert')).not.toBeNull();
+  server.status = { ...tired, text: 'Resting' };
+  fireEvent.focus(window);
+  await waitFor(() => expect(bar()?.textContent).toMatch(/Resting/));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('drops a status that ended while the computer slept, also when the server is away', async () => {
+  const { server } = setup(tired);
+  await screen.findByRole('button', { name: 'Keep' });
+  server.failing = true;
+  // The clock moves on without the timers, as in sleep.
+  vi.setSystemTime('2026-12-22T21:00:00Z');
+  fireEvent.focus(window);
+  expect(bar()).toBeNull();
+});
+
+it('a refresh asks anew instead of joining a request from before', async () => {
+  const { calls, send, store } = setup(null);
+  await waitFor(() => expect(store.get(personalStatusAtom)).toBeDefined());
+  let answerOld: (response: Response) => void = () => undefined;
+  const old = new Promise<Response>((resolve) => {
+    answerOld = resolve;
+  });
+  send.mockReturnValueOnce(old).mockResolvedValueOnce(Response.json({ status: tired }));
+  act(() => store.get(personalStatusAtom)?.refresh());
+  await waitFor(() => expect(calls('GET')).toHaveLength(2));
+  act(() => store.get(personalStatusAtom)?.refresh());
+  await waitFor(() => expect(bar()).not.toBeNull());
+  await act(async () => {
+    answerOld(Response.json({ status: null }));
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(calls('GET')).toHaveLength(3);
+  expect(bar()).not.toBeNull();
+});
+
 it('goes away by itself at the end time', async () => {
   setup({ ...tired, expires_at: '2026-12-22T18:00:40Z' });
   await screen.findByRole('button', { name: 'Keep' });
@@ -144,6 +204,11 @@ it('offers nothing and stops asking when the server lacks the feature', async ()
   const { calls, store } = setup(tired, false);
   await waitFor(() => expect(calls('GET')).toHaveLength(1));
   await act(() => vi.advanceTimersByTimeAsync(180_000));
+  fireEvent.focus(window);
+  act(() => onlineManager.setOnline(false));
+  act(() => onlineManager.setOnline(true));
+  fireEvent.online(window);
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(store.get(personalStatusAtom)).toBeUndefined();
   expect(bar()).toBeNull();
   expect(calls('GET')).toHaveLength(1);
@@ -176,28 +241,36 @@ it('sets a new status for two hours from when it is saved, unless another end is
 });
 
 it('asks again every minute, on focus, and soon after an agent finishes a reply here', async () => {
-  const { calls, room, server } = setup(null);
+  const { calls, mx, server } = setup(null);
   await waitFor(() => expect(calls('GET')).toHaveLength(1));
   await act(() => vi.advanceTimersByTimeAsync(60_500));
   expect(calls('GET')).toHaveLength(2);
   fireEvent.focus(window);
   await waitFor(() => expect(calls('GET')).toHaveLength(3));
-  const reply = (id: string, status: string, sender = agentId) =>
+  // The sync announces an edit here also when the SDK holds it back from an unopened thread.
+  // An encrypted one says in its envelope that the reply ended.
+  const reply = (id: string, status: string, sender = agentId, room_id = roomId) =>
     act(async () => {
-      const content = { msgtype: 'm.text', body: 'Hi', 'io.mindroom.stream_status': status };
+      const content = {
+        msgtype: 'm.text',
+        body: 'Hi',
+        'io.mindroom.stream_status': status,
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$in-unopened-thread' },
+      };
       const event = new MatrixEvent({
         event_id: id,
-        room_id: roomId,
+        room_id,
         sender,
-        type: 'm.room.message',
+        type: 'm.room.encrypted',
         origin_server_ts: Date.now(),
         content,
       });
-      await room.addLiveEvents([event], { addToState: false });
+      mx.emit(ClientEvent.Event, event);
       await vi.advanceTimersByTimeAsync(3_000);
     });
   await reply('$person', 'completed', '@bob:example.org');
   await reply('$streaming', 'streaming');
+  await reply('$elsewhere', 'completed', agentId, '!other:example.org');
   expect(calls('GET')).toHaveLength(3);
   server.status = tired;
   await reply('$done', 'completed');

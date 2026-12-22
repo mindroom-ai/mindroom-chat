@@ -3,6 +3,7 @@ import { keepPreviousData, skipToken, useMutation, useQuery } from '@tanstack/re
 import { useSetAtom } from 'jotai';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { usePageResume } from '../../lib/hooks/usePageResume';
+import { minutesToMs } from '../../lib/time';
 import {
   duringClient,
   useReminderQueryContext,
@@ -20,11 +21,14 @@ import { personalStatusAtom } from './personalStatusState';
 export default function PersonalStatusHost() {
   const { candidates, discoveryPending } = useRemindersTransports();
   // The first server found is kept for the session, so choose only once all are known.
-  const found = useRemindersRoute(discoveryPending ? [] : candidates);
+  // While none answers, every open app asks again; go easy on a server that is down.
+  const found = useRemindersRoute(discoveryPending ? [] : candidates, minutesToMs(5));
   const { mx, client, key, route } = useReminderQueryContext(
     found.availability === 'available' ? found.route : undefined
   );
   const queryKey = [...key, 'personal-status'];
+  // A server without the feature is not asked again this session.
+  const [absent, setAbsent] = useState(false);
   const { data, refetch } = useQuery({
     queryKey,
     queryFn: route
@@ -32,9 +36,12 @@ export default function PersonalStatusHost() {
       : skipToken,
     placeholderData: keepPreviousData,
     retry: false,
-    refetchInterval: ({ state }) => (state.data === 'unsupported' ? false : 60_000),
+    enabled: !absent,
+    refetchInterval: 60_000,
+    refetchOnReconnect: false,
     refetchOnWindowFocus: false,
   });
+  if (data === 'unsupported' && !absent) setAbsent(true);
   const { mutateAsync: save } = useMutation({
     networkMode: 'always',
     mutationFn: (input: PersonalStatusInput | null) =>
@@ -48,21 +55,23 @@ export default function PersonalStatusHost() {
     },
   });
 
-  const connected = !!route;
+  const [, checkEnd] = useForceUpdate();
+  const connected = !!route && !absent;
   const refresh = useCallback(() => {
-    if (connected) void refetch({ cancelRefetch: false });
-  }, [connected, refetch]);
+    // Timers stop while the computer sleeps, so the status may have ended meanwhile.
+    checkEnd();
+    if (connected) void refetch();
+  }, [checkEnd, connected, refetch]);
   usePageResume(refresh);
 
   const supported = connected && data !== undefined && data !== 'unsupported';
   const saved = supported ? data : null;
   const endsAt = saved ? Date.parse(saved.expires_at) : 0;
   const status = endsAt > Date.now() ? saved : null;
-  const [, noteEnd] = useForceUpdate();
   useEffect(() => {
-    const timer = endsAt ? setTimeout(noteEnd, endsAt - Date.now() + 50) : undefined;
+    const timer = endsAt ? setTimeout(checkEnd, endsAt - Date.now() + 50) : undefined;
     return () => clearTimeout(timer);
-  }, [endsAt, noteEnd]);
+  }, [endsAt, checkEnd]);
 
   const [dialog, setDialog] = useState<{ opener?: HTMLElement }>();
   const control = useMemo(

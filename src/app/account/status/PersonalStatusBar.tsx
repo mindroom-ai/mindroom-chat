@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Text } from 'folds';
-import { EventType, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { ClientEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import { formatEndTime } from '../../lib/time';
-import { createDecryptionWaits, isAwaitingDecryption } from '../../matrix/decryptionWaits';
+import { formatEndTime, minutesToMs } from '../../lib/time';
+import { getSyncedReplyPhase } from '../../matrix/client/syncedEdits';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { getMemberDisplayName } from '../../matrix/room';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { IsolatedText, isolateInSentence } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
+import type { PersonalStatus } from './api';
 import { personalStatusAtom } from './personalStatusState';
 import * as css from './PersonalStatusBar.css';
 
@@ -22,22 +22,16 @@ function useRefreshAfterReply(room: Room, refresh?: () => void) {
   useEffect(() => {
     if (!refresh) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const decryptions = createDecryptionWaits();
-    const consider = (event: MatrixEvent) => {
-      if (event.getType() !== (EventType.RoomMessage as string)) return;
-      if (isAiRunStreaming(event.getContent())) return;
+    // The sync announces every edit here, also one the SDK holds back from an unopened thread.
+    const onEvent = (event: MatrixEvent) => {
+      if (event.getRoomId() !== room.roomId || getSyncedReplyPhase(event) !== 'ended') return;
+      if (!isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId)) return;
       clearTimeout(timer);
       timer = setTimeout(refresh, 1_000);
     };
-    const onTimeline = (event: MatrixEvent, _room?: Room, toStart?: boolean) => {
-      if (toStart || !isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId)) return;
-      if (isAwaitingDecryption(event)) decryptions.wait(event, 60_000, () => consider(event));
-      else consider(event);
-    };
-    room.on(RoomEvent.Timeline, onTimeline);
+    room.client.on(ClientEvent.Event, onEvent);
     return () => {
-      room.removeListener(RoomEvent.Timeline, onTimeline);
-      decryptions.stop();
+      room.client.removeListener(ClientEvent.Event, onEvent);
       clearTimeout(timer);
     };
   }, [room, refresh]);
@@ -52,19 +46,25 @@ export function PersonalStatusBar({ room }: { room: Room }) {
   const [hour24Clock] = useHour24Clock();
   const control = useAtomValue(personalStatusAtom);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<PersonalStatus>();
   useRefreshAfterReply(room, control?.refresh);
-  const agent = control?.status?.set_by_agent;
-  if (!control?.status || !agent) return null;
+  const status = control?.status;
+  const agent = status?.set_by_agent;
+  if (!status || !agent) return null;
 
-  const { text, expires_at } = control.status;
+  const { text, expires_at } = status;
   const save = (input: Parameters<typeof control.save>[0]) => {
     setSaving(true);
-    setFailed(false);
+    setFailed(undefined);
     void control
       .save(input)
-      .catch(() => setFailed(true))
+      .catch(() => setFailed(status))
       .finally(() => setSaving(false));
+  };
+  const keep = () => {
+    // The server refuses an end less than a minute away.
+    const end = Math.max(Date.parse(expires_at), Date.now() + minutesToMs(2));
+    save({ text, expires_at: new Date(end).toISOString() });
   };
   const name =
     getMemberDisplayName(room, agent) ??
@@ -84,19 +84,14 @@ export function PersonalStatusBar({ room }: { room: Room }) {
             time: formatEndTime(Date.parse(expires_at), hour24Clock, i18n.language),
           })}
         />
-        {failed && (
+        {failed === status && (
           <span role="alert" className={css.Failed}>
             {t('featureUi.personalStatus.failed')}
           </span>
         )}
       </Text>
       <div className={css.Actions}>
-        <KitButton
-          size="sm"
-          tone="primary"
-          disabled={saving}
-          onClick={() => save({ text, expires_at })}
-        >
+        <KitButton size="sm" tone="primary" disabled={saving} onClick={keep}>
           {t('featureUi.personalStatus.keep')}
         </KitButton>
         <KitButton
