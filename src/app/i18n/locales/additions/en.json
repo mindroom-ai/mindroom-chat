@@ -1156,6 +1156,22 @@
       "manage": "Manage",
       "logOut": "Log out"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Set a status",
+      "text": "What are you up to?",
+      "until": "Until",
+      "tonight": "Tonight",
+      "tomorrow": "Tomorrow morning",
+      "timeRange": "Choose a time from 1 minute to 7 days from now.",
+      "save": "Save",
+      "clear": "Clear status",
+      "failed": "Could not update your status. Try again.",
+      "setBy": "{{name}} set your status: {{text}}, until {{time}}",
+      "keep": "Keep",
+      "change": "Change",
+      "discard": "Discard"
+    },
     "roomOrder": {
       "sortHeading": "Sort rooms",
       "recentActivity": "Recent activity",

@@ -41,7 +41,7 @@ export const reminderRouteKey = (route: MindroomTransport) => route.directOrigin
 
 // A disabled observer can still be created without an app provider. Never fetch into this cache.
 const fallbackClient = new QueryClient();
-const useReminderQueryContext = (route?: MindroomTransport) => {
+export const useReminderQueryContext = (route?: MindroomTransport) => {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const enabled = client !== fallbackClient && !isClientClosed(mx) && !!route;
@@ -74,7 +74,7 @@ function clientLifetime(mx: MatrixClient, client: QueryClient) {
   return lifetime.signal;
 }
 
-async function duringClient<T>(
+export async function duringClient<T>(
   mx: MatrixClient,
   client: QueryClient,
   request: (signal: AbortSignal) => Promise<T>,

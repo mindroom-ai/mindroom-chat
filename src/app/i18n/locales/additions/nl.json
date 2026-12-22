@@ -1156,6 +1156,22 @@
       "manage": "Beheren",
       "logOut": "Uitloggen"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Status instellen",
+      "text": "Waar ben je mee bezig?",
+      "until": "Tot",
+      "tonight": "Vanavond",
+      "tomorrow": "Morgenochtend",
+      "timeRange": "Kies een tijdstip tussen 1 minuut en 7 dagen vanaf nu.",
+      "save": "Opslaan",
+      "clear": "Status wissen",
+      "failed": "Je status kon niet worden bijgewerkt. Probeer het opnieuw.",
+      "setBy": "{{name}} heeft je status ingesteld: {{text}}, tot {{time}}",
+      "keep": "Behouden",
+      "change": "Wijzigen",
+      "discard": "Verwijderen"
+    },
     "roomOrder": {
       "sortHeading": "Kamers sorteren",
       "recentActivity": "Recente activiteit",

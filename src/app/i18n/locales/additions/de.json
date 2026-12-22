@@ -1156,6 +1156,22 @@
       "manage": "Verwalten",
       "logOut": "Abmelden"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Status festlegen",
+      "text": "Was machst du gerade?",
+      "until": "Bis",
+      "tonight": "Heute Abend",
+      "tomorrow": "Morgen früh",
+      "timeRange": "Wähle einen Zeitpunkt zwischen 1 Minute und 7 Tagen ab jetzt.",
+      "save": "Speichern",
+      "clear": "Status löschen",
+      "failed": "Dein Status konnte nicht aktualisiert werden. Versuche es erneut.",
+      "setBy": "{{name}} hat deinen Status festgelegt: {{text}}, bis {{time}}",
+      "keep": "Behalten",
+      "change": "Ändern",
+      "discard": "Verwerfen"
+    },
     "roomOrder": {
       "sortHeading": "Räume sortieren",
       "recentActivity": "Letzte Aktivität",

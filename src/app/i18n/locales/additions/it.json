@@ -1176,6 +1176,22 @@
       "manage": "Gestisci",
       "logOut": "Disconnetti"
     },
+    "personalStatus": {
+      "title": "Stato",
+      "set": "Imposta uno stato",
+      "text": "Cosa stai facendo?",
+      "until": "Fino a",
+      "tonight": "Stasera",
+      "tomorrow": "Domani mattina",
+      "timeRange": "Scegli un orario tra 1 minuto e 7 giorni da adesso.",
+      "save": "Salva",
+      "clear": "Cancella stato",
+      "failed": "Impossibile aggiornare il tuo stato. Riprova.",
+      "setBy": "{{name}} ha impostato il tuo stato: {{text}}, fino a {{time}}",
+      "keep": "Mantieni",
+      "change": "Cambia",
+      "discard": "Scarta"
+    },
     "roomOrder": {
       "sortHeading": "Ordina le stanze",
       "recentActivity": "Attività recente",

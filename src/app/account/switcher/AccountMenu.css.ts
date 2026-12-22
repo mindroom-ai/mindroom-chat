@@ -99,6 +99,8 @@ export const ControlLabel = style({ minInlineSize: 0, overflowWrap: 'anywhere' }
 export const IconShrink = style({ flexShrink: 0 });
 export const ActionIcon = style([IconShrink, { color: color.Primary.Main }]);
 
+export const Status = style({ paddingInline: toRem(13), paddingBlockEnd: config.space.S200 });
+
 export const Accounts = style({
   padding: `${config.space.S100} ${toRem(13)} ${config.space.S200}`,
 });

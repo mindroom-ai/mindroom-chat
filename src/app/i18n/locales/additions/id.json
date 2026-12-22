@@ -1136,6 +1136,22 @@
       "manage": "Kelola",
       "logOut": "Keluar"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Atur status",
+      "text": "Sedang apa Anda?",
+      "until": "Hingga",
+      "tonight": "Malam ini",
+      "tomorrow": "Besok pagi",
+      "timeRange": "Pilih waktu antara 1 menit dan 7 hari dari sekarang.",
+      "save": "Simpan",
+      "clear": "Hapus status",
+      "failed": "Status Anda gagal diperbarui. Coba lagi.",
+      "setBy": "{{name}} mengatur status Anda: {{text}}, hingga {{time}}",
+      "keep": "Pertahankan",
+      "change": "Ubah",
+      "discard": "Buang"
+    },
     "roomOrder": {
       "sortHeading": "Urutkan ruang",
       "recentActivity": "Aktivitas terbaru",

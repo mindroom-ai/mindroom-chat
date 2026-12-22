@@ -1176,6 +1176,22 @@
       "manage": "Gérer",
       "logOut": "Se déconnecter"
     },
+    "personalStatus": {
+      "title": "Statut",
+      "set": "Définir un statut",
+      "text": "Que faites-vous en ce moment ?",
+      "until": "Jusqu’à",
+      "tonight": "Ce soir",
+      "tomorrow": "Demain matin",
+      "timeRange": "Choisissez une heure entre 1 minute et 7 jours à partir de maintenant.",
+      "save": "Enregistrer",
+      "clear": "Effacer le statut",
+      "failed": "Impossible de mettre à jour votre statut. Réessayez.",
+      "setBy": "{{name}} a défini votre statut : {{text}}, jusqu’à {{time}}",
+      "keep": "Conserver",
+      "change": "Modifier",
+      "discard": "Supprimer"
+    },
     "roomOrder": {
       "sortHeading": "Trier les salons",
       "recentActivity": "Activité récente",

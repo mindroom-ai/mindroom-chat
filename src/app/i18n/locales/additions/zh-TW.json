@@ -1136,6 +1136,22 @@
       "manage": "管理",
       "logOut": "登出"
     },
+    "personalStatus": {
+      "title": "狀態",
+      "set": "設定狀態",
+      "text": "你在忙什麼？",
+      "until": "截止時間",
+      "tonight": "今晚",
+      "tomorrow": "明天早上",
+      "timeRange": "請選擇從現在起 1 分鐘到 7 天之間的時間。",
+      "save": "儲存",
+      "clear": "清除狀態",
+      "failed": "未能更新你的狀態，請重試。",
+      "setBy": "{{name}} 設定了你的狀態：{{text}}，至 {{time}}",
+      "keep": "保留",
+      "change": "變更",
+      "discard": "捨棄"
+    },
     "roomOrder": {
       "sortHeading": "排序房間",
       "recentActivity": "最近動態",

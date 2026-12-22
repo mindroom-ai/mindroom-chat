@@ -12,6 +12,10 @@ import { UserAvatar } from '../../avatars/UserAvatar';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { nameInitials } from '../../lib/common';
 import { stopPropagation } from '../../lib/keyboard';
+import { useAtomValue } from 'jotai';
+import { formatEndTime } from '../../lib/time';
+import { useHour24Clock } from '../../preferences/useHour24Clock';
+import { personalStatusAtom } from '../status/personalStatusState';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -68,9 +72,47 @@ function AccountAvatar({
   );
 }
 
+/** What the person is up to and until when, or the offer to say so; it opens the status dialog. */
+function StatusRow({ anchor, onClose }: Pick<AccountMenuProps, 'anchor' | 'onClose'>) {
+  const { t, i18n } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const control = useAtomValue(personalStatusAtom);
+  if (!control) return null;
+  const { status, edit } = control;
+  return (
+    <div role="none" className={css.Status}>
+      <MenuItem
+        role="menuitem"
+        size="400"
+        radii="300"
+        variant="SurfaceVariant"
+        className={css.AccountRow}
+        before={<Icon size="100" src={Icons.Smile} className={css.ActionIcon} aria-hidden />}
+        onClick={() => {
+          onClose();
+          edit(anchor);
+        }}
+      >
+        <Box as="span" direction="Column" className={css.TextColumn}>
+          <Text as="span" size="B400" truncate {...ownDirectionLine}>
+            {status?.text ?? t('featureUi.personalStatus.set')}
+          </Text>
+          {status && (
+            <Text as="span" size="T200" priority="300">
+              {`${t('featureUi.personalStatus.title')} · ${t('mindroomUi.autoApprove.until', {
+                time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
+              })}`}
+            </Text>
+          )}
+        </Box>
+      </MenuItem>
+    </div>
+  );
+}
+
 /**
  * The menu of the rail's account button: centered account details, Settings (paired with
- * Profiles when available), other accounts with Manage, and a split Add account / Log out
+ * Profiles when available), the person's status where the server has one, other accounts with Manage, and a split Add account / Log out
  * footer. It opens beside the button; arrow keys walk every actionable item in visual order,
  * and Escape or a press elsewhere closes it. Like the app's
  * other menus it leaves keyboard focus to `installOverlayFocus`: opened with Enter or Space it
@@ -186,6 +228,7 @@ export function AccountMenu({
                 </button>
               )}
             </div>
+            <StatusRow anchor={anchor} onClose={onClose} />
             {others.length > 0 && (
               <div role="group" aria-labelledby={othersHeadingId} className={css.Accounts}>
                 <div className={css.AccountsHead}>
