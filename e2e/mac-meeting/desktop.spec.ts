@@ -97,7 +97,7 @@ test('native meeting lanes become live and saved named turns', async () => {
       const helper = findHelper();
       if (helper) {
         const sample = spawnSync('sample', [helper, '3', '-file', path.join(evidence, 'stop-sample.txt')],
-          { encoding: 'utf8', timeout: 8000 });
+          { encoding: 'utf8', timeout: 20_000 });
         writeFileSync(path.join(evidence, 'stop-sample.log'), (sample.stdout ?? '') + (sample.stderr ?? ''));
       }
       console.log('::warning title=Stage B Stop::No session-ended within 10 seconds');

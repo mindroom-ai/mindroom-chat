@@ -51,18 +51,18 @@ echo '::notice title=Stage B Synapse::Client versions endpoint reachable'
 
 # The upstream Whisper endpoint accepted a connection but never returned in
 # the hosted smoke test. Use the same real CLI that passed Stage A instead.
-nohup python3 e2e/mac-meeting/whisper-http.py "$work/ggml-small.en.bin" \
+nohup python3 e2e/mac-meeting/whisper-http.py "$work/ggml-base.en.bin" \
   > "$work/evidence/whisper-http.log" 2>&1 < /dev/null &
 afconvert -f WAVE -d LEI16@16000 -c 1 "$work/Test Meeting.app/Contents/Resources/meeting.wav" "$work/whisper-probe.wav"
 # Confirm the exact multipart endpoint and JSON shape before involving the backend.
-if ! curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 60 --retry-max-time 90 \
-  -F "file=@$work/whisper-probe.wav" -F model=small.en -F language=en \
-  http://127.0.0.1:8178/v1/audio/transcriptions > "$work/whisper-probe.json"; then
+if ! elapsed=$(curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 30 --retry-max-time 45 \
+  -F "file=@$work/whisper-probe.wav" -F model=base.en -F language=en \
+  http://127.0.0.1:8178/v1/audio/transcriptions --output "$work/whisper-probe.json" --write-out '%{time_total}'); then
   tail -15 "$work/evidence/whisper-http.log"
   exit 1
 fi
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["text"].strip()' "$work/whisper-probe.json"
-echo '::notice title=Stage B Whisper::Local OpenAI-compatible multipart transcription returned text'
+echo "::notice title=Stage B Whisper::Local OpenAI-compatible multipart transcription returned text in ${elapsed}s"
 
 # stdout includes the disposable account's credentials and is not guaranteed pure JSON.
 # Discard it and read the private state file stack.py writes after readiness.
@@ -81,6 +81,6 @@ path = Path(state["dir"]) / "config.yaml"
 old = f'    host: {state["stubUrl"]}\n    model: stub-transcribe\n'
 config = path.read_text()
 assert config.count(old) == 1, "Could not find the generated stand-in STT setting"
-path.write_text(config.replace(old, "    host: http://127.0.0.1:8178/v1\n    model: small.en\n    credentials_service: null\n"))
+path.write_text(config.replace(old, "    host: http://127.0.0.1:8178/v1\n    model: base.en\n    credentials_service: null\n"))
 PY
 echo "::notice title=Stage B backend::MindRoom $backend running; hot-reload config points only speech to local Whisper"

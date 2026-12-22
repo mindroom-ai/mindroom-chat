@@ -100,7 +100,7 @@ def record(pid, stderr):
                 with (evidence / "stop-sample.log").open("w") as dump:
                     try:
                         subprocess.run(["sample", str(helper.pid), "3", "-file", str(evidence / "stop-sample.txt")],
-                                       stdout=dump, stderr=subprocess.STDOUT, timeout=8)
+                                       stdout=dump, stderr=subprocess.STDOUT, timeout=20)
                     except subprocess.TimeoutExpired:
                         dump.write("sample timed out\n")
                 raise

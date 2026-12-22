@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel] # Secondary target while the 15 Intel desktop job is queued.
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 43
     steps:

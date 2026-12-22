@@ -9,4 +9,8 @@ cmake --build "$work/whisper-build" --config Release --target whisper-cli --para
 curl --fail --location --retry 2 --max-time 180 \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin \
   --output "$work/ggml-small.en.bin"
+# Keep the small model for Stage A, but meet the real desktop upload deadline on CPU.
+curl --fail --location --retry 2 --max-time 180 \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin \
+  --output "$work/ggml-base.en.bin"
 echo "$work/whisper-build/bin" >> "$GITHUB_PATH"
