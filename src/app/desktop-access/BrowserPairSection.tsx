@@ -4,7 +4,11 @@ import { Box, Icon, Icons, Text } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
-import { MAC_APP_BREW_COMMAND, useMacAppDownloadUrl } from '../native/macApp';
+import {
+  MAC_APP_BREW_COMMAND,
+  useMacAppDownloadUrl,
+  usePublicMacAppDownload,
+} from '../native/macApp';
 import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { InlineCode } from '../rich-text/promptText.css';
 import { Button as kitButton } from '../ui/kit/Button.css';
@@ -58,6 +62,7 @@ export function BrowserPairSection({
   const dt = useDesktopT();
   const macDevices = useRegisteredMacDevices(mx);
   const downloadUrl = useMacAppDownloadUrl(macDevices.length === 0);
+  const publicApp = usePublicMacAppDownload();
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>();
   const [relayMac, setRelayMac] = useState<MacDeviceEntry>();
@@ -192,35 +197,37 @@ export function BrowserPairSection({
             { agent: agent.displayName }
           )}
         </Text>
-        <Box direction="Column" gap="100" alignItems="Start">
-          <Text size="T200" priority="300">
-            {dt('featureUi.desktopAccess.browser.brewHint', 'Or install with Homebrew:')}
-          </Text>
-          <div className={css.BrewCommandRow}>
-            <code className={InlineCode} dir="ltr" style={{ whiteSpace: 'normal' }}>
-              {MAC_APP_BREW_COMMAND}
-            </code>
-            <IconButton
-              type="button"
-              size="300"
-              radii="Pill"
-              aria-label={dt('featureUi.desktopAccess.browser.copyCommand', 'Copy command')}
-              onClick={() => {
-                setCopied(undefined);
-                void copyToClipboard(MAC_APP_BREW_COMMAND).then(setCopied);
-              }}
-            >
-              {copied ? <Icon size="100" src={Icons.Check} /> : <CopyIcon />}
-            </IconButton>
-          </div>
-          <Text as="span" size="T200" aria-live="polite">
-            {copied === undefined
-              ? ''
-              : copied
-                ? dt('featureUi.desktopAccess.browser.copied', 'Copied')
-                : dt('featureUi.desktopAccess.browser.copyFailed', 'Copy failed')}
-          </Text>
-        </Box>
+        {publicApp && (
+          <Box direction="Column" gap="100" alignItems="Start">
+            <Text size="T200" priority="300">
+              {dt('featureUi.desktopAccess.browser.brewHint', 'Or install with Homebrew:')}
+            </Text>
+            <div className={css.BrewCommandRow}>
+              <code className={InlineCode} dir="ltr" style={{ whiteSpace: 'normal' }}>
+                {MAC_APP_BREW_COMMAND}
+              </code>
+              <IconButton
+                type="button"
+                size="300"
+                radii="Pill"
+                aria-label={dt('featureUi.desktopAccess.browser.copyCommand', 'Copy command')}
+                onClick={() => {
+                  setCopied(undefined);
+                  void copyToClipboard(MAC_APP_BREW_COMMAND).then(setCopied);
+                }}
+              >
+                {copied ? <Icon size="100" src={Icons.Check} /> : <CopyIcon />}
+              </IconButton>
+            </div>
+            <Text as="span" size="T200" aria-live="polite">
+              {copied === undefined
+                ? ''
+                : copied
+                  ? dt('featureUi.desktopAccess.browser.copied', 'Copied')
+                  : dt('featureUi.desktopAccess.browser.copyFailed', 'Copy failed')}
+            </Text>
+          </Box>
+        )}
         {rosterView}
         {failures}
       </MacAccessPanel>

@@ -17,6 +17,7 @@ import type {
   InstalledMacApp,
 } from '../lib/desktopBridge';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import { MAC_APP_BREW_COMMAND, MAC_APP_RELEASES_URL } from '../native/macApp';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -375,9 +376,11 @@ const makeRoomClient = (
 
 const renderWithStore = (node: React.ReactNode, store = createStore()) =>
   render(
-    <Provider store={store}>
-      <ScreenSizeProvider value={ScreenSize.Desktop}>{node}</ScreenSizeProvider>
-    </Provider>
+    <ClientConfigProvider value={{}}>
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>{node}</ScreenSizeProvider>
+      </Provider>
+    </ClientConfigProvider>
   );
 
 const provision = vi.fn<typeof fetch>();

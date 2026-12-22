@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as renderDom,
+  screen,
+  within,
+} from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ClientConfigProvider } from '../config/useClientConfig';
+import type { ReactElement } from 'react';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import {
   MAC_APP_BREW_COMMAND,
   MAC_APP_RELEASES_URL,
@@ -31,6 +39,13 @@ afterEach(() => {
   resetMacAppDownloadUrlForTests();
   vi.unstubAllGlobals();
 });
+
+const render = (node: ReactElement, config: ClientConfig = {}) =>
+  renderDom(node, {
+    wrapper: ({ children }) => (
+      <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
+    ),
+  });
 
 const userId = '@alice:example.org';
 const mx = { getUserId: () => userId } as MatrixClient;
@@ -186,9 +201,8 @@ it.each([
     const fetchReleases = vi.fn(() => new Promise<Response>(() => undefined));
     vi.stubGlobal('fetch', fetchReleases);
     render(
-      <ClientConfigProvider value={{ macApp: { downloadUrl } }}>
-        <BrowserPairSection mx={mx} agent={agent} onClose={vi.fn()} onRelayTargetChange={vi.fn()} />
-      </ClientConfigProvider>
+      <BrowserPairSection mx={mx} agent={agent} onClose={vi.fn()} onRelayTargetChange={vi.fn()} />,
+      { macApp: { downloadUrl } }
     );
 
     const download = screen.getByRole('link', { name: 'Download MindRoom Chat for Mac' });
