@@ -3,6 +3,7 @@ import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
+import type { IRoomEvent, IRooms, IStateEvent } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
 import { scheduleReconcile } from '../event-store/engine/reconciler';
@@ -70,15 +71,29 @@ const syncFixture = (fetchFn?: typeof fetch) => {
       autoOpenFromHomeservers: ['example.org'],
       onAction,
     });
-  const rooms = (events: object[], state: object[] = []) =>
-    structuredClone({ join: { [roomId]: { timeline: { events }, state: { events: state } } } });
+  const rooms = (events: object[], state: IStateEvent[] = []): IRooms =>
+    structuredClone({
+      join: {
+        [roomId]: {
+          timeline: { events: events as IRoomEvent[], prev_batch: null },
+          state: { events: state },
+          summary: { 'm.heroes': [] },
+          ephemeral: { events: [] },
+          account_data: { events: [] },
+          unread_notifications: {},
+        },
+      },
+      invite: {},
+      leave: {},
+      knock: {},
+    });
   let batch = 0;
-  const sync = async (events: object[], state: object[] = []) => {
+  const sync = async (events: object[], state: IStateEvent[] = []) => {
     const old = batch;
     const next_batch = String(++batch);
     await api['processSyncResponse'](
       { catchingUp: false, oldSyncToken: String(old), nextSyncToken: next_batch },
-      { next_batch, rooms: rooms(events, state) }
+      { next_batch, rooms: rooms(events, state), account_data: { events: [] } }
     );
     api['updateSyncState'](SyncState.Syncing);
   };
@@ -129,7 +144,7 @@ it.each(['cleartext', 'late key', 'already decrypted'] as const)(
     expect(thread.initialEventsFetched).toBe(true);
     fetchFn.mockClear();
     replies = [request, earlier];
-    const placements: Array<{ toStart: boolean; live: boolean }> = [];
+    const placements: Array<{ toStart: boolean; live: boolean | undefined }> = [];
     mx.on(RoomEvent.Timeline, (event, _room, toStart, _removed, data) => {
       if (event.getId() === request.event_id)
         placements.push({ toStart: !!toStart, live: data.liveEvent });
