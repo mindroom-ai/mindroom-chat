@@ -14,6 +14,7 @@ from pathlib import Path
 
 work, evidence = map(Path, sys.argv[1:3])
 mode = sys.argv[3] if len(sys.argv) > 3 else "normal"
+binary = sys.argv[4] if len(sys.argv) > 4 else "build/electron/mindroom-meeting-helper"
 # The fixture deliberately pads each loop with 3 s of silence. Allow one extra second for speech edges/metering.
 MAX_REMOTE_GAP_MS = 4000
 
@@ -32,9 +33,11 @@ def record(pid, folder, kind):
 
     with (folder / "helper.stderr").open("w") as stderr, (folder / "helper.jsonl").open("w") as log:
         helper = subprocess.Popen(
-            ["build/electron/mindroom-meeting-helper", str(os.getpid()), "/dev/null"],
+            [binary, str(os.getpid()), "/dev/null"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True,
         )
+
+        result.update(helper_pid=helper.pid, helper_spawn_ms=clock())
 
         def read():
             for line in helper.stdout:
