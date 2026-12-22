@@ -42,7 +42,9 @@ jobs:
           sudo ditto "$RUNNER_TEMP/mac-meeting/Meeting Audio.driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
           sudo killall coreaudiod
           sleep 4
-          "$RUNNER_TEMP/devices" --select-fixture | tee "$RUNNER_TEMP/devices.txt"
+          # The runner's Null output gave a new AVAudioEngine configuration notification on every start.
+          # Check whether the rate-matched, separate output-only HAL sink avoids that churn.
+          "$RUNNER_TEMP/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/devices.txt"
           while IFS= read -r line; do echo "::notice title=HAL::$line"; done < "$RUNNER_TEMP/devices.txt"
       - name: Build the recorder
         timeout-minutes: 4
@@ -78,6 +80,8 @@ jobs:
           csrutil status | tee "$evidence/sip.txt" || true
           sudo log show --last 8m --info --debug --style compact \
             --predicate 'subsystem == "com.apple.TCC" OR process == "mindroom-meeting-helper" OR process == "mic-probe" OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/tcc-and-fixture.log"
+          changes=$(grep -c 'mindroom-meeting-helper.*iounit configuration changed > posting notification' "$evidence/tcc-and-fixture.log" || true)
+          echo "::notice title=Audio graph::AVAudioEngine configuration changes during helper lifetime: $changes"
           grep -E '(Handling access request to kTCCServiceAudioCapture.*hosted-compute-agent|MindRoom fixture|formats don.t match|InitializeActiveNodesInInputChain)' "$evidence/tcc-and-fixture.log" | tail -8 |
             while IFS= read -r line; do echo "::notice title=Audio and TCC::${line:0:3800}"; done || true
       - name: Install offline Whisper and the small English model

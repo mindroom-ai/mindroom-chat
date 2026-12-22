@@ -31,6 +31,7 @@ print("status \(status), \(devices.count) devices, microphone authorization \(AV
 print("default input \(read(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) ?? 0), " +
     "output \(read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) ?? 0)")
 var testMic: AudioObjectID?
+var testSpeaker: AudioObjectID?
 for device in devices {
     let name = read(device, kAudioObjectPropertyName, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String? ?? "?"
     let transport = read(device, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0
@@ -38,6 +39,8 @@ for device in devices {
     if name == "Test Microphone", transport == kAudioDeviceTransportTypeUSB,
        streams(device, kAudioObjectPropertyScopeInput) == 1,
        streams(device, kAudioObjectPropertyScopeOutput) == 0 { testMic = device }
+    if name == "Test Speaker", streams(device, kAudioDevicePropertyScopeInput) == 0,
+       streams(device, kAudioDevicePropertyScopeOutput) == 1 { testSpeaker = device }
     let rate = read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
     print("\(device) \(name) rate=\(rate) transport=\(code) in=\(streams(device, kAudioObjectPropertyScopeInput)) " +
         "out=\(streams(device, kAudioObjectPropertyScopeOutput))")
@@ -50,6 +53,14 @@ if CommandLine.arguments.contains("--select-fixture") {
     let result = AudioObjectSetPropertyData(hal, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: input)), &input)
     guard result == noErr, read(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) == input else {
         fatalError("Could not select Test Microphone: \(result)")
+    }
+    if CommandLine.arguments.contains("--fixture-output") {
+        guard var speaker = testSpeaker else { fatalError("The Test Speaker sink did not load") }
+        property.mSelector = kAudioHardwarePropertyDefaultOutputDevice
+        let result = AudioObjectSetPropertyData(hal, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: speaker)), &speaker)
+        guard result == noErr, read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) == speaker else {
+            fatalError("Could not select Test Speaker: \(result)")
+        }
     }
     guard let output = read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
           output != input, streams(output, kAudioObjectPropertyScopeOutput) > 0 else {
