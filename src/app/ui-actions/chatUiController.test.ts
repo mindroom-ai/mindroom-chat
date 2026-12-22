@@ -184,14 +184,11 @@ describe('live Chat UI action delivery', () => {
     expect(fixture.onAction).toHaveBeenCalledOnce();
   });
 
-  it.each([{ state_key: '' }, { msc4354_sticky: { duration_ms: 1_000 } }])(
-    'does not treat a state or sticky snapshot as a live request (%j)',
-    (fields) => {
-      const fixture = setup();
-      fixture.emit(makeUiEvent({}, fields));
-      expect(fixture.onAction).not.toHaveBeenCalled();
-    }
-  );
+  it('keeps a placed non-message state event passive even with UI action content', () => {
+    const fixture = setup();
+    fixture.emit(makeUiEvent({}, { type: 'm.room.topic', state_key: '' }));
+    expect(fixture.onAction).not.toHaveBeenCalled();
+  });
 
   it('does not replay a request first received in a hidden client after focus returns', () => {
     const fixture = setup();

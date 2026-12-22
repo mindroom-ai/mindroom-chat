@@ -97,11 +97,9 @@ export const listenForChatUiActions = ({
   const syncEvent = (received: MatrixEvent) => {
     const id = received.getId();
     if (!active || !id || received.getRoomId() !== room.roomId) return;
-    // This channel also reports state and sticky snapshots, which are not UI requests.
-    if (received.isState() || received.event.msc4354_sticky !== undefined) return;
     const encrypted = received.isEncrypted();
     if (!encrypted && !received.getOriginalContent()[CHAT_UI_ACTION_KEY]) return;
-    // Relations may already have placed this ID. Use the held copy for edits and decryption.
+    // ClientEvent.Event also reports events that were never placed in a timeline.
     const event = room.findTimelineEventById(id);
     if (!event) return;
 

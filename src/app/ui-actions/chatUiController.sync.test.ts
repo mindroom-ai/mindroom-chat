@@ -1,11 +1,23 @@
 import { ClientEvent, createClient, type MatrixEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
+import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
 import { scheduleReconcile } from '../event-store/engine/reconciler';
 import { listenForChatUiActions } from './chatUiController';
 import { agentId, makeUiEvent, roomId, viewerId } from './testUtils';
+
+let threadSupport: FeatureSupport;
+beforeEach(() => {
+  threadSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+});
+afterEach(() => {
+  Thread.hasServerSideSupport = threadSupport;
+  vi.restoreAllMocks();
+});
 
 const canvas = (threadId: string | null = '$thread') => {
   const event = makeUiEvent({
@@ -42,6 +54,7 @@ const syncFixture = (fetchFn?: typeof fetch) => {
     fetchFn,
   });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  mx.canSupport.set(Feature.RelationsRecursion, ServerSupport.Stable);
   const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => true });
   mx['syncApi'] = api;
   const room = api.createRoom(roomId);
@@ -84,7 +97,25 @@ it.each(['cleartext', 'late key', 'already decrypted'] as const)(
           content: { 'm.relates_to': clear.content!['m.relates_to'] },
         }
       : clear;
-    const fetchFn = vi.fn<typeof fetch>(async () => Response.json({ chunk: [request] }));
+    const earlier = {
+      ...clear,
+      event_id: '$earlier',
+      origin_server_ts: 99_000,
+      content: {
+        msgtype: 'm.notice',
+        body: 'Earlier reply',
+        'm.relates_to': clear.content!['m.relates_to'],
+      },
+    };
+    let replies: (typeof clear)[] = [earlier];
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const path = decodeURIComponent(new URL(String(input)).pathname);
+      if (path.endsWith(`/event/${root.event_id}`)) {
+        return Response.json({ ...root, room_id: roomId });
+      }
+      if (path.endsWith(`/relations/${root.event_id}`)) return Response.json({ chunk: replies });
+      throw new Error(`Unexpected request: ${path}`);
+    });
     const { mx, room, sync, onAction, listen } = syncFixture(fetchFn);
     if (encrypted) vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue();
     const decrypt = (event: MatrixEvent) =>
@@ -92,19 +123,12 @@ it.each(['cleartext', 'late key', 'already decrypted'] as const)(
         decryptEvent: async () => ({ clearEvent: { type: clear.type, content: clear.content } }),
       } as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]);
     await sync([root], members);
-    await sync([
-      {
-        ...clear,
-        event_id: '$earlier',
-        origin_server_ts: 99_000,
-        content: {
-          msgtype: 'm.notice',
-          body: 'Earlier reply',
-          'm.relates_to': clear.content!['m.relates_to'],
-        },
-      },
-    ]);
+    await sync([earlier]);
     const thread = room.getThread(root.event_id)!;
+    await thread.initialize();
+    expect(thread.initialEventsFetched).toBe(true);
+    fetchFn.mockClear();
+    replies = [request, earlier];
     const placements: Array<{ toStart: boolean; live: boolean }> = [];
     mx.on(RoomEvent.Timeline, (event, _room, toStart, _removed, data) => {
       if (event.getId() === request.event_id)
@@ -159,13 +183,18 @@ it.each(['cleartext', 'late key', 'already decrypted'] as const)(
 it.each([
   { threadId: '$thread', place: 'the first reply of a new thread' },
   { threadId: null, place: 'the main timeline' },
-])('opens a live canvas on $place', async ({ threadId }) => {
+  { threadId: null, place: 'the main timeline with sticky metadata', sticky: true },
+])('opens a live canvas on $place', async ({ threadId, sticky }) => {
   const { room, sync, onAction, listen } = syncFixture();
   await sync([root], members);
   expect(room.getThread(root.event_id)).toBeFalsy();
   const stop = listen(threadId ?? undefined);
   try {
     const request = canvas(threadId);
+    if (sticky) {
+      request.msc4354_sticky = { duration_ms: 1_000 };
+      request.unsigned = { msc4354_sticky_duration_ttl_ms: 1_000 };
+    }
     await sync([request]);
     expect(onAction).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ action: 'show_canvas', eventId: request.event_id })
