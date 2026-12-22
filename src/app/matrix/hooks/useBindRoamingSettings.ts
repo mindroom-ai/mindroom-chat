@@ -93,10 +93,10 @@ const isLive = (state: SyncState | null, data: SyncStateData | null | undefined)
  *   For half a minute after a write, incoming content whose writer read the content this write
  *   replaced (its `base_rev`, or an older client's copied `rev`, is that content's) puts this
  *   write's edits that it set back to their old value into pending again, and they are sent
- *   again. A writer that saw this write changed what it changed on purpose. Other incoming
- *   account data never causes a write. Known limit (#328): when two devices save at the same
- *   moment, the earlier write can resolve on the content of the later one, which undid it; that
- *   content arrives before the write is recorded, so the edit is not sent again and is lost.
+ *   again, up to the guard's retry limit. The sync that confirms a write can already contain
+ *   a stale overwrite, so confirmation also checks that write against the latest synced content.
+ *   A writer that saw this write changed what it changed on purpose. Other incoming account
+ *   data never causes a write.
  */
 export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void) => {
   const userId = mx.getUserId();
@@ -127,12 +127,20 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
       : undefined;
   };
 
-  /** Drops the edits the account now holds: each one still at the value sent. */
-  const confirm = (sent: Partial<RoamingSettings>): void => {
+  /** Drops unchanged sent edits and restores undone edits without overriding newer ones. */
+  const reconcilePending = (
+    sent: Partial<RoamingSettings>,
+    undone: Partial<RoamingSettings>
+  ): void => {
     const pending = ownPending();
     if (!pending || storageKey === undefined) return;
-    const values = remainingRoamingEdits(pending, sent);
-    if (Object.keys(values).length === Object.keys(pending).length) return;
+    const remaining = remainingRoamingEdits(pending, sent);
+    if (
+      Object.keys(remaining).length === Object.keys(pending).length &&
+      !Object.keys(undone).length
+    )
+      return;
+    const values = { ...undone, ...remaining };
     store.set(pendingRoamingSettingsAtom, { storageKey, values });
     savePendingRoamingSettings(storageKey, values);
   };
@@ -160,7 +168,8 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
         if (written === undefined || !bound) return;
         migrated = true;
         if (written) writeGuard.record(written);
-        confirm(sent);
+        // Earlier writes have already been checked by the account-data listener.
+        reconcilePending(sent, written ? writeGuard.undoneEdits(contentOf(mx), written.rev) : {});
       })
       .catch(() => undefined)
       .finally(() => {
@@ -175,21 +184,11 @@ export const bindRoamingSettings = (mx: MatrixClient, store: Store): (() => void
     online = live;
     if (reconnected) flush();
   };
-  /** Sends again the edits of this device that `content`, written from an older copy, undid. */
-  const redoUndoneEdits = (content: unknown): void => {
-    const undone = writeGuard.undoneEdits(content);
-    const pending = ownPending();
-    if (!pending || storageKey === undefined || Object.keys(undone).length === 0) return;
-    // A newer edit of the same setting on this device wins over the one sent again.
-    const values = { ...undone, ...pending };
-    store.set(pendingRoamingSettingsAtom, { storageKey, values });
-    savePendingRoamingSettings(storageKey, values);
-  };
-
   const onAccountData = (event: MatrixEvent): void => {
     if (event.getType() === ROAMING_SETTINGS_EVENT_TYPE) {
-      redoUndoneEdits(event.getContent());
-      store.set(roamingAccountContentAtom, event.getContent());
+      const content: unknown = event.getContent();
+      reconcilePending({}, writeGuard.undoneEdits(content));
+      store.set(roamingAccountContentAtom, content);
     }
   };
   mx.on(ClientEvent.Sync, onSync);

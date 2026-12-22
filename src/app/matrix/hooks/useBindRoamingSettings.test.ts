@@ -386,42 +386,43 @@ describe('bindRoamingSettings', () => {
     }
   });
 
-  // Known failure, #328: the known limit in the doc of `bindRoamingSettings`. `it.fails` reports a
-  // failure once this passes.
-  it.fails(
-    'keeps both changes when two devices change different settings at the same moment (#328)',
-    async () => {
-      logins.stored = [
-        { userId: ALICE, deviceId: 'PHONE' },
-        { userId: ALICE, deviceId: 'LAPTOP' },
-      ];
-      const server = homeserver({ lag: true });
-      const phone = open(login(server, ALICE, 'PHONE'));
-      const laptop = open(login(server, ALICE, 'LAPTOP'));
-      await settle();
+  it('keeps both changes when two devices change different settings at the same moment (#328)', async () => {
+    logins.stored = [
+      { userId: ALICE, deviceId: 'PHONE' },
+      { userId: ALICE, deviceId: 'LAPTOP' },
+    ];
+    const server = homeserver({ lag: true });
+    const phoneLogin = login(server, ALICE, 'PHONE');
+    const laptopLogin = login(server, ALICE, 'LAPTOP');
+    const phone = open(phoneLogin);
+    const laptop = open(laptopLogin);
+    await settle();
 
-      // Both writes reach the homeserver before sync tells either device about the other.
-      phone.change('hour24Clock', true);
-      laptop.change('isMarkdown', false);
-      await settle();
-      server.deliver();
-      await settle();
-      server.deliver();
+    // Both writes reach the homeserver before sync tells either device about the other.
+    phone.change('hour24Clock', true);
+    laptop.change('isMarkdown', false);
+    await settle();
+    expect(phoneLogin.setAccountData).toHaveBeenCalledTimes(1);
+    expect(laptopLogin.setAccountData).toHaveBeenCalledTimes(1);
+    expect(server.content).toEqual({ version: 1, isMarkdown: false });
+    const staleRev = server.raw?.rev;
+    server.deliver();
 
-      await vi.waitFor(() =>
-        expect(server.content).toEqual({ version: 1, hour24Clock: true, isMarkdown: false })
-      );
-      // The repair names the write it patched: the laptop's.
-      expect(server.raw?.base_rev).toEqual(expect.any(String));
-      server.deliver();
-      for (const app of [phone, laptop]) {
-        expect(app.shown().hour24Clock).toBe(true);
-        expect(app.shown().isMarkdown).toBe(false);
-      }
-      phone.unbind();
-      laptop.unbind();
+    await vi.waitFor(() =>
+      expect(server.content).toEqual({ version: 1, hour24Clock: true, isMarkdown: false })
+    );
+    expect(server.raw?.base_rev).toBe(staleRev);
+    server.deliver();
+    await vi.waitFor(() => expect(phone.pending()).toEqual({}));
+    await vi.waitFor(() => expect(laptop.pending()).toEqual({}));
+    await settle();
+    expect(phoneLogin.setAccountData).toHaveBeenCalledTimes(2);
+    expect(laptopLogin.setAccountData).toHaveBeenCalledTimes(1);
+    for (const app of [phone, laptop]) {
+      expect(app.shown()).toMatchObject({ hour24Clock: true, isMarkdown: false });
+      app.unbind();
     }
-  );
+  });
 
   it('takes a change another device made after seeing this one', async () => {
     logins.stored = [

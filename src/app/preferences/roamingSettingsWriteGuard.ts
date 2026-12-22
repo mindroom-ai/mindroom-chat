@@ -27,7 +27,7 @@ export const createRoamingSettingsWriteGuard = () => {
       recent.push({ ...write, at: Date.now() });
     },
 
-    undoneEdits(content: unknown): Partial<RoamingSettings> {
+    undoneEdits(content: unknown, onlyRev?: string): Partial<RoamingSettings> {
       const now = Date.now();
       recent = recent.filter((write) => now - write.at <= GUARD_MS);
       if (recent.length === 0) redos.clear();
@@ -35,6 +35,7 @@ export const createRoamingSettingsWriteGuard = () => {
       const incoming = isRecord(content) ? content : {};
       const undone: Record<string, unknown> = {};
       recent.forEach(({ rev, baseRev, base, patch }) => {
+        if (onlyRev !== undefined && rev !== onlyRev) return;
         const sawThisWrite = incoming.rev === rev || incoming.base_rev === rev;
         const readItsBase = incoming.base_rev === baseRev || incoming.rev === baseRev;
         if (sawThisWrite || !readItsBase) return;
