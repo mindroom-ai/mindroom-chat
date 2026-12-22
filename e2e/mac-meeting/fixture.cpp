@@ -1,6 +1,7 @@
 #include <aspl/Driver.hpp>
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <os/log.h>
 
@@ -52,6 +53,33 @@ private:
     std::vector<SInt16> samples;
 };
 
+// Witness the actual output samples independently of the recorder's process tap.
+class SpeakerProbe final : public aspl::IORequestHandler {
+public:
+    explicit SpeakerProbe(UInt32 rate) : rate(rate) {}
+
+    void OnWriteMixedOutput(const std::shared_ptr<aspl::Stream>&, Float64, Float64 timestamp,
+                            const void* bytes, UInt32 byteCount) override {
+        ++calls;
+        const auto samples = static_cast<const SInt16*>(bytes);
+        const auto count = byteCount / sizeof(SInt16);
+        if (bytes && count && std::any_of(samples, samples + count, [](SInt16 sample) { return std::abs(int(sample)) > 16; })) {
+            ++audible;
+        }
+        const auto second = static_cast<UInt64>(std::max(0.0, timestamp) / rate);
+        if (second != lastSecond) {
+            os_log(OS_LOG_DEFAULT, "MindRoom fixture speaker rate=%u callbacks=%u audible=%u", rate, calls, audible);
+            lastSecond = second;
+            calls = audible = 0;
+        }
+    }
+
+private:
+    const UInt32 rate;
+    UInt64 lastSecond = 0;
+    UInt32 calls = 0, audible = 0;
+};
+
 std::shared_ptr<aspl::Driver> makeDriver() {
     auto context = std::make_shared<aspl::Context>();
     aspl::DeviceParameters input;
@@ -65,16 +93,18 @@ std::shared_ptr<aspl::Driver> makeDriver() {
     mic->SetControlHandler(playback);
     mic->SetIOHandler(playback);
 
-    aspl::DeviceParameters output;
-    output.Name = "Test Speaker";
-    output.DeviceUID = std::string(bundleID) + ".speaker";
-    output.SampleRate = 44100;
-    auto speaker = std::make_shared<aspl::Device>(context, output);
-    speaker->AddStreamWithControlsAsync(aspl::Direction::Output);
-    // Default output handler discards the samples; no route back to input.
     auto plugin = std::make_shared<aspl::Plugin>(context);
     plugin->AddDevice(mic);
-    plugin->AddDevice(speaker);
+    for (UInt32 rate : {44100, 48000}) {
+        aspl::DeviceParameters output;
+        output.Name = rate == 44100 ? "Test Speaker" : "Test Speaker 48";
+        output.DeviceUID = std::string(bundleID) + ".speaker." + std::to_string(rate);
+        output.SampleRate = rate;
+        auto speaker = std::make_shared<aspl::Device>(context, output);
+        speaker->AddStreamWithControlsAsync(aspl::Direction::Output);
+        speaker->SetIOHandler(std::make_shared<SpeakerProbe>(rate));
+        plugin->AddDevice(speaker);
+    }
     return std::make_shared<aspl::Driver>(context, plugin);
 }
 }

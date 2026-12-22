@@ -1,4 +1,4 @@
-"""Drive the real helper over its production wire; save each stretch unchanged."""
+"""Drive native Transcribe. Probe remote dropouts before touching the playback app."""
 
 import base64
 import json
@@ -13,139 +13,156 @@ import uuid
 from pathlib import Path
 
 work, evidence = map(Path, sys.argv[1:3])
-loss = "--device-loss" in sys.argv[3:]
-result = dict(started=False, ended=False, clean_stop=False)
+mode = sys.argv[3] if len(sys.argv) > 3 else "normal"
+# The fixture deliberately pads each loop with 3 s of silence. Allow one extra second for speech edges/metering.
+MAX_REMOTE_GAP_MS = 4000
 
 
-def trace(title, message):
-    print(f"{title}: {message}", flush=True)
+def clock():
+    return time.time_ns() // 1_000_000
 
 
-def record(pid, stderr):
+def record(pid, folder, kind):
+    for lane in ("self", "remote"):
+        (folder / lane).mkdir(parents=True, exist_ok=True)
+    result = dict(pid=pid, started=False, ended=False, clean_stop=False, self=0, remote=0)
+    remote_times = []
     events = queue.Queue()
-    helper = subprocess.Popen(
-        ["build/electron/mindroom-meeting-helper", str(os.getpid()), "/dev/null"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True,
-    )
-
-    def read():
-        for line in helper.stdout:
-            events.put(line)
-        events.put(None)
-
-    threading.Thread(target=read, daemon=True).start()
-    counts = {"self": 0, "remote": 0}
-    peaks = {"micLevel": 0, "remoteLevel": 0}
     offer = str(uuid.uuid4())
 
-    def send(kind, **fields):
-        helper.stdin.write(json.dumps(dict(type=kind, **fields)) + "\n")
-        helper.stdin.flush()
+    with (folder / "helper.stderr").open("w") as stderr, (folder / "helper.jsonl").open("w") as log:
+        helper = subprocess.Popen(
+            ["build/electron/mindroom-meeting-helper", str(os.getpid()), "/dev/null"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True,
+        )
 
-    def wait_for(kind, seconds, log):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            try:
-                line = events.get(timeout=max(0, deadline - time.monotonic()))
-            except queue.Empty:
-                break
-            if line is None:
-                raise RuntimeError(f"Helper exited while waiting for {kind}: {helper.poll()}")
-            event = json.loads(line)
-            event_kind = event["type"]
-            if event_kind == "audio-stretch":
-                source = event["source"]
-                counts[source] += 1
-                path = evidence / source / f"{event['startedAtMs']}-{counts[source]:02}.wav"
-                path.write_bytes(base64.b64decode(event.pop("wavBase64"), validate=True))
-                event["path"] = str(path.relative_to(evidence))
-            log.write(json.dumps(event) + "\n")
-            log.flush()
-            if event_kind == "telemetry":
-                for key in peaks:
-                    peaks[key] = max(peaks[key], event[key])
-            if event_kind in {"status", "session-started", "session-ended", "prompt-dismissed", "capture-error", "session-paused"}:
-                trace("Native helper", json.dumps(event))
-            if event_kind in {"prompt-dismissed", "capture-error"} or (event_kind == "session-ended" and kind != event_kind):
-                raise RuntimeError(f"Unexpected helper event: {event}")
-            if event_kind == kind:
-                return event
-        if kind is not None:
-            raise TimeoutError(f"Helper did not emit {kind} within {seconds}s")
-        return None
+        def read():
+            for line in helper.stdout:
+                events.put((clock(), line))
+            events.put((clock(), None))
 
-    try:
-        with (evidence / "helper.jsonl").open("w") as log:
+        threading.Thread(target=read, daemon=True).start()
+
+        def send(kind, **fields):
+            helper.stdin.write(json.dumps(dict(type=kind, **fields)) + "\n")
+            helper.stdin.flush()
+
+        def wait_for(kind, seconds):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                try:
+                    observed, line = events.get(timeout=max(0, deadline - time.monotonic()))
+                except queue.Empty:
+                    break
+                if line is None:
+                    raise RuntimeError(f"Helper exited while waiting for {kind}: {helper.poll()}")
+                event = json.loads(line)
+                event["observedAtMs"] = observed
+                event_kind = event["type"]
+                if event_kind == "audio-stretch":
+                    source = event["source"]
+                    result[source] += 1
+                    path = folder / source / f"{event['startedAtMs']}-{result[source]:02}.wav"
+                    path.write_bytes(base64.b64decode(event.pop("wavBase64"), validate=True))
+                    event["path"] = str(path.relative_to(folder))
+                log.write(json.dumps(event) + "\n")
+                log.flush()
+                if event_kind == "telemetry" and event["remoteLevel"] > 0.01:
+                    remote_times.append(observed)
+                if event_kind in {"session-started", "session-ended", "prompt-dismissed", "capture-error", "session-paused"}:
+                    print(f"{folder.name}: {event}", flush=True)
+                if event_kind in {"prompt-dismissed", "capture-error"} or (event_kind == "session-ended" and kind != event_kind):
+                    raise RuntimeError(f"Unexpected helper event: {event}")
+                if event_kind == kind:
+                    return event
+            if kind is not None:
+                raise TimeoutError(f"Helper did not emit {kind} within {seconds}s")
+            return None
+
+        try:
             send("configure", watcherEnabled=False, offerId=offer, defaultDestinationId="fixture",
                  destinations=[dict(id="fixture", label="Fixture transcript", personal=True)])
             send("prompt-manual", pid=pid)
             click = subprocess.run([str(work / "click"), str(helper.pid), "Transcribe"],
                                    capture_output=True, text=True, timeout=30)
-            (evidence / "ax.txt").write_text(click.stdout + click.stderr)
-            trace("Native consent", " | ".join(click.stdout.splitlines()))
+            (folder / "ax.txt").write_text(click.stdout + click.stderr)
             if click.returncode:
-                wait_for(None, 1, log)  # Drain a possible prompt-dismissed or capture-error for diagnostics.
+                wait_for(None, 1)
                 click.check_returncode()
-            started = wait_for("session-started", 20, log)
-            result["started"] = True
+            started = wait_for("session-started", 20)
+            result.update(started=True, start_ms=started["observedAtMs"])
             assert started["destinationId"] == "fixture", started
             assert started["offerId"] == offer and started["pid"] == pid and started["manual"], started
-            if loss:
-                wait_for(None, 6, log)
+            if kind == "loss":
+                wait_for(None, 6)
                 subprocess.run(["sudo", "rm", "-rf", "/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver"],
                                check=True, timeout=8)
                 subprocess.run(["sudo", "killall", "coreaudiod"], check=True, timeout=8)
-                paused = wait_for("session-paused", 12, log)
-                result["paused"] = paused["paused"]
-                assert paused["paused"], paused
+                result["paused"] = wait_for("session-paused", 12)["paused"]
+                assert result["paused"]
+            elif kind == "switch":
+                wait_for(None, 12)
+                result["switch_ms"] = clock()
+                switched = subprocess.run([str(work / "devices"), "--output-48"], check=True, capture_output=True, text=True, timeout=8)
+                (folder / "switch.txt").write_text(switched.stdout + switched.stderr)
+                result["switch_done_ms"] = clock()
+                wait_for(None, 14)
             else:
-                wait_for(None, 20, log)
+                wait_for(None, 6 if kind == "probe" else 20)
+            result["stop_ms"] = clock()
             send("stop", sessionId=started["sessionId"])
-            ended = wait_for("session-ended", 10, log)
-            result["ended"] = True
+            ended = wait_for("session-ended", 10)
+            result["ended"] = ended["observedAtMs"] <= result["stop_ms"] + 10_000
             assert ended["reason"] == "user-stop" and ended["errorCode"] is None, ended
             result["clean_stop"] = True
             send("quit")
             assert helper.wait(timeout=5) == 0
-    finally:
-        result.update(counts)
-        trace("Captured lanes", f"stretches={counts}; peak telemetry={peaks}")
-        if helper.poll() is None:
-            helper.terminate()
-            try:
-                helper.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                helper.kill()
-                helper.wait(timeout=5)
+        except Exception as error:
+            result["error"] = str(error)
+            print(f"{folder.name}: {error}", flush=True)
+        finally:
+            if helper.poll() is None:
+                helper.terminate()
+                try:
+                    helper.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    helper.kill()
+                    helper.wait(timeout=5)
+            if "stop_ms" in result:
+                hits = [ms for ms in remote_times if result["start_ms"] <= ms <= result["stop_ms"]]
+                boundaries = [result["start_ms"], *hits, result["stop_ms"]]
+                result.update(remote_samples=len(hits), last_remote_ms=hits[-1] if hits else None,
+                              tail_ms=result["stop_ms"] - hits[-1] if hits else None,
+                              max_remote_gap_ms=max(b - a for a, b in zip(boundaries, boundaries[1:])))
+                result["tail_ok"] = bool(hits and result["tail_ms"] <= MAX_REMOTE_GAP_MS)
+            (folder / "capture.json").write_text(json.dumps(result) + "\n")
+    return result
 
 
-def run():
-    for source in ("self", "remote"):
-        (evidence / source).mkdir(parents=True, exist_ok=True)
-    ready = work / "meeting.pid"
-    ready.unlink(missing_ok=True)
-    player_log = evidence / "player.stderr"
-    player_log.touch()
-    subprocess.run(["open", "-n", "--stderr", str(player_log), str(work / "Test Meeting.app"),
-                    "--args", str(ready)], check=True, timeout=10)
-    for _ in range(100):
-        if ready.exists():
-            break
-        time.sleep(0.1)
-    if not ready.exists():
-        raise RuntimeError("Test Meeting did not start CoreAudio playback; see player.stderr")
-    pid = int(ready.read_text())
-    try:
-        trace("Playback app", f"Test Meeting launched via open; pid={pid}")
-        with (evidence / "helper.stderr").open("w") as stderr:
-            record(pid, stderr)
-    finally:
-        os.kill(pid, signal.SIGTERM)
-
+evidence.mkdir(parents=True, exist_ok=True)
+ready = evidence / "meeting.pid"
+player_stderr = evidence / "player.stderr"
+player_stderr.touch()
+subprocess.run(["open", "-n", "--stderr", str(player_stderr), str(work / "Test Meeting.app"),
+                "--args", str(ready), str(evidence / "player.jsonl")], check=True, timeout=10)
+for _ in range(100):
+    if ready.exists():
+        break
+    time.sleep(0.1)
+if not ready.exists():
+    sys.exit("Test Meeting did not start CoreAudio playback; see player.stderr")
+pid = int(ready.read_text())
 try:
-    run()
-except Exception as error:
-    result["error"] = str(error)
-    raise
+    result = record(pid, evidence, mode)
+    if mode == "normal" and result.get("started") and not result.get("tail_ok"):
+        probe = record(pid, evidence / "same-player-probe", "probe")
+        result["probe"] = {key: probe.get(key) for key in ("pid", "started", "ended", "remote", "remote_samples", "error")}
+        (evidence / "capture.json").write_text(json.dumps(result) + "\n")
 finally:
-    (evidence / "capture.json").write_text(json.dumps(result) + "\n")
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    if mode == "switch":
+        subprocess.run([str(work / "devices"), "--output-44"], check=True, capture_output=True, timeout=8)
+sys.exit(0 if result["clean_stop"] and result["ended"] and "error" not in result else 1)

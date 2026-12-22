@@ -16,7 +16,7 @@ jobs:
         os: [macos-15-intel, macos-26-intel]
         microphone: [44100, 48000]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 37
+    timeout-minutes: 49
     env:
       FIXTURE_SAMPLE_RATE: ${{ matrix.microphone }}
     steps:
@@ -28,7 +28,7 @@ jobs:
         run: |
           sw_vers; uname -m
           bash e2e/mac-meeting/build-fixtures.sh
-          swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/devices"
+          swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/mac-meeting/devices"
           swiftc e2e/mac-meeting/click.swift -o "$RUNNER_TEMP/mac-meeting/click"
       - name: Load fixture with a 44.1 kHz default output
         timeout-minutes: 2
@@ -38,22 +38,16 @@ jobs:
           sudo ditto "$RUNNER_TEMP/mac-meeting/Meeting Audio.driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
           sudo killall coreaudiod
           sleep 4
-          "$RUNNER_TEMP/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/mac-meeting/evidence/devices.txt"
+          "$RUNNER_TEMP/mac-meeting/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/mac-meeting/evidence/devices.txt"
           tail -1 "$RUNNER_TEMP/mac-meeting/evidence/devices.txt" | while IFS= read -r line; do echo "::notice title=HAL::$line"; done
-      - name: Build recorder with identical test-only graph counters
+      - name: Build recorder with test-only IOProc diagnostics
         id: build
         timeout-minutes: 4
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path('electron/native/meeting_helper.swift')
-          text = path.read_text()
-          for anchor, marker in [('let audio = MeetingAudio()', 'attempt'), ('active.audio = audio', 'started')]:
-              line = f'        {anchor}\n'
-              assert text.count(line) == 1
-              text = text.replace(line, f'        FileHandle.standardError.write(Data("replay: graph {marker}\\n".utf8))\n' + line)
-          path.write_text(text)
-          PY
+          scratch=$(mktemp -d)
+          cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift "$scratch/"
+          trap 'cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/; rm -rf "$scratch"' EXIT
+          python3 e2e/mac-meeting/instrument.py
           bash scripts/build-meeting-helper.sh
       - name: Build offline Whisper and fetch the English model
         timeout-minutes: 7
@@ -62,7 +56,7 @@ jobs:
         timeout-minutes: 2
         run: bash e2e/mac-meeting/grant-audio.sh | tee "$RUNNER_TEMP/mac-meeting/evidence/tcc-grant.txt"
       - name: Compare five native Transcribe takes
-        timeout-minutes: 16
+        timeout-minutes: 29
         run: |
           args=()
           if [[ '${{ matrix.os }}' == macos-15-intel && "$FIXTURE_SAMPLE_RATE" == 44100 ]]; then
@@ -75,12 +69,12 @@ jobs:
         run: bash scripts/build-meeting-helper.sh --test
       - name: Save system audio diagnostics
         if: ${{ always() }}
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
           evidence="$RUNNER_TEMP/mac-meeting/evidence"
           mkdir -p "$evidence"
-          sudo log show --last 18m --info --debug --style compact \
-            --predicate 'process == "mindroom-meeting-helper" OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/coreaudio.log"
+          sudo log show --last 38m --info --debug --style compact \
+            --predicate 'process == "mindroom-meeting-helper" OR process == "TestMeeting" OR (process == "coreaudiod" AND (subsystem BEGINSWITH "com.apple.coreaudio" OR eventMessage CONTAINS[c] "overload")) OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/coreaudio.log"
           changes=$(grep -c 'mindroom-meeting-helper.*iounit configuration changed > posting notification' "$evidence/coreaudio.log" || true)
           echo "::notice title=Audio graph::AVAudioEngine configuration changes during helper lifetime: $changes"
       - name: Upload recorder evidence

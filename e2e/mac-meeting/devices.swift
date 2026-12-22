@@ -32,6 +32,7 @@ print("default input \(read(hal, kAudioHardwarePropertyDefaultInputDevice, Audio
     "output \(read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) ?? 0)")
 var testMic: AudioObjectID?
 var testSpeaker: AudioObjectID?
+var testSpeaker48: AudioObjectID?
 for device in devices {
     let name = read(device, kAudioObjectPropertyName, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String? ?? "?"
     let transport = read(device, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0
@@ -41,6 +42,7 @@ for device in devices {
        streams(device, kAudioObjectPropertyScopeOutput) == 0 { testMic = device }
     if name == "Test Speaker", streams(device, kAudioDevicePropertyScopeInput) == 0,
        streams(device, kAudioDevicePropertyScopeOutput) == 1 { testSpeaker = device }
+    if name == "Test Speaker 48" { testSpeaker48 = device }
     let rate = read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
     print("\(device) \(name) rate=\(rate) transport=\(code) in=\(streams(device, kAudioObjectPropertyScopeInput)) " +
         "out=\(streams(device, kAudioObjectPropertyScopeOutput))")
@@ -54,14 +56,7 @@ if CommandLine.arguments.contains("--select-fixture") {
     guard result == noErr, read(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) == input else {
         fatalError("Could not select Test Microphone: \(result)")
     }
-    if CommandLine.arguments.contains("--fixture-output") {
-        guard var speaker = testSpeaker else { fatalError("The Test Speaker sink did not load") }
-        property.mSelector = kAudioHardwarePropertyDefaultOutputDevice
-        let result = AudioObjectSetPropertyData(hal, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: speaker)), &speaker)
-        guard result == noErr, read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) == speaker else {
-            fatalError("Could not select Test Speaker: \(result)")
-        }
-    }
+    if CommandLine.arguments.contains("--fixture-output") { selectOutput(testSpeaker, rate: 44100) }
     guard let output = read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
           output != input, streams(output, kAudioObjectPropertyScopeOutput) > 0 else {
         fatalError("No separate default output")
@@ -73,3 +68,17 @@ if CommandLine.arguments.contains("--select-fixture") {
     }
     print("Selected input \(input) (Test Microphone) at \(inputRate), separate output \(output) at \(outputRate)")
 }
+
+func selectOutput(_ speaker: AudioObjectID?, rate: Double) {
+    guard var speaker else { fatalError("The test speaker did not load") }
+    var property = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    let result = AudioObjectSetPropertyData(hal, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: speaker)), &speaker)
+    guard result == noErr, read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) == speaker,
+          read(speaker, kAudioDevicePropertyNominalSampleRate, Float64(0)) == rate else {
+        fatalError("Could not select output at \(rate): \(result)")
+    }
+    print("Selected default output \(speaker) at \(rate)")
+}
+if CommandLine.arguments.contains("--output-48") { selectOutput(testSpeaker48, rate: 48000) }
+if CommandLine.arguments.contains("--output-44") { selectOutput(testSpeaker, rate: 44100) }
