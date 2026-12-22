@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { dateTimePresetTime } from '../../lib/dateTimePresets';
@@ -10,8 +10,8 @@ import { Chip, Header } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
 import { DateTimeField } from '../../ui/kit/DateTimeField';
 import { TextField } from '../../ui/kit/TextField';
+import * as form from '../../messages/reminders/RemindMeDialog.css';
 import { Modal500 } from '../../ui/Modal500';
-import type { PersonalStatus } from './api';
 import type { PersonalStatusControl } from './personalStatusState';
 import * as css from './PersonalStatusDialog.css';
 
@@ -39,7 +39,7 @@ export function PersonalStatusDialog({
 }: PersonalStatusDialogProps) {
   const { t, i18n } = useTranslation();
   // What it opened with: a status that ends or changes meanwhile leaves the person's edit alone.
-  const [status] = useState<PersonalStatus | null>(current);
+  const [status] = useState(current);
   const [text, setText] = useState(status?.text ?? '');
   const [preset, setPreset] = useState<Preset | undefined>(status ? undefined : 120);
   const [end, setEnd] = useState(() =>
@@ -47,11 +47,8 @@ export function PersonalStatusDialog({
   );
   const [problem, setProblem] = useState<'timeRange' | 'failed'>();
   const [saving, setSaving] = useState(false);
-  const busy = useRef(false);
 
   const submit = async (input: Parameters<typeof save>[0]) => {
-    if (busy.current) return;
-    busy.current = true;
     setSaving(true);
     setProblem(undefined);
     try {
@@ -60,7 +57,6 @@ export function PersonalStatusDialog({
     } catch {
       setProblem('failed');
     } finally {
-      busy.current = false;
       setSaving(false);
     }
   };
@@ -74,7 +70,7 @@ export function PersonalStatusDialog({
     else void submit({ text: text.trim(), expires_at: expires.toISOString() });
   };
   const close = () => {
-    if (!busy.current) onClose();
+    if (!saving) onClose();
   };
   return (
     <Modal500
@@ -97,9 +93,9 @@ export function PersonalStatusDialog({
           onClick={close}
         />
       </Header>
-      <form className={css.Form} onSubmit={onSubmit} noValidate>
+      <form className={form.Form} onSubmit={onSubmit} noValidate>
         <SheetScrollArea>
-          <div className={css.Fields}>
+          <div className={form.Fields}>
             <TextField
               label={t('featureUi.personalStatus.text')}
               dir="auto"
@@ -123,7 +119,7 @@ export function PersonalStatusDialog({
               }}
             />
             <div
-              className={css.Presets}
+              className={form.Presets}
               role="group"
               aria-label={t('featureUi.personalStatus.until')}
             >
