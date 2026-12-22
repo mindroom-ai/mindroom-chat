@@ -1147,7 +1147,10 @@
       "save": "保存",
       "clear": "清除状态",
       "failed": "未能更新你的状态，请重试。",
-      "setBy": "{{name}} 设置了你的状态：{{text}}，至 {{time}}",
+      "ends": "至 {{time}}",
+      "setAt": "{{name}}，{{time}}",
+      "setBy": "由 {{name}} 于 {{time}} 设置",
+      "openSource": "打开 {{name}} 设置此状态时的消息",
       "keep": "保留",
       "change": "更改",
       "discard": "放弃"

@@ -1,36 +1,25 @@
 import { style } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
-import { corner } from '../../ui/styles/corners';
-import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+import { color, config } from 'folds';
 
-export const Bar = style([
-  glassSurface({ variant: 'SurfaceVariant' }),
-  glassOutline,
-  {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: `${config.space.S100} ${config.space.S200}`,
-    position: 'relative',
-    flexShrink: 0,
-    marginInline: config.space.S300,
-    marginBlock: config.space.S100,
-    paddingInline: `${config.space.S300} ${config.space.S100}`,
-    paddingBlock: config.space.S100,
-    borderRadius: corner.composer,
-    color: color.SurfaceVariant.OnContainer,
+// The meeting strip, held to one row: the text gives way, never the buttons.
+export const Bar = style({
+  flexWrap: 'nowrap',
+  '@media': {
+    // The buttons bring their own touch room.
+    '(pointer: coarse)': {
+      selectors: { '&&': { gap: config.space.S100, paddingInlineEnd: 0 } },
+    },
   },
-]);
-// The buttons move to a line of their own instead of squeezing the sentence.
-export const Sentence = style({
-  flex: `1 1 ${toRem(240)}`,
+});
+export const Details = style({ rowGap: 0 });
+export const Line = style({
   minInlineSize: 0,
-  paddingBlock: config.space.S100,
-  overflowWrap: 'anywhere',
+  selectors: { '&&': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
 });
-export const Failed = style({ display: 'block', color: color.Critical.Main });
-export const Actions = style({
-  display: 'flex',
-  gap: config.space.S100,
-  marginInlineStart: 'auto',
-});
+export const Context = style({ display: 'flex', maxInlineSize: '100%', whiteSpace: 'pre' });
+export const Failed = style({ color: color.Critical.Main });
+export const Actions = style({ flexShrink: 0, flexWrap: 'nowrap', gap: 0 });
+const wide = '(min-width: 30rem)';
+// A narrow bar keeps the icons, a wide one says the words.
+export const Glyph = style({ '@container': { [wide]: { display: 'none' } } });
+export const Word = style({ display: 'none', '@container': { [wide]: { display: 'inline' } } });

@@ -1187,7 +1187,10 @@
       "save": "Guardar",
       "clear": "Borrar estado",
       "failed": "No se pudo actualizar tu estado. Inténtalo de nuevo.",
-      "setBy": "{{name}} definió tu estado: {{text}}, hasta {{time}}",
+      "ends": "hasta {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Definido por {{name}}, {{time}}",
+      "openSource": "Abrir el mensaje desde el que {{name}} lo definió",
       "keep": "Conservar",
       "change": "Cambiar",
       "discard": "Descartar"

@@ -1167,7 +1167,10 @@
       "save": "Speichern",
       "clear": "Status löschen",
       "failed": "Dein Status konnte nicht aktualisiert werden. Versuche es erneut.",
-      "setBy": "{{name}} hat deinen Status festgelegt: {{text}}, bis {{time}}",
+      "ends": "bis {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Festgelegt von {{name}} um {{time}}",
+      "openSource": "Nachricht öffnen, aus der {{name}} dies festgelegt hat",
       "keep": "Behalten",
       "change": "Ändern",
       "discard": "Verwerfen"

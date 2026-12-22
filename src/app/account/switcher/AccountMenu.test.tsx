@@ -178,26 +178,24 @@ describe('AccountMenu', () => {
     expect(bob.querySelector('[data-avatar="Bob"]')).toBeTruthy();
   });
 
-  it('puts the status after Settings, with its end, and opens its dialog from the button', () => {
+  it('puts the status first, with its end, and opens its dialog from the button', () => {
     const edit = vi.fn();
     const control = { save: vi.fn(), refresh: vi.fn(), edit };
     const status = {
       text: 'Focus mode',
       expires_at: new Date(new Date().setHours(23, 59, 0, 0)).toISOString(),
       set_by_agent: null,
+      set_at: new Date().toISOString(),
+      source_url: null,
     };
     const { anchor, onClose } = open([BOB], { status: { ...control, status } });
-    expect(entryNames().slice(0, 3)).toEqual([
-      'Settings',
-      'Focus modeStatus · Until 11:59 PM',
-      'Manage',
-    ]);
+    expect(entryNames().slice(0, 3)).toEqual(['Focus mode until 11:59 PM', 'Settings', 'Manage']);
     fireEvent.click(screen.getByRole('menuitem', { name: /Focus mode/ }));
     expect(onClose).toHaveBeenCalled();
     expect(edit).toHaveBeenCalledExactlyOnceWith(anchor);
     cleanup();
     open([], { status: { ...control, status: null } });
-    expect(entryNames()).toEqual(['Settings', 'Set a status', 'Add account', 'Log out']);
+    expect(entryNames()).toEqual(['Set a status', 'Settings', 'Add account', 'Log out']);
   });
 
   it('keeps account pictures out of the accessibility tree, where a menu holds only its items', () => {

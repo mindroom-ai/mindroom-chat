@@ -1147,7 +1147,10 @@
       "save": "저장",
       "clear": "상태 지우기",
       "failed": "상태를 업데이트하지 못했어요. 다시 시도해 주세요.",
-      "setBy": "{{name}}님이 상태를 설정했어요: {{text}}, {{time}}까지",
+      "ends": "{{time}}까지",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "{{name}}님이 {{time}}에 설정",
+      "openSource": "{{name}}님이 이 상태를 설정한 메시지 열기",
       "keep": "유지",
       "change": "변경",
       "discard": "삭제"

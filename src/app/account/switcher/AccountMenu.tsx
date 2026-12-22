@@ -15,7 +15,7 @@ import { stopPropagation } from '../../lib/keyboard';
 import { useAtomValue } from 'jotai';
 import { formatEndTime } from '../../lib/time';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
-import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
+import { personalStatusAtom } from '../status/personalStatusState';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -73,51 +73,47 @@ function AccountAvatar({
 }
 
 /** What the person is up to and until when, or the offer to say so; it opens the status dialog. */
-function StatusRow({
-  anchor,
-  onClose,
-  control: { status, edit },
-}: Pick<AccountMenuProps, 'anchor' | 'onClose'> & { control: PersonalStatusControl }) {
+function StatusField({ onOpen }: { onOpen: () => void }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
+  const status = useAtomValue(personalStatusAtom)?.status;
   return (
-    <div role="none" className={css.Status}>
-      <MenuItem
-        role="menuitem"
-        size="400"
-        radii="300"
-        variant="SurfaceVariant"
-        className={css.AccountRow}
-        before={<Icon size="100" src={Icons.Smile} className={css.ActionIcon} aria-hidden />}
-        onClick={() => {
-          onClose();
-          edit(anchor);
-        }}
+    // eslint-disable-next-line mindroom/no-raw-button -- The status shares the outlined face of the account menu's Settings.
+    <button type="button" role="menuitem" className={css.StatusField} onClick={onOpen}>
+      <Icon size="100" src={Icons.Clock} className={css.RowArrow} aria-hidden />
+      <Text
+        as="span"
+        size="B400"
+        priority={status ? undefined : '300'}
+        truncate
+        title={status?.text}
+        className={css.TextColumn}
+        {...ownDirectionLine}
       >
-        <Box as="span" direction="Column" className={css.TextColumn}>
-          <Text as="span" size="B400" truncate {...ownDirectionLine}>
-            {status?.text ?? t('featureUi.personalStatus.set')}
+        {status?.text ?? t('featureUi.personalStatus.set')}
+      </Text>
+      {status && (
+        <>
+          {' '}
+          <Text as="span" size="T200" priority="300" className={css.IconShrink}>
+            {t('featureUi.personalStatus.ends', {
+              time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
+            })}
           </Text>
-          {status && (
-            <Text as="span" size="T200" priority="300">
-              {`${t('featureUi.personalStatus.title')} · ${t('mindroomUi.autoApprove.until', {
-                time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
-              })}`}
-            </Text>
-          )}
-        </Box>
-      </MenuItem>
-    </div>
+          <Icon size="50" src={Icons.Pencil} className={css.RowArrow} aria-hidden />
+        </>
+      )}
+    </button>
   );
 }
 
 /**
- * The menu of the rail's account button: centered account details, Settings (paired with
- * Profiles when available), the person's status where the server has one, other accounts with Manage, and a split Add account / Log out
- * footer. It opens beside the button; arrow keys walk every actionable item in visual order,
- * and Escape or a press elsewhere closes it. Like the app's
+ * The menu of the rail's account button: centered account details, the person's status where the
+ * server has one, Settings (paired with Profiles when available), other accounts with Manage, and
+ * a split Add account / Log out footer. It opens beside the button; arrow keys walk every
+ * actionable item in visual order, and Escape or a press elsewhere closes it. Like the app's
  * other menus it leaves keyboard focus to `installOverlayFocus`: opened with Enter or Space it
- * focuses Settings, and a key that closes it gives focus back to the button. On a short window
+ * focuses the first item, and a key that closes it gives focus back to the button. On a short window
  * the header and the accounts scroll above the footer, and the menu follows window resizes.
  */
 export function AccountMenu({
@@ -194,6 +190,9 @@ export function AccountMenu({
                 {active.userId}
               </Text>
             </div>
+            {personalStatus && (
+              <StatusField onOpen={closeThen(() => personalStatus.edit(anchor))} />
+            )}
             <div className={classNames(css.Actions, onOpenProfiles && css.PairedActions)}>
               {/* eslint-disable-next-line mindroom/no-raw-button -- Settings wraps its shortcut with the label in the paired account grid. */}
               <button
@@ -230,9 +229,6 @@ export function AccountMenu({
                 </button>
               )}
             </div>
-            {personalStatus && (
-              <StatusRow anchor={anchor} onClose={onClose} control={personalStatus} />
-            )}
             {others.length > 0 && (
               <div role="group" aria-labelledby={othersHeadingId} className={css.Accounts}>
                 <div className={css.AccountsHead}>

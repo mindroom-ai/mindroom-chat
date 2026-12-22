@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import classNames from 'classnames';
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { dateTimePresetTime } from '../../lib/dateTimePresets';
@@ -13,6 +14,7 @@ import { TextField } from '../../ui/kit/TextField';
 import * as form from '../../messages/reminders/RemindMeDialog.css';
 import { Modal500 } from '../../ui/Modal500';
 import type { PersonalStatusControl } from './personalStatusState';
+import { StatusSource } from './StatusSource';
 import * as css from './PersonalStatusDialog.css';
 
 /** Minutes from now, or a time of day. */
@@ -82,10 +84,15 @@ export function PersonalStatusDialog({
       fitVisualViewport
     >
       <Header size="500" className={chrome.SheetTitleBar}>
-        <Box grow="Yes">
+        <Box grow="Yes" direction="Column">
           <Text as="h2" size="H4" data-dialog-title="">
             {t('featureUi.personalStatus.title')}
           </Text>
+          {status?.set_by_agent && (
+            <Text as="span" size="T200" priority="300">
+              <StatusSource status={status} text="setBy" onOpen={onClose} />
+            </Text>
+          )}
         </Box>
         <DialogCloseButton
           label={t('featureUi.reminders.close')}
@@ -95,7 +102,7 @@ export function PersonalStatusDialog({
       </Header>
       <form className={form.Form} onSubmit={onSubmit} noValidate>
         <SheetScrollArea>
-          <div className={form.Fields}>
+          <div className={classNames(form.Fields, css.Groups)}>
             <TextField
               label={t('featureUi.personalStatus.text')}
               dir="auto"
@@ -106,44 +113,46 @@ export function PersonalStatusDialog({
               disabled={saving}
               onChange={(event) => setText(event.target.value)}
             />
-            <DateTimeField
-              label={t('featureUi.personalStatus.until')}
-              ariaLabel={t('featureUi.personalStatus.until')}
-              value={formatDateTimeLocalValue(end)}
-              disabled={saving}
-              error={problem === 'timeRange' && t('featureUi.personalStatus.timeRange')}
-              onChange={(value) => {
-                setEnd(parseDateTimeLocalValue(value) ?? end);
-                setPreset(undefined);
-                setProblem(undefined);
-              }}
-            />
-            <div
-              className={form.Presets}
-              role="group"
-              aria-label={t('featureUi.personalStatus.until')}
-            >
-              {PRESETS.map((id) => (
-                <Chip
-                  key={id}
-                  type="button"
-                  radii="Pill"
-                  variant={preset === id ? 'Primary' : 'SurfaceVariant'}
-                  disabled={saving}
-                  aria-pressed={preset === id}
-                  onClick={() => {
-                    setPreset(id);
-                    setEnd(presetTime(id, new Date()));
-                    setProblem(undefined);
-                  }}
-                >
-                  <Text size="T200">
-                    {typeof id === 'number'
-                      ? formatLifetime(id * 60, i18n.language)
-                      : t(`featureUi.personalStatus.${id}`)}
-                  </Text>
-                </Chip>
-              ))}
+            <div className={css.Group}>
+              <DateTimeField
+                label={t('featureUi.personalStatus.until')}
+                ariaLabel={t('featureUi.personalStatus.until')}
+                value={formatDateTimeLocalValue(end)}
+                disabled={saving}
+                error={problem === 'timeRange' && t('featureUi.personalStatus.timeRange')}
+                onChange={(value) => {
+                  setEnd(parseDateTimeLocalValue(value) ?? end);
+                  setPreset(undefined);
+                  setProblem(undefined);
+                }}
+              />
+              <div
+                className={form.Presets}
+                role="group"
+                aria-label={t('featureUi.personalStatus.until')}
+              >
+                {PRESETS.map((id) => (
+                  <Chip
+                    key={id}
+                    type="button"
+                    radii="Pill"
+                    variant={preset === id ? 'Primary' : 'SurfaceVariant'}
+                    disabled={saving}
+                    aria-pressed={preset === id}
+                    onClick={() => {
+                      setPreset(id);
+                      setEnd(presetTime(id, new Date()));
+                      setProblem(undefined);
+                    }}
+                  >
+                    <Text size="T200">
+                      {typeof id === 'number'
+                        ? formatLifetime(id * 60, i18n.language)
+                        : t(`featureUi.personalStatus.${id}`)}
+                    </Text>
+                  </Chip>
+                ))}
+              </div>
             </div>
           </div>
         </SheetScrollArea>
@@ -156,7 +165,7 @@ export function PersonalStatusDialog({
             )}
             <div className={css.Actions}>
               {status && (
-                <KitButton disabled={saving} onClick={() => void submit(null)}>
+                <KitButton fill="None" disabled={saving} onClick={() => void submit(null)}>
                   {t('featureUi.personalStatus.clear')}
                 </KitButton>
               )}

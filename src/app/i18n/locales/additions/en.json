@@ -1167,7 +1167,10 @@
       "save": "Save",
       "clear": "Clear status",
       "failed": "Could not update your status. Try again.",
-      "setBy": "{{name}} set your status: {{text}}, until {{time}}",
+      "ends": "until {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Set by {{name}} at {{time}}",
+      "openSource": "Open the message {{name}} set this from",
       "keep": "Keep",
       "change": "Change",
       "discard": "Discard"

@@ -6,11 +6,25 @@ import {
   STATUS_READ_TIMEOUTS,
 } from '../../lib/mindroomHttp';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { parseMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { validTime } from '../../messages/reminders/api';
 
 /** What the person is up to, until `expires_at`; `set_by_agent` is null when they said it themselves. */
-export type PersonalStatus = { text: string; expires_at: string; set_by_agent: string | null };
+export type PersonalStatus = {
+  text: string;
+  expires_at: string;
+  set_by_agent: string | null;
+  set_at: string;
+  /** A matrix.to link to the message it was set from; null when the person set it in Chat. */
+  source_url: string | null;
+};
 export type PersonalStatusInput = Pick<PersonalStatus, 'text' | 'expires_at'>;
+
+/** `url` where the app reads it as a matrix.to link to a message, else null. */
+const messageLink = (url: unknown): string | null =>
+  typeof url === 'string' && url.startsWith('https://matrix.to/') && parseMatrixToRoomEvent(url)
+    ? url
+    : null;
 
 const PATH = '/api/personal-status';
 
@@ -18,14 +32,15 @@ export function parsePersonalStatus(value: unknown): PersonalStatus | null {
   const status = isRecord(value) ? value.status : undefined;
   if (status === null) return null;
   if (isRecord(status)) {
-    const { text, expires_at, set_by_agent } = status;
+    const { text, expires_at, set_by_agent, set_at, source_url } = status;
     if (
       typeof text === 'string' &&
       text &&
       validTime(expires_at) &&
+      validTime(set_at) &&
       (set_by_agent === null || typeof set_by_agent === 'string')
     )
-      return { text, expires_at, set_by_agent };
+      return { text, expires_at, set_by_agent, set_at, source_url: messageLink(source_url) };
   }
   throw new Error('The server did not answer with a personal status.');
 }

@@ -1147,7 +1147,10 @@
       "save": "Simpan",
       "clear": "Hapus status",
       "failed": "Status Anda gagal diperbarui. Coba lagi.",
-      "setBy": "{{name}} mengatur status Anda: {{text}}, hingga {{time}}",
+      "ends": "hingga {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Diatur oleh {{name}} pada {{time}}",
+      "openSource": "Buka pesan asal {{name}} mengatur ini",
       "keep": "Pertahankan",
       "change": "Ubah",
       "discard": "Buang"

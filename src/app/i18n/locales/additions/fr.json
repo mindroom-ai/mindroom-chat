@@ -1187,7 +1187,10 @@
       "save": "Enregistrer",
       "clear": "Effacer le statut",
       "failed": "Impossible de mettre à jour votre statut. Réessayez.",
-      "setBy": "{{name}} a défini votre statut : {{text}}, jusqu’à {{time}}",
+      "ends": "jusqu’à {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Défini par {{name}} à {{time}}",
+      "openSource": "Ouvrir le message à partir duquel {{name}} l’a défini",
       "keep": "Conserver",
       "change": "Modifier",
       "discard": "Supprimer"

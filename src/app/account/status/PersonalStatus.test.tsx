@@ -3,6 +3,7 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -18,7 +19,14 @@ vi.mock('../../messages/reminders/useRemindersTransport', () => ({
 }));
 
 const now = new Date('2026-12-22T18:00:00Z');
-const tired = { text: 'Tired', expires_at: '2026-12-22T20:15:30Z', set_by_agent: agentId };
+const own = { set_by_agent: null, set_at: now.toISOString(), source_url: null };
+const tired = {
+  text: 'Tired',
+  expires_at: '2026-12-22T20:15:30Z',
+  set_by_agent: agentId,
+  set_at: '2026-12-22T17:45:00Z',
+  source_url: `https://matrix.to/#/${roomId}/$source`,
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now });
@@ -32,6 +40,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function Address() {
+  return <output>{useLocation().pathname}</output>;
+}
+
 /** The host and the bar against a small server that keeps one status, or has no such route. */
 function setup(initial: object | null, supported = true) {
   const { mx, room } = makeUiRoom();
@@ -43,7 +55,7 @@ function setup(initial: object | null, supported = true) {
     if (!supported) return Response.json({ detail: 'Not Found' }, { status: 404 });
     if (server.failing) return Response.json({ detail: 'Hidden traceback' }, { status: 500 });
     if (init?.method === 'PUT')
-      server.status = { ...(JSON.parse(init.body as string) as object), set_by_agent: null };
+      server.status = { ...(JSON.parse(init.body as string) as object), ...own };
     if (init?.method === 'DELETE') {
       server.status = null;
       return new Response(null, { status: 204 });
@@ -55,8 +67,11 @@ function setup(initial: object | null, supported = true) {
     <Provider store={store}>
       <MatrixClientProvider value={mx}>
         <QueryClientProvider client={new QueryClient()}>
-          <PersonalStatusHost />
-          <PersonalStatusBar room={room} />
+          <MemoryRouter>
+            <PersonalStatusHost />
+            <PersonalStatusBar room={room} />
+            <Address />
+          </MemoryRouter>
         </QueryClientProvider>
       </MatrixClientProvider>
     </Provider>
@@ -76,7 +91,7 @@ const textField = () =>
 it('names the agent, the text and the end, and Keep saves the same status as the person’s', async () => {
   const { calls, store } = setup(tired);
   await screen.findByRole('button', { name: 'Keep' });
-  expect(bar()?.textContent).toMatch(/mindroom_helper.* set your status: Tired, until \d+:15/);
+  expect(bar()?.textContent).toMatch(/Tired.*until \d+:15.*helper, \d+:45/);
   press('Keep');
   await waitFor(() => expect(bar()).toBeNull());
   expect(calls('PUT').map(([, init]) => init?.body)).toEqual([
@@ -97,6 +112,30 @@ it('Keep in the last minute asks for an end the server accepts', async () => {
   const left = Date.parse(body.expires_at) - Date.now();
   expect(left).toBeGreaterThan(110_000);
   expect(left).toBeLessThanOrEqual(120_000);
+});
+
+it.each(['bar', 'dialog'])('opens the message the status was set from in the %s', async (place) => {
+  setup(tired);
+  await screen.findByRole('button', { name: 'Keep' });
+  if (place === 'dialog') {
+    press('Change');
+    expect(screen.getByRole('dialog').textContent).toMatch(/Set by helper at \d+:45/);
+  }
+  const link = { name: 'Open the message helper set this from' };
+  fireEvent.click(screen.getAllByRole('button', link).at(-1)!);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() =>
+    expect(decodeURIComponent(screen.getByRole('status').textContent)).toMatch(
+      new RegExp(`/${roomId}/\\$source`)
+    )
+  );
+});
+
+it('says who set it without a link where the message is not known', async () => {
+  setup({ ...tired, source_url: null });
+  await screen.findByRole('button', { name: 'Keep' });
+  expect(bar()?.textContent).toMatch(/helper/);
+  expect(screen.queryByRole('button', { name: /Open the message/ })).toBeNull();
 });
 
 it('Discard removes the agent’s status', async () => {

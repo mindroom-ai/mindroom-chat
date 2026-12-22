@@ -1187,7 +1187,10 @@
       "save": "Salva",
       "clear": "Cancella stato",
       "failed": "Impossibile aggiornare il tuo stato. Riprova.",
-      "setBy": "{{name}} ha impostato il tuo stato: {{text}}, fino a {{time}}",
+      "ends": "fino a {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Impostato da {{name}}, {{time}}",
+      "openSource": "Apri il messaggio da cui {{name}} lo ha impostato",
       "keep": "Mantieni",
       "change": "Cambia",
       "discard": "Scarta"

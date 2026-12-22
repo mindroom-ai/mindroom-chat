@@ -1167,7 +1167,10 @@
       "save": "Opslaan",
       "clear": "Status wissen",
       "failed": "Je status kon niet worden bijgewerkt. Probeer het opnieuw.",
-      "setBy": "{{name}} heeft je status ingesteld: {{text}}, tot {{time}}",
+      "ends": "tot {{time}}",
+      "setAt": "{{name}}, {{time}}",
+      "setBy": "Ingesteld door {{name}} om {{time}}",
+      "openSource": "Open het bericht waaruit {{name}} dit heeft ingesteld",
       "keep": "Behouden",
       "change": "Wijzigen",
       "discard": "Verwijderen"

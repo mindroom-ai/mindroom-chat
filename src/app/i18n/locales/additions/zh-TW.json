@@ -1147,7 +1147,10 @@
       "save": "儲存",
       "clear": "清除狀態",
       "failed": "未能更新你的狀態，請重試。",
-      "setBy": "{{name}} 設定了你的狀態：{{text}}，至 {{time}}",
+      "ends": "至 {{time}}",
+      "setAt": "{{name}}，{{time}}",
+      "setBy": "由 {{name}} 於 {{time}} 設定",
+      "openSource": "開啟 {{name}} 設定此狀態時的訊息",
       "keep": "保留",
       "change": "變更",
       "discard": "捨棄"
