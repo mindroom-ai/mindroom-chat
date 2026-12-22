@@ -169,9 +169,13 @@ describe('useMacAppDownloadUrl', () => {
   });
 
   const wrapperFor =
-    (downloadUrl: string) =>
+    (downloadUrl?: string) =>
     ({ children }: { children: ReactNode }) =>
-      createElement(ClientConfigProvider, { value: { macApp: { downloadUrl } } }, children);
+      createElement(
+        ClientConfigProvider,
+        { value: downloadUrl === undefined ? {} : { macApp: { downloadUrl } } },
+        children
+      );
 
   const wrapper = wrapperFor();
 

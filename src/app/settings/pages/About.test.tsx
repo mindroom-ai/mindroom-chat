@@ -990,6 +990,25 @@ describe('About Mac app', () => {
     renderer.unmount();
   });
 
+  it('keeps the deployment download below the description in the phone layout', () => {
+    const downloadUrl = 'https://downloads.example.com/MindRoom-Chat.dmg';
+    mocks.isMacOS.mockReturnValue(true);
+    mocks.config = { macApp: { offer: true, downloadUrl } };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <ScreenSizeProvider value={ScreenSize.Mobile}>
+          <About requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      );
+    });
+    const [tile] = macTile(renderer);
+    const under = tile?.findByProps({ 'data-slot': 'under' });
+    expect(under?.findByProps({ 'data-mac-app-download': 'about' }).props.href).toBe(downloadUrl);
+    expect(fetchReleases).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
   it.each([
     [true, 'Copied'],
     [false, 'Copy failed'],
