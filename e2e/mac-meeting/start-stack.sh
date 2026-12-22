@@ -12,7 +12,9 @@ git -C "$work/backend" checkout -q --detach FETCH_HEAD
 
 python3 -m pip install uv
 uv venv "$work/synapse-venv"
-uv pip install --python "$work/synapse-venv/bin/python" matrix-synapse
+# Newer Synapse releases dropped Intel macOS wheels and compiled three Rust
+# packages for ~9 minutes. This last x86 wheel is for the loopback-only test.
+uv pip install --only-binary=:all: --python "$work/synapse-venv/bin/python" matrix-synapse==1.143.0
 cat > "$work/synapse/homeserver.yaml" <<EOF_CONFIG
 server_name: matrix.localhost
 pid_file: "$work/synapse/homeserver.pid"
@@ -45,13 +47,16 @@ if ! curl -fsS --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 --ret
 fi
 echo '::notice title=Stage B Synapse::Client versions endpoint reachable'
 
-nohup whisper-server -m "$work/ggml-small.en.bin" -ng -t 6 --host 127.0.0.1 --port 8178 \
-  --inference-path /v1/audio/transcriptions > "$work/whisper-server.log" 2>&1 < /dev/null &
+# The upstream speaker endpoint accepted a connection but never returned in
+# the hosted smoke test. Use the same real CLI that passed Stage A instead.
+nohup python3 e2e/mac-meeting/whisper-http.py "$work/ggml-small.en.bin" \
+  > "$work/evidence/whisper-http.log" 2>&1 < /dev/null &
+afconvert -f WAVE -d LEI16@16000 -c 1 "$work/Test Meeting.app/Contents/Resources/meeting.wav" "$work/whisper-probe.wav"
 # Confirm the exact multipart endpoint and JSON shape before involving the backend.
 if ! curl -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 60 --retry-max-time 90 \
-  -F "file=@$work/Test Meeting.app/Contents/Resources/meeting.wav" -F model=small.en -F language=en \
+  -F "file=@$work/whisper-probe.wav" -F model=small.en -F language=en \
   http://127.0.0.1:8178/v1/audio/transcriptions > "$work/whisper-probe.json"; then
-  tail -15 "$work/whisper-server.log"
+  tail -15 "$work/evidence/whisper-http.log"
   exit 1
 fi
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["text"].strip()' "$work/whisper-probe.json"
@@ -59,7 +64,7 @@ echo '::notice title=Stage B Whisper::Local OpenAI-compatible multipart transcri
 
 # stdout includes the disposable account's credentials; never print or upload it.
 if ! python3 scripts/agent-stack/stack.py 0 up --checkout "$work/backend" --ref "$backend" --model stub \
-  > "$work/stack-result.json" 2> "$work/stack-start.log"; then
+  > "$work/stack-result.json" 2> >(tee "$work/stack-start.log" | grep -E '^agent-stack: (copying MindRoom|installing its environment|ready:)'); then
   grep '^agent-stack:' "$work/stack-start.log" | tail -12 || true
   exit 1
 fi

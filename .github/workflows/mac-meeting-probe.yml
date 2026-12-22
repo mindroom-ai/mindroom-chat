@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [macos-26-intel, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 38
+    timeout-minutes: 43
     steps:
       - uses: actions/checkout@v7
         with:
@@ -116,7 +116,7 @@ jobs:
       - name: Start local Synapse, Whisper and the real MindRoom backend
         id: stack
         if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
-        timeout-minutes: 11
+        timeout-minutes: 15
         run: bash e2e/mac-meeting/start-stack.sh
       - name: Verify the real Electron live and saved transcript
         id: app-test
