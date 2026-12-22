@@ -25,6 +25,24 @@ func processOutput(_ object: AudioObjectID) -> [AudioObjectID] {
     return Array(values.prefix(Int(size / stride)))
 }
 
+struct Output: Encodable {
+    let id: AudioObjectID
+    let rate: Double
+    let alive, running: UInt32
+}
+
+struct PlaybackState: Encodable {
+    let atMs: Int64
+    let pid: pid_t
+    let playing: Bool
+    let time, duration: Double
+    let processObject: AudioObjectID
+    let runningOutput: UInt32
+    let defaultOutput: AudioObjectID
+    let processOutputs: [AudioObjectID]
+    let outputs: [Output]
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let url = Bundle.main.url(forResource: "meeting", withExtension: "wav")!
@@ -37,7 +55,8 @@ try String(pid).write(toFile: CommandLine.arguments[1], atomically: true, encodi
 _ = FileManager.default.createFile(atPath: CommandLine.arguments[2], contents: nil)
 let log = try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[2]))
 let hal = AudioObjectID(kAudioObjectSystemObject)
-let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+let encoder = JSONEncoder()
+_ = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
     var qualifier = pid
     var object = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
     var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
@@ -45,20 +64,15 @@ let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
     _ = AudioObjectGetPropertyData(hal, &address, UInt32(MemoryLayout.size(ofValue: qualifier)), &qualifier, &size, &object)
     let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) ?? 0
     let outputs = processOutput(object)
-    let row: [String: Any] = [
-        "atMs": Int64(Date().timeIntervalSince1970 * 1000), "pid": pid, "playing": player.isPlaying,
-        "time": player.currentTime, "duration": player.duration, "processObject": object,
-        "runningOutput": property(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0,
-        "defaultOutput": output, "processOutputs": outputs,
-        "outputs": Set(outputs + [output]).sorted().map { id -> [String: Any] in
-            ["id": id, "rate": property(id, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0,
-             "alive": property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0,
-             "running": property(id, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) ?? 0]
-        },
-    ]
-    if let data = try? JSONSerialization.data(withJSONObject: row) {
-        log.write(data + Data([10]))
-    }
+    let state = PlaybackState(atMs: Int64(Date().timeIntervalSince1970 * 1000), pid: pid, playing: player.isPlaying,
+                              time: player.currentTime, duration: player.duration, processObject: object,
+                              runningOutput: property(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0,
+                              defaultOutput: output, processOutputs: outputs,
+                              outputs: Set(outputs + [output]).filter { $0 != 0 }.sorted().map { id in
+        Output(id: id, rate: property(id, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0,
+               alive: property(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0,
+               running: property(id, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) ?? 0)
+    })
+    if let data = try? encoder.encode(state) { log.write(data + Data([10])) }
 }
-timer.fire()
 app.run()
