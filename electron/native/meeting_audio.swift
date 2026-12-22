@@ -331,12 +331,17 @@ struct MeetingMicFormat: Equatable {
         for stream in streams {
             // The device stream list is input-scoped; the stream object's format is global.
             guard let asbd = property(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()),
-                  asbd.mFormatID == kAudioFormatLinearPCM,
-                  let format = AVAudioFormat(streamDescription: [asbd]) else { return nil }
+                  asbd.mFormatID == kAudioFormatLinearPCM, (1...32).contains(asbd.mChannelsPerFrame) else { return nil }
+            let layout = asbd.mChannelsPerFrame > 2 ? Self.channelLayout(asbd.mChannelsPerFrame) : nil
+            guard let format = AVAudioFormat(streamDescription: [asbd], channelLayout: layout) else { return nil }
             formats.append(format)
         }
         self.streams = streams
         self.formats = formats
+    }
+
+    private static func channelLayout(_ channels: UInt32) -> AVAudioChannelLayout? {
+        AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels)
     }
 
     // The engine used a single bus for all input channels. Pack streams of the same PCM encoding
@@ -347,8 +352,9 @@ struct MeetingMicFormat: Equatable {
         let channels = formats.reduce(0) { $0 + Int($1.channelCount) }
         guard (1...32).contains(channels), first.commonFormat != .otherFormat,
               formats.allSatisfy({ $0.sampleRate == first.sampleRate && $0.commonFormat == first.commonFormat }),
-              let packed = AVAudioFormat(commonFormat: first.commonFormat, sampleRate: first.sampleRate,
-                                         channels: AVAudioChannelCount(channels), interleaved: true) else { return nil }
+              let layout = channelLayout(UInt32(channels)) else { return nil }
+        let packed = AVAudioFormat(commonFormat: first.commonFormat, sampleRate: first.sampleRate,
+                                   interleaved: true, channelLayout: layout)
         let bytes = Int(packed.streamDescription.pointee.mBytesPerFrame) / channels
         var buffers = [Int]()
         for format in formats {

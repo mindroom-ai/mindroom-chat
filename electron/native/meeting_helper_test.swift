@@ -473,8 +473,10 @@ struct MeetingHelperTests {
         precondition(MeetingMicFormat.layout([planar])?.format == planar)
         precondition(MeetingMicFormat.layout([stereo, format(44_100, 1, true)]) == nil)
         precondition(MeetingMicFormat.layout(Array(repeating: stereo, count: 17)) == nil)
-        let layout = MeetingMicFormat.layout([stereo, planar])!
-        precondition(layout.buffers == [2, 1, 1] && layout.format.channelCount == 4 && layout.format.isInterleaved)
+        guard let layout = MeetingMicFormat.layout([stereo, planar]),
+              layout.buffers == [2, 1, 1], layout.format.channelCount == 4, layout.format.isInterleaved else {
+            fatalError("Expected a four-channel packed format with three source buffers")
+        }
 
         let audio = AudioBufferList.allocate(maximumBuffers: 3)
         defer { audio.unsafeMutablePointer.deallocate() }
@@ -498,10 +500,12 @@ struct MeetingHelperTests {
         }
         let batch = inbox.take()
         withExtendedLifetime(batch) {
-            precondition(batch.count == 1 && batch[0].hostTimeSec != nil)
+            guard batch.count == 1, batch[0].hostTimeSec != nil else { fatalError("Expected only the valid HAL buffer") }
             let pcm = batch[0].pcm
-            precondition(pcm.frameLength == 2)
-            precondition(Array(UnsafeBufferPointer(start: pcm.int16ChannelData![0], count: 8)) == Array(1...8))
+            guard pcm.frameLength == 2, let samples = pcm.int16ChannelData?[0],
+                  Array(UnsafeBufferPointer(start: samples, count: 8)) == Array(1...8) else {
+                fatalError("Expected channels from both streams in each packed frame")
+            }
         }
     }
 
