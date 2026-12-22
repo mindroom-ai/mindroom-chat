@@ -673,7 +673,7 @@ describe('the side panels of a room', () => {
     act(() => store.set(activeCallAtom, call));
     render(<ReturnShortcut />);
     fireEvent.click(screen.getByRole('button', { name: 'Return' }));
-    // The destination composer can take focus before the room consumes the unfold request.
+    // The person can move the focus before the room consumes the unfold request.
     screen.getByRole('textbox', { name: 'Message' }).focus();
     expect(store.get(focusHandOffAtom)).toBeUndefined();
     await showRoom(room.roomId);

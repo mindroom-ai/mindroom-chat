@@ -53,10 +53,22 @@ export function useActiveCallShortcut(active: ActiveCall) {
         store.set(focusHandOffAtom, undefined);
       };
       const focusChanged = () => {
-        if (doc.activeElement !== pending.from && doc.activeElement !== doc.body) cancel();
+        const now = doc.activeElement;
+        if (now === pending.from || now === doc.body) return;
+        // The thread this opens beside the messages focuses its composer (ThreadView): no move of
+        // the person's, whose key or pointer press has cancelled the hand-off by then.
+        if (now?.matches('[data-editable-name="RoomInput"]')) {
+          pending = { ...pending, from: now };
+          store.set(focusHandOffAtom, pending);
+        } else cancel();
+      };
+      const pressed = (event: Event) => {
+        if (!(event instanceof KeyboardEvent && event.repeat)) cancel();
       };
       const timeout = doc.defaultView?.setTimeout(cancel, FOCUS_HAND_OFF_TIMEOUT_MS);
       doc.addEventListener('focusin', focusChanged);
+      doc.addEventListener('keydown', pressed, true);
+      doc.addEventListener('pointerdown', pressed, true);
       doc.defaultView?.addEventListener('popstate', cancel);
       const stopDrawer = store.sub(phoneNavDrawerOpenAtom, () => {
         if (store.get(phoneNavDrawerOpenAtom)) cancel();
@@ -66,6 +78,8 @@ export function useActiveCallShortcut(active: ActiveCall) {
         if (store.get(focusHandOffAtom) === pending) return;
         doc.defaultView?.clearTimeout(timeout);
         doc.removeEventListener('focusin', focusChanged);
+        doc.removeEventListener('keydown', pressed, true);
+        doc.removeEventListener('pointerdown', pressed, true);
         doc.defaultView?.removeEventListener('popstate', cancel);
         stopDrawer();
         stop();
