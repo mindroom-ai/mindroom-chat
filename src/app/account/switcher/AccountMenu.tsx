@@ -15,7 +15,7 @@ import { stopPropagation } from '../../lib/keyboard';
 import { useAtomValue } from 'jotai';
 import { formatEndTime } from '../../lib/time';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
-import { personalStatusAtom } from '../status/personalStatusState';
+import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -73,12 +73,13 @@ function AccountAvatar({
 }
 
 /** What the person is up to and until when, or the offer to say so; it opens the status dialog. */
-function StatusRow({ anchor, onClose }: Pick<AccountMenuProps, 'anchor' | 'onClose'>) {
+function StatusRow({
+  anchor,
+  onClose,
+  control: { status, edit },
+}: Pick<AccountMenuProps, 'anchor' | 'onClose'> & { control: PersonalStatusControl }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
-  const control = useAtomValue(personalStatusAtom);
-  if (!control) return null;
-  const { status, edit } = control;
   return (
     <div role="none" className={css.Status}>
       <MenuItem
@@ -133,6 +134,7 @@ export function AccountMenu({
   below = false,
 }: AccountMenuProps) {
   const { t } = useTranslation();
+  const personalStatus = useAtomValue(personalStatusAtom);
   const nameId = useId();
   const userIdId = useId();
   const othersHeadingId = useId();
@@ -228,7 +230,9 @@ export function AccountMenu({
                 </button>
               )}
             </div>
-            <StatusRow anchor={anchor} onClose={onClose} />
+            {personalStatus && (
+              <StatusRow anchor={anchor} onClose={onClose} control={personalStatus} />
+            )}
             {others.length > 0 && (
               <div role="group" aria-labelledby={othersHeadingId} className={css.Accounts}>
                 <div className={css.AccountsHead}>

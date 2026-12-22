@@ -132,7 +132,7 @@ export function PersonalStatusDialog({
                   key={id}
                   type="button"
                   radii="Pill"
-                  variant={preset === id ? 'Primary' : 'Background'}
+                  variant={preset === id ? 'Primary' : 'SurfaceVariant'}
                   disabled={saving}
                   aria-pressed={preset === id}
                   onClick={() => {

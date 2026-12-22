@@ -25,6 +25,7 @@ export const Bar = style([
 export const Sentence = style({
   flex: `1 1 ${toRem(240)}`,
   minInlineSize: 0,
+  paddingBlock: config.space.S100,
   overflowWrap: 'anywhere',
 });
 export const Failed = style({ display: 'block', color: color.Critical.Main });

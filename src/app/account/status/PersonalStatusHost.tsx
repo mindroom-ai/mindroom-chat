@@ -18,8 +18,9 @@ import { personalStatusAtom } from './personalStatusState';
  * shows its dialog. It asks the server that has their reminders: the same routes and sign-in.
  */
 export default function PersonalStatusHost() {
-  const { candidates } = useRemindersTransports();
-  const found = useRemindersRoute(candidates);
+  const { candidates, discoveryPending } = useRemindersTransports();
+  // The first server found is kept for the session, so choose only once all are known.
+  const found = useRemindersRoute(discoveryPending ? [] : candidates);
   const { mx, client, key, route } = useReminderQueryContext(
     found.availability === 'available' ? found.route : undefined
   );
