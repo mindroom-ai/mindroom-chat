@@ -1,0 +1,41 @@
+# Temporary experiment: can a hosted Mac exercise the real meeting recorder? Never merge.
+name: Mac meeting probe
+on:
+  push:
+    branches: [wip/mac-meeting-e2e]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Host
+        run: |
+          sw_vers; uname -m; whoami; csrutil status || true; launchctl managername || true
+          xcrun --sdk macosx --show-sdk-version
+          system_profiler SPAudioDataType SPDisplaysDataType || true
+          p=$$; while [ "$p" -gt 1 ]; do ps -o pid=,ppid=,comm= -p "$p"; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      - name: Audio devices before
+        run: swiftc .github/mac-meeting/devices.swift -o "$RUNNER_TEMP/devices" && "$RUNNER_TEMP/devices"
+      - name: Permission databases
+        run: |
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            echo "== $db"
+            sudo sqlite3 "$db" '.schema access' || true
+            sudo sqlite3 "$db" "select service,client,client_type,auth_value from access where service in ('kTCCServiceMicrophone','kTCCServiceAudioCapture','kTCCServiceScreenCapture','kTCCServiceAccessibility','kTCCServicePostEvent')" || true
+          done
+      - name: Install BlackHole
+        run: |
+          brew install --cask blackhole-2ch blackhole-16ch || true
+          ls -la /Library/Audio/Plug-Ins/HAL || true
+          sudo killall coreaudiod || true
+          sleep 5
+          "$RUNNER_TEMP/devices"
+      - name: Build the recorder
+        run: |
+          bash scripts/build-meeting-helper.sh
+          ls -la build/electron
