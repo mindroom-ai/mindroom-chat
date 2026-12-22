@@ -30,10 +30,29 @@ AudioObjectGetPropertyData(hal, &address, 0, nil, &size, &devices)
 print("status \(status), \(devices.count) devices, microphone authorization \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 print("default input \(read(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) ?? 0), " +
     "output \(read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)) ?? 0)")
+var testMic: AudioObjectID?
 for device in devices {
     let name = read(device, kAudioObjectPropertyName, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String? ?? "?"
     let transport = read(device, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0
     let code = String(bytes: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: transport >> $0) }, encoding: .ascii) ?? "?"
+    if name == "Test Microphone", transport == kAudioDeviceTransportTypeUSB,
+       streams(device, kAudioObjectPropertyScopeInput) == 1,
+       streams(device, kAudioObjectPropertyScopeOutput) == 0 { testMic = device }
     print("\(device) \(name) transport=\(code) in=\(streams(device, kAudioObjectPropertyScopeInput)) " +
         "out=\(streams(device, kAudioObjectPropertyScopeOutput))")
+}
+
+if CommandLine.arguments.contains("--select-fixture") {
+    guard var input = testMic else { fatalError("The USB fixture microphone did not load") }
+    var property = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    let result = AudioObjectSetPropertyData(hal, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: input)), &input)
+    guard result == noErr, read(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)) == input else {
+        fatalError("Could not select Test Microphone: \(result)")
+    }
+    guard let output = read(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), output != 0,
+          output != input, streams(output, kAudioObjectPropertyScopeOutput) > 0 else {
+        fatalError("No separate default output")
+    }
+    print("Selected input \(input) (Test Microphone), separate output \(output)")
 }

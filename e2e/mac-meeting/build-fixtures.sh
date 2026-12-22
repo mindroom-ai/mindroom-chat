@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+src=e2e/mac-meeting
+work="$RUNNER_TEMP/mac-meeting"
+mkdir -p "$work"
+# libASPL v3.1.2 (MIT). Check the exact commit as well as the release tag.
+git clone --depth 1 --branch v3.1.2 https://github.com/gavv/libASPL "$work/libASPL"
+test "$(git -C "$work/libASPL" rev-parse HEAD)" = 47f688ed6bb637ab8b7f4b36864734b2b1f69b6b
+cmake -S "$work/libASPL" -B "$work/aspl-build" -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
+cmake --build "$work/aspl-build" --target libASPL --parallel 4
+
+driver="$work/Meeting Audio.driver"
+app="$work/Test Meeting.app"
+mkdir -p "$driver/Contents/"{MacOS,Resources} "$app/Contents/"{MacOS,Resources}
+xcrun clang++ -std=c++17 -O2 -bundle "$src/fixture.cpp" -I "$work/libASPL/include" \
+  "$work/aspl-build/libASPL.a" -framework CoreFoundation -framework CoreAudio -o "$driver/Contents/MacOS/MeetingAudio"
+xcrun swiftc "$src/player.swift" -o "$app/Contents/MacOS/TestMeeting"
+
+# Use installed voices, one male and one female. Fail if none of the candidates is available.
+voices=$(say -v '?')
+voice() {
+  local candidate
+  for candidate in "$@"; do
+    if grep -Eq "^${candidate} +en_(US|GB) " <<< "$voices"; then printf '%s\n' "$candidate"; return; fi
+  done
+  return 1
+}
+male=$(voice Daniel Alex Fred)
+female=$(voice Samantha Karen Victoria)
+echo "Fixture voices: microphone=$female, meeting=$male"
+say -v "$female" -r 155 -o "$work/mic.aiff" 'The purple penguin carries a velvet suitcase.'
+say -v "$male" -r 155 -o "$work/meeting.aiff" 'The golden otter juggles seven silver spoons.'
+for audio in mic meeting; do
+  afconvert -f WAVE -d LEI16@48000 -c 1 "$work/$audio.aiff" "$work/$audio.wav"
+done
+python3 - "$work" "$driver" "$app" <<'PY'
+import plistlib
+import sys
+import wave
+from pathlib import Path
+
+work, driver, app = map(Path, sys.argv[1:])
+factory = 'B22A282F-A96B-47EC-867A-D7C95BCDBC9B'
+for bundle, executable, name, identifier, extension, extra in (
+    (driver, 'MeetingAudio', 'Meeting Audio', 'chat.mindroom.fixture-audio', 'BNDL', {
+        'CFPlugInFactories': {factory: 'MeetingFixtureFactory'},
+        'CFPlugInTypes': {'443ABAB8-E7B3-491A-B985-BEB9187030DB': [factory]},
+        'sandboxSafe': True,
+    }),
+    (app, 'TestMeeting', 'Test Meeting', 'chat.mindroom.fixture-meeting', 'APPL', {}),
+):
+    (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+        CFBundleExecutable=executable, CFBundleName=name, CFBundleIdentifier=identifier,
+        CFBundlePackageType=extension, CFBundleVersion='1', **extra,
+    )))
+for name, bundle, lead in [('mic', driver, 2), ('meeting', app, 1)]:
+    with wave.open(str(work / f'{name}.wav'), 'rb') as src:
+        assert (src.getnchannels(), src.getsampwidth(), src.getframerate()) == (1, 2, 48000)
+        speech = src.readframes(src.getnframes())
+    with wave.open(str(bundle / f'Contents/Resources/{name}.wav'), 'wb') as dst:
+        dst.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
+        dst.writeframes(bytes(96000 * lead) + speech + bytes(96000 * 2))
+PY
+codesign --sign - --force "$driver"
+codesign --sign - --force "$app"
+codesign --verify --strict "$driver"
+codesign --verify --strict "$app"
