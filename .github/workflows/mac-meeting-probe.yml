@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-26-intel] # Secondary target while the 15 Intel desktop job is queued.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 43
     steps:
@@ -88,7 +88,7 @@ jobs:
             while IFS= read -r line; do echo "::notice title=Audio and TCC::${line:0:3800}"; done || true
       - name: Install offline Whisper and the small English model
         id: whisper
-        if: ${{ !cancelled() && env.DESKTOP_PROBE == '1' && (steps.capture.outcome == 'success' || (matrix.os == 'macos-15-intel' && steps.capture.outcome == 'failure')) }}
+        if: ${{ !cancelled() && env.DESKTOP_PROBE == '1' && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure') }}
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
       - name: Verify transcripts are isolated to their capture lanes
@@ -96,11 +96,11 @@ jobs:
         timeout-minutes: 3
         run: |
           python3 e2e/mac-meeting/transcribe.py "$RUNNER_TEMP/mac-meeting/ggml-small.en.bin" "$RUNNER_TEMP/mac-meeting/evidence"
-      # Stage A already passed on this runner label in 51151914924. Keep recording
+      # Stage A already passed on both Intel runner labels in 51155467769. Keep recording
       # failures visible, but don't let a flaky repeat prevent an independent desktop attempt.
       - uses: actions/setup-node@v7
         id: node
-        if: ${{ !cancelled() && steps.whisper.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        if: ${{ !cancelled() && steps.whisper.outcome == 'success' }}
         with:
           node-version: '24.15.0'
       - uses: actions/setup-python@v6
