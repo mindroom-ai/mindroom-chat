@@ -723,18 +723,20 @@ const foldedHeadline = `${FoldedText} > ${Headline}`;
 const foldedTask = `${FoldedText} > :where(${Headline}) > ${Task}`;
 const grow = { flex: '1 1 auto' };
 // Without Detail, give the title the spare room so rounding cannot clip a title that fits.
-const headlineOnly = { ...grow, minWidth: 0, overflow: 'hidden' };
 globalStyle(foldedHeadline, {
   flex: '0 1 auto',
   minWidth: '4rem',
-  '@container': { [panel]: headlineOnly },
+  '@container': { [panel]: grow },
 });
 globalStyle(foldedTask, { flex: '0 1 auto', '@container': { [panel]: grow } });
 globalStyle(`${FoldedText} > ${Detail}`, {
   flex: '1 1 0',
   '@container': { [panel]: { display: 'none' } },
 });
-globalStyle(`${Quiet} ${foldedHeadline}`, headlineOnly);
+// Without the usage details the headline is the line's only text: it may shrink to nothing, cut
+// short, since with Open, Thread and Stop a narrow phone's text column is under 5rem, and it may
+// not reach into the time beside it.
+globalStyle(`${Quiet} ${foldedHeadline}`, { ...grow, minWidth: 0, overflow: 'hidden' });
 globalStyle(`:where(${Quiet}) ${foldedTask}`, grow);
 
 // Share the width left by the fixed columns between the title and a typing name.
