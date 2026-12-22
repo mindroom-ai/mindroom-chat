@@ -269,6 +269,46 @@ describe('thread receipt unread state with SDK models', () => {
     }
   );
 
+  it('sends a thread receipt again after its request failed', async () => {
+    const { mx, thread, requests } = await setupRoom();
+    // Read the root first, so the thread's receipt is the only request.
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    requests.mockClear();
+    requests.mockRejectedValueOnce(new Error('Load failed'));
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(requests.mock.calls[1]).toEqual(requests.mock.calls[0]);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+  });
+
+  it('keeps a read the server acknowledged although its request failed', async () => {
+    const { mx, room, thread, requests } = await setupRoom();
+    // Read the root first, so the thread's receipt is the only request.
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    requests.mockClear();
+    const response = deferred<object>();
+    requests.mockReturnValueOnce(response.promise);
+    const read = markThreadAsRead(mx, ROOM_ID, '$root', false);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(1));
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ROOM_ID,
+        content: {
+          $reply: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts: 5000 } } },
+        },
+      })
+    );
+    response.reject(new Error('The response was lost'));
+    await read;
+
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+    expect(requests).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])(
     'clears a summary-only thread when the whole room is marked read (private: %s)',
     async (privateReceipt) => {
