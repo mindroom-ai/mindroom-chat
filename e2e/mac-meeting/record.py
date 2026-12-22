@@ -78,7 +78,7 @@ def record(pid, stderr):
                  destinations=[dict(id="fixture", label="Fixture transcript", personal=True)])
             send("prompt-manual", pid=pid)
             click = subprocess.run([str(work / "click"), str(helper.pid), "Transcribe"],
-                                   capture_output=True, text=True, timeout=22)
+                                   capture_output=True, text=True, timeout=30)
             (evidence / "ax.txt").write_text(click.stdout + click.stderr)
             notice("Native consent", " | ".join(click.stdout.splitlines()))
             if click.returncode:

@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [macos-26-intel, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@v7
         with:
@@ -90,10 +90,33 @@ jobs:
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
       - name: Verify transcripts are isolated to their capture lanes
+        id: isolated
         if: ${{ !cancelled() && steps.whisper.outcome == 'success' }}
         timeout-minutes: 3
         run: |
           python3 e2e/mac-meeting/transcribe.py "$RUNNER_TEMP/mac-meeting/ggml-small.en.bin" "$RUNNER_TEMP/mac-meeting/evidence"
+      - uses: actions/setup-node@v7
+        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        with:
+          node-version: '24.15.0'
+      - uses: actions/setup-python@v6
+        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        with:
+          python-version: '3.13'
+      - name: Build the real unpackaged desktop app
+        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        timeout-minutes: 9
+        run: |
+          npm ci
+          npm run build:desktop
+      - name: Start local Synapse, Whisper and the real MindRoom backend
+        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        timeout-minutes: 11
+        run: bash e2e/mac-meeting/start-stack.sh
+      - name: Verify the real Electron live and saved transcript
+        if: ${{ steps.isolated.outcome == 'success' && matrix.os == 'macos-15-intel' }}
+        timeout-minutes: 5
+        run: npx --no-install playwright test -c e2e/mac-meeting/playwright.config.ts
       - name: Upload recorder evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
