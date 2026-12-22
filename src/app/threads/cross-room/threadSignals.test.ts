@@ -1536,6 +1536,44 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     }
   );
 
+  it('keeps a thread read after Mark all as read when hidden scheduled wakes follow its last reply', async () => {
+    const wake = (id: string, ts: number) =>
+      event({ id, ts, sender: AGENT, content: { 'io.mindroom.silent_scheduled': true } });
+    const image = event({ id: '$image', ts: 2000, content: { msgtype: 'm.image' } });
+    const { mx, room, thread } = await setup(ME, [image, wake('$wake-1', 3000)]);
+    const readRows = () => {
+      const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: ROOT, currentUserId: ME });
+      if (!entry) throw new Error('Expected a live index entry');
+      return buildActivityRows({
+        entries: [entry],
+        signals: () => readThreadSignals(room, ROOT, ME, NOW),
+        invites: [],
+        now: NOW,
+        showAutomations: false,
+      }).rows;
+    };
+    const rows = readRows();
+    expect(unreadCount(rows)).toBe(1);
+
+    await markActivityRowsRead(mx, rows, false);
+
+    expect(mx.http.authedRequest).toHaveBeenCalledWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24image`,
+      undefined,
+      { thread_id: ROOT }
+    );
+    expect(readRows()).toMatchObject([{ unread: false, signals: { newCount: 0 } }]);
+
+    // Later wakes bring nothing the thread shows; a reply does.
+    thread.addEvents([wake('$wake-2', 4000), wake('$wake-3', 5000)], false);
+    expect(readRows()).toMatchObject([
+      { unread: false, signals: { newCount: 0, lastReply: { eventId: '$image' } } },
+    ]);
+    thread.addEvents([event({ id: '$report', ts: 6000, sender: AGENT })], false);
+    expect(readRows()).toMatchObject([{ unread: true, signals: { newCount: 1 } }]);
+  });
+
   it('keeps a late finish beyond the Activity window and reads through its bundled receipt', async () => {
     const answer = event({ id: '$answer', ts: 2000, sender: AGENT });
     const intervening = Array.from({ length: SIGNAL_EVENT_LIMIT + 5 }, (_, index) =>

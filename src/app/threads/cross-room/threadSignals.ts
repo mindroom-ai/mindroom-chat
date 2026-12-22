@@ -46,6 +46,7 @@ import {
   isPendingApproval,
   type ThreadApprovalRecord,
 } from '../../matrix/protocol/threadApprovalModel';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import {
   MINDROOM_TOOL_APPROVAL_EVENT,
@@ -391,7 +392,9 @@ export const readThreadSignals = (
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
-  const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
+  // The timeline hides silent scheduled wakes, and Mark all as read sends no receipt for one.
+  const isNews = (shown: Shown) =>
+    countsAsNews(shown, isAgent) && !isRelay(shown) && !isSilentScheduledEvent(shown.event, room);
   const shown = replies.map((event) => shownOf(room, event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
