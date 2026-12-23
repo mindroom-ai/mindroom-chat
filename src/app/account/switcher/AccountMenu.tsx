@@ -91,13 +91,16 @@ function StatusField({ onOpen }: { onOpen: () => void }) {
           {...ownDirectionLine}
         >
           {status?.text ?? t('featureUi.personalStatus.set')}
-        </Text>{' '}
+        </Text>
         {status && (
-          <Text as="span" size="T200" priority="300">
-            {t('featureUi.personalStatus.ends', {
-              time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
-            })}
-          </Text>
+          <>
+            {' '}
+            <Text as="span" size="T200" priority="300">
+              {t('featureUi.personalStatus.ends', {
+                time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
+              })}
+            </Text>
+          </>
         )}
       </Box>
       {status && <Icon size="50" src={Icons.Pencil} className={css.RowArrow} aria-hidden />}
