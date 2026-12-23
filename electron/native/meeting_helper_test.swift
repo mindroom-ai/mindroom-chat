@@ -22,6 +22,7 @@ struct MeetingHelperTests {
         try stopFlushesConverterTail()
         try stopSealsBothInboxesBeforePresenting()
         sealedInboxesDropLateCallbacks()
+        microphoneStreamLayouts()
         print("Meeting helper synthetic tests passed")
     }
 
@@ -448,6 +449,10 @@ struct MeetingHelperTests {
         let inbox = MeetingAudioInbox(format)
         for _ in 0..<101 { inbox.push(buffer.audioBufferList, hostTime: 0) }
         precondition(inbox.take().count == 100) // at most two seconds of queued PCM
+        buffer.frameLength = 128
+        for _ in 0..<251 { inbox.push(buffer.audioBufferList, hostTime: 0) }
+        precondition(inbox.take().count == 250) // Small callbacks are bounded by frames, not their count.
+        buffer.frameLength = 320
         inbox.push(buffer.audioBufferList, hostTime: 0)
         inbox.seal(discard: true)
         inbox.push(buffer.audioBufferList, hostTime: 0)
@@ -459,6 +464,53 @@ struct MeetingHelperTests {
         let final = finishing.take()
         withExtendedLifetime(final) { // The PCM buffer owns the channel pointer, also in optimized builds.
             precondition(final.count == 1 && final[0].hostTimeSec == nil && final[0].pcm.floatChannelData?[0][0] == 0.125)
+        }
+    }
+
+    static func microphoneStreamLayouts() {
+        func format(_ rate: Double, _ channels: AVAudioChannelCount, _ interleaved: Bool) -> AVAudioFormat {
+            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: channels, interleaved: interleaved)!
+        }
+        let stereo = format(48_000, 2, true)
+        let planar = format(48_000, 2, false)
+        let mono = format(48_000, 1, true)
+        precondition(MeetingMicFormat.layout([stereo])?.format == stereo)
+        precondition(MeetingMicFormat.layout([planar]) == nil)
+        precondition(MeetingMicFormat.layout([stereo, format(44_100, 1, true)]) == nil)
+        precondition(MeetingMicFormat.layout(Array(repeating: stereo, count: 17)) == nil)
+        guard let layout = MeetingMicFormat.layout([stereo, mono, mono]),
+              layout.buffers == [2, 1, 1], layout.format.channelCount == 4, layout.format.isInterleaved else {
+            fatalError("Expected a four-channel packed format with three source buffers")
+        }
+
+        let audio = AudioBufferList.allocate(maximumBuffers: 3)
+        defer { audio.unsafeMutablePointer.deallocate() }
+        audio.unsafeMutablePointer.pointee.mNumberBuffers = 3
+        var data: [Int16] = [1, 2, 5, 6, 3, 7, 4, 8]
+        let inbox = MeetingAudioInbox(layout.format, streamBuffers: layout.buffers)
+        data.withUnsafeMutableBytes { bytes in
+            audio[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: 8, mData: bytes.baseAddress!)
+            audio[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4, mData: bytes.baseAddress! + 8)
+            audio[2] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4, mData: bytes.baseAddress! + 12)
+            let input = UnsafePointer(audio.unsafeMutablePointer)
+            let host = mach_absolute_time()
+            var timestamp = AudioTimeStamp()
+            timestamp.mHostTime = host
+            timestamp.mFlags = .hostTimeValid
+            inbox.push(input, timestamp: timestamp)
+            audio[2].mNumberChannels = 2
+            inbox.push(input, timestamp: timestamp)
+            audio.unsafeMutablePointer.pointee.mNumberBuffers = 2
+            inbox.push(input, timestamp: timestamp)
+        }
+        let batch = inbox.take()
+        withExtendedLifetime(batch) {
+            guard batch.count == 1, batch[0].hostTimeSec != nil else { fatalError("Expected only the valid HAL buffer") }
+            let pcm = batch[0].pcm
+            guard pcm.frameLength == 2, let samples = pcm.int16ChannelData?[0],
+                  Array(UnsafeBufferPointer(start: samples, count: 8)) == Array(1...8) else {
+                fatalError("Expected channels from both streams in each packed frame")
+            }
         }
     }
 

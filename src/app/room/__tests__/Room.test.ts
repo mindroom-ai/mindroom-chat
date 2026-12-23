@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent } from 'matrix-js-sdk';
 import { Capacitor } from '@capacitor/core';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
@@ -77,6 +77,7 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
       getMembers: () => roomState.members,
       getMember: (userId: string) => roomState.members.find((member) => member.userId === userId),
       getThread: () => undefined,
+      findTimelineEventById: (eventId: string) => roomState.loadedEvents.get(eventId),
       findEventById: (eventId: string) =>
         roomState.loadedEvents.get(eventId) ??
         (eventId === roomState.routedEvent?.getId() ? roomState.routedEvent : undefined),
@@ -396,6 +397,11 @@ const computerWrapper = (renderer: ReturnType<typeof create>) =>
   renderer.root.findByProps({ 'data-testid': 'resizable-computer-panel' });
 
 importBeforeTests(() => import('../Room'));
+
+const deliverUiAction = (event: MatrixEvent) => {
+  roomState.loadedEvents.set(event.getId()!, event);
+  roomState.mxListeners.get(ClientEvent.Event)!(event);
+};
 
 // Every test resets the module registry and imports Room again, which evaluates its whole
 // module graph: well under a second, but over 5 s on a loaded machine, so each test gets 30 s.
@@ -811,7 +817,7 @@ describe('Room', { timeout: 30_000 }, () => {
           },
         },
       });
-      roomState.mxListeners.get('Room.timeline')?.(event, room, false, false, { liveEvent: true });
+      deliverUiAction(event);
       return event;
     };
     await act(async () => {
@@ -891,7 +897,7 @@ describe('Room', { timeout: 30_000 }, () => {
           },
         },
       });
-      roomState.mxListeners.get('Room.timeline')?.(event, room, false, false, { liveEvent: true });
+      deliverUiAction(event);
       return event;
     };
     const canvasOpen = () => JSON.stringify(renderer!.toJSON()).includes('mock-canvas-panel');
@@ -960,7 +966,7 @@ describe('Room', { timeout: 30_000 }, () => {
       rerender: () => act(async () => renderer!.update(React.createElement(Room))),
       showCanvas: () =>
         act(async () => {
-          roomState.mxListeners.get('Room.timeline')?.(
+          deliverUiAction(
             new MatrixEvent({
               event_id: '$canvas-room',
               room_id: room.roomId,
@@ -981,11 +987,7 @@ describe('Room', { timeout: 30_000 }, () => {
                   canvas: { title: 'Choose', html: '<p></p>' },
                 },
               },
-            }),
-            room,
-            false,
-            false,
-            { liveEvent: true }
+            })
           );
         }),
       unmount: async () => {
@@ -1283,7 +1285,7 @@ describe('Room', { timeout: 30_000 }, () => {
       renderer = create(React.createElement(Room));
     });
     await act(async () => {
-      roomState.mxListeners.get('Room.timeline')?.(
+      deliverUiAction(
         new MatrixEvent({
           event_id: '$canvas-off',
           room_id: room.roomId,
@@ -1304,11 +1306,7 @@ describe('Room', { timeout: 30_000 }, () => {
               canvas: { title: 'Choose', html: '<p></p>' },
             },
           },
-        }),
-        room,
-        false,
-        false,
-        { liveEvent: true }
+        })
       );
     });
     expect(JSON.stringify(renderer!.toJSON())).not.toContain('mock-canvas-panel');

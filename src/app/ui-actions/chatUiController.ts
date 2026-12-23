@@ -1,10 +1,9 @@
 import {
-  type EventTimelineSetHandlerMap,
+  ClientEvent,
   type MatrixClient,
   type MatrixEvent,
   MatrixEventEvent,
   type Room,
-  RoomEvent,
   SyncState,
 } from 'matrix-js-sdk';
 import {
@@ -94,17 +93,15 @@ export const listenForChatUiActions = ({
     pending.delete(id);
     deliver(event);
   };
-  const timeline: EventTimelineSetHandlerMap[RoomEvent.Timeline] = (
-    event,
-    eventRoom,
-    toStart,
-    removed,
-    data
-  ) => {
-    const id = event.getId();
-    if (!active || eventRoom?.roomId !== room.roomId || !id || removed) return;
-    const encrypted = event.isEncrypted();
-    if (!encrypted && !event.getOriginalContent()[CHAT_UI_ACTION_KEY]) return;
+  // Sync notifies even when relations have already placed the event in a timeline.
+  const syncEvent = (received: MatrixEvent) => {
+    const id = received.getId();
+    if (!active || !id || received.getRoomId() !== room.roomId) return;
+    const encrypted = received.isEncrypted();
+    if (!encrypted && !received.getOriginalContent()[CHAT_UI_ACTION_KEY]) return;
+    // ClientEvent.Event also reports events that were never placed in a timeline.
+    const event = room.findTimelineEventById(id);
+    if (!event) return;
 
     const cutoff = now() - LIVE_WINDOW_MS;
     seen.forEach((timestamp, key) => {
@@ -115,7 +112,8 @@ export const listenForChatUiActions = ({
     });
     if (seen.has(id)) return;
     seen.set(id, now());
-    if (data?.liveEvent !== true || toStart || !ready() || !fresh(event)) return;
+    // Saved sync emits before Prepared; remember its IDs without acting on them.
+    if (!ready() || !fresh(event)) return;
     if (!encrypted) {
       deliver(event);
       return;
@@ -128,12 +126,12 @@ export const listenForChatUiActions = ({
       .catch(() => undefined);
   };
 
-  mx.on(RoomEvent.Timeline, timeline);
+  mx.on(ClientEvent.Event, syncEvent);
   mx.on(MatrixEventEvent.Decrypted, decrypted);
   return () => {
     active = false;
     pending.clear();
-    mx.removeListener(RoomEvent.Timeline, timeline);
+    mx.removeListener(ClientEvent.Event, syncEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, decrypted);
   };
 };
