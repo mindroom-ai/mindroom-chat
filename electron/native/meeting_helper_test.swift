@@ -22,7 +22,7 @@ struct MeetingHelperTests {
         try stopFlushesConverterTail()
         try stopSealsBothInboxesBeforePresenting()
         sealedInboxesDropLateCallbacks()
-        microphoneStreamLayouts()
+        try microphoneStreamMix()
         print("Meeting helper synthetic tests passed")
     }
 
@@ -467,51 +467,69 @@ struct MeetingHelperTests {
         }
     }
 
-    static func microphoneStreamLayouts() {
-        func format(_ rate: Double, _ channels: AVAudioChannelCount, _ interleaved: Bool) -> AVAudioFormat {
-            AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: channels, interleaved: interleaved)!
+    static func microphoneStreamMix() throws {
+        func description(_ channels: Int) -> AudioStreamBasicDescription {
+            let width = UInt32(channels * 4)
+            return AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagsNativeFloatPacked, mBytesPerPacket: width,
+                                               mFramesPerPacket: 1, mBytesPerFrame: width, mChannelsPerFrame: UInt32(channels),
+                                               mBitsPerChannel: 32, mReserved: 0)
         }
-        let stereo = format(48_000, 2, true)
-        let planar = format(48_000, 2, false)
-        let mono = format(48_000, 1, true)
-        precondition(MeetingMicFormat.layout([stereo])?.format == stereo)
-        precondition(MeetingMicFormat.layout([planar]) == nil)
-        precondition(MeetingMicFormat.layout([stereo, format(44_100, 1, true)]) == nil)
-        precondition(MeetingMicFormat.layout(Array(repeating: stereo, count: 17)) == nil)
-        guard let layout = MeetingMicFormat.layout([stereo, mono, mono]),
-              layout.buffers == [2, 1, 1], layout.format.channelCount == 4, layout.format.isInterleaved else {
-            fatalError("Expected a four-channel packed format with three source buffers")
-        }
+        var integer = description(1)
+        integer.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked
+        precondition(MeetingMicFormat([integer]) == nil)
+        var otherRate = description(1)
+        otherRate.mSampleRate = 44_100
+        precondition(MeetingMicFormat([description(1), otherRate]) == nil)
 
-        let audio = AudioBufferList.allocate(maximumBuffers: 3)
-        defer { audio.unsafeMutablePointer.deallocate() }
-        audio.unsafeMutablePointer.pointee.mNumberBuffers = 3
-        var data: [Int16] = [1, 2, 5, 6, 3, 7, 4, 8]
-        let inbox = MeetingAudioInbox(layout.format, streamBuffers: layout.buffers)
-        data.withUnsafeMutableBytes { bytes in
-            audio[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: 8, mData: bytes.baseAddress!)
-            audio[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4, mData: bytes.baseAddress! + 8)
-            audio[2] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4, mData: bytes.baseAddress! + 12)
-            let input = UnsafePointer(audio.unsafeMutablePointer)
-            let host = mach_absolute_time()
-            var timestamp = AudioTimeStamp()
-            timestamp.mHostTime = host
-            timestamp.mFlags = .hostTimeValid
-            inbox.push(input, timestamp: timestamp)
-            audio[2].mNumberChannels = 2
-            inbox.push(input, timestamp: timestamp)
-            audio.unsafeMutablePointer.pointee.mNumberBuffers = 2
-            inbox.push(input, timestamp: timestamp)
+        let frames = 2048
+        func convertedLevel(_ source: MeetingSource, push: (MeetingAudioInbox) -> Void) throws -> Int {
+            var output = [Int16]()
+            source.observePCM = { samples, _ in output += samples }
+            push(source.inbox)
+            try source.drain { _ in }
+            precondition(!output.isEmpty)
+            return Int(output[output.count / 2])
         }
-        let batch = inbox.take()
-        withExtendedLifetime(batch) {
-            guard batch.count == 1, batch[0].hostTimeSec != nil else { fatalError("Expected only the valid HAL buffer") }
-            let pcm = batch[0].pcm
-            guard pcm.frameLength == 2, let samples = pcm.int16ChannelData?[0],
-                  Array(UnsafeBufferPointer(start: samples, count: 8)) == Array(1...8) else {
-                fatalError("Expected channels from both streams in each packed frame")
+        func mix(_ channels: [Int], muteFirst: Bool = false) throws -> Int {
+            let layout = MeetingMicFormat(channels.map(description))!
+            let list = AudioBufferList.allocate(maximumBuffers: channels.count)
+            defer { list.unsafeMutablePointer.deallocate() }
+            list.unsafeMutablePointer.pointee.mNumberBuffers = UInt32(channels.count)
+            var data = [Float](repeating: 0, count: frames * channels.reduce(0, +))
+            let last = channels.last!
+            for frame in 0..<frames { data[data.count - frames * last + frame * last + last - 1] = 0.5 }
+            return try convertedLevel(MeetingSource(layout.mono!)) { inbox in
+                data.withUnsafeMutableBytes { bytes in
+                    var offset = 0
+                    for (index, width) in channels.enumerated() {
+                        let size = frames * width * 4
+                        list[index] = AudioBuffer(mNumberChannels: UInt32(width), mDataByteSize: UInt32(size),
+                                                  mData: muteFirst && index == 0 ? nil : bytes.baseAddress! + offset)
+                        offset += size
+                    }
+                    var stamp = AudioTimeStamp()
+                    stamp.mHostTime = mach_absolute_time()
+                    stamp.mFlags = .hostTimeValid
+                    inbox.push(UnsafePointer(list.unsafeMutablePointer), timestamp: stamp, mic: layout)
+                }
             }
         }
+        for (channels, expected) in [([4], 4096), ([1, 1], 8192), ([2, 1, 1], 4096)] {
+            let actual = try mix(channels)
+            guard abs(actual - expected) <= 8 else { fatalError("Mic mix \(channels): got \(actual), expected \(expected)") }
+        }
+        let nextToNull = try mix([2, 1], muteFirst: true)
+        precondition(abs(nextToNull - 16_384) <= 8)
+
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        buffer.floatChannelData![0].initialize(repeating: 0, count: frames)
+        buffer.floatChannelData![1].initialize(repeating: 0.5, count: frames)
+        let oldLevel = try convertedLevel(MeetingSource(stereo)) { $0.push(buffer.audioBufferList, hostTime: 0) }
+        let newLevel = try mix([2])
+        guard abs(oldLevel - newLevel) <= 8 else { fatalError("Stereo downmix level: old \(oldLevel), new \(newLevel)") }
     }
 
     static func routeRebuildFlushesAuthorizedAudio() throws {
