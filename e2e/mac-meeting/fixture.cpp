@@ -87,9 +87,9 @@ public:
         const auto& input = samples;
 #endif
         auto frame = static_cast<std::size_t>(std::max(0.0, timestamp)) % input.size();
-        auto dest = static_cast<SInt16*>(bytes);
-        for (std::size_t i = 0; i < byteCount / sizeof(SInt16); ++i) {
-            dest[i] = input[frame];
+        auto dest = static_cast<Float32*>(bytes);
+        for (std::size_t i = 0; i < byteCount / sizeof(Float32); ++i) {
+            dest[i] = input[frame] / 32768.0f;
             if (++frame == input.size()) frame = 0;
         }
     }
@@ -151,17 +151,19 @@ std::shared_ptr<aspl::Driver> makeDriver() {
     input.SampleRate = sampleRate;
     input.ChannelCount = 1;
     auto mic = std::make_shared<Microphone>(context, input);
-#if FIXTURE_MIC_RATE_SWITCH
     aspl::StreamParameters params;
     params.Direction = aspl::Direction::Input;
     params.Format.mSampleRate = sampleRate;
     params.Format.mChannelsPerFrame = 1;
-    params.Format.mBytesPerFrame = params.Format.mBytesPerPacket = sizeof(SInt16);
+    params.Format.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+    params.Format.mBitsPerChannel = 32;
+    params.Format.mBytesPerFrame = params.Format.mBytesPerPacket = sizeof(Float32);
+#if FIXTURE_MIC_RATE_SWITCH
     auto stream = std::make_shared<RateStream>(context, mic, params, mic->rate);
     mic->inputStream = stream;
     mic->AddStreamAsync(stream);
 #else
-    mic->AddStreamWithControlsAsync(aspl::Direction::Input);
+    mic->AddStreamWithControlsAsync(params);
 #endif
     auto playback = std::make_shared<Playback>();
     mic->SetControlHandler(playback);

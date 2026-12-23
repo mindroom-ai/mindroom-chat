@@ -9,97 +9,16 @@ defaults:
   run:
     shell: bash
 jobs:
-  interleaved:
-    runs-on: macos-26-intel
-    timeout-minutes: 43
-    env:
-      FIXTURE_SAMPLE_RATE: 48000
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Build signed fixtures and consent clicker
-        timeout-minutes: 6
-        run: |
-          sw_vers; uname -m
-          bash e2e/mac-meeting/build-fixtures.sh
-          swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/mac-meeting/devices"
-          swiftc e2e/mac-meeting/click.swift -o "$RUNNER_TEMP/mac-meeting/click"
-      - name: Load the 48 kHz fixture and both output devices
-        timeout-minutes: 2
-        run: |
-          mkdir -p "$RUNNER_TEMP/mac-meeting/evidence"
-          sudo mkdir -p /Library/Audio/Plug-Ins/HAL
-          sudo ditto "$RUNNER_TEMP/mac-meeting/Meeting Audio.driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
-          sudo killall coreaudiod
-          sleep 4
-          "$RUNNER_TEMP/mac-meeting/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/mac-meeting/evidence/devices.txt"
-          tail -1 "$RUNNER_TEMP/mac-meeting/evidence/devices.txt" | while IFS= read -r line; do echo "::notice title=HAL::$line"; done
-      - name: Build one signed Intel helper per variant
-        id: build
-        timeout-minutes: 12
-        run: |
-          # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
-          test "$(git hash-object electron/native/meeting_audio.swift)" = 2a21f0f37141c84fbe7fa808379ac565670f78ab
-          test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
-          test "$(git hash-object electron/native/meeting_helper_test.swift)" = f31a85cb2e764fa612e0f4e5b1d1991999d0d038
-          test "$(git hash-object scripts/build-meeting-helper.sh)" = 1323b2bc8e7953ea1a3bf29c714b0659ba85b266
-          scratch=$(mktemp -d)
-          cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift scripts/build-meeting-helper.sh "$scratch/"
-          trap 'cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/; cp "$scratch/build-meeting-helper.sh" scripts/; rm -rf "$scratch"' EXIT
-          # Build only the slice the runner will execute; leave the product build script intact.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('scripts/build-meeting-helper.sh')
-          s = p.read_text()
-          assert s.count('for arch in arm64 x86_64;') == 1 and s.count('/usr/bin/lipo -create') == 1
-          p.write_text(s.replace('for arch in arm64 x86_64;', 'for arch in x86_64;').replace(
-              '/usr/bin/lipo -create "$scratch/arm64" "$scratch/x86_64" -output "$scratch/mindroom-meeting-helper"',
-              'mv "$scratch/x86_64" "$scratch/mindroom-meeting-helper"'))
-          PY
-          for variant in v0 v1 v2 v3; do
-            cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/
-            python3 e2e/mac-meeting/variant.py "$(printf '%s' "$variant" | tr '[:lower:]' '[:upper:]')"
-            python3 e2e/mac-meeting/instrument.py
-            if bash scripts/build-meeting-helper.sh; then
-              mkdir -p "$RUNNER_TEMP/mac-meeting/$variant"
-              mv build/electron/mindroom-meeting-helper "$RUNNER_TEMP/mac-meeting/$variant/"
-            else
-              echo "::warning title=Variant build failed::$variant has no executable; its takes will be invalid"
-            fi
-          done
-      - name: Grant audio capture on the disposable runner
-        timeout-minutes: 2
-        run: bash e2e/mac-meeting/grant-audio.sh | tee "$RUNNER_TEMP/mac-meeting/evidence/tcc-grant.txt"
-      - name: Record six interleaved blocks through native Transcribe
-        id: exercise
-        timeout-minutes: 18
-        run: python3 e2e/mac-meeting/experiment.py "$RUNNER_TEMP/mac-meeting"
-      - name: Correlate the output witness and HAL overloads; summarize
-        if: ${{ !cancelled() && steps.exercise.outcome != 'skipped' }}
-        timeout-minutes: 5
-        run: |
-          evidence="$RUNNER_TEMP/mac-meeting/evidence"
-          sudo log show --last 35m --info --debug --style compact \
-            --predicate '((process == "mindroom-meeting-helper" OR process == "TestMeeting" OR process == "coreaudiod") AND eventMessage CONTAINS[c] "overload") OR eventMessage BEGINSWITH "MindRoom fixture"' > "$evidence/coreaudio.log"
-          python3 e2e/mac-meeting/experiment.py "$RUNNER_TEMP/mac-meeting" --summarize
-      - name: Run unchanged product Swift tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 5
-        run: bash scripts/build-meeting-helper.sh --test
-      - name: Upload recorder evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: mac-meeting-tap-clock-intel
-          path: ${{ runner.temp }}/mac-meeting/evidence
-          retention-days: 3
-  mic-rate-change:
+  mono-mic:
+    strategy:
+      fail-fast: false
+      matrix:
+        rate: [44100, 48000]
     runs-on: macos-15-intel
-    timeout-minutes: 28
+    timeout-minutes: 48
     env:
-      FIXTURE_SAMPLE_RATE: 44100
-      FIXTURE_MIC_RATE_SWITCH: 1
+      FIXTURE_SAMPLE_RATE: ${{ matrix.rate }}
+      FIXTURE_MIC_RATE_SWITCH: ${{ matrix.rate == 44100 && 1 || 0 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,7 +29,7 @@ jobs:
           bash e2e/mac-meeting/build-fixtures.sh
           swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/mac-meeting/devices"
           swiftc e2e/mac-meeting/click.swift -o "$RUNNER_TEMP/mac-meeting/click"
-      - name: Load initially matched 44.1 kHz fixtures
+      - name: Load fixture mic and 44.1 kHz output
         timeout-minutes: 2
         run: |
           mkdir -p "$RUNNER_TEMP/mac-meeting/evidence"
@@ -124,38 +43,49 @@ jobs:
         timeout-minutes: 4
         run: |
           # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
-          test "$(git hash-object electron/native/meeting_audio.swift)" = 2a21f0f37141c84fbe7fa808379ac565670f78ab
+          test "$(git hash-object electron/native/meeting_audio.swift)" = f8e71cb5e6afdf0825a88eac9fd4d1837b1de86d
           test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
-          test "$(git hash-object electron/native/meeting_helper_test.swift)" = f31a85cb2e764fa612e0f4e5b1d1991999d0d038
+          test "$(git hash-object electron/native/meeting_helper_test.swift)" = d9b15541a2a73ee241c6d2f7b35df65035babd02
           test "$(git hash-object scripts/build-meeting-helper.sh)" = 1323b2bc8e7953ea1a3bf29c714b0659ba85b266
           scratch=$(mktemp -d)
           cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift "$scratch/"
           trap 'cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/; rm -rf "$scratch"' EXIT
           python3 e2e/mac-meeting/instrument.py
           bash scripts/build-meeting-helper.sh
+      - name: Run product Swift tests
+        if: ${{ !cancelled() && steps.format-build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/build-meeting-helper.sh --test 2>&1 | tee "$RUNNER_TEMP/mac-meeting/evidence/swift-tests.log"
       - name: Build offline Whisper and fetch the English model
+        id: model
+        if: ${{ !cancelled() && steps.format-build.outcome == 'success' }}
         timeout-minutes: 7
         run: bash e2e/mac-meeting/build-whisper.sh
       - name: Grant audio capture on the disposable runner
+        id: grant
+        if: ${{ !cancelled() && steps.model.outcome == 'success' }}
         timeout-minutes: 2
         run: bash e2e/mac-meeting/grant-audio.sh
+      - name: Check three strict normal takes
+        if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
+        timeout-minutes: 17
+        run: python3 e2e/mac-meeting/mono-proof.py "$RUNNER_TEMP/mac-meeting"
       - name: Change the same mic to 48 kHz during speech
+        id: change
+        if: ${{ !cancelled() && matrix.rate == 44100 && steps.grant.outcome == 'success' }}
         timeout-minutes: 2
         run: python3 e2e/mac-meeting/record.py "$RUNNER_TEMP/mac-meeting" "$RUNNER_TEMP/mac-meeting/evidence/mic-rate" mic-rate
       - name: Verify preserved speech and exactly one rebuild
+        if: ${{ !cancelled() && steps.change.outcome == 'success' }}
         timeout-minutes: 7
         run: |
           evidence="$RUNNER_TEMP/mac-meeting/evidence/mic-rate"
           python3 e2e/mac-meeting/transcribe.py "$RUNNER_TEMP/mac-meeting/ggml-small.en.bin" "$evidence"
           python3 e2e/mac-meeting/check-mic-rate.py "$evidence"
-      - name: Run product Swift tests
-        if: ${{ !cancelled() && steps.format-build.outcome == 'success' }}
-        timeout-minutes: 5
-        run: bash scripts/build-meeting-helper.sh --test
-      - name: Upload live format change evidence
+      - name: Upload mono mic evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mac-meeting-live-format-intel
+          name: mac-meeting-mono-${{ matrix.rate }}
           path: ${{ runner.temp }}/mac-meeting/evidence
           retention-days: 3

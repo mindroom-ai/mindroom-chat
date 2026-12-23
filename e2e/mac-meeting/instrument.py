@@ -28,7 +28,7 @@ patch('electron/native/meeting_audio.swift', [
      '''    func drain(_ emit: (String, MeetingStretch) -> Void) throws {
         if replay.ready {
             let current = tapFormat?.description ?? "nil"
-            let aggregateFormats = MeetingMicFormat.read(aggregate)?.description ?? "nil"
+            let aggregateFormats = MeetingMicFormat.read(aggregate).map { String(describing: $0) } ?? "nil"
             replay.sample("tap=\\(tap) format=\\(current) aggregate=\\(aggregate) virtual=\\(aggregateFormats)")
         }
         pollBleedRoute()'''),
