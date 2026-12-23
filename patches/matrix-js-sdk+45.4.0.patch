@@ -5341,11 +5341,15 @@ index d08eb66..a1f0c08 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
-index bc64d17..c2616df 100644
+index bc64d17..71415c8 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
-@@ -10,6 +10,7 @@ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
-     private readonly syncAccumulator;
+@@ -7,9 +7,10 @@ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+     private readonly indexedDB;
+     static exists(indexedDB: IDBFactory, dbName: string): Promise<boolean>;
+     private readonly dbName;
+-    private readonly syncAccumulator;
++    private syncAccumulator;
      private db?;
      private disconnected;
 +    private closedByBrowser;
@@ -5366,7 +5370,7 @@ index bc64d17..c2616df 100644
      isNewlyCreated(): Promise<boolean>;
      /**
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
-index 42c0c4b..59d4600 100644
+index 42c0c4b..a2ed605 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 @@ -94,8 +94,14 @@ function txnAsPromise(txn) {
@@ -5394,15 +5398,69 @@ index 42c0c4b..59d4600 100644
      _defineProperty(this, "_isNewlyCreated", false);
      _defineProperty(this, "syncToDatabasePromise", void 0);
      _defineProperty(this, "pendingUserPresenceData", []);
-@@ -191,6 +198,7 @@ export class LocalIndexedDBStoreBackend {
+@@ -152,9 +159,9 @@ export class LocalIndexedDBStoreBackend {
+    * @returns Promise which resolves if successfully connected.
+    */
+   connect(onClose) {
+-    return this.connectInternal(onClose, true);
++    return this.connectInternal(onClose, "reopen");
+   }
+-  connectInternal(onClose, clearOnLoadFailure) {
++  connectInternal(onClose, loadFailure) {
+     if (!this.disconnected) {
+       logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
+       return Promise.resolve();
+@@ -180,37 +187,60 @@ export class LocalIndexedDBStoreBackend {
+     logger.log(`LocalIndexedDBStoreBackend.connect: awaiting connection...`);
+     return reqAsEventPromise(req).then(async () => {
+       logger.log(`LocalIndexedDBStoreBackend.connect: connected`);
+-      this.db = req.result;
++      const db = this.db = req.result;
+ 
+       // add a poorly-named listener for when deleteDatabase is called
+       // so we can close our db connections.
+-      this.db.onversionchange = () => {
++      db.onversionchange = () => {
+         this.db?.close(); // this does not call onclose
+         this.disconnected = true;
+         this.db = undefined;
        };
-       this.db.onclose = () => {
+-      this.db.onclose = () => {
++      db.onclose = () => {
          this.disconnected = true;
 +        this.closedByBrowser = true;
          this.db = undefined;
          onClose?.();
        };
-@@ -211,6 +219,21 @@ export class LocalIndexedDBStoreBackend {
+       try {
+         await this.init();
+       } catch (e) {
+-        if (!clearOnLoadFailure) throw e;
+-        // The database opened but its contents could not be read, e.g. Chromium's
+-        // `NotReadableError` when a large value's blob file has gone missing. Such a
+-        // record fails the same way on every load, so falling back to MemoryStore
+-        // would never repair it. The store is only a cache: clear it and start afresh.
+-        logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
+-        await this.clearDatabase();
++        // A cursor wraps the request's error as its cause. Neither a browser abort nor a
++        // lost connection tells us that the saved data is unreadable.
++        const cause = e instanceof Error ? e.cause : undefined;
++        const canClear = loadFailure === "clear" && e?.name !== "AbortError" && cause?.name !== "AbortError" && !this.disconnected && !this.isConnectionLost();
++        db.onclose = db.onversionchange = null;
++        db.close();
+         this.db = undefined;
+         this.disconnected = true;
+-        return this.connectInternal(onClose, false);
++        this.closedByBrowser = false;
++        this.syncAccumulator = new SyncAccumulator();
++        if (loadFailure === "reopen") return this.connectInternal(onClose, "clear");
++        if (!canClear) throw e;
++        // A record still unreadable on a fresh connection, such as a missing blob, will
++        // not recover by switching to memory. The store is only a cache: clear it once.
++        logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
++        await this.clearDatabase();
++        return this.connectInternal(onClose, "fail");
+       }
      });
    }
  
@@ -5424,7 +5482,7 @@ index 42c0c4b..59d4600 100644
    /** @returns whether or not the database was newly created in this session. */
    isNewlyCreated() {
      return Promise.resolve(this._isNewlyCreated);
-@@ -289,20 +312,28 @@ export class LocalIndexedDBStoreBackend {
+@@ -289,20 +319,28 @@ export class LocalIndexedDBStoreBackend {
      logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
      const tx = this.db.transaction(["oob_membership_events"], "readwrite");
      const store = tx.objectStore("oob_membership_events");
@@ -5467,7 +5525,7 @@ index 42c0c4b..59d4600 100644
      await txnAsPromise(tx);
      logger.log(`LL: backend done storing for ${roomId}!`);
    }
-@@ -320,6 +351,8 @@ export class LocalIndexedDBStoreBackend {
+@@ -320,6 +358,8 @@ export class LocalIndexedDBStoreBackend {
      const minStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "next")).then(cursor => cursor?.primaryKey?.[1]);
      const maxStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "prev")).then(cursor => cursor?.primaryKey?.[1]);
      const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
@@ -5476,6 +5534,13 @@ index 42c0c4b..59d4600 100644
      const writeTx = this.db.transaction(["oob_membership_events"], "readwrite");
      const writeStore = writeTx.objectStore("oob_membership_events");
      const membersKeyRange = IDBKeyRange.bound([roomId, minStateKey], [roomId, maxStateKey]);
+@@ -627,4 +667,5 @@ export class LocalIndexedDBStoreBackend {
+     this.db?.close();
+   }
+ }
++
+ //# sourceMappingURL=indexeddb-local-backend.js.map
+\ No newline at end of file
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts b/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts
 index 2ce8b3d..5b84c2c 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts
@@ -11452,7 +11517,7 @@ index 4cd5e8c..1b058f8 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
-index acd4dd8..0254eba 100644
+index acd4dd8..b7024a8 100644
 --- a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 +++ b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 @@ -95,8 +95,14 @@ function txnAsPromise(txn: IDBTransaction): Promise<Event> {
@@ -11472,23 +11537,92 @@ index acd4dd8..0254eba 100644
          };
      });
  }
-@@ -133,6 +139,7 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
-     private readonly syncAccumulator: SyncAccumulator;
+@@ -130,9 +136,10 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+     }
+ 
+     private readonly dbName: string;
+-    private readonly syncAccumulator: SyncAccumulator;
++    private syncAccumulator: SyncAccumulator;
      private db?: IDBDatabase;
      private disconnected = true;
 +    private closedByBrowser = false;
      private _isNewlyCreated = false;
      private syncToDatabasePromise?: Promise<void>;
      private pendingUserPresenceData: UserTuple[] = [];
-@@ -205,6 +212,7 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -161,10 +168,13 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+      * @returns Promise which resolves if successfully connected.
+      */
+     public connect(onClose?: () => void): Promise<void> {
+-        return this.connectInternal(onClose, true);
++        return this.connectInternal(onClose, "reopen");
+     }
+ 
+-    private connectInternal(onClose: (() => void) | undefined, clearOnLoadFailure: boolean): Promise<void> {
++    private connectInternal(
++        onClose: (() => void) | undefined,
++        loadFailure: "reopen" | "clear" | "fail",
++    ): Promise<void> {
+         if (!this.disconnected) {
+             logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
+             return Promise.resolve();
+@@ -194,17 +204,18 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+         logger.log(`LocalIndexedDBStoreBackend.connect: awaiting connection...`);
+         return reqAsEventPromise(req).then(async () => {
+             logger.log(`LocalIndexedDBStoreBackend.connect: connected`);
+-            this.db = req.result;
++            const db = (this.db = req.result);
+ 
+             // add a poorly-named listener for when deleteDatabase is called
+             // so we can close our db connections.
+-            this.db.onversionchange = (): void => {
++            db.onversionchange = (): void => {
+                 this.db?.close(); // this does not call onclose
+                 this.disconnected = true;
+                 this.db = undefined;
              };
-             this.db.onclose = (): void => {
+-            this.db.onclose = (): void => {
++            db.onclose = (): void => {
                  this.disconnected = true;
 +                this.closedByBrowser = true;
                  this.db = undefined;
                  onClose?.();
              };
-@@ -226,6 +234,21 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -212,20 +223,48 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+             try {
+                 await this.init();
+             } catch (e) {
+-                if (!clearOnLoadFailure) throw e;
+-                // The database opened but its contents could not be read, e.g. Chromium's
+-                // `NotReadableError` when a large value's blob file has gone missing. Such a
+-                // record fails the same way on every load, so falling back to MemoryStore
+-                // would never repair it. The store is only a cache: clear it and start afresh.
+-                logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
+-                await this.clearDatabase();
++                // A cursor wraps the request's error as its cause. Neither a browser abort nor a
++                // lost connection tells us that the saved data is unreadable.
++                const cause = e instanceof Error ? e.cause : undefined;
++                const canClear =
++                    loadFailure === "clear" &&
++                    (e as Error | undefined)?.name !== "AbortError" &&
++                    (cause as Error | undefined)?.name !== "AbortError" &&
++                    !this.disconnected &&
++                    !this.isConnectionLost();
++                db.onclose = db.onversionchange = null;
++                db.close();
+                 this.db = undefined;
+                 this.disconnected = true;
+-                return this.connectInternal(onClose, false);
++                this.closedByBrowser = false;
++                this.syncAccumulator = new SyncAccumulator();
++
++                if (loadFailure === "reopen") return this.connectInternal(onClose, "clear");
++                if (!canClear) throw e;
++                // A record still unreadable on a fresh connection, such as a missing blob, will
++                // not recover by switching to memory. The store is only a cache: clear it once.
++                logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
++                await this.clearDatabase();
++                return this.connectInternal(onClose, "fail");
+             }
          });
      }
  
@@ -11510,7 +11644,7 @@ index acd4dd8..0254eba 100644
      /** @returns whether or not the database was newly created in this session. */
      public isNewlyCreated(): Promise<boolean> {
          return Promise.resolve(this._isNewlyCreated);
-@@ -309,20 +332,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -309,20 +348,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
          logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
          const tx = this.db!.transaction(["oob_membership_events"], "readwrite");
          const store = tx.objectStore("oob_membership_events");
@@ -11553,7 +11687,7 @@ index acd4dd8..0254eba 100644
          await txnAsPromise(tx);
          logger.log(`LL: backend done storing for ${roomId}!`);
      }
-@@ -346,6 +377,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -346,6 +393,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              (cursor) => (<IDBValidKey[]>cursor?.primaryKey)?.[1],
          );
          const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
