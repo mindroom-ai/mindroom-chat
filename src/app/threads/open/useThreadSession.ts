@@ -493,8 +493,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           },
         });
         const resetForOpen = () => reset(firstPaint.held, true);
-        // Hold first paint urgently. On a reopen, render-time virtualizer options must not
-        // expose a shorter uncommitted list that attributes row measurements to the wrong keys.
+        // A held paint is urgent: partial rows must not flash. So is a reopen, whose rows are on
+        // screen: the virtualizer takes its options during render, so row sizes that arrive during
+        // a sliced render of the shorter list go to the wrong rows. A fresh open changes no rows
+        // and can render without blocking the slide.
         if (firstPaint.held || reopeningThread) resetForOpen();
         else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
