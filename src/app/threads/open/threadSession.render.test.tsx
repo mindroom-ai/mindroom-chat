@@ -258,7 +258,7 @@ it('keeps a fresh open deferred but commits a same-thread reset before returning
   const { mx, room } = makeReaderRoom();
   const sdkReply = threadMessage(room.roomId, '$sdk', 2, { threadId: '$root' });
   const cacheReply = threadMessage(room.roomId, '$cache', 3, { threadId: '$root' });
-  const root = placeholderRoot(room, 1, sdkReply.event as IEvent);
+  const root = placeholderRoot(room, 1, sdkReply.event);
   const thread = room.createThread('$root', root, [], false);
   thread.initialEventsFetched = true;
   thread.replayEvents = null;
