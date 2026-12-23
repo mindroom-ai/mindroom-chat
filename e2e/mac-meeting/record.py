@@ -58,8 +58,8 @@ def check_lane(lane, stretches, start_ms, stop_ms):
 
 
 def record(work, evidence, player):
-    events = queue.Queue()
-    stretches = {lane: [] for lane in LANES}
+    events, stretches = queue.Queue(), {lane: [] for lane in LANES}
+    offer = '21934719-6BF5-4B34-8EF6-5481ABEB11C4'
     with (evidence / 'helper.stderr').open('w') as stderr, (evidence / 'helper.jsonl').open('w') as log, subprocess.Popen(
         ['build/electron/mindroom-meeting-helper', str(os.getpid()), '/dev/null'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True,
@@ -103,16 +103,18 @@ def record(work, evidence, player):
 
         threading.Thread(target=read, daemon=True).start()
         try:
-            send('configure', watcherEnabled=False, offerId='fixture', defaultDestinationId='fixture',
+            send('configure', watcherEnabled=False, offerId=offer, defaultDestinationId='fixture',
                  destinations=[dict(id='fixture', label='Fixture transcript', personal=True)])
             send('prompt-manual', pid=player)
             with (evidence / 'click.log').open('w') as output:
                 click = subprocess.run([work / 'click', str(helper.pid)], stdout=output, stderr=output, timeout=30)
+            if click.returncode:
+                wait_for(None, time.monotonic() + 1)
+                raise RuntimeError((evidence / 'click.log').read_text().strip())
             started, tick, start_ms = wait_for('session-started', time.monotonic() + 20)
             assert (started['pid'], started['offerId'], started['destinationId'], started['manual']) == (
-                player, 'fixture', 'fixture', True,
+                player, offer, 'fixture', True,
             ), started
-            click.check_returncode()
             wait_for(None, tick + 15)
             stop_ms = time.time_ns() // 1_000_000
             send('stop', sessionId=started['sessionId'])
