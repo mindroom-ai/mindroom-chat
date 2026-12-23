@@ -81,28 +81,26 @@ function StatusField({ onOpen }: { onOpen: () => void }) {
     // eslint-disable-next-line mindroom/no-raw-button -- The status shares the outlined face of the account menu's Settings.
     <button type="button" role="menuitem" className={css.StatusField} onClick={onOpen}>
       <Icon size="100" src={Icons.Clock} className={css.RowArrow} aria-hidden />
-      <Text
-        as="span"
-        size="B400"
-        priority={status ? undefined : '300'}
-        truncate
-        title={status?.text}
-        className={css.TextColumn}
-        {...ownDirectionLine}
-      >
-        {status?.text ?? t('featureUi.personalStatus.set')}
-      </Text>
-      {status && (
-        <>
-          {' '}
-          <Text as="span" size="T200" priority="300" className={css.IconShrink}>
+      <Box as="span" direction="Column" className={css.TextColumn}>
+        <Text
+          as="span"
+          size="B400"
+          priority={status ? undefined : '300'}
+          truncate
+          title={status?.text}
+          {...ownDirectionLine}
+        >
+          {status?.text ?? t('featureUi.personalStatus.set')}
+        </Text>{' '}
+        {status && (
+          <Text as="span" size="T200" priority="300">
             {t('featureUi.personalStatus.ends', {
               time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
             })}
           </Text>
-          <Icon size="50" src={Icons.Pencil} className={css.RowArrow} aria-hidden />
-        </>
-      )}
+        )}
+      </Box>
+      {status && <Icon size="50" src={Icons.Pencil} className={css.RowArrow} aria-hidden />}
     </button>
   );
 }
