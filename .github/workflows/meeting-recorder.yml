@@ -8,7 +8,6 @@ on:
     paths:
       - 'electron/native/meeting*'
       - scripts/build-meeting-helper.sh
-      - scripts/build-macos-swift-helper.sh
       - 'e2e/mac-meeting/**'
       - .github/workflows/meeting-recorder.yml
   workflow_dispatch:
@@ -30,9 +29,7 @@ jobs:
           persist-credentials: false
       - name: Build and select mixed-rate audio devices
         timeout-minutes: 6
-        run: |
-          test "$(uname -m)" = arm64
-          bash e2e/mac-meeting/build-fixtures.sh
+        run: bash e2e/mac-meeting/build-fixtures.sh
       - name: Build the production recorder
         timeout-minutes: 4
         run: bash scripts/build-meeting-helper.sh

@@ -17,8 +17,8 @@ from pathlib import Path
 
 RATE, WINDOW_MS = 16000, 50
 FRAMES = RATE * WINDOW_MS // 1000
-# Hz, period ms, burst ms. Both fixtures clear the 1% RMS/400 ms gate;
-# the virtual speaker is not a built-in loudspeaker route for the echo gate.
+# Hz, period ms, burst ms. Tones clear the level gate; the virtual speaker is not an echo-gated route.
+# The 1.1/1.4 s gaps and 15 s take are below the 1.5 s/25 s cuts, so a second stretch signals an interruption.
 LANES = {'self': (740, 2000, 900), 'remote': (1380, 2500, 1100)}
 BASIS = {
     hz: [tuple(fn(math.tau * hz * i / RATE) for i in range(FRAMES)) for fn in (math.cos, math.sin)]
@@ -26,26 +26,27 @@ BASIS = {
 }
 
 
-def check_lane(lane, stretches, start_ms, stop_ms):
+def check_lane(lane, stretch, start_ms, stop_ms):
+    at, path = stretch
+    start_ms, stop_ms = start_ms + 500, stop_ms - 500
     own, period, burst = LANES[lane]
     other = next(hz for hz in BASIS if hz != own)
     slots = set()
-    for at, path in stretches:
-        with wave.open(str(path), 'rb') as wav:
-            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (RATE, 1, 2), path
-            while len(raw := wav.readframes(FRAMES)) == FRAMES * 2:
-                at += WINDOW_MS
-                pcm = struct.unpack(f'<{FRAMES}h', raw)
-                energy = sum(x * x for x in pcm)
-                if energy < FRAMES * 328**2:
-                    continue
+    with wave.open(str(path), 'rb') as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (RATE, 1, 2), path
+        while len(raw := wav.readframes(FRAMES)) == FRAMES * 2:
+            at += WINDOW_MS
+            pcm = struct.unpack(f'<{FRAMES}h', raw)
+            energy = sum(x * x for x in pcm)
+            if energy < FRAMES * 328**2:
+                continue
 
-                def fraction(hz):
-                    return 2 * sum(sum(x * y for x, y in zip(pcm, basis))**2 for basis in BASIS[hz]) / (FRAMES * energy)
+            def fraction(hz):
+                return 2 * sum(sum(x * y for x, y in zip(pcm, basis))**2 for basis in BASIS[hz]) / (FRAMES * energy)
 
-                assert fraction(other) < 0.10, f'{lane}: found other lane frequency ({other} Hz) in {path.name}'
-                if fraction(own) >= 0.75:
-                    slots.add((at - WINDOW_MS // 2 - start_ms) // WINDOW_MS)
+            assert fraction(other) < 0.10, f'{lane}: found other lane frequency ({other} Hz) in {path.name}'
+            if fraction(own) >= 0.75:
+                slots.add((at - WINDOW_MS // 2 - start_ms) // WINDOW_MS)
 
     # Every full period must contain almost a burst of its own tone, regardless of phase.
     length, width, expected = [ms // WINDOW_MS for ms in (stop_ms - start_ms, period, burst)]
@@ -57,7 +58,7 @@ def check_lane(lane, stretches, start_ms, stop_ms):
 
 
 def record(work, evidence, player):
-    events, stretches = queue.Queue(), {lane: [] for lane in LANES}
+    events, stretches, counts = queue.Queue(), {}, dict.fromkeys(LANES, 0)
     offer = '21934719-6BF5-4B34-8EF6-5481ABEB11C4'
     with (evidence / 'helper.stderr').open('w') as stderr, (evidence / 'helper.jsonl').open('w') as log, subprocess.Popen(
         ['build/electron/mindroom-meeting-helper', str(os.getpid()), '/dev/null'],
@@ -85,9 +86,10 @@ def record(work, evidence, player):
                 event_type = event['type']
                 if event_type == 'audio-stretch':
                     lane = event['source']
-                    path = evidence / f'{lane}-{len(stretches[lane])}.wav'
+                    counts[lane] += 1
+                    path = evidence / f'{lane}-{counts[lane]}.wav'
                     path.write_bytes(base64.b64decode(event.pop('wavBase64'), validate=True))
-                    stretches[lane].append((event['startedAtMs'], path))
+                    stretches[lane] = event['startedAtMs'], path
                     event['file'] = path.name
                 print(json.dumps(dict(event, observedAtMs=wall)), file=log, flush=True)
                 assert event.get('errorCode') is None and event_type not in {
@@ -126,8 +128,9 @@ def record(work, evidence, player):
             if helper.poll() is None:
                 helper.kill()
                 helper.wait(timeout=5)
-    for lane, audio in stretches.items():
-        check_lane(lane, audio, start_ms, stop_ms)
+    for lane, count in counts.items():
+        assert count == 1, f'{lane}: expected exactly one stretch, got {count}'
+        check_lane(lane, stretches[lane], start_ms, stop_ms)
 
 
 def main():

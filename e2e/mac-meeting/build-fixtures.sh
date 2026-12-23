@@ -51,5 +51,4 @@ codesign --sign - --force "$app"
 sudo mkdir -p /Library/Audio/Plug-Ins/HAL
 sudo ditto "$driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
 sudo killall coreaudiod
-sleep 4
 "$work/devices" | tee "$work/evidence/devices.txt"
