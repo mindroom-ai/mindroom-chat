@@ -214,7 +214,8 @@ describe('createMatrixClient message sends', () => {
         return Promise.resolve();
       })
       .mockRejectedValueOnce(new Error('Could not encrypt'));
-    mx['cryptoBackend'] = { encryptEvent } as CryptoBackend;
+    const backend: Pick<CryptoBackend, 'encryptEvent'> = { encryptEvent };
+    mx['cryptoBackend'] = backend as CryptoBackend;
 
     const one = send('txn-one', 'one');
     const two = send('txn-two', 'two');
@@ -557,7 +558,8 @@ describe('createMatrixClient message sends', () => {
       });
       event.makeEncrypted(EventType.RoomMessageEncrypted, {}, 'curve', 'signing');
     });
-    mx['cryptoBackend'] = { encryptEvent } as CryptoBackend;
+    const backend: Pick<CryptoBackend, 'encryptEvent'> = { encryptEvent };
+    mx['cryptoBackend'] = backend as CryptoBackend;
 
     const sending = mx.sendEvent(
       room.roomId,
