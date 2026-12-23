@@ -354,14 +354,7 @@ private final class MeetingHelper {
         guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
         guard process.alive(active.app) else { throw MeetingAudioError.app }
         let audio = MeetingAudio()
-        let id = audio.id
-        try audio.start(scope: scope, input: input, approval: approval) { [weak self] in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.sleep.sleeping, let active = self.session, active.audio?.id == id,
-                      self.validate(active) else { return }
-                self.recover(active)
-            }
-        }
+        try audio.start(scope: scope, input: input, approval: approval)
         guard micPermission() == "granted", process.alive(active.app) else {
             _ = audio.close()
             throw micPermission() == "granted" ? MeetingAudioError.app : MeetingAudioError.microphone
@@ -600,6 +593,7 @@ private final class MeetingHelper {
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
+        guard audio.formatsCurrent else { recover(active); return }
         do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
         catch { recover(active, preserveAudio: false); return }
         let (mic, remote) = audio.takeMeters(now: now)

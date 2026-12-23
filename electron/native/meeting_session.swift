@@ -169,7 +169,7 @@ final class MeetingSession {
 
     func rebuildRoute(now: TimeInterval, waitingForScope: Bool = false,
                       final: ((String, MeetingStretch) -> Void)?) {
-        // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
+        // Seal and flush the previous scoped route before a new capture graph may deliver buffers.
         if closeAudio(now: now, final: final) { discardedDuringRepair = true }
         guard !paused, !waitingForScope, recoverBy == nil else { return }
         recoverBy = wakeUntil ?? now + 3
