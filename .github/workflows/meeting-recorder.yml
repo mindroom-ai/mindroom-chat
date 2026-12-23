@@ -12,8 +12,6 @@ on:
       - 'e2e/mac-meeting/**'
       - .github/workflows/meeting-recorder.yml
   workflow_dispatch:
-  push:
-    branches: [test/meeting-recorder-check]
 
 permissions:
   contents: read
