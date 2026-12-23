@@ -549,14 +549,22 @@ it.each([
   'unreceipted standalone',
   'original unlocks first',
   'initially unlocked',
+  'unreceipted bundle already unlocked',
+  'unreceipted bundle unlocks first',
 ] as const)(
   'reprojects locked SDK events and edits without indexing old text (%s)',
   async (scenario) => {
     const roomId = '!bundled:example.test';
-    const {
-      mx,
-      rooms: [room],
-    } = setup(roomId);
+    const missingBundle =
+      scenario === 'unreceipted bundle already unlocked' ||
+      scenario === 'unreceipted bundle unlocks first';
+    const session = missingBundle ? `recall-${scenario}` : 'fixture';
+    const { mx, room } = missingBundle
+      ? coldRoom(roomId)
+      : (() => {
+          const { mx, rooms } = setup(roomId);
+          return { mx, room: rooms[0]! };
+        })();
     const clear = raw(roomId, '$original', 'Previous private text');
     const original = {
       ...clear,
@@ -588,23 +596,27 @@ it.each([
       return copy;
     };
     const liveParent = new MatrixEvent(original);
-    if (scenario === 'initially unlocked') decryptParent(liveParent);
+    const initiallyUnlocked =
+      scenario === 'initially unlocked' || scenario === 'unreceipted bundle already unlocked';
+    if (initiallyUnlocked) decryptParent(liveParent);
     const liveEdit = new MatrixEvent(wire);
     const standalone = scenario === 'standalone' || scenario === 'unreceipted standalone';
     let editReceipted = scenario !== 'unreceipted standalone';
-    vi.mocked(recallRepository.filterRecallObservations).mockImplementation(
-      async (_session, _room, _generation, ids) =>
-        new Set(ids.filter((id) => id !== wire.event_id || editReceipted))
-    );
-    await room!.addLiveEvents(standalone ? [liveParent, liveEdit] : [liveParent], {
+    if (!missingBundle) {
+      vi.mocked(recallRepository.filterRecallObservations).mockImplementation(
+        async (_session, _room, _generation, ids) =>
+          new Set(ids.filter((id) => id !== wire.event_id || editReceipted))
+      );
+    }
+    await room.addLiveEvents(standalone ? [liveParent, liveEdit] : [liveParent], {
       addToState: false,
     });
-    expect(room!.findEventById('$original')).toBe(liveParent);
+    expect(room.findEventById('$original')).toBe(liveParent);
     const writerEdit = new MatrixEvent(wire);
     decryptEdit(writerEdit);
     const rows = standalone
       ? [original, unrelated, wire]
-      : serializeEventsForCache(room!, [
+      : serializeEventsForCache(room, [
           decryptParent(new MatrixEvent(original)),
           writerEdit,
           new MatrixEvent(unrelated),
@@ -613,20 +625,32 @@ it.each([
     expect(JSON.stringify(rows)).toContain('ciphertext only');
     expect(JSON.stringify(rows)).not.toContain('Current private text');
     const durable = new Map(rows.map((row) => [row.event_id!, row]));
-    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
-      events: rows.flatMap((row) =>
-        row.event_id && row.origin_server_ts !== undefined
-          ? [{ ...row, event_id: row.event_id, origin_server_ts: row.origin_server_ts }]
-          : []
-      ),
-      roomScopeIds: new Set(),
-    });
-    const reads = vi
-      .spyOn(repository, 'loadCachedEventsAcrossRoomScopes')
-      .mockImplementation(
+    if (missingBundle) {
+      const observation = await captureRecallObservation(session, mx, room);
+      expect(
+        await saveRoomChunkToCacheCommitted({
+          sessionId: session,
+          roomId,
+          writeLease: repository.captureCacheStoreWriteLease(session, roomId),
+          roomSave: { rawEvents: rows },
+          recallObservation: observation.forEvents([original, unrelated]),
+        })
+      ).toBe(true);
+    } else {
+      vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+        events: rows.flatMap((row) =>
+          row.event_id && row.origin_server_ts !== undefined
+            ? [{ ...row, event_id: row.event_id, origin_server_ts: row.origin_server_ts }]
+            : []
+        ),
+        roomScopeIds: new Set(),
+      });
+      vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
         async (_session, _room, ids) =>
           new Map(ids.flatMap((id) => (durable.has(id) ? [[id, durable.get(id)!] as const] : [])))
       );
+    }
+    const reads = vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes');
     let editCopy: MatrixEvent | undefined;
     let parentCopy: MatrixEvent | undefined;
     let keyArrived = false;
@@ -640,13 +664,68 @@ it.each([
         }
         if (copy.getId() === '$original') {
           parentCopy = copy;
-          if (scenario !== 'original unlocks first') decryptParent(copy);
+          if (
+            scenario !== 'original unlocks first' &&
+            scenario !== 'unreceipted bundle unlocks first'
+          ) {
+            decryptParent(copy);
+          }
         }
       }
     });
     const send = vi.fn();
-    const history = startRecallHistory(mx, 'fixture', vi.fn(), send, vi.fn());
+    const history = startRecallHistory(mx, session, vi.fn(), send, vi.fn());
+    const worker = vi.spyOn(history.worker, 'send');
+    const postedText = () =>
+      worker.mock.calls.flatMap(([work]) =>
+        work.action === 'update'
+          ? work.puts.flatMap(({ parts }) => parts.map(({ text }) => text))
+          : []
+      );
     try {
+      if (missingBundle) {
+        if (!initiallyUnlocked) {
+          await vi.waitFor(() =>
+            expect(history.coverage()).toMatchObject({ warming: false, missingKeys: true })
+          );
+          reads.mockClear();
+          decryptParent(liveParent);
+          mx.emit(MatrixEventEvent.Decrypted, liveParent);
+          await vi.waitFor(() =>
+            expect(reads).toHaveBeenCalledWith(
+              session,
+              roomId,
+              [original.event_id],
+              undefined,
+              true
+            )
+          );
+        }
+        await vi.waitFor(() =>
+          expect(history.coverage()).toMatchObject({ warming: false, missingKeys: false })
+        );
+        expect([...history.entries.values()].map(({ text }) => text)).toEqual([
+          'Unchanged private text',
+        ]);
+        expect(postedText()).toContain('Unchanged private text');
+        expect(postedText()).not.toContain('Previous private text');
+        expect(editCopy).toBeUndefined();
+        expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
+
+        const observation = await captureRecallObservation(session, mx, room);
+        const receipt = observation.forEvents([wire]);
+        expect(receipt?.ids).toEqual([wire.event_id]);
+        const committed = vi.fn();
+        const stop = recallRepository.subscribeHistoryCacheChanges(session, committed);
+        try {
+          await recordRecallSync(session, roomId, receipt);
+          expect(committed).toHaveBeenCalledWith(
+            expect.objectContaining({ roomId, ids: [wire.event_id] })
+          );
+        } finally {
+          stop();
+        }
+      }
       if (!editReceipted) {
         await vi.waitFor(() =>
           expect(history.coverage()).toMatchObject({ warming: false, missingKeys: false })
@@ -673,7 +752,7 @@ it.each([
           origin_server_ts: 3,
           content: { ...content, 'm.new_content': content, 'm.relates_to': relation },
         });
-        const [revised] = serializeEventsForCache(room!, [
+        const [revised] = serializeEventsForCache(room, [
           decryptParent(new MatrixEvent(original)),
           replacement,
         ]);
@@ -734,14 +813,14 @@ it.each([
         expect(parentCopy?.getClearContent()).toBeNull();
         expect(parentCopy?.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
       }
-      if (scenario === 'initially unlocked') expect(parentCopy).toBeUndefined();
+      if (initiallyUnlocked) expect(parentCopy).toBeUndefined();
       expect(history.coverage().missingKeys).toBe(false);
       expect([...history.entries.values()].map(({ text }) => text).sort()).toEqual([
         'Current private text',
         'Unchanged private text',
       ]);
       expect(liveParent.getClearContent()).toEqual(
-        scenario === 'original unlocks first' || scenario === 'initially unlocked'
+        scenario === 'original unlocks first' || missingBundle || initiallyUnlocked
           ? clear.content
           : null
       );
@@ -749,6 +828,11 @@ it.each([
       expect(liveEdit.getClearContent()).toBeNull();
       expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ eventId: '$original' }));
       expect(JSON.stringify(rows)).not.toContain('Current private text');
+      if (missingBundle) {
+        expect(postedText()).toContain('Current private text');
+        expect(postedText()).not.toContain('Previous private text');
+        return;
+      }
       if (scenario === 'initially unlocked') {
         const content = { msgtype: 'm.text', body: 'Newer live revision' };
         liveParent.makeReplaced(

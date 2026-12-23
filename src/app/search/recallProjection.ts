@@ -95,12 +95,17 @@ export async function projectRecallBatch(
     ];
   });
   await collect(needed);
+  // An edit-only receipt has no standalone row, so route it to the discovered bundle owner.
+  editSources?.bundledEdits.forEach((edit, owner) => {
+    const id = edit.getId();
+    if (id) projection.editOwners.set(id, owner);
+  });
   const candidates: RecallDocument[] = [];
   const editsFor = (id: string) => {
     const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
       (editId) => events.get(editId) ?? []
     );
-    const bundled = editSources?.privateEdits.get(id);
+    const bundled = editSources?.bundledEdits.get(id);
     return bundled ? [...standalone, bundled] : standalone;
   };
   for (const id of dirty) {

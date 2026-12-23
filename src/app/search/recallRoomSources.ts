@@ -87,7 +87,7 @@ function watchDecryptions(
 
 export type RecallBatchEditSources = {
   admitted: Set<string>;
-  privateEdits: Map<string, MatrixEvent>;
+  bundledEdits: Map<string, MatrixEvent>;
 };
 
 /** A saved edit can establish a revision floor without lending any of its prose. */
@@ -147,7 +147,7 @@ export const createRecallRoomSources = (
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      { admitted, privateEdits }: RecallBatchEditSources
+      { admitted, bundledEdits }: RecallBatchEditSources
     ) => {
       const rows = ids.map((id) => {
         const durable = raw.get(id);
@@ -193,11 +193,24 @@ export const createRecallRoomSources = (
           const bundled = wire && getSameSenderBundledEdit(wire);
           const editId =
             bundled?.type === EventType.RoomMessageEncrypted ? bundled.event_id : undefined;
-          const allowed = () =>
+          const available = (editId: string) =>
+            !removed.has(editId) && !isKnownRedactedEventId(room, editId);
+          const allowed = () => editId && receipts.has(editId) && available(editId);
+          const replaces = (edit: MatrixEvent) =>
+            edit.getRoomId() === roomId &&
+            !edit.isRedacted() &&
+            edit.isRelation(RelationType.Replace) &&
+            edit.getRelation()?.event_id === id;
+          // The saved replacement remains a revision hint regardless of which parent we display.
+          if (
             editId &&
-            receipts.has(editId) &&
-            !removed.has(editId) &&
-            !isKnownRedactedEventId(room, editId);
+            !receipts.has(editId) &&
+            available(editId) &&
+            !bundled?.unsigned?.redacted_because
+          ) {
+            const hint = replacementHint(bundled, roomId);
+            if (hint && replaces(hint)) bundledEdits.set(id, hint);
+          }
           if (readableLive && !allowed()) {
             decryptions.forget(id);
             events.set(id, readableLive);
@@ -209,15 +222,10 @@ export const createRecallRoomSources = (
             room_id: wire.room_id ?? roomId,
           });
           const bundle = allowed() ? getSerializedReplacementEvent(copy) : undefined;
-          const replaces = (edit: MatrixEvent) =>
-            edit.getRoomId() === roomId &&
-            !edit.isRedacted() &&
-            edit.isRelation(RelationType.Replace) &&
-            edit.getRelation()?.event_id === id;
           if (bundle && replaces(bundle)) {
             // Consider the detached edit separately, even after the SDK has unlocked the parent.
             const [parent, edit] = await decryptions.read(id, copy, bundle);
-            if (edit && allowed() && replaces(edit)) privateEdits.set(id, edit);
+            if (edit && allowed() && replaces(edit)) bundledEdits.set(id, edit);
             events.set(id, liveParent(id) ?? parent);
           } else if (copy.isEncrypted() && !readableLive) {
             const [parent] = await decryptions.read(id, copy);
