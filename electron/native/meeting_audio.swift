@@ -620,7 +620,7 @@ final class MeetingAudio {
         runningRemote = true
         guard trustedBinding, AudioDeviceStart(selected.object, micIO) == noErr else { throw MeetingAudioError.unavailable }
         runningMic = true
-        guard trustedBinding, formatsCurrent else { throw MeetingAudioError.unavailable }
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
         let now = ProcessInfo.processInfo.systemUptime
         micSource.beginMeter(now: now)
         remoteSource.beginMeter(now: now)
@@ -650,7 +650,7 @@ final class MeetingAudio {
     private func check(_ status: OSStatus) throws {
         guard status != noErr else { return }
         // HAL can report an explicit permission failure, but has no public TCC preflight API.
-        if status == 0x7065726d { throw MeetingAudioError.systemAudio }
+        if status == kAudioDevicePermissionsError || status == 0x7065726d { throw MeetingAudioError.systemAudio }
         throw MeetingAudioError.unavailable
     }
 

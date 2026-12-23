@@ -545,20 +545,19 @@ private final class MeetingHelper {
             if active.recoverBy == nil { recover(active) }
             return
         }
-        var approved = approval
         if let audio = active.audio, input.object == audio.boundInput?.object,
            audio.trustedBinding, scope?.isEmpty == false, scope == active.scope {
-            if audio.formatsCurrent { active.devices = devices; return }
-            // A format change on the still-pinned route does not require new Bluetooth consent.
-            approved = input.pin
+            // Default and unrelated device changes need not disturb a still-bound input and tap.
+            active.devices = devices
+            return
         }
         if active.recoverBy == nil { recover(active) }
         guard active.audio == nil, let deadline = active.recoverBy else { return }
-        if !input.pin.mayOpen(approval: approved) {
+        if !input.pin.mayOpen(approval: approval) {
             pause(active, true)
             return
         }
-        do { try startAudio(active, scope: scope, approval: approved) }
+        do { try startAudio(active, scope: scope, approval: approval) }
         catch { handleRepairError(error, active: active, deadline: deadline) }
     }
 
@@ -594,10 +593,7 @@ private final class MeetingHelper {
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
-        guard audio.formatsCurrent else {
-            pump(active, snapshot: process.snapshot(ignoring: config.ignored), inventory: inputReader.read(excluding: audio.aggregate))
-            return
-        }
+        guard audio.formatsCurrent else { recover(active); return }
         do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
         catch { recover(active, preserveAudio: false); return }
         let (mic, remote) = audio.takeMeters(now: now)
