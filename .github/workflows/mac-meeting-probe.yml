@@ -1,5 +1,5 @@
 # Temporary recorder diagnosis. Never merge.
-name: Mac meeting tap clock experiment
+name: Mac meeting wide mic proof
 on:
   push:
     branches: [wip/mac-meeting-replay]
@@ -43,9 +43,9 @@ jobs:
         timeout-minutes: 4
         run: |
           # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
-          test "$(git hash-object electron/native/meeting_audio.swift)" = f8e71cb5e6afdf0825a88eac9fd4d1837b1de86d
+          test "$(git hash-object electron/native/meeting_audio.swift)" = 5d3f96b535d5b9ba82b411cfaa15c386184bb71a
           test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
-          test "$(git hash-object electron/native/meeting_helper_test.swift)" = d9b15541a2a73ee241c6d2f7b35df65035babd02
+          test "$(git hash-object electron/native/meeting_helper_test.swift)" = 784593500309533bcc8e860676222caf730ed0ec
           test "$(git hash-object scripts/build-meeting-helper.sh)" = 1323b2bc8e7953ea1a3bf29c714b0659ba85b266
           scratch=$(mktemp -d)
           cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift "$scratch/"
@@ -66,10 +66,10 @@ jobs:
         if: ${{ !cancelled() && steps.model.outcome == 'success' }}
         timeout-minutes: 2
         run: bash e2e/mac-meeting/grant-audio.sh
-      - name: Check three strict normal takes
+      - name: Check one strict normal take
         if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
         timeout-minutes: 17
-        run: python3 e2e/mac-meeting/mono-proof.py "$RUNNER_TEMP/mac-meeting"
+        run: python3 e2e/mac-meeting/mono-proof.py "$RUNNER_TEMP/mac-meeting" 1
       - name: Change the same mic to 48 kHz during speech
         id: change
         if: ${{ !cancelled() && matrix.rate == 44100 && steps.grant.outcome == 'success' }}

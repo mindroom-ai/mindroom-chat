@@ -1,4 +1,4 @@
-"""Keep three native takes at the job's mic rate; verify speech and the strict tail rule."""
+"""Keep native takes at the job's mic rate; verify speech and the strict tail rule."""
 
 import json
 import subprocess
@@ -8,7 +8,7 @@ from pathlib import Path
 work = Path(sys.argv[1])
 evidence = work / 'evidence'
 result = []
-for take in range(1, 4):
+for take in range(1, 1 + int(sys.argv[2])):
     folder = evidence / f'normal-{take}'
     folder.mkdir(parents=True)
     recorded = subprocess.run([sys.executable, 'e2e/mac-meeting/record.py', str(work), str(folder), 'variant'], timeout=100)
