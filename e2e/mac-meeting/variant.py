@@ -18,7 +18,9 @@ def edit(before, after):
 if variant == 'V2':
     edit('kAudioSubTapDriftCompensationKey: true', 'kAudioSubTapDriftCompensationKey: false')
 elif variant == 'V3':
-    edit('''        let remoteSource = try MeetingSource(format, accepting: false)
+    edit('''        guard let format = tapFormat else { throw MeetingAudioError.unavailable }
+        remoteFormat = format
+        let remoteSource = try MeetingSource(format, accepting: false)
         remote = remoteSource
         let spec: [String: Any] = [''', '''        // The experiment deliberately selects an output-only device. Never admit its input streams.
         guard let output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)),
@@ -33,10 +35,11 @@ elif variant == 'V3':
         spec[kAudioAggregateDeviceMainSubDeviceKey] = clockUID
         try check(AudioHardwareCreateAggregateDevice(spec as CFDictionary, &aggregate))
         guard stringProperty(aggregate, kAudioAggregateDevicePropertyMainSubDevice) == clockUID,
-              let inputs = MeetingMicFormat.read(aggregate), inputs.count == 1,
+              let format = tapFormat, let inputs = MeetingMicFormat.read(aggregate), inputs.count == 1,
               let inputFormat = inputs.first, inputFormat.channelCount == format.channelCount
         else { throw MeetingAudioError.unavailable }
         // Decode against the aggregate input actually delivered to our IOProc, not the playback buffers.
+        remoteFormat = format
         let remoteSource = try MeetingSource(inputFormat, accepting: false)
         remote = remoteSource
 ''')

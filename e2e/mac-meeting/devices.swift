@@ -82,3 +82,26 @@ func selectOutput(_ speaker: AudioObjectID?, rate: Double) {
 }
 if CommandLine.arguments.contains("--output-48") { selectOutput(testSpeaker48, rate: 48000) }
 if CommandLine.arguments.contains("--output-44") { selectOutput(testSpeaker, rate: 44100) }
+
+if CommandLine.arguments.contains("--mic-48") {
+    guard let input = testMic else { fatalError("No test mic") }
+    var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var rate: Float64 = 48000
+    let result = AudioObjectSetPropertyData(input, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: rate)), &rate)
+    guard result == noErr else { fatalError("Could not change microphone rate: \(result)") }
+    for _ in 0..<60 {
+        if read(input, kAudioDevicePropertyNominalSampleRate, Float64(0)) == rate {
+            var stream = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
+            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+            if AudioObjectGetPropertyData(input, &streams, 0, nil, &size, &stream) == noErr,
+               read(stream, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription())?.mSampleRate == rate {
+                print("Microphone \(input) nominal and virtual input rate now \(rate)")
+                exit(0)
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    fatalError("Microphone did not expose the requested nominal and stream rates")
+}

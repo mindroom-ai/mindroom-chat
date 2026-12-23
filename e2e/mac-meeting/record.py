@@ -103,13 +103,26 @@ def record(pid, folder, kind):
                 subprocess.run(["sudo", "killall", "coreaudiod"], check=True, timeout=8)
                 result["paused"] = wait_for("session-paused", 12)["paused"]
                 assert result["paused"]
-            elif kind == "switch":
-                wait_for(None, 12)
+            elif kind in ("switch", "mic-rate"):
+                if kind == "mic-rate":
+                    wait_for(None, 10)
+                    # Switch during qualified mic speech when possible, not just between phrases.
+                    deadline = time.monotonic() + 7
+                    hot = 0
+                    while time.monotonic() < deadline and hot < 5:
+                        try:
+                            sample = wait_for("telemetry", max(0.1, deadline - time.monotonic()))
+                        except TimeoutError:
+                            break
+                        hot = hot + 1 if sample["micLevel"] > 0.16 else 0
+                else:
+                    wait_for(None, 12)
                 result["switch_ms"] = clock()
-                switched = subprocess.run([str(work / "devices"), "--output-48"], check=True, capture_output=True, text=True, timeout=8)
+                device_arg = "--mic-48" if kind == "mic-rate" else "--output-48"
+                switched = subprocess.run([str(work / "devices"), device_arg], check=True, capture_output=True, text=True, timeout=8)
                 (folder / "switch.txt").write_text(switched.stdout + switched.stderr)
                 result["switch_done_ms"] = clock()
-                wait_for(None, 14)
+                wait_for(None, 16 if kind == "mic-rate" else 14)
             else:
                 wait_for(None, 6 if kind == "probe" else 20)
             result["stop_ms"] = clock()

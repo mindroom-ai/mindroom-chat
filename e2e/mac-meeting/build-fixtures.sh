@@ -14,7 +14,7 @@ cmake --build "$work/aspl-build" --target libASPL --parallel 4
 driver="$work/Meeting Audio.driver"
 app="$work/Test Meeting.app"
 mkdir -p "$driver/Contents/"{MacOS,Resources} "$app/Contents/"{MacOS,Resources}
-xcrun clang++ -std=c++17 -O2 -DFIXTURE_SAMPLE_RATE="$sample_rate" -bundle "$src/fixture.cpp" -I "$work/libASPL/include" \
+xcrun clang++ -std=c++17 -O2 -DFIXTURE_SAMPLE_RATE="$sample_rate" -DFIXTURE_MIC_RATE_SWITCH="${FIXTURE_MIC_RATE_SWITCH:-0}" -bundle "$src/fixture.cpp" -I "$work/libASPL/include" \
   "$work/aspl-build/libASPL.a" -framework CoreFoundation -framework CoreAudio -o "$driver/Contents/MacOS/MeetingAudio"
 xcrun swiftc "$src/player.swift" -o "$app/Contents/MacOS/TestMeeting"
 
@@ -35,6 +35,9 @@ say -v "$male" -r 155 -o "$work/meeting.aiff" 'The golden otter juggles seven si
 for audio in mic meeting; do
   afconvert -f WAVE -d "LEI16@$sample_rate" -c 1 "$work/$audio.aiff" "$work/$audio.wav"
 done
+if [[ "${FIXTURE_MIC_RATE_SWITCH:-0}" == 1 ]]; then
+  afconvert -f WAVE -d LEI16@48000 -c 1 "$work/mic.aiff" "$work/mic48.wav"
+fi
 python3 - "$work" "$driver" "$app" "$sample_rate" <<'PY'
 import plistlib
 import sys
@@ -56,7 +59,10 @@ for bundle, executable, name, identifier, extension, extra in (
         CFBundleExecutable=executable, CFBundleName=name, CFBundleIdentifier=identifier,
         CFBundlePackageType=extension, CFBundleVersion='1', **extra,
     )))
-for name, bundle, lead in [('mic', driver, 2), ('meeting', app, 1)]:
+tracks = [('mic', driver, 2, rate), ('meeting', app, 1, rate)]
+if (work / 'mic48.wav').exists():
+    tracks.append(('mic48', driver, 2, 48000))
+for name, bundle, lead, rate in tracks:
     with wave.open(str(work / f'{name}.wav'), 'rb') as src:
         assert (src.getnchannels(), src.getsampwidth(), src.getframerate()) == (1, 2, rate)
         speech = src.readframes(src.getnframes())
