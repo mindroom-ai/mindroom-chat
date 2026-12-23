@@ -89,7 +89,7 @@ function AgentStatus({ control, status }: AgentStatusProps) {
               time: formatEndTime(Date.parse(expires_at), hour24Clock, i18n.language),
             })}
             {' · '}
-            <StatusSource status={status} text="setAt" className={css.Line} />
+            <StatusSource status={status} bar />
           </Text>
         </div>
       )}
@@ -108,8 +108,8 @@ function AgentStatus({ control, status }: AgentStatusProps) {
                 disabled={saving}
                 onClick={(event) => run(event.currentTarget)}
               >
-                <Icon src={icon} size="100" className={css.Glyph} aria-hidden />
-                <span className={css.Word}>{label}</span>
+                <Icon src={icon} size="100" className={css.Narrow} aria-hidden />
+                <span className={css.Wide}>{label}</span>
               </KitButton>
             )}
           </IconTooltip>

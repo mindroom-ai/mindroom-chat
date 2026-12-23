@@ -9,6 +9,7 @@ import { useAgentProfile } from '../../subagents/AgentAvatar';
 import { IsolatedText, isolateInSentence } from '../../ui/directional';
 import { InlineAction } from '../../ui/kit/InlineAction';
 import type { PersonalStatus } from './api';
+import * as css from './PersonalStatusBar.css';
 
 /** The agent that set the status, as the room it was set from knows it, and that message. */
 export const useStatusSource = ({ set_by_agent, source_url }: PersonalStatus) => {
@@ -21,24 +22,34 @@ export const useStatusSource = ({ set_by_agent, source_url }: PersonalStatus) =>
 
 type StatusSourceProps = {
   status: PersonalStatus;
-  text: 'setAt' | 'setBy';
-  className?: string;
+  /** In the bar, which leaves out the time where it is narrow. */
+  bar?: boolean;
   onOpen?: () => void;
 };
 
 /** Which agent set the status and when: a link to the message it was set from, where one is known. */
-export function StatusSource({ status, text, className, onOpen }: StatusSourceProps) {
+export function StatusSource({ status, bar, onOpen }: StatusSourceProps) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const { agent, message } = useStatusSource(status);
   const openMessage = useMentionClickHandler(message?.roomIdOrAlias ?? '');
   const name = isolateInSentence(agent.name);
   const time = formatEndTime(Date.parse(status.set_at), hour24Clock, i18n.language);
-  const label = <IsolatedText text={t(`featureUi.personalStatus.${text}`, { name, time })} />;
-  if (!message) return label;
+  const full = <IsolatedText text={t('featureUi.personalStatus.setBy', { name, time })} />;
+  const label = bar ? (
+    <>
+      <span className={css.Wide}>{full}</span>
+      <span className={css.Narrow}>
+        <IsolatedText text={t('featureUi.personalStatus.setShort', { name })} />
+      </span>
+    </>
+  ) : (
+    full
+  );
+  if (!message) return bar ? <span className={css.Line}>{label}</span> : label;
   return (
     <InlineAction
-      className={className}
+      className={bar ? css.Line : undefined}
       aria-label={t('featureUi.personalStatus.openSource', { name: agent.name })}
       data-mention-id={message.roomIdOrAlias}
       data-mention-event-id={message.eventId}

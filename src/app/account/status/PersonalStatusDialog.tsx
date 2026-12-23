@@ -90,7 +90,7 @@ export function PersonalStatusDialog({
           </Text>
           {status?.set_by_agent && (
             <Text as="span" size="T200" priority="300">
-              <StatusSource status={status} text="setBy" onOpen={onClose} />
+              <StatusSource status={status} onOpen={onClose} />
             </Text>
           )}
         </Box>

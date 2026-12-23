@@ -91,7 +91,10 @@ const textField = () =>
 it('names the agent, the text and the end, and Keep saves the same status as the person’s', async () => {
   const { calls, store } = setup(tired);
   await screen.findByRole('button', { name: 'Keep' });
-  expect(bar()?.textContent).toMatch(/Tired.*until \d+:15.*helper, \d+:45/);
+  // The container query shows one of the two texts: with the time, or without where it is narrow.
+  expect(bar()?.textContent).toMatch(
+    /Tired.*until \d+:15.* · Set by helper at \d+:45.*Set by helper/
+  );
   press('Keep');
   await waitFor(() => expect(bar()).toBeNull());
   expect(calls('PUT').map(([, init]) => init?.body)).toEqual([

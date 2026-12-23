@@ -20,6 +20,6 @@ export const Context = style({ display: 'flex', maxInlineSize: '100%', whiteSpac
 export const Failed = style({ color: color.Critical.Main });
 export const Actions = style({ flexShrink: 0, flexWrap: 'nowrap', gap: 0 });
 const wide = '(min-width: 30rem)';
-// A narrow bar keeps the icons, a wide one says the words.
-export const Glyph = style({ '@container': { [wide]: { display: 'none' } } });
-export const Word = style({ display: 'none', '@container': { [wide]: { display: 'inline' } } });
+// A narrow bar keeps the icons and short texts, a wide one says the words.
+export const Narrow = style({ '@container': { [wide]: { display: 'none' } } });
+export const Wide = style({ display: 'none', '@container': { [wide]: { display: 'inline' } } });
