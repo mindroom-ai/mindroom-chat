@@ -86,7 +86,7 @@ const isThreadRowSideband = (event: MatrixEvent, room: Room | undefined) =>
 const indexEvents = (events: MatrixEvent[], indexes = new Map<string, number>()) => {
   events.forEach((event, index) => {
     const id = event.getId();
-    if (id && !indexes.has(id)) indexes.set(id, index);
+    if (id) indexes.set(id, index);
   });
   return indexes;
 };

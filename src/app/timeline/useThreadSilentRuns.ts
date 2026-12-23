@@ -378,17 +378,5 @@ export const projectThreadSilentRuns = (
   const isSkipped = (event: MatrixEvent) =>
     ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
   const view = viewMembershipFolds([], () => false, planSilentRunFolds(events, isSkipped));
-  const projection = projectRoomRows(events, [], view);
-  const foldedRows = new Map(projection.foldedRows);
-  projection.rows.forEach((event, row) => {
-    if (!view.breaks.has(event.getId() ?? '')) return;
-    // The first run's temporary reply comes before the fold, not inside it.
-    for (let i = row - 1; i > rootAt; i -= 1) {
-      const previous = projection.rows[i];
-      const id = previous?.getId();
-      if (!previous || !id || !isSkipped(previous)) break;
-      foldedRows.set(id, row);
-    }
-  });
-  return { ...projection, foldedRows, view };
+  return { ...projectRoomRows(events, [], view), view };
 };

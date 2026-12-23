@@ -711,7 +711,6 @@ describe('silent scheduled audits', () => {
       );
       if (!split) {
         const { threadEventIndexMap: indexes } = result.current;
-        expect(indexes.get('$thinking-1')).toBe(indexes.get('$audit-1'));
         expect(indexes.get('$thinking-2')).toBe(indexes.get('$audit-1'));
       }
     }
