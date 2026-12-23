@@ -89,6 +89,7 @@ type SupplementalInputs = {
   cache: MatrixEvent[];
   live: MatrixEvent[];
   relationIds: Set<string>;
+  cacheRelations: Map<string, MatrixEvent>;
 };
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
@@ -99,6 +100,7 @@ const emptyInputs = (threadId: string): SupplementalInputs => ({
   cache: EMPTY_THREAD_EVENTS,
   live: EMPTY_THREAD_EVENTS,
   relationIds: new Set(),
+  cacheRelations: new Map(),
 });
 
 const belongsInSupplement = (event: MatrixEvent, threadId: string) => {
@@ -407,14 +409,41 @@ export const useThreadRenderState = ({
   }, []);
 
   const publishSupplement = useCallback(
-    (inputs: SupplementalInputs, arrivals: MatrixEvent[] = []) => {
+    (
+      inputs: SupplementalInputs,
+      liveArrivals: MatrixEvent[] = EMPTY_THREAD_EVENTS,
+      cacheArrivals: MatrixEvent[] = EMPTY_THREAD_EVENTS
+    ) => {
       const accepted = acceptedRedactions.current.byTarget;
       const { events, redactedRelations } = projectSupplement(room, inputs, accepted);
       const timelineSets = [threadTimelineSet, roomTimelineSet];
+      const { relationIds, cacheRelations } = inputs;
+      if (cacheArrivals.length) {
+        const seen = new Set(
+          liveArrivals.filter((event) => event.getRelation()).map((event) => event.getId())
+        );
+        for (const event of cacheArrivals) {
+          const id = event.getId();
+          if (!id || relationIds.has(id) || seen.has(id) || accepted.has(id)) continue;
+          const relation = event.getRelation();
+          if (!relation?.event_id || !relation.rel_type) continue;
+          seen.add(id);
+          if (event.isRedacted()) continue;
+          // The room and thread share Relations, which keeps the first object for an ID.
+          const relations = roomTimelineSet.relations.getChildEventsForEvent(
+            relation.event_id,
+            relation.rel_type,
+            event.getType()
+          );
+          if (!relations?.getRelations().some((existing) => existing.getId() === id)) {
+            cacheRelations.set(id, event);
+          }
+        }
+      }
       aggregateCachedRelationEvents(
-        arrivals.filter((event) => !accepted.has(event.getId() ?? '')),
+        [...liveArrivals, ...cacheArrivals].filter((event) => !accepted.has(event.getId() ?? '')),
         timelineSets,
-        inputs.relationIds,
+        relationIds,
         redactedRelations
       );
       // The SDK can also aggregate an unpruned copy of a redacted reaction.
@@ -481,7 +510,7 @@ export const useThreadRenderState = ({
       inputs.live = mergeSupplement(room, expectedThreadId, retain(inputs.live), live);
       inputs.cache = mergeSupplement(room, expectedThreadId, retain(inputs.cache), cached);
       inputsRef.current = inputs;
-      publishSupplement(inputs, [...live, ...cached.filter(canAggregateCacheRelation)]);
+      publishSupplement(inputs, live, cached.filter(canAggregateCacheRelation));
     },
     [openThreadIdRef, publishSupplement, room]
   );
@@ -491,35 +520,28 @@ export const useThreadRenderState = ({
     return subscribeCacheStoreRevocation(engine.sessionId, (roomId) => {
       if (roomId !== undefined && roomId !== room.roomId) return;
       const inputs = inputsRef.current;
-      if (inputs.threadId !== threadId || !inputs.cache.length) return;
+      if (inputs.threadId !== threadId || (!inputs.cache.length && !inputs.cacheRelations.size))
+        return;
       const retainedIds = new Set(inputs.live.map((event) => event.getId()));
-      for (const event of inputs.cache) {
-        const id = event.getId();
+      for (const [id, event] of inputs.cacheRelations) {
+        if (retainedIds.has(id) || findPlacedEvent(room, id)) continue;
         const relation = event.getRelation();
-        if (
-          !id ||
-          !relation?.event_id ||
-          !relation.rel_type ||
-          !canAggregateCacheRelation(event) ||
-          retainedIds.has(id) ||
-          findPlacedEvent(room, id)
-        )
-          continue;
-        for (const set of new Set([threadTimelineSet, roomTimelineSet])) {
-          const relations = set?.relations.getChildEventsForEvent(
+        if (relation?.event_id && relation.rel_type) {
+          const relations = roomTimelineSet.relations.getChildEventsForEvent(
             relation.event_id,
             relation.rel_type,
             event.getType()
           );
-          // Relations removes by object identity, not by ID shared with an SDK copy.
+          // A later cache copy can win the render projection without replacing this object.
           void relations?.removeEvent(event);
         }
         inputs.relationIds.delete(id);
       }
+      inputs.cacheRelations.clear();
       inputs.cache = EMPTY_THREAD_EVENTS;
       publishSupplement(inputs, inputs.live);
     });
-  }, [engine, publishSupplement, room, roomTimelineSet, threadId, threadTimelineSet]);
+  }, [engine, publishSupplement, room, roomTimelineSet, threadId]);
 
   useLayoutEffect(
     () =>

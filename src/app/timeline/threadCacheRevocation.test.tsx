@@ -425,6 +425,7 @@ it('cleans up the cached reaction it actually added, not an independent same-ID 
   set.relations.aggregateChildEvent(independent, set);
   const view = await mount(null);
   act(() => view.appendCached([cached, reaction('$independent')]));
+  act(() => view.appendCached([reaction('$cached')]));
   const relations = () =>
     set.relations
       .getChildEventsForEvent(threadId, RelationType.Annotation, EventType.Reaction)
