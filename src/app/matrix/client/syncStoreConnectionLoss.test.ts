@@ -104,6 +104,66 @@ describe('Matrix sync store after an IndexedDB failure', () => {
     expect(await reader.getOutOfBandMembers(roomId)).toBeNull();
   };
 
+  const failStartupReads = (failure: 'abort' | 'close' | 'unreadable', count: number) => {
+    const openCursor = IDBObjectStore.prototype.openCursor;
+    let syncReads = 0;
+    const cursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['openCursor']>
+    ) {
+      if (this.name !== 'sync' || ++syncReads > count) return openCursor.apply(this, args);
+      if (failure === 'abort') {
+        const request = openCursor.apply(this, args);
+        this.transaction.abort();
+        return request;
+      }
+      if (failure === 'close') {
+        forceCloseDatabase(this.transaction.db);
+        throw new DOMException('Connection lost', 'UnknownError');
+      }
+      throw new DOMException('The stored record cannot be read', 'NotReadableError');
+    });
+    return { cursor, syncReads: () => syncReads };
+  };
+
+  it.each(['abort', 'close', 'unreadable'] as const)(
+    'reopens without clearing if the first startup read fails (%s)',
+    async (failure) => {
+      await savedStore();
+      const remove = vi.spyOn(indexedDB, 'deleteDatabase');
+      const { syncReads } = failStartupReads(failure, 1);
+
+      expect(await persistedToken()).toBe('saved');
+      expect(syncReads()).toBe(2);
+      expect(remove).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['abort', 'close'] as const)(
+    'preserves the cache if the reopened connection also cannot read it (%s)',
+    async (failure) => {
+      await savedStore();
+      const remove = vi.spyOn(indexedDB, 'deleteDatabase');
+      const { cursor, syncReads } = failStartupReads(failure, 2);
+
+      await expect(startStore()).rejects.toThrow();
+      expect(syncReads()).toBe(2);
+      expect(remove).not.toHaveBeenCalled();
+      cursor.mockRestore();
+      expect(await persistedToken()).toBe('saved');
+    }
+  );
+
+  it('clears a record that is still unreadable on a fresh connection', async () => {
+    await savedStore();
+    const remove = vi.spyOn(indexedDB, 'deleteDatabase');
+    const { syncReads } = failStartupReads('unreadable', 2);
+
+    expect(await persistedToken()).toBeUndefined();
+    expect(syncReads()).toBe(3);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it('settles a save whose commit is aborted by a lost connection', async () => {
     const store = await savedStore();
 
