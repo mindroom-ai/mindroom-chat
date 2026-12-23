@@ -4,7 +4,6 @@ import base64
 import json
 import math
 import os
-from pathlib import Path
 import queue
 import signal
 import struct
@@ -13,6 +12,7 @@ import sys
 import threading
 import time
 import wave
+from pathlib import Path
 
 RATE, WINDOW_MS = 16000, 50
 FRAMES = RATE * WINDOW_MS // 1000
@@ -91,7 +91,7 @@ def record(work, evidence, player):
                     stretches[lane].append((event['startedAtMs'], path))
                     event['file'] = path.name
                 print(json.dumps(dict(event, observedAtMs=wall)), file=log, flush=True)
-                assert not event.get('errorCode') and event_type not in {
+                assert event.get('errorCode') is None and event_type not in {
                     'capture-error', 'session-paused', 'prompt-dismissed',
                 }, json.dumps(event)
                 assert event_type != 'session-ended' or kind == event_type, json.dumps(event)
