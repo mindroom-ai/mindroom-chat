@@ -274,7 +274,7 @@ describe('initClient', () => {
           '!joined:example.com': {
             summary: { 'm.heroes': [] },
             state: { events: [name] },
-            'state_after': { events: [name, topic] },
+            state_after: { events: [name, topic] },
             timeline: { events: [topic], prev_batch: 'older-batch' },
             ephemeral: { events: [] },
             account_data: { events: [] },

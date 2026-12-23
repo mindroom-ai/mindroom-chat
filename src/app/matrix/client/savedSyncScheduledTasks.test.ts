@@ -116,9 +116,10 @@ describe('dropSettledScheduledTasks', () => {
       'legacy-🌱',
       'pending',
     ]);
-    expect(
-      stateKeysOf(room?.['state_after']?.events, MINDROOM_SCHEDULED_TASK_EVENT)
-    ).toEqual(['legacy-🌱', 'pending']);
+    expect(stateKeysOf(room?.['state_after']?.events, MINDROOM_SCHEDULED_TASK_EVENT)).toEqual([
+      'legacy-🌱',
+      'pending',
+    ]);
     expect(stateKeysOf(room?.state?.events, slot.type)).toEqual([
       'v1:1753hxDAa4oSMUeD',
       slot.state_key,

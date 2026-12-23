@@ -705,9 +705,7 @@ describe('an edit redacted from a bundle, after a reload', () => {
     // An offline reload: the SDK replays the saved timeline after setting the state after it.
     const saved = accumulator.getJSON(true).roomsData.join[ROOM]!;
     const reloaded = new Room(ROOM, sdk, ME, { timelineSupport: true });
-    reloaded
-      .getLiveTimeline()
-      .initialiseState(saved['state_after']!.events.map(map));
+    reloaded.getLiveTimeline().initialiseState(saved['state_after']!.events.map(map));
     await reloaded.addLiveEvents(saved.timeline.events.map(map), {
       addToState: false,
       fromCache: true,
@@ -780,9 +778,7 @@ describe('a redacted message, after a reload', () => {
     const saved = accumulator.getJSON(true).roomsData.join[ROOM]!;
     sdk.store.removeRoom(ROOM);
     const reloaded = new Room(ROOM, sdk, ME, { timelineSupport: true });
-    reloaded
-      .getLiveTimeline()
-      .initialiseState(saved['state_after']!.events.map(map));
+    reloaded.getLiveTimeline().initialiseState(saved['state_after']!.events.map(map));
     await reloaded.addLiveEvents(saved.timeline.events.map(map), {
       addToState: false,
       fromCache: true,

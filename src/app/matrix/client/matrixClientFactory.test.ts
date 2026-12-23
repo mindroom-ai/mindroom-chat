@@ -214,7 +214,7 @@ describe('createMatrixClient message sends', () => {
         return Promise.resolve();
       })
       .mockRejectedValueOnce(new Error('Could not encrypt'));
-    mx['cryptoBackend'] = { encryptEvent } as unknown as CryptoBackend;
+    mx['cryptoBackend'] = { encryptEvent } as CryptoBackend;
 
     const one = send('txn-one', 'one');
     const two = send('txn-two', 'two');
@@ -270,6 +270,7 @@ describe('createMatrixClient message sends', () => {
         {
           msgtype: MsgType.Text,
           body: 'edit',
+          'm.new_content': { msgtype: MsgType.Text, body: 'edit' },
           'm.relates_to': { rel_type: RelationType.Replace, event_id: '~unsent' },
         },
         'txn-edit'
