@@ -415,6 +415,41 @@ describe('createMatrixClient message sends', () => {
     expect(await second.outcome).toEqual({ event_id: '$second' });
   });
 
+  it('returns the event ID when /sync confirms a send during its retry encryption lookup', async () => {
+    const { mx, room, send, requestPaths } = setup(['offline', 'offline']);
+    let finishLookup!: (encrypted: boolean) => void;
+    const lookup = new Promise<boolean>((resolve) => {
+      finishLookup = resolve;
+    });
+    const isEncryptionEnabledInRoom = vi
+      .fn<CryptoBackend['isEncryptionEnabledInRoom']>()
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(lookup);
+    const backend: Pick<CryptoBackend, 'isEncryptionEnabledInRoom'> = { isEncryptionEnabledInRoom };
+    mx['cryptoBackend'] = backend as CryptoBackend;
+
+    const { outcome, event } = send();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(isEncryptionEnabledInRoom).toHaveBeenCalledTimes(2);
+    expect(requestPaths()).toHaveLength(1);
+
+    // The first PUT arrived. Confirm it while the retry is waiting for the room lookup.
+    await receiveFromSync(room, 'txn-1', '$received');
+    expect(event.getId()).toBe('$received');
+    finishLookup(false);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Even if the retry's response is lost too, /sync confirmed the send.
+    expect(await outcome).toEqual({ event_id: '$received' });
+    const paths = requestPaths();
+    expect(paths.length).toBeLessThanOrEqual(2);
+    expect(new Set(paths)).toEqual(
+      new Set(['/_matrix/client/v3/rooms/!room%3Aexample.org/send/m.room.message/txn-1'])
+    );
+    expect(event.status).toBeNull();
+    expect(room.getLiveTimeline().getEvents()).toEqual([event]);
+  });
+
   it.each([
     ['on its last attempt', ['offline', 'offline', 'offline', 'offline'], 30_000, 0],
     ['after the retry window', [], 0, TWO_HOURS_MS],

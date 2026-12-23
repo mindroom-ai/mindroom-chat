@@ -127,7 +127,7 @@ index 21f5e57..25a2bbe 100644
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index b99360d..93cd3ca 100644
+index b99360d..315f93e 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -331,7 +331,23 @@ index b99360d..93cd3ca 100644
      if (!this.clientRunning) return; // already stopped
  
      this.logger.debug("stopping MatrixClient");
-@@ -2042,6 +2125,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -2025,12 +2108,13 @@ export class MatrixClient extends TypedEventEmitter {
+    */
+   async encryptAndSendEventHttpRequest(room, event, queryDict) {
+     this.assertNoLocalEchoReference(event);
++    const eventId = event.getId();
+     let cancelled;
+-    this.eventsBeingEncrypted.add(event.getId());
++    this.eventsBeingEncrypted.add(eventId);
+     try {
+       await this.encryptEventIfNeeded(event, room ?? undefined);
+     } finally {
+-      cancelled = !this.eventsBeingEncrypted.delete(event.getId());
++      cancelled = !this.eventsBeingEncrypted.delete(eventId);
+     }
+     if (cancelled) {
+       // cancelled via MatrixClient::cancelPendingEvent
+@@ -2042,6 +2126,7 @@ export class MatrixClient extends TypedEventEmitter {
      if (event.status === EventStatus.ENCRYPTING) {
        this.updatePendingEventStatus(room, event, EventStatus.SENDING);
      }
@@ -339,7 +355,7 @@ index b99360d..93cd3ca 100644
      const res = await this.sendEventHttpRequest(event, queryDict);
      // ensure we update pending event before the next scheduler run so that any listeners to event id
      // updates on the synchronous event emitter get a chance to run first.
-@@ -3514,21 +3598,24 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3514,21 +3599,24 @@ export class MatrixClient extends TypedEventEmitter {
      // We start with the last event, since that's the point at which we have known state.
      // events_after is already backwards; events_before is forwards.
      ...res.events_after.reverse().map(mapper), event, ...res.events_before.map(mapper)];
@@ -371,7 +387,7 @@ index b99360d..93cd3ca 100644
      unknownRelations.forEach(event => timelineSet.relations.aggregateChildEvent(event));
  
      // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
-@@ -3571,31 +3658,40 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3571,31 +3659,40 @@ export class MatrixClient extends TypedEventEmitter {
            from: res.end,
            recurse: recurse || undefined
          });
@@ -421,7 +437,7 @@ index b99360d..93cd3ca 100644
  
          // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
          // timeline) - so check the room's index again. On the other hand, there's no guarantee the event ended up
-@@ -3636,12 +3732,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3636,12 +3733,14 @@ export class MatrixClient extends TypedEventEmitter {
          // summaries.
          const timeline = timelineSet.getLiveTimeline();
          timeline.getState(EventTimeline.BACKWARDS).setUnknownStateEvents(res.state.map(mapper));
@@ -439,7 +455,7 @@ index b99360d..93cd3ca 100644
          timeline.setPaginationToken(null, Direction.Forward);
          this.processAggregatedTimelineEvents(timelineSet.room, events);
          return timeline;
-@@ -3792,10 +3890,19 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3792,10 +3891,19 @@ export class MatrixClient extends TypedEventEmitter {
     *    events and we reached either end of the timeline; else true.
     */
    paginateEventTimeline(eventTimeline, opts) {
@@ -462,7 +478,7 @@ index b99360d..93cd3ca 100644
  
      // TODO: we should implement a backoff (as per scrollback()) to deal more
      // nicely with HTTP errors.
-@@ -3808,6 +3915,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3808,6 +3916,7 @@ export class MatrixClient extends TypedEventEmitter {
      }
      const dir = backwards ? EventTimeline.BACKWARDS : EventTimeline.FORWARDS;
      const token = eventTimeline.getPaginationToken(dir);
@@ -470,7 +486,7 @@ index b99360d..93cd3ca 100644
      const pendingRequest = eventTimeline.paginationRequests[dir];
      if (pendingRequest) {
        // already a request in progress - return the existing promise
-@@ -3826,6 +3934,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3826,6 +3935,7 @@ export class MatrixClient extends TypedEventEmitter {
          params.from = token;
        }
        promise = this.http.authedRequest(Method.Get, path, params).then(async res => {
@@ -478,7 +494,7 @@ index b99360d..93cd3ca 100644
          const token = res.next_token;
          const matrixEvents = [];
          res.notifications = res.notifications.filter(noUnsafeEventProps);
-@@ -3842,7 +3951,6 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3842,7 +3952,6 @@ export class MatrixClient extends TypedEventEmitter {
  
          // No need to partition events for threads here, everything lives
          // in the notification timeline set
@@ -486,7 +502,7 @@ index b99360d..93cd3ca 100644
          timelineSet.addEventsToTimeline(matrixEvents, backwards, false, eventTimeline, token);
          this.processAggregatedTimelineEvents(timelineSet.room, matrixEvents);
  
-@@ -3865,17 +3973,21 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3865,17 +3974,21 @@ export class MatrixClient extends TypedEventEmitter {
          throw new Error("Cannot paginate threads forwards without server-side support for MSC 3715");
        }
        promise = this.createThreadListMessagesRequest(eventTimeline.getRoomId(), token, opts.limit, dir, threadListType, eventTimeline.getFilter()).then(res => {
@@ -512,7 +528,7 @@ index b99360d..93cd3ca 100644
  
          // if we've hit the end of the timeline, we need to stop trying to
          // paginate. We need to keep the 'forwards' token though, to make sure
-@@ -3893,40 +4005,57 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3893,40 +4006,57 @@ export class MatrixClient extends TypedEventEmitter {
        if (!room) {
          throw new Error("Unknown room " + eventTimeline.getRoomId());
        }
@@ -579,7 +595,7 @@ index b99360d..93cd3ca 100644
        }).finally(() => {
          eventTimeline.paginationRequests[dir] = null;
        });
-@@ -3936,6 +4065,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3936,6 +4066,7 @@ export class MatrixClient extends TypedEventEmitter {
          throw new Error("Unknown room " + eventTimeline.getRoomId());
        }
        promise = this.createMessagesRequest(eventTimeline.getRoomId(), token, opts.limit, dir, eventTimeline.getFilter()).then(res => {
@@ -587,7 +603,7 @@ index b99360d..93cd3ca 100644
          if (res.state) {
            const roomState = eventTimeline.getState(dir);
            const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -3943,12 +4073,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3943,12 +4074,11 @@ export class MatrixClient extends TypedEventEmitter {
          }
          const token = res.end;
          const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
@@ -601,7 +617,7 @@ index b99360d..93cd3ca 100644
          this.processAggregatedTimelineEvents(room, timelineEvents);
          this.processThreadRoots(room, timelineEvents.filter(it => it.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)), false);
          unknownRelations.forEach(event => room.relations.aggregateChildEvent(event));
-@@ -3957,10 +4086,10 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3957,10 +4087,10 @@ export class MatrixClient extends TypedEventEmitter {
          // if we've hit the end of the timeline, we need to stop trying to
          // paginate. We need to keep the 'forwards' token though, to make sure
          // we can recover from gappy syncs.
@@ -614,7 +630,7 @@ index b99360d..93cd3ca 100644
        }).finally(() => {
          eventTimeline.paginationRequests[dir] = null;
        });
-@@ -4448,11 +4577,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4448,11 +4578,11 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to a Filter object.
     * @returns Rejects: with an error response.
     */
@@ -628,7 +644,7 @@ index b99360d..93cd3ca 100644
        // persist the filter
        const filter = Filter.fromJson(this.credentials.userId, response.filter_id, content);
        this.store.storeFilter(filter);
-@@ -4469,7 +4598,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4469,7 +4599,7 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves: a Filter object
     * @returns Rejects: with an error response.
     */
@@ -637,7 +653,7 @@ index b99360d..93cd3ca 100644
      if (allowCached) {
        const filter = this.store.getFilter(userId, filterId);
        if (filter) {
-@@ -4480,7 +4609,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4480,7 +4610,7 @@ export class MatrixClient extends TypedEventEmitter {
        $userId: userId,
        $filterId: filterId
      });
@@ -646,7 +662,7 @@ index b99360d..93cd3ca 100644
        // persist the filter
        const filter = Filter.fromJson(userId, filterId, response);
        this.store.storeFilter(filter);
-@@ -4491,13 +4620,13 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4491,13 +4621,13 @@ export class MatrixClient extends TypedEventEmitter {
    /**
     * @returns Filter ID
     */
@@ -662,7 +678,7 @@ index b99360d..93cd3ca 100644
          if (existingFilter) {
            const oldDef = existingFilter.getDefinition();
            const newDef = filter.getDefinition();
-@@ -4529,7 +4658,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4529,7 +4659,7 @@ export class MatrixClient extends TypedEventEmitter {
      }
  
      // create a new filter
@@ -671,7 +687,7 @@ index b99360d..93cd3ca 100644
      this.store.setFilterIdByName(filterName, createdFilter.filterId);
      return createdFilter.filterId;
    }
-@@ -4937,18 +5066,27 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4937,18 +5067,27 @@ export class MatrixClient extends TypedEventEmitter {
      if (this.serverVersionsPromise) {
        return this.serverVersionsPromise;
      }
@@ -706,7 +722,7 @@ index b99360d..93cd3ca 100644
      return serverVersions;
    }
  
-@@ -4994,27 +5132,30 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4994,27 +5133,30 @@ export class MatrixClient extends TypedEventEmitter {
      return unstableFeatures && !!unstableFeatures[`io.element.e2ee_forced.${versionsPresetName}`];
    }
    async doesServerSupportThread() {
@@ -758,7 +774,7 @@ index b99360d..93cd3ca 100644
    }
  
    /**
-@@ -5061,7 +5202,10 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5061,7 +5203,10 @@ export class MatrixClient extends TypedEventEmitter {
      dir: Direction.Backward
    }) {
      const fetchedEventType = eventType ? this.getEncryptedIfNeededEventType(roomId, eventType) : null;
@@ -770,7 +786,7 @@ index b99360d..93cd3ca 100644
      const mapper = this.getEventMapper();
      const originalEvent = eventResult ? mapper(eventResult) : undefined;
      let events = result.chunk.map(mapper);
-@@ -5538,7 +5682,12 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5538,7 +5683,12 @@ export class MatrixClient extends TypedEventEmitter {
    fetchRelations(roomId, eventId, relationType, eventType, opts = {
      dir: Direction.Backward
    }) {
@@ -784,7 +800,7 @@ index b99360d..93cd3ca 100644
      if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
        params = replaceParam("dir", "org.matrix.msc3715.dir", params);
      }
-@@ -5564,7 +5713,9 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5564,7 +5714,9 @@ export class MatrixClient extends TypedEventEmitter {
        $eventType: eventType
      });
      return this.http.authedRequest(Method.Get, path, undefined, undefined, {
@@ -795,7 +811,7 @@ index b99360d..93cd3ca 100644
      });
    }
  
-@@ -5585,12 +5736,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5585,12 +5737,14 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to an object containing the event.
     * @returns Rejects: with an error response.
     */
@@ -812,7 +828,7 @@ index b99360d..93cd3ca 100644
    }
  
    /**
-@@ -5683,7 +5836,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5683,7 +5837,8 @@ export class MatrixClient extends TypedEventEmitter {
      if (stateKey !== undefined) {
        path = utils.encodeUri(path + "/$stateKey", pathParams);
      }
@@ -822,7 +838,7 @@ index b99360d..93cd3ca 100644
    }
    async encryptStateEventIfNeeded(event, room) {
      if (!this.enableEncryptedStateEvents) {
-@@ -5798,7 +5952,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5798,7 +5953,7 @@ export class MatrixClient extends TypedEventEmitter {
          limit,
          since
        } = _ref2,
@@ -831,7 +847,7 @@ index b99360d..93cd3ca 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
-@@ -6391,8 +6545,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -6391,8 +6546,8 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to the push rules.
     * @returns Rejects: with an error response.
     */
@@ -842,7 +858,7 @@ index b99360d..93cd3ca 100644
        this.setPushRules(rules);
        return this.pushRules;
      });
-@@ -7348,7 +7502,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
+@@ -7348,7 +7503,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
    // if it's actually read. We therefore skip anything that isn't in the room. This isn't
    // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
    // remove this workaround.
@@ -6633,7 +6649,7 @@ index aa04137..f403bb1 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 693c291..7fed2b8 100644
+index 693c291..951f40e 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -6865,7 +6881,23 @@ index 693c291..7fed2b8 100644
  
          if (!this.clientRunning) return; // already stopped
  
-@@ -3145,6 +3231,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -3126,12 +3212,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+     ): Promise<ISendEventResponse | null> {
+         this.assertNoLocalEchoReference(event);
+ 
++        const eventId = event.getId()!;
+         let cancelled: boolean;
+-        this.eventsBeingEncrypted.add(event.getId()!);
++        this.eventsBeingEncrypted.add(eventId);
+         try {
+             await this.encryptEventIfNeeded(event, room ?? undefined);
+         } finally {
+-            cancelled = !this.eventsBeingEncrypted.delete(event.getId()!);
++            cancelled = !this.eventsBeingEncrypted.delete(eventId);
+         }
+ 
+         if (cancelled) {
+@@ -3145,6 +3232,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              this.updatePendingEventStatus(room, event, EventStatus.SENDING);
          }
  
@@ -6873,7 +6905,7 @@ index 693c291..7fed2b8 100644
          const res = await this.sendEventHttpRequest(event, queryDict);
          // ensure we update pending event before the next scheduler run so that any listeners to event id
          // updates on the synchronous event emitter get a chance to run first.
-@@ -4985,21 +5072,25 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -4985,21 +5073,25 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              ...res.events_before.map(mapper),
          ];
  
@@ -6905,7 +6937,7 @@ index 693c291..7fed2b8 100644
          unknownRelations.forEach((event) => timelineSet.relations.aggregateChildEvent(event));
  
          // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
-@@ -5056,6 +5147,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5056,6 +5148,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      null,
                      { dir: Direction.Forward, from: res.end, recurse: recurse || undefined },
                  );
@@ -6916,7 +6948,7 @@ index 693c291..7fed2b8 100644
                  const events = [
                      // Order events from most recent to oldest (reverse-chronological).
                      // We start with the last event, since that's the point at which we have known state.
-@@ -5065,27 +5160,34 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5065,27 +5161,34 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      ...resOlder.chunk.filter(getRelationsThreadFilter(thread.id)).map(mapper),
                  ];
  
@@ -6959,7 +6991,7 @@ index 693c291..7fed2b8 100644
  
                  // There is no guarantee that the event ended up in "timeline" (we might have switched to a neighbouring
                  // timeline) - so check the room's index again. On the other hand, there's no guarantee the event ended up
-@@ -5135,12 +5237,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5135,12 +5238,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  const timeline = timelineSet.getLiveTimeline();
                  timeline.getState(EventTimeline.BACKWARDS)!.setUnknownStateEvents(res.state.map(mapper));
  
@@ -6977,7 +7009,7 @@ index 693c291..7fed2b8 100644
                  timeline.setPaginationToken(null, Direction.Forward);
                  this.processAggregatedTimelineEvents(timelineSet.room, events);
  
-@@ -5337,10 +5441,20 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5337,10 +5442,20 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       *    events and we reached either end of the timeline; else true.
       */
      public paginateEventTimeline(eventTimeline: EventTimeline, opts: IPaginateOpts): Promise<boolean> {
@@ -7001,7 +7033,7 @@ index 693c291..7fed2b8 100644
  
          // TODO: we should implement a backoff (as per scrollback()) to deal more
          // nicely with HTTP errors.
-@@ -5356,6 +5470,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5356,6 +5471,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          const dir = backwards ? EventTimeline.BACKWARDS : EventTimeline.FORWARDS;
  
          const token = eventTimeline.getPaginationToken(dir);
@@ -7009,7 +7041,7 @@ index 693c291..7fed2b8 100644
          const pendingRequest = eventTimeline.paginationRequests[dir];
  
          if (pendingRequest) {
-@@ -5381,6 +5496,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5381,6 +5497,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              promise = this.http
                  .authedRequest<INotificationsResponse>(Method.Get, path, params)
                  .then(async (res) => {
@@ -7017,7 +7049,7 @@ index 693c291..7fed2b8 100644
                      const token = res.next_token;
                      const matrixEvents: MatrixEvent[] = [];
  
-@@ -5400,7 +5516,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5400,7 +5517,6 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
  
                      // No need to partition events for threads here, everything lives
                      // in the notification timeline set
@@ -7025,7 +7057,7 @@ index 693c291..7fed2b8 100644
                      timelineSet.addEventsToTimeline(matrixEvents, backwards, false, eventTimeline, token);
                      this.processAggregatedTimelineEvents(timelineSet.room, matrixEvents);
  
-@@ -5434,6 +5549,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5434,6 +5550,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  eventTimeline.getFilter(),
              )
                  .then((res) => {
@@ -7033,7 +7065,7 @@ index 693c291..7fed2b8 100644
                      if (res.state) {
                          const roomState = eventTimeline.getState(dir)!;
                          const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -5441,12 +5557,15 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5441,12 +5558,15 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      }
  
                      const token = res.end;
@@ -7053,7 +7085,7 @@ index 693c291..7fed2b8 100644
  
                      // if we've hit the end of the timeline, we need to stop trying to
                      // paginate. We need to keep the 'forwards' token though, to make sure
-@@ -5466,14 +5585,17 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5466,14 +5586,17 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  throw new Error("Unknown room " + eventTimeline.getRoomId());
              }
  
@@ -7071,7 +7103,7 @@ index 693c291..7fed2b8 100644
                      const mapper = this.getEventMapper();
                      const matrixEvents = res.chunk
                          .filter(noUnsafeEventProps)
-@@ -5483,6 +5605,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5483,6 +5606,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      // Process latest events first
                      for (const event of matrixEvents.slice().reverse()) {
                          await thread?.processEvent(event);
@@ -7079,7 +7111,7 @@ index 693c291..7fed2b8 100644
                          const sender = event.getSender()!;
                          if (!backwards || thread?.getEventReadUpTo(sender) === null) {
                              room.addLocalEchoReceipt(sender, event, ReceiptType.Read);
-@@ -5491,23 +5614,31 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5491,23 +5615,31 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
  
                      const newToken = res.next_batch;
  
@@ -7121,7 +7153,7 @@ index 693c291..7fed2b8 100644
                  })
                  .finally(() => {
                      eventTimeline.paginationRequests[dir] = null;
-@@ -5526,6 +5657,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5526,6 +5658,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                  eventTimeline.getFilter(),
              )
                  .then((res) => {
@@ -7129,7 +7161,7 @@ index 693c291..7fed2b8 100644
                      if (res.state) {
                          const roomState = eventTimeline.getState(dir)!;
                          const stateEvents = res.state.filter(noUnsafeEventProps).map(this.getEventMapper());
-@@ -5534,14 +5666,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5534,14 +5667,13 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      const token = res.end;
                      const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
  
@@ -7145,7 +7177,7 @@ index 693c291..7fed2b8 100644
                      this.processAggregatedTimelineEvents(room, timelineEvents);
                      this.processThreadRoots(
                          room,
-@@ -5555,10 +5686,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -5555,10 +5687,10 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
                      // if we've hit the end of the timeline, we need to stop trying to
                      // paginate. We need to keep the 'forwards' token though, to make sure
                      // we can recover from gappy syncs.
@@ -7158,7 +7190,7 @@ index 693c291..7fed2b8 100644
                  })
                  .finally(() => {
                      eventTimeline.paginationRequests[dir] = null;
-@@ -6125,11 +6256,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6125,11 +6257,14 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to a Filter object.
       * @returns Rejects: with an error response.
       */
@@ -7175,7 +7207,7 @@ index 693c291..7fed2b8 100644
              // persist the filter
              const filter = Filter.fromJson(this.credentials.userId, response.filter_id, content);
              this.store.storeFilter(filter);
-@@ -6146,7 +6280,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6146,7 +6281,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves: a Filter object
       * @returns Rejects: with an error response.
       */
@@ -7189,7 +7221,7 @@ index 693c291..7fed2b8 100644
          if (allowCached) {
              const filter = this.store.getFilter(userId, filterId);
              if (filter) {
-@@ -6159,7 +6298,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6159,7 +6299,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              $filterId: filterId,
          });
  
@@ -7198,7 +7230,7 @@ index 693c291..7fed2b8 100644
              // persist the filter
              const filter = Filter.fromJson(userId, filterId, response);
              this.store.storeFilter(filter);
-@@ -6170,14 +6309,18 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6170,14 +6310,18 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
      /**
       * @returns Filter ID
       */
@@ -7219,7 +7251,7 @@ index 693c291..7fed2b8 100644
                  if (existingFilter) {
                      const oldDef = existingFilter.getDefinition();
                      const newDef = filter.getDefinition();
-@@ -6211,7 +6354,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6211,7 +6355,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          }
  
          // create a new filter
@@ -7228,7 +7260,7 @@ index 693c291..7fed2b8 100644
  
          this.store.setFilterIdByName(filterName, createdFilter.filterId);
          return createdFilter.filterId!;
-@@ -6705,20 +6848,30 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6705,20 +6849,30 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
              return this.serverVersionsPromise;
          }
  
@@ -7265,7 +7297,7 @@ index 693c291..7fed2b8 100644
  
          return serverVersions;
      }
-@@ -6771,37 +6924,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6771,37 +6925,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          list: FeatureSupport;
          fwdPagination: FeatureSupport;
      }> {
@@ -7323,7 +7355,7 @@ index 693c291..7fed2b8 100644
      }
  
      /**
-@@ -6858,7 +7002,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6858,7 +7003,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
      }> {
          const fetchedEventType = eventType ? this.getEncryptedIfNeededEventType(roomId, eventType) : null;
          const [eventResult, result] = await Promise.all([
@@ -7332,7 +7364,7 @@ index 693c291..7fed2b8 100644
              this.fetchRelations(roomId, eventId, relationType, fetchedEventType, opts),
          ]);
          const mapper = this.getEventMapper();
-@@ -7373,7 +7517,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7373,7 +7518,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          eventType?: EventType | string | null,
          opts: IRelationsRequestOpts = { dir: Direction.Backward },
      ): Promise<IRelationsResponse> {
@@ -7342,7 +7374,7 @@ index 693c291..7fed2b8 100644
          if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
              params = replaceParam("dir", "org.matrix.msc3715.dir", params);
          }
-@@ -7402,6 +7547,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7402,6 +7548,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          });
          return this.http.authedRequest(Method.Get, path, undefined, undefined, {
              prefix: ClientPrefix.V1,
@@ -7351,7 +7383,7 @@ index 693c291..7fed2b8 100644
          });
      }
  
-@@ -7420,12 +7567,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7420,12 +7568,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to an object containing the event.
       * @returns Rejects: with an error response.
       */
@@ -7373,7 +7405,7 @@ index 693c291..7fed2b8 100644
      }
  
      /**
-@@ -7533,7 +7687,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7533,7 +7688,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          if (stateKey !== undefined) {
              path = utils.encodeUri(path + "/$stateKey", pathParams);
          }
@@ -7383,7 +7415,7 @@ index 693c291..7fed2b8 100644
      }
  
      private async encryptStateEventIfNeeded(event: MatrixEvent, room?: Room): Promise<void> {
-@@ -8298,8 +8453,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8298,8 +8454,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -7394,7 +7426,7 @@ index 693c291..7fed2b8 100644
              this.setPushRules(rules);
              return this.pushRules!;
          });
-@@ -9436,7 +9591,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
+@@ -9436,7 +9592,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
      // if it's actually read. We therefore skip anything that isn't in the room. This isn't
      // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
      // remove this workaround.
