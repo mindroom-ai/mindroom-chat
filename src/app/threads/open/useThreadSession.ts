@@ -403,6 +403,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const debugTraceId =
           ports.debugTraceId ?? createTimelineDebugTrace('thread-open', openRoute.roomId, threadId);
         const runtime = { ...ports, debugTraceId };
+        const reopeningThread = runtimeRef.current !== undefined;
         runtimeRef.current = runtime;
         const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
@@ -492,9 +493,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           },
         });
         const resetForOpen = () => reset(firstPaint.held, true);
-        // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
-        // state is not part of the click and can render without blocking the slide.
-        if (firstPaint.held) resetForOpen();
+        // Hold first paint urgently. On a reopen, render-time virtualizer options must not
+        // expose a shorter uncommitted list that attributes row measurements to the wrong keys.
+        if (firstPaint.held || reopeningThread) resetForOpen();
         else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
         const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
