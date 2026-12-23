@@ -1,6 +1,7 @@
 """Record one native consented take and check the helper's PCM, not its meters."""
 
 import base64
+import contextlib
 import json
 import math
 import os
@@ -32,10 +33,8 @@ def check_lane(lane, stretches, start_ms, stop_ms):
     for at, path in stretches:
         with wave.open(str(path), 'rb') as wav:
             assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (RATE, 1, 2), path
-            while raw := wav.readframes(FRAMES):
+            while len(raw := wav.readframes(FRAMES)) == FRAMES * 2:
                 at += WINDOW_MS
-                if len(raw) != FRAMES * 2:
-                    break
                 pcm = struct.unpack(f'<{FRAMES}h', raw)
                 energy = sum(x * x for x in pcm)
                 if energy < FRAMES * 328**2:
@@ -148,10 +147,8 @@ def main():
     try:
         record(work, evidence, player)
     finally:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(player, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
 
 
 if __name__ == '__main__':

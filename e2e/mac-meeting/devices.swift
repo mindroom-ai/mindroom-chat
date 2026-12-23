@@ -8,7 +8,9 @@ func select(_ uid: String, as selector: AudioObjectPropertySelector, rate: Doubl
     var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
         mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     var device = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
-    let lookup = AudioObjectGetPropertyData(hal, &address, UInt32(MemoryLayout<CFString>.size), &qualifier, &size, &device)
+    let lookup = withUnsafePointer(to: &qualifier) {
+        AudioObjectGetPropertyData(hal, &address, UInt32(MemoryLayout<CFString>.size), $0, &size, &device)
+    }
     precondition(lookup == noErr && device != 0, "Fixture device \(uid) did not load: \(lookup)")
 
     address.mSelector = kAudioDevicePropertyNominalSampleRate
