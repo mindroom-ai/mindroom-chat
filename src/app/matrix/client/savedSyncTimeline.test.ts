@@ -143,7 +143,7 @@ describe('trimSavedSyncTimelines', () => {
     expect(stateContentOf(room?.state?.events, 'io.mindroom.mode')).toEqual({ mode: 'v0' });
 
     // `state_after` reflects the room after event 499.
-    const stateAfter = room?.['org.matrix.msc4222.state_after']?.events;
+    const stateAfter = room?.['state_after']?.events;
     expect(stateContentOf(stateAfter, 'm.room.name')).toEqual({ name: 'Prefix Name' });
     expect(stateContentOf(stateAfter, 'm.room.topic')).toEqual({ topic: 'Final Tail' });
     expect(stateContentOf(stateAfter, 'io.mindroom.mode')).toEqual({ mode: 'v0' });

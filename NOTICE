@@ -212,8 +212,8 @@ Modified dependencies
   when `npm install` or `npm ci` runs. Bas Nijholt wrote the changes. Each
   patch file is the record of what changed.
 
-  matrix-js-sdk 45.2.0 (Apache-2.0, Copyright The Matrix.org Foundation
-  C.I.C.), patches/matrix-js-sdk+45.2.0.patch modifies:
+  matrix-js-sdk 45.4.0 (Apache-2.0, Copyright The Matrix.org Foundation
+  C.I.C.), patches/matrix-js-sdk+45.4.0.patch modifies:
     src/@types/requests.ts, src/client.ts, src/event-mapper.ts,
     src/http-api/fetch.ts, src/http-api/interface.ts,
     src/http-api/refresh.ts, src/models/event-timeline-set.ts,

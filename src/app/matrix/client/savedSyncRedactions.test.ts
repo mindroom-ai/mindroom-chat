@@ -707,7 +707,7 @@ describe('an edit redacted from a bundle, after a reload', () => {
     const reloaded = new Room(ROOM, sdk, ME, { timelineSupport: true });
     reloaded
       .getLiveTimeline()
-      .initialiseState(saved['org.matrix.msc4222.state_after']!.events.map(map));
+      .initialiseState(saved['state_after']!.events.map(map));
     await reloaded.addLiveEvents(saved.timeline.events.map(map), {
       addToState: false,
       fromCache: true,
@@ -782,7 +782,7 @@ describe('a redacted message, after a reload', () => {
     const reloaded = new Room(ROOM, sdk, ME, { timelineSupport: true });
     reloaded
       .getLiveTimeline()
-      .initialiseState(saved['org.matrix.msc4222.state_after']!.events.map(map));
+      .initialiseState(saved['state_after']!.events.map(map));
     await reloaded.addLiveEvents(saved.timeline.events.map(map), {
       addToState: false,
       fromCache: true,

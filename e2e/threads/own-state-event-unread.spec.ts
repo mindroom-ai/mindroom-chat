@@ -226,7 +226,7 @@ const ownProfileAndPinKeepUnread = async (page: Page, label: string, phone: bool
       .poll(
         async () => {
           const room = await readJoinedRoomFromSavedSync(page, roomId);
-          const state = room?.['org.matrix.msc4222.state_after'] ?? room?.state;
+          const state = room?.state_after ?? room?.['org.matrix.msc4222.state_after'] ?? room?.state;
           return state?.events.find((event) => event.type === type && event.state_key === stateKey)
             ?.content;
         },
