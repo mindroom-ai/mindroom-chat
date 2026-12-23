@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import Darwin
 
@@ -320,33 +321,6 @@ enum MeetingAudioError: String, Error {
     case unavailable = "DEVICE_UNAVAILABLE", failed = "CAPTURE_FAILED"
 }
 
-struct MeetingMicFormat: Equatable, Sendable {
-    let sampleRate: Double
-    let channels: [Int]
-
-    init?(_ streams: [AudioStreamBasicDescription]) {
-        guard let rate = streams.first?.mSampleRate, (8_000...384_000).contains(rate), streams.count <= 32 else { return nil }
-        let channels = streams.map { Int($0.mChannelsPerFrame) }
-        guard (1...32).contains(channels.reduce(0, +)), zip(streams, channels).allSatisfy({ stream, count in
-            let ignored = kAudioFormatFlagIsNonMixable | (count == 1 ? kAudioFormatFlagIsNonInterleaved : 0)
-            return count > 0 && stream.mSampleRate == rate && stream.mFormatID == kAudioFormatLinearPCM &&
-                stream.mFormatFlags & ~ignored == kAudioFormatFlagsNativeFloatPacked && stream.mBitsPerChannel == 32 &&
-                stream.mFramesPerPacket == 1 && stream.mBytesPerFrame == count * 4 && stream.mBytesPerPacket == count * 4
-        }) else { return nil }
-        sampleRate = rate
-        self.channels = channels
-    }
-
-    static func read(_ device: AudioObjectID) -> Self? {
-        guard let streams = objects(kAudioDevicePropertyStreams, object: device, scope: kAudioObjectPropertyScopeInput),
-              (1...32).contains(streams.count) else { return nil }
-        let formats = streams.compactMap { property($0, kAudioStreamPropertyVirtualFormat, AudioStreamBasicDescription()) }
-        return formats.count == streams.count ? Self(formats) : nil
-    }
-
-    var mono: AVAudioFormat? { AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) }
-}
-
 // Callback data is copied into a bounded inbox. Converters and speech gates run on the helper's main loop.
 final class MeetingAudioInbox: @unchecked Sendable {
     static let maxCallbackFrames = 16_384
@@ -369,55 +343,26 @@ final class MeetingAudioInbox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func push(_ audio: UnsafePointer<AudioBufferList>, timestamp: AudioTimeStamp, mic: MeetingMicFormat? = nil) {
-        push(audio, hostTime: timestamp.mHostTime, hostTimeValid: timestamp.mFlags.contains(.hostTimeValid), mic: mic)
+    func push(_ audio: UnsafePointer<AudioBufferList>, timestamp: AudioTimeStamp) {
+        push(audio, hostTime: timestamp.mHostTime, hostTimeValid: timestamp.mFlags.contains(.hostTimeValid))
     }
 
-    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64, hostTimeValid: Bool = true,
-              mic: MeetingMicFormat? = nil) {
+    func push(_ audio: UnsafePointer<AudioBufferList>, hostTime: UInt64, hostTimeValid: Bool = true) {
         guard lock.try() else { return }
         defer { lock.unlock() }
         guard state == .accepting else { return }
         let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audio))
-        let stride: Int, first: AudioBuffer?
-        if let mic {
-            guard source.count == mic.channels.count else { return }
-            first = zip(source, mic.channels).first { buffer, width in
-                buffer.mNumberChannels == width && buffer.mData != nil && buffer.mDataByteSize >= width * 4
-            }?.0
-            stride = Int(first?.mNumberChannels ?? 0) * 4
-        } else {
-            first = source.first
-            stride = Int(format.streamDescription.pointee.mBytesPerFrame)
-        }
-        guard let first, stride > 0 else { return }
+        let stride = Int(format.streamDescription.pointee.mBytesPerFrame)
+        guard let first = source.first, stride > 0 else { return }
         let count = Int(first.mDataByteSize) / stride
-        guard count > 0, count <= Self.maxCallbackFrames, frames + count <= Int(format.sampleRate * 2),
+        guard count > 0, count <= Self.maxCallbackFrames, queued.count < 128, frames + count <= Int(format.sampleRate * 2),
               let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) else { return }
         copy.frameLength = AVAudioFrameCount(count)
-        if let mic {
-            guard let mono = copy.floatChannelData?[0] else { return }
-            mono.initialize(repeating: 0, count: count)
-            var channels = 0
-            for (buffer, width) in zip(source, mic.channels) {
-                guard let data = buffer.mData, buffer.mNumberChannels == width,
-                      buffer.mDataByteSize >= count * width * 4 else { continue }
-                let samples = data.assumingMemoryBound(to: Float.self)
-                for frame in 0..<count {
-                    for channel in 0..<width { mono[frame] += samples[frame * width + channel] }
-                }
-                channels += width
-            }
-            // Keep stereo gain without burying one active input on a wide interface.
-            let scale: Float = channels <= 1 ? 1 : 0.5
-            for frame in 0..<count { mono[frame] = mono[frame].isFinite ? max(-1, min(1, mono[frame] * scale)) : 0 }
-        } else {
-            let destination = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-            guard source.count == destination.count else { return }
-            for (from, to) in zip(source, destination) {
-                guard let src = from.mData, let dst = to.mData, from.mDataByteSize >= to.mDataByteSize else { return }
-                memcpy(dst, src, Int(to.mDataByteSize))
-            }
+        let destination = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        guard source.count == destination.count else { return }
+        for (from, to) in zip(source, destination) {
+            guard let src = from.mData, let dst = to.mData, from.mDataByteSize >= to.mDataByteSize else { return }
+            memcpy(dst, src, Int(to.mDataByteSize))
         }
         let now = Date().timeIntervalSince1970
         // Preserve the wire clock's raw-stamp projection; only the echo reference requires the validity flag.
@@ -535,16 +480,16 @@ final class MeetingSource {
 
 final class MeetingAudio {
     let id = UUID()
-    private var runningMic = false
+    private var engine: AVAudioEngine?
+    private var installedMic = false
     private var runningRemote = false
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private(set) var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var io: AudioDeviceIOProcID?
-    private var micIO: AudioDeviceIOProcID?
+    private var observer: NSObjectProtocol?
     private var mic: MeetingSource?
     private var remote: MeetingSource?
-    private var micFormat: MeetingMicFormat?
-    private var remoteFormat: AVAudioFormat?
+    private var unit: AudioUnit?
     private(set) var boundInput: MeetingInput?
     var remoteHasSignal: Bool { remote?.hasSignal ?? false }
     private let bleed: MeetingBleedGate?
@@ -574,7 +519,8 @@ final class MeetingAudio {
         bleed.setRoute(output, confirmedAt: monotonicNow())
     }
 
-    func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil) throws {
+    func start(scope: [AudioObjectID], input selected: MeetingInput, approval: MeetingInputPin? = nil,
+               changed: @escaping @Sendable () -> Void) throws {
         guard !scope.isEmpty, selected.pin.mayOpen(approval: approval), selected.isLive() else { throw MeetingAudioError.unavailable }
         var started = false
         defer { if !started { _ = close() } }
@@ -587,8 +533,8 @@ final class MeetingAudio {
         #endif
         description.muteBehavior = .unmuted
         try check(AudioHardwareCreateProcessTap(description, &tap))
-        guard let format = tapFormat else { throw MeetingAudioError.unavailable }
-        remoteFormat = format
+        guard let asbd = property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
+              let format = AVAudioFormat(streamDescription: [asbd]) else { throw MeetingAudioError.unavailable }
         let remoteSource = try MeetingSource(format, accepting: false)
         remote = remoteSource
         let spec: [String: Any] = [
@@ -601,27 +547,37 @@ final class MeetingAudio {
                                                kAudioSubTapDriftCompensationKey: true]],
         ]
         try check(AudioHardwareCreateAggregateDevice(spec as CFDictionary, &aggregate))
-        guard let layout = MeetingMicFormat.read(selected.object), let mono = layout.mono else { throw MeetingAudioError.unavailable }
-        micFormat = layout
+        // Bind before asking the input node for a format or installing its tap. Never start the implicit default.
+        guard selected.isLive() else { throw MeetingAudioError.unavailable }
+        let engine = AVAudioEngine()
+        self.engine = engine
+        let input = engine.inputNode
+        guard let unit = input.audioUnit else { throw MeetingAudioError.unavailable }
+        var device = selected.object
+        guard AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                   &device, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+            throw MeetingAudioError.unavailable
+        }
+        self.unit = unit
         boundInput = selected
-        let micSource = try MeetingSource(mono, accepting: false)
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
+        let micSource = try MeetingSource(input.outputFormat(forBus: 0), accepting: false)
         mic = micSource
         speakerOutput = { meetingLoudspeaker(for: scope) }
         wireBleedGate()
         try check(AudioDeviceCreateIOProcIDWithBlock(&io, aggregate, nil) { [inbox = remoteSource.inbox] _, data, stamp, _, _ in
             inbox.push(data, timestamp: stamp.pointee)
         })
-        // Open only the pinned hardware device. For duplex devices HAL provides zeroed output; leave it untouched.
-        let micStatus = AudioDeviceCreateIOProcIDWithBlock(&micIO, selected.object, nil) { [inbox = micSource.inbox] _, data, stamp, _, _ in
-            inbox.push(data, timestamp: stamp.pointee, mic: layout)
-        }
-        guard micStatus == noErr, let micIO else { throw MeetingAudioError.failed }
         guard let io else { throw MeetingAudioError.unavailable }
+        guard trustedBinding else { throw MeetingAudioError.unavailable }
         try check(AudioDeviceStart(aggregate, io))
         runningRemote = true
         guard trustedBinding else { throw MeetingAudioError.unavailable }
-        guard AudioDeviceStart(selected.object, micIO) == noErr else { throw MeetingAudioError.failed }
-        runningMic = true
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [inbox = micSource.inbox] buffer, time in
+            inbox.push(buffer.audioBufferList, hostTime: time.isHostTimeValid ? time.hostTime : 0)
+        }
+        installedMic = true
+        try engine.start()
         guard trustedBinding else { throw MeetingAudioError.unavailable }
         let now = ProcessInfo.processInfo.systemUptime
         micSource.beginMeter(now: now)
@@ -630,19 +586,16 @@ final class MeetingAudio {
         micSource.inbox.activate()
         remoteSource.inbox.activate()
         started = true
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                                          queue: nil) { _ in changed() }
     }
 
-    var trustedBinding: Bool { boundInput?.isLive() == true }
-
-    private var tapFormat: AVAudioFormat? {
-        property(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()).flatMap {
-            AVAudioFormat(streamDescription: [$0])
-        }
-    }
-
-    var formatsCurrent: Bool {
-        guard let boundInput, let micFormat, let remoteFormat else { return false }
-        return MeetingMicFormat.read(boundInput.object) == micFormat && tapFormat == remoteFormat
+    var trustedBinding: Bool {
+        guard let unit, let boundInput else { return false }
+        var actual = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        return AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                    &actual, &size) == noErr && size == MemoryLayout<AudioDeviceID>.size &&
+            actual == boundInput.object && boundInput.isLive()
     }
 
     func takeMeters(now: TimeInterval) -> (mic: MeetingLane, remote: MeetingLane) {
@@ -676,11 +629,9 @@ final class MeetingAudio {
         if final != nil { pollBleedRoute() }
         // Synchronous Stop feedback may redraw the panel. Both inboxes must already be sealed.
         afterSealing()
-        if let micIO, let boundInput {
-            if runningMic { AudioDeviceStop(boundInput.object, micIO); runningMic = false }
-            AudioDeviceDestroyIOProcID(boundInput.object, micIO)
-            self.micIO = nil
-        }
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        if installedMic, let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
+        engine = nil
         if let io {
             if runningRemote { AudioDeviceStop(aggregate, io); runningRemote = false }
             AudioDeviceDestroyIOProcID(aggregate, io)
@@ -695,8 +646,7 @@ final class MeetingAudio {
         bleed?.setRoute(nil, confirmedAt: monotonicNow())
         mic = nil
         remote = nil
-        micFormat = nil
-        remoteFormat = nil
+        unit = nil
         boundInput = nil
         return discardedSpeech
     }
