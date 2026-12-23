@@ -77,6 +77,26 @@ const stateContentOf = (
 ): Record<string, unknown> | undefined =>
   (events ?? []).find((event) => event.type === type && event.state_key === stateKey)?.content;
 
+describe('upgrading a saved sync to stable state_after', () => {
+  it('keeps the final topic from a snapshot saved by the previous SDK', () => {
+    const accumulator = new SyncAccumulator();
+    const timelineTopic = stateEvent('m.room.topic', '', { topic: 'From the timeline' }, 1);
+    const finalTopic = stateEvent('m.room.topic', '', { topic: 'From state_after' }, 2);
+    accumulator.accumulate(syncOf('S1', [timelineTopic], 'T0'));
+    const saved = accumulator.getJSON(true);
+    const room = saved.roomsData.join[ROOM];
+    if (!room) throw new Error('expected saved room');
+    delete room.state_after;
+    Object.assign(room, { 'org.matrix.msc4222.state_after': { events: [finalTopic] } });
+
+    const restored = reloadFromDatabase(saved).getJSON().roomsData.join[ROOM];
+    expect(stateContentOf(restored?.state_after?.events, 'm.room.topic')).toEqual({
+      topic: 'From state_after',
+    });
+    expect(restored?.timeline.events[0]?.event_id).toBe(timelineTopic.event_id);
+  });
+});
+
 describe('trimSavedSyncTimelines', () => {
   it('leaves rooms at or below the archive limit untouched with their original prev_batch', () => {
     const initial = new SyncAccumulator({ maxTimelineEntries: SYNC_ARCHIVE_TIMELINE_LIMIT });
@@ -143,7 +163,7 @@ describe('trimSavedSyncTimelines', () => {
     expect(stateContentOf(room?.state?.events, 'io.mindroom.mode')).toEqual({ mode: 'v0' });
 
     // `state_after` reflects the room after event 499.
-    const stateAfter = room?.['state_after']?.events;
+    const stateAfter = room?.state_after?.events;
     expect(stateContentOf(stateAfter, 'm.room.name')).toEqual({ name: 'Prefix Name' });
     expect(stateContentOf(stateAfter, 'm.room.topic')).toEqual({ topic: 'Final Tail' });
     expect(stateContentOf(stateAfter, 'io.mindroom.mode')).toEqual({ mode: 'v0' });

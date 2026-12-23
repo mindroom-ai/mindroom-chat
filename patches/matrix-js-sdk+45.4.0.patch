@@ -5717,7 +5717,7 @@ index fd9dde1..a0fe0c1 100644
   * The purpose of this class is to accumulate /sync responses such that a
   * complete "initial" JSON response can be returned which accurately represents
 diff --git a/node_modules/matrix-js-sdk/lib/sync-accumulator.js b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
-index 7cd14a7..93677ba 100644
+index 7cd14a7..280251f 100644
 --- a/node_modules/matrix-js-sdk/lib/sync-accumulator.js
 +++ b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
 @@ -21,7 +21,7 @@ limitations under the License.
@@ -5784,6 +5784,27 @@ index 7cd14a7..93677ba 100644
      this.accumulateRooms(syncResponse, fromDatabase);
      this.accumulateAccountData(syncResponse);
      this.nextBatch = syncResponse.next_batch;
+@@ -423,7 +464,10 @@ export class SyncAccumulator {
+     data.state?.events?.forEach(e => {
+       setState(currentData._currentState, e);
+     });
+-    data["state_after"]?.events?.forEach(e => {
++    // Older SDKs saved the authoritative post-timeline state under the unstable key.
++    // The saved `state` and timeline alone need not reconstruct it.
++    const stateAfter = data.state_after ?? (fromDatabase ? data["org.matrix.msc4222.state_after"] : undefined);
++    stateAfter?.events?.forEach(e => {
+       setState(currentData._currentState, e);
+     });
+     // Sticky events also arrive in the timeline. Track them alongside the sticky section so that
+@@ -431,7 +475,7 @@ export class SyncAccumulator {
+     const newStickyEvents = [];
+     const redactedEventIds = new Set();
+     data.timeline?.events?.forEach((e, index) => {
+-      if (!data["state_after"]) {
++      if (!stateAfter) {
+         // this nops if 'e' isn't a state event
+         setState(currentData._currentState, e);
+       }
 diff --git a/node_modules/matrix-js-sdk/lib/sync.d.ts b/node_modules/matrix-js-sdk/lib/sync.d.ts
 index 974ac3f..f366a4a 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.d.ts
@@ -5836,7 +5857,7 @@ index 974ac3f..f366a4a 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 0df3e63..e653f62 100644
+index 0df3e63..914ee73 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,11 +27,12 @@ limitations under the License.
@@ -6286,6 +6307,15 @@ index 0df3e63..e653f62 100644
  
      // data looks like:
      // {
+@@ -926,7 +1086,7 @@ export class SyncApi {
+     //              highlight_count: 0,
+     //              notification_count: 0,
+     //          }
+-    //          "org.matrix.msc4222.state_after": { events: [] },  // only if "org.matrix.msc4222.use_state_after" is true
++    //          "state_after": { events: [] },  // only if "use_state_after" is true
+     //          msc4354_sticky: { events: [] }, // only if "org.matrix.msc4354.sticky" is true
+     //        }
+     //      },
 @@ -1009,25 +1169,8 @@ export class SyncApi {
        }
      }
@@ -11759,7 +11789,7 @@ index ac58e61..09fa29c 100644
                  this.emitter.emit("degraded", e as Error);
                  try {
 diff --git a/node_modules/matrix-js-sdk/src/sync-accumulator.ts b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
-index 886b9b6..1b6263d 100644
+index 886b9b6..220a4de 100644
 --- a/node_modules/matrix-js-sdk/src/sync-accumulator.ts
 +++ b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
 @@ -19,7 +19,7 @@ limitations under the License.
@@ -11832,8 +11862,31 @@ index 886b9b6..1b6263d 100644
          this.accumulateRooms(syncResponse, fromDatabase);
          this.accumulateAccountData(syncResponse);
          this.nextBatch = syncResponse.next_batch;
+@@ -642,7 +689,12 @@ export class SyncAccumulator {
+         data.state?.events?.forEach((e) => {
+             setState(currentData._currentState, e);
+         });
+-        data["state_after"]?.events?.forEach((e) => {
++        // Older SDKs saved the authoritative post-timeline state under the unstable key.
++        // The saved `state` and timeline alone need not reconstruct it.
++        const stateAfter = data.state_after ?? (fromDatabase
++            ? (data as IJoinedRoom & { "org.matrix.msc4222.state_after"?: IState })["org.matrix.msc4222.state_after"]
++            : undefined);
++        stateAfter?.events?.forEach((e) => {
+             setState(currentData._currentState, e);
+         });
+         // Sticky events also arrive in the timeline. Track them alongside the sticky section so that
+@@ -650,7 +702,7 @@ export class SyncAccumulator {
+         const newStickyEvents: Array<(IStickyEvent | IStickyStateEvent) & EventTags> = [];
+         const redactedEventIds = new Set<string>();
+         data.timeline?.events?.forEach((e, index) => {
+-            if (!data["state_after"]) {
++            if (!stateAfter) {
+                 // this nops if 'e' isn't a state event
+                 setState(currentData._currentState, e);
+             }
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 5213a32..1cf8f55 100644
+index 5213a32..06205cb 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -12308,6 +12361,15 @@ index 5213a32..1cf8f55 100644
          // data looks like:
          // {
          //    next_batch: $token,
+@@ -1101,7 +1272,7 @@ export class SyncApi {
+         //              highlight_count: 0,
+         //              notification_count: 0,
+         //          }
+-        //          "org.matrix.msc4222.state_after": { events: [] },  // only if "org.matrix.msc4222.use_state_after" is true
++        //          "state_after": { events: [] },  // only if "use_state_after" is true
+         //          msc4354_sticky: { events: [] }, // only if "org.matrix.msc4354.sticky" is true
+         //        }
+         //      },
 @@ -1187,27 +1358,8 @@ export class SyncApi {
              }
          }
