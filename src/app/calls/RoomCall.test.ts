@@ -4421,7 +4421,34 @@ describe('agent-only screen publishing', () => {
     await call.leave();
   });
 
-  it.each(['incoming MissingKey', 'Stop', 'hangup', 'replacement agent'])(
+  it('resumes the camera when MatrixRTC republishes only the caller on the same media', async () => {
+    const { call, session, open, grant, tick, acknowledge } = await acknowledgedNativeCamera(true);
+    const old = grant();
+    const agent = defined(
+      session.memberships.find((member) => member.userId === OTHER),
+      'agent'
+    );
+    setVisibility('hidden');
+    session.setMemberships([agent]);
+    setVisibility('visible');
+    await tick(1000);
+    expect(call.getState().copilotStatus).toBe('camera-paused');
+    expect(open).toHaveBeenCalledOnce();
+
+    const next = syntheticCamera('environment');
+    open.mockResolvedValueOnce(next.stream);
+    session.setMemberships([membership(ME, DEVICE, 2), agent]);
+    await tick(1000);
+    expect(mediaRooms()).toHaveLength(1);
+    expect(session.join).toHaveBeenCalledOnce();
+    expect(grant().trackSid).not.toBe(old.trackSid);
+    expect(call.getState().copilotShare).toBeUndefined();
+    await acknowledge();
+    expect(call.getState().cameraPreview).toBe(next.stream);
+    await call.leave();
+  });
+
+  it.each(['incoming MissingKey', 'own gap', 'Stop', 'hangup', 'replacement agent'])(
     'handles %s during automatic camera recovery on new media',
     async (action) => {
       const { call, confirm, session, media, camera, open, publish, grant, tick, acknowledge } =
@@ -4459,10 +4486,16 @@ describe('agent-only screen publishing', () => {
         });
       };
 
+      if (action === 'own gap') {
+        session.setMemberships([agent]);
+        expect(call.getState().copilotStatus).toBe('camera-paused');
+      }
       // LiveKit can synchronously unpublish local tracks before reporting Disconnected.
       const retired = media.localParticipant.trackPublications.get('camera');
-      media.localParticipant.trackPublications.delete('camera');
-      media.emit('LocalTrackUnpublished', retired);
+      if (retired) {
+        media.localParticipant.trackPublications.delete('camera');
+        media.emit('LocalTrackUnpublished', retired);
+      }
       media.remoteParticipants.clear();
       media.state = 'disconnected';
       media.emit('Disconnected', DisconnectReason.SIGNAL_CLOSE);
@@ -4482,13 +4515,15 @@ describe('agent-only screen publishing', () => {
       if (action === 'hangup') await call.leave();
       const next = syntheticCamera('environment');
       open.mockImplementationOnce(async () => {
-        // The fresh local key is ready when capture opens, but there is no camera publication yet.
-        const current = defined(mediaRooms()[1], 'rejoined LiveKit room');
-        current.emit(
-          'EncryptionError',
-          new Error('MissingKey: synthetic'),
-          defined(current.remoteParticipants.get(OTHER_IDENTITY), 'original agent on new media')
-        );
+        if (action === 'incoming MissingKey') {
+          // The fresh local key is ready when capture opens, but there is no camera publication yet.
+          const current = defined(mediaRooms()[1], 'rejoined LiveKit room');
+          current.emit(
+            'EncryptionError',
+            new Error('MissingKey: synthetic'),
+            defined(current.remoteParticipants.get(OTHER_IDENTITY), 'original agent on new media')
+          );
+        }
         return next.stream;
       });
       const peer =
@@ -4498,7 +4533,7 @@ describe('agent-only screen publishing', () => {
       session.setMemberships([membership(ME, DEVICE, 2), peer]);
       emitKey(session, 8, 0, defined(session.join.mock.calls[1], 'rejoin')[0], OWN_IDENTITY);
       await tick(1000);
-      if (action === 'incoming MissingKey') {
+      if (action === 'incoming MissingKey' || action === 'own gap') {
         expect(grant().trackSid).not.toBe(old.trackSid);
         expect(call.getState().copilotShare).toBeUndefined();
         await acknowledge();

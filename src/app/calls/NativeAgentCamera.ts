@@ -23,19 +23,15 @@ export class NativeAgentCamera {
   private draining?: Promise<void>;
   private timer?: number;
   private backoff = 0;
-  private stamp?: string;
-  private readonly peer: CallMember;
 
   constructor(
     private readonly options: () => CameraOptions,
-    { stamp, peer }: { stamp: string; peer: CallMember },
+    private readonly peer: CallMember,
+    private readonly rejoining: () => boolean,
     private selection: MediaTrackConstraints,
     private readonly showPending: (status: 'camera-paused' | 'publishing') => void,
     private readonly ended: (reason?: CopilotStatus, drain?: Promise<void>) => void
-  ) {
-    this.stamp = stamp;
-    this.peer = peer;
-  }
+  ) {}
 
   async start() {
     if (this.closed) return;
@@ -75,7 +71,7 @@ export class NativeAgentCamera {
     try {
       pair = agentShareBinding({
         ...this.options(),
-        retainedCamera: { peer: this.peer, stamp: this.stamp },
+        retainedCamera: { peer: this.peer, rejoining: this.rejoining() },
       });
     } catch {
       /* A torn-down Matrix session is not an audience. */
@@ -89,15 +85,8 @@ export class NativeAgentCamera {
       this.pause();
       return;
     }
-    this.stamp ??= pair.stamp;
     return pair;
   };
-
-  pauseForRejoin() {
-    // Only RoomCall's automatic recovery can replace the caller's membership.
-    this.stamp = undefined;
-    this.pause();
-  }
 
   visibilityChanged() {
     this.check();
@@ -158,7 +147,7 @@ export class NativeAgentCamera {
     attempt.stop();
   }
 
-  private pause() {
+  pause() {
     const changed = !this.paused || !!this.attempt;
     if (!this.paused) recordDeepTraceEvent('calls.agent_camera.interrupted');
     this.paused = true;

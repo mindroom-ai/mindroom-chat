@@ -1672,7 +1672,8 @@ export class RoomCall {
                 !!media && this.shareMediaReadiness(media, peer, true),
             };
           },
-          binding,
+          binding.peer,
+          () => !this.media || this.rejoin !== undefined,
           nativeCamera,
           (copilotStatus) =>
             this.update({
@@ -1917,7 +1918,7 @@ export class RoomCall {
     this.localKeyInstalled = false;
     const media = this.media;
     this.media = undefined;
-    camera?.pauseForRejoin();
+    camera?.pause();
     this.watchInputTrack('microphone');
     this.watchInputTrack('camera');
     this.screenShareStart = undefined;

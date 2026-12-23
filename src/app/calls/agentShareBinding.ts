@@ -27,7 +27,7 @@ type Audience = {
   agent: string;
   pinnedDevice?: string;
   iosPublisher?: IosPublisherBinding;
-  retainedCamera?: { peer: CallMember; stamp?: string };
+  retainedCamera?: { peer: CallMember; rejoining: boolean };
   mediaReadiness: (peer?: RemoteParticipant) => boolean | 'waiting';
 };
 
@@ -53,7 +53,7 @@ export function agentShareBinding({
   const event = room.currentState.getStateEvents(StateEvent.MindroomAgentCall, '');
   const call = event?.getContent();
   const sync = mx.getSyncState();
-  const recovering = retainedCamera && retainedCamera.stamp === undefined;
+  const joinedRtc = session.isJoined();
   const rules = room.currentState.getStateEvents(StateEvent.RoomJoinRules, '')?.getContent();
   const agentMembership = room.getMember(agent)?.membership;
   const joined = room.getJoinedMemberCount();
@@ -72,7 +72,7 @@ export function agentShareBinding({
     call.version !== 1 ||
     room.getMyMembership() !== 'join' ||
     (!awaitingInvite && (agentMembership !== 'join' || joined !== 2)) ||
-    (!recovering && !session.isJoined()) ||
+    (!joinedRtc && !retainedCamera?.rejoining) ||
     !device ||
     members.length !== Number(!!own) + Number(!!peer) ||
     own?.screenOnly ||
@@ -81,19 +81,17 @@ export function agentShareBinding({
   )
     return undefined;
 
-  const stamp =
-    own && peer && JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]);
   if (
     retainedCamera &&
     (awaitingInvite ||
       peer?.deviceId !== retainedCamera.peer.deviceId ||
       peer.createdTs !== retainedCamera.peer.createdTs ||
       !peer.nativeVideo ||
-      !peer.nativeCamera ||
-      (!recovering && stamp !== retainedCamera.stamp))
+      !peer.nativeCamera)
   )
     return undefined;
-  if (recovering && (!own || media?.state !== ConnectionState.Connected)) return 'waiting';
+  if (retainedCamera?.rejoining && (!joinedRtc || media?.state !== ConnectionState.Connected))
+    return 'waiting';
 
   const reconnecting = media && mediaReconnecting(media);
   if (
@@ -153,7 +151,9 @@ export function agentShareBinding({
   const readiness = mediaReadiness(remote);
   if (!readiness) return undefined;
   if (retainedCamera && (reconnecting || sync !== SyncState.Syncing)) return 'waiting';
-  if (awaitingInvite || readiness === 'waiting' || !stamp || !peer || !remote) return 'waiting';
+  // MatrixRTC can republish the caller on the same media; only a publication pins its stamp.
+  if (awaitingInvite || readiness === 'waiting' || !own || !peer || !remote) return 'waiting';
+  const stamp = JSON.stringify([me, device, own.createdTs, peer.deviceId, peer.createdTs]);
   return { device, peer, stamp };
 }
 
