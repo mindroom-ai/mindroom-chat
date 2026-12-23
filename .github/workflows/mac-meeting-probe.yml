@@ -39,7 +39,11 @@ jobs:
         id: build
         timeout-minutes: 12
         run: |
-          git diff --exit-code c0ae6544478eb9005949a1727eac7c912bf8651d -- electron/native scripts/build-meeting-helper.sh
+          # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
+          test "$(git hash-object electron/native/meeting_audio.swift)" = 2a21f0f37141c84fbe7fa808379ac565670f78ab
+          test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
+          test "$(git hash-object electron/native/meeting_helper_test.swift)" = f31a85cb2e764fa612e0f4e5b1d1991999d0d038
+          test "$(git hash-object scripts/build-meeting-helper.sh)" = 1323b2bc8e7953ea1a3bf29c714b0659ba85b266
           scratch=$(mktemp -d)
           cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift scripts/build-meeting-helper.sh "$scratch/"
           trap 'cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/; cp "$scratch/build-meeting-helper.sh" scripts/; rm -rf "$scratch"' EXIT
@@ -57,9 +61,12 @@ jobs:
             cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/
             python3 e2e/mac-meeting/variant.py "$(printf '%s' "$variant" | tr '[:lower:]' '[:upper:]')"
             python3 e2e/mac-meeting/instrument.py
-            bash scripts/build-meeting-helper.sh
-            mkdir -p "$RUNNER_TEMP/mac-meeting/$variant"
-            mv build/electron/mindroom-meeting-helper "$RUNNER_TEMP/mac-meeting/$variant/"
+            if bash scripts/build-meeting-helper.sh; then
+              mkdir -p "$RUNNER_TEMP/mac-meeting/$variant"
+              mv build/electron/mindroom-meeting-helper "$RUNNER_TEMP/mac-meeting/$variant/"
+            else
+              echo "::warning title=Variant build failed::$variant has no executable; its takes will be invalid"
+            fi
           done
       - name: Grant audio capture on the disposable runner
         timeout-minutes: 2
@@ -116,7 +123,11 @@ jobs:
         id: format-build
         timeout-minutes: 4
         run: |
-          git diff --exit-code c0ae6544478eb9005949a1727eac7c912bf8651d -- electron/native scripts/build-meeting-helper.sh
+          # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
+          test "$(git hash-object electron/native/meeting_audio.swift)" = 2a21f0f37141c84fbe7fa808379ac565670f78ab
+          test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
+          test "$(git hash-object electron/native/meeting_helper_test.swift)" = f31a85cb2e764fa612e0f4e5b1d1991999d0d038
+          test "$(git hash-object scripts/build-meeting-helper.sh)" = 1323b2bc8e7953ea1a3bf29c714b0659ba85b266
           scratch=$(mktemp -d)
           cp electron/native/meeting_helper.swift electron/native/meeting_audio.swift "$scratch/"
           trap 'cp "$scratch/meeting_helper.swift" "$scratch/meeting_audio.swift" electron/native/; rm -rf "$scratch"' EXIT
