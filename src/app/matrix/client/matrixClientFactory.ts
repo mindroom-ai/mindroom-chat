@@ -3,7 +3,6 @@ import {
   createClient,
   EventType,
   MatrixScheduler,
-  TokenRefreshError,
   type ICreateClientOpts,
   type ISendEventResponse,
   type MatrixEvent,
@@ -74,6 +73,7 @@ export const createMatrixFetchFn =
 const MESSAGE_RETRY_WINDOW_MS = 60_000;
 const DEFAULT_RING_RETRY_WINDOW_MS = 30_000;
 const queuedAt = new WeakMap<MatrixEvent, number>();
+const reachedRequest = new WeakSet<MatrixEvent>();
 
 const isRingNotification = (event: MatrixEvent): boolean =>
   matchesEnum(event.getType(), EventType.RTCNotification) &&
@@ -111,7 +111,7 @@ const isPastRetryWindow = (event: MatrixEvent | null, delayMs = 0): boolean => {
 const retryMessageSend: MatrixScheduler['retryAlgorithm'] = (event, attempts, err) => {
   // The scheduler now also handles encryption and local echo validation. Neither should back off.
   const delayMs =
-    err instanceof TokenRefreshError
+    event && reachedRequest.delete(event)
       ? calculateRetryBackoff(err, attempts, true)
       : MatrixScheduler.RETRY_BACKOFF_RATELIMIT_AND_CONNECTION_ERRORS(event, attempts, err);
   return delayMs >= 0 && !isPastRetryWindow(event, delayMs) ? delayMs : -1;
@@ -134,12 +134,10 @@ const queueMessageSend: MatrixScheduler['queueAlgorithm'] = (event) => {
 const isConfirmedBySync = (event: MatrixEvent): boolean => event.status === null;
 
 /**
- * The SDK's default scheduler retries server errors but marks a message unsent on its
- * first network error, so a brief connection drop failed it for good. This one also retries
- * connection errors with the same backoff (2, 4, 8 and 16 s, same transaction ID), but a
- * message is only sent within a minute of being queued, also behind a slow message or when
- * iOS suspends the app: a message such as "stop" must not reach an agent long after it
- * was sent.
+ * Retry transient request failures, including lost response bodies, with the same transaction
+ * ID (2, 4, 8 and 16 s by default). A message is only sent within a minute of being queued,
+ * even behind a slow message or when iOS suspends the app: a message such as "stop" must not
+ * reach an agent long after it was sent.
  */
 class MessageSendScheduler extends MatrixScheduler {
   public constructor() {
@@ -153,16 +151,21 @@ class MessageSendScheduler extends MatrixScheduler {
     return queued;
   }
 
+  public override beforeSend(event: MatrixEvent): void {
+    if (isPastRetryWindow(event)) throw new Error('The message retry window has passed.');
+    reachedRequest.add(event);
+  }
+
   public override setProcessFunction(
     send: (event: MatrixEvent) => Promise<ISendEventResponse>
   ): void {
     super.setProcessFunction(async (event) => {
+      reachedRequest.delete(event);
       // The server's copy can arrive through /sync while a retry waits or a request is in
       // flight, when an earlier attempt arrived but its response was lost. Treat the event as
       // sent: the SDK would otherwise fail to mark it as sending again, or give up on it and
       // reject the messages queued behind it.
       if (isConfirmedBySync(event)) return { event_id: event.getId()! };
-      if (isPastRetryWindow(event)) throw new Error('The message retry window has passed.');
       try {
         return await send(event);
       } catch (error) {

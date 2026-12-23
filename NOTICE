@@ -224,8 +224,9 @@ Modified dependencies
     src/models/thread.ts, src/rust-crypto/CrossSigningIdentity.ts,
     src/rust-crypto/PerSessionKeyBackupDownloader.ts,
     src/rust-crypto/RoomEncryptor.ts, src/rust-crypto/backup.ts,
-    src/rust-crypto/rust-crypto.ts, src/store/indexeddb-backend.ts,
-    src/store/indexeddb-local-backend.ts, src/store/indexeddb.ts,
+    src/rust-crypto/rust-crypto.ts, src/scheduler.ts,
+    src/store/indexeddb-backend.ts, src/store/indexeddb-local-backend.ts,
+    src/store/indexeddb.ts,
     src/sync-accumulator.ts, src/sync.ts, src/thread-utils.ts,
     and the compiled files built from them:
     lib/@types/requests.d.ts, lib/client.d.ts, lib/client.js,
@@ -247,7 +248,7 @@ Modified dependencies
     lib/rust-crypto/PerSessionKeyBackupDownloader.js,
     lib/rust-crypto/RoomEncryptor.js, lib/rust-crypto/backup.js,
     lib/rust-crypto/rust-crypto.d.ts, lib/rust-crypto/rust-crypto.js,
-    lib/store/indexeddb-backend.d.ts, lib/store/indexeddb-local-backend.d.ts,
+    lib/scheduler.d.ts, lib/scheduler.js, lib/store/indexeddb-backend.d.ts, lib/store/indexeddb-local-backend.d.ts,
     lib/store/indexeddb-local-backend.js, lib/store/indexeddb.d.ts,
     lib/store/indexeddb.js, lib/sync-accumulator.d.ts,
     lib/sync-accumulator.js, lib/sync.d.ts, lib/sync.js, lib/thread-utils.js.
