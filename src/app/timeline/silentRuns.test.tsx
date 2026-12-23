@@ -651,6 +651,72 @@ describe('silent scheduled audits', () => {
     expect(result.current.silentRuns?.breaks.has('$audit')).toBe(true);
   });
 
+  it.each([
+    { scenario: 'hidden redactions', showHiddenEvents: false, split: false },
+    { scenario: 'shown redactions', showHiddenEvents: true, split: true },
+    { scenario: 'a visible reply', showHiddenEvents: false, split: true },
+    { scenario: 'an ignored reply', showHiddenEvents: false, split: false },
+  ])(
+    'projects live silent runs around $scenario',
+    async ({ scenario, showHiddenEvents, split }) => {
+      const { mx, room } = fixture();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
+      const root = event(ROOT, 0);
+      await add(root);
+      const thread = room.createThread(ROOT, root, [], false);
+      thread.initialEventsFetched = true;
+      const options = {
+        room,
+        roomTimelineSet: room.getUnfilteredTimelineSet(),
+        threadId: ROOT,
+        thread,
+        threadInitialCacheHydrated: true,
+        ignoredUsersSet: new Set([MEMBER]),
+        showHiddenEvents,
+      };
+      const { result } = renderHook(() => useThreadRenderState(options));
+      const reply = (id: string, offset: number) =>
+        event(id, offset, 'm.room.message', {
+          msgtype: 'm.text',
+          body: 'Sample reply',
+          'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+        });
+      const folds = () => [...(result.current.silentRuns?.breaks.values() ?? [])];
+      const addRun = async (n: number) => {
+        const temp = reply(`$thinking-${n}`, n * 10);
+        await act(() => add(temp));
+        expect(result.current.ownThreadEvents).toContain(temp);
+        await act(() => add(run(`$audit-${n}`, n * 10 + 1, {}, reference())));
+        expect(folds()).toHaveLength(n);
+        const redaction = event(`$redacts-${n}`, n * 10 + 2, 'm.room.redaction');
+        redaction.event.redacts = temp.getId();
+        await act(() => add(redaction));
+        expect(temp.isRedacted()).toBe(true);
+        expect(result.current.ownThreadEvents).toContain(temp);
+      };
+      await act(() => add(reply('$reply', 1)));
+      await addRun(1);
+      if (scenario === 'a visible reply' || scenario === 'an ignored reply') {
+        const between = reply('$between', 15);
+        if (scenario === 'an ignored reply') between.event.sender = MEMBER;
+        await act(() => add(between));
+      }
+      await addRun(2);
+
+      expect(folds().map(({ fold }) => fold.eventIds)).toEqual(
+        split ? [['$audit-1'], ['$audit-2']] : [['$audit-1', '$audit-2']]
+      );
+      if (!split) {
+        const { threadEventIndexMap: indexes } = result.current;
+        expect(indexes.get('$thinking-1')).toBe(indexes.get('$audit-1'));
+        expect(indexes.get('$thinking-2')).toBe(indexes.get('$audit-1'));
+      }
+    }
+  );
+
   it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {
     const { mx, room } = fixture();
     const root = event(ROOT, 0);
@@ -1070,7 +1136,17 @@ describe('silent scheduled audits', () => {
     expect(row.queryByText('compare_samples')).toBeNull();
   });
 
-  it('shows a shared task and sender once and leaves only times and stats on its run buttons', () => {
+  it.each([
+    ['Sample sensor check', '2 silent runs · Sample sensor check'],
+    ['Another check', '2 silent runs'],
+  ])('labels two silent runs when the second description is %s', (description, label) => {
+    const first = readSilentRun(run('$first', 10, { description: 'Sample sensor check' }))!;
+    const second = readSilentRun(run('$second', 20, { description }))!;
+    render(<SilentRunBreak runs={[first, second]} />);
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+  });
+
+  it('shows a shared task and sender once in the panel and leaves only times and stats on its run buttons', () => {
     const audit = (id: string, offset: number) =>
       readSilentRun(
         run(
@@ -1085,12 +1161,15 @@ describe('silent scheduled audits', () => {
     render(
       <SilentRunBreak runs={[audit('$same-first', 0), audit('$same-last', 60_000)]} viewerId={ME} />
     );
-    fireEvent.click(screen.getByRole('button', { name: /2 silent runs/ }));
+    const pill = screen.getByRole('button', { name: /2 silent runs/ });
+    fireEvent.click(pill);
     const items = screen.getAllByRole('button', { name: /1 tool/ });
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).not.toContain('Check sample battery');
     fireEvent.click(items[0]!);
-    expect(screen.getAllByText('Check sample battery')).toHaveLength(1);
+    expect(
+      screen.getAllByText('Check sample battery').filter((node) => !pill.contains(node))
+    ).toHaveLength(1);
     expect(screen.getAllByText('@fixture')).toHaveLength(1);
   });
 
