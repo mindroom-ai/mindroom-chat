@@ -6,7 +6,9 @@ import { lobbyEvents, type AgentStack } from '../helpers/agentStack';
 import { loginWithPassword } from '../helpers/auth';
 
 type Turn = { sender: string; speaker?: 'others'; text?: string };
-const micSentence = /the purple penguin carries a velvet suitcase/i;
+// On the hosted base.en model the synthesized "penguin" sometimes splits as "pen when".
+// Require the entire distinctive sentence in both live and saved lanes either way.
+const micSentence = /the purple (?:penguin|pen when) carries a velvet suitcase/i;
 const appSentence = /the golden otter juggles (?:seven|7) silver spoons/i;
 
 test('native meeting lanes become live and saved named turns', async () => {
@@ -28,6 +30,7 @@ test('native meeting lanes become live and saved named turns', async () => {
   const pid = readFileSync(ready, 'utf8').trim();
   const app = await electron.launch({ args: [process.cwd()], env, timeout: 30_000 });
   const page = await app.firstWindow();
+  let checkpoint = 'sign in';
   try {
     const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
     await page.addLocatorHandler(setup, () => setup.getByRole('button', { name: 'Not now' }).click());
@@ -58,6 +61,7 @@ test('native meeting lanes become live and saved named turns', async () => {
         void send(summary).catch(() => undefined);
       });
     });
+    checkpoint = 'native consent';
     await menu.click();
     await page.getByRole('menuitem', { name: 'Transcribe a meeting' }).click();
     const parent = String(app.process().pid);
@@ -82,14 +86,20 @@ test('native meeting lanes become live and saved named turns', async () => {
       console.log(ax);
       throw new Error(`Native consent automation failed (${click.status}): ${click.error?.message ?? 'see ax.txt'}`);
     }
+    checkpoint = 'live transcript';
     const strip = page.locator('[data-meeting-capture]');
     await expect(strip.getByRole('status')).toHaveText('Recording');
     // The external capture's onReady opens this panel itself in the selected room.
     const live = page.getByTestId('live-transcript-panel').getByRole('log');
-    await expect(live).toContainText(micSentence, { timeout: 90_000 });
-    await expect(live).toContainText(appSentence, { timeout: 60_000 });
+    const liveNames = page.locator('[data-live-transcript-name]');
+    const otherLive = liveNames.filter({ hasText: /^Others$/ });
+    await expect(live.locator('li').filter({ has: liveNames, hasNot: otherLive, hasText: micSentence }).first())
+      .toBeVisible({ timeout: 90_000 });
+    await expect(live.locator('li').filter({ has: otherLive, hasText: appSentence }).first())
+      .toBeVisible({ timeout: 60_000 });
     await page.screenshot({ path: path.join(evidence, '02-live.png') });
-    console.log('::notice title=Stage B live::Both fixture sentences appeared before Stop');
+    console.log('::notice title=Stage B live::Both fixture sentences appeared under their respective speaker labels');
+    checkpoint = 'Stop and delivery';
     await strip.getByRole('button', { name: 'Stop transcription' }).click();
     try {
       await page.waitForFunction(() => document.documentElement.dataset.probeSessionEnded, undefined, { timeout: 10_000 });
@@ -105,6 +115,7 @@ test('native meeting lanes become live and saved named turns', async () => {
     await expect(strip.getByRole('status')).toHaveText(/^Transcript saved(?: with gaps)?$/, { timeout: 90_000 });
     await strip.getByRole('button', { name: 'Open transcript' }).click();
 
+    checkpoint = 'Matrix API';
     const events = await lobbyEvents(stack);
     const message = events.find((event) => event.content['io.mindroom.call_transcript']);
     if (!message) throw new Error('Matrix API has no finished transcript event');
@@ -121,6 +132,7 @@ test('native meeting lanes become live and saved named turns', async () => {
     }, null, 2));
     console.log('::notice title=Stage B Matrix API::Recorder has the mic sentence; Others has the app sentence');
 
+    checkpoint = 'reload and reopen';
     const card = page.locator(`[data-message-id="${message.event_id}"] [data-call-transcript]`);
     await expect(card).toBeVisible();
     await page.reload();
@@ -138,10 +150,20 @@ test('native meeting lanes become live and saved named turns', async () => {
     await page.screenshot({ path: path.join(evidence, '03-saved-after-reload.png') });
     console.log('::notice title=Stage B saved::Reopened the finished transcript after reloading Electron');
   } catch (error) {
+    writeFileSync(path.join(evidence, 'failed-stage.txt'), `${checkpoint}\n`);
+    console.log(`::notice title=Stage B failure checkpoint::${checkpoint}`);
     await page.screenshot({ path: path.join(evidence, 'failure.png'), timeout: 5000 }).catch(() => undefined);
     throw error;
   } finally {
-    await app.close();
-    process.kill(Number(pid), 'SIGTERM');
+    // A blocked native helper used to hold teardown until CI killed the reporter.
+    const child = app.process();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      app.close().catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, 5000); }),
+    ]);
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    try { process.kill(Number(pid), 'SIGTERM'); } catch { /* Already closed. */ }
   }
 });
