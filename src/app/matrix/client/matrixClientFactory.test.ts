@@ -304,6 +304,42 @@ describe('createMatrixClient message sends', () => {
     ]);
   });
 
+  it('retries a lost response body with the same transaction before sending the queued message', async () => {
+    const { send, fetchFn, requestPaths } = setup(['$first', '$second']);
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.error(new TypeError('Connection lost while reading the body'));
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    fetchFn.mockResolvedValueOnce(
+      new Response(body, {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const first = send('txn-1');
+    const second = send('txn-2');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(first.event.status).toBe(EventStatus.SENDING);
+    expect(second.event.status).toBe(EventStatus.QUEUED);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(await first.outcome).toEqual({ event_id: '$first' });
+    expect(await second.outcome).toEqual({ event_id: '$second' });
+    expect(first.event.status).toBe(EventStatus.SENT);
+    expect(second.event.status).toBe(EventStatus.SENT);
+    expect(requestPaths()).toEqual([
+      '/_matrix/client/v3/rooms/!room%3Aexample.org/send/m.room.message/txn-1',
+      '/_matrix/client/v3/rooms/!room%3Aexample.org/send/m.room.message/txn-1',
+      '/_matrix/client/v3/rooms/!room%3Aexample.org/send/m.room.message/txn-2',
+    ]);
+  });
+
   it('keeps retrying temporary token refresh failures', async () => {
     const { mx, send } = setup(['$sent']);
     const request = vi
@@ -511,6 +547,38 @@ describe('createMatrixClient message sends', () => {
       expect(requestPaths()[0]).toContain(`/send/${wireType}/txn-marker`);
     }
   );
+
+  it('does not send an encrypted ring whose lifetime expires during encryption', async () => {
+    const { mx, room, requestPaths } = setup(['$late']);
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const encryptEvent = vi.fn(async (event: MatrixEvent) => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 2001);
+      });
+      event.makeEncrypted(EventType.RoomMessageEncrypted, {}, 'curve', 'signing');
+    });
+    mx['cryptoBackend'] = { encryptEvent } as CryptoBackend;
+
+    const sending = mx.sendEvent(
+      room.roomId,
+      EventType.RTCNotification as never,
+      {
+        notification_type: 'ring',
+        lifetime: 2000,
+        sender_ts: Date.now(),
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$membership' },
+      } as never,
+      'txn-ring'
+    );
+    const outcome = sending.catch((error: unknown) => error);
+    const event = room.getEventForTxnId('txn-ring')!;
+    await vi.advanceTimersByTimeAsync(2001);
+
+    expect(encryptEvent).toHaveBeenCalledTimes(1);
+    expect(requestPaths()).toEqual([]);
+    expect(event.status).toBe(EventStatus.NOT_SENT);
+    expect(await outcome).toMatchObject({ message: 'The message retry window has passed.' });
+  });
 
   it('bounds ring retries to the ring lifetime (30 s) instead of 60 s', async () => {
     const { mx, room, fetchFn } = setup(['slow', 'slow', 'slow', 'slow']);

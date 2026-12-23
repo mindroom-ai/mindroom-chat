@@ -7,7 +7,9 @@ import {
 } from 'fake-indexeddb';
 import { ClientEvent, createClient, MatrixEvent, User, type MatrixClient } from 'matrix-js-sdk';
 import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
+import { LocalIndexedDBStoreBackend } from 'matrix-js-sdk/lib/store/indexeddb-local-backend';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SYNC_ARCHIVE_TIMELINE_LIMIT } from './clientSyncPolicy';
 
 const realPut = IDBObjectStore.prototype.put;
 
@@ -45,13 +47,20 @@ describe('Matrix sync store after an IndexedDB failure', () => {
     await Promise.all(stores.splice(0).map((store) => store.destroy()));
   });
 
-  const startStore = async () => {
+  const accumulatorOptions = (store: IndexedDBStore) => {
+    const backend = store.backend;
+    if (!(backend instanceof LocalIndexedDBStoreBackend)) throw new Error('Expected local backend');
+    return backend['syncAccumulator']['opts'];
+  };
+
+  const startStore = async (timelineLimit?: number) => {
     const store = new IndexedDBStore({ indexedDB, dbName: 'connection-loss' });
     stores.push(store);
     // `startup` needs the store to be attached to a client.
     clients.push(
       createClient({ baseUrl: 'https://matrix.example', userId: '@alice:example', store })
     );
+    if (timelineLimit !== undefined) accumulatorOptions(store).maxTimelineEntries = timelineLimit;
     await store.startup();
     return store;
   };
@@ -133,9 +142,11 @@ describe('Matrix sync store after an IndexedDB failure', () => {
       const remove = vi.spyOn(indexedDB, 'deleteDatabase');
       const { syncReads } = failStartupReads(failure, 1);
 
-      expect(await persistedToken()).toBe('saved');
+      const reader = await startStore(SYNC_ARCHIVE_TIMELINE_LIMIT);
+      expect(await reader.getSavedSyncToken()).toBe('saved');
       expect(syncReads()).toBe(2);
       expect(remove).not.toHaveBeenCalled();
+      expect(accumulatorOptions(reader).maxTimelineEntries).toBe(SYNC_ARCHIVE_TIMELINE_LIMIT);
     }
   );
 
@@ -159,9 +170,11 @@ describe('Matrix sync store after an IndexedDB failure', () => {
     const remove = vi.spyOn(indexedDB, 'deleteDatabase');
     const { syncReads } = failStartupReads('unreadable', 2);
 
-    expect(await persistedToken()).toBeUndefined();
+    const reader = await startStore(SYNC_ARCHIVE_TIMELINE_LIMIT);
+    expect(await reader.getSavedSyncToken()).toBeUndefined();
     expect(syncReads()).toBe(3);
     expect(remove).toHaveBeenCalledTimes(1);
+    expect(accumulatorOptions(reader).maxTimelineEntries).toBe(SYNC_ARCHIVE_TIMELINE_LIMIT);
   });
 
   it('settles a save whose commit is aborted by a lost connection', async () => {
