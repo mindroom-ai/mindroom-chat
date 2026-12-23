@@ -1,0 +1,53 @@
+# Check that the native recorder captures the mic and the meeting app in separate lanes.
+# A real CoreAudio input and process tap exercise mismatched device rates and continuity.
+# Unit tests cannot reproduce this path; the audio is just synthetic tones.
+name: Mac meeting recorder
+
+on:
+  pull_request:
+    paths:
+      - 'electron/native/meeting*'
+      - scripts/build-meeting-helper.sh
+      - scripts/build-macos-swift-helper.sh
+      - 'e2e/mac-meeting/**'
+      - .github/workflows/meeting-recorder.yml
+  workflow_dispatch:
+  push:
+    branches: [test/meeting-recorder-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meeting-recorder-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and select mixed-rate audio devices
+        timeout-minutes: 6
+        run: |
+          test "$(uname -m)" = arm64
+          bash e2e/mac-meeting/build-fixtures.sh
+      - name: Build the production recorder
+        timeout-minutes: 4
+        run: bash scripts/build-meeting-helper.sh
+      - name: Grant audio capture to the hosted runner agent
+        timeout-minutes: 1
+        run: bash e2e/mac-meeting/grant-audio.sh
+      - name: Record and check both lanes
+        timeout-minutes: 2
+        run: python3 e2e/mac-meeting/record.py "$RUNNER_TEMP/mac-meeting" "$RUNNER_TEMP/mac-meeting/evidence"
+      - name: Upload recording evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: meeting-recorder-evidence
+          path: ${{ runner.temp }}/mac-meeting/evidence
+          retention-days: 3
