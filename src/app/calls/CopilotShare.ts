@@ -11,7 +11,8 @@ import {
 import type { CopilotCaptureBridge, CopilotCaptureMode } from '../lib/desktopBridge';
 import type { LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
-import { AgentCameraCapture } from './AgentCameraCapture';
+import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
+import { AgentCameraCapture, type CameraLoss } from './AgentCameraCapture';
 import { AgentScreenSender, type AgentScreenOptions } from './AgentScreenSender';
 import { AgentVideoCanvas, matchesAgentCanvas, publishAgentCanvas } from './AgentVideoCanvas';
 import { membershipIdentity } from './callMemberships';
@@ -50,7 +51,7 @@ const pickerFailure = (code: string | boolean) => {
 type Options = Parameters<typeof agentShareBinding>[0] & {
   capture?: CopilotCaptureBridge;
   ios?: AgentScreenOptions;
-  strictCameraFacing?: boolean;
+  nativeIosCamera?: boolean;
   encrypted: boolean;
   pinScreenPeer: (device: string) => void;
   publishing: (mode: CopilotCaptureMode, source?: VisualSource) => void;
@@ -89,7 +90,7 @@ export class CopilotShare {
   check = (): boolean => {
     if (this.closed) return false;
     if (performance.now() >= this.deadline) {
-      this.stop(this.startupFailure);
+      this.stop(this.startupFailure, 'timeout');
       return false;
     }
     const pub = this.publication;
@@ -142,6 +143,7 @@ export class CopilotShare {
   }
 
   private lost = () => this.stop('unavailable');
+  private hidden = () => this.stop(undefined, 'hidden');
   private encryptionChanged = (enabled: boolean) => {
     if (enabled !== this.options.encrypted) this.lost();
   };
@@ -202,7 +204,7 @@ export class CopilotShare {
 
   async switchCamera(selection: MediaTrackConstraints) {
     if (!this.camera || !this.check()) return undefined;
-    const selected = await this.camera.open(selection, this.options.strictCameraFacing);
+    const selected = await this.camera.open(selection, this.options.nativeIosCamera);
     if (!selected || !this.check()) return undefined;
     this.options.preview(selected.stream, selected.facing);
     return selected.settings;
@@ -219,15 +221,15 @@ export class CopilotShare {
   }
 
   visibilityChanged(hidden: boolean) {
-    if (hidden && !this.sender?.binding.backgroundApproved) this.stop();
+    if (hidden && !this.sender?.binding.backgroundApproved) this.hidden();
     else if (this.check() && !hidden) this.sender?.renew(this.lost);
   }
 
   async start(cameraSelection?: MediaTrackConstraints) {
-    const { mx, room, media, agent, capture, encrypted, ios } = this.options;
+    const { mx, room, media, agent, capture, encrypted, ios, nativeIosCamera } = this.options;
     try {
       const pair = agentShareBinding(this.options);
-      if (pair === 'waiting') return this.stop();
+      if (pair === 'waiting') return this.stop(undefined, 'binding_or_publication');
       if (
         !pair ||
         media.localParticipant.isScreenShareEnabled ||
@@ -240,8 +242,9 @@ export class CopilotShare {
       this.stamp = pair.stamp;
       this.watchAudience('on');
       if (ios) window.addEventListener('pagehide', this.lost);
+      else if (nativeIosCamera) window.addEventListener('pagehide', this.hidden);
       this.shellOff = desktopBridge()?.onShellEvent((event) => {
-        if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.stop();
+        if (event.type === 'window-hidden' || event.type === 'window-backgrounded') this.hidden();
       });
       let mode: CopilotCaptureMode;
       let kind: VisualSource | undefined;
@@ -252,7 +255,10 @@ export class CopilotShare {
         kind = ios.source;
       } else if (cameraSelection) {
         if (!this.prepareCanvas()) return this.stop('camera-unavailable');
-        this.camera = new AgentCameraCapture(() => this.stop('camera-unavailable'));
+        this.camera = new AgentCameraCapture(
+          (cause) => this.stop('camera-unavailable', cause),
+          () => !!nativeIosCamera && this.ack === 'verified' && this.deadline === Infinity
+        );
         await this.switchCamera(cameraSelection);
         if (!this.check()) return;
         this.id = crypto.randomUUID();
@@ -327,7 +333,7 @@ export class CopilotShare {
   private setDeadline(ms: number) {
     window.clearTimeout(this.timeout);
     this.deadline = performance.now() + ms;
-    this.timeout = window.setTimeout(() => this.stop(this.startupFailure), ms);
+    this.timeout = window.setTimeout(() => this.stop(this.startupFailure, 'timeout'), ms);
   }
 
   private async publishCanvas() {
@@ -415,7 +421,7 @@ export class CopilotShare {
     if (!reply?.matchRuntime([runtime])) return;
     // A pinned refusal revokes the tuple even if the track is already gone.
     if (reply.response === false)
-      return this.stop(this.deadline === Infinity ? 'agent' : this.startupFailure);
+      return this.stop(this.deadline === Infinity ? 'agent' : this.startupFailure, 'peer_refusal');
     if (!this.check()) return;
     if (ready) {
       if (this.readiness !== 'waiting') return;
@@ -521,9 +527,19 @@ export class CopilotShare {
       void this.options.media.localParticipant.unpublishTrack(pub.track).catch(() => undefined);
   }
 
-  stop(reason?: CopilotStatus) {
+  stop(
+    reason?: CopilotStatus,
+    cameraCause?: CameraLoss | 'binding_or_publication' | 'peer_refusal' | 'stop'
+  ) {
     if (this.closed) return;
     this.closed = true;
+    if (this.options.nativeIosCamera) {
+      const defaultCause =
+        reason === 'unavailable' || reason === 'agent' || reason === 'camera-unavailable'
+          ? 'binding_or_publication'
+          : 'stop';
+      recordDeepTraceEvent(`calls.agent_camera.stopped.${cameraCause ?? defaultCause}`);
+    }
     this.sender?.stop();
     const { mx, capture, ended } = this.options;
     window.clearTimeout(this.timer);
@@ -540,6 +556,7 @@ export class CopilotShare {
     mx.off(CryptoEvent.DevicesUpdated, this.devicesChanged);
     mx.off(CryptoEvent.UserTrustStatusChanged, this.trustChanged);
     window.removeEventListener('pagehide', this.lost);
+    window.removeEventListener('pagehide', this.hidden);
     if (this.id && !this.camera && !this.sender) void capture?.stop(this.id).catch(() => undefined);
     if (this.publication) this.unpublish(this.publication);
     if (this.consent) {

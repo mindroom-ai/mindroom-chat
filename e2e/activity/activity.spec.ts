@@ -10,6 +10,7 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  bounds,
   expectNoCompetingHits,
   expectPageZoom,
   measureHitAreas,
@@ -167,6 +168,9 @@ test.describe('phone approval', () => {
   }) => {
     await signIn(page, fixture.person);
     const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const unread = sheet.getByRole('switch', { name: 'Unread', exact: true });
+    const header = unread.locator('xpath=../..');
+    const markRead = header.getByRole('button', { name: 'Mark all read', exact: true });
     const row = sheet.locator('[data-activity-row="approval"]');
     const toggle = row.locator('[data-approval-arguments] button[aria-expanded]');
     const buttons = row.getByRole('button');
@@ -191,6 +195,18 @@ test.describe('phone approval', () => {
           .getByRole('button', { name: /^Activity/ })
           .tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+        const [headerBox, switchBox] = await Promise.all([bounds(header), bounds(unread)]);
+        expect.soft(headerBox.height, 'Unread header').toBeCloseTo(44, 0);
+        expect.soft(switchBox.height, 'in-flow switch').toBeCloseTo(44, 0);
+        expect.soft(switchBox.width).toBeGreaterThanOrEqual(44);
+        await expectNoCompetingHits(unread.or(markRead));
+        if (zoom === PAGE_ZOOM_DEFAULT) {
+          const label = header.getByText('Unread', { exact: true });
+          await label.tap();
+          await expect(unread).toHaveAttribute('aria-checked', 'true');
+          await label.tap();
+          await expect(unread).toHaveAttribute('aria-checked', 'false');
+        }
         await checkHits();
         if (zoom === PAGE_ZOOM_MIN) await tapBoxedTarget(toggle, 'inset-face');
         else await toggle.tap();

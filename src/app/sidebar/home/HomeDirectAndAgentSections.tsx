@@ -19,6 +19,7 @@ import type { RoomActionDialog } from '../../room/useRoomActionDialog';
 import { getDirectCreatePath } from '../../routes/pathUtils';
 import { ownDirectionLine } from '../../ui/directional';
 import { NavButton, NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
+import { CompactTouchNavRows } from '../../ui/nav/NavItem.css';
 import { RoomNavRow } from '../room-nav/RoomNavItem';
 import { startDirectChat } from './homeAgents';
 import type { HomeSidebarAgent } from './homeDirectSections';
@@ -165,7 +166,7 @@ export function HomeDirectSection({
 }: HomePeopleSectionProps & { visibleRooms: readonly Room[] }) {
   const { t } = useTranslation();
   return (
-    <NavCategory data-testid="home-direct-section">
+    <NavCategory className={CompactTouchNavRows} data-testid="home-direct-section">
       <EmptyPeopleList filtered={filtered} hasItems={visibleRooms.length > 0} />
       {visibleRooms.map((room) => (
         <RoomNavRow
@@ -222,7 +223,7 @@ export function HomeAgentsSection({
   );
 
   return (
-    <NavCategory data-testid="home-agents-section">
+    <NavCategory className={CompactTouchNavRows} data-testid="home-agents-section">
       <EmptyPeopleList filtered={filtered} hasItems={visibleAgents.length > 0} />
       {visibleAgents.map((agent) => {
         const { dmRoom } = agent;

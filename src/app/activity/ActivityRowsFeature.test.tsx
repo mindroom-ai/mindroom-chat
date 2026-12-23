@@ -2,7 +2,9 @@ import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
+  ConnectionError,
   createClient,
+  MatrixError,
   MatrixEvent,
   ReceiptType,
   RelationType,
@@ -20,11 +22,14 @@ import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
+import { markThreadAsRead } from '../notifications/readReceipts';
 import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../threads/cross-room/useCrossRoomThreadIndex';
+import { deferred } from '../threads/open/test-utils/deferred';
+import { markActivityRowsRead } from './activityActions';
 import { ActivityRowsFeature } from './ActivityRowsFeature';
 import { activityNeedsYouAtom, activityRowsAtom } from './activityState';
 
@@ -202,7 +207,11 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
     );
 
     // Hold the index fixed so its batched refresh cannot hide a stale Activity row.
-    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: me });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: me,
+    });
     if (!entry) throw new Error('Expected the thread to be indexed');
     const store = createStore();
     store.set(crossRoomThreadIndexAtom, (index) => ({
@@ -251,3 +260,105 @@ it('refreshes unread replies and actors as soon as a receipt target is proven', 
     vi.useRealTimers();
   }
 });
+
+it.each([
+  ['a lost connection', new ConnectionError('Load failed')],
+  ['a server error', new MatrixError({ errcode: 'M_UNKNOWN' }, 502)],
+  ['a rate limit', new MatrixError({ errcode: 'M_LIMIT_EXCEEDED' }, 429)],
+])(
+  'brings a reply back after %s fails its receipt, so marking it again sends it',
+  async (_, error) => {
+    const previousThreadSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const me = '@offline-reader:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: me });
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    let renderer: ReactTestRenderer | undefined;
+    try {
+      const now = Date.now();
+      const roomId = '!offline:example.org';
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+      const room = new Room(roomId, mx, me, { timelineSupport: true });
+      room.updateMyMembership('join');
+      mx.store.storeRoom(room);
+      mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      const message = (event_id: string, sender: string, offset: number, relation = {}) =>
+        new MatrixEvent({
+          event_id,
+          room_id: roomId,
+          sender,
+          type: 'm.room.message',
+          origin_server_ts: now + offset,
+          content: { msgtype: 'm.text', body: event_id, ...relation },
+        });
+      const root = message('$root', me, -5_000);
+      room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+      createInitializedThreadForRoot(room, root).addEvents(
+        [
+          message('$reply', '@bob:example.org', -1_000, {
+            'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+          }),
+        ],
+        false
+      );
+      const entry = buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: '$root',
+        currentUserId: me,
+      });
+      if (!entry) throw new Error('Expected the thread to be indexed');
+      const store = createStore();
+      store.set(crossRoomThreadIndexAtom, (index) => ({
+        ...index,
+        entries: new Map([[entry.key, entry]]),
+        bootstrapped: true,
+      }));
+      const rows = () => store.get(activityRowsAtom).rows;
+      await act(async () => {
+        renderer = create(
+          <Provider store={store}>
+            <MatrixClientProvider value={mx}>
+              <ActivityRowsFeature />
+            </MatrixClientProvider>
+          </Provider>
+        );
+      });
+      expect(rows()[0]).toMatchObject({ kind: 'reply', unread: true });
+      requests.mockClear();
+      const markAll = async (settle: (response: ReturnType<typeof deferred<object>>) => void) => {
+        const response = deferred<object>();
+        requests.mockReturnValueOnce(response.promise);
+        let read: Promise<void> | undefined;
+        await act(async () => {
+          read = markActivityRowsRead(mx, rows(), false);
+        });
+        // The row is read at once, before the server answers.
+        expect(rows()[0]).toMatchObject({ unread: false });
+        await act(async () => {
+          settle(response);
+          await read;
+        });
+      };
+
+      await markAll(({ reject }) => reject(error));
+      expect(requests).toHaveBeenCalledTimes(1);
+      expect(rows()[0]).toMatchObject({ unread: true, signals: { newCount: 1 } });
+
+      await markAll(({ resolve }) => resolve({}));
+      expect(requests).toHaveBeenCalledTimes(2);
+      expect(requests.mock.calls[1]).toEqual(requests.mock.calls[0]);
+      expect(rows()[0]).toMatchObject({ unread: false, signals: { newCount: 0 } });
+
+      // Nothing is left to send once it reached the server.
+      await markThreadAsRead(mx, roomId, '$root', false);
+      expect(requests).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => renderer?.unmount());
+      markClientClosed(mx);
+      clearThreadReceiptTargets(me);
+      Thread.hasServerSideSupport = previousThreadSupport;
+      vi.restoreAllMocks();
+    }
+  }
+);

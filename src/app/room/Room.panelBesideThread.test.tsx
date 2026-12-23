@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { type ComponentType, useEffect } from 'react';
 import { getDefaultStore } from 'jotai';
+import { ClientEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
@@ -29,6 +30,7 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
     state: {
       listeners,
       members,
+      loadedEvents: new Map<string, MatrixEvent>(),
       config: {
         mindroom: {
           computers: { apiUrl: 'https://computer.example.org' },
@@ -66,6 +68,7 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
       getThread: () => undefined,
       // The thread of an agent's requests (makeUiEvent) and another, whose roots the room has, a
       // reply in the first, and the root of a new thread, still sending.
+      findTimelineEventById: (eventId: string) => state.loadedEvents.get(eventId),
       findEventById: (eventId: string) =>
         ['$thread', '$other', '$reply', PENDING].includes(eventId) && eventId !== state.unloaded
           ? {
@@ -238,16 +241,12 @@ const OTHERS = {
   computer: () => act(async () => state.view?.onComputerToggle?.()),
   canvas: () =>
     act(async () => {
-      state.listeners.get('Room.timeline')?.(
-        makeUiEvent(
-          { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
-          { event_id: `$request-${(serial += 1)}`, origin_server_ts: Date.now() }
-        ),
-        room,
-        false,
-        false,
-        { liveEvent: true }
+      const event = makeUiEvent(
+        { action: 'show_canvas', canvas: { title: 'Choose', html: '<p></p>' } },
+        { event_id: `$request-${(serial += 1)}`, origin_server_ts: Date.now() }
       );
+      state.loadedEvents.set(event.getId()!, event);
+      state.listeners.get(ClientEvent.Event)!(event);
     }),
   // The call as a side panel: docked (on desktop it floats by default, beside every panel).
   call: () =>
@@ -269,7 +268,10 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  state.loadedEvents.clear();
+  vi.unstubAllGlobals();
+});
 
 describe("a plugin's side panel beside the thread shown", () => {
   beforeEach(() => {

@@ -1,30 +1,22 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { navItemMinBlockSize, navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
-import { RoomRow, roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
+import { CompactTouchNavRows, navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
+import { roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and (not (any-pointer: coarse))`;
 
 /** Wide desktops use a shorter pitch; coarse pointers leave more room for the wider toggle. */
-export const RoomListRowSize = style({
-  '@media': {
-    [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
-    '(pointer: coarse)': {
-      vars: {
-        // Keep flush rows at least 24px tall (WCAG 2.5.8) even at minimum Page Zoom.
-        [navItemMinBlockSizeVar]: `max(24px, ${toRem(36)})`,
-        [roomRowSpacingVar]: config.space.S100,
-      },
+export const RoomListRowSize = style([
+  CompactTouchNavRows,
+  {
+    '@media': {
+      [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
+      '(pointer: coarse)': { vars: { [roomRowSpacingVar]: config.space.S100 } },
     },
   },
-});
-
-// Room links follow the same pitch as the branch guides, not NavAction's 44px block floor.
-globalStyle(`${RoomListRowSize} ${RoomRow} > a`, {
-  '@media': { '(pointer: coarse)': { minBlockSize: navItemMinBlockSize } },
-});
+]);
 
 /** Stack of groups; each group gives its rows their own pitch. */
 export const SpaceSectionStack = style({

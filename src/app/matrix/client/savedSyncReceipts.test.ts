@@ -591,13 +591,14 @@ describe('keepEveryReceiptInSavedSync', () => {
     const optimistic = edit('$optimistic', 2600);
     await markThreadFinishAsRead(mx, second, optimistic, false);
     expect(send).toHaveBeenCalledOnce();
-    expect(
-      exactThreadReceiptState(room, READER, second.id, { knownEvents: [optimistic] }).readUpToTs
-    ).toBe(2600);
+    const readUpTo = () =>
+      exactThreadReceiptState(room, READER, second.id, { knownEvents: [optimistic] }).readUpToTs;
+    expect(readUpTo()).toBeUndefined();
     expect(receiptFrom(sync, '$optimistic')).toBeUndefined();
 
     room.addKnownEvent(edit('$acknowledged', 2400));
     expect(getThreadReceiptTargetTs(READER, ROOM_ID, second.id, '$acknowledged')).toBe(2400);
+    expect(readUpTo()).toBe(2400);
 
     const reload = reloadReceipts(sync);
     const warm = await connect(reload);

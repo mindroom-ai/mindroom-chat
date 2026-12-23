@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { Atom, WritableAtom } from 'jotai';
-import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import {
   atomWithLocalStorage,
   getLocalStorageItem,
@@ -209,15 +209,18 @@ export const useFocusHandOff = (
   roomId?: string
 ): void => {
   const [handOff, setHandOff] = useAtom(focusHandOffAtom);
+  const store = useStore();
   const latestFocus = useLatestRef(focus);
   useEffect(() => {
     if (!handOff || handOff.to !== to || (handOff.to === 'panel' && handOff.roomId !== roomId))
       return;
+    // An effect before this one (a composer taking the focus) changed it; the next render has that.
+    if (store.get(focusHandOffAtom) !== handOff) return;
     setHandOff(undefined);
     const focused = document.activeElement;
     if (focused && focused !== document.body && focused !== handOff.from) return;
     latestFocus.current();
-  }, [handOff, latestFocus, roomId, setHandOff, to]);
+  }, [handOff, latestFocus, roomId, setHandOff, store, to]);
 };
 
 /** Whether the account's floating window is minimized to its bar. */

@@ -311,6 +311,9 @@ export class RoomCall {
 
   private audioHost?: HTMLElement;
 
+  /** The element each track plays in: LiveKit detaches a track before reporting it unsubscribed. */
+  private readonly audioElements = new WeakMap<RemoteTrack, HTMLMediaElement>();
+
   private leaving?: Promise<void>;
 
   /** Releases the lock that tells this device's other tabs it is in a call. */
@@ -661,13 +664,18 @@ export class RoomCall {
       document.body.append(host);
       this.audioHost = host;
     }
+    this.audioElements.get(track)?.remove();
     const element = track.attach();
+    this.audioElements.set(track, element);
     element.muted = !this.state.sound;
     this.audioHost.append(element);
   }
 
   private detachAudio(track: RemoteTrack) {
-    track.detach().forEach((element) => element.remove());
+    track.detach();
+    this.audioElements.get(track)?.remove();
+    // LiveKit may reuse the removed element for another track.
+    this.audioElements.delete(track);
   }
 
   /** The media identities of the call's members, as their tiles show them. */
@@ -882,6 +890,7 @@ export class RoomCall {
     const nativeShare = this.nativeScreenShare;
     this.nativeScreenShare = undefined;
     void nativeShare?.stop().catch(() => undefined);
+    this.copilot?.stop(undefined, 'binding_or_publication');
     const retired = this.detachMedia();
     void retired?.dispose().catch(() => undefined);
     this.worker?.terminate();
@@ -1558,7 +1567,7 @@ export class RoomCall {
       ...options,
       capture,
       ios,
-      strictCameraFacing: !!camera && isNativeScreenShareAvailable(),
+      nativeIosCamera: !!camera && isNativeScreenShareAvailable(),
       encrypted: this.encrypted,
       pinScreenPeer: (deviceId) => {
         if (this.encrypted && this.ownKey)

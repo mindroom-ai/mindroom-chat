@@ -2,15 +2,25 @@ import { useEffect, useEffectEvent, useState, type ReactNode, type RefObject } f
 import { Spinner } from 'folds';
 import { AttachmentDownloadChip } from '../viewers/AttachmentDownloadChip';
 import { AttachmentLoadStatus } from '../viewers/AttachmentLoadStatus';
+import { HtmlViewer } from '../viewers/HtmlViewer';
 import { TextViewer } from '../viewers/TextViewer';
 import { DockAttachmentButton, ViewerOverlay } from './FileContent';
-import { cachedAttachmentSource, type AttachmentSource } from './attachmentDownload';
+import {
+  cachedAttachmentSource,
+  downloadPreviewBlob,
+  type AttachmentSource,
+} from './attachmentDownload';
 import { describeAttachment, type DockedAttachmentKind } from '../viewers/attachmentDock';
 import * as css from './FileRow.css';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { usePersistedDisclosure } from '../../ui/manualExpansionState';
-import { decodeInlinePreviewText, MAX_TEXT_PREVIEW_BYTES } from './fileTextPreview';
+import {
+  decodeInlinePreviewText,
+  MAX_HTML_PREVIEW_BYTES,
+  MAX_TEXT_PREVIEW_BYTES,
+  readHtmlPreviewBlob,
+} from './fileTextPreview';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
@@ -55,6 +65,7 @@ export function useInlineTextAttachment({
   size,
   autoPreview,
   standalonePaste = false,
+  html = false,
   fallbackFocusTo,
   previewKey,
 }: AttachmentSource & {
@@ -62,6 +73,7 @@ export function useInlineTextAttachment({
   size?: number;
   autoPreview: boolean;
   standalonePaste?: boolean;
+  html?: boolean;
   fallbackFocusTo?: AttachmentOpener;
   previewKey?: string;
 }) {
@@ -74,7 +86,7 @@ export function useInlineTextAttachment({
   const [failed, setFailed] = useState<ManualRequest>();
   const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
   const [autoOpened, setAutoOpened] = useState(false);
-  const [viewerText, setViewerText] = useState<string | typeof BYTE_LIMIT>();
+  const [viewer, setViewer] = useState<string | Blob | typeof BYTE_LIMIT>();
   const [returnFocusTo, setReturnFocusTo] = useState<AttachmentOpener>();
   const eligible =
     autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
@@ -87,6 +99,16 @@ export function useInlineTextAttachment({
     const fullOptions = { signal, maxBytes: MAX_TEXT_PREVIEW_BYTES };
     const options = intent === 'full' ? fullOptions : { signal, maxBytes };
     try {
+      if (html) {
+        const blob = await downloadPreviewBlob(client, source, signal, MAX_HTML_PREVIEW_BYTES);
+        const preview = await readHtmlPreviewBlob(blob);
+        if (!signal.aborted) {
+          if (preview) setViewer(preview);
+          else setLoaded('binary');
+          setFailed(undefined);
+        }
+        return;
+      }
       const blob = await downloadCachedAttachment(client, cachedSource, options).catch(
         (error: unknown) => {
           if (
@@ -114,7 +136,7 @@ export function useInlineTextAttachment({
       setLoaded(text === undefined ? 'binary' : retainText ? { text } : 'oversize');
       if (intent === 'preview' && (text === undefined || !fitsInline)) setManualPreview(false);
       if (text !== undefined) {
-        if (intent === 'full' || !fitsInline) setViewerText(text);
+        if (intent === 'full' || !fitsInline) setViewer(text);
         else if (intent === 'auto') setAutoOpened(true);
         else setManualPreview(true);
       }
@@ -124,7 +146,7 @@ export function useInlineTextAttachment({
         if (intent === 'preview') setManualPreview(false);
         if (error instanceof AttachmentByteLimitError) {
           setLoaded('oversize');
-          setViewerText(BYTE_LIMIT);
+          setViewer(BYTE_LIMIT);
           setFailed(undefined);
         } else setFailed(intent);
       }
@@ -150,8 +172,9 @@ export function useInlineTextAttachment({
       request === 'preview');
   const open = (intent: ManualRequest, opener: AttachmentOpener) => {
     setReturnFocusTo(opener);
-    if (size !== undefined && size > MAX_TEXT_PREVIEW_BYTES) setViewerText(BYTE_LIMIT);
-    else if (intent === 'full' && text !== undefined) setViewerText(text);
+    if (size !== undefined && size > (html ? MAX_HTML_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES))
+      setViewer(BYTE_LIMIT);
+    else if (intent === 'full' && text !== undefined) setViewer(text);
     else setRequested(intent);
   };
   const togglePreview = (opener: AttachmentOpener) => {
@@ -162,7 +185,7 @@ export function useInlineTextAttachment({
     } else if (text !== undefined) setManualPreview(true);
     else open('preview', opener);
   };
-  const closeViewer = () => setViewerText(undefined);
+  const closeViewer = () => setViewer(undefined);
   const renderViewer = (
     name: string,
     langName: string,
@@ -178,30 +201,39 @@ export function useInlineTextAttachment({
         }
       />
     )
-  ) =>
-    viewerText !== undefined && (
+  ) => {
+    if (viewer === undefined) return null;
+    const descriptor = describeAttachment(
+      source,
+      kind,
+      name,
+      langName,
+      typeof viewer === 'object' ? viewer.size : undefined
+    );
+    const props = {
+      name,
+      langName,
+      requestClose: closeViewer,
+      headerActions: <DockAttachmentButton descriptor={descriptor} />,
+    };
+    return (
       <ViewerOverlay
         label={name}
         onClose={closeViewer}
-        focusDialog={viewerText === BYTE_LIMIT}
+        focusDialog={viewer === BYTE_LIMIT}
         returnFocusTo={returnFocusTo}
         fallbackFocusTo={fallbackFocusTo}
       >
-        {viewerText === BYTE_LIMIT ? (
+        {viewer === BYTE_LIMIT ? (
           <AttachmentLoadStatus requestClose={closeViewer} byteLimit download={{ name, source }} />
+        ) : typeof viewer === 'string' ? (
+          renderContent({ ...props, text: viewer })
         ) : (
-          renderContent({
-            name,
-            text: viewerText,
-            langName,
-            requestClose: closeViewer,
-            headerActions: (
-              <DockAttachmentButton descriptor={describeAttachment(source, kind, name, langName)} />
-            ),
-          })
+          <HtmlViewer {...props} blob={viewer} source={source} />
         )}
       </ViewerOverlay>
     );
+  };
   return {
     request,
     failed,

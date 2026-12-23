@@ -6,9 +6,16 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { NavSearchField } from '../../ui/SearchField.css';
 import { transition } from '../../ui/styles/transition';
-import { listInset } from '../ListNavigation.css';
+import { ListHeaderActionIdle, listInset } from '../ListNavigation.css';
 
-export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
+// At default zoom these controls are 9px apart, so each can use 4px of the gap.
+const headerBlockReach = toRem(4);
+export const HomeOptionsAction = style([
+  // The extra start-side reach keeps the 18px face at least 24px tall at 50% zoom.
+  touchTarget('22px', '', { blockReach: headerBlockReach, blockStartReach: toRem(8) }),
+  ListHeaderActionIdle,
+]);
+export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: headerBlockReach }));
 
 /** Small green dot on the bottom-end corner of an agent avatar while the agent has an active run. */
 export const AgentActiveRunDot = style({

@@ -354,11 +354,24 @@ test('a desktop notification heading and its scope share one line', async ({ pag
   const scope = group.locator('[data-setting-scope="account"]');
   await expect(scope).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  const heading = await textLayout(group.getByText('All Messages', { exact: true }));
-  const label = await textLayout(scope);
-  expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(
-    3
+  const heading = group.getByText('All Messages', { exact: true });
+  // Read both ranges in one browser task so a common shift cannot skew the comparison.
+  const delta = await heading.evaluate(
+    (title, label) => {
+      if (!title.isConnected || !label.isConnected) {
+        throw new Error('Detached notification heading or scope');
+      }
+      const edgeSum = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { top, bottom } = range.getBoundingClientRect();
+        return top + bottom;
+      };
+      return Math.abs(edgeSum(title) - edgeSum(label));
+    },
+    await scope.elementHandle()
   );
+  expect(delta).toBeLessThanOrEqual(3);
 });
 
 test.describe('Appearance on a narrow touch phone', () => {
