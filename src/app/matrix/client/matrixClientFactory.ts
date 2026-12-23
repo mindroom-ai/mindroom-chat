@@ -3,6 +3,7 @@ import {
   createClient,
   EventType,
   MatrixScheduler,
+  TokenRefreshError,
   type ICreateClientOpts,
   type ISendEventResponse,
   type MatrixEvent,
@@ -108,7 +109,11 @@ const isPastRetryWindow = (event: MatrixEvent | null, delayMs = 0): boolean => {
 };
 
 const retryMessageSend: MatrixScheduler['retryAlgorithm'] = (event, attempts, err) => {
-  const delayMs = calculateRetryBackoff(err, attempts, true);
+  // The scheduler now also handles encryption and local echo validation. Neither should back off.
+  const delayMs =
+    err instanceof TokenRefreshError
+      ? calculateRetryBackoff(err, attempts, true)
+      : MatrixScheduler.RETRY_BACKOFF_RATELIMIT_AND_CONNECTION_ERRORS(event, attempts, err);
   return delayMs >= 0 && !isPastRetryWindow(event, delayMs) ? delayMs : -1;
 };
 
