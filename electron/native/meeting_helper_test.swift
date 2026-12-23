@@ -491,14 +491,14 @@ struct MeetingHelperTests {
             precondition(!output.isEmpty)
             return Int(output[output.count / 2])
         }
-        func mix(_ channels: [Int], muteFirst: Bool = false) throws -> Int {
+        func mix(_ channels: [Int], muteFirst: Bool = false, amplitude: Float = 0.5) throws -> Int {
             let layout = MeetingMicFormat(channels.map(description))!
             let list = AudioBufferList.allocate(maximumBuffers: channels.count)
             defer { list.unsafeMutablePointer.deallocate() }
             list.unsafeMutablePointer.pointee.mNumberBuffers = UInt32(channels.count)
             var data = [Float](repeating: 0, count: frames * channels.reduce(0, +))
             let last = channels.last!
-            for frame in 0..<frames { data[data.count - frames * last + frame * last + last - 1] = 0.5 }
+            for frame in 0..<frames { data[data.count - frames * last + frame * last + last - 1] = amplitude }
             return try convertedLevel(MeetingSource(layout.mono!)) { inbox in
                 data.withUnsafeMutableBytes { bytes in
                     var offset = 0
@@ -515,10 +515,12 @@ struct MeetingHelperTests {
                 }
             }
         }
-        for (channels, expected) in [([4], 4096), ([1, 1], 8192), ([2, 1, 1], 4096)] {
+        for (channels, expected) in [([4], 8192), ([1, 1], 8192), ([2, 1, 1], 8192)] {
             let actual = try mix(channels)
             guard abs(actual - expected) <= 8 else { fatalError("Mic mix \(channels): got \(actual), expected \(expected)") }
         }
+        let wideMic = try mix([18], amplitude: 0.1)
+        guard wideMic > 328 else { fatalError("Last channel of an 18-channel mic fell below the speech threshold: \(wideMic)") }
         let nextToNull = try mix([2, 1], muteFirst: true)
         precondition(abs(nextToNull - 16_384) <= 8)
 

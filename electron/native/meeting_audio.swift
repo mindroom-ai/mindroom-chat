@@ -408,7 +408,8 @@ final class MeetingAudioInbox: @unchecked Sendable {
                 }
                 channels += width
             }
-            let scale = 1 / Float(channels)
+            // Keep stereo gain without burying one active input on a wide interface.
+            let scale: Float = channels <= 1 ? 1 : 0.5
             for frame in 0..<count { mono[frame] = mono[frame].isFinite ? max(-1, min(1, mono[frame] * scale)) : 0 }
         } else {
             let destination = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
