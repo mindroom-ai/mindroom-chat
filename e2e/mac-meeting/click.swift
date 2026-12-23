@@ -32,8 +32,8 @@ func find(_ element: AXUIElement, depth: Int = 0, matching: (AXUIElement) -> Boo
     return nil
 }
 
-func locate(_ query: () -> AXUIElement?) -> AXUIElement? {
-    for _ in 0..<60 {
+func locate(_ query: () -> AXUIElement?, tries: Int = 60) -> AXUIElement? {
+    for _ in 0..<tries {
         if let element = query() { return element }
         Thread.sleep(forTimeInterval: 0.25)
     }
@@ -112,37 +112,49 @@ for i in stride(from: 0, to: pairs.count, by: 2) {
     }
     // AXPress succeeded on Select an app but left the destination menu closed on a hosted run.
     let mouse = i > 0
-    if mouse {
-        guard clickAtCenter(popup) else { fail("Could not mouse-click \(label); PostEvent=\(CGPreflightPostEventAccess())") }
-    } else {
-        let open = AXUIElementPerformAction(popup, kAXPressAction as CFString)
-        trace("AXPress pop-up \(label): \(open.rawValue)")
-    }
-    guard let item = locate({
-        let roots = [visibleMenu(popup), popup, window, app].compactMap { $0 }
-        for root in roots {
-            if let match = find(root, matching: { element in
-                attribute(element, kAXRoleAttribute) as? String == kAXMenuItemRole &&
-                (attribute(element, kAXTitleAttribute) as? String)?.hasPrefix(prefix) == true
-            }) { return match }
+    for attempt in 1...(mouse ? 2 : 1) {
+        if mouse {
+            guard clickAtCenter(popup) else { fail("Could not mouse-click \(label); PostEvent=\(CGPreflightPostEventAccess())") }
+        } else {
+            let open = AXUIElementPerformAction(popup, kAXPressAction as CFString)
+            trace("AXPress pop-up \(label): \(open.rawValue)")
         }
-        return nil
-    }) else {
-        fail("Missing option \(prefix) in \(label)", popup: popup)
+        guard let item = locate({
+            let roots = [visibleMenu(popup), popup, window, app].compactMap { $0 }
+            for root in roots {
+                if let match = find(root, matching: { element in
+                    attribute(element, kAXRoleAttribute) as? String == kAXMenuItemRole &&
+                    (attribute(element, kAXTitleAttribute) as? String)?.hasPrefix(prefix) == true
+                }) { return match }
+            }
+            return nil
+        }) else {
+            fail("Missing option \(prefix) in \(label)", popup: popup)
+        }
+        if mouse {
+            Thread.sleep(forTimeInterval: 0.2)
+            guard clickAtCenter(item) else { fail("Could not mouse-click option \(prefix)", popup: popup) }
+        } else {
+            let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
+            trace("AXPress menu item \(prefix): \(pressed.rawValue)")
+            guard pressed == .success else { fail("AXPress did not select \(prefix)", popup: popup) }
+        }
+        if locate({
+            (attribute(popup, kAXValueAttribute) as? String)?.hasPrefix(prefix) == true && visibleMenu(popup) == nil
+                ? popup : nil
+        }, tries: 16) != nil {
+            trace("Selected \(attribute(popup, kAXValueAttribute) as? String ?? "-"); \(label) menu closed")
+            Thread.sleep(forTimeInterval: 0.25)
+            break
+        }
+        // A hosted run closed the menu after the physical click without changing the placeholder.
+        // Retry only that state, not an unexpected selection or a menu that is still open.
+        guard mouse, attempt == 1, visibleMenu(popup) == nil,
+              attribute(popup, kAXValueAttribute) as? String == label else {
+            fail("Selection not committed or menu still open in \(label)", popup: popup)
+        }
+        trace("\(label) closed without selecting \(prefix); retrying the same physical choice once")
     }
-    if mouse {
-        guard clickAtCenter(item) else { fail("Could not mouse-click option \(prefix)", popup: popup) }
-    } else {
-        let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        trace("AXPress menu item \(prefix): \(pressed.rawValue)")
-        guard pressed == .success else { fail("AXPress did not select \(prefix)", popup: popup) }
-    }
-    guard locate({
-        (attribute(popup, kAXValueAttribute) as? String)?.hasPrefix(prefix) == true && visibleMenu(popup) == nil
-            ? popup : nil
-    }) != nil else { fail("Selection not committed or menu still open in \(label)", popup: popup) }
-    trace("Selected \(attribute(popup, kAXValueAttribute) as? String ?? "-"); \(label) menu closed")
-    Thread.sleep(forTimeInterval: 0.25)
 }
 
 guard let button = locate({ find(window) { element in
