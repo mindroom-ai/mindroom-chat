@@ -2,13 +2,15 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
+import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoredSession } from '../../matrix/session/sessions';
+import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
 import { AccountMenu, type AccountMenuAccount } from './AccountMenu';
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
+  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
 });
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
@@ -64,8 +66,16 @@ const CAROL: AccountMenuAccount = {
 
 const open = (
   others: AccountMenuAccount[],
-  options?: { withManage?: boolean; withProfiles?: boolean; below?: boolean; avatarUrl?: string }
+  options?: {
+    withManage?: boolean;
+    withProfiles?: boolean;
+    below?: boolean;
+    avatarUrl?: string;
+    status?: PersonalStatusControl;
+  }
 ) => {
+  const store = createStore();
+  store.set(personalStatusAtom, options?.status);
   const withManage = options?.withManage ?? others.length > 0;
   const anchor = document.createElement('button');
   anchor.textContent = 'Account';
@@ -81,17 +91,19 @@ const open = (
     onClose: vi.fn(),
   };
   render(
-    <AccountMenu
-      anchor={anchor}
-      active={{
-        userId: '@alice:mindroom.chat',
-        displayName: 'Alice',
-        avatarUrl: options?.avatarUrl,
-      }}
-      others={others}
-      below={options?.below}
-      {...props}
-    />
+    <Provider store={store}>
+      <AccountMenu
+        anchor={anchor}
+        active={{
+          userId: '@alice:mindroom.chat',
+          displayName: 'Alice',
+          avatarUrl: options?.avatarUrl,
+        }}
+        others={others}
+        below={options?.below}
+        {...props}
+      />
+    </Provider>
   );
   return { anchor, ...props };
 };
@@ -164,6 +176,26 @@ describe('AccountMenu', () => {
     const bob = screen.getByRole('menuitem', { name: 'Switch to account Bob (@bob:matrix.org)' });
     expect(within(bob).getByText('@bob:matrix.org')).toBeTruthy();
     expect(bob.querySelector('[data-avatar="Bob"]')).toBeTruthy();
+  });
+
+  it('puts the status first, with its end, and opens its dialog from the button', () => {
+    const edit = vi.fn();
+    const control = { save: vi.fn(), refresh: vi.fn(), edit };
+    const status = {
+      text: 'Focus mode',
+      expires_at: new Date(new Date().setHours(23, 59, 0, 0)).toISOString(),
+      set_by_agent: null,
+      set_at: new Date().toISOString(),
+      source_url: null,
+    };
+    const { anchor, onClose } = open([BOB], { status: { ...control, status } });
+    expect(entryNames().slice(0, 3)).toEqual(['Focus mode until 11:59 PM', 'Settings', 'Manage']);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Focus mode/ }));
+    expect(onClose).toHaveBeenCalled();
+    expect(edit).toHaveBeenCalledExactlyOnceWith(anchor);
+    cleanup();
+    open([], { status: { ...control, status: null } });
+    expect(entryNames()).toEqual(['Set a status', 'Settings', 'Add account', 'Log out']);
   });
 
   it('keeps account pictures out of the accessibility tree, where a menu holds only its items', () => {

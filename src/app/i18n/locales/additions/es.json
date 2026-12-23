@@ -1176,6 +1176,25 @@
       "manage": "Gestionar",
       "logOut": "Cerrar sesión"
     },
+    "personalStatus": {
+      "title": "Estado",
+      "set": "Definir un estado",
+      "text": "¿Qué estás haciendo?",
+      "until": "Hasta",
+      "tonight": "Esta noche",
+      "tomorrow": "Mañana por la mañana",
+      "timeRange": "Elige una hora entre 1 minuto y 7 días a partir de ahora.",
+      "save": "Guardar",
+      "clear": "Borrar estado",
+      "failed": "No se pudo actualizar tu estado. Inténtalo de nuevo.",
+      "ends": "hasta {{time}}",
+      "setBy": "Definido por {{name}}, {{time}}",
+      "setShort": "Por {{name}}",
+      "openSource": "Abrir el mensaje desde el que {{name}} lo definió",
+      "keep": "Conservar",
+      "change": "Cambiar",
+      "discard": "Descartar"
+    },
     "roomOrder": {
       "sortHeading": "Ordenar salas",
       "recentActivity": "Actividad reciente",

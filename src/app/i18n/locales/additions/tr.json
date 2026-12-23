@@ -1156,6 +1156,25 @@
       "manage": "Yönet",
       "logOut": "Çıkış yap"
     },
+    "personalStatus": {
+      "title": "Durum",
+      "set": "Durum belirle",
+      "text": "Şu anda ne yapıyorsun?",
+      "until": "Bitiş",
+      "tonight": "Bu gece",
+      "tomorrow": "Yarın sabah",
+      "timeRange": "Şu andan itibaren 1 dakika ile 7 gün arasında bir saat seç.",
+      "save": "Kaydet",
+      "clear": "Durumu temizle",
+      "failed": "Durumun güncellenemedi. Yeniden dene.",
+      "ends": "bitiş: {{time}}",
+      "setBy": "{{name}} belirledi, {{time}}",
+      "setShort": "{{name}} belirledi",
+      "openSource": "{{name}} adlı aracının bunu belirlediği mesajı aç",
+      "keep": "Koru",
+      "change": "Değiştir",
+      "discard": "Sil"
+    },
     "roomOrder": {
       "sortHeading": "Odaları sırala",
       "recentActivity": "Son etkinlik",

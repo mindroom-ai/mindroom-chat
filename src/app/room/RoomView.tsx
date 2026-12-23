@@ -38,6 +38,7 @@ import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import type { RoomRowsPlace } from '../timeline/roomTimelineScroll';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
+import { PersonalStatusBar } from '../account/status/PersonalStatusBar';
 import { MeetingCaptureStatus } from '../calls/transcription/MeetingCaptureStatus';
 import { RoomHeaderSlot } from './RoomHeaderSlot';
 import { ConversationCover } from './ConversationCover';
@@ -681,6 +682,7 @@ export function RoomView(props: RoomViewProps) {
         {meetingCapture && !peekingForwardOnly && columnFills && (
           <MeetingCaptureStatus roomId={room.roomId} />
         )}
+        {!peekingForwardOnly && <PersonalStatusBar room={room} />}
         {!peekingForwardOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
       </>
     ),
@@ -783,6 +785,7 @@ export function RoomView(props: RoomViewProps) {
             {meetingCapture && !peekingOnly && !columnFills && !pendingFills && (
               <MeetingCaptureStatus roomId={roomId} />
             )}
+            {!peekingOnly && <PersonalStatusBar room={room} />}
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>
         )}

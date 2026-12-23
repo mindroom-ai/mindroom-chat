@@ -15,13 +15,17 @@ export type AgentProfile = { name: string; colorId: string; avatarSrc?: string }
 
 /**
  * The name and picture of the agent MindRoom calls `agent`: those of its account in the room
- * (`mindroom_<agent>`, or `mindroom_<agent>_<namespace>`), or the name itself.
+ * (`mindroom_<agent>`, or `mindroom_<agent>_<namespace>`), or the name itself. A caller that knows
+ * the account gives it as `userId`.
  */
-export const useAgentProfile = (room: Room, agent: string): AgentProfile => {
+export const useAgentProfile = (
+  room: Room | null | undefined,
+  agent: string,
+  userId = agentMember(room, agent)?.userId
+): AgentProfile => {
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
-  const userId = agentMember(room, agent)?.userId;
-  if (!userId) return { name: agent, colorId: agent };
+  if (!room || !userId) return { name: agent, colorId: userId ?? agent };
   const picture = getMemberAvatarMxc(room, userId);
   const src = picture
     ? mxcUrlToHttp(mx, picture, useAuthentication, PICTURE_SIZE, PICTURE_SIZE, 'crop')
@@ -33,10 +37,12 @@ export const useAgentProfile = (room: Room, agent: string): AgentProfile => {
   };
 };
 
+type AgentAvatarProps = { agent: AgentProfile; size: '200' | '300'; radii?: 'Pill' };
+
 /** The agent's picture, or its initials: small on a card, as a thread card's people; a message's size in a run. */
-export function AgentAvatar({ agent, size }: { agent: AgentProfile; size: '200' | '300' }) {
+export function AgentAvatar({ agent, size, radii }: AgentAvatarProps) {
   return (
-    <Avatar size={size} radii={size === '200' ? '400' : undefined} aria-hidden>
+    <Avatar size={size} radii={radii ?? (size === '200' ? '400' : undefined)} aria-hidden>
       <UserAvatar
         alt=""
         userId={agent.colorId}
