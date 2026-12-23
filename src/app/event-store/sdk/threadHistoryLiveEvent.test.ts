@@ -40,7 +40,7 @@ afterEach(() => {
   Thread.hasServerSideSupport = previousSupport;
 });
 
-// patches/matrix-js-sdk+45.4.0.patch: Thread.insertEventIntoTimeline gates upstream #5652's
+// In our matrix-js-sdk patch, Thread.insertEventIntoTimeline gates upstream #5652's
 // liveEvent flag with `this.addingHistory === undefined` so out-of-order history replies stay
 // non-live while out-of-order live replies are still announced as live.
 it('reports out-of-order history replies as non-live and out-of-order live replies as live', async () => {

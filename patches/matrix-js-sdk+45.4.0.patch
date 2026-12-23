@@ -950,7 +950,7 @@ index 43b9e1b..00242cc 100644
       * Attempt to revoke the current access and refresh tokens with the OAuth2 authorization server, e.g. as
       * part of logging out an OAuth2-native session. Does nothing if `opts.oauth2ClientConfig` was not supplied.
 diff --git a/node_modules/matrix-js-sdk/lib/http-api/fetch.js b/node_modules/matrix-js-sdk/lib/http-api/fetch.js
-index fd768a4..c30fed3 100644
+index fd768a4..812fa25 100644
 --- a/node_modules/matrix-js-sdk/lib/http-api/fetch.js
 +++ b/node_modules/matrix-js-sdk/lib/http-api/fetch.js
 @@ -24,7 +24,7 @@ import { checkObjectHasKeys, deepCopy, encodeParams } from "../utils.js";
@@ -1004,12 +1004,9 @@ index fd768a4..c30fed3 100644
  
      // Set cache mode based on presence of Authorization header.
      // Browsers/proxies do not cache responses to requests with Authorization headers.
-@@ -329,13 +340,15 @@ export class FetchHttpApi {
-     // of preflight requests in CORS scenarios. As such, we only set "no-cache"
-     // when there is no Authorization header.
-     const cacheMode = "Authorization" in headers ? undefined : "no-cache";
--
--    // Keep abort listeners attached until the response body has been read.
+@@ -332,10 +343,14 @@ export class FetchHttpApi {
+ 
+     // Keep abort listeners attached until the response body has been read.
      try {
 +      if (signal.aborted) throw new DOMException("This operation was aborted", "AbortError");
 +      signal.addEventListener("abort", onAbort, {
@@ -1023,7 +1020,7 @@ index fd768a4..c30fed3 100644
            signal,
            method,
            body: data,
-@@ -349,7 +362,7 @@ export class FetchHttpApi {
+@@ -349,7 +364,7 @@ export class FetchHttpApi {
            // we send credentials via headers
            keepalive: keepAlive,
            priority: opts.priority
@@ -1032,7 +1029,7 @@ index fd768a4..c30fed3 100644
          this.opts.logger?.debug(`FetchHttpApi: <-- ${method} ${urlForLogs} [${Date.now() - start}ms ${res.status}]`);
        } catch (e) {
          this.opts.logger?.debug(`FetchHttpApi: <-- ${method} ${urlForLogs} [${Date.now() - start}ms ${e}]`);
-@@ -359,16 +372,18 @@ export class FetchHttpApi {
+@@ -359,16 +374,18 @@ export class FetchHttpApi {
          throw new ConnectionError("fetch failed", e);
        }
        if (!res.ok) {
@@ -5420,7 +5417,7 @@ index bc64d17..71415c8 100644
      isNewlyCreated(): Promise<boolean>;
      /**
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
-index 42c0c4b..86b347f 100644
+index 42c0c4b..8072a21 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 @@ -94,8 +94,14 @@ function txnAsPromise(txn) {
@@ -5460,23 +5457,9 @@ index 42c0c4b..86b347f 100644
      if (!this.disconnected) {
        logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
        return Promise.resolve();
-@@ -180,37 +187,60 @@ export class LocalIndexedDBStoreBackend {
-     logger.log(`LocalIndexedDBStoreBackend.connect: awaiting connection...`);
-     return reqAsEventPromise(req).then(async () => {
-       logger.log(`LocalIndexedDBStoreBackend.connect: connected`);
--      this.db = req.result;
-+      const db = this.db = req.result;
- 
-       // add a poorly-named listener for when deleteDatabase is called
-       // so we can close our db connections.
--      this.db.onversionchange = () => {
-+      db.onversionchange = () => {
-         this.db?.close(); // this does not call onclose
-         this.disconnected = true;
-         this.db = undefined;
+@@ -191,26 +198,50 @@ export class LocalIndexedDBStoreBackend {
        };
--      this.db.onclose = () => {
-+      db.onclose = () => {
+       this.db.onclose = () => {
          this.disconnected = true;
 +        this.closedByBrowser = true;
          this.db = undefined;
@@ -5492,6 +5475,7 @@ index 42c0c4b..86b347f 100644
 -        // would never repair it. The store is only a cache: clear it and start afresh.
 -        logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
 -        await this.clearDatabase();
++        const db = req.result;
 +        // A cursor wraps the request's error as its cause. Neither a browser abort nor a
 +        // lost connection tells us that the saved data is unreadable.
 +        const cause = e instanceof Error ? e.cause : undefined;
@@ -5532,7 +5516,7 @@ index 42c0c4b..86b347f 100644
    /** @returns whether or not the database was newly created in this session. */
    isNewlyCreated() {
      return Promise.resolve(this._isNewlyCreated);
-@@ -289,20 +319,28 @@ export class LocalIndexedDBStoreBackend {
+@@ -289,20 +320,28 @@ export class LocalIndexedDBStoreBackend {
      logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
      const tx = this.db.transaction(["oob_membership_events"], "readwrite");
      const store = tx.objectStore("oob_membership_events");
@@ -5575,7 +5559,7 @@ index 42c0c4b..86b347f 100644
      await txnAsPromise(tx);
      logger.log(`LL: backend done storing for ${roomId}!`);
    }
-@@ -320,6 +358,8 @@ export class LocalIndexedDBStoreBackend {
+@@ -320,6 +359,8 @@ export class LocalIndexedDBStoreBackend {
      const minStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "next")).then(cursor => cursor?.primaryKey?.[1]);
      const maxStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "prev")).then(cursor => cursor?.primaryKey?.[1]);
      const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
@@ -5965,7 +5949,7 @@ index 974ac3f..f366a4a 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 0df3e63..914ee73 100644
+index 0df3e63..e653f62 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,11 +27,12 @@ limitations under the License.
@@ -6415,15 +6399,6 @@ index 0df3e63..914ee73 100644
  
      // data looks like:
      // {
-@@ -926,7 +1086,7 @@ export class SyncApi {
-     //              highlight_count: 0,
-     //              notification_count: 0,
-     //          }
--    //          "org.matrix.msc4222.state_after": { events: [] },  // only if "org.matrix.msc4222.use_state_after" is true
-+    //          "state_after": { events: [] },  // only if "use_state_after" is true
-     //          msc4354_sticky: { events: [] }, // only if "org.matrix.msc4354.sticky" is true
-     //        }
-     //      },
 @@ -1009,25 +1169,8 @@ export class SyncApi {
        }
      }
@@ -7509,7 +7484,7 @@ index 49c5a4d..9e32744 100644
              // XXX: it's worth noting that the spec says we should only respect encrypted edits if, once decrypted, the
              //   replacement has a `m.new_content` property. The problem is that we haven't yet decrypted the replacement
 diff --git a/node_modules/matrix-js-sdk/src/http-api/fetch.ts b/node_modules/matrix-js-sdk/src/http-api/fetch.ts
-index ef684bc..697d54e 100644
+index ef684bc..d6d948a 100644
 --- a/node_modules/matrix-js-sdk/src/http-api/fetch.ts
 +++ b/node_modules/matrix-js-sdk/src/http-api/fetch.ts
 @@ -30,7 +30,7 @@ import {
@@ -7561,11 +7536,9 @@ index ef684bc..697d54e 100644
  
          // Set cache mode based on presence of Authorization header.
          // Browsers/proxies do not cache responses to requests with Authorization headers.
-@@ -388,25 +400,28 @@ export class FetchHttpApi<O extends IHttpOpts> {
-         // when there is no Authorization header.
-         const cacheMode = "Authorization" in headers ? undefined : "no-cache";
+@@ -390,23 +402,27 @@ export class FetchHttpApi<O extends IHttpOpts> {
  
--        // Keep abort listeners attached until the response body has been read.
+         // Keep abort listeners attached until the response body has been read.
          try {
 +            if (signal.aborted) throw new DOMException("This operation was aborted", "AbortError");
 +            signal.addEventListener("abort", onAbort, { once: true });
@@ -7605,7 +7578,7 @@ index ef684bc..697d54e 100644
  
                  this.opts.logger?.debug(
                      `FetchHttpApi: <-- ${method} ${urlForLogs} [${Date.now() - start}ms ${res.status}]`,
-@@ -420,17 +435,19 @@ export class FetchHttpApi<O extends IHttpOpts> {
+@@ -420,17 +436,19 @@ export class FetchHttpApi<O extends IHttpOpts> {
              }
  
              if (!res.ok) {
@@ -11598,7 +11571,7 @@ index 4cd5e8c..1b058f8 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
-index acd4dd8..9271ddf 100644
+index acd4dd8..01d323a 100644
 --- a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 +++ b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 @@ -95,8 +95,14 @@ function txnAsPromise(txn: IDBTransaction): Promise<Event> {
@@ -11646,29 +11619,15 @@ index acd4dd8..9271ddf 100644
          if (!this.disconnected) {
              logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
              return Promise.resolve();
-@@ -194,17 +204,18 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
-         logger.log(`LocalIndexedDBStoreBackend.connect: awaiting connection...`);
-         return reqAsEventPromise(req).then(async () => {
-             logger.log(`LocalIndexedDBStoreBackend.connect: connected`);
--            this.db = req.result;
-+            const db = (this.db = req.result);
- 
-             // add a poorly-named listener for when deleteDatabase is called
-             // so we can close our db connections.
--            this.db.onversionchange = (): void => {
-+            db.onversionchange = (): void => {
-                 this.db?.close(); // this does not call onclose
-                 this.disconnected = true;
-                 this.db = undefined;
+@@ -205,6 +215,7 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              };
--            this.db.onclose = (): void => {
-+            db.onclose = (): void => {
+             this.db.onclose = (): void => {
                  this.disconnected = true;
 +                this.closedByBrowser = true;
                  this.db = undefined;
                  onClose?.();
              };
-@@ -212,20 +223,48 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -212,20 +223,49 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              try {
                  await this.init();
              } catch (e) {
@@ -11679,6 +11638,7 @@ index acd4dd8..9271ddf 100644
 -                // would never repair it. The store is only a cache: clear it and start afresh.
 -                logger.warn("LocalIndexedDBStoreBackend: failed to load data, clearing the database and retrying", e);
 -                await this.clearDatabase();
++                const db = req.result;
 +                // A cursor wraps the request's error as its cause. Neither a browser abort nor a
 +                // lost connection tells us that the saved data is unreadable.
 +                const cause = e instanceof Error ? e.cause : undefined;
@@ -11725,7 +11685,7 @@ index acd4dd8..9271ddf 100644
      /** @returns whether or not the database was newly created in this session. */
      public isNewlyCreated(): Promise<boolean> {
          return Promise.resolve(this._isNewlyCreated);
-@@ -309,20 +348,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -309,20 +349,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
          logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
          const tx = this.db!.transaction(["oob_membership_events"], "readwrite");
          const store = tx.objectStore("oob_membership_events");
@@ -11768,7 +11728,7 @@ index acd4dd8..9271ddf 100644
          await txnAsPromise(tx);
          logger.log(`LL: backend done storing for ${roomId}!`);
      }
-@@ -346,6 +393,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -346,6 +394,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              (cursor) => (<IDBValidKey[]>cursor?.primaryKey)?.[1],
          );
          const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
@@ -12101,7 +12061,7 @@ index 886b9b6..220a4de 100644
                  setState(currentData._currentState, e);
              }
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 5213a32..06205cb 100644
+index 5213a32..1cf8f55 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -12576,15 +12536,6 @@ index 5213a32..06205cb 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1101,7 +1272,7 @@ export class SyncApi {
-         //              highlight_count: 0,
-         //              notification_count: 0,
-         //          }
--        //          "org.matrix.msc4222.state_after": { events: [] },  // only if "org.matrix.msc4222.use_state_after" is true
-+        //          "state_after": { events: [] },  // only if "use_state_after" is true
-         //          msc4354_sticky: { events: [] }, // only if "org.matrix.msc4354.sticky" is true
-         //        }
-         //      },
 @@ -1187,27 +1358,8 @@ export class SyncApi {
              }
          }

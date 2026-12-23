@@ -205,7 +205,7 @@ async function sendCallDeviceEvent(
   requireCurrent();
   if (!encrypted) {
     // Tracks an untracked user and awaits their key query through the Rust crypto
-    // (patches/matrix-js-sdk+45.4.0.patch); a tracked user's cached list is kept as it is.
+    // (our matrix-js-sdk patch); a tracked user's cached list is kept as it is.
     await cryptoApi.getUserDeviceInfo([to.userId], true);
     requireCurrent();
     encrypted = await encrypt();

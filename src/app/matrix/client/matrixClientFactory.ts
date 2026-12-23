@@ -109,9 +109,10 @@ const isPastRetryWindow = (event: MatrixEvent | null, delayMs = 0): boolean => {
 };
 
 const retryMessageSend: MatrixScheduler['retryAlgorithm'] = (event, attempts, err) => {
-  // The scheduler now also handles encryption and local echo validation. Neither should back off.
+  // Before the request, retry only HTTP and connection errors. After it starts,
+  // also retry failures such as lost response bodies and temporary token refresh errors.
   const delayMs =
-    event && reachedRequest.delete(event)
+    event && reachedRequest.has(event)
       ? calculateRetryBackoff(err, attempts, true)
       : MatrixScheduler.RETRY_BACKOFF_RATELIMIT_AND_CONNECTION_ERRORS(event, attempts, err);
   return delayMs >= 0 && !isPastRetryWindow(event, delayMs) ? delayMs : -1;

@@ -248,7 +248,8 @@ Modified dependencies
     lib/rust-crypto/PerSessionKeyBackupDownloader.js,
     lib/rust-crypto/RoomEncryptor.js, lib/rust-crypto/backup.js,
     lib/rust-crypto/rust-crypto.d.ts, lib/rust-crypto/rust-crypto.js,
-    lib/scheduler.d.ts, lib/scheduler.js, lib/store/indexeddb-backend.d.ts, lib/store/indexeddb-local-backend.d.ts,
+    lib/scheduler.d.ts, lib/scheduler.js, lib/store/indexeddb-backend.d.ts,
+    lib/store/indexeddb-local-backend.d.ts,
     lib/store/indexeddb-local-backend.js, lib/store/indexeddb.d.ts,
     lib/store/indexeddb.js, lib/sync-accumulator.d.ts,
     lib/sync-accumulator.js, lib/sync.d.ts, lib/sync.js, lib/thread-utils.js.
