@@ -30,7 +30,7 @@ const ME = '@me:example.org';
 const MOD = '@mod:elsewhere.org';
 const OTHER = '@other:elsewhere.org';
 const AUTHOR = slot.sender;
-const AFTER = 'org.matrix.msc4222.state_after';
+const AFTER = 'state_after';
 const ROOT = '$example-thread';
 
 const raw = (event_id: string, type: string, content: object, sender = AUTHOR) => ({

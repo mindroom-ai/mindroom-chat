@@ -31,8 +31,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// patches/matrix-js-sdk+45.2.0.patch: every event a thread adds counts its pending replies again,
-// over the whole thread. Only local echoes have a status, so that is asked first.
+// Every event a thread adds counts pending replies over the whole thread. Our matrix-js-sdk patch
+// asks for status first, since only local echoes have one.
 it('counts pending replies without reading the thread of every event it holds', async () => {
   Thread.hasServerSideSupport = FeatureSupport.Stable;
   const mx = new ThreadEnabledClient();

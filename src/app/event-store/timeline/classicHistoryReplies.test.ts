@@ -169,7 +169,7 @@ describe('paginateRoomHistory', () => {
         type: 'm.room.redaction',
         redacts: '$gone',
         content: {},
-      } as IRoomEvent,
+      },
       raw('$reply', 3, inThread),
       raw('$root', 2),
       raw('$gone', 1),
