@@ -329,6 +329,8 @@ describe('InvitePage', () => {
   const firstInvite = async (room: FakeRoom, membershipEvent = true) => {
     await act(async () => {
       if (membershipEvent) mx.emit(RoomEvent.MyMembership, room, 'invite');
+      // The SDK's joinRoom looks up the inviter in its own store, and shares no history without one.
+      expect(mx.joinRoom).not.toHaveBeenCalled();
       mx.rooms.push(room);
       mx.emit(ClientEvent.Room, room);
     });
