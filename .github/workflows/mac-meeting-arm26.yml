@@ -1,0 +1,13 @@
+# Temporary recorder diagnosis. Never merge.
+name: Arm64 meeting proof macOS 26
+on:
+  push:
+    branches: [wip/mac-meeting-replay]
+permissions:
+  contents: read
+jobs:
+  proof:
+    uses: ./.github/workflows/mac-meeting-probe.yml
+    with:
+      runner: macos-26
+      takes: 10

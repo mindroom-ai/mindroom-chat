@@ -1,48 +1,77 @@
 # Temporary recorder diagnosis. Never merge.
-name: Mac meeting wide mic proof
+name: Arm64 meeting recorder proof
 on:
-  push:
-    branches: [wip/mac-meeting-replay]
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      takes:
+        required: true
+        type: number
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
-  mono-mic:
-    strategy:
-      fail-fast: false
-      matrix:
-        rate: [44100, 48000]
-    runs-on: macos-15-intel
-    timeout-minutes: 48
+  arm-recording:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
     env:
-      FIXTURE_SAMPLE_RATE: ${{ matrix.rate }}
-      FIXTURE_MIC_RATE_SWITCH: ${{ matrix.rate == 44100 && 1 || 0 }}
+      FIXTURE_SAMPLE_RATE: 48000
+      FIXTURE_MIC_RATE_SWITCH: 1
+      ARM_TAKES: ${{ inputs.takes }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build switchable mic fixture and consent clicker
-        timeout-minutes: 6
-        run: |
-          bash e2e/mac-meeting/build-fixtures.sh
-          swiftc e2e/mac-meeting/devices.swift -o "$RUNNER_TEMP/mac-meeting/devices"
-          swiftc e2e/mac-meeting/click.swift -o "$RUNNER_TEMP/mac-meeting/click"
-      - name: Load fixture mic and 44.1 kHz output
+      - name: Check architecture, SIP and fixture-runner TCC eligibility
+        id: tcc
         timeout-minutes: 2
         run: |
-          mkdir -p "$RUNNER_TEMP/mac-meeting/evidence"
+          sw_vers
+          test "$(uname -m)" = arm64
+          evidence="$RUNNER_TEMP/mac-meeting/evidence"
+          mkdir -p "$evidence"
+          csrutil status | tee "$evidence/sip.txt"
+          eligible=false
+          if [[ -x /opt/hca/hosted-compute-agent ]]; then
+            bash e2e/mac-meeting/grant-audio.sh 2>&1 | tee "$evidence/tcc-grant.txt" || true
+            if grep -q 'kTCCServiceAudioCapture|/opt/hca/hosted-compute-agent|1|2' "$evidence/tcc-grant.txt" &&
+               grep -q 'kTCCServiceMicrophone|/opt/hca/hosted-compute-agent|1|2' "$evidence/tcc-grant.txt"; then
+              eligible=true
+            fi
+          else
+            echo 'Expected pre-authorized hosted runner client absent' | tee "$evidence/tcc-grant.txt"
+          fi
+          echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Arm64 SIP and TCC::$(cat "$evidence/sip.txt") Verified recorder grants: $eligible."
+      - name: Build and check arm64 audio fixtures
+        timeout-minutes: 6
+        run: |
+          work="$RUNNER_TEMP/mac-meeting"
+          bash e2e/mac-meeting/build-fixtures.sh
+          swiftc e2e/mac-meeting/devices.swift -o "$work/devices"
+          swiftc e2e/mac-meeting/click.swift -o "$work/click"
+          for binary in "$work/Meeting Audio.driver/Contents/MacOS/MeetingAudio" "$work/Test Meeting.app/Contents/MacOS/TestMeeting" "$work/click" "$work/devices"; do
+            test "$(lipo -archs "$binary")" = arm64
+            printf '%s arm64\n' "$binary"
+          done | tee "$work/evidence/fixture-architectures.txt"
+      - name: Load 48 kHz mic and select 44.1 kHz output
+        timeout-minutes: 2
+        run: |
+          work="$RUNNER_TEMP/mac-meeting"
           sudo mkdir -p /Library/Audio/Plug-Ins/HAL
-          sudo ditto "$RUNNER_TEMP/mac-meeting/Meeting Audio.driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
+          sudo ditto "$work/Meeting Audio.driver" '/Library/Audio/Plug-Ins/HAL/Meeting Audio.driver'
           sudo killall coreaudiod
           sleep 4
-          "$RUNNER_TEMP/mac-meeting/devices" --select-fixture --fixture-output | tee "$RUNNER_TEMP/mac-meeting/evidence/devices.txt"
-      - name: Build the product recorder with test-only flush tracing
-        id: format-build
+          "$work/devices" --select-fixture --fixture-output | tee "$work/evidence/devices.txt"
+          echo "::notice title=Arm64 fixture loaded::$(tail -1 "$work/evidence/devices.txt")"
+      - name: Build exact 8157c1bd recorder with test-only tracing
+        id: build
         timeout-minutes: 4
         run: |
-          # Verify the pinned product blobs without requiring the FIX commit in the shallow checkout.
           test "$(git hash-object electron/native/meeting_audio.swift)" = 5d3f96b535d5b9ba82b411cfaa15c386184bb71a
           test "$(git hash-object electron/native/meeting_helper.swift)" = 8d266d8d2b9cb3db8c14504bf9dadda7d0794e54
           test "$(git hash-object electron/native/meeting_helper_test.swift)" = 784593500309533bcc8e860676222caf730ed0ec
@@ -53,39 +82,39 @@ jobs:
           python3 e2e/mac-meeting/instrument.py
           bash scripts/build-meeting-helper.sh
       - name: Run product Swift tests
-        if: ${{ !cancelled() && steps.format-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5
         run: bash scripts/build-meeting-helper.sh --test 2>&1 | tee "$RUNNER_TEMP/mac-meeting/evidence/swift-tests.log"
-      - name: Build offline Whisper and fetch the English model
-        id: model
-        if: ${{ !cancelled() && steps.format-build.outcome == 'success' }}
-        timeout-minutes: 7
-        run: bash e2e/mac-meeting/build-whisper.sh
-      - name: Grant audio capture on the disposable runner
-        id: grant
-        if: ${{ !cancelled() && steps.model.outcome == 'success' }}
-        timeout-minutes: 2
-        run: bash e2e/mac-meeting/grant-audio.sh
-      - name: Check one strict normal take
-        if: ${{ !cancelled() && steps.grant.outcome == 'success' }}
-        timeout-minutes: 17
-        run: python3 e2e/mac-meeting/mono-proof.py "$RUNNER_TEMP/mac-meeting" 1
-      - name: Change the same mic to 48 kHz during speech
-        id: change
-        if: ${{ !cancelled() && matrix.rate == 44100 && steps.grant.outcome == 'success' }}
-        timeout-minutes: 2
-        run: python3 e2e/mac-meeting/record.py "$RUNNER_TEMP/mac-meeting" "$RUNNER_TEMP/mac-meeting/evidence/mic-rate" mic-rate
-      - name: Verify preserved speech and exactly one rebuild
-        if: ${{ !cancelled() && steps.change.outcome == 'success' }}
-        timeout-minutes: 7
+      - name: Record strict arm64 continuity takes
+        id: record
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tcc.outputs.eligible == 'true' }}
+        timeout-minutes: 20
+        run: python3 e2e/mac-meeting/arm-proof.py "$RUNNER_TEMP/mac-meeting" "$ARM_TAKES"
+      - name: Validate speaker witness and HAL timing
+        if: ${{ !cancelled() && steps.record.outcome != 'skipped' }}
+        timeout-minutes: 4
         run: |
-          evidence="$RUNNER_TEMP/mac-meeting/evidence/mic-rate"
-          python3 e2e/mac-meeting/transcribe.py "$RUNNER_TEMP/mac-meeting/ggml-small.en.bin" "$evidence"
-          python3 e2e/mac-meeting/check-mic-rate.py "$evidence"
-      - name: Upload mono mic evidence
+          evidence="$RUNNER_TEMP/mac-meeting/evidence"
+          sudo log show --last 26m --info --debug --style compact \
+            --predicate '((process == "mindroom-meeting-helper" OR process == "TestMeeting" OR process == "coreaudiod") AND eventMessage CONTAINS[c] "overload") OR eventMessage BEGINSWITH "MindRoom fixture" OR (process == "tccd" AND eventMessage CONTAINS "kTCCServiceAudioCapture")' > "$evidence/coreaudio.log"
+          python3 e2e/mac-meeting/arm-proof.py "$RUNNER_TEMP/mac-meeting" "$ARM_TAKES" --summarize
+      - name: Change the same arm64 mic from 48 to 44.1 kHz
+        id: change
+        if: ${{ !cancelled() && steps.record.outcome != 'skipped' }}
+        timeout-minutes: 2
+        run: python3 e2e/mac-meeting/record.py "$RUNNER_TEMP/mac-meeting" "$RUNNER_TEMP/mac-meeting/evidence/mic-rate" mic-rate-down
+      - name: Verify the single rate-change take with Whisper
+        if: ${{ !cancelled() && steps.change.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          bash e2e/mac-meeting/build-whisper.sh
+          work="$RUNNER_TEMP/mac-meeting"
+          PATH="$work/whisper-build/bin:$PATH" python3 e2e/mac-meeting/transcribe.py "$work/ggml-small.en.bin" "$work/evidence/mic-rate"
+          python3 e2e/mac-meeting/check-mic-rate.py "$work/evidence/mic-rate" 44100
+      - name: Upload arm64 evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mac-meeting-mono-${{ matrix.rate }}
+          name: mac-meeting-${{ inputs.runner }}-arm64
           path: ${{ runner.temp }}/mac-meeting/evidence
           retention-days: 3

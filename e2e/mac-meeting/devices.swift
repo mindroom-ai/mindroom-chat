@@ -83,11 +83,11 @@ func selectOutput(_ speaker: AudioObjectID?, rate: Double) {
 if CommandLine.arguments.contains("--output-48") { selectOutput(testSpeaker48, rate: 48000) }
 if CommandLine.arguments.contains("--output-44") { selectOutput(testSpeaker, rate: 44100) }
 
-if CommandLine.arguments.contains("--mic-48") {
+if CommandLine.arguments.contains("--mic-48") || CommandLine.arguments.contains("--mic-44") {
     guard let input = testMic else { fatalError("No test mic") }
     var property = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
         mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var rate: Float64 = 48000
+    var rate: Float64 = CommandLine.arguments.contains("--mic-44") ? 44100 : 48000
     let result = AudioObjectSetPropertyData(input, &property, 0, nil, UInt32(MemoryLayout.size(ofValue: rate)), &rate)
     guard result == noErr else { fatalError("Could not change microphone rate: \(result)") }
     for _ in 0..<60 {

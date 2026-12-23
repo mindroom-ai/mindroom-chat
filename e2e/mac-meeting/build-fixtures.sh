@@ -36,7 +36,9 @@ for audio in mic meeting; do
   afconvert -f WAVE -d "LEI16@$sample_rate" -c 1 "$work/$audio.aiff" "$work/$audio.wav"
 done
 if [[ "${FIXTURE_MIC_RATE_SWITCH:-0}" == 1 ]]; then
-  afconvert -f WAVE -d LEI16@48000 -c 1 "$work/mic.aiff" "$work/mic48.wav"
+  alternate_rate=48000
+  if [[ "$sample_rate" == 48000 ]]; then alternate_rate=44100; fi
+  afconvert -f WAVE -d "LEI16@$alternate_rate" -c 1 "$work/mic.aiff" "$work/mic-alt.wav"
 fi
 python3 - "$work" "$driver" "$app" "$sample_rate" <<'PY'
 import plistlib
@@ -60,8 +62,8 @@ for bundle, executable, name, identifier, extension, extra in (
         CFBundlePackageType=extension, CFBundleVersion='1', **extra,
     )))
 tracks = [('mic', driver, 2, rate), ('meeting', app, 1, rate)]
-if (work / 'mic48.wav').exists():
-    tracks.append(('mic48', driver, 2, 48000))
+if (work / 'mic-alt.wav').exists():
+    tracks.append(('mic-alt', driver, 2, 44100 if rate == 48000 else 48000))
 for name, bundle, lead, rate in tracks:
     with wave.open(str(work / f'{name}.wav'), 'rb') as src:
         assert (src.getnchannels(), src.getsampwidth(), src.getframerate()) == (1, 2, rate)

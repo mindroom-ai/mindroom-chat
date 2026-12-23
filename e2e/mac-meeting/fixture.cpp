@@ -68,7 +68,7 @@ public:
     OSStatus OnStartIO() override {
         if (read(CFSTR("mic"), samples)
 #if FIXTURE_MIC_RATE_SWITCH
-            && read(CFSTR("mic48"), samples48)
+            && read(CFSTR("mic-alt"), alternateSamples)
 #endif
         ) {
             os_log(OS_LOG_DEFAULT, "MindRoom fixture microphone ready: %zu samples", samples.size());
@@ -81,7 +81,7 @@ public:
     void OnReadClientInput(const std::shared_ptr<aspl::Client>&, const std::shared_ptr<aspl::Stream>& stream,
                            Float64, Float64 timestamp, void* bytes, UInt32 byteCount) override {
 #if FIXTURE_MIC_RATE_SWITCH
-        const auto& input = stream->GetPhysicalFormat().mSampleRate == 48000 ? samples48 : samples;
+        const auto& input = stream->GetPhysicalFormat().mSampleRate == sampleRate ? samples : alternateSamples;
 #else
         (void)stream;
         const auto& input = samples;
@@ -112,7 +112,7 @@ private:
 
     std::vector<SInt16> samples;
 #if FIXTURE_MIC_RATE_SWITCH
-    std::vector<SInt16> samples48;
+    std::vector<SInt16> alternateSamples;
 #endif
 };
 

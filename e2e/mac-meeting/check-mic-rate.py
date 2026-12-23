@@ -19,7 +19,8 @@ if len(started) == len(closes) == 2 and 'flushing=true' in lines[closes[0]]:
     pending = [lane for marker, lane in [('micPending', 'self'), ('remotePending', 'remote')]
                if f'{marker}=true' in lines[closes[0]]]
     flushed = [lane for lane in pending if any(f'flush {lane} ' in line for line in lines[closes[0]:started[1]])]
-changed = 'nominal and virtual input rate now 48000.0' in (folder / 'switch.txt').read_text()
+target = sys.argv[2] if len(sys.argv) > 2 else '48000'
+changed = f'nominal and virtual input rate now {target}.0' in (folder / 'switch.txt').read_text()
 result = dict(changed=changed, graph_attempts=attempts, graph_starts=len(started), before=pre, after=post,
               pending=pending, flushed=flushed, ended=capture.get('ended', False), tail_ok=capture.get('tail_ok', False))
 result['pass'] = changed and attempts == len(started) == 2 and pre and post and bool(pending) and pending == flushed and result['ended'] and result['tail_ok']
