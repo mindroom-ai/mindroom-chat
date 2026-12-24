@@ -1,12 +1,7 @@
 import { sessions, isEncryptedRoom, type EncryptedEventDecryptor } from './cacheStoreEncryption';
 import { MatrixEvent, RelationType, type IEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../../lib/isRecord';
-import {
-  getSameSenderBundledEdit,
-  getSerializedRelationEvent,
-  isSameSenderEditEvent,
-} from '../../../matrix/editEvent';
-import { withoutRawReplacement } from '../../../matrix/eventRevision';
+import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../../matrix/editEvent';
 import {
   getThreadSummaryEventInfo,
   isThreadSummaryEvent,
@@ -41,8 +36,7 @@ import {
 // ciphertext on disk, and the client decrypts them again after a reload. A thread's title comes
 // out of a decrypted notice, and the cache kept it in the clear (P2-e2ee-F011). Encrypted rooms
 // now store only a plaintext-free pointer `(threadRootId -> summaryEventId)` in `meta` and
-// re-decrypt the cached ciphertext notice on load. A titles-only read can keep the wire notice
-// beside that pointer without making its page count as cached thread history.
+// re-decrypt the cached ciphertext notice from `events` on load.
 
 const isValidEventId = (eventId: unknown): eventId is string =>
   typeof eventId === 'string' && eventId.length > 0 && !eventId.startsWith('~');
@@ -143,71 +137,11 @@ const decryptCachedSummaryEvent = async (
   return info?.summaryText ? info : undefined;
 };
 
-type DetachedTitle = ThreadSummaryInfo & { wireNotice?: Partial<IEvent> };
-
-const summaryCiphertext = (
-  raw: Partial<IEvent> | undefined,
-  id: string | undefined,
-  roomId: string,
-  relType: RelationType,
-  target: string
-): Partial<IEvent> | undefined => {
-  if (
-    !raw ||
-    !id ||
-    raw.event_id !== id ||
-    raw.type !== 'm.room.encrypted' ||
-    raw.unsigned?.redacted_because ||
-    isOtherRoomEvent(raw, roomId)
-  )
-    return undefined;
-  const { algorithm, ciphertext, device_id, sender_key, session_id } = raw.content ?? {};
-  const relates: unknown = raw.content?.['m.relates_to'];
-  if (
-    algorithm !== 'm.megolm.v1.aes-sha2' ||
-    typeof ciphertext !== 'string' ||
-    !isRecord(relates) ||
-    relates.rel_type !== relType ||
-    relates.event_id !== target
-  )
-    return undefined;
-  return {
-    type: raw.type,
-    event_id: id,
-    room_id: roomId,
-    sender: raw.sender,
-    origin_server_ts: raw.origin_server_ts,
-    content: {
-      algorithm,
-      ciphertext,
-      device_id: typeof device_id === 'string' ? device_id : undefined,
-      sender_key: typeof sender_key === 'string' ? sender_key : undefined,
-      session_id: typeof session_id === 'string' ? session_id : undefined,
-      'm.relates_to': { rel_type: relType, event_id: target },
-    },
-  };
-};
-
-const wireTitle = (info: DetachedTitle, roomId: string, root: string) => {
-  const raw = info.wireNotice;
-  const notice = summaryCiphertext(raw, info.eventId, roomId, RelationType.Thread, root);
-  if (!notice || !raw) return undefined;
-  const edit = summaryCiphertext(
-    getSameSenderBundledEdit(raw),
-    info.replacingEventId,
-    roomId,
-    RelationType.Replace,
-    notice.event_id!
-  );
-  if (edit) notice.unsigned = { 'm.relations': { 'm.replace': edit } };
-  return notice;
-};
-
 /** Saves a room's titles, storing only event-ID pointers for encrypted rooms. */
 export const saveCachedThreadSummaries = async (
   sessionId: string,
   roomId: string,
-  entries: ReadonlyMap<string, DetachedTitle>
+  entries: ReadonlyMap<string, ThreadSummaryInfo>
 ): Promise<void> => {
   if (!entries.size) return;
   if (!isEncryptedRoom(sessionId, roomId)) return saveSummaries(sessionId, roomId, entries);
@@ -222,8 +156,7 @@ export const saveCachedThreadSummaries = async (
     const pointers: Array<{ record: CachedMetaRecord; redactionKey: string }> = [];
     if (canWritePointers()) {
       const updatedAt = Date.now();
-      entries.forEach((info, threadRootId) => {
-        const { eventId } = info;
+      entries.forEach(({ eventId }, threadRootId) => {
         if (!threadRootId || !isValidEventId(eventId)) return;
         try {
           const scope = `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`;
@@ -233,7 +166,6 @@ export const saveCachedThreadSummaries = async (
               roomId,
               scope,
               summaryEventId: eventId,
-              summaryWireEvent: wireTitle(info, roomId, threadRootId),
               updatedAt,
             },
             redactionKey: buildRedactedRelationMetaKey(roomId, eventId),
@@ -255,18 +187,13 @@ export const saveCachedThreadSummaries = async (
       const meta = transaction.objectStore(META_STORE);
       const pending = pointers.map(({ record, redactionKey }) => ({
         record,
-        previous: meta.get(record.metaKey),
         redacted: meta.get(redactionKey),
       }));
       // All deletes and tombstone checks run before the last request succeeds.
       pending.at(-1)!.redacted.onsuccess = () => {
         if (!canWritePointers()) return;
-        pending.forEach(({ record, previous, redacted }) => {
-          if (redacted.result) return;
-          const old = previous.result as CachedMetaRecord | undefined;
-          if (!record.summaryWireEvent && old?.summaryEventId === record.summaryEventId)
-            record.summaryWireEvent = old?.summaryWireEvent;
-          meta.put(record);
+        pending.forEach(({ record, redacted }) => {
+          if (!redacted.result) meta.put(record);
         });
       };
     });
@@ -298,7 +225,7 @@ export const saveCachedThreadSummary = (
   info: ThreadSummaryInfo
 ): Promise<void> => saveCachedThreadSummaries(sessionId, roomId, new Map([[threadRootId, info]]));
 
-type SummaryPointer = { threadRootId: string; eventId: string; wireEvent?: Partial<IEvent> };
+type SummaryPointer = { threadRootId: string; eventId: string };
 
 const withUnredactedSummary = (
   meta: IDBObjectStore,
@@ -328,12 +255,12 @@ const readSummaryPointers = async (db: IDBDatabase, roomId: string) => {
   const pointers: SummaryPointer[] = [];
   request.onsuccess = () => {
     (request.result as CachedMetaRecord[]).forEach(
-      ({ roomId: storedRoomId, scope, summaryEventId, summaryWireEvent }) => {
+      ({ roomId: storedRoomId, scope, summaryEventId }) => {
         if (storedRoomId !== roomId) return;
         const threadRootId = decodeThreadRootId(scope);
         if (!threadRootId || !isValidEventId(summaryEventId)) return;
         withUnredactedSummary(meta, roomId, summaryEventId, () => {
-          pointers.push({ threadRootId, eventId: summaryEventId, wireEvent: summaryWireEvent });
+          pointers.push({ threadRootId, eventId: summaryEventId });
         });
       }
     );
@@ -355,25 +282,13 @@ const readSummaryEventChunk = async (
   const meta = transaction.objectStore(META_STORE);
   const events = transaction.objectStore(EVENTS_STORE);
   const candidates: SummaryCandidate[] = [];
-  pointers.forEach(({ threadRootId, eventId, wireEvent }) => {
+  pointers.forEach(({ threadRootId, eventId }) => {
     // Redaction can commit between phases. Read its marker in the same snapshot as the event.
     withUnredactedSummary(meta, roomId, eventId, () => {
       const request = events.get(buildEventCacheKey(roomId, threadRootId, eventId));
       request.onsuccess = () => {
         const record = request.result as CachedEventRecord | undefined;
         if (record?.rawEvent) candidates.push({ threadRootId, rawEvent: record.rawEvent });
-        else if (wireEvent) {
-          const editId = getSameSenderBundledEdit(wireEvent)?.event_id;
-          if (!editId) candidates.push({ threadRootId, rawEvent: wireEvent });
-          else {
-            const editRedaction = meta.get(buildRedactedRelationMetaKey(roomId, editId));
-            editRedaction.onsuccess = () =>
-              candidates.push({
-                threadRootId,
-                rawEvent: editRedaction.result ? withoutRawReplacement(wireEvent) : wireEvent,
-              });
-          }
-        }
       };
     });
   });

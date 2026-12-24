@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import React from 'react';
 import { Direction, MatrixEvent, MatrixEventEvent, RelationType, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,9 +12,13 @@ import {
   makeEvent,
   makeRoom,
   matrixClientMock,
-  waitForCondition,
 } from '../test-utils/RoomTimeline.test.shared';
-import { saveCachedThreadSummaries, saveThreadEventsToCache } from '../../event-store/cache/db';
+import * as edits from '../../event-store/cache/eventCacheEditUtils';
+import {
+  resetCacheStoreForTesting,
+  saveCachedThreadSummaries,
+  saveThreadEventsToCache,
+} from '../../event-store/cache/db';
 import {
   clearThreadSummarySharedState,
   getThreadSummaryStateSnapshot,
@@ -117,6 +123,8 @@ const showCompact = async (ids: string[], encrypted = true) => {
 afterEach(() => {
   scheduler.abortAll();
   resume.clear();
+  resetCacheStoreForTesting();
+  globalThis.indexedDB = new IDBFactory();
   matrixClientMock.fetchRelations.mockReset();
   clearThreadSummarySharedState(sessionId);
   vi.restoreAllMocks();
@@ -131,7 +139,7 @@ it('shows an encrypted title behind the synced tail on first opening Compact', a
   });
   const { view, title } = await showCompact(['$root']);
   try {
-    await act(async () => waitForCondition(() => summaries().has('$root')));
+    await idle();
     expect(title('$root')).toBe('Release notes');
     expect(fetch.mock.calls.map(([, , relation, , opts]) => [relation, opts])).toEqual([
       [RelationType.Thread, expect.objectContaining({ dir: Direction.Backward, recurse: false })],
@@ -144,9 +152,13 @@ it('shows an encrypted title behind the synced tail on first opening Compact', a
   }
 });
 
-const idle = () => act(async () => waitForCondition(() => scheduler.pendingJobs().length === 0));
+const idle = () =>
+  act(async () => vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0)));
 
 it('ignores a redacted notice, uses the surviving edited title, and retries only the failed read', async () => {
+  // The timeline harness normally serializes only event.event, dropping applied edits.
+  const real = await vi.importActual<typeof edits>('../../event-store/cache/eventCacheEditUtils');
+  vi.spyOn(edits, 'serializeEventsForCache').mockImplementation(real.serializeEventsForCache);
   const notice = wire('$notice', '$edited', 'Original');
   const edit = { ...wire('$edit', '$notice', 'Revised', true), room_id: undefined };
   notice.unsigned = { 'm.relations': { 'm.replace': edit } };

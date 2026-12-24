@@ -8,6 +8,7 @@ import {
   withoutRawReplacement,
 } from '../../matrix/eventRevision';
 import { getNoticeTitle, isUndecrypted } from '../../matrix/protocol/threadSummary';
+import { persistRoomChunkWithPreferLive } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { useSyncEngine, type SyncEngine, type BackfillScheduler } from '../../event-store/engine';
 import { fetchThreadRelationPage } from '../../event-store/engine/threadRelationsFetcher';
@@ -16,7 +17,6 @@ import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
   isThreadSummaryStateLoaded,
-  storeThreadSummaryInState,
 } from '../../event-store/threads/threadSummaryState';
 import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 
@@ -101,7 +101,9 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
         signal.throwIfAborted();
         return;
       }
-      let title;
+      reread.delete(threadId);
+      if (samples.size) watchKeys(threadId, [...samples.values()]);
+      else if (unreadable) skipped.set(threadId, 'failure');
       for (const raw of events) {
         const event = map(raw);
         if (
@@ -111,19 +113,23 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
         )
           continue;
         event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
-        title = getNoticeTitle(room, threadId, event, true);
-        if (title) {
-          const detached = { ...title, wireNotice: raw };
-          storeThreadSummaryInState(sessionId, roomId, threadId, detached);
-          break;
-        }
-      }
-      if (title || unreadable) {
-        reread.delete(threadId);
-        if (samples.size) watchKeys(threadId, [...samples.values()]);
-        else if (unreadable) skipped.set(threadId, 'failure');
+        if (!getNoticeTitle(room, threadId, event, true)) continue;
+        // Only the winning notice, not evidence of either end of the history.
+        // eslint-disable-next-line no-await-in-loop
+        await persistRoomChunkWithPreferLive({
+          mx,
+          room,
+          sessionId,
+          chunk: [raw],
+          mappedEvents: [event],
+          roomTailLoaded: false,
+          roomScopeEventIds: new Set(),
+        });
+        if (!unreadable && !getThreadSummaryStateSnapshot(sessionId, roomId).has(threadId))
+          skipped.set(threadId, 'miss');
         return;
       }
+      if (unreadable) return;
       if (!page.next_batch || page.next_batch === from) break;
       from = page.next_batch;
     }
