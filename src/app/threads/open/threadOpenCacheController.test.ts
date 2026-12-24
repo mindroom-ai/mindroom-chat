@@ -208,6 +208,7 @@ describe('refreshLatestThreadSlice', () => {
     expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
     expect(result).toEqual({
       events: [replyEvent],
+      pageFailed: true,
       confirmedBackwardStart: undefined,
     });
     expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
@@ -241,6 +242,30 @@ describe('reconcileCachedThreadBackwardToken', () => {
       THREAD_ID
     );
     expect(timeline.setPaginationToken).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('takes the cached cursor unless a sync gap is above it (%s)', (gap) => {
+    const timeline = makeTimeline('before-newest');
+    const cacheCoverage = {
+      eventCount: 1,
+      backwardToken: 'before-cached',
+      tailLoaded: true,
+      relationSnapshotComplete: false,
+      hasSyncGap: gap,
+    };
+    reconcileCachedThreadBackwardToken(
+      timeline,
+      {
+        cacheCoverage,
+        events: [makeMessageEvent('$older', 1_000, THREAD_ID).event],
+        hasMoreBefore: false,
+      },
+      [makeMessageEvent('$newest', 9_000, THREAD_ID)],
+      THREAD_ID
+    );
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe(
+      gap ? 'before-newest' : 'before-cached'
+    );
   });
 });
 
@@ -335,7 +360,7 @@ describe('hydrateThreadFromCache', () => {
     expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
   });
 
-  it('takes a cached copy across a sync gap as incomplete until a count from after the gap covers it', async () => {
+  it("takes a cached copy across a sync gap as incomplete unless the server's summary covers it", async () => {
     const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
     rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
     const replies = [1, 2].map((index) =>
@@ -375,15 +400,22 @@ describe('hydrateThreadFromCache', () => {
           THREAD_ID
         )
       )?.cacheCoverage;
-    const latest = { event_id: '$newest:example.org', origin_server_ts: 9_000 };
+    const summary = (index: number, count: number) => ({
+      count,
+      latest_event: { event_id: `$reply-${index}:example.org`, origin_server_ts: 1_000 + index },
+    });
 
     expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
     const release = holdUnsavedRoomCacheGap('session', ROOM_ID);
     try {
       expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
-      thread.serverThreadSummary = { count: 3, latest_event: latest };
-      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
-      thread.serverThreadSummary = { count: 2, latest_event: latest };
+      // A summary from before reply 2, one that names a reply the cache lacks, one that counts more.
+      for (const stale of [summary(1, 1), summary(3, 2), summary(2, 3)]) {
+        thread.serverThreadSummary = stale;
+        // eslint-disable-next-line no-await-in-loop -- Each summary has its own read.
+        expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+      }
+      thread.serverThreadSummary = summary(2, 2);
       expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
     } finally {
       release();

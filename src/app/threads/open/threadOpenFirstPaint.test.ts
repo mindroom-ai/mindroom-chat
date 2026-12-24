@@ -4,6 +4,7 @@ import {
   EventStatus,
   MatrixEvent,
   Room,
+  type IEvent,
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
@@ -124,7 +125,7 @@ describe('threadSeedHasGap', () => {
 });
 
 describe('threadSeedHasGap after a sync gap', () => {
-  const openLoadedThread = (backwardToken: string | null) => {
+  const openThread = (backwardToken: string | null, fields: Partial<Thread> = {}) => {
     const mx = createClient({ baseUrl: 'https://example.org' });
     const room = new Room('!room:example.org', mx, '@user:example.org');
     const rootEvent = new MatrixEvent({
@@ -140,27 +141,48 @@ describe('threadSeedHasGap after a sync gap', () => {
     timelineSet.getLiveTimeline().setPaginationToken(backwardToken, Direction.Backward);
     timelineSet.addLiveEvent(reply(9), { addToState: false });
     vi.spyOn(room, 'getThread').mockReturnValue({
+      id: '$root',
       rootEvent,
       events: [],
       length: 1,
       initialEventsFetched: true,
       getUnfilteredTimelineSet: () => timelineSet,
+      ...fields,
     } as unknown as Thread);
     return room;
   };
   const cached = { eventCount: 2, relationSnapshotComplete: false, tailLoaded: true };
 
   it('waits for the cache to tell whether older rows join the replies a loaded thread holds', () => {
-    const room = openLoadedThread('before-newest');
+    const room = openThread('before-newest');
     expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
     expect(threadSeedHasGap(room, '$root', [reply(1)], { ...cached, hasSyncGap: true })).toBe(true);
     expect(threadSeedHasGap(room, '$root', [reply(1)], { ...cached, hasSyncGap: false })).toBe(
       false
     );
+    // The cache holds no page: nothing is left to wait for.
+    expect(threadSeedHasGap(room, '$root', [reply(1)], null)).toBe(false);
   });
 
   it('does not wait for a loaded thread that reaches its start', () => {
-    expect(threadSeedHasGap(openLoadedThread(null), '$root', [])).toBe(false);
+    expect(threadSeedHasGap(openThread(null), '$root', [])).toBe(false);
+  });
+
+  it("waits for the cache when a prewarmed seed is not what the server's summary names", () => {
+    // The seed and the live reply 9 are as many as either summary counts.
+    const seed = [reply(1)];
+    const openUnloaded = (latest: number) =>
+      openThread('before-newest', {
+        events: [reply(9)],
+        initialEventsFetched: false,
+        serverThreadSummary: { count: 1, latest_event: reply(latest).event as IEvent },
+      });
+    expect(threadSeedHasGap(openUnloaded(1), '$root', seed)).toBe(true);
+    expect(threadSeedHasGap(openUnloaded(1), '$root', seed, { ...cached, hasSyncGap: true })).toBe(
+      true
+    );
+    expect(threadSeedHasGap(openUnloaded(1), '$root', seed, cached)).toBe(false);
+    expect(threadSeedHasGap(openUnloaded(9), '$root', seed)).toBe(false);
   });
 });
 

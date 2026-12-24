@@ -14,6 +14,7 @@ import {
 } from '../../event-store/timeline/linkedTimelines';
 import {
   createPreferLiveEventMapper,
+  loadRoomCacheGap,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
@@ -21,6 +22,7 @@ import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
   isCompleteFetchedThreadSnapshot,
+  matchesServerThreadSummary,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import {
@@ -28,14 +30,7 @@ import {
   readSdkBackwardToken,
 } from '../../event-store/sdk/threadBootstrapSdk';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
-import { loadRoomCacheGap } from '../../event-store/cache/db';
-import {
-  buildThreadReplyCountMap,
-  getThreadRootCandidate,
-} from '../../event-store/threads/threadUtils';
-import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { threadListGapReadyAtom } from '../../matrix/client/threadListGaps';
-import { reconcileThreadReplyCount } from '../../matrix/client/threadReplyCounts';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
@@ -46,22 +41,6 @@ type ThreadCacheRuntime = {
   sessionId: string;
   debugTraceId?: string;
   isCurrentThread: () => boolean;
-};
-
-/**
- * Whether the server's own count, read after the room's last sync gap, shows that the cache holds
- * every reply. The count on the root does not: an opened thread keeps the one from before the gap.
- */
-const serverCountsCachedReplies = (
-  room: Room,
-  threadId: string,
-  cachedEvents: MatrixEvent[]
-): boolean => {
-  if (!appJotaiStore.get(threadListGapReadyAtom(room))) return false;
-  const count = reconcileThreadReplyCount(room.getThread(threadId))?.count;
-  return (
-    count !== undefined && (buildThreadReplyCountMap(cachedEvents).get(threadId) ?? 0) >= count
-  );
 };
 
 export const hydrateThreadFromCache = async (
@@ -105,7 +84,8 @@ export const hydrateThreadFromCache = async (
   const cachedEvents = cachedSnapshot.events;
   // The cache keeps `tailLoaded` when it adds live replies after a gap, although they do not join.
   const hasSyncGap =
-    !!(await roomGap) && !serverCountsCachedReplies(room, expectedThreadId, cachedEvents);
+    !!(await roomGap) &&
+    !matchesServerThreadSummary(room.getThread(expectedThreadId), cachedEvents);
   const tailLoaded = cachedPage.tailLoaded === true && !hasSyncGap;
 
   if (!isCurrentThread()) return undefined;
@@ -164,6 +144,7 @@ export const hydrateThreadFromCache = async (
 };
 type ThreadLatestSlice = {
   events: MatrixEvent[];
+  pageFailed: boolean;
   confirmedBackwardStart?: EventTimeline;
 };
 export const refreshLatestThreadSlice = async (
@@ -257,5 +238,5 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return { events: allEvents, confirmedBackwardStart };
+  return { events: allEvents, pageFailed, confirmedBackwardStart };
 };

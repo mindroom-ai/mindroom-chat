@@ -23,6 +23,7 @@ import {
 } from '../../event-store/cache/threadOpenSeedCache';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
+import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { THREAD_FIRST_PAINT_CAP_MS } from './threadOpenFirstPaint';
 import { deferred } from './test-utils/deferred';
@@ -198,6 +199,7 @@ const mountThreadSession = async ({
         data-sdk-ready={session.snapshot.open.sdkReady}
         data-first-paint-held={session.snapshot.open.firstPaintHeld}
         data-tail-loaded={session.snapshot.history.tailLoaded}
+        data-sync-gap={session.snapshot.history.cacheCoverage?.hasSyncGap}
         data-backward-boundary-confirmed={session.snapshot.history.backwardBoundaryConfirmed}
         data-backward-token={timeline.threadBackwardPaginationToken}
         data-show-older={showOlder}
@@ -223,6 +225,7 @@ const mountThreadSession = async ({
     highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
     firstTargetIndex: () => firstTargetIndex,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
+    syncGap: () => renderer.root.findByType('div').props['data-sync-gap'] as boolean | undefined,
     backwardBoundaryConfirmed: () =>
       renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
     backwardToken: () => renderer.root.findByType('div').props['data-backward-token'],
@@ -1096,6 +1099,8 @@ describe('the first paint of a thread', () => {
         vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
         const thread = room.createThread('$root', root, [], false, true);
         thread.initialEventsFetched = true;
+        // The server's count proves these replies whole, so the paint does not wait for the cache.
+        thread.serverThreadSummary = { count: 2, latest_event: newest.event as IEvent };
         const plain = threadMessage(room.roomId, long.event_id, 2, {
           threadId: '$root',
           sender: long.sender,
@@ -1238,6 +1243,42 @@ describe('the first paint of a thread', () => {
       expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
     }
   );
+
+  it('ends the hold with a cache read that finds no page, before the server answers', async () => {
+    const { mx, room, finishSidecar } = setup('sdk');
+    room.getThread('$root')!.serverThreadSummary = undefined;
+    const cacheRead = deferred<undefined>();
+    vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cacheRead.promise);
+    vi.useFakeTimers();
+    const view = await mountThreadSession({ mx, room });
+    finishSidecar();
+    await tick(0);
+    expect(view.firstPaintHeld()).toBe(true);
+    await act(async () => cacheRead.resolve(undefined));
+    expect(view.firstPaintHeld()).toBe(false);
+    expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+  });
+
+  it("closes the sync gap once the open's history has loaded", async () => {
+    const { mx, room, answer, finishSidecar } = setup('sdk');
+    room.getThread('$root')!.serverThreadSummary = undefined;
+    const old = threadMessage(room.roomId, '$old', 1.5, { threadId: '$root', body: 'Old' });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+      events: [old],
+      cachedPage: { events: [old.event], hasMoreBefore: false, tailLoaded: true },
+    } as unknown as Awaited<ReturnType<typeof loadThreadCachedSnapshot>>);
+    const release = holdUnsavedRoomCacheGap('pending-storage', room.roomId);
+    try {
+      const view = await mountThreadSession({ mx, room });
+      finishSidecar();
+      expect(view.syncGap()).toBe(true);
+      expect(view.showsOlder()).toBe(true);
+      await act(async () => answer());
+      await vi.waitFor(() => expect(view.syncGap()).toBe(false));
+    } finally {
+      release();
+    }
+  });
 
   it('paints a gap-free seed immediately when the parsed tail is warm', async () => {
     const { mx, room, source } = setup('seed');

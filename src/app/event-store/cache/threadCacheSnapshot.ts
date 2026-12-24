@@ -1,6 +1,10 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
-import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
+import {
+  buildThreadReplyCountMap,
+  getKnownThreadReplyCount,
+  getThreadReplyEventsForRoot,
+} from '../threads/threadUtils';
 
 export const isCompleteCachedThreadSnapshot = ({
   room,
@@ -50,6 +54,25 @@ export const isCompleteCachedThreadSnapshot = ({
   }
 
   return loadedReplyCount >= authoritativeExpectedReplyCount;
+};
+
+/**
+ * Whether the rows hold every reply up to the one the server's own summary names as the latest,
+ * and none after it. A newer one can stand behind replies that a sync gap left out.
+ */
+export const matchesServerThreadSummary = (
+  thread: Thread | null | undefined,
+  rows: MatrixEvent[]
+): boolean => {
+  const summary = thread?.serverThreadSummary;
+  const latest = summary?.latest_event;
+  if (!thread || !summary || !latest) return false;
+  const replies = getThreadReplyEventsForRoot(rows, thread.id);
+  return (
+    replies.length >= summary.count &&
+    replies.some((reply) => reply.getId() === latest.event_id) &&
+    replies.every((reply) => reply.getTs() <= latest.origin_server_ts)
+  );
 };
 
 export const isCompleteFetchedThreadSnapshot = (
