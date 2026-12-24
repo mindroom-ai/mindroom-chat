@@ -992,6 +992,7 @@ it('withholds a finish receipt until the unread group trailing edge is readable'
         viewKey: '$root',
         enabled: true,
         viewerId: input.viewerId,
+        runningAgents: new Set(),
         scrollElement: scroller,
         list,
         events,
