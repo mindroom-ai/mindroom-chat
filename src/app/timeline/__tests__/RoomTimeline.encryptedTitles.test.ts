@@ -16,6 +16,7 @@ import { saveCachedThreadSummaries, saveThreadEventsToCache } from '../../event-
 import {
   clearThreadSummarySharedState,
   getThreadSummaryStateSnapshot,
+  storeThreadSummaryInState,
   useThreadSummaryStateMap,
 } from '../../event-store/threads/threadSummaryState';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -26,6 +27,20 @@ const roomId = '!titles:example.org';
 const { sessionId, scheduler } = harnessSyncEngine;
 const summaries = () => getThreadSummaryStateSnapshot(sessionId, roomId);
 importBeforeTests(() => import('../RoomTimeline'));
+const resume = vi.hoisted(() => new Set<() => void>());
+vi.mock('../../lib/hooks/usePageResume', async () => {
+  const { useEffect } = await import('react');
+  return {
+    usePageResume(callback: () => void) {
+      useEffect(() => {
+        resume.add(callback);
+        return () => {
+          resume.delete(callback);
+        };
+      }, [callback]);
+    },
+  };
+});
 
 const wire = (id: string, root: string, title?: string, edit = false): IEvent => ({
   event_id: id,
@@ -43,9 +58,18 @@ const wire = (id: string, root: string, title?: string, edit = false): IEvent =>
 const showCompact = async (ids: string[], encrypted = true) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
-  const roots = ids.map((id, i) => makeEvent(id, { isThreadRoot: true, ts: ids.length - i }));
-  const syncedTail = makeEvent('$later', { roomId, ts: 30, threadRootId: ids[0], encrypted });
-  const room = makeRoom({ roomId, liveEvents: [...roots, syncedTail] });
+  const roots = ids.map((id, i) =>
+    makeEvent(id, { isThreadRoot: id !== '$standalone', ts: ids.length - i })
+  );
+  const room = makeRoom({ roomId, liveEvents: roots });
+  roots.forEach((root) => {
+    const id = root.getId();
+    if (id === '$standalone') return;
+    const relation = { rel_type: RelationType.Thread, event_id: id };
+    room.createThread(id, root, [
+      makeEvent(`${id}-tail`, { roomId, ts: 30, threadRootId: id, relation, encrypted }),
+    ]);
+  });
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   matrixClientMock.decryptEventIfNeeded.mockImplementation(async (event: MatrixEvent) => {
     const { ciphertext, session_id, ...relation } = event.getWireContent();
@@ -92,6 +116,8 @@ const showCompact = async (ids: string[], encrypted = true) => {
 
 afterEach(() => {
   scheduler.abortAll();
+  resume.clear();
+  matrixClientMock.fetchRelations.mockReset();
   clearThreadSummarySharedState(sessionId);
   vi.restoreAllMocks();
 });
@@ -132,13 +158,33 @@ it('ignores a redacted notice, uses the surviving edited title, and retries only
   fetch.mockResolvedValueOnce({ chunk: [redacted, notice] });
   fetch.mockResolvedValueOnce({ chunk: [] });
   fetch.mockRejectedValue(new Error('network unavailable'));
-  const ids = ['$edited', '$untitled', '$retry'];
+  const ids = ['$edited', '$untitled', '$retry', '$standalone'];
   const first = await showCompact(ids);
   await idle();
   expect(first.title('$edited')).toBe('Revised');
   expect(summaries().get('$edited')?.replacingEventId).toBe('$edit');
-  expect(fetch.mock.calls.slice(0, ids.length).map(([, id]) => id)).toEqual(ids);
-  const failedAttempts = fetch.mock.calls.length - ids.length;
+  await act(async () => {
+    storeThreadSummaryInState(sessionId, roomId, '$edited', {
+      summaryText: 'Synced revision',
+      eventTs: 100,
+    });
+  });
+  await idle();
+  await act(async () => {
+    storeThreadSummaryInState(sessionId, roomId, '$edited', {
+      summaryText: 'Next synced revision',
+      eventTs: 101,
+    });
+  });
+  await idle();
+  expect(fetch.mock.calls.map(([, id]) => id)).toEqual(ids.slice(0, 3));
+  await act(async () => {
+    resume.forEach((callback) => callback());
+  });
+  await idle();
+  const direct = () =>
+    fetch.mock.calls.filter(([, , type]) => type === RelationType.Thread).map(([, id]) => id);
+  expect(direct()).toEqual([...ids.slice(0, 3), '$retry']);
   act(() => first.view.unmount());
 
   fetch.mockResolvedValueOnce({ chunk: [wire('$recovered', '$retry', 'Recovered')] });
@@ -146,42 +192,64 @@ it('ignores a redacted notice, uses the surviving edited title, and retries only
   const back = await showCompact(ids);
   await idle();
   expect(back.title('$retry')).toBe('Recovered');
-  expect(fetch.mock.calls.map(([, id]) => id)).toEqual([
-    ...ids,
-    ...Array<string>(failedAttempts + 1).fill('$retry'),
-  ]);
+  expect(direct()).toEqual([...ids.slice(0, 3), '$retry', '$retry']);
   act(() => back.view.unmount());
 });
 
 it('continues queued title reads when a thread replaces the Compact list', async () => {
   const first = deferred<{ chunk: IEvent[] }>();
   const fetch = matrixClientMock.fetchRelations;
-  fetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(first.promise);
+  fetch.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ chunk: [] });
   const pending = wire('$notice', '$third', 'Also found');
   pending.content.session_id = 'waiting';
   fetch.mockResolvedValueOnce({ chunk: [pending] });
   const { view } = await showCompact(['$first', '$second', '$third']);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  const open = view.root.findByType(compactPlaceholderType).props.onThreadClick as (
-    id: string
-  ) => void;
-  act(() => open('$first'));
-  expect(view.root.findAllByType(compactPlaceholderType)).toHaveLength(0);
-  first.resolve({ chunk: [] });
+  try {
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const open = view.root.findByType(compactPlaceholderType).props.onThreadClick as (
+      id: string
+    ) => void;
+    act(() => open('$first'));
+    expect(view.root.findAllByType(compactPlaceholderType)).toHaveLength(0);
+    first.resolve({ chunk: [] });
+    await idle();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    first.resolve({ chunk: [] });
+    act(() => view.unmount());
+  }
+});
+
+it('re-reads after a late key without reviving a notice redacted in the meantime', async () => {
+  const fetch = matrixClientMock.fetchRelations;
+  const pending = wire('$notice', '$root', 'Deleted');
+  pending.content.session_id = 'waiting';
+  const fallback = wire('$older', '$root', 'Older title');
+  fetch.mockResolvedValueOnce({
+    chunk: [pending, fallback],
+    next_batch: 'do-not-page-without-key',
+  });
+  const { view } = await showCompact(['$root']);
   await idle();
-  expect(fetch).toHaveBeenCalledTimes(3);
-  expect(summaries().has('$third')).toBe(false);
+  expect(summaries().get('$root')?.summaryText).toBe('Older title');
   const copy = matrixClientMock.decryptEventIfNeeded.mock.calls.find(
     ([row]) => row.getId() === '$notice'
   )![0];
+  // The server redacts the notice while this device still lacks its room key.
+  const removed = {
+    ...pending,
+    unsigned: { redacted_because: { ...wire('$redaction', '$root'), type: 'm.room.redaction' } },
+  };
+  fetch.mockResolvedValueOnce({ chunk: [removed, fallback] });
   await act(async () => {
-    delete copy.getWireContent().session_id;
+    copy.event.content = { ...copy.getWireContent(), session_id: undefined };
     await matrixClientMock.decryptEventIfNeeded(copy);
     copy.emit(MatrixEventEvent.Decrypted, copy);
   });
-  expect(summaries().get('$third')?.summaryText).toBe('Also found');
+  await idle();
+  expect(summaries().get('$root')?.summaryText).toBe('Older title');
   expect(pending.content.session_id).toBe('waiting');
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls.map(([, , , , options]) => options.from)).toEqual([undefined, undefined]);
   act(() => view.unmount());
 });
 
@@ -189,5 +257,15 @@ it('does not request titles for a plain room', async () => {
   const { view } = await showCompact(['$plain'], false);
   await idle();
   expect(matrixClientMock.fetchRelations).not.toHaveBeenCalled();
+  act(() => view.unmount());
+});
+
+it('stops after five pages even when the server has more replies', async () => {
+  const fetch = matrixClientMock.fetchRelations;
+  let page = 0;
+  fetch.mockImplementation(async () => ({ chunk: [], next_batch: `next-${++page}` }));
+  const { view } = await showCompact(['$root']);
+  await idle();
+  expect(fetch).toHaveBeenCalledTimes(5);
   act(() => view.unmount());
 });
