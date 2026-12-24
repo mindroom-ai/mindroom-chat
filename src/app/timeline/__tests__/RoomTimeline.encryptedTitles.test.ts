@@ -19,6 +19,7 @@ import {
   useThreadSummaryStateMap,
 } from '../../event-store/threads/threadSummaryState';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 const roomId = '!titles:example.org';
@@ -124,7 +125,9 @@ it('ignores a redacted notice, uses the surviving edited title, and retries only
   const edit = { ...wire('$edit', '$notice', 'Revised', true), room_id: undefined };
   notice.unsigned = { 'm.relations': { 'm.replace': edit } };
   const redacted = wire('$deleted', '$edited', 'Deleted');
-  redacted.unsigned = { redacted_because: { type: 'm.room.redaction' } };
+  redacted.unsigned = {
+    redacted_because: { ...wire('$redaction', '$edited'), type: 'm.room.redaction' },
+  };
   const fetch = matrixClientMock.fetchRelations;
   fetch.mockResolvedValueOnce({ chunk: [redacted, notice] });
   fetch.mockResolvedValueOnce({ chunk: [] });
@@ -151,7 +154,7 @@ it('ignores a redacted notice, uses the surviving edited title, and retries only
 });
 
 it('continues queued title reads when a thread replaces the Compact list', async () => {
-  const first = Promise.withResolvers<{ chunk: IEvent[] }>();
+  const first = deferred<{ chunk: IEvent[] }>();
   const fetch = matrixClientMock.fetchRelations;
   fetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(first.promise);
   const pending = wire('$notice', '$third', 'Also found');
