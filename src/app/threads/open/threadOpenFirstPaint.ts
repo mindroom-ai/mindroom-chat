@@ -65,15 +65,16 @@ export const threadSeedHasGap = (
   const thread = room.getThread(threadId);
   const firstPageLoaded = !!thread && hasLoadedFirstThreadPage(thread);
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
+  const sdkReplies = countLoadedThreadReplies(threadId, [], sdkEvents);
+  const loadedReplies = countLoadedThreadReplies(threadId, seed, sdkEvents);
   // The known count can be from before a sync gap, which starts a loaded thread again at its
   // newest replies. Only the cache read can tell whether older rows join these replies.
   if (thread && (coverage === undefined || coverage?.hasSyncGap)) {
     const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
     const start = getFirstLinkedTimeline(live, Direction.Backward);
     const mayMissReplies = firstPageLoaded
-      ? start.getBackwardPaginationTokenForCache() !== null &&
-        countLoadedThreadReplies(threadId, [], sdkEvents) < SCREEN_REPLIES
-      : !!thread.serverThreadSummary?.count;
+      ? start.getBackwardPaginationTokenForCache() !== null && sdkReplies < SCREEN_REPLIES
+      : sdkReplies > 0 && loadedReplies > sdkReplies;
     if (mayMissReplies && !matchesServerThreadSummary(thread, [...seed, ...sdkEvents])) return true;
   }
   const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
@@ -86,7 +87,7 @@ export const threadSeedHasGap = (
   );
   return hasUnloadedOlderThreadSlice({
     coverage: coverage ?? undefined,
-    loadedReplyCount: countLoadedThreadReplies(threadId, seed, sdkEvents),
+    loadedReplyCount: loadedReplies,
     expectedReplyCount,
     firstPageLoaded,
     targetedOpen: false,

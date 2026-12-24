@@ -184,6 +184,17 @@ describe('threadSeedHasGap after a sync gap', () => {
     expect(threadSeedHasGap(openUnloaded(1), '$root', seed, cached)).toBe(false);
     expect(threadSeedHasGap(openUnloaded(9), '$root', seed)).toBe(false);
   });
+
+  it('waits for the cache when cached rows stand beside live ones without a server summary', () => {
+    const openRestored = (events: MatrixEvent[]) =>
+      openThread('before-newest', { events, initialEventsFetched: false });
+    const room = openRestored([reply(9)]);
+    expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
+    expect(threadSeedHasGap(room, '$root', [reply(1)], null)).toBe(false);
+    // Either kind alone has no hole inside, so the known count decides.
+    expect(threadSeedHasGap(room, '$root', [reply(9)])).toBe(false);
+    expect(threadSeedHasGap(openRestored([]), '$root', [reply(1)])).toBe(false);
+  });
 });
 
 describe('getTailLongTextSources', () => {
