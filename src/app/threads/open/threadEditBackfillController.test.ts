@@ -1,7 +1,14 @@
 import 'fake-indexeddb/auto';
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createClient, EventStatus, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  type IEvent,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
@@ -9,6 +16,7 @@ import {
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
 import { createEnginePersistFacade } from '../../event-store/engine/enginePersistFacade';
+import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { getEventReactions } from '../../matrix/room';
 import {
   getThreadStreamingReplies,
@@ -623,51 +631,71 @@ const redactedBecause = {
 it.each([
   'redacted',
   'redacted live',
-  'redacted reused marker',
+  'redacted cache only',
+  'redacted with a pending local delete',
   'unredacted',
   'pending redaction',
   'wrong ID',
   'missing',
   'error',
 ])(
-  'handles a %s original in edit backfill without committing a pending local redaction',
+  'handles a %s original without counting a redaction twice or committing a local echo',
   async (result) => {
     const sessionId = 'edit-backfill-tombstone';
     const mx = createClient({ baseUrl: 'https://example.org', userId: SENDER });
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const room = new Room(ROOM, mx, SENDER, { timelineSupport: true });
     mx.store.storeRoom(room);
-    const root = makePlaceholder(THREAD);
-    const live = makePlaceholder(REPLY);
-    live.event.content!['m.relates_to'] = { rel_type: 'm.thread', event_id: THREAD };
-    const originalReply = structuredClone(live.event);
-    const rendered = result === 'redacted live' ? live : new MatrixEvent(originalReply);
-    const thread = room.createThread(THREAD, root, [live], false);
-    await thread.timelineSet.relations.aggregateChildEvent(
-      new MatrixEvent({
-        ...makePlaceholder('$stop').event,
-        type: 'm.reaction',
-        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: REPLY, key: '🛑' } },
-      }),
-      thread.timelineSet,
-      live
-    );
-    expect(room.findEventById(REPLY)).toBe(live);
-    expect(getThreadStreamingReplies(room, THREAD)).toEqual([live]);
-
-    // Model an instance whose unsigned data was merged before its body was pruned.
-    if (result === 'redacted' || result === 'redacted reused marker')
-      live.setUnsigned({ redacted_because: redactedBecause });
-    const pendingRedaction = new MatrixEvent({
-      ...redactedBecause,
-      event_id: '~pending-redaction',
+    const map = mx.getEventMapper();
+    const replies: IEvent[] = [REPLY, '$second-reply', '$third-reply'].map((id, index) => ({
+      event_id: id,
+      room_id: ROOM,
+      sender: SENDER,
+      origin_server_ts: 1000 + index,
+      type: 'm.room.message',
+      content: {
+        body: 'Thinking...',
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: THREAD },
+      },
+      unsigned: {},
+    }));
+    const root = map({
+      ...makePlaceholder(THREAD).event,
+      unsigned: {
+        'm.relations': { 'm.thread': { count: replies.length, latest_event: replies[2]! } },
+      },
     });
+    const live = map(structuredClone(replies[0]!));
+    const rendered = result === 'redacted live' ? live : map(structuredClone(replies[0]!));
+    const held = result !== 'redacted cache only';
+    const tail = replies.slice(1).map((reply) => map(reply));
+    const thread = room.createThread(THREAD, undefined, held ? [live, ...tail] : tail, false, true);
+    thread.adoptCachedRoot(root);
+    thread.setServerThreadSummary(root.event);
+    expect(room.findEventById(REPLY)).toBe(held ? live : undefined);
+
+    if (held) {
+      await thread.timelineSet.relations.aggregateChildEvent(
+        map({
+          ...makePlaceholder('$stop').event,
+          type: 'm.reaction',
+          content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: REPLY, key: '🛑' } },
+        }),
+        thread.timelineSet,
+        live
+      );
+      expect(getThreadStreamingReplies(room, THREAD)).toEqual([live]);
+    }
+    const stopCounts = keepThreadReplyCounts(mx);
+    const pendingRedaction = map({ ...redactedBecause, event_id: '~pending-redaction' });
     pendingRedaction.setStatus(EventStatus.SENDING);
-    if (result === 'pending redaction') live.markLocallyRedacted(pendingRedaction);
-    const original = ['unredacted', 'redacted reused marker', 'pending redaction'].includes(result)
-      ? structuredClone(originalReply)
+    if (result === 'pending redaction' || result === 'redacted with a pending local delete')
+      live.markLocallyRedacted(pendingRedaction);
+    const original = ['unredacted', 'pending redaction'].includes(result)
+      ? structuredClone(replies[0]!)
       : {
-          ...structuredClone(originalReply),
+          ...structuredClone(replies[0]!),
           event_id: result === 'wrong ID' ? '$other' : REPLY,
           content: {},
           unsigned: { redacted_because: redactedBecause },
@@ -677,13 +705,18 @@ it.each([
       .mockResolvedValue(result === 'missing' ? (null as never) : original);
     if (result === 'error') fetchedOriginal.mockRejectedValue(new Error('offline'));
     const fetchedRelations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const announced = vi.fn();
-    live.on(MatrixEventEvent.BeforeRedaction, announced);
+    const announced = vi.fn<(event: MatrixEvent) => void>();
+    room.on(MatrixEventEvent.BeforeRedaction, announced);
     const { props } = makeProps(makeHarness(), [rendered]);
     const beginThreadCacheWrite = () =>
       createEnginePersistFacade({ sessionId }).forRoom(room).persistThreadEventCache;
     let renderer: ReactTestRenderer | undefined;
     try {
+      // A normal redaction of an unseen reply that is not a bundled preview has no SDK event to announce.
+      if (!held) room.tryApplyRedaction(map(structuredClone(redactedBecause)));
+      expect(announced).not.toHaveBeenCalled();
+      expect(thread.length).toBe(3);
+      expect(thread.serverThreadSummary?.count).toBe(3);
       await saveThreadEventsToCache(sessionId, ROOM, THREAD, [rendered.event], root.event);
       await act(async () => {
         renderer = create(
@@ -708,12 +741,18 @@ it.each([
       }
       expect.soft(rendered.isRedacted()).toBe(true);
       expect.soft(rendered.getWireContent()).toEqual({});
-      expect.soft(live.getWireContent()).toEqual({});
-      expect.soft(announced).toHaveBeenCalledOnce();
+      expect.soft(announced).toHaveBeenCalledTimes(held ? 1 : 0);
+      expect.soft(thread.length).toBe(held ? 2 : 3);
+      expect.soft(thread.serverThreadSummary?.count).toBe(held ? 2 : 3);
       expect.soft(getThreadStreamingReplies(room, THREAD)).toEqual([]);
-      const stop = getEventReactions(thread.timelineSet, REPLY);
-      expect(stop?.getRelations()).toHaveLength(1);
-      expect.soft(isEventStreaming(live, stop, thread.timelineSet)).toBe(false);
+      if (held) {
+        expect.soft(announced.mock.calls[0]?.[0]).toBe(live);
+        expect.soft(live.getWireContent()).toEqual({});
+        expect.soft(live.localRedactionEvent()).toBeNull();
+        const stop = getEventReactions(thread.timelineSet, REPLY);
+        expect(stop?.getRelations()).toHaveLength(1);
+        expect.soft(isEventStreaming(live, stop, thread.timelineSet)).toBe(false);
+      }
       expect.soft(props.notifyThreadEventsChanged).toHaveBeenCalledOnce();
       expect.soft(props.onEditsApplied).toHaveBeenCalledOnce();
       await vi.waitFor(async () => {
@@ -732,6 +771,7 @@ it.each([
       expect(hydratedReply?.getWireContent()).toEqual({});
     } finally {
       act(() => renderer?.unmount());
+      stopCounts();
       vi.restoreAllMocks();
       await deleteCacheStoreDb(sessionId);
     }

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useState } from 'react';
-import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, Direction, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
 import {
@@ -30,7 +30,7 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const roomId = '!room:example.org';
   const userId = '@agent:example.org';
-  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId);
   const relations = vi
     .spyOn(mx, 'relations')
@@ -87,7 +87,7 @@ it.each([
   async (source, redacted) => {
     const roomId = '!room:example.org';
     const userId = '@agent:example.org';
-    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room(roomId, mx, userId);
     const raw = {
       event_id: '$detached',
@@ -98,6 +98,12 @@ it.each([
       content: { msgtype: 'm.text', body: 'Thinking…' },
       unsigned: {},
     };
+    mx.store.storeRoom(room);
+    const map = mx.getEventMapper();
+    const surfaceCopy = map(structuredClone(raw));
+    const listedCopy = map(structuredClone(raw));
+    const announced = vi.fn<(event: MatrixEvent) => void>();
+    room.on(MatrixEventEvent.BeforeRedaction, announced);
     const request = vi
       .spyOn(mx, 'createMessagesRequest')
       .mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
@@ -153,8 +159,8 @@ it.each([
       room,
       enabled: true,
       overviewThreadRootIds: [raw.event_id],
-      roomSurfaceEventEntries: [],
-      roomThreadListThreads: [],
+      roomSurfaceEventEntries: redacted ? [{ event: surfaceCopy }] : [],
+      roomThreadListThreads: redacted ? [{ id: raw.event_id, rootEvent: listedCopy }] : [],
       beginRoomCacheWrite: () => persist,
     };
     const Harness = () => {
@@ -174,7 +180,13 @@ it.each([
       redacted ? 'undefined' : 'Sample completed result',
     ]);
     expect(root?.isRedacted()).toBe(redacted);
-    if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
+    if (redacted) {
+      expect(surfaceCopy.isRedacted()).toBe(true);
+      expect(listedCopy.isRedacted()).toBe(true);
+      expect(announced).toHaveBeenCalledOnce();
+      expect(announced.mock.calls[0]?.[0]).toBe(root);
+      expect(persist).toHaveBeenCalledExactlyOnceWith([surfaceCopy, root, listedCopy]);
+    } else if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
     else expect(persist).not.toHaveBeenCalled();
   }
 );

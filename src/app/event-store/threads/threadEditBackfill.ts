@@ -1,4 +1,4 @@
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { mapEventDetached } from '../../matrix/eventRevision';
 import { MessageEvent } from '../../matrix/types/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -71,16 +71,19 @@ export const applyEditBackfillRedaction = (
   original: MatrixEvent | null | undefined
 ): boolean => {
   const id = events[0]?.getId();
-  if (!original || !id || original.getId() !== id || original.localRedactionEvent()) return false;
+  if (!original || !id || original.getId() !== id) return false;
   const cause = original.getUnsigned().redacted_because;
-  if (!cause) return false;
+  const local = original.localRedactionEvent();
+  if (!cause || (local && local.getId() === cause.event_id)) return false;
 
   const redaction = mapEventDetached(room, mx.getEventMapper({ decrypt: false }), cause);
-  // The SDK mapper may have merged unsigned without pruning the held instance.
-  for (const event of new Set([...events, room.findEventById(id)])) {
-    if (event && (!event.isRedacted() || Object.keys(event.getWireContent()).length > 0)) {
-      event.makeRedacted(redaction, room, false);
-    }
+  // A pending delete already sets isRedacted(), so the mapper only merged the server marker.
+  if (local) original.makeRedacted(redaction, room, false);
+  for (const event of events) {
+    if (event.isRedacted()) continue;
+    // The SDK owns the room announcement. Rendered copies must not lower its counts again.
+    room.reEmitter.stopReEmitting(event, [MatrixEventEvent.BeforeRedaction]);
+    event.makeRedacted(redaction, room, false);
   }
   return true;
 };
