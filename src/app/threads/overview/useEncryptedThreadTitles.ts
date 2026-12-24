@@ -18,6 +18,7 @@ import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
   isThreadSummaryStateLoaded,
+  storeThreadSummaryInState,
 } from '../../event-store/threads/threadSummaryState';
 import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 
@@ -35,6 +36,7 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
   const waiting = new Map<string, () => void>();
   let order: readonly string[] = [];
   let running = false;
+  let saves = Promise.resolve();
   const release = (copies: MatrixEvent[]) =>
     releaseDetachedDecryptionsOnAbort(mx, copies, AbortSignal.abort());
   lifetime.addEventListener('abort', () => waiting.forEach((stop) => stop()));
@@ -105,19 +107,24 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
         if (event.getRoomId() !== roomId || event.threadRootId !== threadId) continue;
         if (!event.isRelation(RelationType.Thread)) continue;
         event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
-        if (!getNoticeTitle(room, threadId, event, true)) continue;
-        // Only the winning notice, not evidence of either end of the history.
-        // eslint-disable-next-line no-await-in-loop
-        await persistRoomChunkWithPreferLive({
-          mx,
-          room,
-          sessionId,
-          chunk: [raw],
-          mappedEvents: [event],
-          roomTailLoaded: false,
-          roomScopeEventIds: new Set(),
-        });
-        if (!unreadable && !hasTitle(threadId)) misses.add(threadId);
+        const title = getNoticeTitle(room, threadId, event, true);
+        if (!title) continue;
+        storeThreadSummaryInState(sessionId, roomId, threadId, title);
+        // Serialize only the writes. Redaction or a newer title can retire a queued notice.
+        saves = saves
+          .then(async () => {
+            if (lifetime.aborted || !valid() || summary(threadId) !== title) return;
+            await persistRoomChunkWithPreferLive({
+              mx,
+              room,
+              sessionId,
+              chunk: [raw],
+              mappedEvents: [event],
+              roomTailLoaded: false,
+              roomScopeEventIds: new Set(),
+            });
+          })
+          .catch(() => {});
         return;
       }
       if (unreadable) return;
@@ -127,10 +134,12 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
     misses.add(threadId);
   };
 
-  const hasTitle = (id: string) =>
-    getThreadSummaryStateSnapshot(sessionId, roomId).get(id)?.summaryText;
+  const summary = (id: string) => getThreadSummaryStateSnapshot(sessionId, roomId).get(id);
   const needsTitle = (id: string) =>
-    !waiting.has(id) && !misses.has(id) && !failed.has(id) && (reread.has(id) || !hasTitle(id));
+    !waiting.has(id) &&
+    !misses.has(id) &&
+    !failed.has(id) &&
+    (reread.has(id) || !summary(id)?.summaryText);
   async function kick() {
     if (running || lifetime.aborted) return;
     running = true;
