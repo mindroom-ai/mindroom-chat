@@ -2164,7 +2164,6 @@
         "checks_other": "Diperiksa {{count, number}} kali",
         "updates_other": "{{count, number}} pembaruan diperiksa",
         "nothingToReport": "tidak ada yang perlu dilaporkan",
-        "last": "terakhir <time/>",
         "errors_other": "{{count, number}} galat alat",
         "showAll": "Tampilkan semua {{count, number}} eksekusi",
         "noReport": "Tidak ada balasan",

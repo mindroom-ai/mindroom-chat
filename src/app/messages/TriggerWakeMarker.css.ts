@@ -14,6 +14,7 @@ export const Panel = style([
   {
     gap: config.space.S100,
     alignSelf: 'stretch',
+    paddingInlineEnd: `calc(${config.space.S200} + ${config.borderWidth.B600})`,
   },
 ]);
 

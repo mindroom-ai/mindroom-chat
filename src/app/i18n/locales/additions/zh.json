@@ -2164,7 +2164,6 @@
         "checks_other": "已检查 {{count, number}} 次",
         "updates_other": "已检查 {{count, number}} 项更新",
         "nothingToReport": "没有需要报告的事项",
-        "last": "上次检查 <time/>",
         "errors_other": "{{count, number}} 个工具错误",
         "showAll": "显示全部 {{count, number}} 次运行",
         "noReport": "无回复",

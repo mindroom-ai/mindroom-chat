@@ -2164,7 +2164,6 @@
         "checks_other": "{{count, number}} 回確認",
         "updates_other": "{{count, number}} 件の更新を確認",
         "nothingToReport": "報告事項なし",
-        "last": "最終確認 <time/>",
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
         "noReport": "返信なし",

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import dayjs from 'dayjs';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { formatWorkDuration } from '../lib/time';
+import { formatWorkDuration, timeHourMinute, today, yesterday } from '../lib/time';
+import { localDigits } from '../lib/localDigits';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
@@ -262,7 +264,9 @@ export function SilentRunBreak({
   runs: readonly FoldedSilentRun[];
   viewerId?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const dateFormat = useSettingValue(settingsAtom, 'dateFormatString');
   const keys = useMemo(
     () => runs.map((run) => `${DISCLOSURE_KEY_PREFIX}silent-fold:${run.id}`),
     [runs]
@@ -280,30 +284,39 @@ export function SilentRunBreak({
   const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
   const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);
+  const summary = [
+    t(
+      audits.every(({ run }) => run.wake)
+        ? `${KEY}.updates`
+        : count === 1
+          ? `${KEY}.checksOnce`
+          : `${KEY}.checks`,
+      { count }
+    ),
+    audits.every(({ run }) => run.outcome === 'no_report') && t(`${KEY}.nothingToReport`),
+  ]
+    .filter(Boolean)
+    .join(MIDDOT);
+  const agents = senders.length > 1 ? senders.join(', ') : undefined;
+  const stamp = today(latest)
+    ? timeHourMinute(latest, hour24Clock, i18n.language)
+    : yesterday(latest)
+      ? t('mindroomUi.threads.mindroomRoomTimeline.yesterday')
+      : localDigits(dayjs(latest).format(dateFormat), i18n.language);
+  const errorLabel = errors > 0 ? t(`${KEY}.errors`, { count: errors }) : undefined;
   const label = (
     <>
-      {t(
-        audits.every(({ run }) => run.wake)
-          ? `${KEY}.updates`
-          : count === 1
-            ? `${KEY}.checksOnce`
-            : `${KEY}.checks`,
-        { count }
-      )}
-      {audits.every(({ run }) => run.outcome === 'no_report') &&
-        `${MIDDOT}${t(`${KEY}.nothingToReport`)}`}
-      {MIDDOT}
-      <Trans i18nKey={`${KEY}.last`} components={{ time: <AuditTime ts={latest} /> }} />
+      {summary}
       {sharedTitle && (
         <>
           {MIDDOT}
           <bdi>{sharedTitle}</bdi>
         </>
       )}
-      {senders.length > 1 && (
+      {agents && (
         <>
           {MIDDOT}
-          <bdi>{senders.join(', ')}</bdi>
+          <bdi>{agents}</bdi>
         </>
       )}
     </>
@@ -315,13 +328,22 @@ export function SilentRunBreak({
         label={label}
         open={open}
         onToggle={() => setOpen(!open)}
+        accessibleLabel={[summary, sharedTitle, agents, stamp, errorLabel]
+          .filter(Boolean)
+          .join(MIDDOT)}
         suffix={
-          errors > 0 && (
-            <span className={css.AuditError}>
-              {MIDDOT}
-              {t('mindroomUi.messages.silentRun.errors', { count: errors })}
-            </span>
-          )
+          <span className={css.AuditSuffix}>
+            {MIDDOT}
+            <time dateTime={new Date(latest).toISOString()} dir="auto">
+              {stamp}
+            </time>
+            {errorLabel && (
+              <span className={css.AuditMuted}>
+                {MIDDOT}
+                {errorLabel}
+              </span>
+            )}
+          </span>
         }
       />
       {open && (
@@ -341,8 +363,8 @@ export function SilentRunBreak({
                   )}
                 </div>
               )}
-              {audits
-                .toSorted((a, b) => a.run.endedAt - b.run.endedAt)
+              {[...audits]
+                .sort((a, b) => a.run.endedAt - b.run.endedAt)
                 .slice(all ? 0 : -DEFAULT_RUNS)
                 .reverse()
                 .map((audit) => (

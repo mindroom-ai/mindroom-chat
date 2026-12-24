@@ -2202,7 +2202,6 @@
         "updates_one": "{{count, number}} Update geprüft",
         "updates_other": "{{count, number}} Updates geprüft",
         "nothingToReport": "nichts zu melden",
-        "last": "zuletzt <time/>",
         "errors_one": "{{count, number}} Toolfehler",
         "errors_other": "{{count, number}} Toolfehler",
         "showAll": "Alle {{count, number}} Läufe anzeigen",

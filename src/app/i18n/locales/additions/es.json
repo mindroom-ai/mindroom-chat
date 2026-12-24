@@ -2240,7 +2240,6 @@
         "updates_one": "Se comprobó {{count, number}} actualización",
         "updates_other": "Se comprobaron {{count, number}} actualizaciones",
         "nothingToReport": "nada que informar",
-        "last": "última comprobación: <time/>",
         "errors_many": "{{count, number}} errores de herramienta",
         "errors_one": "{{count, number}} error de herramienta",
         "errors_other": "{{count, number}} errores de herramienta",

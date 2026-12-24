@@ -2202,7 +2202,6 @@
         "updates_one": "{{count, number}} update gecontroleerd",
         "updates_other": "{{count, number}} updates gecontroleerd",
         "nothingToReport": "niets te melden",
-        "last": "laatste controle: <time/>",
         "errors_one": "{{count, number}} toolfout",
         "errors_other": "{{count, number}} toolfouten",
         "showAll": "Alle {{count, number}} uitvoeringen tonen",

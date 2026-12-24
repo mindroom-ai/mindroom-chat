@@ -3,7 +3,7 @@ import { color, config, toRem } from 'folds';
 
 export const Chevron = style({ flexShrink: 0 });
 export const AuditMuted = style({ color: color.SurfaceVariant.OnContainer });
-export const AuditError = style([AuditMuted, { flexShrink: 0, whiteSpace: 'pre' }]);
+export const AuditSuffix = style({ flexShrink: 0, whiteSpace: 'pre' });
 const auditBorder = `1px solid ${color.SurfaceVariant.ContainerLine}`;
 const auditPadding = `${config.space.S200} ${config.space.S300}`;
 export const AuditPanel = style({

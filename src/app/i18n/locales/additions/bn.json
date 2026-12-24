@@ -2202,7 +2202,6 @@
         "updates_one": "{{count, number}}টি আপডেট পরীক্ষা করা হয়েছে",
         "updates_other": "{{count, number}}টি আপডেট পরীক্ষা করা হয়েছে",
         "nothingToReport": "জানানোর মতো কিছু নেই",
-        "last": "শেষবার <time/>",
         "errors_one": "{{count, number}}টি টুল ত্রুটি",
         "errors_other": "{{count, number}}টি টুল ত্রুটি",
         "showAll": "সব {{count, number}}টি রান দেখান",

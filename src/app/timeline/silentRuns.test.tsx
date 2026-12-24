@@ -838,7 +838,7 @@ describe('silent scheduled audits', () => {
           </RoomProvider>
         );
         fireEvent.click(
-          screen.getByRole('button', { name: /Checked 4 updates · nothing to report · last/ })
+          screen.getByRole('button', { name: /Checked 4 updates · nothing to report ·/ })
         );
         const items = screen.getAllByRole('button', { name: /Pull request update/ });
         expect(items).toHaveLength(4);
@@ -1353,16 +1353,22 @@ describe('silent scheduled audits', () => {
         </Provider>
       );
       const { rerender } = render(show(fold.runs));
-      expect(screen.getByRole('button', { name: 'Checked 2 times · last 20:31' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Checked 2 times · 20:31' })).toBeTruthy();
       rerender(show(fold.runs.slice(0, 1)));
       expect(
         screen.getByRole('button', {
-          name: 'Checked 1 update · nothing to report · last Yesterday 23:40',
+          name: 'Checked 1 update · nothing to report · Yesterday',
         })
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /Checked 1 update/ }));
+      expect(
+        screen.getByRole('button', { name: /Pull request update.*Yesterday 23:40/ })
       ).toBeTruthy();
       vi.setSystemTime(new Date(2026, 10, 4));
       rerender(show([fold.runs[0]!]));
-      expect(screen.getByRole('button', { name: /last 2026\/11\/01 23:40/ })).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: 'Checked 1 update · nothing to report · 2026/11/01' })
+      ).toBeTruthy();
     } finally {
       act(() => store.set(settingsAtom, initial));
       vi.useRealTimers();

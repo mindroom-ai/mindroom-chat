@@ -2240,7 +2240,6 @@
         "updates_one": "{{count, number}} atualização verificada",
         "updates_other": "{{count, number}} atualizações verificadas",
         "nothingToReport": "nada a relatar",
-        "last": "última verificação: <time/>",
         "errors_many": "{{count, number}} erros de ferramentas",
         "errors_one": "{{count, number}} erro de ferramenta",
         "errors_other": "{{count, number}} erros de ferramentas",

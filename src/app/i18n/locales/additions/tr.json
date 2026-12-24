@@ -2202,7 +2202,6 @@
         "updates_one": "{{count, number}} güncelleme kontrol edildi",
         "updates_other": "{{count, number}} güncelleme kontrol edildi",
         "nothingToReport": "bildirilecek bir şey yok",
-        "last": "son kontrol <time/>",
         "errors_one": "{{count, number}} araç hatası",
         "errors_other": "{{count, number}} araç hatası",
         "showAll": "{{count, number}} çalıştırmanın tümünü göster",

@@ -2278,7 +2278,6 @@
         "updates_one": "Проверено {{count, number}} обновление",
         "updates_other": "Проверено {{count, number}} обновления",
         "nothingToReport": "сообщить нечего",
-        "last": "последняя проверка: <time/>",
         "errors_few": "{{count, number}} ошибки инструментов",
         "errors_many": "{{count, number}} ошибок инструментов",
         "errors_one": "{{count, number}} ошибка инструмента",

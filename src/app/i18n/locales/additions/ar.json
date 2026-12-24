@@ -2354,7 +2354,6 @@
         "updates_two": "تم التحقق من تحديثين (⁨{{count, number}}⁩)",
         "updates_zero": "عدد التحديثات التي تم التحقق منها: ⁨{{count, number}}⁩",
         "nothingToReport": "لا شيء للإبلاغ عنه",
-        "last": "آخر تحقق ⁨<time/>⁩",
         "errors_few": "⁨{{count, number}}⁩ أخطاء في الأدوات",
         "errors_many": "⁨{{count, number}}⁩ خطأ في الأدوات",
         "errors_one": "خطأ أداة (⁨{{count, number}}⁩)",

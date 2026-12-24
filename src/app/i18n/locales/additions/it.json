@@ -2240,7 +2240,6 @@
         "updates_one": "Controllato {{count, number}} aggiornamento",
         "updates_other": "Controllati {{count, number}} aggiornamenti",
         "nothingToReport": "nulla da segnalare",
-        "last": "ultimo controllo: <time/>",
         "errors_many": "{{count, number}} errori degli strumenti",
         "errors_one": "{{count, number}} errore dello strumento",
         "errors_other": "{{count, number}} errori degli strumenti",

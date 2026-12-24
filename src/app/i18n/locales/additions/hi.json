@@ -2202,7 +2202,6 @@
         "updates_one": "{{count, number}} अपडेट की जाँच की गई",
         "updates_other": "{{count, number}} अपडेट की जाँच की गई",
         "nothingToReport": "बताने के लिए कुछ नहीं",
-        "last": "पिछली जाँच <time/>",
         "errors_one": "{{count, number}} टूल त्रुटि",
         "errors_other": "{{count, number}} टूल त्रुटियाँ",
         "showAll": "सभी {{count, number}} रन दिखाएँ",
