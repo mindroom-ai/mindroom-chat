@@ -155,6 +155,17 @@ describe('useLiveReplyContent', () => {
     expect(live()).toBe(true);
   });
 
+  it('ignores and drops a fresh frame for a redacted reply even with stale durable content', () => {
+    ingest(snapshot(0));
+    render(
+      durable('streaming'),
+      replyEvent(AGENT, { redacted_because: { event_id: '$redaction' } })
+    );
+    expect(live()).toBe(false);
+    expect(shown().body).toBe('Durable');
+    expect(store().get(ROOM, REPLY)).toBeUndefined();
+  });
+
   it('keeps live frames over a retry whose stream status was borrowed from the finished run', () => {
     ingest(snapshot(0, 'A fresh reply'));
     render(
