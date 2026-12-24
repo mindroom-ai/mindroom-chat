@@ -83,6 +83,7 @@ const setMember = (...args: Parameters<typeof memberEvent>) =>
   args[0].currentState.setStateEvents([memberEvent(...args)]);
 
 function mount(room: Room, records: ThreadRecord[], store = createStore()) {
+  let renders = 0;
   let latest: CompactThreadCardViewModel[] = [];
   const Harness = ({ values }: { values: ThreadRecord[] }) => {
     const threadRootIds = useMemo(() => values.map((value) => value.threadRootId), [values]);
@@ -90,6 +91,7 @@ function mount(room: Room, records: ThreadRecord[], store = createStore()) {
       () => new Map(values.map((value) => [value.threadRootId, value])),
       [values]
     );
+    renders += 1;
     latest = useCompactThreadCardViewModels({ room, threadRootIds, threadRecordMap });
     return null;
   };
@@ -103,6 +105,9 @@ function mount(room: Room, records: ThreadRecord[], store = createStore()) {
     renderer = create(tree(records));
   });
   return {
+    get renders() {
+      return renders;
+    },
     get models() {
       return latest;
     },
@@ -274,6 +279,35 @@ describe('compact card formatting work', () => {
     expect(harness.models[1]).toBe(original[1]);
     expect(format).toHaveBeenCalledTimes(6);
     harness.unmount();
+  });
+
+  it('coalesces Compact refreshes as an open thread decrypts a page, including the last change', () => {
+    vi.useFakeTimers();
+    const mx = state.mx!;
+    mx.store.storeRoom(room);
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const harness = mount(room, [record('$root')]);
+    const before = harness.renders;
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        const event = new MatrixEvent({
+          room_id: room.roomId,
+          event_id: `$reply-${i}`,
+          type: 'm.room.message',
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+        });
+        act(() => {
+          mx.emit(MatrixEventEvent.Decrypted, event);
+        });
+      }
+      expect(harness.renders - before).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(harness.renders - before).toBe(2);
+    } finally {
+      harness.unmount();
+    }
   });
 
   it('only looks up the edited card and does no card work on a read receipt', () => {
