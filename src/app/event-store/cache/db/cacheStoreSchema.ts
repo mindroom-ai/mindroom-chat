@@ -196,6 +196,8 @@ export type CachedMetaRecord = {
   };
   /** Event id of a cached encrypted summary notice; keeps plaintext titles off disk. */
   summaryEventId?: string;
+  /** Ciphertext from a titles-only read that did not write a thread event page. */
+  summaryWireEvent?: Partial<IEvent>;
   allThreads?: { v: 2; location?: AllThreadsLocation };
   fact?: AllThreadsFact;
   threadPaths?: IDBValidKey[];

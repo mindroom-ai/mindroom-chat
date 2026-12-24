@@ -112,9 +112,12 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
           continue;
         event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
         title = getNoticeTitle(room, threadId, event, true);
-        if (title) break;
+        if (title) {
+          const detached = { ...title, wireNotice: raw };
+          storeThreadSummaryInState(sessionId, roomId, threadId, detached);
+          break;
+        }
       }
-      if (title) storeThreadSummaryInState(sessionId, roomId, threadId, title);
       if (title || unreadable) {
         reread.delete(threadId);
         if (samples.size) watchKeys(threadId, [...samples.values()]);

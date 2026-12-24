@@ -194,6 +194,53 @@ describe('thread titles in the offline cache', () => {
     expect(openCursor).not.toHaveBeenCalled();
   });
 
+  it('restores a detached title and its edit without making a thread event-cache page', async () => {
+    const root = '$root';
+    const target = '$notice';
+    const editId = '$edit';
+    const edit = encEvent(editId, 2000);
+    edit.content!['m.relates_to'] = { rel_type: 'm.replace', event_id: target };
+    const wireNotice = encEvent(target, 1000, root, {
+      unsigned: { 'm.relations': { 'm.replace': edit }, 'untrusted.preview': 'Clear preview' },
+    });
+    wireNotice.content!.body = 'Clear original';
+    register(
+      (roomId) => roomId === SECURE,
+      makeDecryptor(
+        new Map([
+          [target, summaryClear('Original title')],
+          [
+            editId,
+            summaryClear('* Edited title', 2000, {
+              'm.new_content': summaryClear('Edited title').content,
+            }),
+          ],
+        ])
+      )
+    );
+    const title = {
+      summaryText: 'Edited title',
+      eventId: target,
+      replacingEventId: editId,
+      wireNotice,
+    };
+    await cache.saveCachedThreadSummaries(SESSION_ID, SECURE, new Map([[root, title]]));
+    expect(await readAll(EVENTS_STORE)).toEqual([]);
+    expect(JSON.stringify(await storedMeta())).not.toMatch(
+      /Clear preview|Clear original|Edited title/
+    );
+    expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).get(root)?.summaryText).toBe(
+      'Edited title'
+    );
+
+    await redactSummary(editId);
+    expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).get(root)?.summaryText).toBe(
+      'Original title'
+    );
+    await redactSummary(target);
+    expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).size).toBe(0);
+  });
+
   it('keep the titles of an encrypted room off disk and delete what an older version kept', async () => {
     // An older version, which had no check, kept the title in the clear.
     await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$old', TITLE);
