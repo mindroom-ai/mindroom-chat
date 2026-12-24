@@ -102,7 +102,8 @@ const openAcrossGap = async (page: Page, reload: boolean): Promise<Frame[]> => {
   /* eslint-disable no-await-in-loop -- The replies keep their order. */
   const reply = async (name: string, count: number) => {
     for (let index = 1; index <= count; index += 1) {
-      const { accessToken } = index % 2 ? peer : agent;
+      // Not the newest reply's author last, whose name that reply would then leave out.
+      const { accessToken } = index % 2 ? agent : peer;
       await say(accessToken, `${name} ${index}: the seeds are sorted by month.`, inThread);
     }
   };
