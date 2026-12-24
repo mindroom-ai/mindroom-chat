@@ -239,7 +239,8 @@ describe('thread titles in the offline cache', () => {
     const enter = async () => {
       let view!: ReturnType<typeof create>;
       await act(async () => {
-        view = create(createElement(SyncEngineProvider, { engine, children: createElement(List) }));
+        const props = { engine, children: createElement(List) };
+        view = create(createElement(SyncEngineProvider, props));
       });
       try {
         await vi.waitFor(() =>
@@ -255,6 +256,7 @@ describe('thread titles in the offline cache', () => {
     await enter();
     const events = await readAll<{ eventId: string }>(EVENTS_STORE);
     expect(events.map(({ eventId }) => eventId)).toEqual(['$notice']);
+    expect(JSON.stringify(events)).toContain('cipher:$notice');
     expect(JSON.stringify(events)).toContain('cipher:$edit');
     expect(JSON.stringify([events, await storedMeta(), await storedTitles()])).not.toMatch(
       /Edited title|Original title/

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import { MatrixEventEvent, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { usePageResume } from '../../lib/hooks/usePageResume';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import {
@@ -10,7 +11,7 @@ import {
 import { getNoticeTitle, isUndecrypted } from '../../matrix/protocol/threadSummary';
 import { persistRoomChunkWithPreferLive } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
-import { useSyncEngine, type SyncEngine, type BackfillScheduler } from '../../event-store/engine';
+import { useSyncEngine, type SyncEngine } from '../../event-store/engine';
 import { fetchThreadRelationPage } from '../../event-store/engine/threadRelationsFetcher';
 import {
   captureThreadSummaryStateValidity,
@@ -22,26 +23,21 @@ import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 
 // Titles are normally within about 100 direct events of the end; bound titleless reads.
 const MAX_TITLE_PAGES = 5;
-const drains = new WeakMap<BackfillScheduler, Map<string, ReturnType<typeof createDrain>>>();
+type RoomDrains = Map<string, ReturnType<typeof createDrain>>;
+const drains = new WeakMap<AbortSignal, RoomDrains>();
 
 function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
   const { roomId } = room;
   const lifetime = scheduler.abortSignal();
-  const skipped = new Map<string, 'miss' | 'failure'>();
+  const misses = new Set<string>();
+  const failed = new Set<string>();
   const reread = new Set<string>();
   const waiting = new Map<string, () => void>();
   let order: readonly string[] = [];
   let running = false;
   const release = (copies: MatrixEvent[]) =>
     releaseDetachedDecryptionsOnAbort(mx, copies, AbortSignal.abort());
-  lifetime.addEventListener(
-    'abort',
-    () => {
-      waiting.forEach((stop) => stop());
-      drains.get(scheduler)?.delete(roomId);
-    },
-    { once: true }
-  );
+  lifetime.addEventListener('abort', () => waiting.forEach((stop) => stop()));
 
   const watchKeys = (id: string, copies: MatrixEvent[]) => {
     const stop = () => {
@@ -53,7 +49,7 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
       if (copies.every(isUndecrypted)) return;
       stop();
       reread.add(id);
-      kick();
+      void kick();
     };
     waiting.set(id, stop);
     copies.forEach((copy) => copy.on(MatrixEventEvent.Decrypted, ready));
@@ -103,15 +99,11 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
       }
       reread.delete(threadId);
       if (samples.size) watchKeys(threadId, [...samples.values()]);
-      else if (unreadable) skipped.set(threadId, 'failure');
+      else if (unreadable) failed.add(threadId);
       for (const raw of events) {
         const event = map(raw);
-        if (
-          !event.isRelation(RelationType.Thread) ||
-          event.threadRootId !== threadId ||
-          event.getRoomId() !== roomId
-        )
-          continue;
+        if (event.getRoomId() !== roomId || event.threadRootId !== threadId) continue;
+        if (!event.isRelation(RelationType.Thread)) continue;
         event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
         if (!getNoticeTitle(room, threadId, event, true)) continue;
         // Only the winning notice, not evidence of either end of the history.
@@ -125,82 +117,68 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
           roomTailLoaded: false,
           roomScopeEventIds: new Set(),
         });
-        if (!unreadable && !getThreadSummaryStateSnapshot(sessionId, roomId).has(threadId))
-          skipped.set(threadId, 'miss');
+        if (!unreadable && !hasTitle(threadId)) misses.add(threadId);
         return;
       }
       if (unreadable) return;
       if (!page.next_batch || page.next_batch === from) break;
       from = page.next_batch;
     }
-    reread.delete(threadId);
-    skipped.set(threadId, 'miss');
+    misses.add(threadId);
   };
 
-  const drain = async () => {
-    const loaded = () => isThreadSummaryStateLoaded(sessionId, roomId);
-    if (!loaded()) await ensureThreadSummaryStateLoaded(sessionId, roomId);
-    const valid = captureThreadSummaryStateValidity(sessionId, roomId);
-    const needsTitle = (id: string) =>
-      !waiting.has(id) &&
-      !skipped.has(id) &&
-      (reread.has(id) || !getThreadSummaryStateSnapshot(sessionId, roomId).get(id)?.summaryText);
-    while (!lifetime.aborted && valid() && loaded()) {
-      const threadId = order.find(needsTitle);
-      if (!threadId) break;
-      // eslint-disable-next-line no-await-in-loop
-      await scheduler
-        .enqueue({
-          roomId,
-          threadId,
-          kind: 'thread-title',
-          priority: 2,
-          execute: (signal) =>
-            valid() && needsTitle(threadId) ? read(threadId, signal, valid) : Promise.resolve(),
-        })
-        .catch(() => {
-          skipped.set(threadId, 'failure');
-        });
-    }
-  };
-  function kick() {
+  const hasTitle = (id: string) =>
+    getThreadSummaryStateSnapshot(sessionId, roomId).get(id)?.summaryText;
+  const needsTitle = (id: string) =>
+    !waiting.has(id) && !misses.has(id) && !failed.has(id) && (reread.has(id) || !hasTitle(id));
+  async function kick() {
     if (running || lifetime.aborted) return;
     running = true;
-    void drain()
-      .catch(() => {})
-      .finally(() => {
-        running = false;
-      });
+    try {
+      const loaded = () => isThreadSummaryStateLoaded(sessionId, roomId);
+      if (!loaded()) await ensureThreadSummaryStateLoaded(sessionId, roomId);
+      const valid = captureThreadSummaryStateValidity(sessionId, roomId);
+      while (!lifetime.aborted && valid() && loaded()) {
+        const threadId = order.find(needsTitle);
+        if (!threadId) return;
+        // eslint-disable-next-line no-await-in-loop
+        await scheduler
+          .enqueue({
+            roomId,
+            threadId,
+            kind: 'thread-title',
+            priority: 2,
+            execute: async (signal) => {
+              if (valid() && needsTitle(threadId)) await read(threadId, signal, valid);
+            },
+          })
+          .catch(() => failed.add(threadId));
+      }
+    } finally {
+      running = false;
+    }
   }
   return (ids: readonly string[], retry: boolean) => {
     order = ids;
-    if (retry)
-      skipped.forEach((reason, id) => {
-        if (reason === 'failure') skipped.delete(id);
-      });
-    if (ids.length) kick();
+    if (retry) failed.clear();
+    if (ids.length) void kick();
   };
 }
 
 export const useEncryptedThreadTitles = (room: Room, orderedIds: readonly string[] | undefined) => {
   const engine = useSyncEngine();
-  const latest = useRef(orderedIds);
-  latest.current = orderedIds;
   const enabled = orderedIds !== undefined;
-  const update = useCallback(
-    (retry: boolean) => {
-      if (!latest.current || !room.hasEncryptionStateEvent()) return;
-      const { scheduler } = engine;
-      const rooms = drains.get(scheduler) ?? new Map<string, ReturnType<typeof createDrain>>();
-      drains.set(scheduler, rooms);
-      const send = rooms.get(room.roomId) ?? createDrain(engine, room);
-      rooms.set(room.roomId, send);
-      send(latest.current, retry);
-    },
-    [engine, room]
-  );
-  const enter = useCallback(() => update(true), [update]);
-  useEffect(enter, [enter, enabled]);
-  useEffect(() => update(false), [orderedIds, update]);
+  const update = useLatestRef((retry: boolean) => {
+    if (!orderedIds || !room.hasEncryptionStateEvent()) return;
+    const lifetime = engine.scheduler.abortSignal();
+    const rooms: RoomDrains = drains.get(lifetime) ?? new Map();
+    drains.set(lifetime, rooms);
+    const send = rooms.get(room.roomId) ?? createDrain(engine, room);
+    rooms.set(room.roomId, send);
+    send(orderedIds, retry);
+  });
+  const enter = useCallback(() => update.current(true), [update]);
+  useEffect(enter, [enter, enabled, engine, room]);
+  useEffect(() => update.current(false), [orderedIds, update]);
   usePageResume(enter);
 };
