@@ -1139,6 +1139,25 @@
       "manage": "관리",
       "logOut": "로그아웃"
     },
+    "personalStatus": {
+      "title": "상태",
+      "set": "상태 설정",
+      "text": "지금 무엇을 하고 있나요?",
+      "until": "종료 시간",
+      "tonight": "오늘 밤",
+      "tomorrow": "내일 아침",
+      "timeRange": "지금부터 1분~7일 사이의 시간을 선택해 주세요.",
+      "save": "저장",
+      "clear": "상태 지우기",
+      "failed": "상태를 업데이트하지 못했어요. 다시 시도해 주세요.",
+      "ends": "{{time}}까지",
+      "setBy": "{{name}}님이 {{time}}에 설정",
+      "setShort": "{{name}}님이 설정",
+      "openSource": "{{name}}님이 이 상태를 설정한 메시지 열기",
+      "keep": "유지",
+      "change": "변경",
+      "discard": "삭제"
+    },
     "roomOrder": {
       "sortHeading": "방 정렬",
       "recentActivity": "최근 활동",
@@ -2112,6 +2131,7 @@
         "recoveredTitle": "트리거 복구됨"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "풀 리퀘스트 업데이트",
         "triggered": "트리거됨",
         "webhook": "웹훅",
         "triggerLabel": "트리거 {{id}}",
@@ -2142,7 +2162,10 @@
         "hide_other": "메시지 {{count}}개 숨기기"
       },
       "silentRun": {
-        "checks_other": "답장 없는 실행 {{count, number}}건",
+        "checksOnce": "한 번 확인함",
+        "checks_other": "{{count, number}}회 확인함",
+        "updates_other": "업데이트 {{count, number}}개 확인함",
+        "nothingToReport": "보고할 내용 없음",
         "errors_other": "도구 오류 {{count, number}}건",
         "showAll": "실행 {{count, number}}건 모두 표시",
         "noReport": "답장 없음",

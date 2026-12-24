@@ -1,4 +1,4 @@
-import { MatrixEvent, MatrixEventEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, MatrixEventEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listenForChatUiActions } from './chatUiController';
@@ -31,11 +31,11 @@ const setup = (
   };
   const stop = listenForChatUiActions(options);
   cleanups.push(stop);
-  const emit = (event = makeUiEvent(), liveEvent = true, toStart = false, removed = false) =>
-    mx.emit(RoomEvent.Timeline, event, room, toStart, removed, {
-      liveEvent,
-      timeline: room.getLiveTimeline(),
-    });
+  const place = vi.spyOn(room, 'findTimelineEventById');
+  const emit = (event = makeUiEvent()) => {
+    place.mockImplementation((id) => (id === event.getId() ? event : undefined));
+    mx.emit(ClientEvent.Event, event);
+  };
   return {
     ...options,
     stop,
@@ -136,11 +136,13 @@ describe('live Chat UI action delivery', () => {
     expect(fixture.onAction).not.toHaveBeenCalled();
   });
 
-  it('never executes history, removals, initial sync, old events, or future timestamps', () => {
+  it('never executes history, initial sync, old events, or future timestamps', () => {
     const fixture = setup();
-    fixture.emit(makeUiEvent({}, { event_id: '$history' }), false);
-    fixture.emit(makeUiEvent({}, { event_id: '$backfill' }), true, true);
-    fixture.emit(makeUiEvent({}, { event_id: '$removed' }), true, false, true);
+    const history = makeUiEvent({}, { event_id: '$history' });
+    fixture.mx.emit(RoomEvent.Timeline, history, fixture.room, true, false, {
+      liveEvent: false,
+      timeline: fixture.room.getLiveTimeline(),
+    });
     fixture.emit(makeUiEvent({}, { event_id: '$old', origin_server_ts: 99_999 }));
     fixture.emit(makeUiEvent({}, { event_id: '$future', origin_server_ts: 200_000 }));
     vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(false);
@@ -148,6 +150,43 @@ describe('live Chat UI action delivery', () => {
     vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(true);
     vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Prepared);
     fixture.emit(makeUiEvent({}, { event_id: '$catchup' }));
+    expect(fixture.onAction).not.toHaveBeenCalled();
+  });
+
+  it('remembers a saved request received before Prepared when it is delivered again while syncing', () => {
+    const fixture = setup();
+    const saved = makeUiEvent({}, { event_id: '$saved' });
+    vi.mocked(fixture.mx.getSyncState).mockReturnValue(null);
+    vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(false);
+    fixture.emit(saved);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+    vi.mocked(fixture.mx.getSyncState).mockReturnValue(SyncState.Syncing);
+    vi.mocked(fixture.mx.isInitialSyncComplete).mockReturnValue(true);
+    fixture.emit(saved);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+  });
+
+  it('keeps account data and an off-timeline known event passive', () => {
+    const fixture = setup();
+    const event = makeUiEvent();
+    fixture.mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'io.mindroom.ui_action',
+        content: event.getOriginalContent(),
+      })
+    );
+    fixture.room.addKnownEvent(event);
+    expect(fixture.room.findEventById(event.getId()!)).toBe(event);
+    fixture.mx.emit(ClientEvent.Event, event);
+    expect(fixture.onAction).not.toHaveBeenCalled();
+    fixture.emit(event);
+    expect(fixture.onAction).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a placed non-message state event passive even with UI action content', () => {
+    const fixture = setup();
+    fixture.emit(makeUiEvent({}, { type: 'm.room.topic', state_key: '' }));
     expect(fixture.onAction).not.toHaveBeenCalled();
   });
 

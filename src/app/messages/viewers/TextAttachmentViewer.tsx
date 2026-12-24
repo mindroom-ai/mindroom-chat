@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -7,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Text } from 'folds';
+import { Spinner, Text } from 'folds';
 import { AttachmentDownloadChip } from './AttachmentDownloadChip';
 import type { AttachmentSource } from '../content/attachmentDownload';
 import { TextViewer } from './TextViewer';
@@ -27,7 +28,9 @@ export type TextAttachmentSourceProps = {
   onModeChange?: (mode: Mode) => void;
 };
 
-type TextAttachmentViewerProps = TextAttachmentSourceProps & {
+type TextAttachmentViewerProps = Omit<TextAttachmentSourceProps, 'text'> & {
+  text?: string;
+  readText?: () => Promise<string>;
   langName: string;
   tooLargeToRender?: boolean;
   fallbackMessage?: string;
@@ -40,6 +43,7 @@ type TextAttachmentViewerProps = TextAttachmentSourceProps & {
 export function TextAttachmentViewer({
   name,
   text,
+  readText,
   source,
   requestClose,
   embedded,
@@ -60,7 +64,38 @@ export function TextAttachmentViewer({
   const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
   const [localMode, setLocalMode] = useState<Mode>('rendered');
   const rawOnly = tooLargeToRender || fallbackMessage !== undefined;
-  const activeMode = rawOnly ? 'raw' : (mode ?? localMode);
+  const rawUnavailable = text === undefined && !readText;
+  const activeMode = rawOnly ? 'raw' : rawUnavailable ? 'rendered' : (mode ?? localMode);
+  const unavailableMode = rawOnly ? 'rendered' : rawUnavailable ? 'raw' : undefined;
+  const [rawText, setRawText] = useState<string | false>();
+  const readRaw = activeMode === 'raw' ? readText : undefined;
+  useEffect(() => {
+    setRawText(undefined);
+    if (!readRaw) return undefined;
+    let active = true;
+    void readRaw().then(
+      (value) => {
+        if (active) setRawText(value);
+      },
+      () => {
+        if (active) setRawText(false);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [readRaw]);
+  const rawStatus =
+    rawText === false ? (
+      <Text role="alert" className={css.LargeFileBanner}>
+        {t('sharedUi.fileContent.loadFailed')}
+      </Text>
+    ) : (
+      <div className={css.LargeFileBanner} aria-busy="true">
+        <Spinner size="200" variant="Secondary" />
+      </div>
+    );
+  const limitLabel = rawUnavailable ? t('sharedUi.attachmentViewer.previewByteLimit') : undefined;
   const setMode = (next: Mode) => {
     setLocalMode(next);
     onModeChange?.(next);
@@ -85,7 +120,7 @@ export function TextAttachmentViewer({
         return;
     }
     event.preventDefault();
-    if (rawOnly) next = 'raw';
+    if (next === unavailableMode) next = activeMode;
     setMode(next);
     tabs.current[next]?.focus();
   };
@@ -107,7 +142,9 @@ export function TextAttachmentViewer({
             aria-controls={panelId}
             aria-selected={activeMode === tab}
             tabIndex={activeMode === tab ? 0 : -1}
-            disabled={rawOnly && tab === 'rendered'}
+            disabled={tab === unavailableMode}
+            aria-description={tab === 'raw' ? limitLabel : undefined}
+            title={tab === 'raw' ? limitLabel : undefined}
             onClick={() => setMode(tab)}
             onKeyDown={(event) => onTabKeyDown(event, tab)}
           >
@@ -127,7 +164,8 @@ export function TextAttachmentViewer({
     <AttachmentModeContext value={activeMode}>
       <TextViewer
         name={name}
-        text={text}
+        text={text ?? (readRaw && typeof rawText === 'string' ? rawText : undefined)}
+        readText={readText}
         langName={langName}
         requestClose={requestClose}
         embedded={embedded}
@@ -157,7 +195,13 @@ export function TextAttachmentViewer({
         scrollable={activeMode === 'raw' || renderedScrollable}
         contentClassName={activeMode === 'rendered' ? renderedContentClassName : undefined}
         viewportClassName={css.Panel}
-        body={activeMode === 'rendered' ? renderedBody : undefined}
+        body={
+          activeMode === 'rendered'
+            ? renderedBody
+            : readRaw && typeof rawText !== 'string'
+              ? rawStatus
+              : undefined
+        }
       />
     </AttachmentModeContext>
   );

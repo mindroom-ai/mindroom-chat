@@ -1139,6 +1139,25 @@
       "manage": "管理",
       "logOut": "ログアウト"
     },
+    "personalStatus": {
+      "title": "ステータス",
+      "set": "ステータスを設定",
+      "text": "今何をしていますか？",
+      "until": "終了日時",
+      "tonight": "今夜",
+      "tomorrow": "明日の朝",
+      "timeRange": "現在から1分後～7日後の時刻を指定してください。",
+      "save": "保存",
+      "clear": "ステータスを消去",
+      "failed": "ステータスを更新できませんでした。もう一度お試しください。",
+      "ends": "{{time}} まで",
+      "setBy": "{{name}} が {{time}} に設定",
+      "setShort": "{{name}} が設定",
+      "openSource": "{{name}} が設定したときのメッセージを開く",
+      "keep": "保持",
+      "change": "変更",
+      "discard": "破棄"
+    },
     "roomOrder": {
       "sortHeading": "ルームを並べ替え",
       "recentActivity": "最近のアクティビティ",
@@ -2112,6 +2131,7 @@
         "recoveredTitle": "トリガーが復旧しました"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "プルリクエストの更新",
         "triggered": "トリガー起動",
         "webhook": "Webhook",
         "triggerLabel": "トリガー {{id}}",
@@ -2142,7 +2162,10 @@
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
       "silentRun": {
-        "checks_other": "サイレント実行 {{count, number}} 件",
+        "checksOnce": "1 回確認",
+        "checks_other": "{{count, number}} 回確認",
+        "updates_other": "{{count, number}} 件の更新を確認",
+        "nothingToReport": "報告事項なし",
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
         "noReport": "返信なし",

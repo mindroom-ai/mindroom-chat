@@ -1738,6 +1738,7 @@ const remoteDevice = (media: FakeMediaRoom, identity: string, encrypted = true) 
   media.remoteParticipants.set(identity, participant);
   return {
     participant,
+    track,
     subscribe: () => media.emit('TrackSubscribed', track, publication, participant),
   };
 };
@@ -1788,6 +1789,25 @@ describe("RoomCall members' media", () => {
     remoteDevice(onlyMediaRoom(), OTHER_IDENTITY).subscribe();
 
     expect(playing()).toBe(1);
+  });
+
+  it('removes only the element of a track LiveKit detached before reporting it unsubscribed', async () => {
+    const { call, session } = setup();
+    session.memberships = [membership(OTHER, OTHER_DEVICE), membership(CAROL, CAROL_DEVICE)];
+    await call.join();
+    const media = onlyMediaRoom();
+    const gone = remoteDevice(media, OTHER_IDENTITY);
+    const kept = remoteDevice(media, CAROL_IDENTITY);
+    gone.subscribe();
+    kept.subscribe();
+    const keptElement = defined(kept.track.attachedElements[0], "the other device's element");
+    expect(playing()).toBe(2);
+
+    gone.track.detach();
+    media.emit('TrackUnsubscribed', gone.track);
+
+    expect(playing()).toBe(1);
+    expect(keptElement.isConnected).toBe(true);
   });
 
   it('lets only the members of the call receive its media, from before its microphone opens', async () => {

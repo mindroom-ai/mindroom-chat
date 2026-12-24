@@ -1,13 +1,22 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import dayjs from 'dayjs';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { formatWorkDuration } from '../lib/time';
+import { formatWorkDuration, timeHourMinute, today, yesterday } from '../lib/time';
+import { localDigits } from '../lib/localDigits';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
-import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
+import { Time } from '../messages/Time';
+import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
+import { settingsAtom } from '../preferences/settings';
+import { useHour24Clock } from '../preferences/useHour24Clock';
+import { useSettingValue } from '../preferences/useSettingValue';
+import { revealDirectionControls } from '../ui/directional';
+import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
   toolEndedAt,
@@ -27,8 +36,17 @@ import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpan
 import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './SilentRunAuditCard.css';
 
+const KEY = 'mindroomUi.messages.silentRun';
 const DEFAULT_RUNS = 10;
-const summarizeAudit = (run: SilentRun, viewerId?: string) => {
+const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
+  const source = content[SOURCE_KIND_KEY];
+  return (
+    source === 'reactive_trigger' ||
+    source === 'external_trigger' ||
+    (source === undefined && !!wake)
+  );
+};
+const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
   const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
   const outstanding = new Map<string, number[]>();
   for (const frame of getContentToolTraceEvents(run.content) ?? []) {
@@ -60,16 +78,16 @@ const summarizeAudit = (run: SilentRun, viewerId?: string) => {
       : run.sender;
   return {
     run,
-    title: run.description ?? run.taskId,
+    title: run.description ?? (isTriggerCheck(run) && !run.wake ? undefined : run.taskId),
     senderLabel,
     errors: calls.filter((call) => call?.is_error === true).length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
   };
 };
 type Audit = ReturnType<typeof summarizeAudit>;
-const started = (run: SilentRun, locale: string) =>
+const started = (run: FoldedSilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-const duration = (run: SilentRun, locale: string) =>
+const duration = (run: FoldedSilentRun, locale: string) =>
   formatWorkDuration(run.endedAt - run.startedAt, locale);
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
@@ -104,7 +122,7 @@ function SilentRunAuditCard({
       <div className={css.AuditLine}>
         {!embedded && (
           <strong>
-            <bdi>{title}</bdi>
+            <bdi>{title ?? t('roomTriggers.kind.unknown')}</bdi>
           </strong>
         )}
         {showSender && <bdi className={css.AuditMuted}>{senderLabel}</bdi>}
@@ -179,6 +197,15 @@ function AuditRunRow({
 }) {
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
+  const wake = run.wake;
+  const nameKey = triggerWakeNameKey(wake?.info);
+  const name = nameKey
+    ? t(nameKey)
+    : revealDirectionControls(
+        run.description ?? wake?.info.kind ?? title ?? t('roomTriggers.kind.unknown')
+      );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
@@ -192,13 +219,18 @@ function AuditRunRow({
         onClick={() => setOpen(!open)}
       >
         <span className={css.AuditMeta}>
-          {!sharedTitle && (
+          {(wake || !sharedTitle) && (
             <>
-              <bdi>{title}</bdi>
+              <bdi>{name}</bdi>
               <Dot />
             </>
           )}
-          <bdi>{started(run, locale)}</bdi>
+          <Time
+            ts={run.endedAt}
+            hour24Clock={hour24Clock}
+            dateFormatString={dateFormatString}
+            showToday
+          />
         </span>
         <span className={css.AuditRowStats}>
           <bdi>{duration(run, locale)}</bdi>
@@ -214,7 +246,18 @@ function AuditRunRow({
           </span>
         </span>
       </button>
-      {open && <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />}
+      {open && (
+        <>
+          {wake && (
+            <TriggerWakeDetails
+              wake={wake.info}
+              roomId={wake.event.getRoomId()}
+              event={wake.event}
+            />
+          )}
+          <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
+        </>
+      )}
     </div>
   );
 }
@@ -223,10 +266,12 @@ export function SilentRunBreak({
   runs,
   viewerId,
 }: {
-  runs: readonly SilentRun[];
+  runs: readonly FoldedSilentRun[];
   viewerId?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const dateFormat = useSettingValue(settingsAtom, 'dateFormatString');
   const keys = useMemo(
     () => runs.map((run) => `${DISCLOSURE_KEY_PREFIX}silent-fold:${run.id}`),
     [runs]
@@ -236,21 +281,41 @@ export function SilentRunBreak({
   const audits = useMemo(() => runs.map((run) => summarizeAudit(run, viewerId)), [runs, viewerId]);
   const count = audits.length;
   const first = audits[0];
-  const only = count === 1 ? first : undefined;
+  const only = count === 1 && !first?.run.wake ? first : undefined;
+  const name = first?.run.description;
   const sharedTitle =
-    first && audits.every(({ title }) => title === first.title) ? first.title : undefined;
-  const sharedSender =
-    sharedTitle && first && audits.every(({ senderLabel }) => senderLabel === first.senderLabel)
-      ? first.senderLabel
-      : undefined;
+    name && audits.every(({ run }) => run.description === name) ? name : undefined;
+  const senders = [...new Set(audits.map(({ senderLabel }) => senderLabel))];
+  const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
+  const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);
+  const updates = runs.every(isTriggerCheck);
+  const summary = [
+    t(updates ? `${KEY}.updates` : count === 1 ? `${KEY}.checksOnce` : `${KEY}.checks`, { count }),
+    audits.every(({ run }) => run.outcome === 'no_report') && t(`${KEY}.nothingToReport`),
+  ]
+    .filter(Boolean)
+    .join(MIDDOT);
+  const agents = senders.length > 1 ? senders.join(', ') : undefined;
+  const stamp = today(latest)
+    ? timeHourMinute(latest, hour24Clock, i18n.language)
+    : yesterday(latest)
+      ? t('mindroomUi.threads.mindroomRoomTimeline.yesterday')
+      : localDigits(dayjs(latest).format(dateFormat), i18n.language);
+  const errorLabel = errors > 0 ? t(`${KEY}.errors`, { count: errors }) : undefined;
   const label = (
     <>
-      {t('mindroomUi.messages.silentRun.checks', { count })}
-      {only && (
+      {summary}
+      {sharedTitle && (
         <>
           {MIDDOT}
-          <bdi>{only.run.description ?? only.senderLabel}</bdi>
+          <bdi>{sharedTitle}</bdi>
+        </>
+      )}
+      {agents && (
+        <>
+          {MIDDOT}
+          <bdi>{agents}</bdi>
         </>
       )}
     </>
@@ -263,12 +328,18 @@ export function SilentRunBreak({
         open={open}
         onToggle={() => setOpen(!open)}
         suffix={
-          errors > 0 && (
-            <span className={css.AuditError}>
-              {MIDDOT}
-              {t('mindroomUi.messages.silentRun.errors', { count: errors })}
-            </span>
-          )
+          <span className={css.AuditSuffix}>
+            {MIDDOT}
+            <time dateTime={new Date(latest).toISOString()} dir="auto">
+              {stamp}
+            </time>
+            {errorLabel && (
+              <span className={css.AuditMuted}>
+                {MIDDOT}
+                {errorLabel}
+              </span>
+            )}
+          </span>
         }
       />
       {open && (
@@ -288,7 +359,8 @@ export function SilentRunBreak({
                   )}
                 </div>
               )}
-              {audits
+              {[...audits]
+                .sort((a, b) => a.run.endedAt - b.run.endedAt)
                 .slice(all ? 0 : -DEFAULT_RUNS)
                 .reverse()
                 .map((audit) => (

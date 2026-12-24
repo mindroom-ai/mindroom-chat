@@ -5,6 +5,7 @@ import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import {
+  COMPACT_LABEL_BAR,
   NARROW_BAR,
   SPLIT_CONTROL_SIZE,
   SplitFilterButton,
@@ -20,7 +21,10 @@ const visuallyHidden = {
   clipPath: 'inset(50%)',
 } as const;
 export const VisuallyHidden = style(visuallyHidden);
-export const FiltersLabel = style({ '@container': { [NARROW_BAR]: visuallyHidden } });
+export const FiltersLabel = style({
+  '@container': { [NARROW_BAR]: visuallyHidden },
+  '@media': { '(pointer: fine)': { '@container': { [COMPACT_LABEL_BAR]: visuallyHidden } } },
+});
 export const SavedViewTriggerLabel = style({
   maxInlineSize: toRem(140),
   '@container': { [NARROW_BAR]: { maxInlineSize: toRem(72) } },

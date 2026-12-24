@@ -160,19 +160,30 @@ describe('the Send button', () => {
     expect(onSend.mock.calls).toEqual([['queue']]);
   });
 
-  it('sends nothing when Escape closes the menu before the hold is released', () => {
+  it('consumes Escape while holding Send without sending', ({ onTestFinished }) => {
     const { onSend, button } = setup(true);
+    const text = screen.getByRole('textbox', { name: 'Message' });
+    text.focus();
+    const roomKeyDown = vi.fn();
+    window.addEventListener('keydown', roomKeyDown);
+    onTestFinished(() => window.removeEventListener('keydown', roomKeyDown));
     fireEvent.pointerDown(button, press);
     act(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
     expect(screen.queryByRole('menu')).not.toBeNull();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(document.activeElement).toBe(text);
+    fireEvent.keyDown(text, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(text);
+    expect(roomKeyDown).not.toHaveBeenCalled();
     fireEvent.pointerUp(button, press);
     fireEvent.mouseUp(button);
     fireEvent.click(button);
     expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(text, { key: 'Escape' });
+    expect(roomKeyDown).toHaveBeenCalledOnce();
   });
 
   it('sends with the row the keys pick once the hold is released', () => {

@@ -127,7 +127,8 @@ const isGenericTextMime = (mime: string): boolean =>
 
 export type StructuredTextKind = 'csv' | 'tsv' | 'json' | 'jsonl';
 export const MAX_XLSX_PREVIEW_BYTES = 25 * 1024 * 1024;
-// All full text previews, including raw fallbacks, must enforce this limit before decoding.
+export const MAX_HTML_PREVIEW_BYTES = 25 * 1024 * 1024;
+// All source previews, including HTML Raw and Copy All, enforce this limit before decoding.
 export const MAX_TEXT_PREVIEW_BYTES = 10 * 1024 * 1024;
 
 export function getStructuredTextKind(
@@ -224,12 +225,29 @@ export const isHtmlFile = (fileName: unknown, mimeType: unknown): boolean => {
 
 const NUL_SNIFF_BYTES = 8192;
 
+const previewEncoding = (prefix: Uint8Array): string | undefined => {
+  // UTF-16 text commonly contains zero bytes. Check the BOM before sniffing for binary data.
+  if (prefix[0] === 0xff && prefix[1] === 0xfe) return 'utf-16le';
+  if (prefix[0] === 0xfe && prefix[1] === 0xff) return 'utf-16be';
+  return prefix.includes(0) ? undefined : 'utf-8';
+};
+
 /** Decode a source preview, or return undefined if a NUL in the prefix suggests binary data. */
 export const decodeInlinePreviewText = (bytes: ArrayBuffer): string | undefined => {
-  const prefix = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, NUL_SNIFF_BYTES));
-  // UTF-16 text commonly contains zero bytes. Check the BOM before sniffing for binary data.
-  if (prefix[0] === 0xff && prefix[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (prefix[0] === 0xfe && prefix[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  if (prefix.includes(0)) return undefined;
-  return new TextDecoder().decode(bytes);
+  const encoding = previewEncoding(
+    new Uint8Array(bytes, 0, Math.min(bytes.byteLength, NUL_SNIFF_BYTES))
+  );
+  return encoding && new TextDecoder(encoding).decode(bytes);
 };
+
+export async function readPreviewText(blob: Blob): Promise<string> {
+  const text = decodeInlinePreviewText(await blob.arrayBuffer());
+  if (text === undefined) throw new Error('Not a text attachment');
+  return text;
+}
+
+/** Admit text attachments without reading or decoding the rest of the HTML in Chat. */
+export async function readHtmlPreviewBlob(blob: Blob): Promise<Blob | undefined> {
+  const prefix = new Uint8Array(await blob.slice(0, NUL_SNIFF_BYTES).arrayBuffer());
+  return previewEncoding(prefix) ? blob : undefined;
+}

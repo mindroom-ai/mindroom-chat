@@ -1139,6 +1139,25 @@
       "manage": "Kelola",
       "logOut": "Keluar"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Atur status",
+      "text": "Sedang apa Anda?",
+      "until": "Hingga",
+      "tonight": "Malam ini",
+      "tomorrow": "Besok pagi",
+      "timeRange": "Pilih waktu antara 1 menit dan 7 hari dari sekarang.",
+      "save": "Simpan",
+      "clear": "Hapus status",
+      "failed": "Status Anda gagal diperbarui. Coba lagi.",
+      "ends": "hingga {{time}}",
+      "setBy": "Diatur oleh {{name}} pada {{time}}",
+      "setShort": "Oleh {{name}}",
+      "openSource": "Buka pesan asal {{name}} mengatur ini",
+      "keep": "Pertahankan",
+      "change": "Ubah",
+      "discard": "Buang"
+    },
     "roomOrder": {
       "sortHeading": "Urutkan ruang",
       "recentActivity": "Aktivitas terbaru",
@@ -2112,6 +2131,7 @@
         "recoveredTitle": "Pemicu berfungsi kembali"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pembaruan pull request",
         "triggered": "Dipicu",
         "webhook": "Webhook",
         "triggerLabel": "Pemicu {{id}}",
@@ -2142,7 +2162,10 @@
         "hide_other": "Sembunyikan {{count}} pesan"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} eksekusi senyap",
+        "checksOnce": "Diperiksa sekali",
+        "checks_other": "Diperiksa {{count, number}} kali",
+        "updates_other": "{{count, number}} pembaruan diperiksa",
+        "nothingToReport": "tidak ada yang perlu dilaporkan",
         "errors_other": "{{count, number}} galat alat",
         "showAll": "Tampilkan semua {{count, number}} eksekusi",
         "noReport": "Tidak ada balasan",

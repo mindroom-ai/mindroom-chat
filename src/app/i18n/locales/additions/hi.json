@@ -1159,6 +1159,25 @@
       "manage": "प्रबंधित करें",
       "logOut": "लॉग आउट"
     },
+    "personalStatus": {
+      "title": "स्थिति",
+      "set": "स्थिति सेट करें",
+      "text": "आप अभी क्या कर रहे हैं?",
+      "until": "कब तक",
+      "tonight": "आज रात",
+      "tomorrow": "कल सुबह",
+      "timeRange": "अभी से 1 मिनट से 7 दिन के बीच का समय चुनें।",
+      "save": "सहेजें",
+      "clear": "स्थिति हटाएँ",
+      "failed": "आपकी स्थिति अपडेट नहीं हो सकी। फिर कोशिश करें।",
+      "ends": "{{time}} तक",
+      "setBy": "{{name}} ने {{time}} पर सेट किया",
+      "setShort": "{{name}} द्वारा",
+      "openSource": "वह संदेश खोलें जिससे {{name}} ने इसे सेट किया",
+      "keep": "रखें",
+      "change": "बदलें",
+      "discard": "छोड़ें"
+    },
     "roomOrder": {
       "sortHeading": "रूम क्रमबद्ध करें",
       "recentActivity": "हाल की गतिविधि",
@@ -2144,6 +2163,7 @@
         "recoveredTitle": "ट्रिगर फिर से काम कर रहा है"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "पुल रिक्वेस्ट का अपडेट",
         "triggered": "ट्रिगर किया गया",
         "webhook": "वेबहुक",
         "triggerLabel": "ट्रिगर {{id}}",
@@ -2178,9 +2198,13 @@
         "hide_other": "{{count}} संदेश छिपाएँ"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} मौन रन",
+        "checksOnce": "एक बार जाँच की गई",
+        "checks_one": "{{count, number}} बार जाँच की गई",
+        "checks_other": "{{count, number}} बार जाँच की गई",
+        "updates_one": "{{count, number}} अपडेट की जाँच की गई",
+        "updates_other": "{{count, number}} अपडेट की जाँच की गई",
+        "nothingToReport": "बताने के लिए कुछ नहीं",
         "errors_one": "{{count, number}} टूल त्रुटि",
-        "checks_other": "{{count, number}} मौन रन",
         "errors_other": "{{count, number}} टूल त्रुटियाँ",
         "showAll": "सभी {{count, number}} रन दिखाएँ",
         "noReport": "कोई उत्तर नहीं",

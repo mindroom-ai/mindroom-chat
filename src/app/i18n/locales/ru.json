@@ -1311,6 +1311,7 @@
       "downloadValue1": "Скачать {{value1}}"
     },
     "time": {
+      "todayValue1": "Сегодня, {{value1}}",
       "yesterdayValue1": "Вчера, {{value1}}"
     },
     "voicePlaybackRateButton": {

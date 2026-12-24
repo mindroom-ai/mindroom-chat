@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
 import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { PageScroll, type PageScrollViewportProps } from '../../ui/page/PageScroll';
-import { copyToClipboard } from '../../lib/dom';
+import { copyTextPromiseToClipboard, copyToClipboard } from '../../lib/dom';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { PrismCode } from '../../rich-text/code/ReactPrism';
@@ -21,10 +21,11 @@ export { MAX_TEXT_HIGHLIGHT_LENGTH };
 const PLAIN_LANGUAGES = new Set(['', 'text', 'plaintext']);
 
 /** The title (file name), the content, and its language (a `language-<langName>` class on the `pre`). */
-type TextSource = { name: string; langName: string; text: string };
+type TextSource = { name: string; langName: string; text?: string };
 
 type TextViewerProps = TextSource & {
   requestClose: () => void;
+  readText?: () => Promise<string>;
   embedded?: boolean;
   headerActions?: ReactNode;
   embeddedControls?: ReactNode;
@@ -50,6 +51,7 @@ export const TextViewer = as<'div', TextViewerProps>(
       name,
       requestClose,
       text,
+      readText,
       embedded,
       headerActions,
       embeddedControls,
@@ -70,7 +72,7 @@ export const TextViewer = as<'div', TextViewerProps>(
     const shownName = revealDirectionControls(name);
     const showSource = body === undefined;
     const revealedText = useMemo(
-      () => (showSource ? revealDirectionControls(text) : ''),
+      () => (showSource ? revealDirectionControls(text ?? '') : ''),
       [showSource, text]
     );
     const safeLangName = typeof langName === 'string' ? langName.trim() : '';
@@ -85,8 +87,12 @@ export const TextViewer = as<'div', TextViewerProps>(
       return () => clearTimeout(reset);
     }, [copied]);
 
-    const copyAll = () => {
-      copyToClipboard(text).then(setCopied, () => undefined);
+    const copyAll = (event: MouseEvent<HTMLButtonElement>) => {
+      const copy =
+        text !== undefined
+          ? copyToClipboard(text)
+          : readText && copyTextPromiseToClipboard(readText(), event.currentTarget);
+      void copy?.then(setCopied, () => undefined);
     };
     const rootClassName = classNames(css.TextViewer, embedded && EmbeddedViewer, className);
     const content =
@@ -118,20 +124,22 @@ export const TextViewer = as<'div', TextViewerProps>(
             </Text>
           )}
           <div className={css.HeaderActions}>
-            <IconButton
-              type="button"
-              size="300"
-              aria-label={copyLabel}
-              title={copyLabel}
-              variant={copied ? 'Success' : 'SurfaceVariant'}
-              onClick={copyAll}
-            >
-              {copied ? (
-                <Icon src={Icons.Check} size="200" />
-              ) : (
-                <CopyMiniIcon width="1rem" height="1rem" />
-              )}
-            </IconButton>
+            {(text !== undefined || readText) && (
+              <IconButton
+                type="button"
+                size="300"
+                aria-label={copyLabel}
+                title={copyLabel}
+                variant={copied ? 'Success' : 'SurfaceVariant'}
+                onClick={copyAll}
+              >
+                {copied ? (
+                  <Icon src={Icons.Check} size="200" />
+                ) : (
+                  <CopyMiniIcon width="1rem" height="1rem" />
+                )}
+              </IconButton>
+            )}
             {headerActions}
             {!embedded && (
               <DialogCloseButton

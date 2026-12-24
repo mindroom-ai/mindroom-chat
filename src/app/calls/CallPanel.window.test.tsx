@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, createStore, useAtomValue } from 'jotai';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { IconButton } from 'folds';
 import { MemoryRouter } from 'react-router-dom';
@@ -1299,11 +1299,47 @@ describe('the shortcut to the call view', () => {
     }
   );
 
+  it('unfolds the docked panel from its tab and goes to its title', () => {
+    // A panel open on the call to join has no call on, so no call button in the rail.
+    store.set(callPanelRoomAtom, room.roomId);
+    function Docked() {
+      const [layout, setLayout] = useState<PanelFrame['layout']>('folded');
+      return (
+        <PanelFrameProvider value={{ label: 'Call', layout, setLayout }}>
+          {/* The panel's box hides its folded content (PanelFrame.css.ts). */}
+          <div data-testid="box" inert={layout === 'folded'}>
+            {panel()}
+          </div>
+        </PanelFrameProvider>
+      );
+    }
+    render(<Docked />);
+    typing();
+    expect(goToCall()).toBe(true);
+    expect(screen.getByTestId('box').hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Standup' }));
+    expect(store.get(focusHandOffAtom)).toBeUndefined();
+  });
+
+  it("goes to a view on screen as it is, before the rail's call button", () => {
+    roomCall([me, person('@ana:panel.test')]);
+    const bar = { x: 600, y: 704, width: 400, height: 56 };
+    store.set(getCallWindowSettingsAtom(USER), { mode: 'floating', rect: bar });
+    renderInWindow();
+    renderRail();
+    typing();
+    expect(goToCall()).toBe(true);
+    expect(screen.getByTestId('call-window').hasAttribute('data-bar')).toBe(true);
+    expect(document.activeElement).toBe(
+      screen.getByRole('group', { name: 'Move minimized call window' })
+    );
+  });
+
   it('leaves the key to the browser while no call view shows, or when it cannot take the focus', () => {
     roomCall([me, person('@ana:panel.test')]);
     expect(hasShortcutHandler('callView')).toBe(false);
 
-    // The docked panel folded to its tab at the room's edge shows nothing to focus.
+    // A title that cannot take the focus, as in an inert page.
     renderPanel();
     const title = screen.getByRole('heading', { name: 'Standup' });
     vi.spyOn(title, 'focus').mockImplementation(() => undefined);

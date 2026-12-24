@@ -234,11 +234,14 @@ export function CallViewChrome(props: CallViewChromeProps) {
 
   // The view Dock, Float or the rail's call button asked for takes the focus their button had, and
   // the shortcut to the call view takes it there too: the window's handle, or the docked panel's
-  // title. A panel folded to its tab shows nothing to focus, so the key stays the browser's.
+  // title. A panel folded to its tab unfolds first and takes the focus once it shows. With no call
+  // view on screen the call button has the shortcut (ActiveCallTab), and with no call the browser.
   const focusTarget = frame ? handleRef : titleRef;
   const layerOpen = useAtomValue(phoneLayerOpenAtom);
   const panelRoomId = useAtomValue(callPanelRoomAtom);
-  const folded = usePanelFrame()?.layout === 'folded';
+  const setFocusHandOff = useSetAtom(focusHandOffAtom);
+  const panelFrame = usePanelFrame();
+  const folded = panelFrame?.layout === 'folded';
   // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
   const panelReady = roomId === panelRoomId && !folded && !(phone && layerOpen);
   useFocusHandOff(
@@ -247,6 +250,11 @@ export function CallViewChrome(props: CallViewChromeProps) {
     roomId
   );
   useShortcut('callView', () => {
+    if (folded && roomId === panelRoomId) {
+      setFocusHandOff({ to: 'panel', roomId, from: document.activeElement });
+      panelFrame.setLayout('beside');
+      return true;
+    }
     const target = focusTarget.current;
     if (!target) return false;
     target.focus();

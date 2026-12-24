@@ -4,7 +4,7 @@ import { Icon, Icons } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
-import { inSameDay } from '../../lib/time';
+import { formatEndTime } from '../../lib/time';
 import { useAgentRoomState } from '../../matrix/protocol/agentRoomState';
 import { userDisplayName } from '../approvalPeople';
 import { ApprovalDialog, ApprovalGroup } from '../ThreadApprovalControls';
@@ -19,15 +19,6 @@ import { IsolatedText } from '../../ui/directional';
 
 // setTimeout fires at once past this many milliseconds, so a later end is reached in steps.
 const MAX_TIMER_MS = 2_147_483_647;
-
-/** When a window ends, in the viewer's clock format, with the day when that is not today. */
-const formatEnd = (expiresAt: number, now: number, language: string, hour24Clock: boolean) =>
-  new Date(expiresAt).toLocaleString(language, {
-    weekday: inSameDay(expiresAt, now) ? undefined : 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: !hour24Clock,
-  });
 
 /**
  * Says in a thread's header that someone's tool calls there run without approval cards; it opens the list of
@@ -98,7 +89,7 @@ export function AutoApproveChip({ room, threadId }: { room: Room; threadId: stri
           <p>{t('mindroomUi.autoApprove.intro')}</p>
           {windows.map(({ requesterId, expiresAt }) => {
             const own = requesterId === room.myUserId;
-            const time = formatEnd(expiresAt, now, language, hour24Clock);
+            const time = formatEndTime(expiresAt, hour24Clock, language, now);
             return (
               <ApprovalGroup key={requesterId}>
                 <b>

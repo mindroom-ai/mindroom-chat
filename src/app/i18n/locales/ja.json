@@ -1288,6 +1288,7 @@
       "downloadValue1": "{{value1}}をダウンロード"
     },
     "time": {
+      "todayValue1": "今日 {{value1}}",
       "yesterdayValue1": "昨日 {{value1}}"
     },
     "voicePlaybackRateButton": {

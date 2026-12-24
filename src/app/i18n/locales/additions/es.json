@@ -1179,6 +1179,25 @@
       "manage": "Gestionar",
       "logOut": "Cerrar sesión"
     },
+    "personalStatus": {
+      "title": "Estado",
+      "set": "Definir un estado",
+      "text": "¿Qué estás haciendo?",
+      "until": "Hasta",
+      "tonight": "Esta noche",
+      "tomorrow": "Mañana por la mañana",
+      "timeRange": "Elige una hora entre 1 minuto y 7 días a partir de ahora.",
+      "save": "Guardar",
+      "clear": "Borrar estado",
+      "failed": "No se pudo actualizar tu estado. Inténtalo de nuevo.",
+      "ends": "hasta {{time}}",
+      "setBy": "Definido por {{name}}, {{time}}",
+      "setShort": "Por {{name}}",
+      "openSource": "Abrir el mensaje desde el que {{name}} lo definió",
+      "keep": "Conservar",
+      "change": "Cambiar",
+      "discard": "Descartar"
+    },
     "roomOrder": {
       "sortHeading": "Ordenar salas",
       "recentActivity": "Actividad reciente",
@@ -2176,6 +2195,7 @@
         "recoveredTitle": "El activador vuelve a funcionar"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Actualización de solicitud de cambios",
         "triggered": "Activado",
         "webhook": "Webhook",
         "triggerLabel": "Activador {{id}}",
@@ -2214,11 +2234,16 @@
         "hide_other": "Ocultar {{count}} mensajes"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} ejecuciones silenciosas",
+        "checksOnce": "Se comprobó una vez",
+        "checks_many": "Se comprobó {{count, number}} veces",
+        "checks_one": "Se comprobó {{count, number}} vez",
+        "checks_other": "Se comprobó {{count, number}} veces",
+        "updates_many": "Se comprobaron {{count, number}} actualizaciones",
+        "updates_one": "Se comprobó {{count, number}} actualización",
+        "updates_other": "Se comprobaron {{count, number}} actualizaciones",
+        "nothingToReport": "nada que informar",
         "errors_many": "{{count, number}} errores de herramienta",
-        "checks_one": "{{count, number}} ejecución silenciosa",
         "errors_one": "{{count, number}} error de herramienta",
-        "checks_other": "{{count, number}} ejecuciones silenciosas",
         "errors_other": "{{count, number}} errores de herramienta",
         "showAll": "Mostrar las {{count, number}} ejecuciones",
         "noReport": "Sin respuesta",

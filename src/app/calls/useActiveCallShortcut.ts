@@ -33,10 +33,11 @@ export function useActiveCallShortcut(active: ActiveCall) {
   const homeRoomId = callHomeRoomId(active);
   const name = revealDirectionControls(useRoomName(mx.getRoom(homeRoomId) ?? active.call.room));
 
-  const openHome = (button: HTMLButtonElement) => {
+  /** `button` is the one pressed; the keyboard shortcut has none and leaves the focus as it is. */
+  const openHome = (button?: HTMLButtonElement) => {
     if (store.get(activeCallAtom) !== active) return;
     skipActiveLiveSlide();
-    const doc = button.ownerDocument;
+    const doc = button?.ownerDocument ?? document;
     const focused = doc.activeElement;
     const drawerOpen = store.get(phoneNavDrawerOpenAtom);
     const threadId = active.origin?.threadId;
@@ -45,17 +46,29 @@ export function useActiveCallShortcut(active: ActiveCall) {
       (!threadId || new URLSearchParams(location.search).get('threadId') === threadId);
     // Establish the source for touch and assistive clicks too.
     if (doc.activeElement === focused || doc.activeElement === doc.body) {
-      button.focus({ preventScroll: true });
+      button?.focus({ preventScroll: true });
       let pending: FocusHandOff = { to: 'panel', roomId: homeRoomId, from: doc.activeElement };
       const cancel = () => {
         if (store.get(focusHandOffAtom) !== pending) return;
         store.set(focusHandOffAtom, undefined);
       };
       const focusChanged = () => {
-        if (doc.activeElement !== pending.from && doc.activeElement !== doc.body) cancel();
+        const now = doc.activeElement;
+        if (now === pending.from || now === doc.body) return;
+        // The thread this opens beside the messages focuses its composer (ThreadView): no move of
+        // the person's, whose key or pointer press has cancelled the hand-off by then.
+        if (now?.matches('[data-editable-name="RoomInput"]')) {
+          pending = { ...pending, from: now };
+          store.set(focusHandOffAtom, pending);
+        } else cancel();
+      };
+      const pressed = (event: Event) => {
+        if (!(event instanceof KeyboardEvent && event.repeat)) cancel();
       };
       const timeout = doc.defaultView?.setTimeout(cancel, FOCUS_HAND_OFF_TIMEOUT_MS);
       doc.addEventListener('focusin', focusChanged);
+      doc.addEventListener('keydown', pressed, true);
+      doc.addEventListener('pointerdown', pressed, true);
       doc.defaultView?.addEventListener('popstate', cancel);
       const stopDrawer = store.sub(phoneNavDrawerOpenAtom, () => {
         if (store.get(phoneNavDrawerOpenAtom)) cancel();
@@ -65,6 +78,8 @@ export function useActiveCallShortcut(active: ActiveCall) {
         if (store.get(focusHandOffAtom) === pending) return;
         doc.defaultView?.clearTimeout(timeout);
         doc.removeEventListener('focusin', focusChanged);
+        doc.removeEventListener('keydown', pressed, true);
+        doc.removeEventListener('pointerdown', pressed, true);
         doc.defaultView?.removeEventListener('popstate', cancel);
         stopDrawer();
         stop();

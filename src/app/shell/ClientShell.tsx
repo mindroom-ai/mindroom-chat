@@ -37,7 +37,9 @@ import { PluginAccountSlot } from '../plugins/PluginAccountSlot';
 import { SkipToContent } from './SkipToContent';
 import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 import { desktopBridge } from '../lib/nativeShell';
+import { lazyPart } from '../lib/lazyPart';
 
+const PersonalStatusHost = lazyPart(() => import('../account/status/PersonalStatusHost'));
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
 
 /**
@@ -81,6 +83,9 @@ export function ClientShell({ children }: { children: ReactNode }) {
               <MeetingCaptureOwner />
             </Suspense>
           )}
+          <Suspense fallback={null}>
+            <PersonalStatusHost />
+          </Suspense>
           <PluginAccountSlot reportFailure={reportBoundaryError} />
           <SkipToContent />
           <PersonalCodexAvailability>{children}</PersonalCodexAvailability>

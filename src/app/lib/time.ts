@@ -214,6 +214,20 @@ export const timeHourMinuteSecond = (ts: number, hour24Clock = false, language?:
     hour12: !hour24Clock,
   }).format(ts);
 
+/** When something ends: the time ("8:44 PM"), after the weekday when that is not today. */
+export const formatEndTime = (
+  ts: number,
+  hour24Clock: boolean,
+  language?: string,
+  now = Date.now()
+): string =>
+  dateTimeFormat(language, {
+    weekday: inSameDay(ts, now) ? undefined : 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: !hour24Clock,
+  }).format(ts);
+
 type RelativeUnit = 'second' | 'minute' | 'hour' | 'day';
 
 const ageOf = (ts: number, now = Date.now()): number => Math.max(0, now - ts);

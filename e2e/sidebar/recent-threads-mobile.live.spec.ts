@@ -327,10 +327,15 @@ test.describe('persistent thread navigation', () => {
     const panel = page.getByTestId('resizable-page-nav');
     await panel.locator('[role="separator"][aria-orientation="vertical"]').press('Home');
     await expect(panel).toHaveCSS('width', '200px');
+    const outsideTitle = 'Abertos em outros lugares';
     const outside = dock(page).getByRole('link', {
-      name: 'Precisam de você em outros lugares 1',
+      name: `${outsideTitle} 1`,
       exact: true,
     });
+    const title = outside.getByText(outsideTitle, { exact: true });
+    await expect
+      .poll(() => title.evaluate(textFits), 'the localized title exceeds its available width')
+      .toBe(false);
     const digitIsHittable = await outside.getByText(/1$/).evaluate((label) => {
       const text = label.lastChild!;
       const end = text.textContent!.length;
@@ -662,6 +667,21 @@ test.describe('persistent thread navigation', () => {
             ).toBeLessThanOrEqual(1);
           })
         );
+      } else if (viewport.label.startsWith('mobile')) {
+        const drawer = page.locator('#phone-nav-drawer');
+        const label = dock(page).getByText('For me', { exact: true });
+        const tabs = drawer.getByRole('tablist', { name: 'Home lists' });
+        await expect(label).toBeVisible();
+        const [drawerBox, tabsBox, labelBox] = await Promise.all([
+          drawer.boundingBox(),
+          tabs.boundingBox(),
+          label.boundingBox(),
+        ]);
+        const tabInset = drawerBox!.x + drawerBox!.width - tabsBox!.x - tabsBox!.width;
+        const labelInset = drawerBox!.x + drawerBox!.width - labelBox!.x - labelBox!.width;
+        expect
+          .soft(labelInset, 'For me respects the tab strip end inset')
+          .toBeGreaterThanOrEqual(tabInset - 1);
       }
       await waitForThreadEntries(page, fixtures);
       expect(

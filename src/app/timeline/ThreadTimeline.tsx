@@ -47,7 +47,7 @@ import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
-import { useRoomThreadForks } from '../threads/fork/useThreadForks';
+import { useRoomThreadForks, useThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
 import { useStore } from 'jotai';
@@ -319,6 +319,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
   const focusEventId = focusItem?.eventId;
 
+  const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
+  const newlyRevealed = [
+    eventId ?? restore?.eventId,
+    focusEventId,
+    session.targets.getPending()?.eventId,
+  ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
+  if (newlyRevealed.length)
+    pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
+  const revealed = pluginRevealedRef.current;
+  const forksByPoint = useThreadForks(room, threadId);
+  const keepIds = useMemo(
+    () => new Set([...revealed, ...forksByPoint.keys()]),
+    [revealed, forksByPoint]
+  );
+
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
   const forkPrefix = useThreadForkPrefix(room, liveThreadRoot ?? cachedThreadRoot);
@@ -335,6 +350,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     prefixEvents: forkPrefix.events,
     forkAt,
     ignoredUsersSet,
+    showHiddenEvents: settings.showHiddenEvents,
+    keepIds,
   });
   threadStateRef.current = threadState;
   const {
@@ -556,13 +573,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     };
   }, [rowDataRevision, threadEvents, timelineSetForRow]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
-  const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
-  const newlyRevealed = [eventId ?? restore?.eventId, focusEventId].filter(
-    (id): id is string => !!id && !pluginRevealedRef.current.has(id)
-  );
-  if (newlyRevealed.length)
-    pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
-  const revealed = pluginRevealedRef.current;
   const isHiddenByPlugin = useCallback(
     (event: MatrixEvent) => isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed),
     [getRowContent, threadRowHidden, revealed]
@@ -696,7 +706,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       };
     }, [foldPlanBase, revealed])
   );
-  const { forksByPoint } = feature;
   const modelChanges = useModelChangePlan(
     useMemo(
       () => ({

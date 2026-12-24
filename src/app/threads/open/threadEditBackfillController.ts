@@ -11,6 +11,7 @@ import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import {
+  applyEditBackfillRedaction,
   markThreadEditBackfillAttempted,
   shouldFetchThreadEditBackfill,
 } from '../../event-store/threads/threadEditBackfill';
@@ -141,7 +142,6 @@ export const useThreadEditBackfillController = ({
 
     const loadMissingThreadEdits = async () => {
       const persistThreadEventCache = beginThreadCacheWrite();
-      let didUpdate = false;
       let updatedCount = 0;
       const concurrency = MAX_CONCURRENT_THREAD_EDIT_REPAIRS - inFlight.size;
       let cursor = 0;
@@ -207,6 +207,10 @@ export const useThreadEditBackfillController = ({
           // after a successful makeReplaced — the edit lives in
           // replacingEvent() — so the gate would otherwise loop forever).
           try {
+            if (applyEditBackfillRedaction(mx, room, [mEvent], relData?.originalEvent)) {
+              updatedCount += 1;
+              continue;
+            }
             const currentReplacement = mEvent.replacingEvent() ?? undefined;
             const relationEvents = relData?.events ?? [];
             if (relationEvents.length === 0 && !currentReplacement) {
@@ -242,7 +246,6 @@ export const useThreadEditBackfillController = ({
             }
 
             mEvent.makeReplaced(latestEdit);
-            didUpdate = true;
             updatedCount += 1;
             logEditDebug('threadBackfill:applied', {
               threadId,
@@ -271,7 +274,7 @@ export const useThreadEditBackfillController = ({
 
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-      if (didUpdate && !isStale()) {
+      if (updatedCount > 0 && !isStale()) {
         const currentThread = room.getThread(threadId);
         const currentThreadTimelineSet = currentThread?.getUnfilteredTimelineSet();
         const firstThreadTimeline = currentThreadTimelineSet

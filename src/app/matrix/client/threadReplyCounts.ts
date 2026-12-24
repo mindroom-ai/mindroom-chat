@@ -300,6 +300,8 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
   };
 
   const onThread = (room: Room, thread: Thread) => {
+    // A room update already in progress can outlast the SDK's unregister.
+    if (room.getThread(thread.id) !== thread) return;
     watchTimeline(room, thread);
     applyLateRedactions(room, thread);
     settleThreadReplyCount(thread);
@@ -308,6 +310,12 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
   const onRoom = (room: Room) => {
     const stops = new Map<Thread, () => void>();
     timelineStops.set(room, stops);
+    const stopThread = (thread: Thread) => {
+      const stop = stops.get(thread);
+      stops.delete(thread);
+      stop?.();
+    };
+    room.on(ThreadEvent.Delete, stopThread);
     // The same test as the SDK's, which lowers the thread's own count before the redaction.
     const onBeforeRedaction = (event: MatrixEvent, redaction: MatrixEvent) => {
       if (redaction.status || !event.isRelation(THREAD_RELATION_TYPE.name)) return;
@@ -329,6 +337,7 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
       thread.events.forEach((event) => forwardRedactions(room, event));
     });
     return () => {
+      room.removeListener(ThreadEvent.Delete, stopThread);
       room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
       stops.forEach((stop) => stop());
       timelineStops.delete(room);

@@ -2,16 +2,10 @@ import { type StyleRule, style } from '@vanilla-extract/css';
 import { DefaultReset, FocusOutline, color, config, toRem } from 'folds';
 import { menuRadius } from '../../../ui/glass/Surface.css';
 import { glassFloating, glassSurface } from '../../../ui/styles/Glass.css';
+import { EMOJI_BOARD_SIZE_REM, EMOJI_CELL_REM, EMOJI_RAIL_REM } from '../emojiBoardDimensions';
 
 // Emoji and sticker picker: a content column (search, groups, preview) beside a group rail.
-//
-// Sizes: an emoji cell is 2.75rem (44 px), the smallest comfortable touch target, as the voice
-// player's controls use. The content column is nominally 23rem wide. The 3rem rail holds a
-// folds IconButton size 300 (2rem) with S200 on both sides. The board is 26rem square,
-// which fits the search field, six rows with their group label, and the preview.
-const CELL = 2.75;
-const RAIL_WIDTH = `${2 + 2 * 0.5}rem`;
-const BOARD_SIZE = `${8 * CELL + 2 * 0.5 + 3}rem`;
+const BOARD_SIZE = `${EMOJI_BOARD_SIZE_REM}rem`;
 
 /** A box of the same length on both sides. */
 const square = (length: string) => ({ width: length, height: length });
@@ -45,7 +39,7 @@ export const Sidebar = style([
   DefaultReset,
   verticalStack,
   {
-    width: RAIL_WIDTH,
+    width: `${EMOJI_RAIL_REM}rem`,
     flexShrink: 0,
     borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   },
@@ -124,7 +118,7 @@ export const EmojiItem = style([
   FocusOutline,
   item,
   {
-    ...square(`${CELL}rem`),
+    ...square(`${EMOJI_CELL_REM}rem`),
     // folds heading size H2 (1.5625rem), leaving about 0.6rem of the cell around the glyph.
     fontSize: config.fontSize.H2,
     lineHeight: 1,

@@ -774,6 +774,9 @@ export const useTimelineMessageFeature = ({
                 <div
                   key={marker.eventId}
                   data-message-id={marker.eventId}
+                  data-message-highlight={
+                    highlighted && marker.eventId === eventId ? 'true' : undefined
+                  }
                   style={inRun ? quietRunItemStyle(marker.node) : undefined}
                 >
                   {marker.node}
