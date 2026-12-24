@@ -1,8 +1,8 @@
 import React from 'react';
-import { act } from 'react-test-renderer';
-import { Direction, MatrixEvent, RelationType, type IEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, MatrixEventEvent, RelationType, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  act,
   compactPlaceholderType,
   create,
   createControlledRoomTimelineHarness,
@@ -26,7 +26,7 @@ const { sessionId, scheduler } = harnessSyncEngine;
 const summaries = () => getThreadSummaryStateSnapshot(sessionId, roomId);
 importBeforeTests(() => import('../RoomTimeline'));
 
-const wire = (id: string, root: string, title?: string, edit?: string): IEvent => ({
+const wire = (id: string, root: string, title?: string, edit = false): IEvent => ({
   event_id: id,
   room_id: roomId,
   type: 'm.room.encrypted',
@@ -43,10 +43,12 @@ const showCompact = async (ids: string[], encrypted = true) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
   const roots = ids.map((id, i) => makeEvent(id, { isThreadRoot: true, ts: ids.length - i }));
-  const room = makeRoom({ roomId, liveEvents: roots });
+  const syncedTail = makeEvent('$later', { roomId, ts: 30, threadRootId: ids[0], encrypted });
+  const room = makeRoom({ roomId, liveEvents: [...roots, syncedTail] });
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   matrixClientMock.decryptEventIfNeeded.mockImplementation(async (event: MatrixEvent) => {
-    const { ciphertext, ...relation } = event.getWireContent();
+    const { ciphertext, session_id, ...relation } = event.getWireContent();
+    if (session_id === 'waiting' || event.getRoomId() !== roomId) return;
     const message = ciphertext
       ? {
           msgtype: 'm.notice',
@@ -55,12 +57,23 @@ const showCompact = async (ids: string[], encrypted = true) => {
         }
       : { msgtype: 'm.text', body: 'Later reply' };
     Object.assign(event, {
-      clearEvent: { type: 'm.room.message', content: { ...message, 'm.new_content': message, ...relation } },
+      clearEvent: {
+        type: 'm.room.message',
+        content: { ...message, 'm.new_content': message, ...relation },
+      },
     });
   });
   function List() {
+    const [opened, open] = React.useState<string>();
     const summaryMap = useThreadSummaryStateMap({ roomId, sessionId });
-    return React.createElement(Controlled, { room, summaryMap, initialViewMode: 'compact' });
+    return opened
+      ? React.createElement('p', null, opened)
+      : React.createElement(Controlled, {
+          room,
+          summaryMap,
+          initialViewMode: 'compact',
+          extraProps: { onOpenThread: open },
+        });
   }
   let view!: ReturnType<typeof create>;
   await act(async () => {
@@ -85,7 +98,10 @@ afterEach(() => {
 it('shows an encrypted title behind the synced tail on first opening Compact', async () => {
   const fetch = matrixClientMock.fetchRelations;
   fetch.mockResolvedValueOnce({ chunk: [wire('$later', '$root')], next_batch: 'older' });
-  fetch.mockResolvedValueOnce({ chunk: [wire('$notice', '$root', 'Release notes')], next_batch: 'unused' });
+  fetch.mockResolvedValueOnce({
+    chunk: [wire('$notice', '$root', 'Release notes')],
+    next_batch: 'unused',
+  });
   const { view, title } = await showCompact(['$root']);
   try {
     await act(async () => waitForCondition(() => summaries().has('$root')));
@@ -99,4 +115,76 @@ it('shows an encrypted title behind the synced tail on first opening Compact', a
   } finally {
     act(() => view.unmount());
   }
+});
+
+const idle = () => act(async () => waitForCondition(() => scheduler.pendingJobs().length === 0));
+
+it('ignores a redacted notice, uses the surviving edited title, and retries only the failed read', async () => {
+  const notice = wire('$notice', '$edited', 'Original');
+  const edit = { ...wire('$edit', '$notice', 'Revised', true), room_id: undefined };
+  notice.unsigned = { 'm.relations': { 'm.replace': edit } };
+  const redacted = wire('$deleted', '$edited', 'Deleted');
+  redacted.unsigned = { redacted_because: { type: 'm.room.redaction' } };
+  const fetch = matrixClientMock.fetchRelations;
+  fetch.mockResolvedValueOnce({ chunk: [redacted, notice] });
+  fetch.mockResolvedValueOnce({ chunk: [] });
+  fetch.mockRejectedValue(new Error('network unavailable'));
+  const ids = ['$edited', '$untitled', '$retry'];
+  const first = await showCompact(ids);
+  await idle();
+  expect(first.title('$edited')).toBe('Revised');
+  expect(summaries().get('$edited')?.replacingEventId).toBe('$edit');
+  expect(fetch.mock.calls.slice(0, ids.length).map(([, id]) => id)).toEqual(ids);
+  const failedAttempts = fetch.mock.calls.length - ids.length;
+  act(() => first.view.unmount());
+
+  fetch.mockResolvedValueOnce({ chunk: [wire('$recovered', '$retry', 'Recovered')] });
+  fetch.mockResolvedValue({ chunk: [] });
+  const back = await showCompact(ids);
+  await idle();
+  expect(back.title('$retry')).toBe('Recovered');
+  expect(fetch.mock.calls.map(([, id]) => id)).toEqual([
+    ...ids,
+    ...Array<string>(failedAttempts + 1).fill('$retry'),
+  ]);
+  act(() => back.view.unmount());
+});
+
+it('continues queued title reads when a thread replaces the Compact list', async () => {
+  const first = Promise.withResolvers<{ chunk: IEvent[] }>();
+  const fetch = matrixClientMock.fetchRelations;
+  fetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(first.promise);
+  const pending = wire('$notice', '$third', 'Also found');
+  pending.content.session_id = 'waiting';
+  fetch.mockResolvedValueOnce({ chunk: [pending] });
+  const { view } = await showCompact(['$first', '$second', '$third']);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const open = view.root.findByType(compactPlaceholderType).props.onThreadClick as (
+    id: string
+  ) => void;
+  act(() => open('$first'));
+  expect(view.root.findAllByType(compactPlaceholderType)).toHaveLength(0);
+  first.resolve({ chunk: [] });
+  await idle();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(summaries().has('$third')).toBe(false);
+  const copy = matrixClientMock.decryptEventIfNeeded.mock.calls.find(
+    ([row]) => row.getId() === '$notice'
+  )![0];
+  await act(async () => {
+    delete copy.getWireContent().session_id;
+    await matrixClientMock.decryptEventIfNeeded(copy);
+    copy.emit(MatrixEventEvent.Decrypted, copy);
+  });
+  expect(summaries().get('$third')?.summaryText).toBe('Also found');
+  expect(pending.content.session_id).toBe('waiting');
+  expect(fetch).toHaveBeenCalledTimes(3);
+  act(() => view.unmount());
+});
+
+it('does not request titles for a plain room', async () => {
+  const { view } = await showCompact(['$plain'], false);
+  await idle();
+  expect(matrixClientMock.fetchRelations).not.toHaveBeenCalled();
+  act(() => view.unmount());
 });
