@@ -41,7 +41,7 @@ export const reminderRouteKey = (route: MindroomTransport) => route.directOrigin
 
 // A disabled observer can still be created without an app provider. Never fetch into this cache.
 const fallbackClient = new QueryClient();
-const useReminderQueryContext = (route?: MindroomTransport) => {
+export const useReminderQueryContext = (route?: MindroomTransport) => {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const enabled = client !== fallbackClient && !isClientClosed(mx) && !!route;
@@ -74,7 +74,7 @@ function clientLifetime(mx: MatrixClient, client: QueryClient) {
   return lifetime.signal;
 }
 
-async function duringClient<T>(
+export async function duringClient<T>(
   mx: MatrixClient,
   client: QueryClient,
   request: (signal: AbortSignal) => Promise<T>,
@@ -121,11 +121,15 @@ const PROBE_STALE_TIME = 60_000;
 const probeKey = (mx: MatrixClient, key: string) => [...clientKey(mx), key, 'probe'];
 const backendGroup = (route: MindroomTransport) => route.directOrigin ?? '';
 
-export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
-  return useRemindersRouteState(candidates, true);
+export function useRemindersRoute(candidates: readonly MindroomTransport[], errorRetryMs?: number) {
+  return useRemindersRouteState(candidates, true, errorRetryMs);
 }
 
-function useRemindersRouteState(candidates: readonly MindroomTransport[], pinBackend: boolean) {
+function useRemindersRouteState(
+  candidates: readonly MindroomTransport[],
+  pinBackend: boolean,
+  errorRetryMs = 30_000
+) {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const eligible = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
@@ -221,7 +225,7 @@ function useRemindersRouteState(candidates: readonly MindroomTransport[], pinBac
           // An error can enable the next query even though the current result's data is unchanged.
           notifyOnChangeProps: ['data', 'status', 'fetchStatus', 'isEnabled'],
           refetchInterval: ({ state }) =>
-            state.status === 'error' && !isClientClosed(mx) ? 30_000 : false,
+            state.status === 'error' && !isClientClosed(mx) ? errorRetryMs : false,
         });
       }),
     },

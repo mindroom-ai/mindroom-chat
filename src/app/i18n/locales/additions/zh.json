@@ -1136,6 +1136,25 @@
       "manage": "管理",
       "logOut": "退出登录"
     },
+    "personalStatus": {
+      "title": "状态",
+      "set": "设置状态",
+      "text": "你在忙什么？",
+      "until": "截止时间",
+      "tonight": "今晚",
+      "tomorrow": "明天早上",
+      "timeRange": "请选择从现在起 1 分钟到 7 天之间的时间。",
+      "save": "保存",
+      "clear": "清除状态",
+      "failed": "未能更新你的状态，请重试。",
+      "ends": "至 {{time}}",
+      "setBy": "由 {{name}} 于 {{time}} 设置",
+      "setShort": "由 {{name}} 设置",
+      "openSource": "打开 {{name}} 设置此状态时的消息",
+      "keep": "保留",
+      "change": "更改",
+      "discard": "放弃"
+    },
     "roomOrder": {
       "sortHeading": "排序房间",
       "recentActivity": "最近活跃",
@@ -2109,6 +2128,7 @@
         "recoveredTitle": "触发器已恢复"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "拉取请求更新",
         "triggered": "已触发",
         "webhook": "Webhook",
         "triggerLabel": "触发器 {{id}}",
@@ -2139,7 +2159,10 @@
         "hide_other": "隐藏 {{count}} 条消息"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} 次静默运行",
+        "checksOnce": "已检查一次",
+        "checks_other": "已检查 {{count, number}} 次",
+        "updates_other": "已检查 {{count, number}} 项更新",
+        "nothingToReport": "没有需要报告的事项",
         "errors_other": "{{count, number}} 个工具错误",
         "showAll": "显示全部 {{count, number}} 次运行",
         "noReport": "无回复",

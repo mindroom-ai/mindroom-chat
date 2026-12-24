@@ -1156,6 +1156,25 @@
       "manage": "Verwalten",
       "logOut": "Abmelden"
     },
+    "personalStatus": {
+      "title": "Status",
+      "set": "Status festlegen",
+      "text": "Was machst du gerade?",
+      "until": "Bis",
+      "tonight": "Heute Abend",
+      "tomorrow": "Morgen früh",
+      "timeRange": "Wähle einen Zeitpunkt zwischen 1 Minute und 7 Tagen ab jetzt.",
+      "save": "Speichern",
+      "clear": "Status löschen",
+      "failed": "Dein Status konnte nicht aktualisiert werden. Versuche es erneut.",
+      "ends": "bis {{time}}",
+      "setBy": "Festgelegt von {{name}} um {{time}}",
+      "setShort": "Von {{name}}",
+      "openSource": "Nachricht öffnen, aus der {{name}} dies festgelegt hat",
+      "keep": "Behalten",
+      "change": "Ändern",
+      "discard": "Verwerfen"
+    },
     "roomOrder": {
       "sortHeading": "Räume sortieren",
       "recentActivity": "Letzte Aktivität",
@@ -2141,6 +2160,7 @@
         "recoveredTitle": "Auslöser funktioniert wieder"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pull-Request-Update",
         "triggered": "Ausgelöst",
         "webhook": "Webhook",
         "triggerLabel": "Auslöser {{id}}",
@@ -2175,9 +2195,13 @@
         "hide_other": "{{count}} Nachrichten ausblenden"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} stiller Lauf",
+        "checksOnce": "Einmal geprüft",
+        "checks_one": "{{count, number}} Mal geprüft",
+        "checks_other": "{{count, number}} Mal geprüft",
+        "updates_one": "{{count, number}} Update geprüft",
+        "updates_other": "{{count, number}} Updates geprüft",
+        "nothingToReport": "nichts zu melden",
         "errors_one": "{{count, number}} Toolfehler",
-        "checks_other": "{{count, number}} stille Läufe",
         "errors_other": "{{count, number}} Toolfehler",
         "showAll": "Alle {{count, number}} Läufe anzeigen",
         "noReport": "Keine Antwort",

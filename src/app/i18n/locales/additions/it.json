@@ -1176,6 +1176,25 @@
       "manage": "Gestisci",
       "logOut": "Disconnetti"
     },
+    "personalStatus": {
+      "title": "Stato",
+      "set": "Imposta uno stato",
+      "text": "Cosa stai facendo?",
+      "until": "Fino a",
+      "tonight": "Stasera",
+      "tomorrow": "Domani mattina",
+      "timeRange": "Scegli un orario tra 1 minuto e 7 giorni da adesso.",
+      "save": "Salva",
+      "clear": "Cancella stato",
+      "failed": "Impossibile aggiornare il tuo stato. Riprova.",
+      "ends": "fino a {{time}}",
+      "setBy": "Impostato da {{name}}, {{time}}",
+      "setShort": "Da {{name}}",
+      "openSource": "Apri il messaggio da cui {{name}} lo ha impostato",
+      "keep": "Mantieni",
+      "change": "Cambia",
+      "discard": "Scarta"
+    },
     "roomOrder": {
       "sortHeading": "Ordina le stanze",
       "recentActivity": "Attività recente",
@@ -2173,6 +2192,7 @@
         "recoveredTitle": "Trigger di nuovo operativo"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Aggiornamento della pull request",
         "triggered": "Attivato",
         "webhook": "Webhook",
         "triggerLabel": "Trigger {{id}}",
@@ -2211,11 +2231,16 @@
         "hide_other": "Nascondi {{count}} messaggi"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} esecuzioni silenziose",
+        "checksOnce": "Controllato una volta",
+        "checks_many": "Controllato {{count, number}} volte",
+        "checks_one": "Controllato {{count, number}} volta",
+        "checks_other": "Controllato {{count, number}} volte",
+        "updates_many": "Controllati {{count, number}} aggiornamenti",
+        "updates_one": "Controllato {{count, number}} aggiornamento",
+        "updates_other": "Controllati {{count, number}} aggiornamenti",
+        "nothingToReport": "nulla da segnalare",
         "errors_many": "{{count, number}} errori degli strumenti",
-        "checks_one": "{{count, number}} esecuzione silenziosa",
         "errors_one": "{{count, number}} errore dello strumento",
-        "checks_other": "{{count, number}} esecuzioni silenziose",
         "errors_other": "{{count, number}} errori degli strumenti",
         "showAll": "Mostra tutte le {{count, number}} esecuzioni",
         "noReport": "Nessuna risposta",

@@ -18,6 +18,7 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   if (path === '/api/github/request') return verb === 'POST';
   if (path === '/api/reminders') return verb === 'GET' || verb === 'POST';
   if (/^\/api\/reminders\/[^/]+$/.test(path)) return verb === 'PATCH' || verb === 'DELETE';
+  if (path === '/api/personal-status') return ['GET', 'PUT', 'DELETE'].includes(verb);
   return /^\/api\/(?:plugins\/[^/]+\/.*|client\/triggers|calls\/v1\/rooms\/[^/]+\/agents|rooms\/[^/]+\/(?:workspaces|terminals|agents\/[^/]+\/(?:profile|terminals(?:\/[^/]+)?|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
     path
   );

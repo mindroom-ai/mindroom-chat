@@ -82,6 +82,8 @@ type UseThreadRenderStateOpts = {
   /** A fork draft's fork point: the rows end there when it is one of the thread's own events. */
   forkAt?: string;
   ignoredUsersSet?: ReadonlySet<string>;
+  showHiddenEvents?: boolean;
+  keepIds?: ReadonlySet<string>;
 };
 
 type SupplementalInputs = {
@@ -362,6 +364,8 @@ export const useThreadRenderState = ({
   prefixEvents = EMPTY_THREAD_EVENTS,
   forkAt,
   ignoredUsersSet = NO_IGNORED_USERS,
+  showHiddenEvents = false,
+  keepIds,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   /** Visible own history, indexed without the fork prefix or display-only rows. */
@@ -722,9 +726,29 @@ export const useThreadRenderState = ({
   const audits = useMemo(
     () =>
       events.length > 0 && runs.length > 0
-        ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
+        ? projectThreadSilentRuns(
+            events,
+            runs,
+            threadId,
+            forkEnd,
+            ignoredUsersSet,
+            room,
+            showHiddenEvents,
+            prefixLength,
+            keepIds
+          )
         : undefined,
-    [events, forkEnd, ignoredUsersSet, room, runs, threadId]
+    [
+      events,
+      forkEnd,
+      ignoredUsersSet,
+      keepIds,
+      prefixLength,
+      room,
+      runs,
+      showHiddenEvents,
+      threadId,
+    ]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(

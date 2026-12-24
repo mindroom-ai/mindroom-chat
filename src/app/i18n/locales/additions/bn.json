@@ -1156,6 +1156,25 @@
       "manage": "পরিচালনা করুন",
       "logOut": "লগআউট"
     },
+    "personalStatus": {
+      "title": "স্ট্যাটাস",
+      "set": "স্ট্যাটাস দিন",
+      "text": "আপনি এখন কী করছেন?",
+      "until": "যে সময় পর্যন্ত",
+      "tonight": "আজ রাত",
+      "tomorrow": "আগামীকাল সকাল",
+      "timeRange": "এখন থেকে ১ মিনিট থেকে ৭ দিনের মধ্যে একটি সময় বেছে নিন।",
+      "save": "সংরক্ষণ",
+      "clear": "স্ট্যাটাস মুছুন",
+      "failed": "আপনার স্ট্যাটাস আপডেট করা যায়নি। আবার চেষ্টা করুন।",
+      "ends": "{{time}} পর্যন্ত",
+      "setBy": "{{name}} দিয়েছে, {{time}}",
+      "setShort": "{{name}} দিয়েছে",
+      "openSource": "যে বার্তা থেকে {{name}} এটি দিয়েছে সেটি খুলুন",
+      "keep": "রাখুন",
+      "change": "পরিবর্তন করুন",
+      "discard": "বাতিল করুন"
+    },
     "roomOrder": {
       "sortHeading": "রুম সাজান",
       "recentActivity": "সাম্প্রতিক কার্যকলাপ",
@@ -2141,6 +2160,7 @@
         "recoveredTitle": "ট্রিগার আবার সচল হয়েছে"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "পুল রিকোয়েস্টের আপডেট",
         "triggered": "ট্রিগার হয়েছে",
         "webhook": "ওয়েবহুক",
         "triggerLabel": "ট্রিগার {{id}}",
@@ -2175,9 +2195,13 @@
         "hide_other": "{{count}}টি বার্তা লুকান"
       },
       "silentRun": {
-        "checks_one": "{{count, number}}টি নীরব রান",
+        "checksOnce": "একবার পরীক্ষা করা হয়েছে",
+        "checks_one": "{{count, number}} বার পরীক্ষা করা হয়েছে",
+        "checks_other": "{{count, number}} বার পরীক্ষা করা হয়েছে",
+        "updates_one": "{{count, number}}টি আপডেট পরীক্ষা করা হয়েছে",
+        "updates_other": "{{count, number}}টি আপডেট পরীক্ষা করা হয়েছে",
+        "nothingToReport": "জানানোর মতো কিছু নেই",
         "errors_one": "{{count, number}}টি টুল ত্রুটি",
-        "checks_other": "{{count, number}}টি নীরব রান",
         "errors_other": "{{count, number}}টি টুল ত্রুটি",
         "showAll": "সব {{count, number}}টি রান দেখান",
         "noReport": "কোনো উত্তর নেই",

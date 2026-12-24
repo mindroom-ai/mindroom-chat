@@ -1196,6 +1196,25 @@
       "manage": "Управлять",
       "logOut": "Выйти"
     },
+    "personalStatus": {
+      "title": "Статус",
+      "set": "Указать статус",
+      "text": "Чем вы заняты?",
+      "until": "До",
+      "tonight": "Сегодня вечером",
+      "tomorrow": "Завтра утром",
+      "timeRange": "Выберите время от 1 минуты до 7 дней с этого момента.",
+      "save": "Сохранить",
+      "clear": "Очистить статус",
+      "failed": "Не удалось обновить статус. Повторите попытку.",
+      "ends": "до {{time}}",
+      "setBy": "Указал {{name}}, {{time}}",
+      "setShort": "Указал {{name}}",
+      "openSource": "Открыть сообщение, из которого {{name}} указал статус",
+      "keep": "Оставить",
+      "change": "Изменить",
+      "discard": "Удалить"
+    },
     "roomOrder": {
       "sortHeading": "Сортировка комнат",
       "recentActivity": "Недавняя активность",
@@ -2205,6 +2224,7 @@
         "recoveredTitle": "Триггер снова работает"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Обновление запроса на слияние",
         "triggered": "Сработал триггер",
         "webhook": "Вебхук",
         "triggerLabel": "Триггер {{id}}",
@@ -2247,13 +2267,19 @@
         "hide_other": "Скрыть {{count}} сообщения"
       },
       "silentRun": {
-        "checks_few": "{{count, number}} тихих запуска",
+        "checksOnce": "Одна проверка",
+        "checks_few": "{{count, number}} проверки",
+        "checks_many": "{{count, number}} проверок",
+        "checks_one": "{{count, number}} проверка",
+        "checks_other": "{{count, number}} проверки",
+        "updates_few": "Проверено {{count, number}} обновления",
+        "updates_many": "Проверено {{count, number}} обновлений",
+        "updates_one": "Проверено {{count, number}} обновление",
+        "updates_other": "Проверено {{count, number}} обновления",
+        "nothingToReport": "сообщить нечего",
         "errors_few": "{{count, number}} ошибки инструментов",
-        "checks_many": "{{count, number}} тихих запусков",
         "errors_many": "{{count, number}} ошибок инструментов",
-        "checks_one": "{{count, number}} тихий запуск",
         "errors_one": "{{count, number}} ошибка инструмента",
-        "checks_other": "{{count, number}} тихого запуска",
         "errors_other": "{{count, number}} ошибки инструмента",
         "showAll": "Показать все запуски ({{count, number}})",
         "noReport": "Нет ответа",

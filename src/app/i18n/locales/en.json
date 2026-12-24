@@ -1293,6 +1293,7 @@
       "downloadValue1": "Download {{value1}}"
     },
     "time": {
+      "todayValue1": "Today {{value1}}",
       "yesterdayValue1": "Yesterday {{value1}}"
     },
     "voicePlaybackRateButton": {

@@ -1156,6 +1156,25 @@
       "manage": "Yönet",
       "logOut": "Çıkış yap"
     },
+    "personalStatus": {
+      "title": "Durum",
+      "set": "Durum belirle",
+      "text": "Şu anda ne yapıyorsun?",
+      "until": "Bitiş",
+      "tonight": "Bu gece",
+      "tomorrow": "Yarın sabah",
+      "timeRange": "Şu andan itibaren 1 dakika ile 7 gün arasında bir saat seç.",
+      "save": "Kaydet",
+      "clear": "Durumu temizle",
+      "failed": "Durumun güncellenemedi. Yeniden dene.",
+      "ends": "bitiş: {{time}}",
+      "setBy": "{{name}} belirledi, {{time}}",
+      "setShort": "{{name}} belirledi",
+      "openSource": "{{name}} adlı aracının bunu belirlediği mesajı aç",
+      "keep": "Koru",
+      "change": "Değiştir",
+      "discard": "Sil"
+    },
     "roomOrder": {
       "sortHeading": "Odaları sırala",
       "recentActivity": "Son etkinlik",
@@ -2141,6 +2160,7 @@
         "recoveredTitle": "Tetikleyici yeniden çalışıyor"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Çekme isteği güncellemesi",
         "triggered": "Tetiklendi",
         "webhook": "Webhook",
         "triggerLabel": "Tetikleyici {{id}}",
@@ -2175,9 +2195,13 @@
         "hide_other": "{{count}} mesajı gizle"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} sessiz çalıştırma",
+        "checksOnce": "Bir kez kontrol edildi",
+        "checks_one": "{{count, number}} kez kontrol edildi",
+        "checks_other": "{{count, number}} kez kontrol edildi",
+        "updates_one": "{{count, number}} güncelleme kontrol edildi",
+        "updates_other": "{{count, number}} güncelleme kontrol edildi",
+        "nothingToReport": "bildirilecek bir şey yok",
         "errors_one": "{{count, number}} araç hatası",
-        "checks_other": "{{count, number}} sessiz çalıştırma",
         "errors_other": "{{count, number}} araç hatası",
         "showAll": "{{count, number}} çalıştırmanın tümünü göster",
         "noReport": "Yanıt yok",

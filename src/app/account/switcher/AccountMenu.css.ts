@@ -99,6 +99,19 @@ export const ControlLabel = style({ minInlineSize: 0, overflowWrap: 'anywhere' }
 export const IconShrink = style({ flexShrink: 0 });
 export const ActionIcon = style([IconShrink, { color: color.Primary.Main }]);
 
+// The Settings button's face across the menu, reading from its start.
+export const StatusField = style([
+  ActionButton,
+  {
+    inlineSize: `calc(100% - ${toRem(26)})`,
+    marginInline: toRem(13),
+    marginBlockEnd: config.space.S200,
+    selectors: {
+      '&&': { flexWrap: 'nowrap', gap: config.space.S200, paddingInline: config.space.S200 },
+    },
+  },
+]);
+
 export const Accounts = style({
   padding: `${config.space.S100} ${toRem(13)} ${config.space.S200}`,
 });

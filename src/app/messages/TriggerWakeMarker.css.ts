@@ -9,11 +9,16 @@ export { Marker, Title, Model as Summary } from './ModelChangeMarker.css';
 // Surface/SurfaceVariant, and highlighted Primary.OnContainer on Primary.Container is >= 7.26:1.
 export { HighContrastTrigger as Trigger } from './quietMarker.css';
 
+globalStyle('[data-message-highlight] > [data-trigger-wake]', {
+  backgroundColor: color.Primary.Container,
+});
+
 export const Panel = style([
   modelCss.Panel,
   {
     gap: config.space.S100,
     alignSelf: 'stretch',
+    paddingInlineEnd: `calc(${config.space.S200} + ${config.borderWidth.B600})`,
   },
 ]);
 

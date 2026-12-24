@@ -108,6 +108,9 @@ vi.mock('../calls/transcription/MeetingCaptureStatus', () => ({
   ),
 }));
 
+vi.mock('../account/status/PersonalStatusBar', () => ({
+  PersonalStatusBar: () => <div data-testid="status-bar" />,
+}));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevelsContext: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
@@ -495,6 +498,18 @@ it.each(['thread', 'pending upload'])(
     expect(stop.closest('[inert]')).toBeNull();
   }
 );
+
+it('shows one status bar, under the header people see', () => {
+  renderView({}, ScreenSize.Mobile);
+  expect(
+    within(screen.getByTestId('thread-column')).getByTestId('status-bar').closest('[inert]')
+  ).toBeNull();
+  expect(screen.getAllByTestId('status-bar')).toHaveLength(1);
+  cleanup();
+  state.thread = undefined;
+  renderView();
+  expect(screen.getAllByTestId('status-bar')).toHaveLength(1);
+});
 
 it('passes the For me action from the room to its timeline', () => {
   state.thread = undefined;

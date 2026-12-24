@@ -31,7 +31,7 @@ const responses: Record<string, object> = {
     rooms: {
       join: {
         [ROOM_ID]: {
-          'org.matrix.msc4222.state_after': { events: [member] },
+          state_after: { events: [member] },
           timeline: { events: [], limited: false },
         },
       },
@@ -44,7 +44,7 @@ const responses: Record<string, object> = {
     rooms: {
       join: {
         [ROOM_ID]: {
-          'org.matrix.msc4222.state_after': { events: [member, topic] },
+          state_after: { events: [member, topic] },
           timeline: { events: [reply, topic], limited: false },
         },
       },

@@ -1302,6 +1302,7 @@
       "downloadValue1": "Scarica {{value1}}"
     },
     "time": {
+      "todayValue1": "Oggi {{value1}}",
       "yesterdayValue1": "Ieri {{value1}}"
     },
     "voicePlaybackRateButton": {

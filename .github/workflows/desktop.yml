@@ -1,5 +1,5 @@
 # The Electron desktop apps (macOS MindRoom Chat.app and Linux AppImage/.deb, chat.mindroom.app):
-# - pull_request: runs the offline Electron shell e2e suites on macos-26 and ubuntu-24.04 (plus
+# - pull_request: runs the offline Electron shell e2e suites on macOS 26 and ubuntu-24.04 (plus
 #   Linux x64 packaging verification and smoke launch) and publishes nothing;
 # - workflow_call (from release.yml), release: published (hand-cut releases), and workflow_dispatch
 #   (backfilling a release missing macOS and/or Linux artifacts via the platform input):
@@ -94,7 +94,13 @@ jobs:
   e2e:
     name: Electron shell e2e (macOS)
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && 'blacksmith-6vcpu-macos-26'
+        || 'macos-26'
+      }}
     timeout-minutes: 30
     concurrency:
       group: desktop-e2e-${{ github.ref }}
@@ -158,7 +164,13 @@ jobs:
     # When release.yml calls this workflow via workflow_call, github.event_name is the caller's
     # event (workflow_run), never workflow_call.
     if: github.event_name != 'pull_request' && (github.event_name != 'release' || !github.event.release.prerelease) && (github.event_name != 'workflow_dispatch' || inputs.platform != 'linux')
-    runs-on: macos-26
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && 'blacksmith-6vcpu-macos-26'
+        || 'macos-26'
+      }}
     timeout-minutes: 60
     permissions:
       contents: write

@@ -461,6 +461,59 @@ it.each(['clear', 'new SDK cursor', 'replaced SDK window', 'thread switch'] as c
   }
 );
 
+it('keeps a fresh open deferred but commits a same-thread reset before returning to the browser', async () => {
+  const { mx, room } = makeReaderRoom();
+  const sdkReply = threadMessage(room.roomId, '$sdk', 2, { threadId: '$root' });
+  const cacheReply = threadMessage(room.roomId, '$cache', 3, { threadId: '$root' });
+  const root = placeholderRoot(room, 1, sdkReply.event);
+  const thread = room.createThread('$root', root, [], false);
+  thread.initialEventsFetched = true;
+  thread.replayEvents = null;
+  thread.timelineSet.addEventsToTimeline([sdkReply, root], true, false, thread.liveTimeline, null);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  vi.mocked(loadThreadCachedSnapshot).mockImplementation(() => new Promise(() => {}));
+
+  type SyncRenderer = ReactTestRenderer & { unstable_flushSync(callback: () => void): void };
+  let renderer!: SyncRenderer;
+  let append!: ThreadOpenRuntime['render']['append'];
+  function Harness({ eventId }: { eventId?: string }) {
+    const { session, timeline } = useRenderedThreadSession({
+      mx,
+      room,
+      threadId: '$root',
+      eventId,
+      deferWork: true,
+    });
+    useLayoutEffect(() => {
+      append = timeline.setSupplementalThreadEvents;
+    }, [timeline.setSupplementalThreadEvents]);
+    return (
+      <div data-reset={session.snapshot.open.editResetEpoch}>
+        {renderBodies(timeline.threadEvents)}
+      </div>
+    );
+  }
+  const resetEpoch = () => renderer.root.findByType('div').props['data-reset'];
+  await act(async () => {
+    const target = <Harness eventId="$sdk" />;
+    renderer = create(target) as SyncRenderer;
+    rendererCleanup.track(renderer);
+    renderer.unstable_flushSync(() => renderer.update(target));
+    // The urgent mount has committed, but its fresh-open transition has not.
+    expect(resetEpoch()).toBe(0);
+  });
+  expect(resetEpoch()).toBe(1);
+  await act(async () => append('$root', [cacheReply]));
+  expect(readBodies(renderer)).toEqual(['Placeholder root', '$sdk', '$cache']);
+
+  await act(async () => {
+    renderer.unstable_flushSync(() => renderer.update(<Harness />));
+    // Check before act drains the transition or another browser task could measure the old DOM.
+    expect(readBodies(renderer)).toEqual(['Placeholder root', '$sdk']);
+    expect(resetEpoch()).toBe(2);
+  });
+});
+
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();
   if (!held) resolve();

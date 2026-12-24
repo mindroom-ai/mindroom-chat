@@ -1288,6 +1288,7 @@
       "downloadValue1": "Unduh {{value1}}"
     },
     "time": {
+      "todayValue1": "Hari ini {{value1}}",
       "yesterdayValue1": "Kemarin {{value1}}"
     },
     "voicePlaybackRateButton": {

@@ -1288,6 +1288,7 @@
       "downloadValue1": "下載{{value1}}"
     },
     "time": {
+      "todayValue1": "今天 {{value1}}",
       "yesterdayValue1": "昨天 {{value1}}"
     },
     "voicePlaybackRateButton": {

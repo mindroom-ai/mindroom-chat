@@ -88,8 +88,10 @@ export function InvitePage(): JSX.Element {
     );
   };
 
-  // Joins the router's invitation, else opens the room; false without one. The room is the SDK's.
-  const settle = (roomId: string, room = mx.getRoom(roomId)): boolean => {
+  // Joins the router's invitation, else opens the room; false without one. Reads the stored room, as
+  // joinRoom does to find the inviter whose shared history it downloads.
+  const settle = (roomId: string): boolean => {
+    const room = mx.getRoom(roomId);
     const membership = room?.getMyMembership();
     const joined = matchesEnum(membership, KnownMembership.Join);
     if (!room || (!joined && !matchesEnum(membership, KnownMembership.Invite))) return false;
@@ -103,7 +105,7 @@ export function InvitePage(): JSX.Element {
     setState({ status: 'joining' });
     if (settle(roomId)) return;
     const onRoom = (room: Room): void => {
-      if (room.roomId === roomId) settle(roomId, room);
+      if (room.roomId === roomId) settle(roomId);
     };
     const timer = setTimeout(() => {
       halt();
