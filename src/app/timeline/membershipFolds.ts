@@ -3,6 +3,7 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -33,7 +34,8 @@ type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
-export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
+export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
+export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */

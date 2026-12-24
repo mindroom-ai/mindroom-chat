@@ -12,7 +12,7 @@ import {
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router-dom';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import Linkify from 'linkify-react';
@@ -27,7 +27,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { testMatrixTo } from '../matrix/matrix-to';
-import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { CheckIcon, CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { stripBidiControls } from '../rich-text/linkDestination';
@@ -50,12 +50,15 @@ import {
 } from './html/react-custom-html-parser';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
+import { getRenderableLongTextSource } from './content/renderableLongText';
+import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
 import { InlineAction } from '../ui/kit/InlineAction';
 import * as css from './TriggerWakeMarker.css';
 
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
 const COPIED_FEEDBACK_MS = 2000;
+const NO_CONTENT: Record<string, unknown> = {};
 
 const PROMPT_INLINE_RULES = [BoldRule, ItalicRule1, ItalicRule2, StrikeRule, LinkRule, EscapeRule];
 
@@ -220,11 +223,44 @@ const describeSource = (wake: TriggerWakeInfo): string | undefined => {
   return wake.sourceType ?? wake.kind;
 };
 
-/**
- * Quiet 1-line marker for a MindRoom reactive or direct external trigger wake event.
- * Expands in place to show trigger metadata, prompt text, and optional JSON event payload.
- */
-export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) {
+export const triggerWakeNameKey = (kind: string | undefined) => {
+  switch (kind?.split('.')[0]) {
+    case 'github_pr':
+      return `${KEY}.pullRequestUpdate`;
+    case 'webhook':
+      return 'roomTriggers.kind.webhook';
+    case 'room_message':
+      return 'roomTriggers.kind.room_message';
+    case 'external_event':
+      return 'roomTriggers.kind.external_event';
+    case 'thread_tag':
+      return 'roomTriggers.kind.thread_tag';
+    case 'script_check':
+      return 'roomTriggers.kind.script_check';
+    case 'heartbeat':
+      return `${KEY}.heartbeat`;
+    default:
+      return undefined;
+  }
+};
+
+export function TriggerWakeDetails({
+  wake: preview,
+  ts,
+  roomId,
+  id,
+  event,
+}: TriggerWakeMarkerProps & { id?: string; event?: MatrixEvent }) {
+  // A folded wake has not been through the normal message renderer's long-text hydration.
+  const content = event?.getContent<Record<string, unknown>>() ?? NO_CONTENT;
+  const longTextSource = getRenderableLongTextSource(content, true, event);
+  const resolved = useResolvedMessageContent({
+    outerContent: content,
+    content: longTextSource?.previewContent ?? content,
+    longTextSource,
+    fromMindroomAgent: true,
+  });
+  const wake = (longTextSource && readTriggerWake(resolved.content)) || preview;
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
@@ -232,14 +268,10 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
   const currentRoom = useRoomOptionally();
   const inRouter = useInRouterContext();
   const store = useStore();
-  const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const panelId = useId();
-
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
-  const summary = summaryParts(wake);
   const source = describeSource(wake);
   const { triggerId } = wake;
   const metaItems: ReactNode[] = [];
@@ -291,6 +323,60 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
   };
 
   return (
+    <div id={id} className={css.Panel} data-trigger-wake-details="true">
+      <div className={css.PanelHeader}>
+        {metaItems.length > 0 && (
+          <Text as="span" size="T200" priority="400" className={css.Meta}>
+            {metaItems.map((item, index) => (
+              <Fragment key={index}>
+                {index > 0 ? ' · ' : null}
+                {item}
+              </Fragment>
+            ))}
+          </Text>
+        )}
+        {/* eslint-disable-next-line mindroom/no-raw-button -- The metadata copy target retains its own reach beside the wrapping trigger label. */}
+        <button
+          type="button"
+          className={css.CopyButton}
+          aria-label={copyLabel}
+          title={copyLabel}
+          onClick={(event) => void handleCopy(event)}
+        >
+          {copied ? <CheckIcon /> : <CopyIcon />}
+        </button>
+      </div>
+      {promptText &&
+        (client && inRouter ? (
+          <ConnectedTriggerWakePrompt text={promptText} client={client} roomId={roomId} />
+        ) : (
+          <TriggerWakePromptBody text={promptText} />
+        ))}
+      {wake.eventJson && (
+        <pre
+          className={css.Payload}
+          dir="ltr"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
+          role="region"
+          aria-label={t(`${KEY}.payloadLabel`)}
+        >
+          {revealDirectionControls(wake.eventJson)}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** A quiet marker for a wake that still has its own timeline row. */
+export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
+  const { wake } = props;
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+  const nameKey = triggerWakeNameKey(wake.kind);
+  const summary = nameKey ? [] : summaryParts(wake);
+  return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
       {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
       <button
@@ -303,7 +389,9 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
       >
         <IconBolt size={14} aria-hidden />
         <Text as="span" size="T200" className={css.Title}>
-          {t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)}
+          {nameKey
+            ? t(nameKey)
+            : t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)}
         </Text>
         {summary.length > 0 && (
           <Text as="span" size="T200" className={css.Summary}>
@@ -317,50 +405,7 @@ export function TriggerWakeMarker({ wake, ts, roomId }: TriggerWakeMarkerProps) 
         )}
         <Icon size="50" src={expanded ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
       </button>
-      {expanded && (
-        <div id={panelId} className={css.Panel} data-trigger-wake-details="true">
-          <div className={css.PanelHeader}>
-            {metaItems.length > 0 && (
-              <Text as="span" size="T200" priority="400" className={css.Meta}>
-                {metaItems.map((item, index) => (
-                  <Fragment key={index}>
-                    {index > 0 ? ' · ' : null}
-                    {item}
-                  </Fragment>
-                ))}
-              </Text>
-            )}
-            {/* eslint-disable-next-line mindroom/no-raw-button -- The metadata copy target retains its own reach beside the wrapping trigger label. */}
-            <button
-              type="button"
-              className={css.CopyButton}
-              aria-label={copyLabel}
-              title={copyLabel}
-              onClick={(event) => void handleCopy(event)}
-            >
-              {copied ? <CheckIcon /> : <CopyIcon />}
-            </button>
-          </div>
-          {promptText &&
-            (client && inRouter ? (
-              <ConnectedTriggerWakePrompt text={promptText} client={client} roomId={roomId} />
-            ) : (
-              <TriggerWakePromptBody text={promptText} />
-            ))}
-          {wake.eventJson && (
-            <pre
-              className={css.Payload}
-              dir="ltr"
-              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-              tabIndex={0}
-              role="region"
-              aria-label={t(`${KEY}.payloadLabel`)}
-            >
-              {revealDirectionControls(wake.eventJson)}
-            </pre>
-          )}
-        </div>
-      )}
+      {expanded && <TriggerWakeDetails {...props} id={panelId} />}
     </div>
   );
 }

@@ -17,6 +17,8 @@ import {
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { matchesEnum } from '../lib/matchesEnum';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { readTriggerWake } from '../matrix/protocol/triggerWake';
 import {
   isSilentScheduledEvent,
   isSilentRunAuditCandidate,
@@ -25,7 +27,12 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
+import {
+  planSilentRunFolds,
+  projectRoomRows,
+  viewMembershipFolds,
+  type FoldedSilentRun,
+} from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
@@ -358,25 +365,64 @@ export const projectThreadSilentRuns = (
   forkEnd: MatrixEvent | undefined,
   ignored: ReadonlySet<string>,
   room: Room,
-  showHiddenEvents = false
+  showHiddenEvents = false,
+  prefixLength = 0
 ) => {
-  const ordinary = rows.filter((event) => !isSilentScheduledEvent(event, room));
-  const rootAt = ordinary.findIndex((event) => event.getId() === rootId);
-  const auditEvents = runs.filter(
-    (event) =>
-      !ignored.has(event.getSender() ?? '') &&
-      !!readSilentRun(event) &&
-      (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0)
-  );
+  const ownStart = Math.max(prefixLength, rows.findIndex((event) => event.getId() === rootId) + 1);
+  const ownRows = rows.slice(ownStart).filter((event) => !isSilentScheduledEvent(event, room));
+  const isSkipped = (event: MatrixEvent) =>
+    ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
+  const ownById = new Map(ownRows.map((event) => [event.getId(), event]));
+  const absorbed = new Map<string, string>();
+  const wakes = new Map<string, FoldedSilentRun['wake']>();
+  const trusted = (event: MatrixEvent) =>
+    event.getRoomId() === room.roomId &&
+    isTrustedMindroomAgent(event.getSender(), room.myUserId, room);
+  const auditEvents = runs.filter((event) => {
+    const run = readSilentRun(event);
+    if (
+      !run ||
+      isSkipped(event) ||
+      (forkEnd && compareThreadRenderOrder(event, forkEnd, rootId) >= 0)
+    )
+      return false;
+    const trigger = ownById.get(run.triggerEventId);
+    if (
+      trigger &&
+      !absorbed.has(run.triggerEventId) &&
+      matchesEnum(trigger.getType(), EventType.RoomMessage) &&
+      trigger.getStateKey() === undefined &&
+      !trigger.isRedacted() &&
+      !isSkipped(trigger) &&
+      trusted(event) &&
+      trusted(trigger)
+    ) {
+      const info = readTriggerWake(trigger.getContent<Record<string, unknown>>());
+      if (info) {
+        absorbed.set(run.triggerEventId, run.id);
+        wakes.set(run.id, { info, event: trigger });
+      }
+    }
+    return true;
+  });
   const events = [
-    ...ordinary.slice(0, rootAt + 1),
-    ...ordinary
-      .slice(rootAt + 1)
+    ...rows.slice(0, ownStart).filter((event) => !isSilentScheduledEvent(event, room)),
+    ...ownRows
+      .filter((event) => !absorbed.has(event.getId() ?? ''))
       .concat(auditEvents)
       .sort(compareThreadRenderOrder),
   ];
-  const isSkipped = (event: MatrixEvent) =>
-    ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
-  const view = viewMembershipFolds([], () => false, planSilentRunFolds(events, isSkipped));
-  return { ...projectRoomRows(events, [], view), view };
+  const folds = planSilentRunFolds(events, isSkipped).map((fold) => ({
+    ...fold,
+    runs: fold.runs.map((run) => ({ ...run, wake: wakes.get(run.id) })),
+  }));
+  const view = viewMembershipFolds([], () => false, folds);
+  const projection = projectRoomRows(events, [], view);
+  const foldedRows = new Map(projection.foldedRows);
+  // A wake can belong to a later fold even when a visible message separates it from the run.
+  absorbed.forEach((runId, triggerId) => {
+    const row = foldedRows.get(runId);
+    if (row !== undefined) foldedRows.set(triggerId, row);
+  });
+  return { ...projection, foldedRows, view };
 };

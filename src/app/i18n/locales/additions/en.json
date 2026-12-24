@@ -2160,6 +2160,8 @@
         "recoveredTitle": "Trigger recovered"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pull request update",
+        "heartbeat": "Heartbeat",
         "triggered": "Triggered",
         "webhook": "Webhook",
         "triggerLabel": "Trigger {{id}}",
@@ -2194,9 +2196,14 @@
         "hide_other": "Hide {{count}} messages"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} silent run",
+        "checksOnce": "Checked once",
+        "checks_one": "Checked {{count, number}} time",
+        "checks_other": "Checked {{count, number}} times",
+        "updates_one": "Checked {{count, number}} update",
+        "updates_other": "Checked {{count, number}} updates",
+        "nothingToReport": "nothing to report",
+        "last": "last <time/>",
         "errors_one": "{{count, number}} tool error",
-        "checks_other": "{{count, number}} silent runs",
         "errors_other": "{{count, number}} tool errors",
         "showAll": "Show all {{count, number}} runs",
         "noReport": "No reply",

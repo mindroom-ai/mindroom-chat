@@ -2128,6 +2128,8 @@
         "recoveredTitle": "觸發器已恢復"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "合併請求更新",
+        "heartbeat": "心跳訊號",
         "triggered": "已觸發",
         "webhook": "Webhook",
         "triggerLabel": "觸發器 {{id}}",
@@ -2158,7 +2160,11 @@
         "hide_other": "隱藏 {{count}} 則訊息"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} 次靜默執行",
+        "checksOnce": "已檢查一次",
+        "checks_other": "已檢查 {{count, number}} 次",
+        "updates_other": "已檢查 {{count, number}} 項更新",
+        "nothingToReport": "沒有需要回報的事項",
+        "last": "上次檢查 <time/>",
         "errors_other": "{{count, number}} 個工具錯誤",
         "showAll": "顯示全部 {{count, number}} 次執行",
         "noReport": "無回覆",

@@ -2160,6 +2160,8 @@
         "recoveredTitle": "ट्रिगर फिर से काम कर रहा है"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "पुल रिक्वेस्ट का अपडेट",
+        "heartbeat": "हार्टबीट",
         "triggered": "ट्रिगर किया गया",
         "webhook": "वेबहुक",
         "triggerLabel": "ट्रिगर {{id}}",
@@ -2194,9 +2196,14 @@
         "hide_other": "{{count}} संदेश छिपाएँ"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} मौन रन",
+        "checksOnce": "एक बार जाँच की गई",
+        "checks_one": "{{count, number}} बार जाँच की गई",
+        "checks_other": "{{count, number}} बार जाँच की गई",
+        "updates_one": "{{count, number}} अपडेट की जाँच की गई",
+        "updates_other": "{{count, number}} अपडेट की जाँच की गई",
+        "nothingToReport": "बताने के लिए कुछ नहीं",
+        "last": "पिछली जाँच <time/>",
         "errors_one": "{{count, number}} टूल त्रुटि",
-        "checks_other": "{{count, number}} मौन रन",
         "errors_other": "{{count, number}} टूल त्रुटियाँ",
         "showAll": "सभी {{count, number}} रन दिखाएँ",
         "noReport": "कोई उत्तर नहीं",

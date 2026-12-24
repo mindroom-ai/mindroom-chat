@@ -2192,6 +2192,8 @@
         "recoveredTitle": "El activador vuelve a funcionar"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Actualización de solicitud de cambios",
+        "heartbeat": "Señal de actividad",
         "triggered": "Activado",
         "webhook": "Webhook",
         "triggerLabel": "Activador {{id}}",
@@ -2230,11 +2232,17 @@
         "hide_other": "Ocultar {{count}} mensajes"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} ejecuciones silenciosas",
+        "checksOnce": "Se comprobó una vez",
+        "checks_many": "Se comprobó {{count, number}} veces",
+        "checks_one": "Se comprobó {{count, number}} vez",
+        "checks_other": "Se comprobó {{count, number}} veces",
+        "updates_many": "Se comprobaron {{count, number}} actualizaciones",
+        "updates_one": "Se comprobó {{count, number}} actualización",
+        "updates_other": "Se comprobaron {{count, number}} actualizaciones",
+        "nothingToReport": "nada que informar",
+        "last": "última comprobación: <time/>",
         "errors_many": "{{count, number}} errores de herramienta",
-        "checks_one": "{{count, number}} ejecución silenciosa",
         "errors_one": "{{count, number}} error de herramienta",
-        "checks_other": "{{count, number}} ejecuciones silenciosas",
         "errors_other": "{{count, number}} errores de herramienta",
         "showAll": "Mostrar las {{count, number}} ejecuciones",
         "noReport": "Sin respuesta",

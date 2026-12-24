@@ -2192,6 +2192,8 @@
         "recoveredTitle": "Gatilho voltou a funcionar"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Atualização de pull request",
+        "heartbeat": "Sinal de atividade",
         "triggered": "Acionado",
         "webhook": "Webhook",
         "triggerLabel": "Gatilho {{id}}",
@@ -2230,11 +2232,17 @@
         "hide_other": "Ocultar {{count}} mensagens"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} execuções silenciosas",
+        "checksOnce": "Verificado uma vez",
+        "checks_many": "Verificado {{count, number}} vezes",
+        "checks_one": "Verificado {{count, number}} vez",
+        "checks_other": "Verificado {{count, number}} vezes",
+        "updates_many": "{{count, number}} atualizações verificadas",
+        "updates_one": "{{count, number}} atualização verificada",
+        "updates_other": "{{count, number}} atualizações verificadas",
+        "nothingToReport": "nada a relatar",
+        "last": "última verificação: <time/>",
         "errors_many": "{{count, number}} erros de ferramentas",
-        "checks_one": "{{count, number}} execução silenciosa",
         "errors_one": "{{count, number}} erro de ferramenta",
-        "checks_other": "{{count, number}} execuções silenciosas",
         "errors_other": "{{count, number}} erros de ferramentas",
         "showAll": "Mostrar todas as {{count, number}} execuções",
         "noReport": "Sem resposta",

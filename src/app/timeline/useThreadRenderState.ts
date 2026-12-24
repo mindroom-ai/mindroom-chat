@@ -512,10 +512,11 @@ export const useThreadRenderState = ({
             forkEnd,
             ignoredUsersSet,
             room,
-            showHiddenEvents
+            showHiddenEvents,
+            prefixLength
           )
         : undefined,
-    [events, forkEnd, ignoredUsersSet, room, runs, showHiddenEvents, threadId]
+    [events, forkEnd, ignoredUsersSet, prefixLength, room, runs, showHiddenEvents, threadId]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(

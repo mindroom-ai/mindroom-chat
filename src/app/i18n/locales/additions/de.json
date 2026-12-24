@@ -2160,6 +2160,8 @@
         "recoveredTitle": "Auslöser funktioniert wieder"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pull-Request-Update",
+        "heartbeat": "Lebenszeichen",
         "triggered": "Ausgelöst",
         "webhook": "Webhook",
         "triggerLabel": "Auslöser {{id}}",
@@ -2194,9 +2196,14 @@
         "hide_other": "{{count}} Nachrichten ausblenden"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} stiller Lauf",
+        "checksOnce": "Einmal geprüft",
+        "checks_one": "{{count, number}} Mal geprüft",
+        "checks_other": "{{count, number}} Mal geprüft",
+        "updates_one": "{{count, number}} Update geprüft",
+        "updates_other": "{{count, number}} Updates geprüft",
+        "nothingToReport": "nichts zu melden",
+        "last": "zuletzt <time/>",
         "errors_one": "{{count, number}} Toolfehler",
-        "checks_other": "{{count, number}} stille Läufe",
         "errors_other": "{{count, number}} Toolfehler",
         "showAll": "Alle {{count, number}} Läufe anzeigen",
         "noReport": "Keine Antwort",

@@ -13,6 +13,8 @@ type TimeProps = {
   ts: number;
   /** Only the time of day, for compact rows. */
   compact?: boolean;
+  /** Include the day label on today's timestamps too. */
+  showToday?: boolean;
   /** In a phone reading header, keep the clock clear of the date and stack any duration below. */
   stacked?: boolean;
   hour24Clock?: boolean;
@@ -63,6 +65,7 @@ export const Time = as<'time', TimeProps>(
     {
       ts,
       compact,
+      showToday,
       stacked = false,
       hour24Clock = false,
       dateFormatString = 'D MMM YYYY',
@@ -103,7 +106,8 @@ export const Time = as<'time', TimeProps>(
     const dateOf = (at: number) => localDigits(dayjs(at).format(dateFormatString), language);
     const stamp = (at: number) =>
       `${dateOf(at)} ${timeHourMinuteSecond(at, hour24Clock, language)}`;
-    const showDate = !compact && !today(ts);
+    const isToday = today(ts);
+    const showDate = !compact && !isToday;
     const wasYesterday = showDate && yesterday(ts);
     const date = showDate && !wasYesterday ? dateOf(ts) : undefined;
     const readingDate =
@@ -124,6 +128,8 @@ export const Time = as<'time', TimeProps>(
           </span>
         </span>
       );
+    } else if (showToday && isToday) {
+      label = `${t('mindroomUi.threads.mindroomRoomTimeline.today')} ${time}`;
     } else if (wasYesterday) {
       label = t('sharedUi.time.yesterdayValue1', { value1: time });
     } else if (date) {

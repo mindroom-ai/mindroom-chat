@@ -2192,6 +2192,8 @@
         "recoveredTitle": "Déclencheur de nouveau opérationnel"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Mise à jour de la demande de fusion",
+        "heartbeat": "Signal de présence",
         "triggered": "Déclenché",
         "webhook": "Webhook",
         "triggerLabel": "Déclencheur {{id}}",
@@ -2230,11 +2232,17 @@
         "hide_other": "Masquer {{count}} messages"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} exécutions silencieuses",
+        "checksOnce": "Vérifié une fois",
+        "checks_many": "Vérifié {{count, number}} fois",
+        "checks_one": "Vérifié {{count, number}} fois",
+        "checks_other": "Vérifié {{count, number}} fois",
+        "updates_many": "{{count, number}} mises à jour vérifiées",
+        "updates_one": "{{count, number}} mise à jour vérifiée",
+        "updates_other": "{{count, number}} mises à jour vérifiées",
+        "nothingToReport": "rien à signaler",
+        "last": "dernière vérification : <time/>",
         "errors_many": "{{count, number}} erreurs d’outil",
-        "checks_one": "{{count, number}} exécution silencieuse",
         "errors_one": "{{count, number}} erreur d’outil",
-        "checks_other": "{{count, number}} exécutions silencieuses",
         "errors_other": "{{count, number}} erreurs d’outil",
         "showAll": "Afficher les {{count, number}} exécutions",
         "noReport": "Pas de réponse",
