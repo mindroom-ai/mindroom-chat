@@ -143,6 +143,8 @@ test('finds the finished reply above the latest thread row and updates the card'
   const view = page.getByRole('button', { name: VIEW });
   await expect(active).toBeVisible();
   const before = await midTurn.evaluate((el) => el.getBoundingClientRect().top);
+  const pill = (await active.boundingBox())!;
+  expect(pill.y + pill.height, 'the pill stays clear of the last row').toBeLessThan(before);
   const finishId = await finish();
   await expect(view).toBeVisible();
   await expect(active).toHaveCount(0);

@@ -8,9 +8,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RoomEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { Icons, config } from 'folds';
-import * as css from './RoomTimeline.css';
-import * as overlay from '../ui/styles/RoomOverlay.css';
+import { Icons } from 'folds';
 import { getRoomUnreadInfo } from '../event-store/timeline/timelinePagination';
 import { getRoomUnreadAction, roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { useRoomUnread } from '../matrix/state/useUnread';
@@ -130,10 +128,7 @@ export const useMarkRoomAsRead = (
     setUnreadInfo(undefined);
   }, [handleMarkAsRead, setUnreadInfo]);
 
-/**
- * The centered Jump to Unread and Mark as Read pills under the room header.
- * Pills that do not fit side by side stack.
- */
+/** The Jump to Unread and Mark as Read pills, in `TopActions`. */
 export function UnreadActions({
   onJumpToUnread,
   onMarkAsRead,
@@ -143,11 +138,7 @@ export function UnreadActions({
 }) {
   const { t } = useTranslation();
   return (
-    <div
-      data-timeline-overlay="unread"
-      className={css.TimelineFloat({ position: 'Top', wrap: true })}
-      style={{ top: `calc(${overlay.controlsTopInset} + ${config.space.S300})` }}
-    >
+    <>
       <FloatingAction
         primary
         icon={Icons.MessageUnread}
@@ -161,6 +152,6 @@ export function UnreadActions({
           onSelect={onMarkAsRead}
         />
       )}
-    </div>
+    </>
   );
 }

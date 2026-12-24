@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
-import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
+import { jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { rowSpacingScale } from '../messages/layout/layout.css';
@@ -96,14 +96,6 @@ export const FloatingAction = style([
     },
   },
 ]);
-
-export const ReplyAboveFloat = style({
-  bottom: `calc(${footerInset} + ${config.space.S400})`,
-  flexDirection: 'column',
-  alignItems: 'center',
-  gap: config.space.S300,
-  selectors: { '&&': { pointerEvents: 'none' } },
-});
 
 export const ReplyAboveActions = style({
   display: 'flex',

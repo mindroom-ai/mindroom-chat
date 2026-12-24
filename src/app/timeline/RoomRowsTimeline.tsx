@@ -88,7 +88,7 @@ import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
-import { listTopSentinelStyle } from './RoomTimelineOverlays';
+import { listTopSentinelStyle, TopActions } from './RoomTimelineOverlays';
 import {
   TimelineViewport,
   roomExpectsVoiceAnswer,
@@ -1167,9 +1167,11 @@ export function RoomRowsTimeline({
       justifyContent={compactCards || latestAtTop ? 'Start' : 'End'}
       latestAtTop={latestAtTop}
       filterBar={state.filterBar}
-      unreadActions={
+      topActions={
         showJumpToUnread && (
-          <UnreadActions onJumpToUnread={handleJumpToUnread} onMarkAsRead={markRoomAsRead} />
+          <TopActions>
+            <UnreadActions onJumpToUnread={handleJumpToUnread} onMarkAsRead={markRoomAsRead} />
+          </TopActions>
         )
       }
       contentBottom={

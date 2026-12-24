@@ -150,6 +150,7 @@ import {
   ReplyAboveAction,
   ThreadLoadOlderLine,
   ThreadLoadingLines,
+  TopActions,
   threadViewStyle,
 } from './RoomTimelineOverlays';
 import {
@@ -1820,28 +1821,30 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       canvasPlacement={canvasPlacement}
       minimap={minimap}
       atBottom={atBottom}
-      replyAbove={
-        replyAbove.shown && (
-          <ReplyAboveAction
-            kind={replyAbove.shown.kind}
-            agent={
-              getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
-            }
-            focusFallback={scrollElement}
-            onView={() => {
-              const replyId = replyAbove.shown?.replyId;
-              if (!replyId) return;
-              replyAbove.clear();
-              void handleOpenEvent(replyId, true, (scrolled) => {
-                if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
-              });
-            }}
-            onDismiss={replyAbove.clear}
-          />
+      topActions={
+        (unreadJump.shown || replyAbove.shown) && (
+          <TopActions>
+            {unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />}
+            {replyAbove.shown && (
+              <ReplyAboveAction
+                kind={replyAbove.shown.kind}
+                agent={
+                  getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
+                }
+                focusFallback={scrollElement}
+                onView={() => {
+                  const replyId = replyAbove.shown?.replyId;
+                  if (!replyId) return;
+                  replyAbove.clear();
+                  void handleOpenEvent(replyId, true, (scrolled) => {
+                    if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
+                  });
+                }}
+                onDismiss={replyAbove.clear}
+              />
+            )}
+          </TopActions>
         )
-      }
-      unreadActions={
-        unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />
       }
       onJumpToLatest={() => {
         unreadJump.dismiss();
