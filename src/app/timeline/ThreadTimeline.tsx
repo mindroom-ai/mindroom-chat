@@ -112,6 +112,7 @@ import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import {
@@ -1415,6 +1416,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]
   );
+  const { runs } = useRoomActiveRuns(room);
+  const runningAgents = useMemo(
+    () => new Set(runs.filter((run) => run.threadId === threadId).map((run) => run.agentId)),
+    [runs, threadId]
+  );
   const replyAbove = useThreadReplyAbove({
     viewKey,
     enabled: !hideOpeningThreadRows && !forkAt && !restoring,
@@ -1431,6 +1437,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
+    runningAgents,
     displayOnlyEvent,
     // After landing on an unread reply, defer partial-visibility finish receipts until Latest
     // without hiding the reply-above affordance.

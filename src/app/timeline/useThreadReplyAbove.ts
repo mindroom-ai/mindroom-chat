@@ -51,6 +51,8 @@ type CandidateOptions = {
   indexOffset: number;
   isHidden: (event: MatrixEvent) => boolean;
   folds: ThreadTurnFoldView;
+  /** The agents that report a run in this thread now, as its card reads them (`useRoomActiveRuns`). */
+  runningAgents: ReadonlySet<string>;
 };
 
 /** Finishes to check for visibility, and streams with a later visible row, newest first. */
@@ -62,8 +64,11 @@ export const threadReplyAboveCandidates = ({
   indexOffset,
   isHidden,
   folds,
+  runningAgents,
 }: CandidateOptions): Candidate[] => {
   const anchors = new Map<string, number>();
+  // A reply whose agent stopped mid-run says it streams for good: a run writes the newest such reply.
+  const awaited = new Set(runningAgents);
   const candidates: Candidate[] = [];
   let newestBelow = -Infinity;
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -101,11 +106,12 @@ export const threadReplyAboveCandidates = ({
           canNotify: newestBelow !== -Infinity && finish.getTs() > newestBelow,
         });
       } else if (
-        newestBelow !== -Infinity &&
         !finish &&
+        awaited.has(senderId) &&
         isEventStreaming(event, getEventReactions(timelineSet, id), timelineSet)
       ) {
-        candidates.push({ ...base, kind: 'streaming' });
+        awaited.delete(senderId);
+        if (newestBelow !== -Infinity) candidates.push({ ...base, kind: 'streaming' });
       }
     }
     if (!folds.hiddenIds.has(id) && fold?.open !== false) {
@@ -135,6 +141,7 @@ export const useThreadReplyAbove = ({
   indexOffset,
   isHidden,
   folds,
+  runningAgents,
   displayOnlyEvent,
   canReadFinish,
   onVisibleFinish,
@@ -172,9 +179,10 @@ export const useThreadReplyAbove = ({
             indexOffset,
             isHidden,
             folds,
+            runningAgents,
           })
         : [],
-    [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds]
+    [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds, runningAgents]
   );
   const { receiptEvents, finishByReply } = useMemo(() => {
     const byReply = new Map<string, MatrixEvent>();

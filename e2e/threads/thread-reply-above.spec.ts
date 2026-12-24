@@ -3,9 +3,11 @@ import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER as HS, registerDisposableUser } from '../helpers/disposableAccounts';
 import {
+  allowActiveRunsState,
   createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
+  publishActiveRuns,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -38,6 +40,7 @@ const setup = async (page: Page) => {
     invite: [agent.userId],
   });
   await joinRoom(HS, agent.accessToken, roomId);
+  await allowActiveRunsState(HS, reader.accessToken, roomId);
   const send = (token: string, body: string, extra = {}) =>
     sendRoomMessage(HS, token, roomId, { msgtype: 'm.text', body, ...extra });
   const rootId = await send(reader.accessToken, 'Can we ship the sample release?');
@@ -53,6 +56,7 @@ const setup = async (page: Page) => {
     ...inThread,
     'io.mindroom.stream_status': 'streaming',
   });
+  await publishActiveRuns(HS, agent, roomId, [rootId]);
   // Put the streamed reply outside both the virtual window and Activity’s 40-reply window.
   for (let i = 1; i <= 41; i += 1) {
     await send(

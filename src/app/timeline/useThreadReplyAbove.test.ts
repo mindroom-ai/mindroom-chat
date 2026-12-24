@@ -21,13 +21,14 @@ import { threadReplyAboveCandidates, useThreadReplyAbove } from './useThreadRepl
 
 const VIEWER = '@reader:example.org';
 const ROOM_ID = '!reply-above:example.org';
+const AGENT = '@mindroom_scout:example.org';
 
 const event = (id: string, ts: number, content = {}) =>
   new MatrixEvent({
     type: 'm.room.message',
     event_id: id,
     room_id: ROOM_ID,
-    sender: '@mindroom_scout:example.org',
+    sender: AGENT,
     origin_server_ts: ts,
     content: {
       msgtype: 'm.text',
@@ -53,6 +54,7 @@ const options = {
   } as unknown as EventTimelineSet,
   isHidden: (row: MatrixEvent) => row.getId() === '$plugin-hidden',
   folds: EMPTY_TURN_FOLD_VIEW,
+  runningAgents: new Set([AGENT]),
 };
 
 const stream = () => event('$reply', 100, { 'io.mindroom.stream_status': 'streaming' });
@@ -180,6 +182,17 @@ describe('a reply above newer rows', () => {
     const [candidate] = candidates(reply, mid, newer);
     expect(candidate).toMatchObject({ canNotify: false, ts: 120 });
     expect(candidate && 'finish' in candidate && candidate.finish.getId()).toBe('$finish');
+  });
+
+  it('names a streaming reply only while its agent reports a run, and only its newest one', () => {
+    const newer = event('$newer', 105, { 'io.mindroom.stream_status': 'streaming' });
+    const candidates = (runningAgents: ReadonlySet<string>, ...events: MatrixEvent[]) =>
+      threadReplyAboveCandidates({ ...options, runningAgents, events });
+    expect(candidates(new Set(), stream(), mid)).toEqual([]);
+    const running = new Set([AGENT]);
+    expect(candidates(running, stream(), newer, mid)).toMatchObject([{ replyId: '$newer' }]);
+    // The newest one is the last row, in view: the older one is a leftover.
+    expect(candidates(running, stream(), newer)).toEqual([]);
   });
 
   it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
