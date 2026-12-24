@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useState } from 'react';
-import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, Direction, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
 import {
@@ -30,7 +30,7 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const roomId = '!room:example.org';
   const userId = '@agent:example.org';
-  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId);
   const relations = vi
     .spyOn(mx, 'relations')
@@ -78,12 +78,16 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   );
 });
 
-it.each(['remote-only', 'cached'])(
-  'repairs a %s detached streaming placeholder',
-  async (source) => {
+it.each([
+  ['remote-only', false],
+  ['cached', false],
+  ['cached', true],
+] as const)(
+  'repairs a %s detached streaming placeholder (redacted: %s)',
+  async (source, redacted) => {
     const roomId = '!room:example.org';
     const userId = '@agent:example.org';
-    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room(roomId, mx, userId);
     const raw = {
       event_id: '$detached',
@@ -92,7 +96,14 @@ it.each(['remote-only', 'cached'])(
       origin_server_ts: 100,
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'Thinking…' },
+      unsigned: {},
     };
+    mx.store.storeRoom(room);
+    const map = mx.getEventMapper();
+    const surfaceCopy = map(structuredClone(raw));
+    const listedCopy = map(structuredClone(raw));
+    const announced = vi.fn<(event: MatrixEvent) => void>();
+    room.on(MatrixEventEvent.BeforeRedaction, announced);
     const request = vi
       .spyOn(mx, 'createMessagesRequest')
       .mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
@@ -109,22 +120,38 @@ it.each(['remote-only', 'cached'])(
     const [root] = getRoomStandaloneRoots(room);
     expect(root?.getId()).toBe(raw.event_id);
     const completed = { msgtype: 'm.text', body: 'Sample completed result' };
-    vi.spyOn(mx, 'relations').mockResolvedValue({
-      originalEvent: null,
-      nextBatch: null,
-      prevBatch: null,
-      events: [
-        new MatrixEvent({
-          ...raw,
-          event_id: '$completed',
-          origin_server_ts: 200,
-          content: {
-            ...completed,
-            'm.new_content': completed,
-            'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
-          },
-        }),
-      ],
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(
+      redacted
+        ? {
+            ...raw,
+            content: {},
+            unsigned: {
+              redacted_because: {
+                ...raw,
+                event_id: '$redaction',
+                type: 'm.room.redaction',
+                content: {},
+                redacts: raw.event_id,
+              },
+            },
+          }
+        : raw
+    );
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+      chunk: redacted
+        ? []
+        : [
+            {
+              ...raw,
+              event_id: '$completed',
+              origin_server_ts: 200,
+              content: {
+                ...completed,
+                'm.new_content': completed,
+                'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
+              },
+            },
+          ],
     });
     const persist = vi.fn();
     const options = {
@@ -132,8 +159,8 @@ it.each(['remote-only', 'cached'])(
       room,
       enabled: true,
       overviewThreadRootIds: [raw.event_id],
-      roomSurfaceEventEntries: [],
-      roomThreadListThreads: [],
+      roomSurfaceEventEntries: redacted ? [{ event: surfaceCopy }] : [],
+      roomThreadListThreads: redacted ? [{ id: raw.event_id, rootEvent: listedCopy }] : [],
       beginRoomCacheWrite: () => persist,
     };
     const Harness = () => {
@@ -149,8 +176,17 @@ it.each(['remote-only', 'cached'])(
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    expect(renderer?.root.findByType('output').children).toEqual(['Sample completed result']);
-    if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
+    expect(renderer?.root.findByType('output').children).toEqual([
+      redacted ? 'undefined' : 'Sample completed result',
+    ]);
+    expect(root?.isRedacted()).toBe(redacted);
+    if (redacted) {
+      expect(surfaceCopy.isRedacted()).toBe(true);
+      expect(listedCopy.isRedacted()).toBe(true);
+      expect(announced).toHaveBeenCalledOnce();
+      expect(announced.mock.calls[0]?.[0]).toBe(root);
+      expect(persist).toHaveBeenCalledExactlyOnceWith([surfaceCopy, root, listedCopy]);
+    } else if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
     else expect(persist).not.toHaveBeenCalled();
   }
 );
