@@ -203,13 +203,15 @@ describe('CommandPaletteRenderer', () => {
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
   });
 
-  it('pins the sheet to the bottom on mobile and closes from its header', () => {
+  it('sizes the mobile sheet from its layer, not the viewport, and closes from its header', () => {
     screenSizeState.value = 'Mobile';
     const store = renderRenderer('all');
     const { style, parentElement: frame } = shell();
-    expect(style.height).toBe('min(85svh, 700px)');
+    // Viewport units change at different moments while the keyboard opens.
+    expect(`${style.cssText} ${frame?.style.cssText}`).not.toMatch(/\d[sdl]?vh/);
     expect(style.width).toBe('100vw');
-    expect(frame?.style.blockSize).toBe('100dvh');
+    expect(frame?.style.blockSize).toBe('100%');
+    expect(frame?.closest('[data-fill-frame]')).not.toBeNull();
     expect(frame?.style.justifyContent).toBe('flex-end');
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Close command palette' }));
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
