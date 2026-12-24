@@ -74,7 +74,8 @@ export const applyEditBackfillRedaction = (
   if (!original || !id || original.getId() !== id) return false;
   const cause = original.getUnsigned().redacted_because;
   const local = original.localRedactionEvent();
-  if (!cause || (local && local.getId() === cause.event_id)) return false;
+  // The local marker shares the echo object, even after the send response assigns a server ID.
+  if (!cause || cause === local?.event) return false;
 
   const redaction = mapEventDetached(room, mx.getEventMapper({ decrypt: false }), cause);
   // A pending delete already sets isRedacted(), so the mapper only merged the server marker.

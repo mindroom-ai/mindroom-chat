@@ -633,6 +633,7 @@ it.each([
   'redacted live',
   'redacted cache only',
   'redacted with a pending local delete',
+  'local delete already sent, echo missed',
   'unredacted',
   'pending redaction',
   'wrong ID',
@@ -690,15 +691,28 @@ it.each([
     const stopCounts = keepThreadReplyCounts(mx);
     const pendingRedaction = map({ ...redactedBecause, event_id: '~pending-redaction' });
     pendingRedaction.setStatus(EventStatus.SENDING);
-    if (result === 'pending redaction' || result === 'redacted with a pending local delete')
+    const sent = result === 'local delete already sent, echo missed';
+    if (
+      sent ||
+      result === 'pending redaction' ||
+      result === 'redacted with a pending local delete'
+    ) {
       live.markLocallyRedacted(pendingRedaction);
+      expect(live.getUnsigned().redacted_because).toBe(pendingRedaction.event);
+    }
+    if (sent) {
+      // The send response updates the local event's ID in place, before its sync echo arrives.
+      pendingRedaction.setStatus(EventStatus.SENT);
+      pendingRedaction.replaceLocalEventId(redactedBecause.event_id);
+      expect(live.getUnsigned().redacted_because?.event_id).toBe(redactedBecause.event_id);
+    }
     const original = ['unredacted', 'pending redaction'].includes(result)
       ? structuredClone(replies[0]!)
       : {
           ...structuredClone(replies[0]!),
           event_id: result === 'wrong ID' ? '$other' : REPLY,
           content: {},
-          unsigned: { redacted_because: redactedBecause },
+          unsigned: { redacted_because: structuredClone(redactedBecause) },
         };
     const fetchedOriginal = vi
       .spyOn(mx, 'fetchRoomEvent')
@@ -725,7 +739,7 @@ it.each([
       });
       expect(fetchedOriginal).toHaveBeenCalledOnce();
       expect(fetchedRelations).toHaveBeenCalledOnce();
-      if (!result.startsWith('redacted')) {
+      if (!sent && !result.startsWith('redacted')) {
         if (result === 'pending redaction') {
           expect(live.localRedactionEvent()).toBe(pendingRedaction);
           expect(live.unmarkLocallyRedacted()).toBe(true);
