@@ -485,7 +485,8 @@ enum MeetingBleedTests {
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_410)!
         buffer.frameLength = 4_410
         for i in 0..<4_410 { buffer.floatChannelData![0][i] = 0.125 }
-        let start = AVAudioTime.hostTime(forSeconds: 50), epoch = AVAudioTime.seconds(forHostTime: start)
+        // Audio host times lie in the past, also on a Mac that has just booted.
+        let start = host, epoch = AVAudioTime.seconds(forHostTime: start)
         var converted = 0, assembled = 0, finishing = false, tail = 0
         source.observePCM = { pcm, time in
             precondition(abs(time! - epoch - Double(converted) / 16_000) < 1e-6)

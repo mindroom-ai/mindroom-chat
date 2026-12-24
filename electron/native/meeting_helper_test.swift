@@ -294,7 +294,8 @@ struct MeetingHelperTests {
         precondition(speaking.scope(app) == [10] && muted.scope(app) == [10]) // Playback remains scoped while muted.
         let watched = MeetingSession(app: app, destination: destination, manual: false, usingMic: speaking.usingMic(app) == true)
         let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app) == true)
-        let start = ProcessInfo.processInfo.systemUptime
+        // Whole seconds: a fractional start can round an exact time limit just below it.
+        let start = ProcessInfo.processInfo.systemUptime.rounded(.up)
         var episodes = MeetingEpisodes()
         episodes.configure(.init(enabled: true, destinations: [destination]), idle: true)
         episodes.update(users: speaking.micUsers, now: start - 3)
