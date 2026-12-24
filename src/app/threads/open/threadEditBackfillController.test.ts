@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createClient, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventStatus, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
@@ -620,8 +620,17 @@ const redactedBecause = {
   unsigned: {},
 };
 
-it.each(['redacted', 'redacted live', 'unredacted', 'wrong ID', 'missing', 'error'])(
-  'handles a %s original in the SDK relations response',
+it.each([
+  'redacted',
+  'redacted live',
+  'redacted reused marker',
+  'unredacted',
+  'pending redaction',
+  'wrong ID',
+  'missing',
+  'error',
+])(
+  'handles a %s original in edit backfill without committing a pending local redaction',
   async (result) => {
     const sessionId = 'edit-backfill-tombstone';
     const mx = createClient({ baseUrl: 'https://example.org', userId: SENDER });
@@ -647,17 +656,22 @@ it.each(['redacted', 'redacted live', 'unredacted', 'wrong ID', 'missing', 'erro
     expect(getThreadStreamingReplies(room, THREAD)).toEqual([live]);
 
     // Model an instance whose unsigned data was merged before its body was pruned.
-    if (result === 'redacted' || result === 'unredacted')
+    if (result === 'redacted' || result === 'redacted reused marker')
       live.setUnsigned({ redacted_because: redactedBecause });
-    const original =
-      result === 'unredacted'
-        ? structuredClone(originalReply)
-        : {
-            ...structuredClone(originalReply),
-            event_id: result === 'wrong ID' ? '$other' : REPLY,
-            content: {},
-            unsigned: { redacted_because: redactedBecause },
-          };
+    const pendingRedaction = new MatrixEvent({
+      ...redactedBecause,
+      event_id: '~pending-redaction',
+    });
+    pendingRedaction.setStatus(EventStatus.SENDING);
+    if (result === 'pending redaction') live.markLocallyRedacted(pendingRedaction);
+    const original = ['unredacted', 'redacted reused marker', 'pending redaction'].includes(result)
+      ? structuredClone(originalReply)
+      : {
+          ...structuredClone(originalReply),
+          event_id: result === 'wrong ID' ? '$other' : REPLY,
+          content: {},
+          unsigned: { redacted_because: redactedBecause },
+        };
     const fetchedOriginal = vi
       .spyOn(mx, 'fetchRoomEvent')
       .mockResolvedValue(result === 'missing' ? (null as never) : original);
@@ -679,6 +693,13 @@ it.each(['redacted', 'redacted live', 'unredacted', 'wrong ID', 'missing', 'erro
       expect(fetchedOriginal).toHaveBeenCalledOnce();
       expect(fetchedRelations).toHaveBeenCalledOnce();
       if (!result.startsWith('redacted')) {
+        if (result === 'pending redaction') {
+          expect(live.localRedactionEvent()).toBe(pendingRedaction);
+          expect(live.unmarkLocallyRedacted()).toBe(true);
+          expect(live.isRedacted()).toBe(false);
+          const cached = await loadCachedThreadEvent(sessionId, ROOM, THREAD, REPLY);
+          expect(cached?.unsigned?.redacted_because).toBeUndefined();
+        }
         expect(rendered.getContent().body).toBe('Thinking...');
         expect(live.getContent().body).toBe('Thinking...');
         expect(announced).not.toHaveBeenCalled();

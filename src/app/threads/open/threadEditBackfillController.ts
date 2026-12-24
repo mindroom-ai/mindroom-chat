@@ -207,7 +207,7 @@ export const useThreadEditBackfillController = ({
           // after a successful makeReplaced — the edit lives in
           // replacingEvent() — so the gate would otherwise loop forever).
           try {
-            if (applyEditBackfillRedaction(mx, room, [mEvent], relData?.originalEventRaw)) {
+            if (applyEditBackfillRedaction(mx, room, [mEvent], relData?.originalEvent)) {
               updatedCount += 1;
               continue;
             }

@@ -109,7 +109,7 @@ export const useCompactRootEditBackfillController = ({
             continue;
           }
 
-          if (applyEditBackfillRedaction(mx, room, events, relData?.originalEventRaw)) {
+          if (applyEditBackfillRedaction(mx, room, events, relData?.originalEvent)) {
             updatedEvents.push(...events);
             continue;
           }

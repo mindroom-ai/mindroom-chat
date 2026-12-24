@@ -1,4 +1,4 @@
-import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { mapEventDetached } from '../../matrix/eventRevision';
 import { MessageEvent } from '../../matrix/types/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -68,11 +68,12 @@ export const applyEditBackfillRedaction = (
   mx: MatrixClient,
   room: Room,
   events: MatrixEvent[],
-  original: Partial<IEvent> | undefined
+  original: MatrixEvent | null | undefined
 ): boolean => {
   const id = events[0]?.getId();
-  const cause = original?.unsigned?.redacted_because;
-  if (!cause || !id || original?.event_id !== id) return false;
+  if (!original || !id || original.getId() !== id || original.localRedactionEvent()) return false;
+  const cause = original.getUnsigned().redacted_because;
+  if (!cause) return false;
 
   const redaction = mapEventDetached(room, mx.getEventMapper({ decrypt: false }), cause);
   // The SDK mapper may have merged unsigned without pruning the held instance.
