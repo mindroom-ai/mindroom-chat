@@ -29,13 +29,13 @@ test.use({
 
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette', exact: true });
 
-const openPalette = async (page: Page, statusBar = STATUS_BAR) => {
+const openPalette = async (page: Page, statusBar = STATUS_BAR, pageZoom = 100) => {
   const user = await registerDisposableUser(`cpk_${Date.now().toString(36)}`, PASSWORD);
   for (let index = 1; index <= 5; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     await createRoom(HOMESERVER, user.accessToken, { name: `Garden plot ${index}` });
   }
-  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme' });
+  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme', pageZoom });
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
     username: user.username,
@@ -51,6 +51,18 @@ const openPalette = async (page: Page, statusBar = STATUS_BAR) => {
     .evaluate((layer) =>
       Promise.all(layer.getAnimations({ subtree: true }).map((animation) => animation.finished))
     );
+};
+
+/** Resizes the page and waits until the app has drawn at least one frame at that size. */
+const resizeTo = async (page: Page, width: number, height: number) => {
+  await page.setViewportSize({ width, height });
+  await page.waitForFunction((expected) => window.innerHeight === expected, height);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      })
+  );
 };
 
 /** The distinct tops the field has, frame by frame, while `move` runs and for 20 frames after. */
@@ -107,15 +119,14 @@ test('the field stays in place when the keyboard shortens the page', async ({ pa
   await openPalette(page);
   await shot(page, 'opened');
   const tops = await fieldTopsDuring(page, async () => {
-    await page.setViewportSize({ width: WIDTH, height: WITH_KEYBOARD });
+    await resizeTo(page, WIDTH, WITH_KEYBOARD);
     await shot(page, 'keyboard');
-    await page.setViewportSize({ width: WIDTH, height: FULL });
+    await resizeTo(page, WIDTH, FULL);
   });
-  console.log(`field tops: ${tops.join(', ')}`);
   expect(tops).toHaveLength(1);
 
   await expectAbove(page, FULL);
-  await page.setViewportSize({ width: WIDTH, height: WITH_KEYBOARD });
+  await resizeTo(page, WIDTH, WITH_KEYBOARD);
   await expectAbove(page, WITH_KEYBOARD);
 });
 
@@ -124,11 +135,20 @@ test('the field and tabs stay above the keyboard of a small phone on its side', 
 }) => {
   // A phone on its side has no status bar.
   await openPalette(page, 0);
-  await page.setViewportSize({ width: 667, height: 160 });
+  await resizeTo(page, 667, 160);
   const tabs = await palette(page).getByRole('tablist').boundingBox();
   const field = await palette(page).getByRole('combobox').boundingBox();
   expect(field?.y).toBeGreaterThanOrEqual(0);
   expect((tabs?.y ?? NaN) + (tabs?.height ?? NaN)).toBeLessThanOrEqual(160);
+});
+
+test('a small phone at 150% page zoom still shows results above the keyboard', async ({ page }) => {
+  await openPalette(page, 20, 150);
+  await resizeTo(page, 375, 330);
+  const field = await palette(page).getByRole('combobox').boundingBox();
+  const results = await palette(page).getByRole('tabpanel').boundingBox();
+  expect(field?.y).toBeGreaterThan(20);
+  expect(results?.height).toBeGreaterThanOrEqual(44);
 });
 
 test('the list ends at a keyboard that shrinks only the visual viewport', async ({
@@ -148,7 +168,6 @@ test('the list ends at a keyboard that shrinks only the visual viewport', async 
       )
       .toBe(`${WITH_KEYBOARD}px`);
   });
-  console.log(`field tops: ${tops.join(', ')}`);
   expect(tops).toHaveLength(1);
   await expectAbove(page, WITH_KEYBOARD);
 });

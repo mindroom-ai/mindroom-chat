@@ -21,11 +21,10 @@ const matchesPaletteShortcut = (event: KeyboardEvent) => matchesShortcut(event, 
 
 // On phones the sheet's top is a fixed distance under the status bar, not a share of the height, so
 // the search field stays put while the on-screen keyboard shortens the app and only the list gives
-// up room. The least height keeps the field and tabs whole on a phone held sideways.
+// up room. The distance is small because a small phone with the keyboard up has little to spare.
 const mobileSheetStyle = {
   height: '100%',
-  maxHeight: `calc(100% - var(--app-inset-top, 0px) - ${toRem(64)})`,
-  minHeight: `min(100%, ${toRem(144)})`,
+  maxHeight: `calc(100% - var(--app-inset-top, 0px) - ${toRem(16)})`,
   maxWidth: '100vw',
   width: '100vw',
 } as const;

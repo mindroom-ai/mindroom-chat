@@ -211,6 +211,7 @@ describe('CommandPaletteRenderer', () => {
     expect(`${style.cssText} ${frame?.style.cssText}`).not.toMatch(/\d[sdl]?vh/);
     expect(style.width).toBe('100vw');
     expect(frame?.style.blockSize).toBe('100%');
+    expect(frame?.closest('[data-fill-frame]')).not.toBeNull();
     expect(frame?.style.justifyContent).toBe('flex-end');
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Close command palette' }));
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
