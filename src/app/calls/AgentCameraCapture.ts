@@ -1,9 +1,4 @@
-import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
-
-// Below the server's 3-second freshness cutoff, with time for frame cadence and transport.
-const INTERRUPTION_MS = 2000;
-type Interruption = { deadline: number; timer: number; frame?: number };
-export type CameraLoss = 'ended' | 'input_error' | 'muted' | 'timeout' | 'hidden';
+export type CameraLoss = 'ended' | 'input_error' | 'muted' | 'busy' | 'permission' | 'timeout';
 
 /** Local capture only. CopilotShare owns the canvas, consent, publication and frame clock. */
 export class AgentCameraCapture {
@@ -12,11 +7,11 @@ export class AgentCameraCapture {
   private closed = false;
   private opening = false;
   private timeout?: number;
-  private interruption?: Interruption;
+  acquiring?: Promise<MediaStream>;
 
   constructor(
     private readonly lost: (reason: CameraLoss) => void,
-    private readonly mayInterrupt: () => boolean
+    private readonly nativeIos: boolean
   ) {
     this.video.playsInline = true;
     this.video.muted = true;
@@ -27,78 +22,10 @@ export class AgentCameraCapture {
   private inputError = () => this.lost('input_error');
   private ended = () => this.lost('ended');
 
-  private mute = () => {
-    if (
-      this.opening ||
-      !this.mayInterrupt() ||
-      typeof this.video.requestVideoFrameCallback !== 'function'
-    )
-      return this.lost('muted');
-    if (document.visibilityState !== 'visible') return this.lost('hidden');
-    if (this.interruption) {
-      if (this.checkInterruption()) this.cancelRecovery(this.interruption);
-      return; // A second mute invalidates the frame request, not the original deadline.
-    }
-    const pause: Interruption = {
-      deadline: performance.now() + INTERRUPTION_MS,
-      timer: window.setTimeout(() => {
-        if (this.interruption === pause) this.lost('timeout');
-      }, INTERRUPTION_MS),
-    };
-    this.interruption = pause;
-    recordDeepTraceEvent('calls.agent_camera.interrupted');
-  };
+  private mute = () => this.lost('muted');
 
-  private unmute = () => {
-    const { interruption, video } = this;
-    const track = this.stream?.getVideoTracks()[0];
-    if (!interruption || !track || !this.checkInterruption() || track.muted) return;
-    const unmutedAt = performance.now();
-    this.cancelRecovery(interruption);
-    const waitForFrame = () => {
-      const frame = video.requestVideoFrameCallback((_now, { captureTime, presentationTime }) => {
-        if (this.interruption !== interruption || interruption.frame !== frame) return;
-        if (!this.checkInterruption()) return;
-        if (track.readyState !== 'live') return this.ended();
-        if (track.muted) return;
-        // A queued pre-unmute frame can be presented afterward. Require a source timestamp.
-        if (
-          captureTime === undefined ||
-          !(unmutedAt < captureTime && captureTime <= presentationTime)
-        )
-          return waitForFrame();
-        this.clearInterruption();
-        recordDeepTraceEvent('calls.agent_camera.recovered');
-      });
-      interruption.frame = frame;
-    };
-    waitForFrame();
-  };
-
-  private checkInterruption(): boolean {
-    if (!this.interruption) return true;
-    if (document.visibilityState !== 'visible') this.lost('hidden');
-    else if (performance.now() >= this.interruption.deadline) this.lost('timeout');
-    else return true;
-    return false;
-  }
-
-  private cancelRecovery(interruption: Interruption) {
-    const { frame } = interruption;
-    interruption.frame = undefined;
-    if (frame !== undefined) this.video.cancelVideoFrameCallback?.(frame);
-  }
-
-  private clearInterruption() {
-    const { interruption } = this;
-    if (!interruption) return;
-    this.interruption = undefined;
-    window.clearTimeout(interruption.timer);
-    this.cancelRecovery(interruption);
-  }
-
-  async open(selection: MediaTrackConstraints, strictFacing = false) {
-    if (this.opening || this.closed || !this.checkInterruption()) return undefined;
+  async open(selection: MediaTrackConstraints) {
+    if (this.opening || this.closed) return undefined;
     const { facingMode } = selection;
     const exact =
       typeof facingMode === 'object' && 'exact' in facingMode ? facingMode.exact : undefined;
@@ -109,36 +36,63 @@ export class AgentCameraCapture {
       return undefined;
     }
     this.opening = true;
-    this.timeout = window.setTimeout(() => this.lost('timeout'), this.stream ? 15_000 : 60_000);
+    // A native permission sheet can hold getUserMedia while the app is inactive.
+    if (!this.nativeIos)
+      this.timeout = window.setTimeout(() => this.lost('timeout'), this.stream ? 15_000 : 60_000);
     try {
       // Some phones can only open one camera at a time. No new pixels until the swap is ready.
       this.release();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: selection });
+      const stream = await (this.acquiring = navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: selection,
+      })).catch((error: unknown) => {
+        const name = error instanceof DOMException ? error.name : undefined;
+        if (this.nativeIos && (name === 'NotAllowedError' || name === 'SecurityError'))
+          this.lost('permission');
+        else if (!this.closed) {
+          if (
+            this.nativeIos &&
+            (name === 'NotReadableError' || name === 'AbortError' || name === 'NotFoundError')
+          )
+            this.lost('busy');
+          else this.inputError();
+        }
+        return undefined;
+      });
+      this.acquiring = undefined;
+      if (!stream) return undefined;
       const [track] = stream.getVideoTracks();
       if (this.closed || !track || track.readyState !== 'live') {
         stream.getTracks().forEach((input) => input.stop());
-        if (!this.closed) this.inputError();
+        if (!this.closed) {
+          if (track) this.ended();
+          else this.inputError();
+        }
         return undefined;
       }
       this.stream = stream;
-      if (track.muted && this.mayInterrupt()) {
-        this.lost('muted');
+      if (track.muted && this.nativeIos) {
+        this.mute();
         return undefined;
       }
       track.addEventListener('ended', this.ended);
       track.addEventListener('mute', this.mute);
-      track.addEventListener('unmute', this.unmute);
       this.video.srcObject = stream;
       await this.video.play();
       if (this.closed) return undefined;
+      if (track.muted && this.nativeIos) {
+        this.mute();
+        return undefined;
+      }
       const settings = track.getSettings();
       const actual = settings.facingMode;
-      if (requested && (strictFacing || actual !== undefined) && actual !== requested) {
+      if (requested && (this.nativeIos || actual !== undefined) && actual !== requested) {
         this.inputError();
         return undefined;
       }
       return { stream, settings, facing: actual ?? requested };
     } catch {
+      // play() can reject while an interruption is retiring the stream. It is not a permission decision.
       if (!this.closed) this.inputError();
       return undefined;
     } finally {
@@ -149,13 +103,19 @@ export class AgentCameraCapture {
 
   /** Called only after verified Ready. Bounds both landscape and portrait without cropping. */
   draw(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D): boolean {
-    const { video, interruption, stream } = this;
-    if (interruption) {
-      this.checkInterruption();
-      return false;
-    }
+    const { video, stream } = this;
     if (this.opening || !stream) return false;
-    if (this.mayInterrupt() && stream.getVideoTracks()[0]?.muted) return false;
+    if (this.nativeIos) {
+      const track = stream.getVideoTracks()[0];
+      if (track?.readyState !== 'live') {
+        this.ended();
+        return false;
+      }
+      if (track.muted) {
+        this.mute();
+        return false;
+      }
+    }
     if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return false;
     const { videoWidth, videoHeight } = video;
     if (!videoWidth || !videoHeight) return false;
@@ -172,11 +132,9 @@ export class AgentCameraCapture {
   }
 
   private release() {
-    this.clearInterruption();
     this.stream?.getTracks().forEach((track) => {
       track.removeEventListener('ended', this.ended);
       track.removeEventListener('mute', this.mute);
-      track.removeEventListener('unmute', this.unmute);
       track.stop();
     });
     this.stream = undefined;

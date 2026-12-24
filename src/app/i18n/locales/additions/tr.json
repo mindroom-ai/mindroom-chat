@@ -976,6 +976,9 @@
         "plain": "Bu görüşme uçtan uca şifreli değil. Görüşme sunucusu paylaştıklarını görebilir ve görüşme sesini duyabilir.",
         "preview": "Yerel kamera önizlemesi",
         "flip": "Ön/arka kameraya geç",
+        "cameraPaused": "Kamera duraklatıldı. Kullanılabilir olduğunda devam edecek.",
+        "cameraPausedShort": "Duraklatıldı",
+        "iosCameraResume": "iOS kamerayı kesintiye uğratırsa veya başka bir uygulamaya geçersen bu kameranın paylaşımı, kamera bu aramada yeniden kullanılabilir olduğunda otomatik olarak devam eder. Duraklatılmışken bile paylaşımı istediğin zaman durdurabilirsin.",
         "cameraRequires": "Kamera paylaşımı için canlı kamera görünümünü destekleyen bir ajanla özel görüşme gerekir.",
         "cameraUnavailable": "Kamera kullanılamadı. Kamera iznini kontrol edip tekrar dene."
       },

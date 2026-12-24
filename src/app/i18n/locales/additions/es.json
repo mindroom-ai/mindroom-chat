@@ -992,6 +992,9 @@
         "plain": "La llamada no tiene cifrado de extremo a extremo. El servidor puede ver lo que compartes y oír la llamada.",
         "preview": "Vista previa local de la cámara",
         "flip": "Cambiar cámara frontal/trasera",
+        "cameraPaused": "Cámara en pausa. Se reanudará cuando esté disponible.",
+        "cameraPausedShort": "En pausa",
+        "iosCameraResume": "Si iOS interrumpe la cámara o cambias de aplicación, se volverá a compartir esta cámara automáticamente cuando esté disponible en esta llamada. Puedes dejar de compartir en cualquier momento, incluso durante la pausa.",
         "cameraRequires": "Para compartir la cámara necesitas una llamada privada con un agente compatible con la vista en directo.",
         "cameraUnavailable": "No se pudo usar la cámara. Revisa el acceso a la cámara e inténtalo de nuevo."
       },
