@@ -45,6 +45,12 @@ const openPalette = async (page: Page, statusBar = STATUS_BAR) => {
   await page.getByRole('button', { name: 'Find anything', exact: true }).tap();
   await expect(palette(page).getByRole('combobox')).toBeFocused();
   await expect(palette(page).getByRole('option').nth(7)).toBeAttached();
+  // Every dialog rises a few pixels as it appears; measure from where it comes to rest.
+  await page
+    .locator('[data-modal-layer]')
+    .evaluate((layer) =>
+      Promise.all(layer.getAnimations({ subtree: true }).map((animation) => animation.finished))
+    );
 };
 
 /** The distinct tops the field has, frame by frame, while `move` runs and for 20 frames after. */
