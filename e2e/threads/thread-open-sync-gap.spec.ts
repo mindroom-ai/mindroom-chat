@@ -24,7 +24,7 @@ import { threadPath } from '../helpers/threadHistory';
 const PASSWORD = 'thread-open-sync-gap-password';
 const SHOTS = process.env.THREAD_SYNC_GAP_SHOTS;
 /** Longer than the client holds the first paint (THREAD_FIRST_PAINT_CAP_MS). */
-const DELAY_MS = 2_000;
+const DELAY_MS = SHOTS ? 10_000 : 2_000;
 const SAMPLE_MS = DELAY_MS + 2_500;
 const CACHED = 40;
 const MISSED = 60;
