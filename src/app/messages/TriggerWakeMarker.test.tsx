@@ -108,6 +108,20 @@ describe('TriggerWakeMarker', () => {
     expect(container.querySelector('[data-trigger-wake-details]')).toBeNull();
   });
 
+  it.each([
+    ['github_pr.update', 'Pull request update'],
+    ['room_message', 'Room watch'],
+    ['thread_tag', 'Thread tag'],
+    ['script_check', 'Script check'],
+    ['heartbeat', 'Heartbeat'],
+  ])('summarizes a %s without exposing its trigger ID until opened', (kind, label) => {
+    render(<TriggerWakeMarker wake={reactiveWake({ kind })} />);
+    const toggle = screen.getByRole('button', { name: label });
+    expect(toggle.textContent).not.toContain('tr_demo_watch');
+    fireEvent.click(toggle);
+    expect(screen.getByText(/Trigger tr_demo_watch/)).toBeTruthy();
+  });
+
   it('renders an external webhook wake without timestamp or JSON payload', () => {
     const wake: TriggerWakeInfo = {
       sourceKind: 'external',

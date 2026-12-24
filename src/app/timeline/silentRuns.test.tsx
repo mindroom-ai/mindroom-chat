@@ -56,6 +56,7 @@ import {
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { RoomProvider } from '../matrix/hooks/useRoom';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
@@ -122,6 +123,13 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
       ...metadata,
     },
     ...extra,
+  });
+const wake = (id: string, offset: number, root = ROOT) =>
+  event(id, offset, 'm.room.message', {
+    msgtype: 'm.notice',
+    body: 'Check example/app.\n\nReactive trigger context: trigger=tr_demo, source=github, kind=github_pr.update\n\n```json\n{"repo":"example/app"}\n```',
+    'com.mindroom.source_kind': 'reactive_trigger',
+    ...(id !== root && { 'm.relates_to': { rel_type: RelationType.Thread, event_id: root } }),
   });
 const reference = (eventId = ROOT) => ({
   'm.relates_to': { rel_type: 'm.reference', event_id: eventId },
@@ -715,6 +723,148 @@ describe('silent scheduled audits', () => {
       }
     }
   );
+
+  it.each(['adjacent', 'visible reply', 'forged audit'])(
+    'projects live checks: %s',
+    async (scenario) => {
+      const { mx, room } = fixture();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
+      const root = wake(ROOT, 0);
+      await add(root);
+      const thread = room.createThread(ROOT, root, [], false);
+      thread.initialEventsFetched = true;
+      const { result } = renderHook(() =>
+        useThreadRenderState({
+          room,
+          roomTimelineSet: room.getUnfilteredTimelineSet(),
+          threadId: ROOT,
+          thread,
+          threadInitialCacheHydrated: true,
+        })
+      );
+      const midnight = new Date(2026, 10, 2).getTime() - now;
+      await act(() =>
+        add(run('$root-audit', midnight - 120, { trigger_event_id: ROOT }, reference()))
+      );
+      const visible = wake('$visible', midnight - 10);
+      for (const [n, offset] of [
+        [1, -90],
+        [2, -50],
+        [3, 10],
+        [4, 50],
+      ] as const) {
+        if (n === 3 && scenario !== 'adjacent') {
+          await act(() => add(visible));
+          if (scenario === 'visible reply') {
+            await act(() =>
+              add(
+                event('$reply', midnight - 5, 'm.room.message', {
+                  msgtype: 'm.text',
+                  body: 'Checks passed',
+                  'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+                })
+              )
+            );
+          } else {
+            const forged = run(
+              '$forged',
+              midnight - 5,
+              { trigger_event_id: '$visible' },
+              reference()
+            );
+            forged.event.sender = MEMBER;
+            await act(() => add(forged));
+          }
+        }
+        const trigger = wake(`$wake-${n}`, midnight + offset);
+        const thinking = event(`$thinking-${n}`, trigger.getTs() - now + 1, 'm.room.message', {
+          msgtype: 'm.text',
+          body: 'Thinking...',
+          'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+        });
+        await act(() => add(trigger, thinking));
+        expect(result.current.threadEvents).toContain(trigger);
+        await act(() =>
+          add(
+            run(
+              `$audit-${n}`,
+              midnight + offset + 2,
+              { trigger_event_id: trigger.getId(), description: undefined },
+              reference()
+            )
+          )
+        );
+        expect(result.current.threadEvents).not.toContain(trigger);
+        const redaction = event(`$redaction-${n}`, midnight + offset + 3, 'm.room.redaction');
+        redaction.event.redacts = thinking.getId();
+        await act(() => add(redaction));
+      }
+      const { threadEvents, threadEventIndexMap, silentRuns } = result.current;
+      expect(threadEvents[0]).toBe(root);
+      for (const n of [1, 2, 3, 4]) {
+        const anchor = scenario !== 'adjacent' && n >= 3 ? '$audit-3' : '$root-audit';
+        expect(threadEventIndexMap.get(`$wake-${n}`)).toBe(threadEventIndexMap.get(anchor));
+      }
+      const audits = [...(silentRuns?.breaks.values() ?? [])].flatMap(({ fold }) =>
+        'runs' in fold ? [fold.runs] : []
+      );
+      expect(audits.map((group) => group.length)).toEqual(
+        scenario === 'adjacent' ? [5] : scenario === 'visible reply' ? [3, 2] : [3, 3]
+      );
+      if (scenario !== 'adjacent') expect(threadEvents).toContain(visible);
+      if (scenario === 'adjacent') {
+        const checks = audits[0]!.slice(1);
+        render(
+          <RoomProvider value={room}>
+            <SilentRunBreak runs={checks} viewerId={ME} />
+          </RoomProvider>
+        );
+        fireEvent.click(
+          screen.getByRole('button', { name: /Checked 4 updates · nothing to report · last/ })
+        );
+        const items = screen.getAllByRole('button', { name: /Pull request update/ });
+        expect(items).toHaveLength(4);
+        expect(items.map((item) => item.querySelector('time')?.dateTime)).toEqual(
+          checks.toReversed().map((run) => new Date(run.endedAt).toISOString())
+        );
+        fireEvent.click(items[0]!);
+        expect(screen.getByRole('button', { name: 'View trigger tr_demo' })).toBeTruthy();
+        expect(screen.getByText('Check example/app.')).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Event payload JSON' }).textContent).toContain(
+          'example/app'
+        );
+      }
+    }
+  );
+
+  it('keeps fork prefix and non-wake messages, even when a trusted run names them', () => {
+    const { room } = fixture();
+    const prefix = wake('$prefix', -20);
+    const root = event(ROOT, 0);
+    const ordinary = event('$ordinary', 10, 'm.room.message', { msgtype: 'm.text', body: 'Hello' });
+    const untrusted = wake('$untrusted', 15);
+    untrusted.event.sender = MEMBER;
+    const trigger = wake('$trigger', 30);
+    const audits = [prefix, ordinary, untrusted, trigger].map((item, index) =>
+      run(`$audit-${index}`, 20 + index * 10, { trigger_event_id: item.getId() }, reference())
+    );
+    const p = projectThreadSilentRuns(
+      [prefix, root, ordinary, untrusted, event('$between', 35), trigger],
+      audits,
+      ROOT,
+      undefined,
+      new Set(),
+      room
+    );
+    expect(p.rows).toEqual(expect.arrayContaining([prefix, root, ordinary, untrusted]));
+    expect(p.rows).not.toContain(trigger);
+    expect(p.foldedRows.get('$trigger')).toBe(p.foldedRows.get('$audit-3'));
+    expect(p.rows[p.foldedRows.get('$trigger')!]).toBe(audits[3]);
+    expect(p.foldedRows.get('$prefix')).toBeUndefined();
+  });
 
   it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {
     const { mx, room } = fixture();
