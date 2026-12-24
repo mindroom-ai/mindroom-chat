@@ -778,7 +778,14 @@ describe('silent scheduled audits', () => {
             await act(() => add(forged));
           }
         }
-        const trigger = wake(`$wake-${n}`, midnight + offset);
+        const clear = wake(`$wake-${n}`, midnight + offset);
+        const trigger =
+          scenario === 'adjacent' && n === 2
+            ? event(`$wake-${n}`, midnight + offset, 'm.room.encrypted', {
+                ciphertext: 'waiting for keys',
+                'm.relates_to': clear.getRelation(),
+              })
+            : clear;
         const thinking = event(`$thinking-${n}`, trigger.getTs() - now + 1, 'm.room.message', {
           msgtype: 'm.text',
           body: 'Thinking...',
@@ -796,6 +803,15 @@ describe('silent scheduled audits', () => {
             )
           )
         );
+        if (trigger !== clear) {
+          expect(result.current.threadEvents).toContain(trigger);
+          await act(async () => {
+            await trigger.attemptDecryption({
+              decryptEvent: async () => ({ clearEvent: clear.event }),
+            } as never);
+            mx.emit(MatrixEventEvent.Decrypted, trigger);
+          });
+        }
         expect(result.current.threadEvents).not.toContain(trigger);
         const redaction = event(`$redaction-${n}`, midnight + offset + 3, 'm.room.redaction');
         redaction.event.redacts = thinking.getId();

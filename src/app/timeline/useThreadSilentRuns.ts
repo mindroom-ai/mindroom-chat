@@ -16,6 +16,7 @@ import {
   registerThreadSilentRunsLoader,
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { readTriggerWake } from '../matrix/protocol/triggerWake';
@@ -78,8 +79,9 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       });
       loader.update(events, complete);
     };
+    const publishRows = () => setSnapshot({ room, threadId, events: [...visible.values()] });
     const publish = () => {
-      setSnapshot({ room, threadId, events: [...visible.values()] });
+      publishRows();
       publishStore();
     };
     const forgetRedacted = (target: MatrixEvent, id: string) => {
@@ -222,7 +224,16 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       if (!id || event.getRoomId() !== room.roomId) return;
       const isDetached = detached.get(id) === event;
       const isRun = event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE;
-      if (!isRun && !isDetached) return;
+      if (!isRun && !isDetached) {
+        // Relation history can load the run before its visible wake gets a room key.
+        if (
+          matchesEnum(event.getType(), EventType.RoomMessage) &&
+          readTriggerWake(event.getContent<Record<string, unknown>>()) &&
+          [...visible.values()].some((audit) => readSilentRun(audit)?.triggerEventId === id)
+        )
+          publishRows();
+        return;
+      }
       const isLive = trackedLive.has(event) || room.findTimelineEventById(id) === event;
       // This page will publish as a batch. Live events and earlier-page keys still publish now.
       if (isDetached && !isLive && decryptingPage?.includes(event)) return;
@@ -392,6 +403,7 @@ export const projectThreadSilentRuns = (
       !absorbed.has(run.triggerEventId) &&
       matchesEnum(trigger.getType(), EventType.RoomMessage) &&
       trigger.getStateKey() === undefined &&
+      !isRowlessTimelineEvent(trigger) &&
       !trigger.isRedacted() &&
       !isSkipped(trigger) &&
       trusted(event) &&
