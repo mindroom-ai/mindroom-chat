@@ -105,38 +105,45 @@ afterEach(() => {
 });
 
 describe('CallFeatures', () => {
-  it('offers a direct camera Stop even when the selected docked call panel has no visible controls', () => {
-    const store = createStore();
-    const { active } = runningCall();
-    const stop = vi.fn();
-    const state = {
-      ...active.call.getState(),
-      visualSource: 'camera',
-      visualMode: 'openai_live_video',
-      copilotShare: { trackSid: 'TR_camera' },
-    };
-    Object.assign(active.call, { getState: () => state, stopAgentVisualShare: stop });
-    store.set(activeCallAtom, { ...active, kind: 'agent' });
-    store.set(getCallWindowSettingsAtom(client.getSafeUserId()), { mode: 'docked' });
-    store.set(callPanelRoomAtom, active.call.room.roomId);
-    const view = render(
-      <Provider store={store}>
-        <MemoryRouter initialEntries={[`/home/${encodeURIComponent(active.call.room.roomId)}`]}>
-          <Routes>
-            <Route path="/home/:roomIdOrAlias" element={<CallFeatures />} />
-          </Routes>
-        </MemoryRouter>
-      </Provider>
-    );
-    try {
-      expect(screen.getByRole('status').textContent).toMatch(/OpenAI live view: camera/i);
-      fireEvent.click(screen.getByRole('button', { name: 'Stop Camera' }));
-      expect(stop).toHaveBeenCalledOnce();
-    } finally {
-      view.unmount();
-      localStorage.clear();
+  it.each(['live', 'paused'])(
+    'offers a direct camera Stop while %s even with the docked call panel folded',
+    (mode) => {
+      const store = createStore();
+      const { active } = runningCall();
+      const stop = vi.fn();
+      const state = {
+        ...active.call.getState(),
+        visualSource: 'camera',
+        visualMode: 'openai_live_video',
+        ...(mode === 'live'
+          ? { copilotShare: { trackSid: 'TR_camera' } }
+          : { copilotStatus: 'camera-paused' }),
+      };
+      Object.assign(active.call, { getState: () => state, stopAgentVisualShare: stop });
+      store.set(activeCallAtom, { ...active, kind: 'agent' });
+      store.set(getCallWindowSettingsAtom(client.getSafeUserId()), { mode: 'docked' });
+      store.set(callPanelRoomAtom, active.call.room.roomId);
+      const view = render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={[`/home/${encodeURIComponent(active.call.room.roomId)}`]}>
+            <Routes>
+              <Route path="/home/:roomIdOrAlias" element={<CallFeatures />} />
+            </Routes>
+          </MemoryRouter>
+        </Provider>
+      );
+      try {
+        expect(screen.getByRole('status').textContent).toMatch(
+          mode === 'live' ? /OpenAI live view: camera/i : /Camera paused/i
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Camera' }));
+        expect(stop).toHaveBeenCalledOnce();
+      } finally {
+        view.unmount();
+        localStorage.clear();
+      }
     }
-  });
+  );
 
   it('ends the call for good when the page goes into the back/forward cache', () => {
     const store = createStore();

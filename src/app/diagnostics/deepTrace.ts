@@ -395,7 +395,7 @@ const SURFACE_HIT_TEST_SELECTOR = Array.from(
 const liveElement = (selector: string): Element | null => document.querySelector(selector);
 
 const SAFE_EVENT_PATTERNS = [
-  /^calls\.agent_camera\.stopped\.(binding_or_publication|ended|hidden|input_error|muted|peer_refusal|stop|timeout)$/,
+  /^calls\.agent_camera\.stopped\.(binding_or_publication|hidden|input_error|peer_refusal|permission|stop|timeout)$/,
   /^calls\.ring\.join\.(none|ring|notification)$/,
   /^calls\.ring\.local_echo\.(encrypting|queued|sending|sent|not_sent|cancelled|unknown)$/,
   /^calls\.ring\.sent\.(ring|notification)$/,

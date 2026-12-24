@@ -992,6 +992,9 @@
         "plain": "La chiamata non è crittografata end-to-end. Il server può vedere ciò che condividi e ascoltare l’audio.",
         "preview": "Anteprima locale della fotocamera",
         "flip": "Passa alla fotocamera anteriore/posteriore",
+        "cameraPaused": "Fotocamera in pausa. La condivisione riprenderà quando sarà disponibile.",
+        "cameraPausedShort": "In pausa",
+        "iosCameraResume": "Se iOS interrompe la fotocamera o passi a un’altra app, la condivisione di questa fotocamera riprenderà automaticamente appena sarà disponibile in questa chiamata. Puoi interrompere la condivisione in qualsiasi momento, anche durante la pausa.",
         "cameraRequires": "La condivisione richiede una chiamata privata con un agente compatibile con la vista in diretta della fotocamera.",
         "cameraUnavailable": "Impossibile usare la fotocamera. Controlla le autorizzazioni e riprova."
       },

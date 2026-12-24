@@ -20,8 +20,14 @@ import { ClientEvent, RoomStateEvent, type MatrixClient, type Room } from 'matri
 import type { LiveShare } from '../lib/liveDesktop';
 import { startLiveDesktop, type LiveState } from './liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
-import { admitsAgentVisual, agentShareBinding } from './agentShareBinding';
-import { CopilotShare, type CopilotStatus, type VisualSource } from './CopilotShare';
+import { admitsAgentVisual, agentShareBinding, mediaReconnecting } from './agentShareBinding';
+import {
+  CopilotShare,
+  type CopilotShareOptions,
+  type CopilotStatus,
+  type VisualSource,
+} from './CopilotShare';
+import { NativeAgentCamera } from './NativeAgentCamera';
 import { AgentScreenSender, type AgentScreenOptions } from './AgentScreenSender';
 import { supportsManualVideo } from './AgentVideoCanvas';
 import type { CopilotCaptureMode } from '../lib/desktopBridge';
@@ -301,7 +307,8 @@ export class RoomCall {
   private media?: MediaRoom;
 
   private keyProvider?: MatrixRtcKeyProvider;
-  private copilot?: CopilotShare;
+  private copilot?: CopilotShare | NativeAgentCamera;
+  private cameraDrain?: Promise<void>;
   private wkManualCamera?: boolean;
   private localKeyInstalled: boolean | 'failed' = false;
   private sharedOutsideCall = false;
@@ -580,7 +587,13 @@ export class RoomCall {
     // LiveKit already removed this publication. Refresh checks the exact current
     // track, so retiring a late publication cannot cancel a new picker.
     publication.track?.off(TrackEvent.Restarted, this.refresh);
-    this.refresh();
+    if (this.copilot instanceof NativeAgentCamera) {
+      const media = this.media;
+      // LiveKit can unpublish synchronously before Disconnected identifies an automatic rejoin.
+      queueMicrotask(() => {
+        if (this.media === media) this.refresh();
+      });
+    } else this.refresh();
   };
 
   private mediaParticipant(identity: string): Participant | undefined {
@@ -757,23 +770,53 @@ export class RoomCall {
     },
     [RoomEvent.ParticipantConnected]: (participant) => {
       if (participant.identity !== this.copilot?.iosPublisherIdentity) {
-        this.copilot?.stop('unavailable');
+        if (
+          !(this.copilot instanceof NativeAgentCamera) ||
+          participant.identity !== `${this.options.agentUserId}:${this.agentDevice}`
+        )
+          this.copilot?.stop('unavailable');
         this.keyPeers.add(participant.identity);
         this.resendOwnKey();
         this.nativeScreenShare?.onPeerConnected(participant.identity);
       }
       this.refresh();
     },
-    [RoomEvent.ParticipantDisconnected]: () => {
-      this.copilot?.stop('unavailable');
+    [RoomEvent.ParticipantDisconnected]: (_participant, reason) => {
+      const share = this.copilot;
+      const media = this.media;
+      if (share instanceof NativeAgentCamera && media && reason === undefined) {
+        // LiveKit clears the old participants before emitting Reconnecting on a full restart.
+        // Missing media pauses immediately; only an actual departure cancels the choice.
+        queueMicrotask(() => {
+          if (this.copilot === share && this.media === media && !mediaReconnecting(media))
+            share.stop('unavailable');
+        });
+      } else share?.stop('unavailable');
       this.refresh();
     },
-    [RoomEvent.EncryptionError]: () => {
-      this.copilot?.stop('unavailable');
+    [RoomEvent.EncryptionError]: (error, participant) => {
+      const { copilot: share, media, agentDevice } = this;
+      const agent = this.options.agentUserId;
+      // LiveKit 2.26.2 exposes the worker's reason only as a fixed Error message prefix.
+      if (
+        share instanceof NativeAgentCamera &&
+        agent &&
+        agentDevice &&
+        participant &&
+        media?.remoteParticipants.get(
+          membershipIdentity({ userId: agent, deviceId: agentDevice })
+        ) === participant &&
+        error instanceof Error &&
+        error.name === 'Error' &&
+        error.message.startsWith('MissingKey: ')
+      )
+        share.check();
+      else share?.stop('unavailable');
     },
-    [RoomEvent.TrackPublished]: () => this.refreshCopilotWaiting(),
-    [RoomEvent.TrackUnpublished]: () => this.refreshCopilotWaiting(),
-    [RoomEvent.ParticipantEncryptionStatusChanged]: () => this.refreshCopilotWaiting(),
+    [RoomEvent.TrackPublished]: () => this.refreshShareAudience(),
+    [RoomEvent.TrackUnpublished]: () => this.refreshShareAudience(),
+    [RoomEvent.ParticipantEncryptionStatusChanged]: () => this.refreshShareAudience(),
+    [RoomEvent.SignalReconnecting]: () => this.refreshShareAudience(),
     [RoomEvent.TrackMuted]: this.refresh,
     [RoomEvent.TrackUnmuted]: this.refresh,
     [RoomEvent.LocalTrackPublished]: this.onLocalTrackPublished,
@@ -781,8 +824,9 @@ export class RoomCall {
     [RoomEvent.ActiveSpeakersChanged]: this.refresh,
     [RoomEvent.AudioPlaybackStatusChanged]: this.refresh,
     [RoomEvent.Reconnecting]: () => {
-      this.copilot?.stop('unavailable');
+      if (!(this.copilot instanceof NativeAgentCamera)) this.copilot?.stop('unavailable');
       this.update({ phase: 'reconnecting' });
+      this.refreshShareAudience();
     },
     [RoomEvent.Reconnected]: () => {
       if (this.stopped) return;
@@ -890,8 +934,7 @@ export class RoomCall {
     const nativeShare = this.nativeScreenShare;
     this.nativeScreenShare = undefined;
     void nativeShare?.stop().catch(() => undefined);
-    this.copilot?.stop(undefined, 'binding_or_publication');
-    const retired = this.detachMedia();
+    const retired = this.detachMedia(true);
     void retired?.dispose().catch(() => undefined);
     this.worker?.terminate();
     this.worker = undefined;
@@ -980,7 +1023,7 @@ export class RoomCall {
       if (own !== this.ownKey || keyProvider !== this.keyProvider || this.stopped) return;
       this.localKeyInstalled = result;
       if (result === 'failed') this.copilot?.stop('unavailable');
-      this.refreshCopilotWaiting();
+      this.refreshShareAudience();
     };
     void keyProvider.setParticipantKey(own.key, own.index, this.identity).then(
       () => installed(true),
@@ -1395,13 +1438,18 @@ export class RoomCall {
     return this.shareMediaReadiness(media, peer) === true;
   }
 
-  private shareMediaReadiness(media: MediaRoom, peer?: Participant): boolean | 'waiting' {
+  private shareMediaReadiness(
+    media: MediaRoom,
+    peer?: Participant,
+    retainedCamera = false
+  ): boolean | 'waiting' {
     const { encrypted } = this;
     const local = media.localParticipant;
     if (
       this.stopped ||
       this.media !== media ||
-      this.state.phase !== 'connected' ||
+      (this.state.phase !== 'connected' &&
+        !(retainedCamera && this.state.phase === 'reconnecting')) ||
       this.sharedOutsideCall ||
       this.room.hasEncryptionStateEvent() !== encrypted ||
       media.isE2EEEnabled !== encrypted ||
@@ -1412,19 +1460,28 @@ export class RoomCall {
       (peer && [...peer.trackPublications.values()].some((pub) => pub.isEncrypted !== encrypted))
     )
       return false;
-    if ((encrypted && !(this.localKeyInstalled && this.ownKey)) || !peer?.trackPublications.size)
+    if (
+      this.state.phase !== 'connected' ||
+      (encrypted && !(this.localKeyInstalled && this.ownKey)) ||
+      !peer?.trackPublications.size
+    )
       return 'waiting';
     return true;
   }
 
   private watchShareAudience(operation: 'on' | 'off') {
     if (this.options.agentUserId === undefined) return;
-    this.mx[operation](ClientEvent.Sync, this.refreshCopilotWaiting);
-    this.room[operation](RoomStateEvent.Events, this.refreshCopilotWaiting);
-    this.room[operation](RoomStateEvent.Members, this.refreshCopilotWaiting);
+    this.mx[operation](ClientEvent.Sync, this.refreshShareAudience);
+    this.room[operation](RoomStateEvent.Events, this.refreshShareAudience);
+    this.room[operation](RoomStateEvent.Members, this.refreshShareAudience);
     const listen = operation === 'on' ? 'addEventListener' : 'removeEventListener';
     AgentScreenSender.releaseChanges[listen]('change', this.refreshCopilotWaiting);
   }
+
+  private refreshShareAudience = () => {
+    if (this.copilot instanceof NativeAgentCamera) this.copilot.check();
+    this.refreshCopilotWaiting();
+  };
 
   private shareOptions() {
     const agent = this.options.agentUserId;
@@ -1470,7 +1527,7 @@ export class RoomCall {
 
   private shareAvailability() {
     const binding = this.shareBinding(this.shareOptions());
-    const visualIdle = !this.copilot && !AgentScreenSender.releasing;
+    const visualIdle = !this.copilot && !this.cameraDrain && !AgentScreenSender.releasing;
     return {
       copilotWaiting: !!desktopBridge()?.copilotCapture && binding === 'waiting',
       agentCameraAvailable:
@@ -1533,8 +1590,9 @@ export class RoomCall {
     if (!share || !this.state.copilotShare || (facing !== 'user' && facing !== 'environment'))
       return;
     const target = facing === 'user' ? 'environment' : 'user';
+    if (share instanceof NativeAgentCamera) return share.flipCamera(target);
     const settings = await share.switchCamera({ facingMode: { exact: target } });
-    if (!settings || this.copilot !== share) return;
+    if (!settings || this.copilot !== share || !this.state.copilotShare) return;
     const videoinput = settings.deviceId || undefined;
     this.update({
       devices: {
@@ -1548,8 +1606,10 @@ export class RoomCall {
   stopAgentVisualShare = () => this.copilot?.stop();
 
   private async shareWithAgent(camera?: MediaTrackConstraints, ios?: AgentScreenOptions) {
-    if (this.copilot) return;
-    const capture = isNativeScreenShareAvailable() ? undefined : desktopBridge()?.copilotCapture;
+    if (this.copilot || this.cameraDrain) return;
+    const native = isNativeScreenShareAvailable();
+    const capture = native ? undefined : desktopBridge()?.copilotCapture;
+    const nativeCamera = native ? camera : undefined;
     const options = camera || capture || ios ? this.shareOptions() : undefined;
     const binding = this.shareBinding(options);
     if (!options || !binding || binding === 'waiting') {
@@ -1563,11 +1623,40 @@ export class RoomCall {
         });
       return;
     }
-    const share = new CopilotShare({
+    const ended = (reason?: CopilotStatus, drain?: Promise<void>) => {
+      const active =
+        this.state.copilotShare ||
+        this.state.copilotStatus === 'publishing' ||
+        this.state.copilotStatus === 'camera-paused';
+      let copilotStatus = reason;
+      if (reason === 'unavailable') {
+        if (camera) copilotStatus = active ? 'camera-stopped' : 'camera-unavailable';
+        else if (active) copilotStatus = 'stopped';
+        else if (ios) copilotStatus = 'agent';
+      }
+      this.copilot = undefined;
+      if (drain) {
+        this.cameraDrain = drain;
+        void drain.then(() => {
+          this.cameraDrain = undefined;
+          this.refreshCopilotWaiting();
+        });
+      }
+      this.update({
+        copilotShare: undefined,
+        screenShare: false,
+        copilotStatus,
+        visualSource: undefined,
+        visualMode: undefined,
+        cameraPreview: undefined,
+        cameraFacing: undefined,
+        ...this.shareAvailability(),
+      });
+    };
+    const shareOptions: CopilotShareOptions = {
       ...options,
       capture,
       ios,
-      nativeIosCamera: !!camera && isNativeScreenShareAvailable(),
       encrypted: this.encrypted,
       pinScreenPeer: (deviceId) => {
         if (this.encrypted && this.ownKey)
@@ -1578,33 +1667,32 @@ export class RoomCall {
       preview: (cameraPreview, cameraFacing) => this.update({ cameraPreview, cameraFacing }),
       started: (copilotShare) =>
         this.update({ copilotShare, screenShare: !camera, copilotStatus: undefined }),
-      ended: (reason) => {
-        const active = this.state.copilotShare || this.state.copilotStatus === 'publishing';
-        const copilotStatus =
-          reason === 'unavailable'
-            ? camera
-              ? active
-                ? 'camera-stopped'
-                : 'camera-unavailable'
-              : active
-                ? 'stopped'
-                : ios
-                  ? 'agent'
-                  : reason
-            : reason;
-        this.copilot = undefined;
-        this.update({
-          copilotShare: undefined,
-          screenShare: false,
-          copilotStatus,
-          visualSource: undefined,
-          visualMode: undefined,
-          cameraPreview: undefined,
-          cameraFacing: undefined,
-          ...this.shareAvailability(),
-        });
-      },
-    });
+      ended: (reason) => ended(reason),
+    };
+    const share = nativeCamera
+      ? new NativeAgentCamera(
+          () => {
+            const media = this.media;
+            return {
+              ...shareOptions,
+              media,
+              mediaReadiness: (peer?: Participant) =>
+                !!media && this.shareMediaReadiness(media, peer, true),
+            };
+          },
+          binding.peer,
+          () => !this.media || this.rejoin !== undefined,
+          nativeCamera,
+          (copilotStatus) =>
+            this.update({
+              copilotStatus,
+              copilotShare: undefined,
+              cameraPreview: undefined,
+              cameraFacing: undefined,
+            }),
+          ended
+        )
+      : new CopilotShare(shareOptions);
     this.copilot = share;
     this.update({
       copilotStatus: 'selecting',
@@ -1612,7 +1700,7 @@ export class RoomCall {
       agentCameraAvailable: false,
       agentScreenAvailable: false,
     });
-    await share.start(camera);
+    await (share instanceof NativeAgentCamera ? share.start() : share.start(camera));
   }
 
   dismissCopilotNotice() {
@@ -1718,7 +1806,7 @@ export class RoomCall {
     if (kind === 'videoinput' && this.isAgentCall()) {
       if (this.state.visualSource === 'camera') {
         const share = this.copilot;
-        if (!share || !this.state.copilotShare) return;
+        if (!(share instanceof CopilotShare) || !this.state.copilotShare) return;
         if (
           !(await share.switchCamera(cameraConstraints({ videoinput: deviceId }))) ||
           this.copilot !== share
@@ -1830,12 +1918,15 @@ export class RoomCall {
   }
 
   /** Lets go of the media room: none of its events reach this call any more. */
-  private detachMedia(): MediaRoom | undefined {
+  private detachMedia(rejoining = false): MediaRoom | undefined {
     this.liveDesktop?.stop();
-    this.copilot?.stop();
+    const camera =
+      rejoining && this.copilot instanceof NativeAgentCamera ? this.copilot : undefined;
+    if (!camera) this.copilot?.stop();
     this.localKeyInstalled = false;
     const media = this.media;
     this.media = undefined;
+    camera?.pause();
     this.watchInputTrack('microphone');
     this.watchInputTrack('camera');
     this.screenShareStart = undefined;
