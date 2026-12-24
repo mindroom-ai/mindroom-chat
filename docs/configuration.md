@@ -245,7 +245,7 @@ This requires an invite-only agent call with exactly your device and the agent's
 The agent's device must be signed by its owner and publish media that matches the call's encryption mode.
 Viewing does not require pairing or grant control.
 If asked for Screen Recording, open System Settings, allow MindRoom Chat under Privacy & Security → Screen & System Audio Recording (add the app with **+** if necessary), and relaunch the app before trying again.
-Chat does not retry automatically.
+Chat does not retry desktop screen recording automatically.
 
 In the Mac screen picker, use that Mac’s mouse or trackpad for **both clicks**: select a source, then check the agent and confirm one of the available modes.
 Remote clicks and automated clicks cannot approve sharing in the picker.
@@ -258,8 +258,16 @@ Remote clicks and automated clicks cannot approve sharing in the picker.
   The agent forwards the video to OpenAI so GPT-Live can follow changes even during silence, and native viewing does not attach stills to delegated requests.
   The advertisement is not approval: Chat waits for the agent's authenticated readiness before sending pixels and for the first fresh sample to be admitted before showing the share as active.
 - **Share camera** requires the agent to advertise native camera support as well, and sends live camera video to OpenAI after the same readiness check.
-  Camera sharing has no stills fallback and does not resume automatically.
-  Camera sharing stops when its browser tab becomes hidden.
+  Camera sharing has no stills fallback.
+  In the native iOS app, choose the front or rear camera before sharing.
+  If iOS interrupts the camera or you switch apps, Chat pauses camera sharing and automatically resumes the same camera when it is available again in the same private call.
+  Flipping the camera in the native iOS app clears the old preview and waits for the agent to acknowledge video from the newly selected lens before showing it as live.
+  Chat does not send camera video in the iOS background.
+  A camera permission denial also stops sharing.
+  **Stop Camera** is available while paused and cancels automatic resume.
+  Camera sharing can also resume after the app automatically reconnects the same call with the same agent.
+  Ending the call, manually leaving and rejoining, reloading, or losing the private sharing conditions cancels automatic resume.
+  Outside the native iOS app, hiding the browser tab stops camera sharing and it does not resume automatically.
 
 Hiding or minimizing the Chat desktop window stops every visual share.
 Visual sharing never shares system audio.
@@ -282,6 +290,7 @@ If another participant or device joins, leave and rejoin the private call with j
 Use **Stop** in the call controls, the account-wide sharing notice, or the Mac sharing panel to end viewing without ending voice.
 Stop cannot take back frames already sent, and GPT-Live can still use the earlier view as historical context in the same speech session.
 Every new share requires fresh approval in the Mac screen picker or the in-call camera dialog.
+Resuming an interrupted iOS camera in the same private call continues the choice you already approved.
 MindRoom does not add shared pixels to chat or transcripts, but ordinary text and tool history may describe what was visible.
 After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
 

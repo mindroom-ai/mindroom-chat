@@ -276,7 +276,8 @@ function JoinedCall({
   const visualStatus = useVisualShareStatus(state);
   const selectingShare = copilotStatus === 'selecting';
   const startingShare = selectingShare || copilotStatus === 'publishing';
-  const shareProblem = startingShare ? undefined : copilotStatus;
+  const shareProblem =
+    startingShare || copilotStatus === 'camera-paused' ? undefined : copilotStatus;
   const liveShare =
     agentCall && state.visualSource === 'window' && state.copilotShare?.agentUserId === agentUserId
       ? state.copilotShare

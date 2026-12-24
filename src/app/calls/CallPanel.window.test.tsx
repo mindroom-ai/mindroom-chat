@@ -872,8 +872,12 @@ describe('the control bar', () => {
       ).toBe(native);
       press('Start Camera');
       const consent = screen.getByRole('dialog', { name: 'Share camera with OpenAI?' });
-      if (native)
+      if (native) {
         expect(within(consent).getByRole('button', { name: 'Share front camera' })).toBeTruthy();
+        expect(
+          within(consent).getByText(/automatically resume when available in this call/)
+        ).toBeTruthy();
+      }
       press(native ? 'Share rear camera' : 'Share camera');
       expect(callMethods.startAgentCamera).toHaveBeenCalledWith(
         expect.any(MouseEvent),
@@ -1431,6 +1435,33 @@ describe('the minimized bar', () => {
     expect(inFrame.expand).toHaveBeenCalledOnce();
     fireEvent.click(within(bar).getByRole('button', { name: 'Close call view' }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows a short paused camera status in the minimized bar and keeps Stop working', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, visualSource: 'camera', copilotStatus: 'camera-paused' };
+    store.set(getCallWindowSettingsAtom(USER), {
+      mode: 'floating',
+      rect: { x: 600, y: 240, width: 340, height: 480 },
+    });
+    renderInWindow();
+    press('Minimize');
+
+    const bar = screen.getByRole('group', { name: 'Move minimized call window' });
+    const fullStatus = 'Camera paused. It will resume when available.';
+    expect(within(bar).getByText('camera')).toBeTruthy();
+    expect(within(bar).getByText('Paused').closest('[aria-live="polite"]')).not.toBeNull();
+    expect(within(bar).getByText(fullStatus).closest('[aria-live="polite"]')).not.toBeNull();
+    const stop = within(bar).getByRole('button', { name: 'Stop Camera' });
+    stop.focus();
+    fireEvent.click(stop);
+    expect(setScreenShare).toHaveBeenCalledExactlyOnceWith(false);
+    expect(document.activeElement).toBe(bar);
+
+    press('Expand');
+    expect(screen.getByText(fullStatus).closest('[role="status"]')).not.toBeNull();
+    press('Stop Camera');
+    expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
   });
 
   it('shows no list of faces to someone alone in the call', () => {

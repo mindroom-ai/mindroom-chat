@@ -61,6 +61,22 @@ export const footerProbeStyle: CSSProperties = {
   pointerEvents: 'none',
 };
 
+/**
+ * The pills centered under the header, over older rows: the newest row stays clear of them. Pills
+ * that do not fit side by side stack.
+ */
+export function TopActions({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-timeline-overlay="top"
+      className={css.TimelineFloat({ position: 'Top', wrap: true })}
+      style={{ top: `calc(${overlay.controlsTopInset} + ${config.space.S300})` }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** A pill over the timeline that takes the reader somewhere or settles the unread state. */
 export function FloatingAction({
   icon,
@@ -97,15 +113,11 @@ export function FloatingAction({
 export function JumpToLatestAction({
   onSelect,
   up = false,
-  replyAbove,
-  showLatest = true,
   mousePoint,
   scrollRef,
 }: {
   onSelect: () => void;
   up?: boolean;
-  replyAbove?: ReactNode;
-  showLatest?: boolean;
   mousePoint?: RefObject<{ x: number; y: number } | null>;
   scrollRef?: RefObject<HTMLElement | null>;
 }) {
@@ -117,7 +129,7 @@ export function JumpToLatestAction({
     const float = floatRef.current;
     const latest = latestRef.current;
     const point = mousePoint?.current;
-    if (!showLatest || !float || !latest || !point) return;
+    if (!float || !latest || !point) return;
     const doc = float.ownerDocument;
     if (!doc.defaultView?.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
 
@@ -143,9 +155,7 @@ export function JumpToLatestAction({
         reveal();
         return;
       }
-      // With Reply Above the wrapper is already transparent to pointer events.
-      const footprint = float.classList.contains(css.ReplyAboveFloat) ? latest : float;
-      const { left, right, top, bottom } = footprint.getBoundingClientRect();
+      const { left, right, top, bottom } = float.getBoundingClientRect();
       const { clientX: x, clientY: y } = event;
       if (x < left || x >= right || y < top || y >= bottom) reveal();
     };
@@ -155,44 +165,38 @@ export function JumpToLatestAction({
     link.addEventListener('pointerleave', reveal, { signal: deferred.signal });
     latest.addEventListener('focus', reveal, { signal: deferred.signal });
     return reveal;
-  }, [mousePoint, scrollRef, showLatest]);
+  }, [mousePoint, scrollRef]);
 
   return (
     <div
       ref={floatRef}
       data-timeline-overlay="latest"
-      data-jump-to-latest={showLatest ? '' : undefined}
-      className={classNames(
-        css.TimelineFloat({ position: 'Bottom' }),
-        replyAbove ? css.ReplyAboveFloat : css.JumpToLatestFloat
-      )}
+      data-jump-to-latest=""
+      className={classNames(css.TimelineFloat({ position: 'Bottom' }), css.JumpToLatestFloat)}
     >
-      {replyAbove}
-      {showLatest && (
-        <Chip
-          ref={latestRef}
-          className={classNames(css.FloatingAction, css.JumpToLatestButton, floatingChipSurface())}
-          onMouseDown={(event) => {
-            // Like dragging the timeline, tapping its arrow leaves the keyboard open.
-            const doc = event.currentTarget.ownerDocument;
-            if (
-              isTextEditor(doc.activeElement) &&
-              doc.defaultView?.matchMedia('(pointer: coarse)').matches
-            )
-              event.preventDefault();
-          }}
-          onClick={onSelect}
-          variant="SurfaceVariant"
-          outlined
-          radii="Pill"
-          title={label}
-          before={<Icon src={up ? Icons.ArrowTop : Icons.ArrowBottom} size="50" />}
-        >
-          <Text as="span" size="L400" className={css.JumpToLatestLabel}>
-            {label}
-          </Text>
-        </Chip>
-      )}
+      <Chip
+        ref={latestRef}
+        className={classNames(css.FloatingAction, css.JumpToLatestButton, floatingChipSurface())}
+        onMouseDown={(event) => {
+          // Like dragging the timeline, tapping its arrow leaves the keyboard open.
+          const doc = event.currentTarget.ownerDocument;
+          if (
+            isTextEditor(doc.activeElement) &&
+            doc.defaultView?.matchMedia('(pointer: coarse)').matches
+          )
+            event.preventDefault();
+        }}
+        onClick={onSelect}
+        variant="SurfaceVariant"
+        outlined
+        radii="Pill"
+        title={label}
+        before={<Icon src={up ? Icons.ArrowTop : Icons.ArrowBottom} size="50" />}
+      >
+        <Text as="span" size="L400" className={css.JumpToLatestLabel}>
+          {label}
+        </Text>
+      </Chip>
     </div>
   );
 }

@@ -85,6 +85,7 @@ export function AgentCameraControl({
           }
         >
           <Text size="T400">{t('featureUi.calls.visual.disclosure')}</Text>
+          {nativeIos && <Text size="T400">{t('featureUi.calls.visual.iosCameraResume')}</Text>}
           <PlainMediaDisclosure call={call} />
         </FormSheet>
       )}

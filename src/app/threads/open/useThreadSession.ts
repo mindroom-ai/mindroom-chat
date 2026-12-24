@@ -317,6 +317,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         timelineRevision: current.timelineRevision + 1,
         ...confirmedBackwardPatch(result.confirmedBackwardStart, backwardStart),
         unbackedBackwardGap: !result.confirmedBackwardStart && current.unbackedBackwardGap,
+        // These pages reach past the gap. Older ones load under the root again.
+        cacheCoverage: current.cacheCoverage && {
+          ...current.cacheCoverage,
+          hasSyncGap: current.cacheCoverage.hasSyncGap && result.pageFailed,
+        },
         tailLoaded: true,
       }));
       return true;
@@ -517,9 +522,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const cacheCompleteForWindow = () =>
           cacheComplete && cacheRoomWindow === room.getLiveTimeline() && cacheCoversThreadLength();
         let hydratedPage: HydratedThreadCachePage | undefined;
+        let readCoverage: ThreadCacheCoverage | null | undefined;
         let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
-          threadSeedHasGap(room, threadId, readRows(), hydratedPage?.cacheCoverage);
+          threadSeedHasGap(room, threadId, readRows(), readCoverage);
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -553,6 +559,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 : 0;
               cacheComplete = complete;
               const coverage = hydratedPage?.cacheCoverage;
+              readCoverage = coverage ?? null;
               const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
               const cacheBackwardGap = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
@@ -588,7 +595,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
           }).then((page) => {
             settledCachePage = page;
-            if (cacheCompleteForWindow()) firstPaint.ready();
+            if (cacheCompleteForWindow() || !missingKnownReplies()) firstPaint.ready();
           });
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
@@ -741,6 +748,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 render: { ...render, append: appendOpenRows },
                 beginCacheWrite: () => persistThreadEventCache,
               });
+              firstPaint.ready();
               if (!isCurrentThreadOpen()) return;
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -926,7 +934,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           openInFlight &&
           !backwardBoundaryConfirmed &&
           !loadError &&
-          !(thread && hasLoadedFirstThreadPage(thread)),
+          (!!state.cacheCoverage?.hasSyncGap || !(thread && hasLoadedFirstThreadPage(thread))),
       },
     },
     commands,

@@ -113,11 +113,10 @@ describe('opt-in deep diagnostic trace', () => {
       'calls.agent_camera.recovered',
       ...[
         'binding_or_publication',
-        'ended',
         'hidden',
         'input_error',
-        'muted',
         'peer_refusal',
+        'permission',
         'stop',
         'timeout',
       ].map((reason) => `calls.agent_camera.stopped.${reason}`),

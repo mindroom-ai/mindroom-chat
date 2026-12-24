@@ -21,7 +21,6 @@ const READERS = [
   'src/app/timeline/TimelineMinimap.tsx',
   'src/app/timeline/TimelineViewport.tsx',
   'src/app/timeline/find/TimelineFindBar.css.ts',
-  'src/app/timeline/roomTimelineUnread.tsx',
   'src/app/ui/FilterBarSlot.tsx',
   'src/app/ui/styles/RoomOverlay.css.ts',
   'src/app/ui/styles/threadHeaderInset.ts',
