@@ -2,6 +2,7 @@ import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
+import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db';
 import { reconcileCachedThreadBackwardToken } from './threadOpenSdkBootstrap';
 import {
   loadThreadCachedSnapshot,
@@ -332,5 +333,59 @@ describe('hydrateThreadFromCache', () => {
     reconcileCachedThreadBackwardToken(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID);
 
     expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
+  });
+
+  it('takes a cached copy across a sync gap as incomplete until a count from after the gap covers it', async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
+    const replies = [1, 2].map((index) =>
+      makeMessageEvent(`$reply-${index}:example.org`, 1_000 + index, THREAD_ID)
+    );
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+      events: [rootEvent, ...replies],
+      cachedPage: {
+        events: replies.map((event) => event.event),
+        rootEvent: rootEvent.event,
+        beforeToken: null,
+        hasMoreBefore: false,
+        expectedReplyCount: 2,
+        snapshotComplete: true,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    } as unknown as ThreadCachedSnapshot);
+    const thread: Record<string, unknown> = {
+      id: THREAD_ID,
+      length: 2,
+      events: [],
+      rootEvent,
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => undefined }),
+    };
+    const room = {
+      roomId: ROOM_ID,
+      getThread: () => thread,
+      findEventById: () => undefined,
+    } as unknown as Room;
+    const mx = { getEventMapper: () => vi.fn() } as unknown as MatrixClient;
+    const readCoverage = async () =>
+      (
+        await hydrateThreadFromCache(
+          { mx, room, sessionId: 'session', isCurrentThread: () => true },
+          THREAD_ID
+        )
+      )?.cacheCoverage;
+    const latest = { event_id: '$newest:example.org', origin_server_ts: 9_000 };
+
+    expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
+    const release = holdUnsavedRoomCacheGap('session', ROOM_ID);
+    try {
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+      thread.serverThreadSummary = { count: 3, latest_event: latest };
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+      thread.serverThreadSummary = { count: 2, latest_event: latest };
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
+    } finally {
+      release();
+    }
   });
 });

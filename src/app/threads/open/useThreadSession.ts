@@ -588,7 +588,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
           }).then((page) => {
             settledCachePage = page;
-            if (cacheCompleteForWindow()) firstPaint.ready();
+            if (cacheCompleteForWindow() || !missingKnownReplies()) firstPaint.ready();
           });
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
@@ -741,6 +741,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 render: { ...render, append: appendOpenRows },
                 beginCacheWrite: () => persistThreadEventCache,
               });
+              firstPaint.ready();
               if (!isCurrentThreadOpen()) return;
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -926,7 +927,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           openInFlight &&
           !backwardBoundaryConfirmed &&
           !loadError &&
-          !(thread && hasLoadedFirstThreadPage(thread)),
+          (!!state.cacheCoverage?.hasSyncGap || !(thread && hasLoadedFirstThreadPage(thread))),
       },
     },
     commands,

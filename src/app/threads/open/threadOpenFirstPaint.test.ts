@@ -1,5 +1,6 @@
 import {
   createClient,
+  Direction,
   EventStatus,
   MatrixEvent,
   Room,
@@ -119,6 +120,47 @@ describe('threadSeedHasGap', () => {
     } as unknown as Thread);
 
     expect(threadSeedHasGap(room, '$root', [r2])).toBe(true);
+  });
+});
+
+describe('threadSeedHasGap after a sync gap', () => {
+  const openLoadedThread = (backwardToken: string | null) => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, '@user:example.org');
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      // From before the gap: the thread has more replies by now.
+      unsigned: { 'm.relations': { 'm.thread': { count: 1 } } },
+    });
+    const timelineSet = new Room(
+      '!thread:example.org',
+      mx,
+      '@user:example.org'
+    ).getUnfilteredTimelineSet();
+    timelineSet.getLiveTimeline().setPaginationToken(backwardToken, Direction.Backward);
+    timelineSet.addLiveEvent(reply(9), { addToState: false });
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      rootEvent,
+      events: [],
+      length: 1,
+      initialEventsFetched: true,
+      getUnfilteredTimelineSet: () => timelineSet,
+    } as unknown as Thread);
+    return room;
+  };
+  const cached = { eventCount: 2, relationSnapshotComplete: false, tailLoaded: true };
+
+  it('waits for the cache to tell whether older rows join the replies a loaded thread holds', () => {
+    const room = openLoadedThread('before-newest');
+    expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
+    expect(threadSeedHasGap(room, '$root', [reply(1)], { ...cached, hasSyncGap: true })).toBe(true);
+    expect(threadSeedHasGap(room, '$root', [reply(1)], { ...cached, hasSyncGap: false })).toBe(
+      false
+    );
+  });
+
+  it('does not wait for a loaded thread that reaches its start', () => {
+    expect(threadSeedHasGap(openLoadedThread(null), '$root', [])).toBe(false);
   });
 });
 

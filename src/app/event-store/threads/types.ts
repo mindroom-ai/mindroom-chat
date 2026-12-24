@@ -57,6 +57,8 @@ export type ThreadCacheCoverage = ThreadEventBounds & {
   relationSnapshotComplete: boolean;
   tailLoaded: boolean;
   expectedReplyCount?: number;
+  /** A sync gap can hide replies between the cached history and the newest replies. */
+  hasSyncGap?: boolean;
 };
 
 /**
