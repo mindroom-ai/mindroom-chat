@@ -401,6 +401,7 @@ export const projectThreadSilentRuns = (
     const trigger = ownById.get(run.triggerEventId);
     if (
       trigger &&
+      trigger !== forkEnd &&
       !absorbed.has(run.triggerEventId) &&
       !keepIds?.has(run.triggerEventId) &&
       matchesEnum(trigger.getType(), EventType.RoomMessage) &&
@@ -429,13 +430,6 @@ export const projectThreadSilentRuns = (
       return { ...run, wake: wake?.runId === run.id ? wake : undefined };
     }),
   }));
-  const view = { ...viewMembershipFolds([], () => false, folds), absorbed };
-  const projection = projectRoomRows(events, [], view);
-  const foldedRows = new Map(projection.foldedRows);
-  // A wake can belong to a later fold even when a visible message separates it from the run.
-  absorbed.forEach(({ runId }, triggerId) => {
-    const row = foldedRows.get(runId);
-    if (row !== undefined) foldedRows.set(triggerId, row);
-  });
-  return { ...projection, foldedRows, view };
+  const view = viewMembershipFolds([], () => false, folds);
+  return { ...projectRoomRows(events, [], view), view };
 };

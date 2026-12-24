@@ -38,6 +38,14 @@ import * as css from './SilentRunAuditCard.css';
 
 const KEY = 'mindroomUi.messages.silentRun';
 const DEFAULT_RUNS = 10;
+const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
+  const source = content[SOURCE_KIND_KEY];
+  return (
+    source === 'reactive_trigger' ||
+    source === 'external_trigger' ||
+    (source === undefined && !!wake)
+  );
+};
 const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
   const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
   const outstanding = new Map<string, number[]>();
@@ -70,7 +78,7 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
       : run.sender;
   return {
     run,
-    title: run.description ?? run.taskId,
+    title: run.description ?? (isTriggerCheck(run) && !run.wake ? undefined : run.taskId),
     senderLabel,
     errors: calls.filter((call) => call?.is_error === true).length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
@@ -114,7 +122,7 @@ function SilentRunAuditCard({
       <div className={css.AuditLine}>
         {!embedded && (
           <strong>
-            <bdi>{title}</bdi>
+            <bdi>{title ?? t('roomTriggers.kind.unknown')}</bdi>
           </strong>
         )}
         {showSender && <bdi className={css.AuditMuted}>{senderLabel}</bdi>}
@@ -178,19 +186,6 @@ function SilentRunAuditCard({
   );
 }
 
-function AuditTime({ ts, showToday }: { ts: number; showToday?: boolean }) {
-  const [hour24Clock] = useHour24Clock();
-  const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
-  return (
-    <Time
-      ts={ts}
-      hour24Clock={hour24Clock}
-      dateFormatString={dateFormatString}
-      showToday={showToday}
-    />
-  );
-}
-
 function AuditRunRow({
   audit,
   sharedTitle,
@@ -202,11 +197,15 @@ function AuditRunRow({
 }) {
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const wake = run.wake;
   const nameKey = triggerWakeNameKey(wake?.info);
   const name = nameKey
     ? t(nameKey)
-    : revealDirectionControls(run.description ?? wake?.info.kind ?? title);
+    : revealDirectionControls(
+        run.description ?? wake?.info.kind ?? title ?? t('roomTriggers.kind.unknown')
+      );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
@@ -226,7 +225,12 @@ function AuditRunRow({
               <Dot />
             </>
           )}
-          <AuditTime ts={run.endedAt} showToday />
+          <Time
+            ts={run.endedAt}
+            hour24Clock={hour24Clock}
+            dateFormatString={dateFormatString}
+            showToday
+          />
         </span>
         <span className={css.AuditRowStats}>
           <bdi>{duration(run, locale)}</bdi>
@@ -285,10 +289,7 @@ export function SilentRunBreak({
   const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
   const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);
-  const updates = runs.every(({ content }) => {
-    const source = content[SOURCE_KIND_KEY];
-    return source === 'reactive_trigger' || source === 'external_trigger';
-  });
+  const updates = runs.every(isTriggerCheck);
   const summary = [
     t(updates ? `${KEY}.updates` : count === 1 ? `${KEY}.checksOnce` : `${KEY}.checks`, { count }),
     audits.every(({ run }) => run.outcome === 'no_report') && t(`${KEY}.nothingToReport`),
@@ -326,9 +327,6 @@ export function SilentRunBreak({
         label={label}
         open={open}
         onToggle={() => setOpen(!open)}
-        accessibleLabel={[summary, sharedTitle, agents, stamp, errorLabel]
-          .filter(Boolean)
-          .join(MIDDOT)}
         suffix={
           <span className={css.AuditSuffix}>
             {MIDDOT}

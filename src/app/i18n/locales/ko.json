@@ -1292,6 +1292,7 @@
       "downloadValue1": "{{value1}} 다운로드"
     },
     "time": {
+      "todayValue1": "오늘 {{value1}}",
       "yesterdayValue1": "어제 {{value1}}"
     },
     "voicePlaybackRateButton": {

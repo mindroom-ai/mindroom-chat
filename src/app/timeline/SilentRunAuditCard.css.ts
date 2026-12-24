@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const Chevron = style({ flexShrink: 0 });
@@ -34,6 +34,7 @@ export const AuditLine = style({
   minWidth: 0,
 });
 export const AuditMeta = style([AuditLine, AuditMuted, { columnGap: config.space.S100 }]);
+globalStyle(`${AuditMeta} time`, { opacity: 1 });
 export const AuditId = style({
   display: 'inline-flex',
   alignItems: 'center',

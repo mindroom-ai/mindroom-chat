@@ -129,7 +129,7 @@ export const Time = as<'time', TimeProps>(
         </span>
       );
     } else if (showToday && isToday) {
-      label = `${t('mindroomUi.threads.mindroomRoomTimeline.today')} ${time}`;
+      label = t('sharedUi.time.todayValue1', { value1: time });
     } else if (wasYesterday) {
       label = t('sharedUi.time.yesterdayValue1', { value1: time });
     } else if (date) {

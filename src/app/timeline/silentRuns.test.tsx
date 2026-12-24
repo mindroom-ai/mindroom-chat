@@ -838,7 +838,7 @@ describe('silent scheduled audits', () => {
           </RoomProvider>
         );
         fireEvent.click(
-          screen.getByRole('button', { name: /Checked 4 updates · nothing to report ·/ })
+          screen.getByRole('button', { name: /Checked 4 updates · nothing to report\s*·/ })
         );
         const items = screen.getAllByRole('button', { name: /Pull request update/ });
         expect(items).toHaveLength(4);
@@ -851,6 +851,15 @@ describe('silent scheduled audits', () => {
         expect(screen.getByRole('region', { name: 'Event payload JSON' }).textContent).toContain(
           'example/app'
         );
+        const removeRun = event('$redact-audit-4', midnight + 60, 'm.room.redaction');
+        removeRun.event.redacts = '$audit-4';
+        await act(() => add(removeRun));
+        expect(ids(result.current.threadEvents)).toContain('$wake-4');
+        expect(result.current.silentRuns?.breaks.get('$audit-1')?.fold.eventIds).toEqual([
+          '$audit-1',
+          '$audit-2',
+          '$audit-3',
+        ]);
       }
     }
   );
@@ -873,6 +882,41 @@ describe('silent scheduled audits', () => {
     );
     expect(ids(projected.rows)).toEqual([ROOT, '$target-wake', '$target-run']);
     expect(projected.foldedRows.has('$target-wake')).toBe(false);
+  });
+
+  it('keeps the fork point when its audit sorts earlier at the same timestamp', () => {
+    const { room } = fixture();
+    const root = event(ROOT, 0);
+    const trigger = wake('$z-wake', 10);
+    const audit = run('$a-audit', 10, { trigger_event_id: trigger.getId() }, reference());
+    const projected = projectThreadSilentRuns(
+      [root, trigger],
+      [audit],
+      ROOT,
+      trigger,
+      new Set(),
+      room
+    );
+    expect(ids(projected.rows)).toEqual([ROOT, '$a-audit', '$z-wake']);
+    expect(projected.foldedRows.has('$z-wake')).toBe(false);
+  });
+
+  it('keeps a fork prefix when the thread root is not loaded', () => {
+    const { room } = fixture();
+    const prefix = wake('$prefix-wake', 10);
+    const audit = run('$prefix-audit', 20, { trigger_event_id: prefix.getId() }, reference());
+    const projected = projectThreadSilentRuns(
+      [prefix],
+      [audit],
+      ROOT,
+      undefined,
+      new Set(),
+      room,
+      false,
+      1
+    );
+    expect(ids(projected.rows)).toEqual(['$prefix-wake', '$prefix-audit']);
+    expect(projected.foldedRows.has('$prefix-wake')).toBe(false);
   });
 
   it('keeps fork prefix and non-wake messages, even when a trusted run names them', () => {
@@ -1353,9 +1397,26 @@ describe('silent scheduled audits', () => {
           '$matched',
           yesterday,
           { trigger_event_id: trigger.getId(), description: undefined },
-          { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
+          { ...reference(), 'com.mindroom.source_kind': undefined }
         ),
-        run('$unmatched', today, { outcome: 'suppressed', description: undefined }, reference()),
+        run(
+          '$unmatched',
+          today,
+          { outcome: 'suppressed', description: undefined },
+          {
+            ...reference(),
+            'io.mindroom.tool_trace': {
+              version: 3,
+              events: [
+                {
+                  type: 'tool_call_completed',
+                  tool_name: 'read_sensor',
+                  is_error: true,
+                },
+              ],
+            },
+          }
+        ),
       ];
       const view = projectThreadSilentRuns(
         [root, trigger],
@@ -1373,29 +1434,48 @@ describe('silent scheduled audits', () => {
         </Provider>
       );
       const { rerender } = render(show(fold.runs));
-      expect(screen.getByRole('button', { name: 'Checked 2 times · 20:31' })).toBeTruthy();
+      const mixed = screen.getByRole('button', {
+        name: /^Checked 2 times\s*·\s*20:31\s*·\s*1 tool error$/,
+      });
+      expect(mixed.hasAttribute('aria-label')).toBe(false);
       rerender(show(fold.runs.slice(0, 1)));
       expect(
         screen.getByRole('button', {
-          name: 'Checked 1 update · nothing to report · Yesterday',
+          name: /^Checked 1 update · nothing to report\s*·\s*Yesterday$/,
         })
       ).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: /Checked 1 update/ }));
       expect(
         screen.getByRole('button', { name: /Pull request update.*Yesterday 23:40/ })
       ).toBeTruthy();
-      const unloaded = readSilentRun(audits[0]!)!;
-      rerender(show([unloaded]));
-      expect(screen.getByRole('button', { name: /Checked 1 update/ })).toBeTruthy();
       vi.setSystemTime(new Date(2026, 10, 4));
       rerender(show([fold.runs[0]!]));
       expect(
-        screen.getByRole('button', { name: 'Checked 1 update · nothing to report · 2026/11/01' })
+        screen.getByRole('button', {
+          name: /^Checked 1 update · nothing to report\s*·\s*2026\/11\/01$/,
+        })
       ).toBeTruthy();
     } finally {
       act(() => store.set(settingsAtom, initial));
       vi.useRealTimers();
     }
+  });
+
+  it('names unloaded reactive and external trigger runs without exposing task IDs in the list', () => {
+    const runs = ['reactive_trigger', 'external_trigger'].map((source, index) =>
+      readSilentRun(
+        run(
+          `$unloaded-${index}`,
+          10 + index,
+          { description: undefined },
+          { 'com.mindroom.source_kind': source }
+        )
+      )!
+    );
+    render(<SilentRunBreak runs={runs} />);
+    fireEvent.click(screen.getByRole('button', { name: /Checked 2 updates/ }));
+    expect(screen.getAllByRole('button', { name: /^Trigger/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /fixture-\$/ })).toBeNull();
   });
 
   it('shows a shared task and sender once in the panel and leaves only times and stats on its run buttons', () => {

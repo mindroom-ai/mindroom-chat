@@ -1342,20 +1342,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const isOpeningRowHidden = useCallback(
     (event: MatrixEvent, id = event.getId() ?? '') =>
-      silentRuns?.absorbed?.has(id) ||
       rowHiddenIds.has(id) ||
       closedBreakKeys.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
       isHiddenBeforeTurnFolds(event) ||
       isTurnQuietMarker(event),
-    [
-      rowHiddenIds,
-      closedBreakKeys,
-      ignoredUsersSet,
-      isHiddenBeforeTurnFolds,
-      isTurnQuietMarker,
-      silentRuns,
-    ]
+    [rowHiddenIds, closedBreakKeys, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const renderedRows = threadEvents.length;
   useLayoutEffect(() => {

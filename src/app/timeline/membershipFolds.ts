@@ -230,7 +230,7 @@ export type RoomRowProjection = {
   loadedStarts?: readonly number[];
   /**
    * The row of each loaded event a closed fold holds, by its ID: the fold's events, its first one
-   * too, and the rowless and skipped ones between them.
+   * too, the rowless and skipped ones between them, and any absorbed trigger wakes.
    */
   foldedRows: ReadonlyMap<string, number>;
 };
@@ -273,6 +273,12 @@ export const projectRoomRows = (
         for (let held = index; held <= last; held += 1) {
           const heldId = events[held]?.getId();
           if (heldId) foldedRows.set(heldId, rows.length);
+        }
+        if ('runs' in state.fold) {
+          for (const { wake } of state.fold.runs) {
+            const wakeId = wake?.event.getId();
+            if (wakeId) foldedRows.set(wakeId, rows.length);
+          }
         }
       }
     }
