@@ -83,9 +83,12 @@ export const hydrateThreadFromCache = async (
   const cachedRelationSnapshotComplete = cachedPage.relationSnapshotComplete === true;
   const cachedEvents = cachedSnapshot.events;
   // The cache keeps `tailLoaded` when it adds live replies after a gap, although they do not join.
+  // Until the gap's marker is saved, only the thread holds them.
+  const roomHasGap = !!(await roomGap);
+  const thread = room.getThread(expectedThreadId);
+  const sdkEvents = roomHasGap && thread ? getThreadTimelineEvents(thread) : [];
   const hasSyncGap =
-    !!(await roomGap) &&
-    !matchesServerThreadSummary(room.getThread(expectedThreadId), cachedEvents);
+    roomHasGap && !matchesServerThreadSummary(thread, [...cachedEvents, ...sdkEvents]);
   const tailLoaded = cachedPage.tailLoaded === true && !hasSyncGap;
 
   if (!isCurrentThread()) return undefined;

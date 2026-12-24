@@ -384,7 +384,7 @@ describe('hydrateThreadFromCache', () => {
       length: 2,
       events: [],
       rootEvent,
-      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => undefined }),
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => makeTimeline(null) }),
     };
     const room = {
       roomId: ROOM_ID,
@@ -417,6 +417,9 @@ describe('hydrateThreadFromCache', () => {
       }
       thread.serverThreadSummary = summary(2, 2);
       expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
+      // The cache gets a live reply only after the gap's marker, so the thread can hold more.
+      thread.events = [makeMessageEvent('$newest:example.org', 9_000, THREAD_ID)];
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
     } finally {
       release();
     }
