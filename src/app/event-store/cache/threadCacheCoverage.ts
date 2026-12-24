@@ -13,6 +13,7 @@ export const buildThreadCacheCoverage = ({
   relationSnapshotComplete,
   tailLoaded,
   expectedReplyCount,
+  hasSyncGap,
 }: BuildThreadCacheCoverageOptions): ThreadCacheCoverage => ({
   eventCount,
   oldestTs,
@@ -23,6 +24,7 @@ export const buildThreadCacheCoverage = ({
   relationSnapshotComplete: relationSnapshotComplete === true,
   tailLoaded: tailLoaded === true,
   expectedReplyCount,
+  hasSyncGap,
 });
 
 export const hasThreadCacheBackwardGap = (coverage: ThreadCacheCoverage): boolean =>
@@ -68,6 +70,8 @@ export const hasUnloadedOlderThreadSlice = ({
   firstPageLoaded: boolean;
   targetedOpen: boolean;
 }): boolean => {
+  // The count can be from before the gap too, so it cannot show that nothing is missing.
+  if (coverage?.hasSyncGap) return !targetedOpen && !firstPageLoaded;
   const cacheCoversExpected =
     coverage !== undefined &&
     hasThreadCacheKnownBackwardStart(coverage) &&

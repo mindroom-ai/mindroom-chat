@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -40,7 +41,12 @@ const messageData = {
 const toggle = vi.fn();
 let renderer: ReturnType<typeof create> | undefined;
 
-const mounted = (open: boolean, sizes: number[], threadEvents = events) => {
+const mounted = (
+  open: boolean,
+  sizes: number[],
+  threadEvents = events,
+  loadOlder?: { threadLoadOlderAt: number; threadLoadOlderNode: ReactNode }
+) => {
   const turnFolds = { view: viewThreadTurnFolds([fold], () => open), toggle };
   const tiles = renderTimelineTiles({
     virtualItems: sizes.map((size, index) => ({
@@ -67,6 +73,7 @@ const mounted = (open: boolean, sizes: number[], threadEvents = events) => {
     renderEvent: ({ eventId }: TimelineMessageRow) => <p data-row="true">{eventId}</p>,
     isQuietMarkerRow: () => false,
     turnFolds,
+    ...loadOlder,
     unreadMarkerRef: () => undefined,
     measureElement: () => undefined,
   });
@@ -125,6 +132,22 @@ describe('the tiles of a folded turn', () => {
 
   it('mount a hidden row until it is sized as nothing', () => {
     expect(mounted(false, [40, 42, 40, 40]).map(([id]) => id)).toEqual([ROOT, '$a1', '$a2', '$a3']);
+  });
+
+  it('keep the Load Older line that stands at a hidden row', () => {
+    const { estimateSize } = threadTimelineRowSizing({
+      compactLayout: false,
+      threadEvents: events,
+      hiddenIds: new Set(['$a2']),
+      threadLoadOlderAt: 2,
+    });
+    const loadOlder = { threadLoadOlderAt: 2, threadLoadOlderNode: <p data-row="true">line</p> };
+    expect(mounted(false, [40, 42, estimateSize(2), 40], events, loadOlder)).toEqual([
+      [ROOT, [ROOT]],
+      ['$a1', ['break']],
+      ['$a2', ['line']],
+      ['$a3', ['$a3']],
+    ]);
   });
 
   it('show the break above the first row once open', () => {

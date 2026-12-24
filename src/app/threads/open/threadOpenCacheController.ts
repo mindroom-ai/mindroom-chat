@@ -14,6 +14,7 @@ import {
 } from '../../event-store/timeline/linkedTimelines';
 import {
   createPreferLiveEventMapper,
+  loadRoomCacheGap,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
@@ -21,6 +22,7 @@ import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
   isCompleteFetchedThreadSnapshot,
+  matchesServerThreadSummary,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import {
@@ -40,6 +42,7 @@ type ThreadCacheRuntime = {
   debugTraceId?: string;
   isCurrentThread: () => boolean;
 };
+
 export const hydrateThreadFromCache = async (
   { mx, room, sessionId, debugTraceId, isCurrentThread }: ThreadCacheRuntime,
   expectedThreadId: string
@@ -49,6 +52,7 @@ export const hydrateThreadFromCache = async (
     threadId: expectedThreadId,
   });
   const mapper = mx.getEventMapper();
+  const roomGap = loadRoomCacheGap(sessionId, room.roomId);
   const cachedSnapshot = await loadThreadCachedSnapshot({
     sessionId,
     roomId: room.roomId,
@@ -77,11 +81,18 @@ export const hydrateThreadFromCache = async (
   const cachedPage = cachedSnapshot.cachedPage;
   const cachedSnapshotComplete = cachedPage.snapshotComplete === true;
   const cachedRelationSnapshotComplete = cachedPage.relationSnapshotComplete === true;
-  const tailLoaded = cachedPage.tailLoaded === true;
+  const cachedEvents = cachedSnapshot.events;
+  // The cache keeps `tailLoaded` when it adds live replies after a gap, although they do not join.
+  // Until the gap's marker is saved, only the thread holds them.
+  const roomHasGap = !!(await roomGap);
+  const thread = room.getThread(expectedThreadId);
+  const sdkEvents = roomHasGap && thread ? getThreadTimelineEvents(thread) : [];
+  const hasSyncGap =
+    roomHasGap && !matchesServerThreadSummary(thread, [...cachedEvents, ...sdkEvents]);
+  const tailLoaded = cachedPage.tailLoaded === true && !hasSyncGap;
 
   if (!isCurrentThread()) return undefined;
 
-  const cachedEvents = cachedSnapshot.events;
   const liveRootMatrixEvent = getThreadRootCandidate(room, expectedThreadId) ?? undefined;
   const cachedRootMatrixEvent =
     cachedEvents.find((mEvent) => mEvent.getId() === expectedThreadId) ?? undefined;
@@ -112,6 +123,7 @@ export const hydrateThreadFromCache = async (
     relationSnapshotComplete: cachedRelationSnapshotComplete,
     snapshotComplete,
     tailLoaded,
+    hasSyncGap,
   });
   if (cachedEvents.length > 0) saveThreadOpenSeedSnapshot(room, expectedThreadId, cachedEvents);
   logTimelineDebug(debugTraceId, 'thread-cache-hydrate-applied', {
@@ -135,6 +147,7 @@ export const hydrateThreadFromCache = async (
 };
 type ThreadLatestSlice = {
   events: MatrixEvent[];
+  pageFailed: boolean;
   confirmedBackwardStart?: EventTimeline;
 };
 export const refreshLatestThreadSlice = async (
@@ -228,5 +241,5 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return { events: allEvents, confirmedBackwardStart };
+  return { events: allEvents, pageFailed, confirmedBackwardStart };
 };

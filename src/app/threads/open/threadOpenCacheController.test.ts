@@ -2,6 +2,7 @@ import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
+import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db';
 import { reconcileCachedThreadBackwardToken } from './threadOpenSdkBootstrap';
 import {
   loadThreadCachedSnapshot,
@@ -207,6 +208,7 @@ describe('refreshLatestThreadSlice', () => {
     expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
     expect(result).toEqual({
       events: [replyEvent],
+      pageFailed: true,
       confirmedBackwardStart: undefined,
     });
     expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
@@ -240,6 +242,30 @@ describe('reconcileCachedThreadBackwardToken', () => {
       THREAD_ID
     );
     expect(timeline.setPaginationToken).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('takes the cached cursor unless a sync gap is above it (%s)', (gap) => {
+    const timeline = makeTimeline('before-newest');
+    const cacheCoverage = {
+      eventCount: 1,
+      backwardToken: 'before-cached',
+      tailLoaded: true,
+      relationSnapshotComplete: false,
+      hasSyncGap: gap,
+    };
+    reconcileCachedThreadBackwardToken(
+      timeline,
+      {
+        cacheCoverage,
+        events: [makeMessageEvent('$older', 1_000, THREAD_ID).event],
+        hasMoreBefore: false,
+      },
+      [makeMessageEvent('$newest', 9_000, THREAD_ID)],
+      THREAD_ID
+    );
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe(
+      gap ? 'before-newest' : 'before-cached'
+    );
   });
 });
 
@@ -332,5 +358,70 @@ describe('hydrateThreadFromCache', () => {
     reconcileCachedThreadBackwardToken(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID);
 
     expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
+  });
+
+  it("takes a cached copy across a sync gap as incomplete unless the server's summary covers it", async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
+    const replies = [1, 2].map((index) =>
+      makeMessageEvent(`$reply-${index}:example.org`, 1_000 + index, THREAD_ID)
+    );
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+      events: [rootEvent, ...replies],
+      cachedPage: {
+        events: replies.map((event) => event.event),
+        rootEvent: rootEvent.event,
+        beforeToken: null,
+        hasMoreBefore: false,
+        expectedReplyCount: 2,
+        snapshotComplete: true,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    } as unknown as ThreadCachedSnapshot);
+    const thread: Record<string, unknown> = {
+      id: THREAD_ID,
+      length: 2,
+      events: [],
+      rootEvent,
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => makeTimeline(null) }),
+    };
+    const room = {
+      roomId: ROOM_ID,
+      getThread: () => thread,
+      findEventById: () => undefined,
+    } as unknown as Room;
+    thread.room = room;
+    const mx = { getEventMapper: () => vi.fn() } as unknown as MatrixClient;
+    const readCoverage = async () =>
+      (
+        await hydrateThreadFromCache(
+          { mx, room, sessionId: 'session', isCurrentThread: () => true },
+          THREAD_ID
+        )
+      )?.cacheCoverage;
+    const summary = (index: number, count: number) => ({
+      count,
+      latest_event: { event_id: `$reply-${index}:example.org`, origin_server_ts: 1_000 + index },
+    });
+
+    expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
+    const release = holdUnsavedRoomCacheGap('session', ROOM_ID);
+    try {
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+      // A summary from before reply 2, one that names a reply the cache lacks, one that counts more.
+      for (const stale of [summary(1, 1), summary(3, 2), summary(2, 3)]) {
+        thread.serverThreadSummary = stale;
+        // eslint-disable-next-line no-await-in-loop -- Each summary has its own read.
+        expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+      }
+      thread.serverThreadSummary = summary(2, 2);
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: true, hasSyncGap: false });
+      // The cache gets a live reply only after the gap's marker, so the thread can hold more.
+      thread.events = [makeMessageEvent('$newest:example.org', 9_000, THREAD_ID)];
+      expect(await readCoverage()).toMatchObject({ snapshotComplete: false, hasSyncGap: true });
+    } finally {
+      release();
+    }
   });
 });

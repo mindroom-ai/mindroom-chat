@@ -555,7 +555,7 @@ export type TimelineViewportProps = {
   latestAtTop?: boolean;
   filterBar?: ReactNode;
   find?: ReturnType<typeof useTimelineFind>;
-  unreadActions?: ReactNode;
+  topActions?: ReactNode;
   stickyTop?: ReactNode;
   contentTop?: ReactNode;
   contentBottom?: ReactNode;
@@ -583,7 +583,6 @@ export type TimelineViewportProps = {
   runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
-  replyAbove?: ReactNode;
   onJumpToLatest: () => void;
   tiles: Omit<
     Parameters<typeof renderTimelineTiles>[0],
@@ -740,7 +739,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
       <div ref={scroll.footerProbeRef} aria-hidden style={footerProbeStyle} />
       {p.filterBar}
       {find?.open && <TimelineFindBar {...find.bar} ref={findBarRef} />}
-      {p.unreadActions}
+      {p.topActions}
       <Scroll
         ref={scroll.attachScroll}
         data-message-scrollport={!find?.open ? '' : undefined}
@@ -861,12 +860,10 @@ export function TimelineViewport(p: TimelineViewportProps) {
           />
         )}
       </Scroll>
-      {(!p.atBottom || p.replyAbove) && (
+      {!p.atBottom && (
         <JumpToLatestAction
           onSelect={p.onJumpToLatest}
           up={latestAtTop}
-          showLatest={!p.atBottom}
-          replyAbove={p.replyAbove}
           mousePoint={mousePoint}
           scrollRef={scroll.scrollRef}
         />
