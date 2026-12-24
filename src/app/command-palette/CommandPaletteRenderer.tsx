@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { usePreventScroll } from 'react-aria';
-import { config } from 'folds';
+import { config, toRem } from 'folds';
 import { Modal } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../account/LogoutDialog';
@@ -19,13 +19,13 @@ import { useCommandPalettePeople } from './useCommandPalettePeople';
 // The app's own matcher decides ⌘ or Ctrl the same way the shortcut's label does.
 const matchesPaletteShortcut = (event: KeyboardEvent) => matchesShortcut(event, 'palette');
 
-// A sheet at the bottom on phones: as tall as most of the small viewport, so the on-screen
-// keyboard and browser bars never push the search field out of reach.
-const MOBILE_SHEET_HEIGHT = 'min(85svh, 700px)';
-
+// On phones the sheet's top is a fixed distance under the status bar, not a share of the height, so
+// the search field stays put while the on-screen keyboard shortens the app and only the list gives
+// up room. The least height keeps the field and tabs whole on a phone held sideways.
 const mobileSheetStyle = {
-  height: MOBILE_SHEET_HEIGHT,
-  maxHeight: MOBILE_SHEET_HEIGHT,
+  height: '100%',
+  maxHeight: `calc(100% - var(--app-inset-top, 0px) - ${toRem(64)})`,
+  minHeight: `min(100%, ${toRem(144)})`,
   maxWidth: '100vw',
   width: '100vw',
 } as const;
@@ -39,11 +39,12 @@ const frameStyle = {
   boxSizing: 'border-box',
 } as const;
 
-// Pins the sheet to the bottom of the viewport.
+// Pins the sheet to the bottom of the layer, which ends at the keyboard. In the iOS app dvh follows
+// the keyboard a few frames after svh does, so no viewport height units here.
 const mobileSheetFrameStyle = {
   ...frameStyle,
+  blockSize: '100%',
   justifyContent: 'flex-end',
-  minBlockSize: '100svh',
 } as const;
 
 // On wider screens the palette hangs from a line near the top instead of the middle, so message
@@ -71,6 +72,7 @@ function PaletteDialog({ mobile, initialTab, requestClose, onLogout }: PaletteDi
     <ModalLayer
       aria-label={t('commandPalette.inputAria')}
       onClose={requestClose}
+      fillFrame={mobile}
       focus={{ initialFocus: false }}
     >
       <div
