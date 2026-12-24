@@ -2128,6 +2128,7 @@
         "recoveredTitle": "Pemicu berfungsi kembali"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pembaruan pull request",
         "triggered": "Dipicu",
         "webhook": "Webhook",
         "triggerLabel": "Pemicu {{id}}",
@@ -2158,7 +2159,10 @@
         "hide_other": "Sembunyikan {{count}} pesan"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} eksekusi senyap",
+        "checksOnce": "Diperiksa sekali",
+        "checks_other": "Diperiksa {{count, number}} kali",
+        "updates_other": "{{count, number}} pembaruan diperiksa",
+        "nothingToReport": "tidak ada yang perlu dilaporkan",
         "errors_other": "{{count, number}} galat alat",
         "showAll": "Tampilkan semua {{count, number}} eksekusi",
         "noReport": "Tidak ada balasan",

@@ -2128,6 +2128,7 @@
         "recoveredTitle": "触发器已恢复"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "拉取请求更新",
         "triggered": "已触发",
         "webhook": "Webhook",
         "triggerLabel": "触发器 {{id}}",
@@ -2158,7 +2159,10 @@
         "hide_other": "隐藏 {{count}} 条消息"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} 次静默运行",
+        "checksOnce": "已检查一次",
+        "checks_other": "已检查 {{count, number}} 次",
+        "updates_other": "已检查 {{count, number}} 项更新",
+        "nothingToReport": "没有需要报告的事项",
         "errors_other": "{{count, number}} 个工具错误",
         "showAll": "显示全部 {{count, number}} 次运行",
         "noReport": "无回复",

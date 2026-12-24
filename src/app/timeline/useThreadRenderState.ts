@@ -63,6 +63,7 @@ type UseThreadRenderStateOpts = {
   forkAt?: string;
   ignoredUsersSet?: ReadonlySet<string>;
   showHiddenEvents?: boolean;
+  keepIds?: ReadonlySet<string>;
 };
 
 type ThreadRelationState = {
@@ -216,6 +217,7 @@ export const useThreadRenderState = ({
   forkAt,
   ignoredUsersSet = NO_IGNORED_USERS,
   showHiddenEvents = false,
+  keepIds,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   /** Visible own history, indexed without the fork prefix or display-only rows. */
@@ -512,10 +514,22 @@ export const useThreadRenderState = ({
             forkEnd,
             ignoredUsersSet,
             room,
-            showHiddenEvents
+            showHiddenEvents,
+            prefixLength,
+            keepIds
           )
         : undefined,
-    [events, forkEnd, ignoredUsersSet, room, runs, showHiddenEvents, threadId]
+    [
+      events,
+      forkEnd,
+      ignoredUsersSet,
+      keepIds,
+      prefixLength,
+      room,
+      runs,
+      showHiddenEvents,
+      threadId,
+    ]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(

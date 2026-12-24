@@ -3,6 +3,7 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -33,7 +34,8 @@ type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
-export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
+export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
+export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
@@ -228,7 +230,7 @@ export type RoomRowProjection = {
   loadedStarts?: readonly number[];
   /**
    * The row of each loaded event a closed fold holds, by its ID: the fold's events, its first one
-   * too, and the rowless and skipped ones between them.
+   * too, the rowless and skipped ones between them, and any absorbed trigger wakes.
    */
   foldedRows: ReadonlyMap<string, number>;
 };
@@ -271,6 +273,12 @@ export const projectRoomRows = (
         for (let held = index; held <= last; held += 1) {
           const heldId = events[held]?.getId();
           if (heldId) foldedRows.set(heldId, rows.length);
+        }
+        if ('runs' in state.fold) {
+          for (const { wake } of state.fold.runs) {
+            const wakeId = wake?.event.getId();
+            if (wakeId) foldedRows.set(wakeId, rows.length);
+          }
         }
       }
     }

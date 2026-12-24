@@ -2128,6 +2128,7 @@
         "recoveredTitle": "トリガーが復旧しました"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "プルリクエストの更新",
         "triggered": "トリガー起動",
         "webhook": "Webhook",
         "triggerLabel": "トリガー {{id}}",
@@ -2158,7 +2159,10 @@
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
       "silentRun": {
-        "checks_other": "サイレント実行 {{count, number}} 件",
+        "checksOnce": "1 回確認",
+        "checks_other": "{{count, number}} 回確認",
+        "updates_other": "{{count, number}} 件の更新を確認",
+        "nothingToReport": "報告事項なし",
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
         "noReport": "返信なし",

@@ -2775,6 +2775,7 @@
       "youHaveNotBeenInvolvedInAnyThreadsYet": "आप अभी किसी थ्रेड में शामिल नहीं हुए हैं"
     },
     "time": {
+      "todayValue1": "आज {{value1}}",
       "yesterdayValue1": "कल {{value1}}"
     },
     "timePicker": {

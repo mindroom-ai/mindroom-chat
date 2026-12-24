@@ -2160,6 +2160,7 @@
         "recoveredTitle": "Tetikleyici yeniden çalışıyor"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Çekme isteği güncellemesi",
         "triggered": "Tetiklendi",
         "webhook": "Webhook",
         "triggerLabel": "Tetikleyici {{id}}",
@@ -2194,9 +2195,13 @@
         "hide_other": "{{count}} mesajı gizle"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} sessiz çalıştırma",
+        "checksOnce": "Bir kez kontrol edildi",
+        "checks_one": "{{count, number}} kez kontrol edildi",
+        "checks_other": "{{count, number}} kez kontrol edildi",
+        "updates_one": "{{count, number}} güncelleme kontrol edildi",
+        "updates_other": "{{count, number}} güncelleme kontrol edildi",
+        "nothingToReport": "bildirilecek bir şey yok",
         "errors_one": "{{count, number}} araç hatası",
-        "checks_other": "{{count, number}} sessiz çalıştırma",
         "errors_other": "{{count, number}} araç hatası",
         "showAll": "{{count, number}} çalıştırmanın tümünü göster",
         "noReport": "Yanıt yok",

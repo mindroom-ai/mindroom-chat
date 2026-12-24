@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import pt from '../i18n/locales/pt.json';
 import { STREAM_IDLE_LIMIT_MS } from './replyTiming';
 import { Time } from './Time';
 
+const locale = vi.hoisted(() => ({ language: 'en' }));
+
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
+  return {
+    useTranslation: () => ({
+      t: (key: string, vars?: Record<string, unknown>) => {
+        if (locale.language === 'pt' && key.startsWith('sharedUi.time.')) {
+          const translations: Record<string, string> = pt.sharedUi.time;
+          const value = translations[key.slice('sharedUi.time.'.length)];
+          if (value) return value.replace('{{value1}}', String(vars?.value1));
+        }
+        return translateFromEn(key, vars);
+      },
+      i18n: locale,
+    }),
+  };
 });
 vi.mock('./Time.css', () => ({
   ReplyTime: 'ReplyTime',
@@ -37,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  locale.language = 'en';
   vi.useRealTimers();
 });
 
@@ -60,6 +76,14 @@ describe('Time', () => {
     );
     expect(timeOf(container).querySelector('.ReadingDate')?.textContent).toBe(`${date} `);
     expect(timeOf(container).querySelector('.ReadingClock')?.textContent).toBe('10:04');
+  });
+
+  it('uses the same localized punctuation for today and yesterday', () => {
+    locale.language = 'pt';
+    const { container, rerender } = render(<Time ts={START} showToday hour24Clock />);
+    expect(timeOf(container).textContent).toBe('Hoje, 10:04');
+    rerender(<Time ts={new Date(2026, 2, 4, 23, 40).getTime()} showToday hour24Clock />);
+    expect(timeOf(container).textContent).toBe('Ontem, 23:40');
   });
 
   it('shows the duration after the start of a finished reply, with the rest folded', () => {

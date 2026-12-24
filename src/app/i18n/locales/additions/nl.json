@@ -2160,6 +2160,7 @@
         "recoveredTitle": "Trigger werkt weer"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "Pullrequestupdate",
         "triggered": "Geactiveerd",
         "webhook": "Webhook",
         "triggerLabel": "Trigger {{id}}",
@@ -2194,9 +2195,13 @@
         "hide_other": "{{count}} berichten verbergen"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} stille uitvoering",
+        "checksOnce": "Eén keer gecontroleerd",
+        "checks_one": "{{count, number}} keer gecontroleerd",
+        "checks_other": "{{count, number}} keer gecontroleerd",
+        "updates_one": "{{count, number}} update gecontroleerd",
+        "updates_other": "{{count, number}} updates gecontroleerd",
+        "nothingToReport": "niets te melden",
         "errors_one": "{{count, number}} toolfout",
-        "checks_other": "{{count, number}} stille uitvoeringen",
         "errors_other": "{{count, number}} toolfouten",
         "showAll": "Alle {{count, number}} uitvoeringen tonen",
         "noReport": "Geen reactie",

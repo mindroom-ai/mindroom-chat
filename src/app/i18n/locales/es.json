@@ -1302,6 +1302,7 @@
       "downloadValue1": "Descargar {{value1}}"
     },
     "time": {
+      "todayValue1": "Hoy {{value1}}",
       "yesterdayValue1": "Ayer {{value1}}"
     },
     "voicePlaybackRateButton": {

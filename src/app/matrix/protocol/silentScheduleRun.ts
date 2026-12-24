@@ -118,10 +118,12 @@ export const readSilentRun = (event: MatrixEvent) => {
   const { outcome, started_at_ms: startedAt, ended_at_ms: endedAt } = run;
   const taskId = text(run.task_id);
   const agent = text(run.agent_name);
+  const triggerEventId = run.trigger_event_id;
   if (
     !taskId ||
     !agent ||
-    !text(run.trigger_event_id) ||
+    typeof triggerEventId !== 'string' ||
+    !triggerEventId.trim() ||
     !timestamp(startedAt) ||
     !timestamp(endedAt) ||
     endedAt < startedAt ||
@@ -133,6 +135,7 @@ export const readSilentRun = (event: MatrixEvent) => {
   return {
     id,
     taskId,
+    triggerEventId,
     sender,
     agent,
     outcome,

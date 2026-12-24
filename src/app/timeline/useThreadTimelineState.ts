@@ -25,6 +25,7 @@ export const useThreadTimelineState = ({
   forkAt,
   ignoredUsersSet,
   showHiddenEvents,
+  keepIds,
 }: UseThreadTimelineStateOptions) => {
   const thread = room.getThread(threadId);
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
@@ -57,6 +58,7 @@ export const useThreadTimelineState = ({
     forkAt,
     ignoredUsersSet,
     showHiddenEvents,
+    keepIds,
   });
 
   const threadEventMap = useMemo(() => {

@@ -2128,6 +2128,7 @@
         "recoveredTitle": "트리거 복구됨"
       },
       "triggerWakeMarker": {
+        "pullRequestUpdate": "풀 리퀘스트 업데이트",
         "triggered": "트리거됨",
         "webhook": "웹훅",
         "triggerLabel": "트리거 {{id}}",
@@ -2158,7 +2159,10 @@
         "hide_other": "메시지 {{count}}개 숨기기"
       },
       "silentRun": {
-        "checks_other": "답장 없는 실행 {{count, number}}건",
+        "checksOnce": "한 번 확인함",
+        "checks_other": "{{count, number}}회 확인함",
+        "updates_other": "업데이트 {{count, number}}개 확인함",
+        "nothingToReport": "보고할 내용 없음",
         "errors_other": "도구 오류 {{count, number}}건",
         "showAll": "실행 {{count, number}}건 모두 표시",
         "noReport": "답장 없음",
