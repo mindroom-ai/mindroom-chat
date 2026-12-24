@@ -2129,7 +2129,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "풀 리퀘스트 업데이트",
-        "heartbeat": "하트비트",
         "triggered": "트리거됨",
         "webhook": "웹훅",
         "triggerLabel": "트리거 {{id}}",

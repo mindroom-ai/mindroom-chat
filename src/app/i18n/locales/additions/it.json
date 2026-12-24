@@ -2193,7 +2193,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Aggiornamento della pull request",
-        "heartbeat": "Segnale di attività",
         "triggered": "Attivato",
         "webhook": "Webhook",
         "triggerLabel": "Trigger {{id}}",

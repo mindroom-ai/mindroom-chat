@@ -2161,7 +2161,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Çekme isteği güncellemesi",
-        "heartbeat": "Yaşam sinyali",
         "triggered": "Tetiklendi",
         "webhook": "Webhook",
         "triggerLabel": "Tetikleyici {{id}}",

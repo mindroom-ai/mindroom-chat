@@ -109,13 +109,18 @@ describe('TriggerWakeMarker', () => {
   });
 
   it.each([
-    ['github_pr.update', 'Pull request update'],
-    ['room_message', 'Room watch'],
-    ['thread_tag', 'Thread tag'],
-    ['script_check', 'Script check'],
-    ['heartbeat', 'Heartbeat'],
-  ])('summarizes a %s without exposing its trigger ID until opened', (kind, label) => {
-    render(<TriggerWakeMarker wake={reactiveWake({ kind })} />);
+    ['github_pr', 'github_pr.update', 'Pull request update'],
+    ['room_message', 'room.message', 'Room watch'],
+    ['thread_tag', 'thread_tag.added', 'Thread tag'],
+    ['script_check', 'script_check.match', 'Script check'],
+    ['external_event', 'deployment.completed', 'Event subscription'],
+    [undefined, 'github_pr.update', 'Pull request update'],
+  ])('names a %s wake with kind %s without exposing its trigger ID', (sourceType, kind, label) => {
+    render(
+      <TriggerWakeMarker
+        wake={reactiveWake({ kind, sourceType, sourceKind: sourceType ? 'reactive' : 'external' })}
+      />
+    );
     const toggle = screen.getByRole('button', { name: label });
     expect(toggle.textContent).not.toContain('tr_demo_watch');
     fireEvent.click(toggle);

@@ -2225,7 +2225,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Обновление запроса на слияние",
-        "heartbeat": "Сигнал активности",
         "triggered": "Сработал триггер",
         "webhook": "Вебхук",
         "triggerLabel": "Триггер {{id}}",

@@ -1855,7 +1855,7 @@ describe('timeline message feature', () => {
       ts: 7_000,
       content: {
         msgtype: 'm.text',
-        body: '@mindroom_helper:example.org Check PR\n\nReactive trigger context: trigger=tr_demo_watch, source=github, kind=pr.opened',
+        body: '@mindroom_helper:example.org Check PR\n\nReactive trigger context: trigger=tr_demo_watch, source=github_pr, kind=github_pr.update',
         'com.mindroom.source_kind': 'reactive_trigger',
         'io.mindroom.reactive_trigger.id': 'tr_demo_watch',
       },
@@ -1886,14 +1886,17 @@ describe('timeline message feature', () => {
     const noSet = {} as EventTimelineSet;
 
     const { renderer, feature, data } = await mountFeature(
-      [rowFor(reactive, 0), rowFor(external, 1), rowFor(spoof, 2)],
+      [{ ...rowFor(reactive, 0), highlighted: true }, rowFor(external, 1), rowFor(spoof, 2)],
       '$thread'
     );
 
     const markers = renderer.root.findAllByType(TriggerWakeMarker);
     expect(markers).toHaveLength(2);
+    expect(
+      renderer.root.findByProps({ 'data-message-id': '$reactive' }).props['data-message-highlight']
+    ).toBe('true');
     expect(markers[0]?.props).toMatchObject({
-      wake: { sourceKind: 'reactive', triggerId: 'tr_demo_watch', kind: 'pr.opened' },
+      wake: { sourceKind: 'reactive', triggerId: 'tr_demo_watch', kind: 'github_pr.update' },
       ts: 7_000,
     });
     expect(markers[1]?.props).toMatchObject({

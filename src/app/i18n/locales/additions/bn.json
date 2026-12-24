@@ -2161,7 +2161,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "পুল রিকোয়েস্টের আপডেট",
-        "heartbeat": "হার্টবিট",
         "triggered": "ট্রিগার হয়েছে",
         "webhook": "ওয়েবহুক",
         "triggerLabel": "ট্রিগার {{id}}",

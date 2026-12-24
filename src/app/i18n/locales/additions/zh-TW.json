@@ -2129,7 +2129,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "合併請求更新",
-        "heartbeat": "心跳訊號",
         "triggered": "已觸發",
         "webhook": "Webhook",
         "triggerLabel": "觸發器 {{id}}",

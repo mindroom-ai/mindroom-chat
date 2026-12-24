@@ -223,8 +223,8 @@ const describeSource = (wake: TriggerWakeInfo): string | undefined => {
   return wake.sourceType ?? wake.kind;
 };
 
-export const triggerWakeNameKey = (kind: string | undefined) => {
-  switch (kind?.split('.')[0]) {
+const wakeSourceNameKey = (source: string | undefined) => {
+  switch (source) {
     case 'github_pr':
       return `${KEY}.pullRequestUpdate`;
     case 'webhook':
@@ -237,12 +237,15 @@ export const triggerWakeNameKey = (kind: string | undefined) => {
       return 'roomTriggers.kind.thread_tag';
     case 'script_check':
       return 'roomTriggers.kind.script_check';
-    case 'heartbeat':
-      return `${KEY}.heartbeat`;
     default:
       return undefined;
   }
 };
+
+export const triggerWakeNameKey = (wake: TriggerWakeInfo | undefined) =>
+  wake &&
+  (wakeSourceNameKey(wake.sourceType) ??
+    (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined));
 
 export function TriggerWakeDetails({
   wake: preview,
@@ -374,7 +377,7 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
-  const nameKey = triggerWakeNameKey(wake.kind);
+  const nameKey = triggerWakeNameKey(wake);
   const summary = nameKey ? [] : summaryParts(wake);
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>

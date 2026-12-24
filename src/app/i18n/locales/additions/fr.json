@@ -2193,7 +2193,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Mise à jour de la demande de fusion",
-        "heartbeat": "Signal de présence",
         "triggered": "Déclenché",
         "webhook": "Webhook",
         "triggerLabel": "Déclencheur {{id}}",

@@ -2289,7 +2289,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "تحديث طلب دمج",
-        "heartbeat": "نبض دوري",
         "triggered": "تم التشغيل",
         "webhook": "Webhook",
         "triggerLabel": "المشغّل ⁨{{id}}⁩",

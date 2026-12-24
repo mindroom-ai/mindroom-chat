@@ -129,7 +129,7 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
 const wake = (id: string, offset: number, root = ROOT) =>
   event(id, offset, 'm.room.message', {
     msgtype: 'm.notice',
-    body: 'Check example/app.\n\nReactive trigger context: trigger=tr_demo, source=github, kind=github_pr.update\n\n```json\n{"repo":"example/app"}\n```',
+    body: 'Check example/app.\n\nReactive trigger context: trigger=tr_demo, source=github_pr, kind=github_pr.update\n\n```json\n{"repo":"example/app"}\n```',
     'com.mindroom.source_kind': 'reactive_trigger',
     ...(id !== root && { 'm.relates_to': { rel_type: RelationType.Thread, event_id: root } }),
   });
@@ -365,7 +365,7 @@ describe('silent scheduled audits', () => {
     const [fold] = planSilentRunFolds([audit], () => false);
     expect(fold?.runs).toEqual([parsed]);
     render(<SilentRunBreak runs={fold!.runs} viewerId={ME} />);
-    fireEvent.click(screen.getByRole('button', { name: /Checked once/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Checked 1 update/ }));
     expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
     expect(screen.getByText('No reply')).toBeTruthy();
   });
@@ -799,7 +799,7 @@ describe('silent scheduled audits', () => {
               `$audit-${n}`,
               midnight + offset + 2,
               { trigger_event_id: trigger.getId(), description: undefined },
-              reference()
+              { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
             )
           )
         );
@@ -854,6 +854,26 @@ describe('silent scheduled audits', () => {
       }
     }
   );
+
+  it('keeps an explicitly targeted wake or fork point available as its own row', () => {
+    const { room } = fixture();
+    const root = event(ROOT, 0);
+    const trigger = wake('$target-wake', 10);
+    const audit = run('$target-run', 20, { trigger_event_id: trigger.getId() }, reference());
+    const projected = projectThreadSilentRuns(
+      [root, trigger],
+      [audit],
+      ROOT,
+      undefined,
+      new Set(),
+      room,
+      false,
+      0,
+      new Set([trigger.getId()!])
+    );
+    expect(ids(projected.rows)).toEqual([ROOT, '$target-wake', '$target-run']);
+    expect(projected.foldedRows.has('$target-wake')).toBe(false);
+  });
 
   it('keeps fork prefix and non-wake messages, even when a trusted run names them', () => {
     const { room } = fixture();
@@ -1333,7 +1353,7 @@ describe('silent scheduled audits', () => {
           '$matched',
           yesterday,
           { trigger_event_id: trigger.getId(), description: undefined },
-          reference()
+          { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
         ),
         run('$unmatched', today, { outcome: 'suppressed', description: undefined }, reference()),
       ];
@@ -1364,6 +1384,9 @@ describe('silent scheduled audits', () => {
       expect(
         screen.getByRole('button', { name: /Pull request update.*Yesterday 23:40/ })
       ).toBeTruthy();
+      const unloaded = readSilentRun(audits[0]!)!;
+      rerender(show([unloaded]));
+      expect(screen.getByRole('button', { name: /Checked 1 update/ })).toBeTruthy();
       vi.setSystemTime(new Date(2026, 10, 4));
       rerender(show([fold.runs[0]!]));
       expect(

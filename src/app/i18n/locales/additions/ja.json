@@ -2129,7 +2129,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "プルリクエストの更新",
-        "heartbeat": "ハートビート",
         "triggered": "トリガー起動",
         "webhook": "Webhook",
         "triggerLabel": "トリガー {{id}}",

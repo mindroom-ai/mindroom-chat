@@ -2129,7 +2129,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Pembaruan pull request",
-        "heartbeat": "Sinyal berkala",
         "triggered": "Dipicu",
         "webhook": "Webhook",
         "triggerLabel": "Pemicu {{id}}",

@@ -8,6 +8,7 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { Time } from '../messages/Time';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
@@ -202,7 +203,7 @@ function AuditRunRow({
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
   const wake = run.wake;
-  const nameKey = triggerWakeNameKey(wake?.info.kind);
+  const nameKey = triggerWakeNameKey(wake?.info);
   const name = nameKey
     ? t(nameKey)
     : revealDirectionControls(run.description ?? wake?.info.kind ?? title);
@@ -284,15 +285,12 @@ export function SilentRunBreak({
   const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
   const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);
+  const updates = runs.every(({ content }) => {
+    const source = content[SOURCE_KIND_KEY];
+    return source === 'reactive_trigger' || source === 'external_trigger';
+  });
   const summary = [
-    t(
-      audits.every(({ run }) => run.wake)
-        ? `${KEY}.updates`
-        : count === 1
-          ? `${KEY}.checksOnce`
-          : `${KEY}.checks`,
-      { count }
-    ),
+    t(updates ? `${KEY}.updates` : count === 1 ? `${KEY}.checksOnce` : `${KEY}.checks`, { count }),
     audits.every(({ run }) => run.outcome === 'no_report') && t(`${KEY}.nothingToReport`),
   ]
     .filter(Boolean)

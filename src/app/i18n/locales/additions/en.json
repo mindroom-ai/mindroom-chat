@@ -2161,7 +2161,6 @@
       },
       "triggerWakeMarker": {
         "pullRequestUpdate": "Pull request update",
-        "heartbeat": "Heartbeat",
         "triggered": "Triggered",
         "webhook": "Webhook",
         "triggerLabel": "Trigger {{id}}",
