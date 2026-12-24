@@ -237,6 +237,8 @@ export function SilentRunBreak({
   const count = audits.length;
   const first = audits[0];
   const only = count === 1 ? first : undefined;
+  const names = audits.map(({ run, senderLabel }) => run.description ?? senderLabel);
+  const name = names.every((each) => each === names[0]) ? names[0] : undefined;
   const sharedTitle =
     first && audits.every(({ title }) => title === first.title) ? first.title : undefined;
   const sharedSender =
@@ -247,10 +249,10 @@ export function SilentRunBreak({
   const label = (
     <>
       {t('mindroomUi.messages.silentRun.checks', { count })}
-      {only && (
+      {name && (
         <>
           {MIDDOT}
-          <bdi>{only.run.description ?? only.senderLabel}</bdi>
+          <bdi>{name}</bdi>
         </>
       )}
     </>

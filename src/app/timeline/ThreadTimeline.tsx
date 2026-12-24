@@ -335,6 +335,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     prefixEvents: forkPrefix.events,
     forkAt,
     ignoredUsersSet,
+    showHiddenEvents: settings.showHiddenEvents,
   });
   threadStateRef.current = threadState;
   const {

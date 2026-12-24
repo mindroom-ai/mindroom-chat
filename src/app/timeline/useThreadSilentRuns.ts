@@ -357,7 +357,8 @@ export const projectThreadSilentRuns = (
   rootId: string,
   forkEnd: MatrixEvent | undefined,
   ignored: ReadonlySet<string>,
-  room: Room
+  room: Room,
+  showHiddenEvents = false
 ) => {
   const ordinary = rows.filter((event) => !isSilentScheduledEvent(event, room));
   const rootAt = ordinary.findIndex((event) => event.getId() === rootId);
@@ -374,10 +375,8 @@ export const projectThreadSilentRuns = (
       .concat(auditEvents)
       .sort(compareThreadRenderOrder),
   ];
-  const view = viewMembershipFolds(
-    [],
-    () => false,
-    planSilentRunFolds(events, () => false)
-  );
+  const isSkipped = (event: MatrixEvent) =>
+    ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
+  const view = viewMembershipFolds([], () => false, planSilentRunFolds(events, isSkipped));
   return { ...projectRoomRows(events, [], view), view };
 };
