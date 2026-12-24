@@ -366,6 +366,7 @@ describe('hydrateThreadFromCache', () => {
       getThread: () => thread,
       findEventById: () => undefined,
     } as unknown as Room;
+    thread.room = room;
     const mx = { getEventMapper: () => vi.fn() } as unknown as MatrixClient;
     const readCoverage = async () =>
       (
