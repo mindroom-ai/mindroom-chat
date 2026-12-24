@@ -1,4 +1,5 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { mapEventDetached } from '../../matrix/eventRevision';
 import { MessageEvent } from '../../matrix/types/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -61,4 +62,24 @@ export const markThreadEditBackfillAttempted = (
   threadTailLoaded: boolean
 ): void => {
   attemptedEvents.set(mEvent, getThreadEditBackfillPhase(threadTailLoaded));
+};
+
+export const applyEditBackfillRedaction = (
+  mx: MatrixClient,
+  room: Room,
+  events: MatrixEvent[],
+  original: Partial<IEvent> | undefined
+): boolean => {
+  const id = events[0]?.getId();
+  const cause = original?.unsigned?.redacted_because;
+  if (!cause || !id || original?.event_id !== id) return false;
+
+  const redaction = mapEventDetached(room, mx.getEventMapper({ decrypt: false }), cause);
+  // The SDK mapper may have merged unsigned without pruning the held instance.
+  for (const event of new Set([...events, room.findEventById(id)])) {
+    if (event && (!event.isRedacted() || Object.keys(event.getWireContent()).length > 0)) {
+      event.makeRedacted(redaction, room, false);
+    }
+  }
+  return true;
 };

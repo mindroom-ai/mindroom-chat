@@ -617,6 +617,7 @@ const redactedBecause = {
   type: 'm.room.redaction',
   redacts: REPLY,
   content: {},
+  unsigned: {},
 };
 
 it.each(['redacted', 'redacted live', 'unredacted', 'wrong ID', 'missing', 'error'])(

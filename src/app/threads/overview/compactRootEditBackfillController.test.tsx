@@ -96,6 +96,7 @@ it.each([
       origin_server_ts: 100,
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'Thinking…' },
+      unsigned: {},
     };
     const request = vi
       .spyOn(mx, 'createMessagesRequest')

@@ -53,6 +53,7 @@ export const isEventStreaming = (
   relations: Relations | undefined,
   timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
 ): boolean => {
+  if (mEvent.isRedacted()) return false;
   const phase = getCurrentReplyPhase(mEvent, getPreferredEdit(mEvent, timelineSet));
   return (
     phase === 'live' ||

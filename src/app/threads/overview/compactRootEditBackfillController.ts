@@ -12,7 +12,10 @@ import type { PersistRoomEventCache } from '../../event-store/engine/enginePersi
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
 import { isRoomStandaloneRootCached } from '../../event-store/threads/roomStandaloneRoots';
-import { markThreadEditBackfillAttempted } from '../../event-store/threads/threadEditBackfill';
+import {
+  applyEditBackfillRedaction,
+  markThreadEditBackfillAttempted,
+} from '../../event-store/threads/threadEditBackfill';
 import { getCompactRootEventsNeedingBackfill } from '../open/threadBootstrap';
 
 export const useCompactRootEditBackfillController = ({
@@ -106,6 +109,10 @@ export const useCompactRootEditBackfillController = ({
             continue;
           }
 
+          if (applyEditBackfillRedaction(mx, room, events, relData?.originalEventRaw)) {
+            updatedEvents.push(...events);
+            continue;
+          }
           const currentReplacement = targetEvent.replacingEvent() ?? undefined;
           const relationEvents = relData?.events ?? [];
           if (relationEvents.length === 0 && !currentReplacement) {
