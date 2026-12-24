@@ -83,7 +83,12 @@ const sampleFrames = (sampleMs: number) => {
 };
 
 /** Opens the thread from its card and returns the frames from the first that shows a reply. */
-const openAcrossGap = async (page: Page, reload: boolean): Promise<Frame[]> => {
+const openAcrossGap = async (
+  page: Page,
+  reload: boolean,
+  cached = CACHED,
+  missed = MISSED
+): Promise<Frame[]> => {
   test.setTimeout(120_000);
   const run = Date.now().toString(36);
   const reader = await registerDisposableUser(`tosg_reader_${run}`, PASSWORD);
@@ -109,7 +114,7 @@ const openAcrossGap = async (page: Page, reload: boolean): Promise<Frame[]> => {
   };
   // The limited sync holds 20 events: the room's last notes, the newest reply and its edits.
   const goOn = async () => {
-    await reply('Missed', MISSED);
+    await reply('Missed', missed);
     for (let index = 1; index <= 12; index += 1) await say(peer.accessToken, `Note ${index}`);
     const newestId = await say(agent.accessToken, 'Newest: planning.', inThread);
     for (let step = 1; step <= 7; step += 1) {
@@ -118,12 +123,12 @@ const openAcrossGap = async (page: Page, reload: boolean): Promise<Frame[]> => {
     }
   };
   /* eslint-enable no-await-in-loop */
-  await reply('Cached', CACHED);
+  await reply('Cached', cached);
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
   await page.goto(threadPath(roomId, rootId));
-  await expect(page.getByText(`Cached ${CACHED}:`).first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(`Cached ${cached}:`).first()).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(3_000);
   await page.goto('about:blank');
 
@@ -182,7 +187,7 @@ const openAcrossGap = async (page: Page, reload: boolean): Promise<Frame[]> => {
   expect(first, 'a frame shows rows').toBeGreaterThanOrEqual(0);
   const painted = frames.slice(first);
   expect(painted.at(-1)?.shown.slice(-2), 'the open ends whole').toEqual([
-    `Missed ${MISSED}`,
+    missed ? `Missed ${missed}` : `Cached ${cached}`,
     'Newest',
   ]);
   return painted;
@@ -197,6 +202,8 @@ const changes = (frames: Frame[]) =>
 
 const missesReplies = ({ shown }: Frame) =>
   shown.some((name, index) => /Topic|Cached/.test(name) && shown[index + 1] === 'Newest');
+const showsLine = ({ shown }: Frame) =>
+  /Cached/.test(shown.at(-3) ?? '') && shown.slice(-2).join() === 'line,Newest';
 
 for (const reload of [true, false]) {
   const when = reload ? 'reloading' : 'its card loaded it and the sync reconnected';
@@ -205,8 +212,18 @@ for (const reload of [true, false]) {
   }) => {
     const frames = await openAcrossGap(page, reload);
     const seen = changes(frames);
-    expect(frames.filter(missesReplies).length, seen.join('\n')).toBe(0);
-    expect(new Set(frames.map(({ newestTop }) => newestTop)).size, seen.join('\n')).toBe(1);
-    expect(seen.length, seen.join('\n')).toBeLessThanOrEqual(2);
+    const view = seen.join('\n');
+    expect(frames[0]!.t, view).toBeLessThan(DELAY_MS);
+    expect(frames.some(showsLine), view).toBe(true);
+    expect(frames.filter(missesReplies).length, view).toBe(0);
+    expect(new Set(frames.map(({ newestTop }) => newestTop)).size, view).toBe(1);
+    expect(seen.length, view).toBeLessThanOrEqual(2);
   });
 }
+
+test('a short thread that missed nothing keeps its newest reply in place', async ({ page }) => {
+  const frames = await openAcrossGap(page, true, 2, 0);
+  const view = changes(frames).join('\n');
+  expect(frames[0]!.t, view).toBeLessThan(DELAY_MS);
+  expect(new Set(frames.map(({ newestTop }) => newestTop)).size, view).toBe(1);
+});

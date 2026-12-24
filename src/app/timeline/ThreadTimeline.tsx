@@ -414,23 +414,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     loadedReplyCount: threadState.loadedReplyCount,
     targetedOpen: !!eventId,
   });
-  // Replies missing after a sync gap load where they belong: below the cached history, above the
-  // newest replies, which the SDK holds in one piece.
-  const newestRunAt =
-    session.snapshot.history.cacheCoverage?.hasSyncGap && threadState.thread
-      ? getThreadTimelineEvents(threadState.thread)
-          .filter((event) => event.getId() !== threadId)
-          .map((event) => threadEventIndexMap.get(event.getId() ?? ''))
-          .find((index) => index !== undefined)
-      : undefined;
-  const threadLoadOlderAt = showThreadLoadOlder
-    ? newestRunAt
-      ? newestRunAt - 1
-      : (threadEventIndexMap.get(threadId) ?? -1)
-    : undefined;
-  // Known replies are still missing above the newest one: it stands at the bottom from the first
-  // paint, where it is once they load.
-  const endAligned = visitOpensAtLatest && !forkAt && showThreadLoadOlder;
+  const gapThread = session.snapshot.history.cacheCoverage?.hasSyncGap ? threadState.thread : null;
+  const threadLoadOlderAt = useMemo(() => {
+    if (!showThreadLoadOlder) return undefined;
+    // Replies missing after a sync gap load where they belong: below the cached history, above the
+    // newest replies, which the SDK holds in one piece.
+    for (const event of gapThread ? getThreadTimelineEvents(gapThread) : []) {
+      const id = event.getId() ?? '';
+      const index = id === threadId ? undefined : threadEventIndexMap.get(id);
+      if (index !== undefined) return index - 1;
+    }
+    return threadEventIndexMap.get(threadId) ?? -1;
+  }, [showThreadLoadOlder, gapThread, threadEventIndexMap, threadId]);
   const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
@@ -1258,7 +1253,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
-    startAligned: !endAligned,
+    startAligned: true,
     forceRender: forceLayoutRender,
     readerScrolledRef,
   });
@@ -1792,7 +1787,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       env={env}
       room={room}
       containerStyle={threadViewStyle}
-      justifyContent={endAligned ? 'End' : 'Start'}
+      justifyContent="Start"
       stickyTop={
         props.threadHeader && (
           <ThreadTimelineHeader
