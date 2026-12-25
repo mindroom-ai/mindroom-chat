@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import { deferred } from '../open/test-utils/deferred';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';
 import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
@@ -125,13 +126,9 @@ it('lets only the search of an opening go ahead of background reads', async () =
     ROOM,
     ['$bench', '$bed0'].map((id) => ({ ...message(id, ''), type: 'm.room.encrypted', content: {} }))
   );
-  let finishScan!: () => void;
-  const scan = enqueueCacheWork(
-    SESSION,
-    'background',
-    () => new Promise<void>((resolve) => (finishScan = resolve))
-  );
-  onTestFinished(() => finishScan());
+  const scan = deferred<void>();
+  const scanned = enqueueCacheWork(SESSION, 'background', () => scan.promise);
+  onTestFinished(() => scan.resolve());
   const search = { searchRoomIds: new Set([ROOM]), signal: new AbortController().signal };
   let changedDone = false;
   const changed = read({ ...search, includeOffscreenSignals: false }).then((result) => {
@@ -144,8 +141,8 @@ it('lets only the search of an opening go ahead of background reads', async () =
   expect(opening.searched).toEqual(new Set([ROOM]));
   expect(opening.events.get(offscreen)?.root?.getContent().body).toBe('Weed the bed');
   expect(changedDone).toBe(false);
-  finishScan();
-  await scan;
+  scan.resolve();
+  await scanned;
   expect((await changed).events.has(offscreen)).toBe(true);
 });
 

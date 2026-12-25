@@ -16,6 +16,7 @@ import {
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import { deferred } from '../open/test-utils/deferred';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
@@ -598,13 +599,9 @@ it('shows the saved thread list while a background read is still running', async
   const { mx, room, engine } = setUpRoom();
   await saveThreadEventsToCache(sessionId, roomId, '$saved', [], listedRoot('$saved').event);
   vi.spyOn(room, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
-  let finishScan!: () => void;
-  void enqueueCacheWork(
-    sessionId,
-    'background',
-    () => new Promise<void>((resolve) => (finishScan = resolve))
-  );
-  onTestFinished(() => finishScan());
+  const scan = deferred<void>();
+  void enqueueCacheWork(sessionId, 'background', () => scan.promise);
+  onTestFinished(() => scan.resolve());
 
   const list = showList(mx, engine, room);
   await vi.waitFor(async () => {
