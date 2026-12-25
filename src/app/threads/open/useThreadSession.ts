@@ -604,11 +604,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
         const targetSession = createThreadOpenTargetSession({
-          canQueueTarget: () =>
-            // Route lookup can queue this reply before it has a row in the linked window.
-            (nextRequestId === initialRequest || lastQueuedEventId === eventId) &&
-            runtime.readFocusToken?.() === initialFocus &&
-            runtime.readGestureGeneration?.() === initialGesture,
+          canQueueTarget: (settled) => {
+            const focus = runtime.readFocusToken?.();
+            // An early jump to this permalink can set focus without taking over the route.
+            return (
+              (nextRequestId === initialRequest || lastQueuedEventId === eventId) &&
+              (focus === initialFocus || (settled && focus?.eventId === eventId)) &&
+              runtime.readGestureGeneration?.() === initialGesture
+            );
+          },
           eventId,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: isCurrentTarget,

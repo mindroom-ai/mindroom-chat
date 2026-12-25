@@ -85,7 +85,7 @@ export type ThreadOpenRuntime = {
   subscribeRoomRecovery?: SyncEngine['subscribeRoomRecovery'];
   readInitialPlace?: () => InitialThreadPlace | undefined;
   readGestureGeneration?: () => number;
-  readFocusToken?: () => object | undefined;
+  readFocusToken?: () => { eventId?: string } | undefined;
 };
 export type ThreadPageCommit =
   | {

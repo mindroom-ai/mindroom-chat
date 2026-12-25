@@ -656,7 +656,7 @@ describe('thread session opening', () => {
       vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
       fixture.context.mockReturnValueOnce(context.promise);
       let gesture = 0;
-      let focus: object | undefined;
+      let focus: { eventId: string } | undefined;
       const runtime = {
         ...fixture.runtime,
         readGestureGeneration: () => gesture,
@@ -1468,6 +1468,48 @@ describe('thread session opening', () => {
       expect(finish).toHaveBeenCalledTimes(mode === 'latest' ? 0 : 1);
       view.rerender({ ...route });
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['completed', 'exhausted', 'gesture', 'newer jump'] as const)(
+    'reevaluates an early cached permalink jump after SDK settlement (%s)',
+    async (outcome) => {
+      const fixture = openFixture();
+      const sdk = deferred<boolean>();
+      fixture.bootstrap.mockReturnValue(sdk.promise);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
+      let gesture = 0;
+      let focus: { eventId: string } | undefined;
+      const view = renderOpen(
+        { ...fixture.runtime, readGestureGeneration: () => gesture, readFocusToken: () => focus },
+        { roomId: fixture.runtime.room.roomId, threadId: '$a', eventId: '$reply' }
+      );
+      await act(async () => undefined);
+      const { targets } = view.session;
+      const early = targets.getPending();
+      expect(early).toMatchObject({ eventId: '$reply', highlight: true });
+      act(() => {
+        // The viewport consumed the saved-row jump before the SDK window changed.
+        focus = { eventId: '$reply' };
+        targets.complete(early!.requestId, outcome !== 'exhausted');
+        if (outcome === 'gesture') gesture++;
+        if (outcome === 'newer jump') {
+          targets.queue({ threadId: '$a', eventId: '$other', highlight: true });
+          focus = { eventId: '$other' };
+          targets.complete(targets.getPending()!.requestId, true);
+        }
+      });
+      await act(async () => sdk.resolve(false));
+      expect(view.session.snapshot.open.settled).toBe(true);
+      if (outcome === 'gesture' || outcome === 'newer jump') {
+        expect(targets.getPending()).toBeUndefined();
+      } else {
+        expect(targets.getPending()).toMatchObject({
+          eventId: '$reply',
+          requestId: early!.requestId + 1,
+          attempts: 0,
+        });
+      }
     }
   );
 

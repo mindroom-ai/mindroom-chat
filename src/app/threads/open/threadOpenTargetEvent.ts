@@ -50,7 +50,7 @@ export const createThreadOpenTargetSession = ({
   targets,
   threadId,
 }: {
-  canQueueTarget?: () => boolean;
+  canQueueTarget?: (settled: boolean) => boolean;
   eventId?: string;
   isCurrentThreadOpen: () => boolean;
   isForkDraft?: boolean;
@@ -68,12 +68,12 @@ export const createThreadOpenTargetSession = ({
   const targetId = eventId === threadId ? undefined : eventId;
   const lease = sessionId ? captureCacheStoreWriteLease(sessionId, room.roomId) : undefined;
   const leased = () => !lease || isCacheStoreWriteLeaseCurrent(lease);
-  const canQueue = () => isCurrentThreadOpen() && canQueueTarget();
-  let queued = false;
-  const queue = (id: string) => {
-    // Cache and SDK settlement can both request the jump before focus changes.
-    if (queued || !canQueue()) return;
-    queued = true;
+  const canQueue = (settled = false) => isCurrentThreadOpen() && canQueueTarget(settled);
+  const queue = (id: string, settled = false) => {
+    if (!canQueue(settled)) return;
+    const pending = targets.getPending();
+    // Reuse a jump that has not tried the layout yet, not one that used the early window.
+    if (pending?.eventId === id && !pending.attempts) return;
     targets.queue({ threadId, eventId: id, highlight: true });
   };
   let releaseTarget: (() => void) | undefined;
@@ -272,10 +272,19 @@ export const createThreadOpenTargetSession = ({
     return (await showExact(id)) || readRows().some(isVisibleTarget);
   };
   let online: Promise<boolean> | undefined;
+  const resolveOnline = () =>
+    targetId && isCurrentThreadOpen() && navigator.onLine !== false
+      ? (online ??= loadOnline(targetId))
+      : false;
   const load = async () => {
-    if (!targetId || !isCurrentThreadOpen() || navigator.onLine === false) return false;
-    const shown = await (online ??= loadOnline(targetId));
-    if (shown) queue(targetId);
+    const shown = await resolveOnline();
+    if (
+      shown &&
+      targetId &&
+      (readRows().some(isVisibleTarget) ||
+        (projection && !projection.hidden && isVisibleTarget(projection.event)))
+    )
+      queue(targetId, true);
     return shown;
   };
 
@@ -326,7 +335,7 @@ export const createThreadOpenTargetSession = ({
         queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {
-      const shown = await load();
+      const shown = await resolveOnline();
       if (!shown && reportMissing && isCurrentThreadOpen()) onThreadLoadError?.(threadId);
     },
     load,
