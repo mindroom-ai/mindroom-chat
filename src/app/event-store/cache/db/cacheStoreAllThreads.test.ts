@@ -544,6 +544,7 @@ it.each([6, 8])(
 
 // A delete does not wait for a scan. The checkpoint saves behind the scan start after it.
 const deleteDuringScan = async (eventId: string) => {
+  await openCacheStore(SESSION);
   const scan = deferred<void>();
   const running = enqueueCacheWork(SESSION, 'background', () => scan.promise);
   const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, [eventId]);
