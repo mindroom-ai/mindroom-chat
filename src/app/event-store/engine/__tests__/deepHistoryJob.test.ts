@@ -62,6 +62,7 @@ const makeRoom = (
   ({
     roomId,
     findEventById: () => null,
+    redactedBundledEdits: new Set<string>(),
     getThread: () => null,
     hasEncryptionStateEvent: () => encrypted,
     getLiveTimeline: () => ({
@@ -169,6 +170,40 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
       expect(row?.event_id).toBe(id);
     }
     expect(getCacheProbeSnapshot().schedulerCompleted).toBe(2);
+  });
+
+  it('advances past an all-foreign page without saving or counting its events', async () => {
+    const roomId = '!room:mindroom.chat';
+    const foreign = { ...rawEvent('$foreign', 1), room_id: '!other:example.test' };
+    const mx = createMockClient((call) => ({
+      end: call === 0 ? 'next' : undefined,
+      chunk: call === 0 ? [foreign] : [foreign, rawEvent('$local', 2)],
+    }));
+    mx.__rooms.set(roomId, makeRoom(roomId, '@alice:mindroom.chat'));
+    const scheduler = createBackfillScheduler({ mx });
+    const settle = vi.fn();
+    const run = () =>
+      enqueueRoomDeepHistoryJob({
+        mx,
+        sessionId: SESSION_ID,
+        scheduler,
+        roomId,
+        writeLease: captureCacheStoreWriteLease(SESSION_ID, roomId),
+        canRun: () => true,
+        reservePage: () => ({ limit: 200, settle }),
+      });
+
+    expect(await run()).toEqual({ events: [], exhausted: false });
+    expect(await readRoomOfflineProgress(SESSION_ID, roomId)).toMatchObject({
+      nextToken: 'next',
+      savedEvents: 0,
+    });
+    expect(await run()).toMatchObject({ events: [expect.any(MatrixEvent)], exhausted: true });
+    expect(mx.__calls.map((call) => call.fromToken)).toEqual([null, 'next']);
+    expect(await readRoomOfflineProgress(SESSION_ID, roomId)).toMatchObject({ savedEvents: 1 });
+    expect(settle.mock.calls).toEqual([[0], [1]]);
+    expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$foreign')).toBeUndefined();
+    expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$local')).toBeDefined();
   });
 
   it('persists thread replies from swept chunks into their thread cache scopes (2026-07-06 eager-cache fix)', async () => {

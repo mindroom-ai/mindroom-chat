@@ -1,3 +1,4 @@
+import { isOtherRoomEvent } from '../cache/db/cacheStoreNormalize';
 import { Direction, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import {
@@ -90,7 +91,7 @@ export const enqueueRoomDeepHistoryJob = ({
         if (next && (next === from || progress.recentTokens?.includes(next))) {
           throw new Error('History pagination did not advance');
         }
-        const chunk = response.chunk ?? [];
+        const chunk = (response.chunk ?? []).filter((event) => !isOtherRoomEvent(event, roomId));
         const gap =
           verification ||
           (chunk.length > 0 && (await loadRoomTailDiscontinuity(sessionId, roomId)));

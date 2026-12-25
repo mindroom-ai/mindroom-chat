@@ -43,6 +43,8 @@ import {
   type CachedPaginationAnchor,
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
+import { readExactRecallEvidence } from './recallRepository';
+import { isOtherRoomEvent } from './db/cacheStoreNormalize';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
@@ -1571,6 +1573,17 @@ export const persistRoomChunkWithPreferLive = async ({
         },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
+  const candidates = collectExplicitRedactedEventIds(
+    chunk.filter((event) => !isOtherRoomEvent(event, room.roomId))
+  );
+  if (candidates.size) {
+    const evidence = await readExactRecallEvidence(sessionId, room.roomId, [...candidates]);
+    if (!evidence) throw new Error('History cache unavailable');
+    // Only durable markers authorize applying redactions to the current room.
+    if (isCacheStoreWriteLeaseCurrent(writeLease) && mx.getRoom(room.roomId) === room) {
+      evidence.redacted.forEach((id) => room.redactedBundledEdits.add(id));
+    }
+  }
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
     () => undefined
   );

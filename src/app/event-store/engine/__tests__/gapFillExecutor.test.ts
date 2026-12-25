@@ -13,6 +13,7 @@ import {
 import type { IEvent, IRoomEvent, MatrixClient } from 'matrix-js-sdk';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../../../matrix/client/clientSyncPolicy';
 import { createBackfillScheduler } from '../backfillScheduler';
+import { enqueueRoomDeepHistoryJob } from '../deepHistoryJob';
 import { createGapFillExecutor as createExecutor } from '../gapFillExecutor';
 import { GAP_FILL_OVERLAP_TAIL_LIMIT } from '../engineGapTracker';
 import {
@@ -27,13 +28,14 @@ import {
 import {
   bindRecallAccess,
   captureRecallObservation,
+  readRecallVerification,
   revokeRecallAccess,
 } from '../../cache/db/cacheStoreRecallAccess';
 import {
   captureCacheStoreWriteLease,
   revokeRoomCacheStoreWrites,
 } from '../../cache/db/cacheStoreDb';
-import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
+import { readMetaRecord, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { readExactRecallEvidence } from '../../cache/recallRepository';
@@ -721,8 +723,8 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     expect(await loadRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat')).toBeUndefined();
   });
 
-  it.each(['redacted', 'untouched', 'other room'] as const)(
-    'renders the surviving revision of an unopened cached reply after gap recovery (%s)',
+  it.each(['redacted', 'untouched', 'other room', 'download', 'verify'] as const)(
+    'renders the surviving revision of an unopened cached reply after a committed history page (%s)',
     async (scenario) => {
       const roomId = '!room:mindroom.chat';
       const mx = createClient({
@@ -757,6 +759,8 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
           'm.new_content': { msgtype: 'm.text', body: 'Synced revision' },
         },
       };
+      if (scenario === 'verify')
+        await updateRoomOfflineProgress(SESSION_ID, roomId, { savedEvents: 1, exhausted: true });
       const observation = await captureRecallObservation(SESSION_ID, mx, room);
       await persistRoomChunkWithPreferLive({
         mx,
@@ -790,11 +794,35 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
         mx.emit(ClientEvent.Event, new MatrixEvent(edit));
         expect(getSyncedEdit(reply.event_id, mx)?.getId()).toBe(edit.event_id);
         expect(room.getThread('$thread')).toBeNull();
-        executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
-        await waitForCompleted();
-        expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
+        const downloaded = scenario === 'download' || scenario === 'verify';
+        if (downloaded) {
+          const generation = observation.generation;
+          if (!generation) throw new Error('Expected a recall grant');
+          expect(
+            await enqueueRoomDeepHistoryJob({
+              mx,
+              sessionId: SESSION_ID,
+              roomId,
+              scheduler,
+              writeLease: captureCacheStoreWriteLease(SESSION_ID, roomId),
+              canRun: () => true,
+              reservePage: () => ({ limit: 200, settle: () => undefined }),
+              verificationGeneration: scenario === 'verify' ? generation : undefined,
+            })
+          ).toMatchObject({ exhausted: true });
+          if (scenario === 'verify')
+            expect(await readRecallVerification(SESSION_ID, roomId, generation)).toMatchObject({
+              exhausted: true,
+            });
+          expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeDefined();
+        } else {
+          executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
+          await waitForCompleted();
+          expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
+        }
+        const redacted = downloaded || scenario === 'redacted';
         const evidence = await readExactRecallEvidence(SESSION_ID, roomId, [edit.event_id]);
-        expect(evidence?.redacted.has(edit.event_id)).toBe(scenario === 'redacted');
+        expect(evidence?.redacted.has(edit.event_id)).toBe(redacted);
         const lease = captureCacheStoreWriteLease(SESSION_ID, roomId);
         const hit = await readDetachedCachedEvent(
           mx,
@@ -810,9 +838,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
           event,
           getEditedEvent(reply.event_id, event, undefined)
         );
-        expect(displayed.body).toBe(
-          scenario === 'redacted' ? 'Surviving revision' : 'Synced revision'
-        );
+        expect(displayed.body).toBe(redacted ? 'Surviving revision' : 'Synced revision');
       } finally {
         stopEdits();
         executor.stop();
