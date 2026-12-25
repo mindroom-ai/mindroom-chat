@@ -26,8 +26,9 @@ import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 import { threadListRetryDelay } from './threadListRetryDelay';
 
 type Reply = { event: MatrixEvent; bundle: MatrixEvent | undefined };
-type Evidence = { targets: Map<string, MatrixEvent>; ownTs: number };
-type Work = Evidence & {
+type Work = {
+  targets: Map<string, MatrixEvent>;
+  ownTs: number;
   room: Room;
   thread: Thread;
   lifetime: AbortController;

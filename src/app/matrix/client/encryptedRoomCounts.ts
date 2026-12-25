@@ -7,6 +7,7 @@ import {
   NotificationCountType,
   RelationType,
   RoomEvent,
+  SyncState,
   type EventTimeline,
   type MatrixClient,
   type Room,
@@ -23,7 +24,7 @@ import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
-import { isClientClosed, isClientDeactivated } from './closeClient';
+import { isClientClosed } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -306,20 +307,35 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   let recovery: Recovery;
   let loading: Promise<void> | undefined;
   let stopped = false;
+  // Undefined until a recount finds an unread thread that needs recovery.
+  let attempts: number | undefined;
+  const loadRecovery = () => {
+    if (
+      attempts === undefined ||
+      attempts >= 3 ||
+      loading ||
+      stopped ||
+      mx.getSyncState() !== SyncState.Syncing
+    )
+      return;
+    attempts += 1;
+    loading = import('./threadMentionRecovery')
+      .then(({ recoverThreadMentions }) => {
+        if (!stopped)
+          recovery = recoverThreadMentions(mx, schedule, {
+            countContext,
+            ownJoinTsOf,
+            ownLastTsIn,
+          });
+      })
+      .catch(() => {
+        loading = undefined;
+      });
+  };
   const recover: Recover = (room, thread, unread, eligible) => {
-    if (unread && eligible && !loading && !stopped) {
-      loading = import('./threadMentionRecovery')
-        .then(({ recoverThreadMentions }) => {
-          if (!stopped && mx.clientRunning && !isClientDeactivated(mx))
-            recovery = recoverThreadMentions(mx, schedule, {
-              countContext,
-              ownJoinTsOf,
-              ownLastTsIn,
-            });
-        })
-        .catch(() => {
-          loading = undefined;
-        });
+    if (unread && eligible && attempts === undefined) {
+      attempts = 0;
+      loadRecovery();
     }
     return thread && recovery?.highlight(room, thread, unread, eligible);
   };
@@ -336,6 +352,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   }, mx);
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
+  mx.on(ClientEvent.Sync, loadRecovery);
   mx.on(ClientEvent.Event, onEvent);
   mx.on(MatrixEventEvent.Decrypted, onEvent);
   mx.on(RoomEvent.Timeline, onEvent);
@@ -347,6 +364,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     unsubscribeProof();
     unsubscribeTrust();
     queued.clear();
+    mx.removeListener(ClientEvent.Sync, loadRecovery);
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onEvent);
     mx.removeListener(RoomEvent.Timeline, onEvent);

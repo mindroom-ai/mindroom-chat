@@ -8,6 +8,7 @@ import {
   MatrixError,
   MemoryStore,
   NotificationCountType,
+  RoomEvent,
   SyncState,
   type IEvent,
   type MatrixClient,
@@ -17,7 +18,7 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeClient } from './closeClient';
+import { closeClient, onClientClose } from './closeClient';
 import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
@@ -249,7 +250,12 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   if (keep) {
     stopCounts.push(keepSyncedEdits(mx));
     stopCounts.push(keepUnthreadedReceiptEvents(mx));
-    stopCounts.push(keepEncryptedRoomCounts(mx));
+    const stop = keepEncryptedRoomCounts(mx);
+    const offClose = onClientClose(mx, stop);
+    stopCounts.push(() => {
+      offClose();
+      stop();
+    });
   }
 
   const deliverSync = async (response: unknown) => {
@@ -257,6 +263,11 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     if (waiting) waiting(json(response));
     else pendingSyncs.push(response);
     await settle();
+  };
+  const failSync = () => {
+    const waiting = waitingSyncs.shift();
+    if (!waiting) throw new Error('The client is not waiting for /sync');
+    waiting(new Response(null, { status: 503 }));
   };
   const deliverPushRules = (content: unknown) =>
     deliverSync({
@@ -342,6 +353,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     mx,
     deliver,
     deliverPushRules,
+    failSync,
     serverHolds,
     room,
     find,
@@ -1426,8 +1438,25 @@ const threadReceipt = (id: string) => ({
 
 const gapTail = () => [encrypted(ROOT, ME, 2), encrypted('$tail', AGENT, 30, inThread)];
 
-const unreadGap = async () => {
-  const f = await fixture(true);
+const savedGap = () => {
+  const saved = new SyncAccumulator();
+  saved.accumulate({
+    next_batch: 'saved',
+    rooms: {
+      join: {
+        [ROOM]: {
+          state: { events: [encryption, member(ME), member(AGENT)] },
+          timeline: { events: gapTail(), prev_batch: 'older', limited: true },
+          unread_thread_notifications: { [ROOT]: { notification_count: 4, highlight_count: 0 } },
+        },
+      },
+    },
+  } as unknown as ISyncResponse);
+  return saved.getJSON();
+};
+
+const unreadGap = async (saved?: ReturnType<typeof savedGap>) => {
+  const f = await fixture(true, saved);
   const fetchPage = vi.spyOn(f.mx, 'fetchRelations');
   const decryptCopy = vi.spyOn(f.mx, 'decryptEventIfNeeded');
   const hidden = encrypted(REPLY, AGENT, 10, inThread);
@@ -1495,46 +1524,127 @@ describe('unloaded encrypted thread mentions', () => {
     expect(recover).toHaveBeenCalledOnce();
   });
 
-  it.each(['load fails', 'client closes'] as const)(
-    'does not start recovery during a module load when the %s',
-    async (scenario) => {
-      const loaded = vi.fn();
-      const recover = vi.fn();
-      let finish!: () => void;
-      const loading = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      vi.doMock('./threadMentionRecovery', async () => {
-        loaded();
-        if (scenario === 'load fails') throw new Error('chunk not available');
-        await loading;
-        return { recoverThreadMentions: recover };
-      });
-      try {
-        const f = await unreadGap();
-        f.fetchPage.mockResolvedValue({ chunk: [] });
-        await f.start();
-        expect(f.fetchPage).not.toHaveBeenCalled();
-        await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
-        if (scenario === 'client closes') {
-          closeClient(f.mx);
-          finish();
-          await settle();
-          expect(recover).not.toHaveBeenCalled();
-        } else {
-          vi.doUnmock('./threadMentionRecovery');
-          await f.deliver([encrypted('$new-tail', AGENT, 40, inThread)], [], {
-            counts: f.unread.counts,
-            state: false,
-          });
-          await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
-        }
-      } finally {
-        finish();
-        vi.doUnmock('./threadMentionRecovery');
-      }
+  it('does not install recovery if the client closes during the import', async () => {
+    const loaded = vi.fn();
+    const recover = vi.fn();
+    let finish!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async () => {
+      loaded();
+      await loading;
+      return { recoverThreadMentions: recover };
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [] });
+      await f.start();
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+      closeClient(f.mx);
+      finish();
+      await settle();
+      expect(recover).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      vi.doUnmock('./threadMentionRecovery');
     }
-  );
+  });
+
+  it('retries a failed import on count-only reconnect after a cached start', async () => {
+    const attempted = vi.fn();
+    vi.doMock('./threadMentionRecovery', () => {
+      attempted();
+      throw new Error('chunk not available');
+    });
+    try {
+      const f = await unreadGap(savedGap());
+      expect(f.mx.getSyncState()).toBe(SyncState.Prepared);
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      const roomEvent = vi.fn();
+      f.mx.on(ClientEvent.Event, roomEvent);
+      f.mx.on(RoomEvent.Timeline, roomEvent);
+      const countsOnly = { counts: f.unread.counts, state: false };
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledOnce());
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      f.failSync();
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Reconnecting));
+      vi.doUnmock('./threadMentionRecovery');
+      f.mx.retryImmediately();
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Syncing));
+      expect(roomEvent).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    } finally {
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('installs recovery after its import resolves during a stop and restart', async () => {
+    const loaded = vi.fn();
+    let finish!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.doMock('./threadMentionRecovery', async (original) => {
+      loaded();
+      await loading;
+      return original();
+    });
+    try {
+      const f = await unreadGap();
+      f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+      f.mx.stopClient();
+      f.failSync();
+      finish();
+      await settle();
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      await f.mx.startClient({ threadSupport: true });
+      await f.deliver([], [], { counts: f.unread.counts, state: false });
+      await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Syncing));
+      await vi.waitFor(() => expect(f.highlight()).toBe(1));
+      expect(loaded).toHaveBeenCalledOnce();
+    } finally {
+      finish();
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
+
+  it('stops trying the import after three syncing failures', async () => {
+    const attempted = vi.fn();
+    vi.doMock('./threadMentionRecovery', () => {
+      attempted();
+      throw new Error('chunk not available');
+    });
+    try {
+      const f = await unreadGap();
+      await f.start();
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledOnce());
+      const countsOnly = { counts: f.unread.counts, state: false };
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledTimes(2));
+      await f.deliver([], [], countsOnly);
+      await vi.waitFor(() => expect(attempted).toHaveBeenCalledTimes(3));
+      await f.deliver([], [], countsOnly);
+      await f.deliver([], [], countsOnly);
+      expect(attempted).toHaveBeenCalledTimes(3);
+      expect(f.fetchPage).not.toHaveBeenCalled();
+      expect(f.threadCount()).toBe(4);
+      expect(f.highlight()).toBe(0);
+    } finally {
+      vi.doUnmock('./threadMentionRecovery');
+    }
+  });
 
   it('probes the first unread thread registered after sync without another room event', async () => {
     const f = await unreadGap();
@@ -1560,21 +1670,10 @@ describe('unloaded encrypted thread mentions', () => {
     );
   });
 
-  it('waits for live sync before probing a thread from saved sync', async () => {
-    const saved = new SyncAccumulator();
-    saved.accumulate({
-      next_batch: 'saved',
-      rooms: {
-        join: {
-          [ROOM]: {
-            state: { events: [encryption, member(ME), member(AGENT)] },
-            timeline: { events: gapTail(), prev_batch: 'older', limited: true },
-            unread_thread_notifications: { [ROOT]: { notification_count: 4, highlight_count: 0 } },
-          },
-        },
-      },
-    } as unknown as ISyncResponse);
-    const f = await fixture(true, saved.getJSON());
+  it('waits for live sync before loading recovery for a thread from saved sync', async () => {
+    const recover = vi.spyOn(recoveryModule, 'recoverThreadMentions');
+    const f = await fixture(true, savedGap());
+    expect(recover).not.toHaveBeenCalled();
     expect(f.threadCount()).toBeGreaterThan(0);
     expect(f.relations).not.toHaveBeenCalled();
     await f.deliver([], [], { counts: { room: 0, threads: { [ROOT]: 4 } }, state: false });
