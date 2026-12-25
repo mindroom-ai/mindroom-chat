@@ -5,6 +5,7 @@ import {
   openCacheStore,
   readRoomTextBytes,
   readSessionTotalCachedBytes,
+  resetCacheStoreForTesting,
 } from '../cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../cacheStoreSaves';
 import {
@@ -15,6 +16,7 @@ import {
 import { purgeRecallVectors } from '../cacheStoreRecall';
 import { beginEvictionProof, getEvictionProof } from '../cacheEvictionProof';
 import { updateMetaRecord } from '../cacheStoreMeta';
+import { requestResult, transactionComplete } from '../cacheStorePages';
 import {
   buildMetaKey,
   EVENTS_STORE,
@@ -22,6 +24,8 @@ import {
   META_STORE,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
+  type CachedMetaRecord,
+  type CachedRoomLedgerRecord,
 } from '../cacheStoreSchema';
 
 const roomId = '!room:example.test';
@@ -53,6 +57,50 @@ const cacheVector = (session: string, bytes = vector.vector) => {
     () => true
   );
 };
+
+it('upgrades schema 10 by removing receipt rows and only their ledger bytes', async () => {
+  const session = 'recall-v10-upgrade';
+  const open = indexedDB.open.bind(indexedDB);
+  const v10 = vi.spyOn(indexedDB, 'open').mockImplementationOnce((name) => open(name, 10));
+  const old = (await openCacheStore(session))!;
+  v10.mockRestore();
+  await saveRoomEventsToCacheCommitted(session, roomId, [raw]);
+  expect(await cacheVector(session)).toBe(true);
+  const bytes = await readSessionTotalCachedBytes(session);
+  const textBytes = await readRoomTextBytes(session, roomId);
+  const receiptBytes = 200;
+  const txn = old.transaction([META_STORE, ROOM_LEDGER_STORE], 'readwrite');
+  const meta = txn.objectStore(META_STORE);
+  for (const [scope, fields] of [
+    ['__recall_access', { recallAccess: { receiptBytes } }],
+    [`__recall_access|${raw.event_id}`, { recallGeneration: 'joined' }],
+  ] as const) {
+    meta.put({ metaKey: buildMetaKey(roomId, scope), roomId, scope, updatedAt: 1, ...fields });
+  }
+  const ledger = txn.objectStore(ROOM_LEDGER_STORE);
+  const get = ledger.get(roomId);
+  get.onsuccess = () => {
+    const row = get.result as CachedRoomLedgerRecord;
+    ledger.put({
+      ...row,
+      approxBytes: row.approxBytes + receiptBytes,
+      recallBytes: row.recallBytes! + receiptBytes,
+    });
+  };
+  await transactionComplete(txn);
+  old.close();
+  resetCacheStoreForTesting();
+
+  const db = (await openCacheStore(session))!;
+  expect(db.version).toBe(11);
+  const rows = await requestResult<CachedMetaRecord[]>(
+    db.transaction(META_STORE).objectStore(META_STORE).getAll()
+  );
+  expect(rows.some(({ scope }) => scope.startsWith('__recall_access'))).toBe(false);
+  expect(await readSessionTotalCachedBytes(session)).toBe(bytes);
+  expect(await readRoomTextBytes(session, roomId)).toBe(textBytes);
+  expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([vector]);
+});
 
 it('charges and purges a vector whose only eligible source is a cached root', async () => {
   const session = 'recall-meta-only';

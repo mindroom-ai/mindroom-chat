@@ -4056,8 +4056,6 @@
     "admissionDescription": "Si se necesita una sala para acceder, elige una a la que te hayas unido y donde un agente anuncie este servidor.",
     "instanceAccess": "Acceso a toda la instancia",
     "admissionUnavailable": "Sala de acceso no disponible",
-    "verifyRoom": "Verificar el historial para la búsqueda",
-    "verifyRoomDescription": "Comprueba en el servidor los mensajes antiguos solo de esta sala.",
     "roomDownload": "Descargar más historial de esta sala",
     "downloadDescription": "Elige «Todas las salas» para ampliar las descargas automáticas. Descarga mensajes más antiguos en los ajustes sin conexión de la sala. Los mensajes y archivos ocupan espacio. Descargar todos los archivos consume más datos.",
     "provider": "Proveedor de vectores",

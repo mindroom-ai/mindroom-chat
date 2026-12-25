@@ -1,6 +1,5 @@
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistoryCacheChange } from '../historyCacheChanges';
-import { purgeRecallVectors } from './cacheStoreRecall';
+import { notifyHistorySourceChange } from '../historyCacheChanges';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { enqueueCacheWork } from './cacheScheduler';
 import {
@@ -170,9 +169,7 @@ const runRoomDeleteBatchTxn = (
       });
     });
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
-      if (historyChanges.size)
-        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges] });
       resolve(scopesByEventId);
     };
     transaction.onerror = () => reject(transaction.error);

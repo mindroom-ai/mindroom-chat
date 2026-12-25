@@ -75,7 +75,7 @@ it('charges one copy and rejects a revoked, changed or encrypted source without 
   );
   expect((await readRecallVectorBlock(session, room)).rows).toEqual([]);
   expect(recallRawEvidence({ ...original, type: 'm.room.encrypted' })).toBeUndefined();
-  expect((await openCacheStore(session))?.version).toBe(10);
+  expect((await openCacheStore(session))?.version).toBe(11);
 });
 
 it('does not recreate a deleted database when a queued purge starts late', async () => {

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, getCacheStoreDbName, openCacheStore } from '../cacheStoreDb';
-import { readRoomHistoryCoverage } from '../cacheStoreRecallAccess';
+import { readRoomHistoryCoverage } from '../cacheStoreMeta';
 import { CACHE_STORE_DB_VERSION, META_STORE, RECALL_VECTORS_STORE } from '../cacheStoreSchema';
 
 const seed = async (session: string, stores = [META_STORE]) => {

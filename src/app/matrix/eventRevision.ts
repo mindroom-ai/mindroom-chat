@@ -57,7 +57,7 @@ export const withoutRawReplacement = (rawEvent: Partial<IEvent>): Partial<IEvent
   return { ...rawEvent, unsigned: nextUnsigned };
 };
 
-export const withRawReplacement = (
+const withRawReplacement = (
   rawEvent: Partial<IEvent>,
   replacement: Partial<IEvent> | undefined
 ): Partial<IEvent> => {

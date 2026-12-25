@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   createClient,
   Direction,
+  KnownMembership,
   MatrixEvent,
   RelationType,
   Room,
@@ -112,6 +113,7 @@ const setup = (
     args[2] === RelationType.Reference ? Promise.resolve({ chunk: [] }) : fetchRelations(...args)
   );
   const room = new Room(ROOM_ID, mx, USER_ID);
+  room.updateMyMembership(KnownMembership.Join);
   mx.store.storeRoom(room);
   room.currentState.setStateEvents([
     new MatrixEvent({

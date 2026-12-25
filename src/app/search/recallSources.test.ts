@@ -128,7 +128,6 @@ it('finds an independent reply before the root arrives and only titles readable 
         return item ? [[id, item] as const] : [];
       })
     );
-  const hidden = new Set<string>();
   const apply = async (...ids: string[]) =>
     (
       await projectRecallBatch(
@@ -139,13 +138,7 @@ it('finds an independent reply before the root arrives and only titles readable 
         winners,
         new Set(),
         client,
-        async (needed) => read(needed),
-        undefined,
-        {
-          admitted: new Set([...durable.keys()].filter((id) => !hidden.has(id))),
-          redacted: new Set(),
-          bundledEdits: new Map(),
-        }
+        async (needed) => read(needed)
       )
     ).candidates;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
@@ -167,9 +160,6 @@ it('finds an independent reply before the root arrives and only titles readable 
   });
   durable.set('$edit', ownEdit);
   durable.set('$forged', forged);
-  hidden.add('$edit');
-  expect((await apply('$edit', '$forged')).find((item) => item.kind === 'title')).toBeUndefined();
-  hidden.delete('$edit');
   expect((await apply('$edit', '$forged')).find((item) => item.kind === 'title')).toMatchObject({
     text: 'Current title',
     sourceIds: ['$root', '$title', '$edit'],
@@ -504,21 +494,6 @@ it('keeps the fully downloaded current revision of an ordinary edited sidecar', 
     });
     return { msgtype: 'm.text', body: 'The fully downloaded edit' };
   });
-  expect(
-    projectRecallMessage(room, original, [replacement], new Set(), client, read, {
-      admitted: new Set(['$reply']),
-      redacted: new Set(),
-    })
-  ).toBeUndefined();
-  expect(read).not.toHaveBeenCalled();
-  const result = await projectRecallMessage(
-    room,
-    original,
-    [replacement],
-    new Set(),
-    client,
-    read,
-    { admitted: new Set(['$reply', '$edit']), redacted: new Set() }
-  );
+  const result = await projectRecallMessage(room, original, [replacement], new Set(), client, read);
   expect(result).toMatchObject({ text: 'The fully downloaded edit', revision: '$edit' });
 });
