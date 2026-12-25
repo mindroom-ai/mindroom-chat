@@ -11,7 +11,6 @@ import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { Select } from '../../ui/kit/Select';
-import * as segmented from '../../ui/styles/Segmented.css';
 import {
   rememberRecallProvider,
   retainedRecallProvider,
@@ -28,6 +27,7 @@ import {
   type RecallSettingsValue,
 } from '../../search/recallSettings';
 import type { RecallProvider } from '../../search/recallProvider';
+import { ModeChoices } from './RecallSettings.css';
 
 const MODES = ['off', 'keywords', 'meaning'] as const;
 
@@ -56,31 +56,35 @@ export function RecallSettings() {
   return (
     <SettingsSection>
       <SettingTile focusId="recall" title={t('recall.title')} description={t('recall.description')}>
-        <div
-          className={segmented.Segments}
+        <Box
+          wrap="Wrap"
+          gap="200"
+          className={ModeChoices}
           role="group"
           aria-label={t('recall.title')}
-          style={{ flexWrap: 'wrap' }}
         >
-          {MODES.map((mode) => (
-            <KitButton
-              key={mode}
-              size="sm"
-              fill="None"
-              className={segmented.Segment}
-              aria-pressed={settings.mode === mode}
-              onClick={() => {
-                if (mode === 'meaning') setSetup(true);
-                else {
-                  setSetup(false);
-                  change({ mode });
-                }
-              }}
-            >
-              {t(`recall.${mode}`)}
-            </KitButton>
-          ))}
-        </div>
+          {MODES.map((mode) => {
+            const pressed = settings.mode === mode;
+            return (
+              <KitButton
+                key={mode}
+                size="sm"
+                tone={pressed ? 'primary' : 'neutral'}
+                fill={pressed ? 'Soft' : 'None'}
+                aria-pressed={pressed}
+                onClick={() => {
+                  if (mode === 'meaning') setSetup(true);
+                  else {
+                    setSetup(false);
+                    change({ mode });
+                  }
+                }}
+              >
+                {t(`recall.${mode}`)}
+              </KitButton>
+            );
+          })}
+        </Box>
       </SettingTile>
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
       {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}

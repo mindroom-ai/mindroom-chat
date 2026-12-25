@@ -68,11 +68,9 @@ export function PrefetchSettings() {
         focusId="prefetchScope"
         title={t('settings.general.messages.prefetchScope')}
         description={t('settings.general.messages.prefetchScopeDescription')}
-      >
-        <div>
-          <SelectPrefetchScope />
-        </div>
-      </SettingTile>
+        after={<SelectPrefetchScope />}
+        wrapAfter
+      />
       <SettingTile
         focusId="cacheBudget"
         title={t('featureUi.settings.storage.cacheBudget')}
