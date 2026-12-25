@@ -31,12 +31,9 @@ import {
   subscribeCacheStoreRevocation,
 } from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
-import {
-  deleteRoomEventsFromCache,
-  loadCachedThreadEvent,
-  saveRoomEventsToCache,
-  saveThreadEventsToCache,
-} from './cacheStoreEvents';
+import { deleteRoomEventsFromCache } from './cacheStoreDeletes';
+import { loadCachedThreadEvent } from './cacheStoreEvents';
+import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import {
   buildMetaKey,

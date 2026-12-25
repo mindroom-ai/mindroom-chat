@@ -3,10 +3,8 @@ import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
-import {
-  loadCachedThreadRootsByIds,
-  saveRoomEventsToCache,
-} from '../../event-store/cache/db/cacheStoreEvents';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreEvents';
+import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
 import { EVENTS_STORE, META_STORE } from '../../event-store/cache/db/cacheStoreSchema';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { readCheckpointWindow } from './allThreadsCheckpointWindow';
