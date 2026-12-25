@@ -1,6 +1,7 @@
 import { createClient, Direction, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushThreadSyncGap } from './open/activeThreadSyncGaps';
 
 const settle = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
@@ -202,6 +203,39 @@ describe('deferred thread sync gaps', () => {
     expect(new URL(http.mock.calls[0]![1], 'https://example.org').searchParams.get('from')).toBe(
       'converted-back'
     );
+  });
+
+  it('paginates the live thread while an older segment still cannot convert', async () => {
+    const { room, threads, messages, client } = fixture();
+    const thread = threads[0]!;
+    const oldest = thread.liveTimeline;
+    const convert = messages.getMockImplementation()!;
+    let refused = true;
+    messages.mockImplementation(async (...args) => {
+      if (refused && args[1] === 'forward-1') throw new Error('old forward token refused');
+      return convert(...args);
+    });
+    const http = vi
+      .spyOn(client.http, 'authedRequest')
+      .mockResolvedValue({ chunk: [], next_batch: 'more' });
+
+    room.resetLiveTimeline('back-1', 'forward-1');
+    await expect(thread.flushPendingTimelineReset()).rejects.toThrow('old forward token refused');
+    room.resetLiveTimeline('back-2', 'forward-2');
+    // Observe the second reset before a later pagination caller captures the live timeline.
+    await thread.flushPendingTimelineReset()?.catch(() => undefined);
+    await expect(
+      client.paginateEventTimeline(thread.liveTimeline, { backwards: true })
+    ).resolves.toBe(true);
+    expect(new URL(http.mock.calls[0]![1], 'https://example.org').searchParams.get('from')).toBe(
+      'messages:back-2'
+    );
+    expect(oldest.getPaginationToken(Direction.Forward)).toBe('forward-1');
+    await expect(flushThreadSyncGap(thread)).resolves.toBeUndefined();
+
+    refused = false;
+    await thread.flushPendingTimelineReset();
+    expect(oldest.getPaginationToken(Direction.Forward)).toBe('messages:forward-1');
   });
 
   it('does not retry conversions for discarded timelines', async () => {

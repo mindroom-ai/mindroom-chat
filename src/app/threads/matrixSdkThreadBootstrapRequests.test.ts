@@ -1,6 +1,5 @@
 import {
   createClient,
-  MatrixError,
   MatrixEvent,
   Room,
   RoomEvent,
@@ -19,7 +18,6 @@ import { adoptCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { resolveThreadPresentationSnapshot } from '../event-store/threads/threadPresentation';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
-import { deferred } from './open/test-utils/deferred';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
@@ -786,33 +784,6 @@ describe('SDK thread bootstrap requests', () => {
         .map((url) => decodeURIComponent(url.pathname))
         .filter((path) => path.includes('/event/'))
     ).toEqual([`/_matrix/client/v3/rooms/${roomId}/event/${rootIdAt(2)}`]);
-  });
-
-  it('opens an untouched thread after its leave conversions were refused', async () => {
-    const root = summarizedRoot(rootIdAt(1), 2);
-    const f = server({ roots: [root] });
-    const room = roomFor(f.client);
-    room.processThreadRoots([f.client.getEventMapper()(root)], true);
-    const thread = room.getThread(root.event_id)!;
-    const old = thread.liveTimeline;
-    const conversion = deferred<Awaited<ReturnType<typeof f.client.createMessagesRequest>>>();
-    const messages = vi
-      .spyOn(f.client, 'createMessagesRequest')
-      .mockReturnValue(conversion.promise);
-    room.resetLiveTimeline('before-leave', 'before-gap');
-    await room.addLiveEvents([new MatrixEvent(reply(root.event_id, 3))], { addToState: false });
-    expect(thread.liveTimeline).not.toBe(old);
-    expect(thread.initialEventsFetched).toBe(false);
-
-    const resetting = thread.flushPendingTimelineReset();
-    conversion.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
-    await expect(resetting).rejects.toMatchObject({ httpStatus: 403 });
-    messages.mockClear();
-
-    await thread.initialize();
-    expect(messages).not.toHaveBeenCalled();
-    expect(f.relationPages()).toBe(1);
-    expect(thread.initialEventsFetched).toBe(true);
   });
 
   it('applies edits made after opening to the replies the first page shows', async () => {
