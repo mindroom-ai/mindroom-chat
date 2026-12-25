@@ -5421,6 +5421,31 @@ it.each(['remount', 'Outside'] as const)(
   }
 );
 
+it('discovers a standalone Space message once, then promotes it when it is listed with replies', async () => {
+  const { room, store, multi } = coldVisit();
+  const live = liveBench(room, '$root');
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  const discover = vi.spyOn(checkpointModel, 'createThreadDiscoveryReader');
+  const view = multi('space');
+  await waitFor(async () => expect(await savedRow()).toMatchObject({ indexed: false }));
+  expect(discover).toHaveBeenCalled();
+  discover.mockClear();
+  const { checkpoint } = view.result.current;
+  act(() => checkpoint.refresh?.());
+  act(() => checkpoint.refresh?.());
+  expect(discover).not.toHaveBeenCalled();
+
+  const answer = reply('$answer', 200, 'Use cedar');
+  listRoot(room, room.findEventById('$root')!, answer);
+  act(() => checkpoint.refresh?.());
+  await waitFor(async () =>
+    expect(await savedRow()).toMatchObject({ indexed: true, replyId: '$answer' })
+  );
+});
+
 const stubResizeObserver = () =>
   vi.stubGlobal(
     'ResizeObserver',
