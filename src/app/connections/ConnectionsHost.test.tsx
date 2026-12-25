@@ -39,6 +39,10 @@ let transports: Record<string, ConnectionsTransport>;
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native } }));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: browser } }));
+vi.mock('../matrix/hooks/useMatrixClient', () => {
+  const client = { getCrypto: () => undefined };
+  return { useMatrixClient: () => client };
+});
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./useConnectionsHandoffServers', () => ({
@@ -69,6 +73,7 @@ vi.mock('@mindroom/connections-ui', () => ({
     serverPicker,
     onExternalLink,
     browserAction,
+    agentDevice,
   }: ConnectionsWorkspaceProps) => (
     <section aria-label="Workspace">
       <p>
@@ -77,6 +82,7 @@ vi.mock('@mindroom/connections-ui', () => ({
       {identity.is_administrator && <a href={identity.dashboard_url}>Dashboard</a>}
       {serverPicker}
       {browserAction}
+      {agentDevice && <p>Encrypted room controls available</p>}
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
@@ -179,6 +185,14 @@ afterEach(() => {
   pending = false;
   browser.mockClear();
   popup.mockClear();
+});
+
+it('gives the scoped workspace access to the signed-in agent device host', async () => {
+  origins = [first];
+  transports = {};
+  fixture(first, async () => me);
+  visit('/manage-connections/');
+  expect(await screen.findByText('Encrypted room controls available')).toBeTruthy();
 });
 
 it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {

@@ -1970,6 +1970,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Bu oturumun şifrelemesi kontrol edilemedi. Tekrar deneyin.",
+      "verifyFailed": "Ajanın cihazı doğrulanamadı. Tekrar deneyin.",
+      "mismatch": "Ana sunucu bu cihaz için farklı bir anahtar gösteriyor.",
+      "exportFailed": "Oda anahtarları dışa aktarılamadı. Tekrar deneyin."
+    },
     "connectionsHost": {
       "saveServer": "Bağlantıları yönetmeden önce bu cihazda bu hesap için güvenilir bir MindRoom sunucusu seçip kaydedin.",
       "chooseServer": "Bağlantılarını yönetmek için bir MindRoom sunucusu seçin.",

@@ -1970,6 +1970,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Die Verschlüsselung dieser Sitzung konnte nicht geprüft werden. Versuche es erneut.",
+      "verifyFailed": "Das Gerät des Agenten konnte nicht verifiziert werden. Versuche es erneut.",
+      "mismatch": "Der Homeserver listet einen anderen Schlüssel für dieses Gerät.",
+      "exportFailed": "Die Raumschlüssel konnten nicht exportiert werden. Versuche es erneut."
+    },
     "connectionsHost": {
       "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
       "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",

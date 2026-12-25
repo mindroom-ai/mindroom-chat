@@ -1940,6 +1940,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "無法檢查此工作階段的加密狀態。請再試一次。",
+      "verifyFailed": "無法驗證代理的裝置。請再試一次。",
+      "mismatch": "主伺服器為此裝置列出了不同的金鑰。",
+      "exportFailed": "無法匯出聊天室金鑰。請再試一次。"
+    },
     "connectionsHost": {
       "saveServer": "管理連線前，請為這部裝置上的此帳戶選擇並儲存受信任的 MindRoom 伺服器。",
       "chooseServer": "選擇一部 MindRoom 伺服器來管理其連線。",

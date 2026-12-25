@@ -2000,6 +2000,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "No se pudo comprobar el cifrado de esta sesión. Inténtalo de nuevo.",
+      "verifyFailed": "No se pudo verificar el dispositivo del agente. Inténtalo de nuevo.",
+      "mismatch": "El servidor de origen muestra una clave distinta para este dispositivo.",
+      "exportFailed": "No se pudieron exportar las claves de las salas. Inténtalo de nuevo."
+    },
     "connectionsHost": {
       "saveServer": "Elige y guarda un servidor de MindRoom de confianza para esta cuenta en este dispositivo antes de gestionar las conexiones.",
       "chooseServer": "Elige un servidor de MindRoom para gestionar sus conexiones.",

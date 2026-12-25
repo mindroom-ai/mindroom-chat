@@ -2000,6 +2000,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Impossibile controllare la crittografia di questa sessione. Riprova.",
+      "verifyFailed": "Impossibile verificare il dispositivo dell’agente. Riprova.",
+      "mismatch": "Il server di appartenenza indica una chiave diversa per questo dispositivo.",
+      "exportFailed": "Impossibile esportare le chiavi delle stanze. Riprova."
+    },
     "connectionsHost": {
       "saveServer": "Scegli e salva un server MindRoom attendibile per questo account su questo dispositivo prima di gestire le connessioni.",
       "chooseServer": "Scegli un server MindRoom per gestire le sue connessioni.",

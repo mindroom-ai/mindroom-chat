@@ -1940,6 +1940,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Enkripsi sesi ini tidak dapat diperiksa. Coba lagi.",
+      "verifyFailed": "Perangkat agen tidak dapat diverifikasi. Coba lagi.",
+      "mismatch": "Server asal mencantumkan kunci yang berbeda untuk perangkat ini.",
+      "exportFailed": "Kunci ruang tidak dapat diekspor. Coba lagi."
+    },
     "connectionsHost": {
       "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
       "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
