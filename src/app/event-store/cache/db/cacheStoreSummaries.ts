@@ -5,7 +5,8 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
   EMBEDDED_EVENTS_STORE,
@@ -123,7 +124,7 @@ export const saveCachedThreadSummaries = async (
     });
   };
   try {
-    await enqueueCacheBackgroundWork(sessionId, save);
+    await enqueueCacheWork(sessionId, 'background', save);
   } catch (error) {
     if (isCacheStoreWriteLeaseCurrent(lease))
       reportCacheWriteError('threadSummaryCache.save', error);

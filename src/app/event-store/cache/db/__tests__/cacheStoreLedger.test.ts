@@ -7,7 +7,7 @@
  *   - one-time lazy bootstrap sums existing records
  *   - meta-only writes leave the ledger untouched
  *
- * Plus the noteRoomOpened / noteThreadOpened stamping APIs.
+ * Plus the noteRoomOpened stamping API.
  */
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
@@ -342,7 +342,7 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(100);
     const first = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
     now.mockReturnValue(300);
-    const second = cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    const second = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
     now.mockReturnValue(200);
     await Promise.all([first, second, cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID)]);
     expect(
@@ -351,7 +351,7 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
       )
     ).toHaveLength(1);
     // The next batch cannot overwrite a newer durable timestamp with an older one.
-    await cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    await cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
 
     const db = await openTestDb(dbName);
     const openedMeta = (await readMeta(db, ROOM_ID, THREAD_ID)) as
@@ -362,7 +362,7 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
         }
       | undefined;
     expect(openedMeta?.lastOpenedTs).toBe(300);
-    expect(await readMeta(db, ROOM_ID, '')).toMatchObject({ lastOpenedTs: 200 });
+    expect(await readMeta(db, ROOM_ID, '')).toMatchObject({ lastOpenedTs: 300 });
 
     await cacheStore.saveThreadEventsToCache(SESSION_ID, ROOM_ID, THREAD_ID, [
       makeRawEvent('$later-reply', 200, 10),
@@ -403,7 +403,7 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
 
     const first = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID);
     await started;
-    const queued = cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    const queued = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
     await Promise.all([first, queued, cacheStore.deleteCacheStoreDb(SESSION_ID)]);
 
     expect(await indexedDB.databases()).toEqual([]);

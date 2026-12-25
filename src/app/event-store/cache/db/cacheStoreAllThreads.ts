@@ -11,7 +11,8 @@ import {
 import { isEncryptedRoom } from './cacheStoreEncryption';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import { CacheStoreMetaUnavailableError, updateMetaRecord } from './cacheStoreMeta';
-import { enqueueCacheBackgroundWork, requestResult, transactionComplete } from './cacheStorePages';
+import { requestResult, transactionComplete } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { adjustThreadBytes, type LedgerTracker } from './cacheStoreLedger';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
@@ -253,7 +254,7 @@ export const saveAllThreadsFacts = async (
   if (!changes.size) return conflicts;
   try {
     let applied = false;
-    const save = enqueueCacheBackgroundWork(sessionId, async () => {
+    const save = enqueueCacheWork(sessionId, 'background', async () => {
       if (!writable()) return;
       const db = await openCacheStore(sessionId);
       if (!db || !writable()) return;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // ISSUE-207 P2.3: pure-helper coverage relocated from the removed
 // `threadEventCache.ts` shim; the helpers themselves live in
-// `cacheStoreNormalize.ts` / `cacheStoreEvents.ts` and are re-exported
+// `cacheStoreNormalize.ts` / `cacheStoreThreadReads.ts` and are re-exported
 // through the barrel.
 import {
   filterPageableCachedThreadEvents,

@@ -2,11 +2,11 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import { deferred } from '../open/test-utils/deferred';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
-import {
-  loadCachedThreadRootsByIds,
-  saveRoomEventsToCache,
-} from '../../event-store/cache/db/cacheStoreEvents';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';
+import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
 import { EVENTS_STORE, META_STORE } from '../../event-store/cache/db/cacheStoreSchema';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { readCheckpointWindow } from './allThreadsCheckpointWindow';
@@ -33,7 +33,7 @@ const message = (
 const open = (roomIds = [ROOM], waitingRows = 0) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   const rooms = new Map(roomIds.map((id) => [id, new Room(id, mx, ME)]));
-  const read = () =>
+  const read = (options?: Parameters<typeof readCheckpointWindow>[5]) =>
     readCheckpointWindow(
       mx,
       SESSION,
@@ -47,10 +47,23 @@ const open = (roomIds = [ROOM], waitingRows = 0) => {
           activity: 50,
           waitingIds: [`$question${n}`],
         })),
-      ]
+      ],
+      options
     );
-  return { room: rooms.get(ROOM)!, read };
+  return { mx, room: rooms.get(ROOM)!, read };
 };
+const enableEncryption = (room: Room) =>
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ROOM,
+      event_id: '$encryption',
+      sender: ME,
+      origin_server_ts: 200,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
@@ -78,17 +91,7 @@ it('reads only viewport roots and related previews, without changing the SDK roo
 it('never uses an old plaintext event for an encrypted viewport', async () => {
   const { room, read } = open();
   await saveRoomEventsToCache(SESSION, ROOM, [message('$bench', 'Old potting bench note')]);
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      room_id: ROOM,
-      event_id: '$encryption',
-      sender: ME,
-      origin_server_ts: 200,
-      type: 'm.room.encryption',
-      state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
+  enableEncryption(room);
   expect((await read()).events.size).toBe(0);
 });
 
@@ -108,6 +111,28 @@ it('restores the saved card before queued background reads drain', async () => {
     'Check the potting bench'
   );
   expect(finishedAtRestore).toBeLessThan(scans.length);
+});
+
+it('finds an offscreen root whose save still waited behind a scan when the search began', async () => {
+  const { mx, room, read } = open([ROOM], 1);
+  enableEncryption(room);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const { type, content } = message(event.getId()!, 'Weed the bed') as IEvent;
+    event['setClearData']({ clearEvent: { type, content } });
+  });
+  const scan = deferred<void>();
+  void enqueueCacheWork(SESSION, 'background', () => scan.promise);
+  void saveRoomEventsToCache(SESSION, ROOM, [
+    { ...message('$bed0', ''), type: 'm.room.encrypted', content: {} },
+  ]);
+  const { signal } = new AbortController();
+  const searching = read({ searchRoomIds: new Set([ROOM]), signal });
+  // A search that passes the save finishes here, without the root.
+  await Promise.race([searching, new Promise((resolve) => setTimeout(resolve, 100))]);
+  scan.resolve();
+  const root = (await searching).events.get(getCrossRoomThreadIndexKey(ROOM, '$bed0'))?.root;
+  expect(root?.getContent().body).toBe('Weed the bed');
 });
 
 it('opens every chunk of every room before an overlapping writer finishes', async () => {

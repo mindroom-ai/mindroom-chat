@@ -5,7 +5,8 @@ import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
@@ -37,7 +38,7 @@ export const updateMetaRecord = <T>(
   update: (existing: CachedMetaRecord | undefined, store: IDBObjectStore) => T,
   writable = checkLease(captureCacheStoreWriteLease(sessionId, roomId))
 ): Promise<T> =>
-  enqueueCacheBackgroundWork(sessionId, async () => {
+  enqueueCacheWork(sessionId, 'background', async () => {
     if (!writable()) throw new CacheStoreMetaUnavailableError();
     const db = await openCacheStore(sessionId);
     if (!db || !writable()) throw new CacheStoreMetaUnavailableError();
