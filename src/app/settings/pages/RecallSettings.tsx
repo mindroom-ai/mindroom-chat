@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Text } from 'folds';
+import { Box, color, Text } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/closeClient';
 import { useOpenIdBinding } from '../../computer/useAgentServers';
@@ -327,7 +327,7 @@ function ProviderSetup({
         </KitButton>
       </Box>
       {probeState?.status === 'failed' && (
-        <Text role="status" size="T200">
+        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {t(
             showRoomSelector && probeState.message === 'recall.setupForbidden'
               ? 'recall.setupForbiddenWithRoom'

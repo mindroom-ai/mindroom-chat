@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { color } from 'folds';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
@@ -106,6 +107,10 @@ const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
       });
     },
     shows: (key: string) => JSON.stringify(rendered.toJSON()).includes(`"${key}"`),
+    findAlert: (key: string) =>
+      rendered.root
+        .findAllByProps({ role: 'alert' })
+        .find(({ type, children }) => typeof type === 'string' && children.includes(key)),
     close: () => {
       act(() => rendered.unmount());
       setRecallSettings(session, { mode: 'off' });
@@ -166,7 +171,9 @@ it.each<{
       expect(!!view.picker('recall.admissionRoom')).toBe(accessRoom ?? false);
       await view.click('recall.test');
       expect(request).toHaveBeenCalledTimes(1);
-      expect(view.shows(`recall.${key}`)).toBe(true);
+      const alert = view.findAlert(`recall.${key}`);
+      expect(alert).toBeDefined();
+      expect(alert?.props.style).toMatchObject({ color: color.Critical.Main });
       expect(view.shows('recall.unavailable')).toBe(false);
       expect(view.shows('recall.paused')).toBe(false);
       expect(view.shows('recall.approve')).toBe(false);
