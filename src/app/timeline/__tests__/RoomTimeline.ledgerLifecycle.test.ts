@@ -113,13 +113,13 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
 
   it('keeps the first wheel movement when opening history completes', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
-    const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+    const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
     const threadId = '$opening-input-ownership';
     const thread = buildThread(threadId, '$opening-input-', 0);
     const room = makeRoom({ liveEvents: [] });
     room.getThread = (eventId: string) => (eventId === threadId ? thread.model : null);
     setThreadEvents(thread.initialEvents);
-    vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+    vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
       beforeToken: null,
       events: [],
       hasMoreBefore: false,

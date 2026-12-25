@@ -48,7 +48,6 @@ export const hydrateThreadFromCache = async (
   expectedThreadId: string
 ): Promise<HydratedThreadCachePage | undefined> => {
   logTimelineDebug(debugTraceId, 'thread-cache-hydrate-start', {
-    limit: THREAD_BATCH_SIZE,
     threadId: expectedThreadId,
   });
   const mapper = mx.getEventMapper();
@@ -57,25 +56,8 @@ export const hydrateThreadFromCache = async (
     sessionId,
     roomId: room.roomId,
     threadId: expectedThreadId,
-    // Use the interactive batch bound for first paint; deep-history depth is background-only.
-    limit: THREAD_BATCH_SIZE,
-    maxPages: MAX_THREAD_FETCH_ITERATIONS,
     mapEvent: createPreferLiveEventMapper(room, mapper),
     shouldContinue: isCurrentThread,
-    onPage: (page, pageIndex, snapshot) => {
-      logTimelineDebug(debugTraceId, 'thread-cache-hydrate-page', {
-        beforeToken: page.beforeToken ?? null,
-        cachedCount: page.events.length,
-        expectedReplyCount: snapshot.expectedReplyCount ?? null,
-        hasMoreBefore: page.hasMoreBefore,
-        pageIndex,
-        relationSnapshotComplete: snapshot.relationSnapshotComplete === true,
-        rootPresent: !!page.rootEvent,
-        snapshotComplete: snapshot.snapshotComplete === true,
-        tailLoaded: snapshot.tailLoaded === true,
-        threadId: expectedThreadId,
-      });
-    },
   });
   if (!cachedSnapshot) return undefined;
   const cachedPage = cachedSnapshot.cachedPage;

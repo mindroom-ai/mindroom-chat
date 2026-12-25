@@ -5,7 +5,7 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
-import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
   EMBEDDED_EVENTS_STORE,
@@ -53,17 +53,13 @@ export const saveCachedThreadSummaries = async (
   entries: ReadonlyMap<string, ThreadSummaryInfo>
 ): Promise<void> => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  // ISSUE-207 P2.3: cache health gate — same choke-point pattern as
-  // saveRoomEventsToCache / saveThreadEventsToCache.
-  if (!isCacheWritable()) return;
+  const writable = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
+  if (!writable()) return;
 
-  // ISSUE-207 P2 review: the openCacheStore await must live inside the
-  // reportCacheWriteError boundary — callers invoke us via `void save`
-  // so a rejected open would escape as an unhandled rejection and
-  // never trip the health gate.
-  try {
+  const save = async () => {
+    if (!writable()) return;
     const db = await openCacheStore(sessionId);
-    if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return;
+    if (!db || !writable()) return;
     const updatedAt = Date.now();
     const records: CachedThreadSummaryRecord[] = [];
     entries.forEach((info, threadRootId) => {
@@ -123,9 +119,11 @@ export const saveCachedThreadSummaries = async (
       }
 
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
     });
+  };
+  try {
+    await enqueueCacheBackgroundWork(sessionId, save);
   } catch (error) {
     if (isCacheStoreWriteLeaseCurrent(lease))
       reportCacheWriteError('threadSummaryCache.save', error);

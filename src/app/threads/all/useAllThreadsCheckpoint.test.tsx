@@ -1395,17 +1395,17 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   act(() => warm.reportViewport(position(0), true));
   act(() => warm.reportViewport(position(), true));
   view.unmount();
+  const cold = setup();
+  render(cold.page(false));
+  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
+  expect(cold.scrollMemory.get('all')).toEqual(position(0));
+  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
   const globalKeys = new Set(await savedIds(ORCHARD));
   expect(globalKeys.size).toBe(5000);
   expect.soft(globalKeys.has('$item0')).toBe(true);
   expect.soft(globalKeys.has('$item1')).toBe(false);
   const older = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 5000 });
   expect(older.facts.get(ORCHARD)?.some((f) => f.id === '$item1')).toBe(true);
-  const cold = setup();
-  render(cold.page(false));
-  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
-  expect(cold.scrollMemory.get('all')).toEqual(position(0));
-  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
 it.each([false, true])(
