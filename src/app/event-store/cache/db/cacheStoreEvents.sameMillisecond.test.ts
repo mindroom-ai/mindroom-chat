@@ -11,11 +11,11 @@ import {
   loadRoomCachedPaginationSnapshot,
   loadThreadCachedPaginationSnapshot,
 } from '../eventRepository';
+import { loadCachedRoomEventsBefore } from './cacheStoreEvents';
 import {
-  loadCachedRoomEventsBefore,
   loadCachedThreadEventsBefore,
   loadLatestCachedThreadEvents,
-} from './cacheStoreEvents';
+} from './cacheStoreThreadReads';
 import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { loadCachedThreadEventsInSpan } from './cacheStoreThreadSpan';
 import { findEarliestLoadedThreadReplyByCacheOrder } from '../../timeline/threadPaginationUtils';

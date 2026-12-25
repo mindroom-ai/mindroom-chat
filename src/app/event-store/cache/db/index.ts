@@ -1,5 +1,5 @@
 import { resetCacheStoreForTesting as resetDbForTesting } from './cacheStoreDb';
-import { resetThreadRootReadsForTesting } from './cacheStoreEvents';
+import { resetThreadRootReadsForTesting } from './cacheStoreThreadReads';
 
 export const resetCacheStoreForTesting = (): void => {
   resetDbForTesting();
@@ -86,17 +86,19 @@ export {
   loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,
+  loadLatestCachedRoomEvents,
+  type CachedRoomEventPage,
+} from './cacheStoreEvents';
+export {
   loadCachedThreadEvent,
   loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   type CachedThreadRoot,
   loadCachedThreadEventsBefore,
-  loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
-  type CachedRoomEventPage,
   type CachedThreadEventPage,
-} from './cacheStoreEvents';
+} from './cacheStoreThreadReads';
 export { noteRoomOpened, noteThreadOpened } from './cacheStoreOpenStamps';
 export {
   saveRoomEventsToCache,

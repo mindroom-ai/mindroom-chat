@@ -32,7 +32,7 @@ import {
 } from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { deleteRoomEventsFromCache } from './cacheStoreDeletes';
-import { loadCachedThreadEvent } from './cacheStoreEvents';
+import { loadCachedThreadEvent } from './cacheStoreThreadReads';
 import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import {
