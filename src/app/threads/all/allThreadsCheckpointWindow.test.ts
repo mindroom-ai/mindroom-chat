@@ -1,13 +1,10 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
-import { deferred } from '../open/test-utils/deferred';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';
 import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
-import * as eventRepository from '../../event-store/cache/eventRepository';
 import { EVENTS_STORE, META_STORE } from '../../event-store/cache/db/cacheStoreSchema';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { readCheckpointWindow } from './allThreadsCheckpointWindow';
@@ -112,40 +109,6 @@ it('restores the saved card before queued background reads drain', async () => {
     'Check the potting bench'
   );
   expect(finishedAtRestore).toBeLessThan(scans.length);
-});
-
-it('finds an offscreen root whose save still waited behind a scan when the search began', async () => {
-  const { mx, room, read } = open([ROOM], 1);
-  enableEncryption(room);
-  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
-  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-    const { type, content } = message(event.getId()!, 'Weed the bed') as IEvent;
-    event['setClearData']({ clearEvent: { type, content } });
-  });
-  const scan = deferred<void>();
-  void enqueueCacheWork(SESSION, 'background', () => scan.promise);
-  const saved = saveRoomEventsToCache(SESSION, ROOM, [
-    { ...message('$bed0', ''), type: 'm.room.encrypted', content: {} },
-  ]);
-  const options = { searchRoomIds: new Set([ROOM]), signal: new AbortController().signal };
-  const key = getCrossRoomThreadIndexKey(ROOM, '$bed0');
-  const waiting = deferred<'waiting'>();
-  const waitForSaves = eventRepository.waitForQueuedEventSaves;
-  vi.spyOn(eventRepository, 'waitForQueuedEventSaves').mockImplementation((sessionId) => {
-    const queued = waitForSaves(sessionId);
-    waiting.resolve('waiting');
-    return queued;
-  });
-  try {
-    expect((await read(options)).events.has(key)).toBe(false);
-    const catchUp = read({ ...options, catchUp: true });
-    expect(await Promise.race([waiting.promise, catchUp])).toBe('waiting');
-    scan.resolve();
-    expect((await catchUp).events.get(key)?.root?.getContent().body).toBe('Weed the bed');
-  } finally {
-    scan.resolve();
-    await saved;
-  }
 });
 
 it('opens every chunk of every room before an overlapping writer finishes', async () => {

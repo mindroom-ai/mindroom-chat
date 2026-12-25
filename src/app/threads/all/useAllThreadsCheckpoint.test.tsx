@@ -88,7 +88,9 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
-import * as cacheGap from '../../event-store/cache/db/cacheStoreGap';
+import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
+import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
+import * as interactionIdle from '../../navigation/interactionIdle';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { saveRoomEventsToCacheCommitted } from '../../event-store/cache/db/cacheStoreSaves';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
@@ -3184,72 +3186,224 @@ const queuedEncryptedMention = (
   return { revised, replacement, decrypt };
 };
 
-it.each(['restored anchor', 'unmount', 'clear', 'redact'] as const)(
-  'catches up a queued encrypted edit of an already cached root after placement (%s)',
-  async (outcome) => {
-    const visit = await encryptedParticipationVisit();
-    const { store, multi } = visit;
-    const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
-    store.set(filter, { ...createDefaultThreadFilterState(), forMe: true });
-    const editReady = deferred<void>();
-    if (outcome === 'restored anchor') {
-      await saveLocation({
-        scrollTop: 600,
-        anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 12 }],
-      });
-      editReady.resolve();
-    }
-    const read = vi.spyOn(windowReader, 'readCheckpointWindow');
-    const { revised, replacement, decrypt } = queuedEncryptedMention(visit, editReady.promise);
-    const scan = deferred<void>();
-    const blocked = enqueueCacheWork(SESSION, 'background', () => scan.promise);
-    const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
-    const view = multi('all');
-    try {
-      await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
-      expect(view.result.current.displayKeys).toEqual([]);
-      expect((await savedRow())?.rootEdit).toBeUndefined();
-      if (outcome === 'restored anchor')
-        expect(view.result.current.checkpoint.priority).toEqual([ORCHARD]);
-      await act(async () => {
-        scan.resolve();
-        await saved;
-      });
-      await waitFor(() =>
-        expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
-      );
-      const pending = read.mock.results[read.mock.calls.findIndex((args) => args[5]?.catchUp)]!
-        .value as ReturnType<typeof windowReader.readCheckpointWindow>;
-      const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
-      if (outcome === 'unmount') view.unmount();
-      await act(async () => {
-        if (outcome === 'clear') await clearRoomCachedContent(SESSION, ORCHARD);
-        else if (outcome === 'redact')
-          await saveRoomEventsToCache(SESSION, ORCHARD, [redactedCopy(decrypted(replacement))]);
-        editReady.resolve();
-        await pending;
-      });
-      if (outcome !== 'unmount') {
-        expect(view.result.current.displayKeys).toEqual(outcome === 'restored anchor' ? [key] : []);
-      } else {
-        // Check the retained visit without letting the next restore read the legitimate edit.
-        const { release } = holdNextCheckpointRead();
-        const back = multi('all');
-        expect(back.result.current.displayKeys).toEqual([]);
-        back.unmount();
-        release();
-      }
-    } finally {
-      view.unmount();
-      editReady.resolve();
-      scan.resolve();
-      await blocked;
-      await saved;
-    }
+it('never publishes a root whose redaction is already queued', async () => {
+  const { multi, space, mx, giveKey } = await encryptedParticipationVisit();
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCacheCommitted(SESSION, ORCHARD, [redactedCopy(decrypted(root()))]);
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.rootPreviewText);
+  });
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(frames).not.toContain('Plant the lavender');
+    expect(view.result.current.checkpoint.entries).toEqual([]);
+    await act(async () => {
+      writes.resolve();
+      expect(await saved).toBe(true);
+    });
+    expect(await savedRow()).toBeUndefined();
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
   }
-);
+});
 
-it('drops a waiting-only encrypted approval after catching up its queued decision', async () => {
+it('does not publish a queued preview redaction from the thread save batch', async () => {
+  const { multi, space, mx, giveKey } = await encryptedParticipationVisit();
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+    redactedCopy(decrypted(reply('$detail', 300, 'Grow mint here'))),
+  ]);
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.latestReplyPreviewText);
+  });
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(view.result.current.checkpoint.entries).toHaveLength(1);
+    expect(frames).not.toContain('Grow mint here');
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    expect(await savedRow()).toMatchObject({ id: '$root' });
+    expect((await savedRow())?.replyId).toBeUndefined();
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('fences a live replacement redacted during detached decryption before its save starts', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, space, room, mx } = visit;
+  const decryptedEdit = deferred<void>();
+  const editStarted = deferred<void>();
+  const { revised, replacement, decrypt } = queuedEncryptedMention(visit, decryptedEdit.promise);
+  const giveKey = decrypt.getMockImplementation()!;
+  decrypt.mockImplementation((event) => {
+    if (event.getId() === '$queued-edit') editStarted.resolve();
+    return giveKey(event);
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  await saveLocation({ scrollTop: 10, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const writes = deferred<void>();
+  let saved: Promise<boolean> | undefined;
+  const writer = createEngineWriteThrough({
+    sessionId: SESSION,
+    persist: (_room, events) => {
+      saved = writes.promise.then(() =>
+        saveRoomEventsToCacheCommitted(
+          SESSION,
+          ORCHARD,
+          events.map((event) => event.event)
+        )
+      );
+    },
+  });
+  const frames: (string | undefined)[] = [];
+  const view = multi('all', space, ({ checkpoint }) => {
+    if (checkpoint.restored)
+      frames.push(checkpoint.entries[0]?.threadRecord.presentation.rootPreviewText);
+  });
+  try {
+    await editStarted.promise;
+    const redaction = new MatrixEvent(redactedCopy(replacement).unsigned.redacted_because);
+    act(() =>
+      writer.handleLiveEvent(redaction, room, {
+        kind: 'redaction',
+        roomId: ORCHARD,
+        liveEvent: true,
+        toStartOfTimeline: false,
+      })
+    );
+    expect(saved).toBeDefined();
+    decryptedEdit.resolve();
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(frames).not.toContain('Mint for you');
+    expect(mx.getRoom(ORCHARD)?.findEventById('$queued-edit')).toBeUndefined();
+    await act(async () => {
+      writes.resolve();
+      expect(await saved).toBe(true);
+    });
+    const cached = await loadCachedRoomEvent(SESSION, ORCHARD, '$root');
+    expect(cached?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+  } finally {
+    view.unmount();
+    decryptedEdit.resolve();
+    writes.resolve();
+    await saved;
+  }
+});
+
+it('drains a bundled edit that commits during the opening read only after placement', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store, space } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
+  const { revised, decrypt } = queuedEncryptedMention(visit);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...(await savedRow())!, id: '$neighbor', replyId: undefined },
+  ]);
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const giveKey = decrypt.getMockImplementation()!;
+  const readStarted = deferred<void>();
+  const firstRead = deferred<void>();
+  decrypt.mockImplementation(async (event) => {
+    if (event.getId() === '$root') {
+      readStarted.resolve();
+      await firstRead.promise;
+    }
+    await giveKey(event);
+  });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const frames: number[] = [];
+  const view = multi('all', space, ({ checkpoint, displayKeys }) => {
+    if (checkpoint.restored) frames.push(displayKeys.length);
+  });
+  try {
+    await readStarted.promise;
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(false);
+    expect(view.result.current.checkpoint.restored).toBe(false);
+    firstRead.resolve();
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+    expect(frames[0]).toBe(0);
+    expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([
+      expect.arrayContaining(['$root', '$neighbor', '$detail']),
+      ['$root', '$detail'],
+    ]);
+    expect(decrypt.mock.calls.filter(([event]) => event.getId() === '$queued-edit')).toHaveLength(
+      1
+    );
+  } finally {
+    view.unmount();
+    firstRead.resolve();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('aborts a running committed-change read and ignores later commits after unmount', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
+  const editReady = deferred<void>();
+  const { revised, replacement, decrypt } = queuedEncryptedMention(visit, editReady.promise);
+  const read = vi.spyOn(eventRepository, 'decryptDetachedEvents');
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
+    );
+    const i = read.mock.calls.findIndex(([, events]) =>
+      events.some((event) => event.getId() === '$queued-edit')
+    );
+    const signal = read.mock.calls[i]![2];
+    expect(signal.aborted).toBe(false);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+    editReady.resolve();
+    await read.mock.results[i]!.value;
+    await saveRoomEventsToCache(SESSION, ORCHARD, [redactedCopy(decrypted(replacement))]);
+    expect(read).toHaveBeenCalledTimes(i + 1);
+  } finally {
+    view.unmount();
+    editReady.resolve();
+  }
+});
+
+it('drops a waiting-only encrypted approval after its queued decision commits', async () => {
   const { mx, multi, store, alice, giveKey } = await encryptedParticipationVisit();
   store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
     ...createDefaultThreadFilterState(),
@@ -3327,99 +3481,24 @@ it('drops a waiting-only encrypted approval after catching up its queued decisio
   }
 });
 
-it.each([false, true])(
-  'waits for a save held outside the write lane by a room gap until release or abort (abort: %s)',
-  async (abort) => {
-    const visit = await encryptedParticipationVisit();
-    const { multi, space, store } = visit;
-    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
-      ...createDefaultThreadFilterState(),
-      forMe: true,
-    });
-    const { revised } = queuedEncryptedMention(visit);
-    const releaseGap = cacheGap.holdUnsavedRoomCacheGap(SESSION, ORCHARD);
-    const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
-    const waitForSaves = vi.spyOn(eventRepository, 'waitForQueuedEventSaves');
-    const started = deferred<void>();
-    const readWindow = windowReader.readCheckpointWindow;
-    const read = vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
-      if (args[5]?.catchUp) {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        started.resolve();
-      }
-      return readWindow(...args);
-    });
-    const view = multi('space');
-    try {
-      await started.promise;
-      const catchUp = read.mock.results[read.mock.calls.findIndex((args) => args[5]?.catchUp)]!
-        .value as ReturnType<typeof windowReader.readCheckpointWindow>;
-      const finished = vi.fn();
-      void catchUp.then(finished);
-      await act(() => vi.advanceTimersByTimeAsync(30_000));
-      vi.useRealTimers();
-      expect(view.result.current.checkpoint.restored).toBe(true);
-      expect(view.result.current.displayKeys).toEqual([]);
-      expect(finished).not.toHaveBeenCalled();
-      expect(waitForSaves).not.toHaveBeenCalled();
-      if (abort) {
-        await act(async () => view.unmount());
-        expect(finished).toHaveBeenCalledOnce();
-        const nextRestore = holdNextCheckpointRead();
-        const back = multi('space');
-        try {
-          expect(back.result.current.checkpoint.ready).toBe(true);
-        } finally {
-          back.unmount();
-          nextRestore.release();
-        }
-      }
-      await act(async () => {
-        releaseGap();
-        await saved;
-      });
-      if (abort) expect(waitForSaves).not.toHaveBeenCalled();
-      else
-        await waitFor(() =>
-          expect(view.result.current.displayKeys).toEqual([
-            getCrossRoomThreadIndexKey(ORCHARD, '$root'),
-          ])
-        );
-    } finally {
-      view.unmount();
-      vi.useRealTimers();
-      releaseGap();
-      await saved;
-    }
-  }
-);
-
-it('catches up a queued save after an immediate Rooms filter scan', async () => {
+it('updates Space only when a save held behind a gap marker commits', async () => {
   const visit = await encryptedParticipationVisit();
-  const { multi, store } = visit;
-  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
-  const forMe = { ...createDefaultThreadFilterState(), forMe: true };
-  store.set(filter, forMe);
+  const { multi, space, store } = visit;
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    forMe: true,
+  });
   const { revised } = queuedEncryptedMention(visit);
-  const writes = deferred<void>();
-  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const releaseGap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
   const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
-  const read = vi.spyOn(windowReader, 'readCheckpointWindow');
-  const view = multi('all');
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const view = multi('space');
   try {
-    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
-    act(() => store.set(filter, { ...forMe, scope: { include: [`room:${ORCHARD}`] } }));
-    const immediate = read.mock.results[
-      read.mock.calls.findIndex(
-        ([, , , , , options]) => options?.includeOffscreenSignals === false && !options.catchUp
-      )
-    ]!.value as ReturnType<typeof windowReader.readCheckpointWindow>;
-    await act(async () => {
-      await immediate;
-    });
+    await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
     expect(view.result.current.displayKeys).toEqual([]);
+    expect(read).toHaveBeenCalledOnce();
     await act(async () => {
-      writes.resolve();
+      releaseGap();
       await saved;
     });
     await waitFor(() =>
@@ -3427,31 +3506,70 @@ it('catches up a queued save after an immediate Rooms filter scan', async () => 
         getCrossRoomThreadIndexKey(ORCHARD, '$root'),
       ])
     );
+    expect(read).toHaveBeenCalledTimes(2);
   } finally {
     view.unmount();
-    writes.resolve();
-    await blocked;
+    releaseGap();
     await saved;
   }
 });
 
-it('keeps completed encrypted coverage on a quick second Space Back while catch-up waits', async () => {
+it('keeps a pending read for a room that is still selected after Rooms changes', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  const forMe = { ...createDefaultThreadFilterState(), forMe: true };
+  store.set(filter, forMe);
+  const { revised } = queuedEncryptedMention(visit);
+  const idle = deferred<void>();
+  const started = deferred<void>();
+  const waitForIdle = interactionIdle.waitForInteractionIdle;
+  vi.spyOn(interactionIdle, 'waitForInteractionIdle').mockImplementation((signal, pause) => {
+    if (!pause) return waitForIdle(signal);
+    started.resolve();
+    return idle.promise;
+  });
+  const scan = deferred<void>();
+  const read = windowReader.readCheckpointWindow;
+  vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation(async (...args) => {
+    if (args[5]?.includeOffscreenSignals === false) await scan.promise;
+    return read(...args);
+  });
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await started.promise;
+    act(() => store.set(filter, { ...forMe, scope: { include: [`room:${ORCHARD}`] } }));
+    expect(view.result.current.displayKeys).toEqual([]);
+    idle.resolve();
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+  } finally {
+    view.unmount();
+    idle.resolve();
+    scan.resolve();
+  }
+});
+
+it('keeps completed encrypted coverage on a quick second Space Back with a queued save', async () => {
   const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
   store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
     ...createDefaultThreadFilterState(),
     people: [alice],
   });
   vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
-  const waitForSaves = vi.spyOn(eventRepository, 'waitForQueuedEventSaves');
-  const writes = deferred<void>();
-  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const gap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(root()).event]);
   let view = multi('space');
   try {
     for (let i = 0; i < 2; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
       expect(view.result.current.displayKeys).toHaveLength(1);
-      expect(waitForSaves).toHaveBeenCalledTimes(i + 1);
       view.unmount();
       view = multi('space');
       expect(view.result.current.checkpoint.ready).toBe(true);
@@ -3459,8 +3577,42 @@ it('keeps completed encrypted coverage on a quick second Space Back while catch-
     }
   } finally {
     view.unmount();
-    writes.resolve();
-    await blocked;
+    gap();
+    await saved;
+  }
+});
+
+it('does not reread placed encrypted rows for unrelated commits or Load more', async () => {
+  const { multi, space, store, mx, alice, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockImplementationOnce(async (...args) => ({
+    ...(await load(...args)),
+    next: { roomId: ORCHARD, id: '$root', activity: 300 },
+  }));
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const windows = vi.spyOn(windowReader, 'readCheckpointWindow');
+  const view = multi('space');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
+    expect(view.result.current.checkpoint.hasMore).toBe(true);
+    expect(view.result.current.displayKeys).toHaveLength(1);
+    expect(read).toHaveBeenCalledOnce();
+    await act(() =>
+      saveRoomEventsToCache(SESSION, ORCHARD, [
+        decrypted(reply('$unrelated', 500, 'Water the pear')).event,
+      ])
+    );
+    await act(() => view.result.current.checkpoint.loadMore());
+    expect(view.result.current.checkpoint.hasMore).toBe(false);
+    expect(windows).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
   }
 });
 

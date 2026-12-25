@@ -121,8 +121,7 @@ export const createAllThreadsRoomSnapshot = (
   const removed = (id: string) => fence.removed.has(id);
   const waitingRevision = (id: string, event: MatrixEvent) => {
     const edit = event.replacingEvent();
-    const sender = event.getSender();
-    return edit && sender ? threadEditRevision(room, id, sender, edit, event.getType()) : undefined;
+    return edit && threadEditRevision(room, id, event.getSender(), edit, event.getType());
   };
   const read = () => {
     if (!current()) rows.clear();
@@ -300,7 +299,7 @@ export const createAllThreadsRoomSnapshot = (
       for (const event of local.waiting ?? []) {
         const id = event.getId();
         if (!id || !row.fact.waitingIds?.includes(id)) continue;
-        const waiting = next.waiting ?? [];
+        const waiting = [...(next.waiting ?? [])];
         const at = waiting.findIndex((old) => old.getId() === id);
         const old = waiting[at];
         if (old) {
@@ -317,9 +316,8 @@ export const createAllThreadsRoomSnapshot = (
           )
             continue;
         }
-        next.waiting = old
-          ? waiting.map((copy, i) => (i === at ? event : copy))
-          : [...waiting, event];
+        waiting[at < 0 ? waiting.length : at] = event;
+        next.waiting = waiting;
         added = true;
       }
       if (!added) return false;

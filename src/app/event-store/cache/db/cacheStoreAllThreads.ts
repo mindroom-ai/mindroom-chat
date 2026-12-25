@@ -97,6 +97,17 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
 const notifyInvalidation = (sessionId: string) =>
   subscribers.get(sessionId)?.forEach((notify) => notify());
 
+/** Fence accepted redactions without waiting for the durable scrub. */
+export const recordAllThreadsRemovals = (lease: CacheStoreWriteLease, ids: ReadonlySet<string>) => {
+  if (!ids.size || !lease.roomId || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  const fence = roomFence(lease, lease.roomId);
+  const before = fence.removed.size;
+  ids.forEach((id) => fence.removed.add(id));
+  if (before === fence.removed.size) return;
+  fence.version++;
+  notifyInvalidation(lease.sessionId);
+};
+
 type Lease = ReturnType<typeof captureAllThreadsWriteLease>;
 export const isAllThreadsWriteLeaseCurrent = (lease: Lease) =>
   !lease.fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
@@ -144,10 +155,7 @@ export const removeAllThreadsFactsForEvents = (
   ledger: LedgerTracker
 ) => {
   if (!ids.size) return;
-  const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
-  ids.forEach((id) => fence.removed.add(id));
-  fence.version++;
-  notifyInvalidation(sessionId);
+  recordAllThreadsRemovals(captureCacheStoreWriteLease(sessionId, roomId), ids);
   const seen = new Set<string>();
   const index = meta.index(META_THREAD_INDEX);
   for (const id of ids) {
@@ -158,7 +166,7 @@ export const removeAllThreadsFactsForEvents = (
         seen.add(row.metaKey);
         const fact = normalizeFact(stored(roomId, row), isEncryptedRoom(sessionId, roomId));
         if (!fact) continue;
-        const clean = scrubAllThreadsFact(fact, (id) => fence.removed.has(id));
+        const clean = scrubAllThreadsFact(fact, (id) => ids.has(id));
         ledger.noteFacts(replaceFact(meta, roomId, row, clean));
       }
     };

@@ -18,10 +18,15 @@ import {
   isAllThreadsWriteLeaseCurrent,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
+  recordAllThreadsRemovals,
   subscribeAllThreadsInvalidation,
-  type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
+import { subscribeHistoryCacheChanges } from '../../event-store/cache/recallRepository';
+import {
+  isBackgroundInteractionBusy,
+  waitForInteractionIdle,
+} from '../../navigation/interactionIdle';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -108,7 +113,12 @@ export function useAllThreadsCheckpoint({
   const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = latest.current;
-    return { visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds) };
+    return {
+      visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
+      reads: new Map<Room, Map<string, string[]>>(),
+      wake: undefined as (() => void) | undefined,
+      loading: false,
+    };
   }, [engine, global, latest, mx, scopeKey, space]);
   const { visit } = opened;
   useLayoutEffect(() => {
@@ -138,6 +148,88 @@ export function useAllThreadsCheckpoint({
     () => isReplayingActiveRuns(mx)
   );
 
+  useEffect(() => {
+    if (!sessionId) return;
+    const { reads } = opened;
+    const life = new AbortController();
+    const { signal } = life;
+    const pending = new Map<Room, Set<string>>();
+    let running = false;
+    const read = readCheckpointWindow.bind(undefined, mx, sessionId);
+    const canDrain = () => !opened.loading && !latest.current.paused && !signal.aborted;
+    const drain = async () => {
+      if (running || !visit.placement || !engine?.isStarted() || !canDrain()) return;
+      running = true;
+      for (const [room, roots] of pending) {
+        // eslint-disable-next-line no-await-in-loop
+        await waitForInteractionIdle(signal, isBackgroundInteractionBusy);
+        if (!canDrain()) break;
+        pending.delete(room);
+        const { roomId } = room;
+        const held = visit.rooms.get(roomId);
+        if (held?.room !== room) continue;
+        const includesPreview = (id: string) =>
+          (room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)) ||
+          !!visit.viewport?.anchors.some((a) => a.roomId === roomId && a.rootId === id);
+        const rows = held.read();
+        const facts = () => [...roots].flatMap((id) => rows.get(id)?.fact ?? []);
+        // eslint-disable-next-line no-await-in-loop
+        const result = await read(new Map([[roomId, room]]), [], facts, {
+          signal,
+          reads,
+          includesPreview,
+        }).catch(() => undefined);
+        if (signal.aborted || !result || visit.rooms.get(roomId) !== held) continue;
+        if (storeWindow(visit, result.events)) refreshWindow();
+      }
+      running = false;
+    };
+    opened.wake = () => void drain();
+    const stop = subscribeHistoryCacheChanges(sessionId, ({ roomId, ids, removed }) => {
+      const room = latest.current.roomById.get(roomId);
+      const seen = room && reads.get(room);
+      if (!room || !seen) return;
+      const changed = new Set([...(ids ?? []), ...(removed ?? [])]);
+      const queue = pending.get(room) ?? new Set<string>();
+      for (const [root, pointers] of seen)
+        if (pointers.some((id) => changed.has(id))) queue.add(root);
+      if (!queue.size) return;
+      if (removed?.length)
+        recordAllThreadsRemovals(captureCacheStoreWriteLease(sessionId, roomId), new Set(removed));
+      pending.set(room, queue);
+      void drain();
+    });
+    const stopSeen = onSeenThreadRootsChange((id) => {
+      if (visit.rooms.has(id)) refreshWindow();
+    });
+    const stopEdits = onSyncedEdit(
+      (client, edit, targetId) => {
+        const roomId = edit.getRoomId();
+        if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
+        const held = visit.rooms.get(roomId);
+        if (!held) return;
+        const stale = held.retainEdit(targetId);
+        if (!stale) return;
+        visit.projections.invalidateFact(held, stale);
+        refreshWindow();
+      },
+      global
+        ? undefined
+        : (room, targetId) =>
+            mx === room.client ? editTargetRoot(room, targetId, visit) : undefined
+    );
+    if (visit.engine?.isStarted()) {
+      visit.rooms.forEach((held) => held.retainEdits());
+      if (visit.dirty.size) refreshWindow();
+    }
+    return () => {
+      stop();
+      stopSeen();
+      stopEdits();
+      life.abort();
+    };
+  }, [engine, global, latest, mx, opened, sessionId, visit]);
+
   // Re-read even on warm reentry: other views may have learned more in our absence.
   const more = useRef<() => Promise<void>>(undefined);
   const loadMore = useCallback(async () => more.current?.(), []);
@@ -150,36 +242,24 @@ export function useAllThreadsCheckpoint({
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
     const retainedFacts = (id: string) =>
       Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
-    const read = (
-      mode: 'restore' | 'search' | 'catchUp',
-      facts = retainedFacts,
-      anchors: AllThreadsLocation['anchors'] = []
-    ) =>
-      readCheckpointWindow(mx, sessionId, roomById, anchors, facts, {
-        includeOffscreenSignals: mode === 'restore',
-        searchRoomIds: visit.searchRooms,
-        signal: work.signal,
-        catchUp: mode === 'catchUp',
-      }).catch(() => undefined);
-    const publish =
-      (signal: AbortSignal, firstPass = false) =>
-      (result: Awaited<ReturnType<typeof read>>) => {
-        if (!result || !current() || signal.aborted) return;
-        // The first pass owns Space Back coverage, even if the catch-up is interrupted.
-        if (firstPass) visit.completedSearchRooms = result.searched;
-        if (storeWindow(visit, result.events)) refreshWindow();
-        return result.searched;
-      };
-    const catchUp = (facts = retainedFacts) =>
-      void read('catchUp', facts).then(publish(work.signal));
+    const read = readCheckpointWindow.bind(undefined, mx, sessionId, roomById);
+    const options = () => ({
+      reads: opened.reads,
+      searchRoomIds: visit.searchRooms,
+      signal: work.signal,
+    });
     onSearch.current = () => {
       work.abort();
       work = new AbortController();
       if (!visit.placement || !visit.searchRooms?.size) return;
-      const finish = publish(work.signal, true);
-      void read('search').then((result) => {
-        if (finish(result)) catchUp();
-      });
+      const { signal } = work;
+      void read([], retainedFacts, { ...options(), includeOffscreenSignals: false })
+        .then((result) => {
+          if (!current() || signal.aborted) return;
+          visit.completedSearchRooms = result.searched;
+          if (storeWindow(visit, result.events)) refreshWindow();
+        })
+        .catch(() => {});
     };
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
@@ -207,7 +287,10 @@ export function useAllThreadsCheckpoint({
         signal = work.signal;
         // eslint-disable-next-line no-await-in-loop
         hydrated =
-          page && (await read('restore', (id) => page.facts.get(id) ?? [], window?.anchors));
+          page &&
+          (await read(window?.anchors ?? [], (id) => page.facts.get(id) ?? [], options()).catch(
+            () => undefined
+          ));
         if (!current()) return;
       } while (signal.aborted);
       finishRestore?.({
@@ -269,14 +352,16 @@ export function useAllThreadsCheckpoint({
         else if (first && complete) retainSpaceVisit(mx, space, visit, roomById);
       }
       refreshWindow();
-      if (hydrated?.searched) catchUp((id) => page.facts.get(id) ?? []);
     };
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;
+      opened.loading = true;
       return restore(after).finally(() => {
         if (!after && space && !work.signal.aborted) finishFirstRead(opened);
-        const { next } = visit;
-        if (next && current()) more.current = () => load(next);
+        if (!current()) return;
+        opened.loading = false;
+        opened.wake?.();
+        if (visit.next) more.current = () => load(visit.next);
       });
     };
     void load();
@@ -470,37 +555,6 @@ export function useAllThreadsCheckpoint({
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 
-  useEffect(() => {
-    if (!sessionId) return undefined;
-    const stopSeen = onSeenThreadRootsChange((id) => {
-      if (visit.rooms.has(id)) refreshWindow();
-    });
-    const stopEdits = onSyncedEdit(
-      (client, edit, targetId) => {
-        const roomId = edit.getRoomId();
-        if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
-        const held = visit.rooms.get(roomId);
-        if (!held) return;
-        const stale = held.retainEdit(targetId);
-        if (!stale) return;
-        visit.projections.invalidateFact(held, stale);
-        refreshWindow();
-      },
-      global
-        ? undefined
-        : (room, targetId) =>
-            mx === room.client ? editTargetRoot(room, targetId, visit) : undefined
-    );
-    if (visit.engine?.isStarted()) {
-      visit.rooms.forEach((held) => held.retainEdits());
-      if (visit.dirty.size) refreshWindow();
-    }
-    return () => {
-      stopSeen();
-      stopEdits();
-    };
-  }, [global, mx, sessionId, visit]);
-
   const flush = useCallback(() => {
     clearTimeout(visit.timer);
     visit.timer = undefined;
@@ -572,13 +626,13 @@ export function useAllThreadsCheckpoint({
       const { paused, roomById } = latest.current;
       const { anchors, columns } = snapshot;
       if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
-      void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing, global)
+      void reportCheckpointViewport(visit, roomById, snapshot, departing, global, opened.reads)
         .then((changed) => {
           if (changed) refreshWindow();
         })
         .catch(() => {});
     },
-    [engine, latest, mx, visit, global]
+    [engine, latest, opened, visit, global]
   );
 
   return {

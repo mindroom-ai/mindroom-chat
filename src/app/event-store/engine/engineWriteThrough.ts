@@ -42,6 +42,7 @@ import {
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
   getThreadCacheTargetId,
+  recordAllThreadsRemovals,
 } from '../cache/eventRepository';
 import {
   THREAD_EDIT_COMPACTION_DEBOUNCE_MS,
@@ -197,7 +198,9 @@ export const createEngineWriteThrough = (
       sdkThreadIdHint,
     });
     if (!cleanupPlan) return;
-    forgetRedactedThreadSummaries(sessionId, room.roomId, new Set([cleanupPlan.redactedEventId]));
+    const removed = new Set([cleanupPlan.redactedEventId]);
+    recordAllThreadsRemovals(lease, removed);
+    forgetRedactedThreadSummaries(sessionId, room.roomId, removed);
 
     // Room-scoped record for the redacted target (if any) is always
     // cleared for reactions — a reaction can technically exist as a

@@ -105,6 +105,7 @@ export {
   captureAllThreadsWriteLease,
   isAllThreadsWriteLeaseCurrent,
   isAllThreadsEventRemoved,
+  recordAllThreadsRemovals,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
@@ -113,9 +114,6 @@ export {
   type ThreadFactChange,
   type ThreadFactCursor,
 } from './db/cacheStoreAllThreads';
-
-export { waitForQueuedEventSaves } from './db/cacheScheduler';
-export { whenRoomCacheGapsSaved } from './db/cacheStoreGap';
 
 export {
   loadRoomCacheGap,

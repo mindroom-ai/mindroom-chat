@@ -4,7 +4,7 @@
  * A job waiting here has created no transaction and holds up nobody.
  * A single small read for the screen needs no turn.
  *
- * `interactive`: reads for the current view, including its post-restore catch-up.
+ * `interactive`: reads for the current view.
  * `write`: event saves, deletes and open stamps, one at a time.
  * `background`: every other queued read and save, one at a time. The final transaction of an event
  * save or open stamp takes a turn here too. A delete needs no background turn.
@@ -51,7 +51,3 @@ export const enqueueCacheWork = <T>(
   lane: CacheLane,
   run: () => Promise<T>
 ): Promise<T> => lanes[lane](sessionId, run);
-
-// Already queued event saves hold the write slot through their transaction, including its background turn.
-export const waitForQueuedEventSaves = (sessionId: string) =>
-  enqueueCacheWork(sessionId, 'write', () => Promise.resolve());

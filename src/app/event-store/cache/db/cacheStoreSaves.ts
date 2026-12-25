@@ -13,6 +13,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
+import { recordAllThreadsRemovals } from './cacheStoreAllThreads';
 import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
 import { withAttachmentWriteScope, type SnapshotAttachmentOwner } from './cacheStoreAttachments';
 import {
@@ -35,6 +36,18 @@ import {
   hasCurrentLease,
   runSaveRoomAndThreadBatchTxn,
 } from './cacheStoreSaveTransaction';
+
+const threadEvidence = ({ rawEvents, rootEvent }: ThreadSave) =>
+  rootEvent ? [...rawEvents, rootEvent] : rawEvents;
+
+const fenceRedactions = (lease: CacheStoreWriteLease, events: readonly Partial<IEvent>[]) => {
+  const { roomId } = lease;
+  if (roomId)
+    recordAllThreadsRemovals(
+      lease,
+      collectExplicitRedactedEventIds(events.filter((raw) => !isOtherRoomEvent(raw, roomId)))
+    );
+};
 
 const collectRedactedTombstones = (
   rawEvents: readonly Partial<IEvent>[]
@@ -113,9 +126,7 @@ const saveCacheScopes = async (
     });
     const evidence = () => [
       ...roomEvents,
-      ...threads
-        .filter(hasCurrentLease)
-        .flatMap(({ rawEvents, rootEvent }) => (rootEvent ? [...rawEvents, rootEvent] : rawEvents)),
+      ...threads.filter(hasCurrentLease).flatMap(threadEvidence),
     ];
     const redacted = collectExplicitRedactedEventIds(evidence());
     let scrubbedRoots = NO_EVENT_IDS;
@@ -199,6 +210,12 @@ export const saveRoomChunkToCacheCommitted = async ({
   roomSave?: RoomSave;
   threadSaves?: readonly ThreadSave[];
 }): Promise<boolean> => {
+  if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(writeLease)) return false;
+  if (writeLease.roomId === roomId && writeLease.sessionId === sessionId)
+    fenceRedactions(writeLease, [
+      ...(roomSave?.rawEvents ?? []),
+      ...threadSaves.flatMap(threadEvidence),
+    ]);
   const entries = threadSaves.map((entry) => ({ ...entry, writeLease }));
   while (isCacheWritable() && isCacheStoreWriteLeaseCurrent(writeLease)) {
     // Do not hold the session's write slot while this room's gap marker is pending.
@@ -240,6 +257,11 @@ export const saveThreadEventsToCacheCommitted = async (
   attachmentOwners: readonly SnapshotAttachmentOwner[] = []
 ): Promise<boolean> => {
   if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(writeLease)) return false;
+  if (writeLease.roomId === roomId && writeLease.sessionId === sessionId)
+    fenceRedactions(
+      writeLease,
+      rootOfAnyRoom ? [...eventsOfAnyRoom, rootOfAnyRoom] : eventsOfAnyRoom
+    );
   return new Promise((settle) => {
     let rooms = pendingThreadSaves.get(sessionId);
     if (!rooms) {
