@@ -19,7 +19,6 @@ import {
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
   subscribeAllThreadsInvalidation,
-  type AllThreadsFact,
   type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
@@ -142,53 +141,44 @@ export function useAllThreadsCheckpoint({
   // Re-read even on warm reentry: other views may have learned more in our absence.
   const more = useRef<() => Promise<void>>(undefined);
   const loadMore = useCallback(async () => more.current?.(), []);
-  const onSearch =
-    useRef<(page?: Map<string, AllThreadsFact[]>, anchors?: AllThreadsLocation['anchors']) => void>(
-      undefined
-    );
+  const onSearch = useRef<() => void>(undefined);
   useEffect(() => {
     const { engine, locationLease } = visit;
     if (!sessionId || paused || !roomById.size || !engine || !locationLease) return undefined;
     let work = new AbortController();
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
+    const retainedFacts = (id: string) =>
+      Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
     const read = (
-      page?: Map<string, AllThreadsFact[]>,
-      anchors: AllThreadsLocation['anchors'] = [],
-      catchUp = false
+      mode: 'restore' | 'search' | 'catchUp',
+      facts = retainedFacts,
+      anchors: AllThreadsLocation['anchors'] = []
     ) =>
-      readCheckpointWindow(
-        mx,
-        sessionId,
-        roomById,
-        anchors,
-        (id) =>
-          page
-            ? (page.get(id) ?? [])
-            : Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact),
-        {
-          includeOffscreenSignals: !!page,
-          searchRoomIds: visit.searchRooms,
-          signal: work.signal,
-          catchUp,
-        }
-      ).catch(() => undefined);
-    onSearch.current = (page, anchors) => {
-      if (!page) {
-        work.abort();
-        work = new AbortController();
-      }
-      if (!visit.placement || !visit.searchRooms?.size) return;
-      const { signal } = work;
-      const publish = (result: Awaited<ReturnType<typeof read>>, firstPass = false) => {
+      readCheckpointWindow(mx, sessionId, roomById, anchors, facts, {
+        includeOffscreenSignals: mode === 'restore',
+        searchRoomIds: visit.searchRooms,
+        signal: work.signal,
+        catchUp: mode === 'catchUp',
+      }).catch(() => undefined);
+    const publish =
+      (signal: AbortSignal, firstPass = false) =>
+      (result: Awaited<ReturnType<typeof read>>) => {
         if (!result || !current() || signal.aborted) return;
         // The first pass owns Space Back coverage, even if the catch-up is interrupted.
         if (firstPass) visit.completedSearchRooms = result.searched;
         if (storeWindow(visit, result.events)) refreshWindow();
         return result.searched;
       };
-      void read(page, anchors, !!page).then((result) => {
-        if (publish(result, !page) && !page) void read(undefined, anchors, true).then(publish);
+    const catchUp = (facts = retainedFacts) =>
+      void read('catchUp', facts).then(publish(work.signal));
+    onSearch.current = () => {
+      work.abort();
+      work = new AbortController();
+      if (!visit.placement || !visit.searchRooms?.size) return;
+      const finish = publish(work.signal, true);
+      void read('search').then((result) => {
+        if (finish(result)) catchUp();
       });
     };
     const restore = async (after?: ThreadFactCursor) => {
@@ -216,7 +206,8 @@ export function useAllThreadsCheckpoint({
       do {
         signal = work.signal;
         // eslint-disable-next-line no-await-in-loop
-        hydrated = page && (await read(page.facts, window?.anchors));
+        hydrated =
+          page && (await read('restore', (id) => page.facts.get(id) ?? [], window?.anchors));
         if (!current()) return;
       } while (signal.aborted);
       finishRestore?.({
@@ -278,7 +269,7 @@ export function useAllThreadsCheckpoint({
         else if (first && complete) retainSpaceVisit(mx, space, visit, roomById);
       }
       refreshWindow();
-      if (hydrated?.searched) onSearch.current?.(page.facts, window?.anchors);
+      if (hydrated?.searched) catchUp((id) => page.facts.get(id) ?? []);
     };
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;

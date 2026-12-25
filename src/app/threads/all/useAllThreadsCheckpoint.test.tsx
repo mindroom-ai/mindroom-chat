@@ -29,7 +29,10 @@ import {
   MINDROOM_ACTIVE_RUNS_EVENT,
   observeActiveRunsSync,
 } from '../../matrix/protocol/activeRunsContract';
-import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
+import {
+  MINDROOM_TOOL_APPROVAL_EVENT,
+  MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
+} from '../../matrix/protocol/toolApproval';
 import {
   clearThreadReceiptTargets,
   rememberThreadReceiptTargets,
@@ -3181,7 +3184,7 @@ const queuedEncryptedMention = (
   return { revised, replacement, decrypt };
 };
 
-it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
+it.each(['restored anchor', 'unmount', 'clear', 'redact'] as const)(
   'catches up a queued encrypted edit of an already cached root after placement (%s)',
   async (outcome) => {
     const visit = await encryptedParticipationVisit();
@@ -3189,7 +3192,13 @@ it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
     const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
     store.set(filter, { ...createDefaultThreadFilterState(), forMe: true });
     const editReady = deferred<void>();
-    if (outcome === 'publish') editReady.resolve();
+    if (outcome === 'restored anchor') {
+      await saveLocation({
+        scrollTop: 600,
+        anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 12 }],
+      });
+      editReady.resolve();
+    }
     const read = vi.spyOn(windowReader, 'readCheckpointWindow');
     const { revised, replacement, decrypt } = queuedEncryptedMention(visit, editReady.promise);
     const scan = deferred<void>();
@@ -3200,6 +3209,8 @@ it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
       await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
       expect(view.result.current.displayKeys).toEqual([]);
       expect((await savedRow())?.rootEdit).toBeUndefined();
+      if (outcome === 'restored anchor')
+        expect(view.result.current.checkpoint.priority).toEqual([ORCHARD]);
       await act(async () => {
         scan.resolve();
         await saved;
@@ -3219,7 +3230,7 @@ it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
         await pending;
       });
       if (outcome !== 'unmount') {
-        expect(view.result.current.displayKeys).toEqual(outcome === 'publish' ? [key] : []);
+        expect(view.result.current.displayKeys).toEqual(outcome === 'restored anchor' ? [key] : []);
       } else {
         // Check the retained visit without letting the next restore read the legitimate edit.
         const { release } = holdNextCheckpointRead();
@@ -3237,6 +3248,84 @@ it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
     }
   }
 );
+
+it('drops a waiting-only encrypted approval after catching up its queued decision', async () => {
+  const { mx, multi, store, alice, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+    waiting: 'include',
+  });
+  const approval = new MatrixEvent({
+    ...root().event,
+    event_id: '$approval',
+    sender: '@mindroom_gardener:example.org',
+    origin_server_ts: 200,
+    type: MINDROOM_TOOL_APPROVAL_EVENT,
+    content: {
+      approval_id: 'plant-seedlings',
+      tool_name: 'plant_seedlings',
+      arguments: { plant: 'mint' },
+      agent_name: 'gardener',
+      approver_user_id: ME,
+      status: 'pending',
+      requested_at: new Date().toISOString(),
+      expires_at: '2099-01-01T00:00:00Z',
+      thread_id: '$root',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+  const decision = new MatrixEvent({
+    ...approval.event,
+    event_id: '$decision',
+    origin_server_ts: 400,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+      'm.new_content': { status: 'approved' },
+    },
+  });
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const source = [approval, decision].find((candidate) => candidate.getId() === event.getId());
+    if (source)
+      event['setClearData']({
+        clearEvent: { type: source.getType(), content: source.getContent() },
+      });
+    else giveKey(event);
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(approval).event]);
+  const row = (await savedRow())!;
+  expect(row.replyId).toBe('$detail');
+  expect(
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      new Map([[row.id, { before: row, next: { ...row, waitingIds: ['$approval'] } }]])
+    )
+  ).toEqual(new Map());
+  const revised = decrypted(approval);
+  revised.setUnsigned({ 'm.relations': { 'm.replace': decrypted(decision).event } });
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(view.result.current.displayKeys).toEqual([getCrossRoomThreadIndexKey(ORCHARD, '$root')]);
+    expect(decrypt.mock.calls.some(([event]) => event.getId() === '$decision')).toBe(false);
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$decision')).toBe(true)
+    );
+    await waitFor(() => expect(view.result.current.displayKeys).toEqual([]));
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
 
 it.each([false, true])(
   'waits for a save held outside the write lane by a room gap until release or abort (abort: %s)',
@@ -3790,6 +3879,39 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   expect(snapshot.read().has(initial.id)).toBe(false);
   snapshot.include(page, 'refresh');
   expect(snapshot.read().has(initial.id)).toBe(false);
+});
+
+it('keeps the held waiting event for equal, older, or invalid approval edits', () => {
+  const room = setup().roomById.get(ORCHARD)!;
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const initial = { ...fact('$root', 'Plant the mint'), waitingIds: ['$approval'] };
+  const snapshot = createAllThreadsRoomSnapshot(room, lease, new Set(), [initial]);
+  const copy = (ts: number, sender = '@mindroom_gardener:example.org') => {
+    const event = new MatrixEvent({
+      ...reply('$approval', 200, '').event,
+      sender,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+    });
+    event.makeReplaced(
+      new MatrixEvent({
+        ...event.event,
+        event_id: `$decision${ts}`,
+        origin_server_ts: ts,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+          'm.new_content': { status: 'approved' },
+        },
+      })
+    );
+    return event;
+  };
+  expect(snapshot.hydrate('$root', { waiting: [copy(400)] })).toBe(true);
+  const held = snapshot.read().get('$root')?.local;
+  room.redactedBundledEdits.add('$decision600');
+  for (const event of [copy(400), copy(300), copy(500, '@someone:example.org'), copy(600)]) {
+    expect(snapshot.hydrate('$root', { waiting: [event] })).toBe(false);
+    expect(snapshot.read().get('$root')?.local).toBe(held);
+  }
 });
 
 it.each(['during', 'after'])('flushes a newer offscreen edit %s a failed save', async (when) => {

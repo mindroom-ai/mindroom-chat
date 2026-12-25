@@ -285,8 +285,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
   eventIds: readonly string[],
   lane: 'interactive' | 'background',
   roomScopeIds?: Set<string>,
-  requireCache = false,
-  onLaneWait?: (ms: number) => void
+  requireCache = false
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
@@ -299,11 +298,9 @@ export const loadCachedEventsAcrossRoomScopes = async (
   const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
-    const queuedAt = onLaneWait && performance.now();
-    const read = enqueueCacheWork(sessionId, lane, () => {
-      if (queuedAt !== undefined) onLaneWait?.(performance.now() - queuedAt);
-      return readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
-    });
+    const read = enqueueCacheWork(sessionId, lane, () =>
+      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
+    );
     if (lane === 'interactive') {
       // Take every turn up front, so chunks run together as far as the lane allows.
       reads.push(read);

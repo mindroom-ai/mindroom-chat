@@ -4,7 +4,7 @@
  * A job waiting here has created no transaction and holds up nobody.
  * A single small read for the screen needs no turn.
  *
- * `interactive`: reads that something on screen waits for.
+ * `interactive`: reads for the current view, including its post-restore catch-up.
  * `write`: event saves, deletes and open stamps, one at a time.
  * `background`: every other queued read and save, one at a time. The final transaction of an event
  * save or open stamp takes a turn here too. A delete needs no background turn.
