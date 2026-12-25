@@ -2,7 +2,7 @@ import type { IEvent } from 'matrix-js-sdk';
 import { mergeRawEventRevisions } from '../../../matrix/eventRevision';
 import { getCachedPaginationToken } from '../eventCacheTokenUtils';
 import { yieldMacrotask } from './cacheStorePages';
-import { enqueueCacheBackgroundWork } from './cacheScheduler';
+import { enqueueCacheBackgroundWork, type CachePriority } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
@@ -297,8 +297,8 @@ export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
   eventIds: readonly string[],
-  roomScopeIds?: Set<string>,
-  mode: 'background' | 'interactive' = 'background'
+  priority: CachePriority,
+  roomScopeIds?: Set<string>
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
@@ -309,7 +309,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
     const read = () => readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
-    if (mode === 'interactive') {
+    if (priority === 'interactive') {
       // Open every bounded read up front so later chunks do not queue behind later writers.
       reads.push(read());
       continue;
@@ -364,7 +364,9 @@ export const loadCachedEventAcrossRoomScopes = (
   roomId: string,
   eventId: string
 ): Promise<Partial<IEvent> | undefined> =>
-  loadCachedEventsAcrossRoomScopes(sessionId, roomId, [eventId]).then((map) => map.get(eventId));
+  loadCachedEventsAcrossRoomScopes(sessionId, roomId, [eventId], 'background').then((map) =>
+    map.get(eventId)
+  );
 
 /** Bounded durable retry scan, independent of the server history cursor. */
 export const loadRoomOfflineEventBatch = async (

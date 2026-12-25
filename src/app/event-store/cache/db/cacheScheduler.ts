@@ -1,3 +1,6 @@
+/** `interactive`: something on screen waits for this read. `background`: it can wait its turn. */
+export type CachePriority = 'interactive' | 'background';
+
 // Admit one background operation per cache at a time so interactive reads can go next.
 const backgroundWork = new Map<string, Promise<void>>();
 export const enqueueCacheBackgroundWork = <T>(

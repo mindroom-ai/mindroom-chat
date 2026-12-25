@@ -1334,6 +1334,7 @@ export const persistRoomChunkWithPreferLive = async ({
       sessionId,
       room.roomId,
       missing,
+      'background',
       roomScopeIds
     );
     await Promise.all(
@@ -1501,7 +1502,7 @@ const publishRoomChunkSummaries = async (
   const eventIds = [...summariesByThread.values()].flatMap((summaries) =>
     summaries.map(({ eventId }) => eventId)
   );
-  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds);
+  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds, 'background');
   if (!isCacheStoreWriteLeaseCurrent(lease)) return;
   runThreadSummaryBatch(sessionId, roomId, () => {
     for (const [threadId, summaries] of summariesByThread) {

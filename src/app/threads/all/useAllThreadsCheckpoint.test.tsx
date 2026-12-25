@@ -2345,7 +2345,9 @@ it.each(['plain', 'in the shared index'])(
     act(() => warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
     await waitFor(async () => {
       expect(
-        (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'])).has('$bench')
+        (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'], 'background')).has(
+          '$bench'
+        )
       ).toBe(true);
     });
     view.unmount();

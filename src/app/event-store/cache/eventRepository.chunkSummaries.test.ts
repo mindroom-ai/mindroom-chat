@@ -75,7 +75,7 @@ it('verifies and publishes the committed summary notices of multiple threads in 
         }),
       ],
     });
-    expect(load).not.toHaveBeenCalledWith(sessionId, roomId, []);
+    expect(load).not.toHaveBeenCalledWith(sessionId, roomId, [], 'background');
     const rootA = {
       ...message('$root-a', { msgtype: 'm.text', body: 'Root' }),
       origin_server_ts: 1,
