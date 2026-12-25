@@ -786,6 +786,17 @@ describe('opening a saved room permalink', () => {
     expect(view.room.getKnownEvent(eventId)).toBe(replacement);
   });
 
+  it('opens a saved row when the same membership is redelivered during the read', async () => {
+    const view = mount();
+    const { event } = view.room.getMember(reader)!.events.member!;
+    vi.mocked(loadCachedRoomEvent).mockImplementationOnce(() => {
+      view.room.currentState.setStateEvents([new MatrixEvent({ ...event })]);
+      return Promise.resolve(raw);
+    });
+    await view.openSaved();
+    expect(view.shownBodies()).toEqual([raw.content.body]);
+  });
+
   it.each(['route', 'clear', 'membership'] as const)(
     'does not publish a late read after %s changes',
     async (change) => {

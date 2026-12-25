@@ -57,6 +57,33 @@ const joined = (eventId: string, ts: number) => {
   return { mx, room };
 };
 
+it.each([true, false])('binds only unchanged membership IDs (same event: %s)', async (same) => {
+  const sessionId = `recall-access-redelivered-${same}`;
+  const { mx, room } = joined('$join', 1);
+  const grant = await bindRecallAccess(sessionId, mx, room);
+  expect(typeof grant).toBe('string');
+  const { event } = room.getMember(reader)!.events.member!;
+  const binding = bindRecallAccess(sessionId, mx, room);
+  const next = new MatrixEvent(
+    same ? { ...event } : { ...event, event_id: '$rejoin', origin_server_ts: 2 }
+  );
+  room.currentState.setStateEvents([next]);
+  expect(room.getMember(reader)?.events.member).toBe(next);
+  expect(await binding).toBe(same ? grant : null);
+});
+
+it('records sync receipts captured before the same membership is redelivered', async () => {
+  const sessionId = 'recall-access-redelivered-sync';
+  const { mx, room } = joined('$join', 1);
+  const observed = await captureRecallObservation(sessionId, mx, room);
+  const { event } = room.getMember(reader)!.events.member!;
+  room.currentState.setStateEvents([new MatrixEvent({ ...event })]);
+  await recordRecallSync(sessionId, roomId, observed.forEvents([message('$seen')]));
+  expect(await filterRecallObservations(sessionId, roomId, observed.generation, ['$seen'])).toEqual(
+    new Set(['$seen'])
+  );
+});
+
 it('preserves local rows but does not treat rewrites or reload as new viewer evidence', async () => {
   const sessionId = 'recall-access-join';
   const initial = joined('$first-join', 1);

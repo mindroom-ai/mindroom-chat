@@ -102,6 +102,42 @@ const coldRoom = (roomId: string) => {
   return { mx, room: room! };
 };
 
+it('indexes a downloaded message when the same membership is redelivered during bind', async () => {
+  const roomId = '!redelivered:example.test';
+  const sessionId = 'recall-redelivered-membership';
+  const { mx, room } = coldRoom(roomId);
+  const message = raw(roomId, '$saved', 'Downloaded prose');
+  const observation = await captureRecallObservation(sessionId, mx, room);
+  await repository.persistRoomChunkWithPreferLive({
+    sessionId,
+    mx,
+    room,
+    chunk: [message],
+    recallObservation: observation.forEvents([message]),
+  });
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  const { event } = room.getMember(viewer)!.events.member!;
+  const bind = repository.bindRecallAccess;
+  const binding = vi.spyOn(repository, 'bindRecallAccess').mockImplementationOnce((...args) => {
+    const result = bind(...args);
+    room.currentState.setStateEvents([new MatrixEvent({ ...event })]);
+    return result;
+  });
+  const history = startRecallHistory(mx, sessionId, vi.fn(), vi.fn(), vi.fn());
+  try {
+    await vi.waitFor(() => {
+      expect(binding).toHaveBeenCalledOnce();
+      expect(history.coverage()).toMatchObject({ rooms: 1, warming: false, limited: false });
+    });
+    expect([...history.entries.values()]).toMatchObject([
+      { eventId: '$saved', text: message.content.body },
+    ]);
+    expect(history.coverage().partial).toBe(false);
+  } finally {
+    history.stop();
+  }
+});
+
 const fixtureProvider = (signature = 'fixture') => ({
   destination: 'https://example.test',
   provider: 'fixture',
