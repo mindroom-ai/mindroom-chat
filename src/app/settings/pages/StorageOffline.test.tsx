@@ -39,9 +39,11 @@ it('places one prefetch picker below its description, next to the history guidan
 
   const tile = picker.closest('[data-setting-id]');
   expect(tile?.getAttribute('data-setting-id')).toBe('prefetchScope');
-  expect(guidance.closest('[data-sequence-card]')?.nextElementSibling).toBe(
-    picker.closest('[data-sequence-card]')
-  );
+  const historyCard = guidance.closest('[data-sequence-card]');
+  const prefetchCard = picker.closest('[data-sequence-card]');
+  expect(historyCard?.parentElement?.nextElementSibling).toBe(prefetchCard?.parentElement);
+  expect(historyCard?.parentElement?.children).toHaveLength(1);
+  expect(prefetchCard?.parentElement?.children).toHaveLength(1);
   expect(description.parentElement?.nextElementSibling).toBe(picker.parentElement);
 });
 

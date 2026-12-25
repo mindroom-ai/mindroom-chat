@@ -4,7 +4,7 @@ import { prefetchSettingsAtom } from '../../event-store/engine/prefetchSettings'
 import { CACHE_BYTE_BUDGET_PRESETS } from '../../event-store/engine/prefetchSettingsStorage';
 import { useSetting } from '../../preferences/useSetting';
 import { SettingTile } from '../../ui/SettingTile';
-import { SequenceCard } from '../../ui/SequenceCard';
+import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
 
 /** Menu order runs from the narrowest reach to the widest. */
@@ -60,10 +60,10 @@ export function SelectCacheBudget() {
 /**
  * Settings → Storage & offline: background prefetch reach and local cache size limit.
  */
-export function PrefetchSettings({ className }: { className?: string }) {
+export function PrefetchSettings() {
   const { t } = useTranslation();
   return (
-    <SequenceCard className={className} variant="SurfaceVariant" direction="Column" gap="400">
+    <SettingsSection>
       <SettingTile
         focusId="prefetchScope"
         title={t('settings.general.messages.prefetchScope')}
@@ -79,6 +79,6 @@ export function PrefetchSettings({ className }: { className?: string }) {
         description={t('featureUi.settings.storage.cacheBudgetDescription')}
         after={<SelectCacheBudget />}
       />
-    </SequenceCard>
+    </SettingsSection>
   );
 }

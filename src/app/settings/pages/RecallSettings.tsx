@@ -6,7 +6,7 @@ import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/clo
 import { useOpenIdBinding } from '../../computer/useAgentServers';
 import { useRoomRoutingRevision } from '../../computer/useRoomMindroomServer';
 import { directMindroomTransport } from '../../computer/mindroomTransport';
-import { SequenceCard } from '../../ui/SequenceCard';
+import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SettingTile } from '../../ui/SettingTile';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
@@ -31,7 +31,7 @@ import type { RecallProvider } from '../../search/recallProvider';
 
 const MODES = ['off', 'keywords', 'meaning'] as const;
 
-export function RecallSettings({ className }: { className?: string }) {
+export function RecallSettings() {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
@@ -54,7 +54,7 @@ export function RecallSettings({ className }: { className?: string }) {
     }
   };
   return (
-    <SequenceCard className={className} variant="SurfaceVariant" direction="Column" gap="400">
+    <SettingsSection>
       <SettingTile focusId="recall" title={t('recall.title')} description={t('recall.description')}>
         <div
           className={segmented.Segments}
@@ -119,7 +119,7 @@ export function RecallSettings({ className }: { className?: string }) {
         />
       )}
       <SettingTile title={t('recall.download')} description={t('recall.downloadDescription')} />
-    </SequenceCard>
+    </SettingsSection>
   );
 }
 
@@ -299,6 +299,7 @@ function ProviderSetup({
       <Text size="T200">{t('recall.disclosure')}</Text>
       <KitButton
         size="sm"
+        style={{ alignSelf: 'flex-start' }}
         disabled={
           probeState?.status === 'testing' || (choice !== 'custom' && (!mindroom || !roomAvailable))
         }
@@ -325,6 +326,7 @@ function ProviderSetup({
           </Text>
           <KitButton
             size="sm"
+            style={{ alignSelf: 'flex-start' }}
             tone="primary"
             onClick={() => onApprove(checked.approval, checked.provider)}
           >
