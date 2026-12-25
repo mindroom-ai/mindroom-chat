@@ -6,10 +6,9 @@ import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'm
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, type MockInstance } from 'vitest';
-import { captureRecallObservation } from '../event-store/cache/db/cacheStoreRecallAccess';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
-import { readExactRecallEvidence } from '../event-store/cache/recallRepository';
+import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
@@ -39,7 +38,7 @@ vi.mock('./recallWorkerClient', () => ({
   },
 }));
 
-it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
+it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
   'renders and searches the surviving revision of a durably redacted synced edit (%s)',
   async (scenario) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -110,13 +109,11 @@ it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
     const persist = async (
       chunk: Parameters<typeof persistRoomChunkWithPreferLive>[0]['chunk']
     ) => {
-      const observed = await captureRecallObservation(sessionId, mx, room);
       return persistRoomChunkWithPreferLive({
         mx,
         sessionId,
         room,
         chunk,
-        recallObservation: observed.forEvents(chunk),
       });
     };
     let runtime: RecallRuntime | undefined;
@@ -139,7 +136,6 @@ it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
     const selected = () => getEditedEvent(original.event_id, shownReply, undefined);
     const displayed = () => getLatestMessageContent(shownReply, selected()).body;
     const late = scenario === 'late sync edit';
-    const noPriorHit = scenario === 'no prior hit';
     let commit: MockInstance<typeof cacheChanges.notifyHistoryCacheChange> | undefined;
     try {
       await persist([
@@ -158,24 +154,11 @@ it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
       });
       // The SDK keeps edits without opening the thread or placing its replies.
       await act(async () => {
-        const observed = late || noPriorHit ? [kept] : [gone, kept];
-        mx.emit(ClientEvent.SyncTimeline, room, observed);
-        const observedIds = observed.map(({ event_id }) => event_id);
-        const { generation } = await captureRecallObservation(sessionId, mx, room);
-        await vi.waitFor(async () => {
-          const proof = await readExactRecallEvidence(
-            sessionId,
-            roomId,
-            observedIds,
-            generation ?? undefined
-          );
-          expect(proof?.admitted).toEqual(new Set(observedIds));
-        });
         for (const wire of late ? [kept] : [gone, kept])
           mx.emit(ClientEvent.Event, new MatrixEvent(wire));
       });
       await settle();
-      expect(await hits('narwhal')).toHaveLength(late || noPriorHit ? 0 : 1);
+      expect(await hits('narwhal')).toHaveLength(late ? 0 : 1);
       expect(await hits('walrus')).toHaveLength(late ? 1 : 0);
       expect(await hits('puffin')).toHaveLength(1);
       expect(room.getThread(threadId)).toBeNull();
@@ -198,7 +181,7 @@ it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
           },
         ]);
       });
-      expect((await readExactRecallEvidence(sessionId, roomId, [gone.event_id]))?.redacted).toEqual(
+      expect(await readCachedRedactedEventIds(sessionId, roomId, [gone.event_id])).toEqual(
         new Set([gone.event_id])
       );
       if (!late) expect(getSyncedEdit(original.event_id, mx)?.getId()).toBe(gone.event_id);

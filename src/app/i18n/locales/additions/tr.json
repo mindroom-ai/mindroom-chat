@@ -3930,8 +3930,6 @@
     "admissionDescription": "Erişim için oda gerekiyorsa katıldığınız ve bir aracının bu sunucuyu duyurduğu bir oda seçin.",
     "instanceAccess": "Sunucu genelinde erişim",
     "admissionUnavailable": "Erişim odası kullanılamıyor",
-    "verifyRoom": "Arama için geçmişi doğrula",
-    "verifyRoomDescription": "Sunucuda yalnızca bu odanın eski mesajlarını denetler.",
     "roomDownload": "Bu oda için daha fazla geçmiş indir",
     "downloadDescription": "Otomatik indirmelerin kapsamını genişletmek için Tüm odalar’ı seç. Eski geçmişi odanın çevrimdışı ayarlarından indir. İletiler ve medya yer kaplar. Tüm medyayı indirmek daha fazla veri kullanır.",
     "provider": "Vektör sağlayıcısı",

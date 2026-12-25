@@ -21,8 +21,11 @@ import {
   readSessionCachedByteBreakdown,
   type CacheStoreWriteLease,
 } from '../cache/db';
-import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
-import { bindRecallAccess, readRoomHistoryCoverage } from '../cache/db/cacheStoreRecallAccess';
+import {
+  readRoomHistoryCoverage,
+  readRoomOfflineProgress,
+  updateRoomOfflineProgress,
+} from '../cache/db/cacheStoreMeta';
 import { loadRoomOfflineEventBatch } from '../cache/db/cacheStoreEvents';
 import { readRoomMissingAttachmentEventIds } from '../cache/db/cacheStoreAttachments';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
@@ -163,19 +166,14 @@ export const createRoomOfflineController = ({
     lease = captureCacheStoreWriteLease(sessionId, roomId)
   ) => {
     try {
-      const room = isObserved(roomId) ? mx.getRoom(roomId) : undefined;
-      const generation = room
-        ? await bindRecallAccess(sessionId, mx, room).catch(() => null)
-        : undefined;
       const [history, attachments] = await Promise.all([
-        readRoomHistoryCoverage(sessionId, roomId, generation),
+        readRoomHistoryCoverage(sessionId, roomId),
         readRoomAttachmentStorage(sessionId, roomId),
       ]);
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
       publish(roomId, {
         ...attachments,
         loaded: true,
-        verificationGeneration: history.verificationGeneration,
         ...summarizeOfflineHistory(history.progress, history.hasGap, history.offlineComplete),
       });
     } catch {
@@ -191,7 +189,7 @@ export const createRoomOfflineController = ({
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
-    if (!events.length || !current() || typeof intent.explicit === 'object') return;
+    if (!events.length || !current()) return;
     const priority = live && isForegroundRoom(roomId) ? 1 : 4;
     const canSave = async () =>
       (!live ||
@@ -358,17 +356,11 @@ export const createRoomOfflineController = ({
     intent.running = true;
     intent.dirty = false;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
-    const verificationGeneration =
-      typeof intent.explicit === 'object' ? intent.explicit.verify : undefined;
-    const active = () =>
+    const current = () =>
       started &&
       isCacheStoreWriteLeaseCurrent(lease) &&
       !intent.canceled &&
       isForegroundRoom(roomId);
-    const current = () =>
-      active() &&
-      (typeof intent.explicit === 'object' ? intent.explicit.verify : undefined) ===
-        verificationGeneration;
     const pause = (checkAllowance?: boolean) => pauseReason(roomId, checkAllowance);
     const update = (patch: Parameters<typeof updateRoomOfflineProgress>[2]) =>
       updateRoomOfflineProgress(sessionId, roomId, patch, lease);
@@ -387,37 +379,6 @@ export const createRoomOfflineController = ({
         return;
       }
       publish(roomId, { status: 'saving' });
-      if (verificationGeneration) {
-        // Verification advances its own access-generation cursor, not media retries or the
-        // ordinary offline cursor. Use the same scheduler and committed page writer.
-        while (current() && !pause()) {
-          if (!(await canSavePage(roomId, lease, onSpace))) return;
-          const page = await enqueueRoomDeepHistoryJob({
-            mx,
-            sessionId,
-            scheduler,
-            roomId,
-            writeLease: lease,
-            reservePage: () => ({ limit: 200, settle: () => undefined }),
-            verificationGeneration,
-            canRun: () => current() && !pause(),
-          });
-          if (!current()) return;
-          if (!page) {
-            terminalStatus = pause();
-            return;
-          }
-          await refresh(roomId, lease);
-          if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
-          if (page.exhausted) {
-            terminalStatus = 'ready';
-            return;
-          }
-        }
-        if (current()) terminalStatus = pause();
-        return;
-      }
-
       // Eviction clears the progress too; a previously warmed room can come back empty.
       const evictedSinceWarm = !intent.snapshot.opened;
       if (!(await update({ opened: true }))) {
@@ -516,15 +477,7 @@ export const createRoomOfflineController = ({
     } finally {
       // Discovery checks the running intent synchronously when it receives a terminal status.
       intent.running = false;
-      if (
-        verificationGeneration &&
-        current() &&
-        (!terminalStatus || terminalStatus === 'error' || terminalStatus === 'ready')
-      ) {
-        intent.explicit = undefined;
-        protectDownloads();
-      }
-      if (intent.dirty && active() && !pause()) void run(roomId);
+      if (intent.dirty && current() && !pause()) void run(roomId);
       else if (terminalStatus || intent.snapshot.status === 'saving')
         publish(roomId, { status: terminalStatus ?? pause() ?? 'idle' });
       background.kick();
@@ -605,25 +558,12 @@ export const createRoomOfflineController = ({
     download: (roomId, options) => {
       const intent = state(roomId);
       if (!intent.running && !intent.explicit && focused !== roomId) abortRoomBackfill(roomId);
-      if (typeof intent.explicit === 'object') abortRoomBackfill(roomId);
       intent.explicit = 'download';
       intent.fullScanPending = true;
       intent.canceled = false;
       intent.includeAllMedia = options?.includeAllMedia === true;
       protectDownloads();
       onPolicyChange?.();
-      void run(roomId);
-    },
-    verifyHistory: (roomId) => {
-      const intent = state(roomId);
-      const generation = intent.snapshot.verificationGeneration;
-      if (!generation || intent.explicit) return;
-      abortRoomBackfill(roomId);
-      intent.explicit = { verify: generation };
-      intent.fullScanPending = false;
-      intent.canceled = false;
-      intent.includeAllMedia = false;
-      protectDownloads();
       void run(roomId);
     },
     cancel: (roomId) => {
@@ -649,7 +589,6 @@ export const createRoomOfflineController = ({
       if (room) clearRoomThreadOpenSeedSnapshots(room);
       publish(roomId, {
         ...initialSnapshot(),
-        verificationGeneration: undefined,
         loaded: true,
         storageAvailable: state(roomId).snapshot.storageAvailable,
         status: isCacheWritable() ? 'idle' : 'read-only',

@@ -253,6 +253,29 @@ describe('liveWriteQueue & SyncEngine IDB isolation', () => {
     engine.stop();
   });
 
+  it('commits a queued live save when the room is left before the queue drains', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    mockPersistRoomChunk.mockImplementation(persistChunkMock.real!);
+    const sender = '@alice:example.test';
+    const mx = makeRealClient(sender);
+    const room = _createAndReEmitRoom(mx, '!room:example.test', {});
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    const engine = createSyncEngine({ mx, gapTracker: makeStubGapTracker() });
+    engine.start();
+    try {
+      emitLiveTimeline(mx, room, makeTextEvent(room.roomId, '$before-leave', sender, 1));
+      expect(mockPersistRoomChunk).not.toHaveBeenCalled();
+      room.updateMyMembership('leave');
+      await vi.waitFor(async () => {
+        const cached = await loadLatestCachedRoomEvents(engine.sessionId, room.roomId, 10);
+        expect(cached.events.map(({ event_id }) => event_id)).toEqual(['$before-leave']);
+      });
+    } finally {
+      engine.stop();
+    }
+  });
+
   it('drops pre-clear events on lease revocation, drains immediately on pagehide, and clears on stop()', async () => {
     const windowListeners = new Map<string, () => void>();
     vi.stubGlobal('window', {

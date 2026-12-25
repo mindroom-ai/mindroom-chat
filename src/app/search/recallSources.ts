@@ -50,7 +50,6 @@ import {
   trimReplyFromBody,
   resolveMessageEdits,
 } from '../matrix/room';
-import { isUsableEdit } from '../matrix/protocol/untrustedContent';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
@@ -200,16 +199,12 @@ const mediaCaption = (content: Record<string, unknown>) =>
     ? getMediaCaption(content)
     : undefined;
 
-type RecallEditEvidence = { admitted: ReadonlySet<string>; redacted: ReadonlySet<string> };
-
 const resolveRecallEdits = (
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
-  mx?: MatrixClient,
-  evidence?: RecallEditEvidence
+  mx?: MatrixClient
 ) => {
-  const admitted = evidence?.admitted;
   const candidates = [
     ...edits,
     event.replacingEvent(),
@@ -221,28 +216,13 @@ const resolveRecallEdits = (
       !!edit &&
       !!id &&
       !edit.status &&
-      !evidence?.redacted.has(id) &&
       !isKnownRedactedEventId(room, id) &&
       edit.getRoomId() === room.roomId
     );
   });
-  const verified = admitted ? candidates.filter((edit) => admitted.has(edit.getId()!)) : candidates;
-  const result = resolveMessageEdits(event, verified);
-  const unverified = admitted
-    ? candidates.filter(
-        (edit) =>
-          !admitted.has(edit.getId()!) &&
-          !edit.isRedacted() &&
-          edit.getStateKey() === undefined &&
-          edit.getWireType() === event.getWireType() &&
-          edit.getRelation()?.event_id === event.getId() &&
-          edit.isRelation(RelationType.Replace) &&
-          isUsableEdit(edit) &&
-          isEventOrderedAfter(edit, event)
-      )
-    : [];
+  const result = resolveMessageEdits(event, candidates);
   // A winning edit whose prose is not available must not fall back to the old revision.
-  const withheld = getLatestEdit(event, [...result.pending, ...unverified]);
+  const withheld = getLatestEdit(event, result.pending);
   if (withheld && (!result.shown || isEventOrderedAfter(withheld, result.shown))) return undefined;
   return result;
 };
@@ -264,8 +244,7 @@ export function projectRecallMessage(
   edits: MatrixEvent[],
   ignored: Set<string>,
   mx: MatrixClient | undefined,
-  readSidecar?: RecallSidecarReader,
-  evidence?: RecallEditEvidence
+  readSidecar?: RecallSidecarReader
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined;
 export function projectRecallMessage(
   room: Room,
@@ -273,8 +252,7 @@ export function projectRecallMessage(
   edits: MatrixEvent[],
   ignored: Set<string>,
   mx?: MatrixClient,
-  readSidecar?: RecallSidecarReader,
-  evidence?: RecallEditEvidence
+  readSidecar?: RecallSidecarReader
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined {
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
@@ -287,7 +265,7 @@ export function projectRecallMessage(
     readAgentNotice(original, event.getTs())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, event, edits, mx, evidence);
+  const resolved = resolveRecallEdits(room, event, edits, mx);
   if (!resolved) return undefined;
   const { shown, content: effective } = resolved;
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
@@ -345,8 +323,7 @@ export function projectRecallTitle(
   notice: MatrixEvent,
   edits: MatrixEvent[],
   ignored: Set<string>,
-  mx?: MatrixClient,
-  evidence?: RecallEditEvidence
+  mx?: MatrixClient
 ) {
   if (
     !readable(root, room, ignored) ||
@@ -356,7 +333,7 @@ export function projectRecallTitle(
     !isThreadSummaryContent(notice.getOriginalContent())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, notice, edits, mx, evidence);
+  const resolved = resolveRecallEdits(room, notice, edits, mx);
   if (!resolved) return undefined;
   const { shown, content } = resolved;
   if (proseMode(content) !== 'ordinary' || !isThreadSummaryContent(content)) return undefined;

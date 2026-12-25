@@ -10,17 +10,15 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import {
-  type EditRevisionFloor,
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
-  resolveIndexedServerRevision,
+  reconcileDetachedRevision,
 } from '../../event-store/cache/detachedCachedEvent';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from '../../event-store/cache/eventRepository';
-import { readExactRecallEvidence } from '../../event-store/cache/recallRepository';
-import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
+import { readCachedRedactedEventIds } from '../../event-store/cache/recallRepository';
 import type { SyncEngine } from '../../event-store/engine';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
@@ -33,6 +31,7 @@ import {
 } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
+import { isJoined } from '../../matrix/state/roomList';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
@@ -101,6 +100,7 @@ export const createThreadOpenTargetSession = ({
 
   const canShowTarget = () =>
     canQueue() &&
+    mx.getRoom(room.roomId) === room &&
     leased() &&
     !isForkDraft &&
     (findThreadRoom(mx.getRooms(), threadId)?.roomId ?? room.roomId) === room.roomId;
@@ -129,20 +129,18 @@ export const createThreadOpenTargetSession = ({
   // Context can be indexed on an SDK timeline disconnected from the rendered live chain.
   const findIndexedTarget = (id: string) => {
     const indexed = room.getThread(threadId)?.getUnfilteredTimelineSet().findEventById(id);
-    if (
-      indexed &&
-      mx.getRoom(room.roomId) === room &&
-      canShowTarget() &&
-      !isLinkedTarget(id) &&
-      isVisibleTarget(indexed)
-    )
+    if (indexed && canShowTarget() && !isLinkedTarget(id) && isVisibleTarget(indexed))
       return indexed;
     return undefined;
   };
   const targetCurrent = (id: string, indexed?: MatrixEvent) => () =>
-    indexed ? findIndexedTarget(id) === indexed : canShowDetached(id);
+    indexed ? isJoined(room) && findIndexedTarget(id) === indexed : canShowDetached(id);
   const showReply = (id: string, target: MatrixEvent, permits: (event: MatrixEvent) => boolean) => {
     if (!leased() || !permits(target) || !isVisibleTarget(target)) return false;
+    if (room.findTimelineEventById(id) === target) {
+      showTarget(target);
+      return true;
+    }
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
     const { event: reply, release } = registerScopedKnownEvent(room, target);
@@ -185,26 +183,21 @@ export const createThreadOpenTargetSession = ({
     );
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
     const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
-    if (!saved) return false;
-    if ('floor' in saved) return saved.floor;
-    if (!indexed) return showReply(id, saved.event, saved.permits);
-    if (!saved.permits(indexed)) return false;
-    showTarget(indexed);
-    return true;
+    return !!saved && showReply(id, saved.event, saved.permits);
   };
-  const showExact = async (id: string, indexed?: MatrixEvent, floor?: EditRevisionFloor) => {
+  const showExact = async (id: string, indexed?: MatrixEvent) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
     if (indexed && lease) {
-      // A retained context row may have been withdrawn while the thread was closed.
-      const proof = await readExactRecallEvidence(lease.sessionId, room.roomId, [id]).catch(
+      // Do not refetch a retained reply already known to have been withdrawn.
+      const redacted = await readCachedRedactedEventIds(lease.sessionId, room.roomId, [id]).catch(
         () => undefined
       );
-      if (proof?.redacted.has(id) || !current()) return false;
+      if (redacted?.has(id) || !current()) return false;
     }
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
-    if (error instanceof ConnectionError) return !indexed && (await showSaved(id)) === true;
+    if (error instanceof ConnectionError) return showSaved(id, indexed);
     if (
       error ||
       !raw ||
@@ -215,22 +208,12 @@ export const createThreadOpenTargetSession = ({
     )
       return false;
     if (!belongsToThread(raw)) return false;
-    if (indexed) {
-      const permits = await resolveIndexedServerRevision(
-        mx,
-        room,
-        lease,
-        indexed,
-        raw,
-        current,
-        floor
-      );
-      if (!permits?.()) return false;
-      showTarget(indexed);
-      return true;
-    }
-    const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
-    return !hydrateError && showReply(id, target, current);
+    const resolved = await reconcileDetachedRevision(mx, room, raw, current, {
+      lease: indexed ? lease : undefined,
+      source: 'exact',
+      indexed,
+    });
+    return !!resolved && showReply(id, resolved.event, resolved.permits);
   };
   // SDK thread context also requests the root and its relations. A denial there
   // is not a denial of the explicit reply itself.
@@ -261,14 +244,7 @@ export const createThreadOpenTargetSession = ({
       ) {
         const indexed = findIndexedTarget(id);
         if (indexed) {
-          if (retained) {
-            const saved = await showSaved(id, indexed);
-            if (saved === true) return true;
-            return (
-              (await showExact(id, indexed, saved || undefined)) ||
-              (!saved && readRows().some(isVisibleTarget))
-            );
-          }
+          if (retained) return (await showExact(id, indexed)) || readRows().some(isVisibleTarget);
           showTarget(indexed);
           return true;
         }
@@ -300,7 +276,7 @@ export const createThreadOpenTargetSession = ({
     const removed = collectExplicitRedactedEventIds(events.map((row) => row.event));
     const editId = getAppliedEdit(event)?.getId();
     const originalRedacted = removed.has(id);
-    // A later commit can remove the replacement while its authorization is being read.
+    // A later commit can remove the replacement while its revision is being read.
     if (!originalRedacted && !(editId && removed.has(editId)) && !(shown.hidden && removed.size))
       return;
     const placed = () => isLinkedTarget(id) || readRows().some(isVisibleTarget);
@@ -308,7 +284,7 @@ export const createThreadOpenTargetSession = ({
     withdrawTarget(id, event, linked);
     if (originalRedacted || linked) return releaseProjection();
 
-    // Keep ownership of the SDK instance, but hide the stale text while checking saved evidence.
+    // Keep ownership of the SDK instance, but hide the stale text while reading the saved revision.
     const revision = { event, hidden: true };
     projection = revision;
     const current = () =>
@@ -318,7 +294,7 @@ export const createThreadOpenTargetSession = ({
       (room.getKnownEvent(id) === event || room.findTimelineEventById(id) === event);
     const saved = await readSaved(id, current, event);
     if (projection !== revision || !isCurrentThreadOpen()) return;
-    if (saved && !('floor' in saved) && saved.permits(event) && isVisibleTarget(event)) {
+    if (saved?.permits(event) && isVisibleTarget(event)) {
       showTarget(event);
       notifyEventsChanged();
     } else releaseProjection();
@@ -333,10 +309,7 @@ export const createThreadOpenTargetSession = ({
     loadCached: async () => {
       if (!targetId || settledJump || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
-      if (
-        navigator.onLine === false &&
-        (await showSaved(targetId, findIndexedTarget(targetId))) === true
-      )
+      if (navigator.onLine === false && (await showSaved(targetId, findIndexedTarget(targetId))))
         queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {

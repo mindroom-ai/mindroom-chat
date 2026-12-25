@@ -1,8 +1,9 @@
+import { purgeRecallVectors } from './db/cacheStoreRecall';
+
 export type HistoryCacheChange = {
   roomId: string;
   ids: string[] | null;
   removed?: string[];
-  accessChanged?: boolean;
   coverageChanged?: boolean;
 };
 export type HistoryCacheMessage = HistoryCacheChange & { sessionId: string };
@@ -19,13 +20,7 @@ export const setHistoryCacheChangePublisher = (next: Publisher) => {
 
 /** Only identifiers cross tabs, and only after the transaction has committed. */
 export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCacheChange) => {
-  if (
-    change.ids?.length === 0 &&
-    !change.accessChanged &&
-    !change.coverageChanged &&
-    !change.removed?.length
-  )
-    return;
+  if (change.ids?.length === 0 && !change.coverageChanged && !change.removed?.length) return;
   const message = { sessionId, ...change };
   try {
     if (publish?.(message)) return;
@@ -40,4 +35,11 @@ export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCache
   } catch {
     /* A restricted browsing context may not support cross-tab notifications. */
   }
+};
+
+/** Invalidate committed event sources before readers can reuse their vectors. */
+export const notifyHistorySourceChange = (sessionId: string, change: HistoryCacheChange) => {
+  if (change.ids?.length)
+    void purgeRecallVectors(sessionId, change.roomId, change.ids).catch(() => undefined);
+  notifyHistoryCacheChange(sessionId, change);
 };

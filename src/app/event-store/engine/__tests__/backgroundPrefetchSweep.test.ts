@@ -1,7 +1,15 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { encryptAttachment } from 'browser-encrypt-attachment';
-import { ClientEvent, JoinRule, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  JoinRule,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   resetUserScrollOrTouchForTest,
@@ -72,7 +80,6 @@ const idleTurn = () =>
 
 const fixture = (initialScope: PrefetchScope = 'private-and-agent-rooms') => {
   const mx = createLegacyMediaClient({ baseUrl: 'https://test', userId: '@alice:test' });
-  const rooms = new Map<string, Room>();
   const add = (id: string, joinRule = JoinRule.Invite, count = 2, timestamp = 0) => {
     const room = new Room('!' + id, mx, mx.getSafeUserId());
     vi.spyOn(room, 'isSpaceRoom').mockReturnValue(false);
@@ -80,11 +87,9 @@ const fixture = (initialScope: PrefetchScope = 'private-and-agent-rooms') => {
     vi.spyOn(room, 'getJoinRule').mockReturnValue(joinRule);
     vi.spyOn(room, 'getJoinedMemberCount').mockReturnValue(count);
     vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(timestamp);
-    rooms.set(room.roomId, room);
+    mx.store.storeRoom(room);
     return room;
   };
-  vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id ? (rooms.get(id) ?? null) : null));
-  vi.spyOn(mx, 'getRooms').mockImplementation(() => [...rooms.values()]);
   const sync = vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   const request = vi
     .spyOn(mx, 'createMessagesRequest')
@@ -305,6 +310,48 @@ it.each([
   expect(await nextRead).toBe('!after-restart');
   expect(progress).toHaveBeenNthCalledWith(stopOnRead, sessionId, roomId);
   expect(textBytes).not.toHaveBeenCalled();
+});
+
+it('sweeps a newly joined room whose membership arrives before storage', async () => {
+  const { add, mx, request, engine } = fixture('all-rooms');
+  const existing = add('existing');
+  const userId = mx.getSafeUserId();
+  const room = new Room('!new:example.test', mx, userId);
+  const event = text(room.roomId, 'saved-on-join');
+  request.mockImplementation(async (id) => ({
+    chunk: id === room.roomId ? [event] : [],
+    start: '',
+  }));
+  engine.start();
+  await vi.waitFor(async () =>
+    expect((await readRoomOfflineProgress(engine.sessionId, existing.roomId)).exhausted).toBe(true)
+  );
+  await vi.waitFor(async () =>
+    expect((await engine.offline.readStorageStatus()).phase).toBe('idle')
+  );
+
+  mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      event_id: '$new-join',
+      room_id: room.roomId,
+      type: 'm.room.member',
+      sender: userId,
+      state_key: userId,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  expect(mx.getRoom(room.roomId)).toBeNull();
+  room.recalculate();
+  expect(room.getMyMembership()).toBe(KnownMembership.Join);
+  mx.store.storeRoom(room);
+  mx.emit(ClientEvent.Room, room);
+
+  await vi.waitFor(async () =>
+    expect(await loadCachedRoomEvent(engine.sessionId, room.roomId, event.event_id)).toMatchObject(
+      event
+    )
+  );
 });
 
 it('honors scope and membership changes, and isolates failed rooms until recheck', async () => {

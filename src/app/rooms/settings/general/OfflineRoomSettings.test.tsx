@@ -41,7 +41,6 @@ const createOfflineFixture = (initial: OfflineRoomSnapshot) => {
       return () => listeners.delete(listener);
     }),
     download: vi.fn(),
-    verifyHistory: vi.fn(),
     cancel: vi.fn(),
     setPinned: vi.fn(() => Promise.resolve()),
     clear: vi.fn(() => Promise.resolve()),

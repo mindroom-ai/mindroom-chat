@@ -1,4 +1,4 @@
-import { readExactRecallEvidence } from '../event-store/cache/recallRepository';
+import { readCachedRedactedEventIds } from '../event-store/cache/recallRepository';
 import {
   EventType,
   MatrixEvent,
@@ -9,12 +9,9 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
-import { isRecord } from '../lib/isRecord';
 import {
-  bindRecallAccess,
   decryptDetachedEvents,
   loadCachedEventsAcrossRoomScopes,
-  recallMembershipId,
   readRoomHistoryCoverage,
 } from '../event-store/cache/eventRepository';
 import { isUndecrypted } from '../matrix/protocol/threadSummary';
@@ -85,35 +82,6 @@ function watchDecryptions(
   };
 }
 
-export type RecallBatchEditSources = {
-  admitted: Set<string>;
-  redacted: Set<string>;
-  bundledEdits: Map<string, MatrixEvent>;
-};
-
-/** A saved edit can establish a revision floor without lending any of its prose. */
-const replacementHint = (raw: Partial<IEvent> | undefined, roomId: string) => {
-  const relation = raw?.content?.['m.relates_to'];
-  if (!raw || relation?.rel_type !== RelationType.Replace || typeof relation.event_id !== 'string')
-    return undefined;
-  const { event_id, sender, origin_server_ts, type, room_id, state_key } = raw;
-  const clear = type === EventType.RoomMessage && isRecord(raw.content?.['m.new_content']);
-  if (!clear && type !== EventType.RoomMessageEncrypted) return undefined;
-  return new MatrixEvent({
-    event_id,
-    sender,
-    origin_server_ts,
-    type,
-    room_id: room_id ?? roomId,
-    state_key,
-    content: {
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: relation.event_id },
-      ...(clear && { 'm.new_content': {} }),
-    },
-  });
-};
-
-/** One admission path for both paged sources and their root, edit and title dependencies. */
 export const createRecallRoomSources = (
   mx: MatrixClient,
   sessionId: string,
@@ -123,7 +91,6 @@ export const createRecallRoomSources = (
   onDecrypted: (id: string) => void
 ) => {
   const { roomId } = room;
-  const memberId = recallMembershipId(mx, room);
   const liveParent = (id: string) => {
     const live = room.findEventById(id);
     return live?.isEncrypted() && !live.status && !live.isRedacted() && !isUndecrypted(live)
@@ -132,28 +99,16 @@ export const createRecallRoomSources = (
   };
   const decryptions = watchDecryptions(mx, current, onDecrypted, liveParent);
   const replacementOwners = new Map<string, string>();
-  let generation: string | null | undefined;
-  const evidence = async (ids: readonly string[]) => {
-    const proof = await readExactRecallEvidence(sessionId, roomId, ids, generation);
-    if (!proof) throw new Error('History cache unavailable');
-    return proof;
-  };
   const bundleId = (event?: Partial<IEvent>) => event && getSameSenderBundledEdit(event)?.event_id;
   return {
     replacementOwner: (id: string) => replacementOwners.get(id),
-    membershipCurrent: () => memberId === recallMembershipId(mx, room),
-    bind: async () => {
-      if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
-    },
-    admit: async (ids: readonly string[]) => (await evidence(ids)).admitted,
-    complete: async () =>
-      (await readRoomHistoryCoverage(sessionId, roomId, generation)).recallComplete,
+    complete: async () => (await readRoomHistoryCoverage(sessionId, roomId)).offlineComplete,
     read: (ids: string[]) =>
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, 'background', undefined, true),
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      { admitted, redacted, bundledEdits }: RecallBatchEditSources,
+      bundledEdits: Map<string, MatrixEvent>,
       batchCurrent: () => boolean
     ) => {
       const events = new Map<string, MatrixEvent>();
@@ -174,21 +129,18 @@ export const createRecallRoomSources = (
           live?.replacingEvent()?.getId(),
           getSyncedEdit(id, mx)?.getId(),
         ].filter((source): source is string => !!source);
-        // Cache notifications may name only an edit, even when it withheld the parent hit.
+        // Cache notifications may name only an edit, without naming its parent.
         edits.forEach((edit) => replacementOwners.set(edit, id));
         return [id, ...edits];
       });
-      const { admitted: receipts, redacted: tombstones } = await evidence(sources);
+      const tombstones = await readCachedRedactedEventIds(sessionId, roomId, sources);
       if (!batchCurrent() || !current() || mx.getRoom(roomId) !== room) return events;
-      receipts.forEach((id) => admitted.add(id));
       tombstones.forEach((id) => {
-        redacted.add(id);
         if (!isKnownRedactedEventId(room, id)) room.redactedBundledEdits.add(id);
       });
       await Promise.all(
         rows.map(async ({ id, durable, live, locked, wire }) => {
           if (
-            redacted.has(id) ||
             removed.has(id) ||
             isKnownRedactedEventId(room, id) ||
             durable?.unsigned?.redacted_because ||
@@ -197,35 +149,18 @@ export const createRecallRoomSources = (
             decryptions.forget(id);
             return;
           }
-          if (!receipts.has(id)) {
-            decryptions.forget(id);
-            const hint = replacementHint(wire ?? (!live?.status ? live?.event : undefined), roomId);
-            if (hint) events.set(id, hint);
-            return;
-          }
           const readableLive =
             live && !live.status && !locked && (!wire || live.isEncrypted()) ? live : undefined;
           const bundled = wire && getSameSenderBundledEdit(wire);
           const editId =
             bundled?.type === EventType.RoomMessageEncrypted ? bundled.event_id : undefined;
-          const available = (editId: string) =>
-            !redacted.has(editId) && !removed.has(editId) && !isKnownRedactedEventId(room, editId);
-          const allowed = () => editId && receipts.has(editId) && available(editId);
+          const allowed = () =>
+            editId && !removed.has(editId) && !isKnownRedactedEventId(room, editId);
           const replaces = (edit: MatrixEvent) =>
             edit.getRoomId() === roomId &&
             !edit.isRedacted() &&
             edit.isRelation(RelationType.Replace) &&
             edit.getRelation()?.event_id === id;
-          // The saved replacement remains a revision hint regardless of which parent we display.
-          if (
-            editId &&
-            !receipts.has(editId) &&
-            available(editId) &&
-            !bundled?.unsigned?.redacted_because
-          ) {
-            const hint = replacementHint(bundled, roomId);
-            if (hint && replaces(hint)) bundledEdits.set(id, hint);
-          }
           if (readableLive && !allowed()) {
             decryptions.forget(id);
             events.set(id, readableLive);

@@ -3804,8 +3804,6 @@
     "admissionDescription": "如需透過房間取得存取權，請選擇你已加入且有代理程式公佈此伺服器的房間。",
     "instanceAccess": "整個執行個體的存取權",
     "admissionUnavailable": "存取房間無法使用",
-    "verifyRoom": "驗證搜尋所用的歷史記錄",
-    "verifyRoomDescription": "只檢查伺服器上此房間的較早訊息。",
     "roomDownload": "下載此房間的更多記錄",
     "downloadDescription": "選擇「所有房間」以擴大自動下載範圍。在房間的離線設定中可以下載較早的訊息。訊息和媒體會占用儲存空間，下載所有媒體會耗用更多流量。",
     "provider": "向量嵌入提供者",
