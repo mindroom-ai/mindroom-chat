@@ -15,7 +15,7 @@
  */
 export type CachePriority = 'interactive' | 'background' | 'backgroundFirst';
 
-/** A new write waits for the reads already running, so this also bounds how long a save waits. */
+/** A new write waits for the reads already running, so this is how many reads it can wait for. */
 const MAX_INTERACTIVE_READS = 16;
 
 type Lane = { running: number; first: (() => void)[]; waiting: (() => void)[] };

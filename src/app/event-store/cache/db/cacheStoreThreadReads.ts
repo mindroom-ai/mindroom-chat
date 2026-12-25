@@ -47,8 +47,6 @@ export type CachedThreadEventPage = {
 
 const THREAD_ROOT_CURSOR_PAGE_SIZE = 8;
 
-// --- Thread API ---
-
 export type CachedThreadRoot = {
   rootEvent: Partial<IEvent>;
   latestReply?: Partial<IEvent>;

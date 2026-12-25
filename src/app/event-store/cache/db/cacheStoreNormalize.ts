@@ -3,11 +3,10 @@ import { compareCachedPaginationAnchors } from '../eventCacheTokenUtils';
 
 // ISSUE-207 P2.1: pure helpers, moved verbatim from `roomEventCache.ts`
 // and `threadEventCache.ts`. The two normalizers are intentionally kept
-// separate — the thread version has txn-id dedup and local-echo
-// preference logic that the room version does not, and unifying them
-// would be a behavior change out of scope for this step (see plan §5
-// P2.1: pure port). Pure event helpers added later (cache order, the
-// room check) live here too.
+// separate — the thread version has txn-id dedup that the room version
+// does not, and unifying them would be a behavior change out of scope
+// for this step (see plan §5 P2.1: pure port). Pure event helpers added
+// later (cache order, the room check) live here too.
 
 export type CachedRoomEvent = Partial<IEvent> & {
   event_id: string;
@@ -83,7 +82,7 @@ export const getRoomCursorAnchor = (
   };
 };
 
-// --- Thread-side helpers (transaction-id dedup + local-echo preference) ---
+// --- Thread-side helpers (transaction-id dedup) ---
 
 const getRawTransactionId = (rawEvent: Partial<IEvent>): string | undefined => {
   const txnId =
@@ -108,18 +107,6 @@ const getRawEventKeys = (rawEvent: Partial<IEvent>): string[] => {
     keys.push(`txn:${txnId}`);
   }
   return keys;
-};
-
-const pickPreferredCachedThreadEvent = (
-  existingEvent: CachedThreadEvent,
-  incomingEvent: CachedThreadEvent
-): CachedThreadEvent => {
-  const existingLocalEcho = isRawLocalEchoEvent(existingEvent);
-  const incomingLocalEcho = isRawLocalEchoEvent(incomingEvent);
-  if (existingLocalEcho !== incomingLocalEcho) {
-    return existingLocalEcho ? incomingEvent : existingEvent;
-  }
-  return incomingEvent;
 };
 
 export const filterPageableCachedThreadEvents = (
@@ -153,9 +140,8 @@ export const normalizeCachedThreadEvents = (
       setEventForKeys(incomingKeys, normalized);
       return;
     }
-    const preferredEvent = pickPreferredCachedThreadEvent(existingEvent, normalized);
     const mergedKeys = Array.from(new Set([...getRawEventKeys(existingEvent), ...incomingKeys]));
-    setEventForKeys(mergedKeys, preferredEvent);
+    setEventForKeys(mergedKeys, normalized);
   });
 
   const normalizedRoot = toCachedEvent(rootEvent);
