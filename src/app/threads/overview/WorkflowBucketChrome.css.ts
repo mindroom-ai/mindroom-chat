@@ -47,7 +47,7 @@ export const RollOut = style({
   '@media': { [REDUCED]: { display: 'none' } },
 });
 
-// ─── A new thread pings Needs you ──────────────────────────────────────────
+// A new thread pings Open.
 
 // The longer animation fades out the dot after the pulses.
 const pingPop = keyframes({
@@ -80,13 +80,8 @@ export const PingDot = style({
   '@media': { [REDUCED]: { animation: 'none' } },
 });
 
-const ring = keyframes({
-  '0%': { transform: 'rotate(0)' },
-  '20%': { transform: 'rotate(16deg)' },
-  '40%': { transform: 'rotate(-13deg)' },
-  '60%': { transform: 'rotate(9deg)' },
-  '80%': { transform: 'rotate(-5deg)' },
-  '100%': { transform: 'rotate(0)' },
+const lift = keyframes({
+  '45%': { transform: `translateY(${toRem(-2)}) scale(1.08)` },
 });
 const turn = keyframes({ to: { transform: 'rotate(360deg)' } });
 const sweep = keyframes({ from: { transform: 'rotate(-360deg)' } });
@@ -110,7 +105,7 @@ const gesture = (
     '@media': { [REDUCED]: { animation: 'none' } },
   });
 
-gesture('needsYou', `${ring} 650ms ease-out`, '', { transformOrigin: '50% 10%' });
+gesture('needsYou', `${lift} 420ms ${EASE}`);
 gesture('working', `${turn} 800ms ${EASE}`);
 // The clock hand's transform origin is in its 24-unit SVG view box.
 gesture('later', `${sweep} 700ms ${EASE}`, ' > path:nth-child(2)', {

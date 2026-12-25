@@ -229,6 +229,11 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     ]);
     if (SHOTS) await expect(page.getByTestId('client-sync-status')).toBeHidden();
     await shot(page, 'flat-list');
+    await button(toolbar, 'Filters').focus();
+    await page.keyboard.press('Tab');
+    await expect(cleanup).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(button(toolbar, 'Search threads')).toBeFocused();
     await cleanup.press('Enter');
     await expect(dialog).toBeFocused();
     await page.keyboard.press('Tab');

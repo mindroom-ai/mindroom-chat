@@ -1302,6 +1302,7 @@
       "downloadValue1": "Transferir {{value1}}"
     },
     "time": {
+      "todayValue1": "Hoje, {{value1}}",
       "yesterdayValue1": "Ontem, {{value1}}"
     },
     "voicePlaybackRateButton": {

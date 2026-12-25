@@ -95,7 +95,7 @@ globalStyle(`${conversationTool}:hover:not(:disabled)`, {
   },
 });
 const open = `[aria-haspopup][aria-expanded="true"]`;
-// This (0,8,1) outranks glassExpanded (0,7,1); Hide formatting is not a popover.
+// Open popovers stay visibly pressed; Hide formatting is not a popover.
 globalStyle(`${conversationTool}:is(:active, [aria-pressed="true"], ${open}):not(:disabled)`, {
   backgroundColor: color.SurfaceVariant.ContainerActive,
   '@media': { [contrast]: stateLine, [forced]: systemHighlight },

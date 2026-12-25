@@ -294,10 +294,11 @@ export const EditorPlaceholder = style({
   position: 'absolute',
   top: fallbackVar(textPaddingTop, textPaddingBlock),
   insetInline: config.space.S100,
-  // A third of the text color: a hint, lighter than any text the user typed.
-  opacity: 0.333,
+  // Keep the hint quieter than typed text without losing contrast on either default theme.
+  opacity: 0.67,
   pointerEvents: 'none',
   userSelect: 'none',
+  '@media': { '(forced-colors: active)': { opacity: 1 } },
 });
 
 // Chips, code and spoilers share one tinted, rounded surface.
@@ -347,7 +348,7 @@ export const BlockQuote = style({
 export const Spoiler = style(tintedSurface);
 
 // Markdown syntax typed in the text, such as `**` or a link's URL: kept as text, at the text's
-// size so nothing moves when a span completes, and faded as the placeholder is, a little less.
+// size so nothing moves when a span completes, with quieter ink than the surrounding text.
 export const MarkdownMarker = style({
   opacity: 0.5,
 });

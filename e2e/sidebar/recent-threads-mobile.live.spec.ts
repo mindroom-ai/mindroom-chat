@@ -12,7 +12,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectCompactCardCount } from '../helpers/compactCards';
-import { measureHitAreas } from '../helpers/hitAreas';
+import { bounds, measureHitAreas } from '../helpers/hitAreas';
 import { raisedTouchConflicts } from '../helpers/raisedTouchLayers';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
@@ -327,10 +327,15 @@ test.describe('persistent thread navigation', () => {
     const panel = page.getByTestId('resizable-page-nav');
     await panel.locator('[role="separator"][aria-orientation="vertical"]').press('Home');
     await expect(panel).toHaveCSS('width', '200px');
+    const outsideTitle = 'Abertos em outros lugares';
     const outside = dock(page).getByRole('link', {
-      name: 'Precisam de você em outros lugares 1',
+      name: `${outsideTitle} 1`,
       exact: true,
     });
+    const title = outside.getByText(outsideTitle, { exact: true });
+    await expect
+      .poll(() => title.evaluate(textFits), 'the localized title exceeds its available width')
+      .toBe(false);
     const digitIsHittable = await outside.getByText(/1$/).evaluate((label) => {
       const text = label.lastChild!;
       const end = text.textContent!.length;
@@ -413,11 +418,12 @@ test.describe('persistent thread navigation', () => {
       const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
       const live = getThreadButton(page, fixtures[0]!.rootBody);
       const room = nav.getByRole('link', { name: /^ISSUE-073 1 / });
-      const outside = dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true });
+      const outside = dock(page).getByRole('link', { name: 'Open elsewhere 1', exact: true });
       const key = getRecentlyOpenedPanelHeightStoreKey(session.userId);
       const sizes = [
         { height: DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
         { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 100 },
+        { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 50 },
         { height: MIN_RECENTLY_OPENED_PANEL_HEIGHT, zoom: 150 },
       ];
       for (const size of sizes) {
@@ -432,13 +438,39 @@ test.describe('persistent thread navigation', () => {
             { ...size, storageKey: key }
           );
           await page.goto(`/${encodeURIComponent(spaceId)}/`);
-          await expect
-            .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
-            .toBe(size.zoom === 150 ? '24px' : '16px');
+          if (size.zoom === 50) {
+            await expect
+              .poll(() => page.evaluate(() => document.documentElement.style.fontSize))
+              .toBe('50%');
+          } else {
+            await expect(page.locator('html')).toHaveCSS(
+              'font-size',
+              `${(16 * size.zoom) / 100}px`
+            );
+          }
           await expect(live).toBeAttached({ timeout: 30_000 });
-          await live.click({ trial: true });
-          await outside.click({ trial: true });
-          await room.click({ trial: true });
+          await live.scrollIntoViewIfNeeded();
+          await live.tap({ trial: true });
+          const liveBox = await bounds(live);
+          const scaledRow = (36 * size.zoom) / 100;
+          expect.soft(liveBox.height, 'Live thread row').toBeCloseTo(Math.max(24, scaledRow), 0);
+          expect.soft(liveBox.width).toBeGreaterThanOrEqual(44);
+          await expect
+            .poll(() =>
+              live.evaluate((row) => {
+                const { left, width, top, bottom } = row.getBoundingClientRect();
+                // Probe the title side, away from the intentionally overlaid row actions.
+                const x = left + width / 4;
+                const owns = (y: number) => row.contains(document.elementFromPoint(x, y));
+                return [top - 3, top + 3, bottom - 3, bottom + 3].map(owns);
+              })
+            )
+            .toEqual([false, true, true, false]);
+          await outside.tap({ trial: true });
+          expect
+            .soft((await bounds(outside)).height, 'Open elsewhere link')
+            .toBeCloseTo(Math.max(44, scaledRow), 0);
+          await room.tap({ trial: true });
         });
       }
 
@@ -464,7 +496,7 @@ test.describe('persistent thread navigation', () => {
           'Hier gibt es keine aktiven Threads für dich.'
         );
         await expect(liveResizeHandle(page)).toHaveCount(0);
-        await dock(page).getByRole('link', { name: 'Anderswo gefragt 1', exact: true }).click({
+        await dock(page).getByRole('link', { name: 'Anderswo offen 1', exact: true }).click({
           trial: true,
           timeout: 8_000,
         });
@@ -478,12 +510,12 @@ test.describe('persistent thread navigation', () => {
         await page.goto('/home/');
         expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
         await dock(page).getByRole('button', { name: 'Group', exact: true }).click();
-        const liveGroup = dock(page).getByRole('button', { name: /^Needs you · / });
+        const liveGroup = dock(page).getByRole('button', { name: /^Open · / });
         const spaces = page.locator('button[data-category-id="home|spaces"]');
         const folds = [
           ['Outside spaces', getRoomsCategoryButton(page)],
           ['Spaces', spaces],
-          ['Needs you', liveGroup],
+          ['Open', liveGroup],
         ] as const;
         for (const [name, button] of folds) {
           // eslint-disable-next-line no-await-in-loop
@@ -635,6 +667,21 @@ test.describe('persistent thread navigation', () => {
             ).toBeLessThanOrEqual(1);
           })
         );
+      } else if (viewport.label.startsWith('mobile')) {
+        const drawer = page.locator('#phone-nav-drawer');
+        const label = dock(page).getByText('For me', { exact: true });
+        const tabs = drawer.getByRole('tablist', { name: 'Home lists' });
+        await expect(label).toBeVisible();
+        const [drawerBox, tabsBox, labelBox] = await Promise.all([
+          drawer.boundingBox(),
+          tabs.boundingBox(),
+          label.boundingBox(),
+        ]);
+        const tabInset = drawerBox!.x + drawerBox!.width - tabsBox!.x - tabsBox!.width;
+        const labelInset = drawerBox!.x + drawerBox!.width - labelBox!.x - labelBox!.width;
+        expect
+          .soft(labelInset, 'For me respects the tab strip end inset')
+          .toBeGreaterThanOrEqual(tabInset - 1);
       }
       await waitForThreadEntries(page, fixtures);
       expect(
@@ -768,7 +815,7 @@ test.describe('persistent thread navigation', () => {
       }
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
       const outsideLink = dock(page).getByRole('link', {
-        name: `Needs you elsewhere ${threadCount - 1}`,
+        name: `Open elsewhere ${threadCount - 1}`,
         exact: true,
       });
       await expect(outsideLink).toBeInViewport();
@@ -799,18 +846,22 @@ test.describe('persistent thread navigation', () => {
         const group = dock(page).getByRole('button', { name: 'Group', exact: true });
         await group.click();
         await expect(group).toHaveAttribute('aria-pressed', 'true');
-        const section = liveList.getByRole('region', { name: 'Needs you', exact: true });
-        await expect(section.getByRole('button', { name: 'Needs you · 1' })).toBeVisible();
+        const section = liveList.getByRole('region', { name: 'Open', exact: true });
+        await expect(section.getByRole('button', { name: 'Open · 1' })).toBeVisible();
         const forMe = dock(page).getByRole('button', { name: 'For me', exact: true });
         await expect(forMe).toHaveAttribute('aria-pressed', 'true');
         await forMe.click();
         await expect(forMe).toHaveAttribute('aria-pressed', 'false');
-        await getThreadButton(page, fixtures[0]!.rootBody).hover();
-        await section.getByRole('button', { name: 'Pin thread', exact: true }).click();
-        await expect(section.getByRole('button', { name: 'Unpin thread' })).toHaveAttribute(
-          'aria-pressed',
-          'true'
-        );
+        const thread = getThreadButton(page, fixtures[0]!.rootBody);
+        const spaceUrl = page.url();
+        await thread.hover();
+        await section.getByRole('button', { name: 'Not for me', exact: true }).click();
+        await expect(thread).toHaveCount(0);
+        await expect(page).toHaveURL(spaceUrl);
+        const notice = page.locator('[data-thread-ignore-undo="true"]');
+        await notice.getByRole('button', { name: 'Undo', exact: true }).click();
+        await expect(section.getByRole('button', { name: 'Open · 1' })).toBeVisible();
+        await expect(thread).toBeVisible();
         await liveToggle.click();
         await expect(liveList).toHaveCount(0);
         await expect(outsideLink).toBeInViewport();
@@ -818,7 +869,7 @@ test.describe('persistent thread navigation', () => {
         await expect(page).toHaveURL(/\/threads\/?\?needsYouOutside=1/);
         const outsideUrl = page.url();
         const main = page.getByRole('main');
-        await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
+        await expect(main.getByRole('heading', { name: 'Open elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {
           await expect(main.locator(`[data-thread-root-id="${fixture.rootId}"]`)).toBeAttached();
         }
@@ -861,7 +912,7 @@ test.describe('persistent thread navigation', () => {
         const { scrollTop } = await position();
         expect(scrollTop, 'Space List overflows before leaving').toBeGreaterThan(0);
 
-        await dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true }).click();
+        await dock(page).getByRole('link', { name: 'Open elsewhere 1', exact: true }).click();
         await expect(page).toHaveURL(outsideUrl);
         await expectCompactCardCount(list, 1);
         await allThreads.click();

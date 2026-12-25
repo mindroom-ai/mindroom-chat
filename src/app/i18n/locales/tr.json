@@ -1289,6 +1289,7 @@
       "downloadValue1": "{{value1}} indir"
     },
     "time": {
+      "todayValue1": "Bugün {{value1}}",
       "yesterdayValue1": "Dün {{value1}}"
     },
     "voicePlaybackRateButton": {

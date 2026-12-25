@@ -49,8 +49,8 @@ const NARROW_BAR_WIDTH = '40rem';
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = `(max-width: ${NARROW_BAR_WIDTH})`;
 export const TIGHT_BAR = '(max-width: 36rem)';
-// Fold quick filters and cleanup copy when the desktop members drawer crowds the toolbar.
-const COMPACT_LABEL_BAR = '(max-width: 50rem)';
+// Fold secondary copy when the desktop members drawer crowds the toolbar.
+export const COMPACT_LABEL_BAR = '(max-width: 50rem)';
 const COMPACT_GAP_BAR = `${overviewWidth} (width > ${NARROW_BAR_WIDTH}) and ${COMPACT_LABEL_BAR}`;
 const toolbarGap = createVar();
 const toolbarControlSize = createVar();
@@ -72,9 +72,10 @@ export const ToolbarHeader = style({
   rowGap: config.space.S100,
   '@media': {
     [PHONE_BAR]: { vars: { [toolbarGap]: config.space.S100 } },
-    '(pointer: coarse)': { rowGap: config.space.S300 },
+    // Keep adjacent 44px hit layers apart even when hit-testing rounds a fractional point.
+    '(pointer: coarse)': { rowGap: `calc(${config.space.S300} + 1px)` },
     // A 28px tight-tablet control reaches 8px above and below its row.
-    '(pointer: coarse) and (width > 26rem)': { rowGap: config.space.S400 },
+    '(pointer: coarse) and (width > 26rem)': { rowGap: `calc(${config.space.S400} + 1px)` },
   },
   // Keep the labeled controls together beside the members drawer without reducing touch reach.
   '@container': { [COMPACT_GAP_BAR]: { vars: { [toolbarGap]: config.space.S100 } } },
@@ -89,12 +90,9 @@ globalStyle(`${ToolbarHeader} > *`, {
   },
 });
 
-globalStyle(
-  `${ToolbarHeader} > :is([data-sort-by], :has(> [data-time-filter-button]), [data-search-bar]:not([data-expanded="true"]))`,
-  {
-    '@container': { '(width > 36rem)': { marginInlineStart: config.space.S100 } },
-  }
-);
+globalStyle(`${ToolbarHeader} > :is([data-sort-by], :has(> [data-time-filter-button]))`, {
+  '@container': { '(width > 36rem)': { marginInlineStart: config.space.S100 } },
+});
 
 export const ToolbarWithCleanup = style({});
 export const BarToggleLabel = style({
@@ -329,11 +327,31 @@ export const SplitFilterContainer = style({
   flex: '0 1 auto',
 });
 
+const SAVED_VIEW_BASIS = toRem(68);
 export const SplitFilterShrink = style({
   // Only the saved-view name can truncate; reserve room for the whole counted pill.
-  flex: `1 1 ${toRem(68)}`,
+  flex: `1 1 ${SAVED_VIEW_BASIS}`,
   minInlineSize: 0,
   maxInlineSize: 'max-content',
+});
+
+export const TrailingControls = style({
+  display: 'inline-grid',
+  gridAutoFlow: 'column',
+  gridAutoColumns: 'max-content',
+  alignItems: 'center',
+  gap: toolbarGap,
+  minInlineSize: 0,
+  selectors: {
+    // Preserve the filter → cleanup → search order, but let the field wrap independently.
+    '&:has(> [data-search-bar][data-expanded="true"])': { display: 'contents' },
+    [`&:has(> ${SplitFilterShrink})`]: {
+      // Fit the row using the saved view's compact width, then give its name any spare room.
+      gridTemplateColumns: `minmax(${SAVED_VIEW_BASIS}, max-content)`,
+      flex: '1 1 min-content',
+      maxInlineSize: 'max-content',
+    },
+  },
 });
 
 export const splitInnerRadius = `calc(${corner.control} - ${config.borderWidth.B300})`;
@@ -425,6 +443,7 @@ export const InfoButton = style([
           '&[aria-expanded="false"]': { marginInlineEnd: SEARCH_HIT_OUTSET },
           '&[aria-expanded="true"]': {
             inlineSize: PHONE_SEARCH_SIZE,
+            minInlineSize: PHONE_SEARCH_SIZE,
             blockSize: PHONE_SEARCH_SIZE,
           },
         },
@@ -510,6 +529,9 @@ export const SearchContainer = style({
   selectors: { '&[data-expanded="true"]': { flex: '1 1 14rem' } },
   '@container': {
     [TIGHT_BAR]: { selectors: { '&[data-expanded="true"]': { flex: '1 0 100%' } } },
+    '(width > 36rem)': {
+      selectors: { '&:not([data-expanded="true"])': { marginInlineStart: config.space.S100 } },
+    },
   },
 });
 export const SearchInput = style({

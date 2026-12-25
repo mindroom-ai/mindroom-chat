@@ -1,10 +1,17 @@
-import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  Direction,
+  type EventTimelineSet,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import {
   getAuthoritativeCachedThreadReplyCount,
+  matchesServerThreadSummary,
   resolveExpectedThreadReplyCount,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { hasUnloadedOlderThreadSlice } from '../../event-store/cache/threadCacheCoverage';
@@ -13,7 +20,10 @@ import {
   getThreadRootCandidate,
 } from '../../event-store/threads/threadUtils';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
-import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
+import {
+  getFirstLinkedTimeline,
+  getThreadTimelineEvents,
+} from '../../event-store/timeline/linkedTimelines';
 import {
   getEventAttachmentOwnerForEdit,
   getEventAttachmentOwnerForRevision,
@@ -37,17 +47,36 @@ import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '..
 export const THREAD_FIRST_PAINT_CAP_MS = 600;
 /** The last rows whose long texts load before the first paint, so they mount whole. */
 const FIRST_PAINT_LONG_TEXT_ROWS = 10;
+/** Newest replies in one piece that fill a screen: what loads above them is out of view. */
+const SCREEN_REPLIES = 20;
 /** Do not speculatively retain every parsed sidecar in a large thread. */
 const MAX_WARM_LONG_TEXTS = 32;
 
-/** Whether the seed and SDK slice leave out known replies before the first page. */
+/**
+ * Whether the seed and SDK slice leave out known replies before the first page. `coverage` is
+ * undefined until the cache is read, and null when it holds no page.
+ */
 export const threadSeedHasGap = (
   room: Room,
   threadId: string,
   seed: MatrixEvent[],
-  coverage?: ThreadCacheCoverage
+  coverage?: ThreadCacheCoverage | null
 ): boolean => {
   const thread = room.getThread(threadId);
+  const firstPageLoaded = !!thread && hasLoadedFirstThreadPage(thread);
+  const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
+  const sdkReplies = countLoadedThreadReplies(threadId, [], sdkEvents);
+  const loadedReplies = countLoadedThreadReplies(threadId, seed, sdkEvents);
+  // The known count can be from before a sync gap, which starts a loaded thread again at its
+  // newest replies. Only the cache read can tell whether older rows join these replies.
+  if (thread && (coverage === undefined || coverage?.hasSyncGap)) {
+    const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+    const start = getFirstLinkedTimeline(live, Direction.Backward);
+    const mayMissReplies = firstPageLoaded
+      ? start.getBackwardPaginationTokenForCache() !== null && sdkReplies < SCREEN_REPLIES
+      : sdkReplies > 0 && loadedReplies > sdkReplies;
+    if (mayMissReplies && !matchesServerThreadSummary(thread, [...seed, ...sdkEvents])) return true;
+  }
   const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent: getThreadRootCandidate(room, threadId, thread ?? null),
     expectedReplyCount: coverage?.expectedReplyCount,
@@ -57,14 +86,10 @@ export const threadSeedHasGap = (
     confirmedSdkThreadReplyCount(thread)
   );
   return hasUnloadedOlderThreadSlice({
-    coverage,
-    loadedReplyCount: countLoadedThreadReplies(
-      threadId,
-      seed,
-      thread ? getThreadTimelineEvents(thread) : []
-    ),
+    coverage: coverage ?? undefined,
+    loadedReplyCount: loadedReplies,
     expectedReplyCount,
-    firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
+    firstPageLoaded,
     targetedOpen: false,
   });
 };

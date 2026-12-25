@@ -5,11 +5,10 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { Icon, Icons, Spinner } from 'folds';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
-import { HtmlViewer } from '../viewers/HtmlViewer';
 import { MarkdownViewer } from '../viewers/MarkdownViewer';
 import { LazyInlineAttachmentPeek, StructuredTextViewer } from '../viewers/lazyAttachmentViewers';
 import { FileContent } from './FileContent';
-import type { AttachmentSource } from './attachmentDownload';
+import { sourceKey, type AttachmentSource } from './attachmentDownload';
 import {
   getFileLanguageName,
   getStructuredTextKind,
@@ -39,8 +38,10 @@ type InlineFilePreviewProps = AttachmentSource & {
 export function InlineFilePreview(props: InlineFilePreviewProps) {
   const { client, body, url, mimeType, encInfo } = props;
   const structuredKind = getStructuredTextKind(body, mimeType);
-  const key = `${inlineTextAttachmentKey(client, url, mimeType, encInfo)}\0${structuredKind ? '1' : '0'}`;
-  return <TextFilePreview key={key} {...props} structuredKind={structuredKind} />;
+  const html = !structuredKind && isHtmlFile(body, mimeType);
+  const kind = html ? sourceKey(props) : structuredKind ? 'structured' : 'text';
+  const key = `${inlineTextAttachmentKey(client, url, mimeType, encInfo)}\0${kind}`;
+  return <TextFilePreview key={key} {...props} structuredKind={structuredKind} html={html} />;
 }
 
 function TextFilePreview({
@@ -55,7 +56,8 @@ function TextFilePreview({
   renderRow,
   children,
   structuredKind,
-}: InlineFilePreviewProps & { structuredKind: StructuredTextKind | undefined }) {
+  html,
+}: InlineFilePreviewProps & { structuredKind: StructuredTextKind | undefined; html: boolean }) {
   const { t } = useTranslation();
   const drawerId = useId();
   const previewButton = useRef<HTMLButtonElement>(null);
@@ -85,7 +87,6 @@ function TextFilePreview({
     },
     [eventId]
   );
-  const html = !structuredKind && isHtmlFile(body, mimeType);
   // A complete send can remount the card under another parent. Keep the manual choice, not its text.
   const previewKey =
     owner && !html
@@ -103,8 +104,8 @@ function TextFilePreview({
     client,
     ...source,
     size,
+    html,
     autoPreview: autoPreview && !html,
-    structured: structuredKind !== undefined,
     fallbackFocusTo: openButton,
     previewKey,
   });
@@ -118,7 +119,6 @@ function TextFilePreview({
   const language = getFileLanguageName(body, mimeType);
   const kind =
     structuredKind ?? (html ? 'html' : isMarkdownFile(body, mimeType) ? 'markdown' : 'text');
-  const Viewer = kind === 'html' ? HtmlViewer : kind === 'markdown' ? MarkdownViewer : undefined;
   const peekKind = kind === 'markdown' ? kind : structuredKind;
   const sourcePreview =
     text === undefined ? undefined : (
@@ -200,8 +200,8 @@ function TextFilePreview({
         kind,
         structuredKind
           ? (props) => <StructuredTextViewer {...props} kind={structuredKind} source={source} />
-          : Viewer
-            ? (props) => <Viewer {...props} source={source} />
+          : kind === 'markdown'
+            ? (props) => <MarkdownViewer {...props} source={source} />
             : undefined
       )}
     </>

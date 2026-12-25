@@ -2,11 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import {
+  deriveIosScreenKey,
   MatrixRtcKeyProvider,
+  parseScreenReply,
+  type ScreenConsent,
   sendCallKey,
   sendScreenConsent,
   type CallKeyDelivery,
 } from './callKeyProvider';
+
+import visualV2 from './__fixtures__/matrixRtcVisualShareV2.json';
 
 const agent = { userId: '@agent:test', deviceId: 'AGENTDEVICE' };
 
@@ -90,6 +95,22 @@ describe('sendCallKey', () => {
     expect(sendToDevice).not.toHaveBeenCalled();
   });
 
+  it('never sends the grant-scoped speech key if authorization ends during encryption', async () => {
+    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(true);
+    let completeEncryption!: (batch: ReturnType<typeof batchFor>) => void;
+    encryptToDeviceMessages.mockReturnValueOnce(
+      new Promise((resolve) => {
+        completeEncryption = resolve;
+      })
+    );
+    let current = true;
+    const sending = sendCallKey(mx, delivery, () => current);
+    current = false;
+    completeEncryption(batchFor(true));
+    await expect(sending).rejects.toThrow('Call ended');
+    expect(sendToDevice).not.toHaveBeenCalled();
+  });
+
   it('rejects when the server refuses the send', async () => {
     const { mx, sendToDevice } = clientKnowing(true);
     sendToDevice.mockRejectedValueOnce(new Error('M_LIMIT_EXCEEDED'));
@@ -161,11 +182,57 @@ describe('MatrixRtcKeyProvider', () => {
   });
 });
 
+describe.each(Object.entries(visualV2.cases))('shared visual consent: %s', (_name, wire) => {
+  const consent: ScreenConsent = {
+    to: { userId: visualV2.agent_user_id, deviceId: wire.ready.device_id },
+    roomId: wire.start.room_id,
+    deviceId: wire.start.device_id,
+    shareId: wire.start.share_id,
+    trackSid: wire.start.track_sid,
+    mediaE2EE: !('media_e2ee' in wire.start),
+    active: true,
+    mode: 'openai_live_video',
+    ...('source' in wire.start && { source: 'camera' }),
+  };
+
+  it('matches the exact Start and Stop fields with verified device delivery', async () => {
+    const { mx, encryptToDeviceMessages } = clientKnowing();
+    encryptToDeviceMessages.mockResolvedValue({
+      eventType: 'm.room.encrypted',
+      batch: [{ ...consent.to, payload: { ciphertext: 'olm' } }],
+    });
+    await sendScreenConsent(mx, consent);
+    await sendScreenConsent(mx, { ...consent, active: false });
+    expect(encryptToDeviceMessages.mock.calls).toEqual([
+      [visualV2.event_types.start, [consent.to], wire.start],
+      [visualV2.event_types.stop, [consent.to], wire.stop],
+    ]);
+  });
+
+  it('accepts only the bound, canonical Ready/ACK tuple', () => {
+    expect(parseScreenReply(wire.ready, consent, true)).toBe(true);
+    expect(parseScreenReply(wire.ack, consent, false)).toBe(true);
+    expect(parseScreenReply(wire.nack, consent, false)).toBe(false);
+    expect(parseScreenReply(wire.nack, consent, true)).toBeUndefined();
+    const { source: _source, ...withoutSource } = { ...wire.ready, source: undefined };
+    if (consent.source) expect(parseScreenReply(withoutSource, consent, true)).toBeUndefined();
+    for (const fields of [
+      { source: 'screen' },
+      { source: 'display' },
+      { source: null },
+      { media_e2ee: false },
+      { track_sid: 'TR_other' },
+      { room_id: '!other:example.org' },
+    ])
+      expect(parseScreenReply({ ...wire.ready, ...fields }, consent, true)).toBeUndefined();
+  });
+});
+
 describe('screen consent', () => {
   const consent = {
     roomId: '!call:test',
     deviceId: 'MYDEVICE',
-    shareId: 'nonce',
+    shareId: visualV2.cases.screen_encrypted.start.share_id,
     mediaE2EE: true,
     trackSid: 'TR_sid',
     active: true,
@@ -191,7 +258,7 @@ describe('screen consent', () => {
           ...versionFields,
           room_id: '!call:test',
           device_id: 'MYDEVICE',
-          share_id: 'nonce',
+          share_id: consent.shareId,
           track_sid: 'TR_sid',
           ...(mediaE2EE ? {} : { media_e2ee: false }),
         };
@@ -207,9 +274,66 @@ describe('screen consent', () => {
     );
   });
 
+  it.each(['ios_app', 'ios_screen'] as const)(
+    'sends a parent index only on encrypted %s Start',
+    async (source) => {
+      const { mx, encryptToDeviceMessages } = clientKnowing(true, true, true, true);
+      const ios = { ...consent, source, mode: 'openai_live_video' as const };
+      for (const [active, mediaE2EE] of [
+        [true, true],
+        [false, true],
+        [true, false],
+        [false, false],
+      ] as const) {
+        // eslint-disable-next-line no-await-in-loop -- verify each envelope before sending the next
+        await sendScreenConsent(mx, { ...ios, active, mediaE2EE, parentKeyIndex: 255 });
+        expect(encryptToDeviceMessages).toHaveBeenLastCalledWith(
+          'io.mindroom.screen_share.v2',
+          [agent],
+          {
+            v: 2,
+            mode: ios.mode,
+            source,
+            room_id: ios.roomId,
+            device_id: ios.deviceId,
+            share_id: ios.shareId,
+            track_sid: ios.trackSid,
+            active,
+            ...(active && mediaE2EE && { parent_key_index: 255 }),
+            ...(!mediaE2EE && { media_e2ee: false }),
+          }
+        );
+      }
+      await expect(
+        sendScreenConsent(mx, { ...ios, active: true, mediaE2EE: true, parentKeyIndex: 1.25 })
+      ).rejects.toThrow();
+      expect(encryptToDeviceMessages).toHaveBeenCalledTimes(4);
+    }
+  );
+
+  it('matches the reviewed HKDF inputs with generated parent material', async () => {
+    const raw = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const share = '94bf7b48-db00-484f-8a87-aba2dfb928bf';
+    const expected = '8RhCcETeCPSs+Vi7oBQAMws3E1WlBsc98k+GF4wfoO0=';
+    await expect(deriveIosScreenKey(raw, share)).resolves.toBe(expected);
+    await expect(deriveIosScreenKey(raw, 'd6a1ee66-cafe-44a3-8bc3-66458c6cc285')).resolves.not.toBe(
+      expected
+    );
+  });
+
   it('rechecks permission after key discovery and rejects plaintext transport', async () => {
-    const { mx, encryptToDeviceMessages, sendToDevice } = clientKnowing(false, true);
-    await expect(sendScreenConsent(mx, consent, () => false)).rejects.toThrow();
+    const { mx, encryptToDeviceMessages, getUserDeviceInfo, sendToDevice } = clientKnowing(
+      false,
+      true
+    );
+    let current = true;
+    getUserDeviceInfo.mockImplementationOnce(async () => {
+      current = false;
+      return new Map();
+    });
+    await expect(sendScreenConsent(mx, consent, () => current)).rejects.toThrow('Call ended');
+    expect(getUserDeviceInfo).toHaveBeenCalledOnce();
+    expect(encryptToDeviceMessages).toHaveBeenCalledOnce();
     encryptToDeviceMessages.mockResolvedValueOnce({ ...batchFor(true), eventType: 'plain' });
     await expect(sendScreenConsent(mx, consent)).rejects.toThrow();
     expect(sendToDevice).not.toHaveBeenCalled();

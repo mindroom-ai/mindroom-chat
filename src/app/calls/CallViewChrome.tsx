@@ -17,6 +17,7 @@ import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
 import { useShortcut } from '../shortcuts/useShortcut';
 import type { CallParticipant } from './RoomCall';
+import type { VisualShareStatus } from './useVisualShareStatus';
 import { callPanelRoomAtom, type CallOrigin } from './callStore';
 import { CallMemberAvatar, useCallMemberProfile } from './CallTile';
 import { byPerson } from './stageLayout';
@@ -153,6 +154,10 @@ export type BarContent = {
   faces?: ReactNode;
   status?: string;
   controls?: ReactNode;
+  visual?: VisualShareStatus & {
+    camera: boolean;
+    stop: () => void;
+  };
   closes?: boolean;
 };
 
@@ -181,7 +186,8 @@ export function CallViewChrome(props: CallViewChromeProps) {
   const frame = useCallWindowFrame();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // A call not joined yet shows only its title, Expand and Close in the window's line.
-  const status = frame?.bar ? bar && (bar.status ?? subtitle) : subtitle;
+  const status = frame?.bar ? bar && (bar.visual?.text ?? bar.status ?? subtitle) : subtitle;
+  const shortStatus = frame?.bar ? bar?.visual?.shortText : undefined;
   // The docked panel's title takes the focus Dock hands it (the window's handle takes Float's).
   const titleRef = useRef<HTMLHeadingElement>(null);
   const heading = (
@@ -198,7 +204,14 @@ export function CallViewChrome(props: CallViewChromeProps) {
       </Text>
       {status && (
         <Text size="T200" priority="300" truncate aria-live="polite">
-          {status}
+          {shortStatus ? (
+            <>
+              <span aria-hidden="true">{shortStatus}</span>
+              <span className="visually-hidden">{status}</span>
+            </>
+          ) : (
+            status
+          )}
         </Text>
       )}
     </div>
@@ -221,11 +234,14 @@ export function CallViewChrome(props: CallViewChromeProps) {
 
   // The view Dock, Float or the rail's call button asked for takes the focus their button had, and
   // the shortcut to the call view takes it there too: the window's handle, or the docked panel's
-  // title. A panel folded to its tab shows nothing to focus, so the key stays the browser's.
+  // title. A panel folded to its tab unfolds first and takes the focus once it shows. With no call
+  // view on screen the call button has the shortcut (ActiveCallTab), and with no call the browser.
   const focusTarget = frame ? handleRef : titleRef;
   const layerOpen = useAtomValue(phoneLayerOpenAtom);
   const panelRoomId = useAtomValue(callPanelRoomAtom);
-  const folded = usePanelFrame()?.layout === 'folded';
+  const setFocusHandOff = useSetAtom(focusHandOffAtom);
+  const panelFrame = usePanelFrame();
+  const folded = panelFrame?.layout === 'folded';
   // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
   const panelReady = roomId === panelRoomId && !folded && !(phone && layerOpen);
   useFocusHandOff(
@@ -234,6 +250,11 @@ export function CallViewChrome(props: CallViewChromeProps) {
     roomId
   );
   useShortcut('callView', () => {
+    if (folded && roomId === panelRoomId) {
+      setFocusHandOff({ to: 'panel', roomId, from: document.activeElement });
+      panelFrame.setLayout('beside');
+      return true;
+    }
     const target = focusTarget.current;
     if (!target) return false;
     target.focus();
@@ -241,11 +262,34 @@ export function CallViewChrome(props: CallViewChromeProps) {
   });
 
   return (
-    <Shell className={css.Panel} aria-label={frame ? undefined : title} data-testid="call-panel">
+    <Shell
+      className={css.Panel}
+      aria-label={frame ? undefined : title}
+      data-call-visual-controls={bar?.visual && (frame || panelReady) ? '' : undefined}
+      data-testid="call-panel"
+    >
       {frame?.bar ? (
         <div ref={handleRef} className={css.Bar} {...frame.handleProps}>
-          {bar?.faces}
+          {bar?.visual?.source ? (
+            <Text size="L400" className={css.BarVisualSource} aria-hidden="true">
+              {bar.visual.source}
+            </Text>
+          ) : (
+            bar?.faces
+          )}
           {heading}
+          {bar?.visual && (
+            <TitleButton
+              label={bar.visual.stopLabel}
+              icon={bar.visual.camera ? Icons.VideoCamera : Icons.ScreenShare}
+              variant="Critical"
+              onClick={() => {
+                bar.visual?.stop();
+                handleRef.current?.focus();
+              }}
+              above
+            />
+          )}
           {bar?.controls}
           <TitleButton
             label={t('featureUi.calls.window.expand')}

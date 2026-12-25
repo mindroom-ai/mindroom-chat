@@ -35,6 +35,7 @@ import { EmoticonAutocomplete } from '../editor/autocomplete/EmoticonAutocomplet
 import { createEmoticonElement, moveCursor } from '../editor/utils';
 import { toggleKeyboardShortcut } from '../editor/keyboard';
 import { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
+import { EMOJI_BOARD_SIZE_REM } from '../emoji/board/emojiBoardDimensions';
 import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
@@ -118,7 +119,6 @@ import {
   createRoomUploadItems,
   needsUploadEncryption,
 } from '../matrix/send/roomInputUploadPreparation';
-import { prepareAndUploadDeferredAttachments } from './roomInputAttachmentAccess';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useReportComposerWork } from './useReportComposerWork';
@@ -150,11 +150,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
-import {
-  claimPendingUpload,
-  pendingUploadSendsAtom,
-  type PendingUploadSend,
-} from './pendingUploadSend';
+import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
@@ -223,6 +219,7 @@ export type RoomInputProps = {
 
 // The composer card lines up with the approval and typing bars above it.
 const ROOM_INPUT_NAME = 'RoomInput';
+const EMOJI_BOARD_OFFSET = 16;
 
 // A keyed boundary can see which control owns focus before React removes it from the slot.
 function InlineTrailingAction({
@@ -640,17 +637,6 @@ export function RoomInput({
     [ownsReplyDraft, replyAtom, roomId, store, userId, view]
   );
 
-  const restoreDictationAttachments = useCallback(
-    (targetRoomId: string, items: TUploadItem[]) => {
-      const existing = new Set(
-        attachments.access.snapshot(targetRoomId).staged.map((item) => item.file)
-      );
-      const missing = items.filter((item) => !existing.has(item.file));
-      if (missing.length > 0) attachments.access.append(targetRoomId, missing);
-    },
-    [attachments.access]
-  );
-
   const askedAgent = ask?.agentUserId;
   const askedDirect = !!ask?.isDirect;
   const restoreComposerFallbackForRoom = useCallback(
@@ -687,7 +673,9 @@ export function RoomInput({
     },
     [mx, rootModelContext]
   );
+  const fromCompact = compact && paneView === undefined && !stagedDraftKey && !ask;
   const sessions = useRoomInputSendSessionController({
+    fromCompact,
     mx,
     room,
     roomId,
@@ -719,9 +707,9 @@ export function RoomInput({
         mx,
         textKey,
         roomId,
-        replyDraft && { atom: replyAtom, value: replyDraft }
+        replyDraft && { atom: replyAtom, value: replyDraft, view }
       ),
-    [store, mx, textKey, roomId, replyAtom, replyDraft]
+    [store, mx, textKey, roomId, replyAtom, replyDraft, view]
   );
   const composer = useMemo(
     () => ({
@@ -865,8 +853,7 @@ export function RoomInput({
     containerRef: fileDropContainerRef,
     onCommandProblem: showCommandProblem,
     prepareVoiceUploadItems: prepareDictationVoiceItems,
-    appendAttachments: attachments.access.append,
-    restoreAttachments: restoreDictationAttachments,
+    attachments: attachments.access,
     restoreReplyDraft,
     saveDraft,
     onSendKey: (event) => {
@@ -1086,9 +1073,10 @@ export function RoomInput({
           deferredDraft,
           prepareAttachmentsForSend: attachments.prepareForSend,
           clearReplyDraft,
-          recovery: preExistingContent
-            ? captureAdoptedUploadRecovery(captured, attachments.access)
-            : undefined,
+          recovery:
+            !deferredDraft && !ask && preExistingContent
+              ? captureAdoptedUploadRecovery(captured, attachments.access)
+              : undefined,
           resetComposer: composer.resetText,
           stopTyping: () => sendTypingStatus(false),
           dismissLostNotices: () => {
@@ -1182,22 +1170,23 @@ export function RoomInput({
           fragment: textContent ? composer.snapshotText() : undefined,
           recovery,
         };
-        const release = attachments.access.protectPasteItems(items);
-        const pending: PendingUploadSend | undefined = claimPendingUpload(
+        const batch = attachments.access.claim(items);
+        const pending = claimPendingUpload(
           store,
           textKey,
           mx,
           {
             room,
-            fromCompact: compact && paneView === undefined && !stagedDraftKey,
             caption: textContent?.body,
             captionDraft,
-            items,
-            rollback: ({ items: remaining }, stop) => {
-              const { caption, moved } = settleUploadDraft(captionDraft, stop, {
-                origin: attachments.access,
-                files: remaining.map(({ file }) => file),
-              });
+            batch,
+            rollback: (stop) => {
+              const { caption, moved } = settleUploadDraft(
+                captionDraft,
+                stop,
+                attachments.access,
+                batch
+              );
               if (!caption || moved) return;
               if (stop === 'restore' && sameAccount())
                 sessions.restoreText(composerContext, caption);
@@ -1210,14 +1199,13 @@ export function RoomInput({
                 getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
               ask?.onSendingChange?.(false);
             }
-            release();
           }
         );
-        if (!pending) return release();
+        if (!pending) return batch.settle();
         clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-        if (pending.captionDraft?.fragment) {
+        if (captionDraft.fragment) {
           composer.resetText();
           saveDraft();
           sendTypingStatus(false);
@@ -1228,31 +1216,21 @@ export function RoomInput({
             ? items
             : items.filter((item) => needsUploadEncryption(room, item));
           if (toPrepare.length > 0) {
-            const prep = {
+            const prepared = await attachments.prepareForSend(room, toPrepare, {
+              batch,
               isAborted: () => !pending.active(),
-              onReplace: pending.replace,
               allOrNothing: true,
-            };
-            const { aborted } = await prepareAndUploadDeferredAttachments({
-              room,
-              items: toPrepare,
-              batchItems: items,
-              textContent,
-              prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
-              onPrepared: (prepared) => {
-                if (prepared.length !== toPrepare.length) pending.finish('restore');
-              },
-              uploadItem: (item) =>
-                transport.uploadItem(item).then(
-                  () => item,
-                  () => {
-                    pending.finish('restore');
-                    return undefined;
-                  }
-                ),
-              isAborted: prep.isAborted,
             });
-            if (aborted) return;
+            if (!pending.active()) return;
+            if (prepared.length !== toPrepare.length) return pending.finish('restore');
+            await Promise.all(
+              prepared.map((item) =>
+                transport.uploadItem(item).catch(() => {
+                  pending.finish('restore');
+                })
+              )
+            );
+            if (!pending.active()) return;
           }
           await sessions.startSendSession({
             ...message,
@@ -1260,7 +1238,6 @@ export function RoomInput({
             composerContext,
             beforeSend,
             rootModel: pendingRootModel ?? null,
-            batch: { fileItems: pending.items },
             completeWithinCall: deferredDraft,
             composerAlreadyReset: true,
             onUploadSent: () => {
@@ -1316,10 +1293,8 @@ export function RoomInput({
         let refusedForModel = false;
         const sending = sessions.startSendSession({
           ...message,
-          batch:
-            deferredDraft || modelChange
-              ? { fileItems: [], retryExistingFailures: !modelChange }
-              : undefined,
+          batch: deferredDraft || modelChange ? attachments.access.claim([]) : undefined,
+          retryExistingFailures: !modelChange,
           composerContext: modelChange ? composerContext : undefined,
           beforeSend: modelChange
             ? (sentTo, actualThread) => {
@@ -1362,7 +1337,6 @@ export function RoomInput({
       clearModelSendWait,
       clearReplyDraft,
       commands,
-      compact,
       composer,
       deferredDraft,
       dictation,
@@ -1375,7 +1349,6 @@ export function RoomInput({
       liveSendTarget,
       midTurnSend,
       mindroomCommands,
-      paneView,
       passive,
       pendingThread,
       replyDraft,
@@ -1389,7 +1362,6 @@ export function RoomInput({
       sendTypingStatus,
       sessions,
       settlePastes,
-      stagedDraftKey,
       showCommandProblem,
       showModelSendProblem,
       store,
@@ -1558,9 +1530,29 @@ export function RoomInput({
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
       else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
     });
+  const placeAboveComposer = (anchor: RectCords, clearance: number): RectCords => {
+    const composer = rootRef.current;
+    if (!composer) return anchor;
+    const { x, y, width, height } = anchor;
+    const viewport = window.visualViewport;
+    const visibleTop = Math.max(0, viewport?.offsetTop ?? 0);
+    const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
+    const composerTop = composer.getBoundingClientRect().top;
+    // Lift only as far as the panel can fit, and keep an offscreen trigger above the keyboard.
+    const top = Math.min(y, visibleBottom, Math.max(composerTop, visibleTop + clearance));
+    return { x, y: top, width, height: y + height - top };
+  };
   const openBoard = (tab: EmojiBoardTab, anchor: RectCords) => {
     setBoardTab(tab);
-    setEmojiAnchor(anchor);
+    const composer = rootRef.current;
+    if (!composer) {
+      setEmojiAnchor(anchor);
+      return;
+    }
+    const rem = Number.parseFloat(
+      getComputedStyle(composer.ownerDocument.documentElement).fontSize
+    );
+    setEmojiAnchor(placeAboveComposer(anchor, EMOJI_BOARD_SIZE_REM * rem + EMOJI_BOARD_OFFSET));
   };
   const toggleFormatting = () => setFormattingOpen((open) => !open);
   const hasVoice = voiceActive && voice.hasVoice;
@@ -1886,6 +1878,7 @@ export function RoomInput({
               <ComposerActionsMenu
                 editorOnTriggerDismiss={desktopTools ? editor : undefined}
                 triggerButtonRef={desktopTools ? actionsTriggerRef : undefined}
+                placeAnchor={placeAboveComposer}
                 formattingOpen={phone ? formattingOpen : undefined}
                 onAttach={attachments.pickFiles}
                 onAttachAppLogs={attachments.attachAppLogs}
@@ -1946,7 +1939,7 @@ export function RoomInput({
               anchor={emojiAnchor}
               position="Top"
               align="Start"
-              offset={16}
+              offset={EMOJI_BOARD_OFFSET}
               content={
                 <EmojiBoard
                   imagePackRooms={imagePackRooms}

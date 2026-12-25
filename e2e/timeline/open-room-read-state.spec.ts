@@ -17,19 +17,15 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The read state of the room the reader has open, against the server's counts. Coming back to the
-// window reads what the reader then sees, and only that: the newest messages when they are on
-// screen, nothing when the view moves to the New Messages line and leaves them below it. The line
-// moves above the first message that arrived while the reader was away. And the open room's own
-// sidebar badge equals the server's count for it, as every other row's does, also when the room
-// holds a thread the reader once wrote in, and a reload shows it in every frame. No step sends a
-// message as the reader after the room has unread messages: the server currently resets the
-// sender's counts for the whole room on any send. The thread counts need a homeserver that lists
-// every thread count in each /sync that carries the room (mindroom-tuwunel v1.9.4-mindroom.21 and
-// later). Each case runs in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's
-// WebKit, in WebKit. Runs against the disposable homeserver of `just hs-up` or of a slot of
-// scripts/e2e-slot.sh, and registers its own accounts. Set OPEN_ROOM_READ_SHOTS=<directory> to save
-// screenshots of the steps that check the line and the badges.
+// Returning to a focused room at its live edge reads the main timeline through its newest message.
+// The New Messages line still shows where to catch up, above the first message that arrived while away.
+// The open room's sidebar badge equals the server's count, including when the room holds threads or reloads.
+// The reader never sends after the room has unread messages, since a send resets the sender's counts.
+// Thread counts need a homeserver that lists every thread count in each /sync that carries the room
+// (mindroom-tuwunel v1.9.4-mindroom.21 and later).
+// Each case runs in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
+// The spec registers its own accounts on the disposable homeserver of `just hs-up` or an e2e slot.
+// Set OPEN_ROOM_READ_SHOTS=<directory> to save screenshots of the line and badge checks.
 const SHOTS = process.env.OPEN_ROOM_READ_SHOTS;
 const PASSWORD = 'open-room-read-state-spec-password';
 const RUN = Date.now().toString(36);
@@ -227,11 +223,7 @@ const shot = async (page: Page, name: string) => {
 /** Keeps the pointer off the sidebar, whose rows swap their badge for buttons under it. */
 const parkPointer = (page: Page) => page.mouse.move(VIEWPORT.width - 40, VIEWPORT.height / 2);
 
-/**
- * Coming back to the window reads what the reader sees: the five messages that arrived while
- * away when they fit on screen below the line, and nothing when the line's place leaves the
- * newest ones out of view, until the reader scrolls down to them.
- */
+/** Returning at the live edge reads both short and long gaps without moving the unread line. */
 const readOnFocus = async (page: Page, browserName: string) => {
   const reader = await registerAndLogin(`${browserName}_focus_reader`);
   const writer = await registerAndLogin(`${browserName}_focus_writer`);
@@ -274,7 +266,6 @@ const readOnFocus = async (page: Page, browserName: string) => {
   });
   await parkPointer(page);
   const receipts = recordReceipts(page, label);
-  const newest = () => [...labels.keys()].at(-1) ?? '';
 
   // Opening the room reads its two new messages, which fit on screen below the line.
   await openPath(page, `/home/${encodeURIComponent(roomId)}/`);
@@ -302,7 +293,7 @@ const readOnFocus = async (page: Page, browserName: string) => {
   expect(receipts, 'receipts while the window is not focused').toEqual([]);
   expect(whileAway).toEqual({ badge: 5, server: 5 });
 
-  // Back in the window: the five fit on screen below the line, so they are read.
+  // Back at the live edge, the five short messages are read and the line stays above the first.
   await refocusWindow(page);
   await expect
     .poll(() => receipts, { timeout: 15_000, message: 'a receipt for the newest message' })
@@ -312,8 +303,7 @@ const readOnFocus = async (page: Page, browserName: string) => {
   await shot(page, `${browserName}-refocus-five-read`);
   receipts.splice(0);
 
-  // Twelve long messages arrive while away: more than a screen. Coming back shows the line, and
-  // the newest ones below the view stay unread until the reader scrolls down to them.
+  // The twelve long messages that arrive while away span more than a screen.
   await blurWindow(page);
   for (let index = 1; index <= 12; index += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -332,19 +322,25 @@ const readOnFocus = async (page: Page, browserName: string) => {
   await expect(inTimeline(page, 'Long report 12:')).toBeVisible({
     timeout: 30_000,
   });
+  await expect.poll(() => sidebarCount(page, roomName)).toBe(12);
+  expect(await serverCount(reader, roomId)).toBe(12);
+  await expect.poll(async () => (await scrollArea(page)).gap).toBeLessThanOrEqual(2);
+  expect(receipts, 'receipts while the window is not focused').toEqual([]);
+
+  // Returning reads through the newest report even though the line takes the view away from it.
   await refocusWindow(page);
+  const longReceipt = [{ type: 'm.read', event: 'Long report 12', thread: 'main' }];
+  await expect.poll(() => receipts, { timeout: 15_000 }).toEqual(longReceipt);
+  expect(await badgeAndServer(page, reader, roomId, roomName)).toEqual({ badge: 0, server: 0 });
   await expect.poll(() => unreadLineInView(page), { timeout: 15_000 }).toBe(true);
   expect(await unreadLineRows(page)).toEqual([expect.stringContaining('Long report 1:')]);
-  const afterLongAway = await badgeAndServer(page, reader, roomId, roomName);
-  expect(receipts, 'receipts while the newest messages are below the view').toEqual([]);
-  expect(afterLongAway).toEqual({ badge: 12, server: 12 });
+  expect((await scrollArea(page)).gap).toBeGreaterThan(2);
+  expect(receipts).toEqual(longReceipt);
   await shot(page, `${browserName}-refocus-at-line`);
 
   await backToBottom(page);
-  await expect
-    .poll(() => receipts, { timeout: 15_000 })
-    .toEqual([{ type: 'm.read', event: label(newest()), thread: 'main' }]);
   expect(await badgeAndServer(page, reader, roomId, roomName)).toEqual({ badge: 0, server: 0 });
+  expect(receipts, 'receipts after scrolling to the live edge again').toEqual(longReceipt);
 };
 
 /**
@@ -409,9 +405,54 @@ const openRoomBadge = async (page: Page, browserName: string) => {
   expect(open.badge, 'badge with the room open').toBe(open.server);
   await shot(page, `${browserName}-open-room-badge`);
 
+  // Get a new main-timeline message while scrolled away, then dismiss a menu in the older rows.
+  const area = await scrollArea(page);
+  await page.mouse.move(area.x, area.y);
+  await page.mouse.wheel(0, area.top - area.bottom);
+  await expect.poll(async () => (await scrollArea(page)).gap).toBeGreaterThan(2);
+  const receipts = recordReceipts(page, (id) => id);
+  const tailId = await say(message('Rain later at the wharf'));
+  await expect.poll(() => sidebarCount(page, roomName)).toBe(open.badge + 1);
+  await expect(inTimeline(page, 'Rain later at the wharf:')).not.toBeInViewport();
+
+  const rowId = await page.getByTestId('room-virtual-inner').evaluate((list, viewport) => {
+    const visible = Array.from(list.querySelectorAll('[data-message-id]')).find((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return (
+        top >= viewport.top && bottom <= viewport.bottom && row.textContent?.includes('Gate log')
+      );
+    });
+    return visible?.getAttribute('data-message-id');
+  }, area);
+  expect(rowId).toBeTruthy();
+  const row = page.locator(`[data-message-id="${rowId}"]`);
+  await row.hover();
+  const more = row.getByRole('button', { name: 'More Options', exact: true });
+  const opener = await more.elementHandle();
+  await more.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await parkPointer(page);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => opener.evaluate((button) => button.matches(':focus'))).toBe(true);
+  const stillUnread = open.badge + 1;
+  expect(await badgeAndServer(page, reader, roomId, roomName)).toEqual({
+    badge: stillUnread,
+    server: stillUnread,
+  });
+  expect(receipts, 'receipts after dismissing the menu').toEqual([]);
+
+  await page.keyboard.press('Escape');
+  await expect.poll(() => receipts).toEqual([{ type: 'm.read', event: tailId, thread: 'main' }]);
+  await expect(page.getByRole('textbox', { name: 'Send a message...', exact: true })).toBeFocused();
+  // Plain Escape reads the room's messages, so only the five unopened replies stay unread.
+  await expect.poll(() => serverCount(reader, roomId)).toBe(5);
+
   await openPath(page, `/home/${encodeURIComponent(otherId)}/`);
   const after = await badgeAndServer(page, reader, roomId, roomName);
-  expect(after.badge, 'badge after leaving the room').toBe(after.server);
+  expect(after, 'unread replies after leaving the room').toEqual({ badge: 5, server: 5 });
 };
 
 /**
@@ -497,11 +538,13 @@ const inWebKit = async (run: (page: Page) => Promise<void>) => {
   }
 };
 
-test('coming back to the window reads what the reader then sees (Chromium)', async ({ page }) => {
+test('returning at the live edge reads the room and keeps the unread line (Chromium)', async ({
+  page,
+}) => {
   await readOnFocus(page, 'chromium');
 });
 
-test('coming back to the window reads what the reader then sees (WebKit)', async () => {
+test('returning at the live edge reads the room and keeps the unread line (WebKit)', async () => {
   await inWebKit((page) => readOnFocus(page, 'webkit'));
 });
 

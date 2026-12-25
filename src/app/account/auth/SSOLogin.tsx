@@ -27,6 +27,7 @@ import {
 import { KitButton } from '../../ui/kit/Button';
 import { actionLinkClass } from '../../ui/styles/actionLink';
 import * as css from './SSOLogin.css';
+import { SignInAction } from './styles.css';
 import {
   createSsoNonce,
   rememberIssuedLoginToken,
@@ -187,7 +188,7 @@ export function SSOLogin({ action, providers, redirectUrl, saveScreenSpace }: SS
     startNative: () => Promise<void>,
     mark?: ProviderMark
   ) => {
-    const className = classNames(css.ProviderControl, mark?.brand === 'apple' && css.AppleButton);
+    const className = classNames(SignInAction, mark?.brand === 'apple' && css.AppleButton);
     const style = { inlineSize: saveScreenSpace ? undefined : '100%' };
     const onClick = (event: MouseEvent) => press(event, url, startNative);
     const before = mark ? renderMark(mark) : undefined;

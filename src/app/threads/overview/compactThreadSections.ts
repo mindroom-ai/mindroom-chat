@@ -99,9 +99,9 @@ type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
 
 /**
  * The Compact room's listed threads in workflow buckets (`classifyThreadWorkflow` at `now`),
- * splitting read, inactive Needs you threads into Quiet (`isQuietThread` at `quietNow`), empty
- * sections omitted unless requested and there are listed cards. Needs you and Quiet sort by
- * `threadQuietActivityTs` (reading `signalsOf` once per Needs you candidate); pinned threads
+ * splitting read, inactive Open threads into Quiet (`isQuietThread` at `quietNow`), empty
+ * sections omitted unless requested and there are listed cards. Open and Quiet sort by
+ * `threadQuietActivityTs` (reading `signalsOf` once per Open candidate); pinned threads
  * lead their section.
  */
 export const buildCompactThreadSections = ({

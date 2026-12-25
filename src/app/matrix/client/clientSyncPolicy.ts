@@ -106,7 +106,7 @@ export const startClient = async (
     countedClients.add(mx);
     keepBundledEditsInTheirRoom(mx);
     keepNewerEditsOnMappedCopies(mx);
-    keepThreadReplyCounts(mx);
+    onClientClose(mx, keepThreadReplyCounts(mx));
     onClientClose(mx, keepUnopenedThreadEditsShown(mx));
     onClientClose(mx, relistThreadsAfterGaps(mx));
     // These saves listen to the page as well (it may be hidden while one waits), which would keep

@@ -339,8 +339,7 @@ export const initClient = async (
             total.rooms += 1;
             if ('timeline' in room) total.timelineEvents += room.timeline?.events.length ?? 0;
             if ('state' in room) total.stateEvents += room.state?.events.length ?? 0;
-            if ('org.matrix.msc4222.state_after' in room)
-              total.stateEvents += room['org.matrix.msc4222.state_after']?.events.length ?? 0;
+            if ('state_after' in room) total.stateEvents += room.state_after?.events.length ?? 0;
             if ('invite_state' in room) total.stateEvents += room.invite_state?.events.length ?? 0;
             if ('knock_state' in room) total.stateEvents += room.knock_state?.events.length ?? 0;
             return total;

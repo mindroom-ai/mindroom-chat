@@ -97,6 +97,8 @@ export const makeFakeListRoom = (
         : undefined;
     },
     findEventById: (id: string) => knownRoots.get(id),
+    getOldestThreadedReceiptTs: () => Infinity,
+    getThreadUnreadNotificationCount: () => 0,
     getUnfilteredTimelineSet: () => ({
       findEventById: () => undefined,
       getTimelineForEvent: () => null,

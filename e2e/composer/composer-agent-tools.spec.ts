@@ -125,7 +125,7 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     const model = scope.getByRole('button', { name });
     await model.click();
     const picker = page.getByRole('dialog', { name: dialogName });
-    await expect(picker.getByRole('option', { name: /Sketch/ })).toBeVisible();
+    await expect(picker.getByRole('button', { name: /^Sketch/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(picker).toBeHidden();
   };
@@ -300,7 +300,7 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   await expect.soft(roomModel).toHaveCSS('background-color', clear);
   await roomModel.click();
   const picker = page.getByRole('dialog', { name: modelName });
-  await expect(picker.getByRole('option', { name: /Sketch/ })).toBeVisible();
+  await expect(picker.getByRole('button', { name: /^Sketch/ })).toBeVisible();
   const openTrigger = room.getByRole('button', { name: modelName, includeHidden: true });
   await expect(openTrigger).toHaveAttribute('aria-expanded', 'true');
   await expect(openTrigger).not.toHaveCSS('background-color', clear);

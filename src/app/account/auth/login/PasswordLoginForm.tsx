@@ -20,7 +20,7 @@ import {
 import { isServerChoiceAllowed } from '../authRouteUtils';
 import { useClientConfig } from '../../../config/useClientConfig';
 import { AuthField } from '../AuthField';
-import { PasswordSubmit } from '../styles.css';
+import { SignInAction } from '../styles.css';
 
 const LOGIN_ERROR_KEYS = {
   [LoginError.ServerNotAllowed]:
@@ -125,7 +125,7 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
       )}
       {/* Beside single sign-on, the password is the second way in and its button says so. */}
       <KitButton
-        className={PasswordSubmit}
+        className={SignInAction}
         type="submit"
         fullWidth
         tone={ssoProviderNames ? 'neutral' : 'primary'}

@@ -194,7 +194,7 @@ describe('AllThreadsList', () => {
     expect(onViewport).toHaveBeenLastCalledWith(departure, true);
   });
 
-  it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
+  it('shows the filtered Open hint but gives a truly empty list to the notice', () => {
     const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
     const { container, rerenderProps } = renderList([done], {
       sections: [
@@ -470,7 +470,7 @@ describe('AllThreadsList', () => {
     expect(roots()).toEqual(['$earlier', '$cached', '$shown']);
   });
 
-  it('defers the empty Needs you hint through a Space Group press', () => {
+  it('defers the empty Open hint through a Space Group press', () => {
     const working = makeEntry(ROOM_A, '$working', 'Working thread', NOW, { isStreaming: true });
     const { container, rerenderProps } = renderList([working], {
       sections: [
@@ -481,15 +481,15 @@ describe('AllThreadsList', () => {
     });
     const card = screen.getByRole('button', { name: /Working thread/ });
     const pointer = { pointerId: 1, pointerType: 'touch', isPrimary: true };
-    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    expect(screen.queryByText('No open threads')).toBeNull();
     fireEvent.pointerDown(card, pointer);
     expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
     rerenderProps(settledRestore);
     expect(container.querySelector('[data-workflow-count="working"]')?.textContent).toBe('1');
-    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    expect(screen.queryByText('No open threads')).toBeNull();
     fireEvent.pointerUp(card, pointer);
     fireEvent.click(card);
-    expect(screen.getByText('Nothing needs you')).toBeTruthy();
+    expect(screen.getByText('No open threads')).toBeTruthy();
   });
 
   it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
@@ -551,7 +551,7 @@ describe('AllThreadsList', () => {
     ]);
   });
 
-  it('moves a locally resolved card through Needs you to Done during the same hover', () => {
+  it('moves a locally resolved card through Open to Done during the same hover', () => {
     const job = makeEntry(ROOM_A, '$job', 'Working card', NOW, { isStreaming: true });
     const other = makeEntry(ROOM_B, '$other', 'Other card', NOW - 1000);
     const { container, mx, rerenderProps, shellOf } = renderList([job, other], {
@@ -881,7 +881,7 @@ describe('AllThreadsList', () => {
   });
 
   it.each([false, true])(
-    'bands Needs you after leading pins in Group and Columns (columns: %s)',
+    'bands Open after leading pins in Group and Columns (columns: %s)',
     (columns) => {
       const pinned = makeEntry(ROOM_A, '$pin', 'Pinned card', NOW - 10 * DAY_MS);
       const today = makeEntry(ROOM_B, '$today', 'Today card', NOW);

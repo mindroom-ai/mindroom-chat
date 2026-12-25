@@ -1,25 +1,22 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
-import { MIN_TARGET } from '../../ui/styles/touchTarget';
+import { CompactTouchNavRows, navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
 import { roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and (not (any-pointer: coarse))`;
 
 /** Wide desktops use a shorter pitch; coarse pointers leave more room for the wider toggle. */
-export const RoomListRowSize = style({
-  '@media': {
-    [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
-    '(pointer: coarse)': {
-      vars: {
-        [navItemMinBlockSizeVar]: `max(${MIN_TARGET}, ${toRem(36)})`,
-        [roomRowSpacingVar]: config.space.S100,
-      },
+export const RoomListRowSize = style([
+  CompactTouchNavRows,
+  {
+    '@media': {
+      [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
+      '(pointer: coarse)': { vars: { [roomRowSpacingVar]: config.space.S100 } },
     },
   },
-});
+]);
 
 /** Stack of groups; each group gives its rows their own pitch. */
 export const SpaceSectionStack = style({

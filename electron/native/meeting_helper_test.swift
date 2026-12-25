@@ -20,7 +20,9 @@ struct MeetingHelperTests {
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
         try stopFlushesConverterTail()
+        try stopSealsBothInboxesBeforePresenting()
         sealedInboxesDropLateCallbacks()
+        try microphoneStreamMix()
         print("Meeting helper synthetic tests passed")
     }
 
@@ -292,7 +294,8 @@ struct MeetingHelperTests {
         precondition(speaking.scope(app) == [10] && muted.scope(app) == [10]) // Playback remains scoped while muted.
         let watched = MeetingSession(app: app, destination: destination, manual: false, usingMic: speaking.usingMic(app) == true)
         let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app) == true)
-        let start = ProcessInfo.processInfo.systemUptime
+        // Whole seconds: a fractional start can round an exact time limit just below it.
+        let start = ProcessInfo.processInfo.systemUptime.rounded(.up)
         var episodes = MeetingEpisodes()
         episodes.configure(.init(enabled: true, destinations: [destination]), idle: true)
         episodes.update(users: speaking.micUsers, now: start - 3)
@@ -447,6 +450,10 @@ struct MeetingHelperTests {
         let inbox = MeetingAudioInbox(format)
         for _ in 0..<101 { inbox.push(buffer.audioBufferList, hostTime: 0) }
         precondition(inbox.take().count == 100) // at most two seconds of queued PCM
+        buffer.frameLength = 128
+        for _ in 0..<251 { inbox.push(buffer.audioBufferList, hostTime: 0) }
+        precondition(inbox.take().count == 250) // Small callbacks are bounded by frames, not their count.
+        buffer.frameLength = 320
         inbox.push(buffer.audioBufferList, hostTime: 0)
         inbox.seal(discard: true)
         inbox.push(buffer.audioBufferList, hostTime: 0)
@@ -459,6 +466,73 @@ struct MeetingHelperTests {
         withExtendedLifetime(final) { // The PCM buffer owns the channel pointer, also in optimized builds.
             precondition(final.count == 1 && final[0].hostTimeSec == nil && final[0].pcm.floatChannelData?[0][0] == 0.125)
         }
+    }
+
+    static func microphoneStreamMix() throws {
+        func description(_ channels: Int) -> AudioStreamBasicDescription {
+            let width = UInt32(channels * 4)
+            return AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagsNativeFloatPacked, mBytesPerPacket: width,
+                                               mFramesPerPacket: 1, mBytesPerFrame: width, mChannelsPerFrame: UInt32(channels),
+                                               mBitsPerChannel: 32, mReserved: 0)
+        }
+        var integer = description(1)
+        integer.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked
+        precondition(MeetingMicFormat([integer]) == nil)
+        var otherRate = description(1)
+        otherRate.mSampleRate = 44_100
+        precondition(MeetingMicFormat([description(1), otherRate]) == nil)
+
+        let frames = 2048
+        func convertedLevel(_ source: MeetingSource, push: (MeetingAudioInbox) -> Void) throws -> Int {
+            var output = [Int16]()
+            source.observePCM = { samples, _ in output += samples }
+            push(source.inbox)
+            try source.drain { _ in }
+            precondition(!output.isEmpty)
+            return Int(output[output.count / 2])
+        }
+        func mix(_ channels: [Int], muteFirst: Bool = false, amplitude: Float = 0.5) throws -> Int {
+            let layout = MeetingMicFormat(channels.map(description))!
+            let list = AudioBufferList.allocate(maximumBuffers: channels.count)
+            defer { list.unsafeMutablePointer.deallocate() }
+            list.unsafeMutablePointer.pointee.mNumberBuffers = UInt32(channels.count)
+            var data = [Float](repeating: 0, count: frames * channels.reduce(0, +))
+            let last = channels.last!
+            for frame in 0..<frames { data[data.count - frames * last + frame * last + last - 1] = amplitude }
+            return try convertedLevel(MeetingSource(layout.mono!)) { inbox in
+                data.withUnsafeMutableBytes { bytes in
+                    var offset = 0
+                    for (index, width) in channels.enumerated() {
+                        let size = frames * width * 4
+                        list[index] = AudioBuffer(mNumberChannels: UInt32(width), mDataByteSize: UInt32(size),
+                                                  mData: muteFirst && index == 0 ? nil : bytes.baseAddress! + offset)
+                        offset += size
+                    }
+                    var stamp = AudioTimeStamp()
+                    stamp.mHostTime = mach_absolute_time()
+                    stamp.mFlags = .hostTimeValid
+                    inbox.push(UnsafePointer(list.unsafeMutablePointer), timestamp: stamp, mic: layout)
+                }
+            }
+        }
+        for (channels, expected) in [([4], 8192), ([1, 1], 8192), ([2, 1, 1], 8192)] {
+            let actual = try mix(channels)
+            guard abs(actual - expected) <= 8 else { fatalError("Mic mix \(channels): got \(actual), expected \(expected)") }
+        }
+        let wideMic = try mix([18], amplitude: 0.1)
+        guard wideMic > 328 else { fatalError("Last channel of an 18-channel mic fell below the speech threshold: \(wideMic)") }
+        let nextToNull = try mix([2, 1], muteFirst: true)
+        precondition(abs(nextToNull - 16_384) <= 8)
+
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        buffer.floatChannelData![0].initialize(repeating: 0, count: frames)
+        buffer.floatChannelData![1].initialize(repeating: 0.5, count: frames)
+        let oldLevel = try convertedLevel(MeetingSource(stereo)) { $0.push(buffer.audioBufferList, hostTime: 0) }
+        let newLevel = try mix([2])
+        guard abs(oldLevel - newLevel) <= 8 else { fatalError("Stereo downmix level: old \(oldLevel), new \(newLevel)") }
     }
 
     static func routeRebuildFlushesAuthorizedAudio() throws {
@@ -541,12 +615,47 @@ struct MeetingHelperTests {
                 try audio.drain { _, _ in preconditionFailure("Not enough quiet to emit a stretch") }
             }
             active.paused = true
-            let discardedSpeech = active.closeAudio { _, _ in preconditionFailure("Pause must never emit audio") }
+            let discardedSpeech = active.closeAudio(final: { _, _ in preconditionFailure("Pause must never emit audio") })
             precondition(discardedSpeech == expected, "Report only speech long enough for Stop")
             precondition(active.audio == nil)
-            let afterStop = active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
+            let afterStop = active.closeAudio(final: { _, _ in preconditionFailure("Stop while paused must never emit audio") })
             precondition(!afterStop)
         }
+    }
+
+    static func stopSealsBothInboxesBeforePresenting() throws {
+        let active = MeetingSession(app: .init(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example"),
+                                    destination: .init(id: "!test:example", label: "Test"), manual: true, usingMic: false)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let mic = try MeetingSource(format), remote = try MeetingSource(format)
+        active.audio = MeetingAudio(mic: mic, remote: remote, bleedEnabled: false)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 7_680)!
+        buffer.frameLength = 7_680 // 480 ms of voiced synthetic PCM.
+        for i in 0..<7_680 { buffer.floatChannelData![0][i] = 0.125 }
+        let late = mach_absolute_time() - AVAudioTime.hostTime(forSeconds: 0.48)
+        let first = late - AVAudioTime.hostTime(forSeconds: 0.48)
+        for inbox in [mic.inbox, remote.inbox] { inbox.push(buffer.audioBufferList, hostTime: first) }
+
+        var presented = false
+        var durations = [String: [Int]]()
+        active.closeAudio(final: { source, stretch in
+            precondition(presented, "Stopping feedback must precede the final stretches")
+            durations[source, default: []].append(stretch.durationMs)
+        }, afterSealing: {
+            precondition(!presented)
+            presented = true
+            // Device callbacks may still fire while the stopping UI is being redrawn.
+            for inbox in [mic.inbox, remote.inbox] { inbox.push(buffer.audioBufferList, hostTime: late) }
+        })
+        guard presented, durations == ["self": [480], "remote": [480]] else {
+            FileHandle.standardError.write(Data("FAIL: Stop flushed PCM accepted during feedback: \(durations)\n".utf8))
+            exit(1)
+        }
+
+        // A paused or reconnecting session with no audio still shows stopping.
+        presented = false
+        active.closeAudio(afterSealing: { presented = true })
+        precondition(presented)
     }
 
     static func stopFlushesConverterTail() throws {
@@ -566,7 +675,7 @@ struct MeetingHelperTests {
 
             // The inbox is empty. Only the converter can still be holding the end of the speech.
             var durations = [Int]()
-            _ = audio.close { _, stretch in durations.append(stretch.durationMs) }
+            _ = audio.close(final: { _, stretch in durations.append(stretch.durationMs) })
             precondition(durations == [1_000] || durations == [980], "\(rate) Hz Stop lost converter tail: \(durations)")
         }
     }

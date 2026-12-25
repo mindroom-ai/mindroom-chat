@@ -10,8 +10,10 @@ import {
   Room,
 } from 'matrix-js-sdk';
 import { SecretRequestCard } from '../../src/app/approvals/SecretRequestCard';
-import { ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
+import { AiEditSelectionPill, ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
+import { Anchor } from '../../src/app/composer/aiEdit/ComposerAiEdit.css';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
+import { createComposerEditor } from '../../src/app/editor/Editor';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { UserModeration } from '../../src/app/members/profile/UserModeration';
@@ -22,9 +24,11 @@ import * as captureCss from '../../src/app/quick-capture/QuickCapturePage.css';
 import { ForkToRoomDialog } from '../../src/app/threads/fork/ForkToRoomDialog';
 import { KitButton } from '../../src/app/ui/kit/Button';
 
-export function TouchFamilies() {
+export function TouchFamilies({ selection = false }: { selection?: boolean }) {
   const userId = '@gardener:example.invalid';
   const [client] = useState(() => createClient({ baseUrl: location.origin, userId }));
+  const [editor] = useState(createComposerEditor);
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const noop = () => undefined;
   const ai = {
     selection: null,
@@ -41,6 +45,25 @@ export function TouchFamilies() {
     retry: noop,
     undo: noop,
   };
+  if (selection) {
+    const range = { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 0], offset: 4 } };
+    return (
+      <div ref={setAnchor} className={Anchor} style={{ inlineSize: 280, marginBlockStart: 200 }}>
+        <div contentEditable suppressContentEditableWarning>
+          Plan the trail walk.
+        </div>
+        {anchor && (
+          <AiEditSelectionPill
+            ai={{ ...ai, panel: undefined, selection: range }}
+            editor={editor}
+            root={{ current: anchor }}
+            range={range}
+            phone
+          />
+        )}
+      </div>
+    );
+  }
   return (
     <Box direction="Column" gap="400" style={{ inlineSize: toRem(280), padding: toRem(8) }}>
       <ComposerAiEdit phone ai={{ ...ai, panel: { kind: 'prompt', selection: false } }} />

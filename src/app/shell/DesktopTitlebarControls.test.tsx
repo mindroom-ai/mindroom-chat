@@ -120,7 +120,7 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
             <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
             <Link to={getSpaceLobbyPath(SPACE)}>Space overview</Link>
             <Link to={getSpacePath(SPACE)}>Open Space</Link>
-            <Link to={getOutsideNeedsYouPath(SPACE)}>Needs you elsewhere</Link>
+            <Link to={getOutsideNeedsYouPath(SPACE)}>Open elsewhere</Link>
             <Link to="/threads/">Global threads</Link>
             <Link to={roomMessage}>Room message</Link>
             <SettleRoomMessage />
@@ -341,7 +341,7 @@ describe('DesktopTitlebarControls', () => {
     expect(menu.queryByRole('menuitem', { name: /Sample people/ })).toBeNull();
   });
 
-  it('does not count Needs you elsewhere as a Space All threads visit', () => {
+  it('does not count Open elsewhere as a Space All threads visit', () => {
     window.history.replaceState({ idx: 0 }, '', getOutsideNeedsYouPath(SPACE));
     renderHistory([SPACE]);
     const spaceOverview = { name: /All threads.*Sample space/ };
@@ -350,7 +350,7 @@ describe('DesktopTitlebarControls', () => {
     expect(openRecents().queryByRole('menuitem', spaceOverview)).toBeNull();
 
     go('Space threads');
-    go('Needs you elsewhere');
+    go('Open elsewhere');
     fireEvent.click(openRecents().getByRole('menuitem', spaceOverview));
     expect(window.location.pathname).toBe(getSpaceThreadsPath(SPACE));
     expect(window.location.search).toBe('');

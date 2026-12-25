@@ -4,6 +4,7 @@ import { createStore } from 'jotai';
 import { Editable, Slate } from 'slate-react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RoomInputProps } from '../../composer/RoomInput';
+import { claimAttachmentBatch } from '../../composer/roomInputAttachmentAccess';
 import { pendingUploadSendsAtom, type PendingUploadSend } from '../../composer/pendingUploadSend';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { hasShortcutHandler, runShortcut } from '../../shortcuts/useShortcut';
@@ -14,13 +15,13 @@ const roomId = '!room';
 const room = makeFakeRoom(roomId, 'Workshop');
 const pending: PendingUploadSend = {
   room,
-  items: [],
+  batch: claimAttachmentBatch(createStore(), []),
+  expectedCount: 0,
   cancellable: true,
   active: () => true,
   admit: () => true,
   cancel: vi.fn(),
   finish: vi.fn(),
-  replace: vi.fn(),
 };
 
 // Keep the real Slate focus behavior and let a test open the real pending-submission pane.

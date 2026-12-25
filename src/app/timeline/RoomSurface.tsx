@@ -83,6 +83,7 @@ import {
 import { useRoomUnreadInfo } from './roomTimelineUnread';
 import { useRoomRowEntries } from './roomTimelineRows';
 import { collectThreadWriterIds, recordThreadWriters } from '../event-store/threads/threadWriters';
+import { useEncryptedThreadTitles } from '../threads/overview/useEncryptedThreadTitles';
 import { useThreadWritersBackfill } from '../threads/overview/useThreadWritersBackfill';
 import type { FetchedRelationOverviewUpdateOptions } from '../threads/overview/threadOverviewCacheHydration';
 import { countsRoomRows } from './roomTimelineClassicRows';
@@ -568,9 +569,25 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     beginThreadCacheWrite,
   });
   const showingCompactCards = compactCards && threadIndex.showCompactRoomView;
+  const overviewThreadRootIds = showingCompactCards
+    ? threadIndex.compactOverviewOrdering.displayOrderedIds
+    : threadIndex.normalOverviewOrdering.displayOrderedIds;
+  const overviewActive = !paused && !uncommittedBackPeek;
+  const titleRecords = showingCompactCards
+    ? threadIndex.compactThreadRecordMap
+    : threadIndex.normalThreadRecordMap;
+  const showTitles = overviewActive && (showingCompactCards || viewMode === 'threaded');
+  const titleIds = useMemo(
+    () =>
+      showTitles
+        ? overviewThreadRootIds.filter((id) => (titleRecords.get(id)?.status.replyCount ?? 0) > 0)
+        : undefined,
+    [showTitles, overviewThreadRootIds, titleRecords]
+  );
+  useEncryptedThreadTitles(room, titleIds);
   useThreadOverviewResumeController({
     alive,
-    enabled: !uncommittedBackPeek && !paused,
+    enabled: overviewActive,
     activeTimelineRange: stateRange,
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
@@ -578,9 +595,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onApplyThreadRelations: applyThreadRelations,
     beginThreadCacheWrite,
     newestFirst: threadIndex.roomOverviewOrderActive && sortedNewestFirst,
-    overviewThreadRootIds: showingCompactCards
-      ? threadIndex.compactOverviewOrdering.displayOrderedIds
-      : threadIndex.normalOverviewOrdering.displayOrderedIds,
+    overviewThreadRootIds,
     refreshCompactThreadList: threadIndex.refreshRoomThreadList,
     room,
     sessionId,

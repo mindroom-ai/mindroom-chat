@@ -5,6 +5,8 @@ import { readIndexedThreadWorkflow } from '../cross-room/indexedThreadWorkflow';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 import {
   threadQuietActivityTs,
+  threadWaitingKind,
+  type ThreadWaitingKind,
   type ThreadWorkflowBucket,
 } from '../../event-store/threads/threadWorkflow';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
@@ -26,6 +28,7 @@ export type LiveThreadWorkflowRow = {
   entry: CrossRoomThreadIndexEntry;
   section: 'idle' | 'working';
   sortTs: number;
+  waitingKind?: ThreadWaitingKind;
 };
 
 /** One workflow decision per visible thread; scope and count before any display limits. */
@@ -55,26 +58,29 @@ export function partitionLiveThreadWorkflow(
     }
     if (!inSpace) {
       if (bucket === 'needsYou') outsideNeedsYou.push(entry);
-    } else if (bucket === 'working') {
-      scoped.push({
-        entry,
-        section: 'working',
-        sortTs: entry.rootTs ?? entry.threadRecord.eventBounds?.oldestTs ?? entry.lastActivityTs,
-      });
-    } else {
-      scoped.push({
-        entry,
-        section: 'idle',
-        sortTs: quietInput
-          ? threadQuietActivityTs({
-              ...quietInput,
-              outcomeTs: quietInput.signals?.outcome?.ts,
-              newsTs: quietInput.signals?.newsTs,
-              now,
-            })
-          : entry.lastActivityTs,
-      });
+      continue;
     }
+    const working = bucket === 'working';
+    const waitingKind = threadWaitingKind(
+      working ? signalsOf(entry) : quietInput?.signals,
+      entry.threadRecord.status
+    );
+    const sortTs = working
+      ? (entry.rootTs ?? entry.threadRecord.eventBounds?.oldestTs ?? entry.lastActivityTs)
+      : quietInput
+        ? threadQuietActivityTs({
+            ...quietInput,
+            outcomeTs: quietInput.signals?.outcome?.ts,
+            newsTs: quietInput.signals?.newsTs,
+            now,
+          })
+        : entry.lastActivityTs;
+    scoped.push({
+      entry,
+      section: working ? 'working' : 'idle',
+      sortTs,
+      ...(waitingKind ? { waitingKind } : {}),
+    });
   }
   return { scoped, outsideNeedsYou };
 }

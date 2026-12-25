@@ -1,6 +1,7 @@
 import { isSnoozedAt } from './threadSnooze';
 
 export type ThreadWorkflowBucket = 'needsYou' | 'working' | 'later' | 'done';
+export type ThreadWaitingKind = 'approval' | 'question';
 export type ThreadWorkflowStatus = {
   isResolved: boolean;
   snoozedUntilTs?: number;
@@ -18,6 +19,16 @@ export type ThreadWorkflowStatus = {
  * Resolving answers every question, approvals asked at or before the resolve, and background
  * approvals. A foreground approval asked after the resolve still waits.
  */
+export const threadWaitingKind = (
+  signals: { pendingApproval?: unknown; pendingQuestion?: unknown } | undefined,
+  status: Pick<ThreadWorkflowStatus, 'isResolved' | 'hasBackgroundApproval'>
+): ThreadWaitingKind | undefined => {
+  if (signals?.pendingApproval) return 'approval';
+  if (!status.isResolved && signals?.pendingQuestion) return 'question';
+  if (!status.isResolved && status.hasBackgroundApproval) return 'approval';
+  return undefined;
+};
+
 export const isWaitingOnYou = (
   signals: { pendingApproval?: unknown; pendingQuestion?: unknown },
   thread: {
@@ -25,10 +36,11 @@ export const isWaitingOnYou = (
     threadRecord: { status: Pick<ThreadWorkflowStatus, 'hasBackgroundApproval'> };
   }
 ): boolean =>
-  !!(
-    signals.pendingApproval ||
-    (!thread.isResolved && signals.pendingQuestion) ||
-    (!thread.isResolved && thread.threadRecord.status.hasBackgroundApproval)
+  Boolean(
+    threadWaitingKind(signals, {
+      isResolved: thread.isResolved,
+      hasBackgroundApproval: thread.threadRecord.status.hasBackgroundApproval,
+    })
   );
 
 export const hasForegroundWaitingSignal = (signals?: {
@@ -69,7 +81,7 @@ export const threadReturnTs = (
   (isSnoozedAt(status.snoozedUntilTs, now) ? status.snoozedUntilTs : status.nextScheduledTs) ??
   Infinity;
 
-/** How long a read, inactive Needs you thread waits before folding into Quiet. */
+/** How long a read, inactive Open thread waits before folding into Quiet. */
 export const QUIET_AFTER_MS = 5 * 24 * 60 * 60 * 1000;
 
 export type ThreadQuietActivityInput = {
@@ -81,7 +93,7 @@ export type ThreadQuietActivityInput = {
   now: number;
 };
 
-/** Latest activity timestamp of a Needs you thread (streamed edits ignored; expired snooze wakes it). */
+/** Latest activity timestamp of a Open thread (streamed edits ignored; expired snooze wakes it). */
 export const threadQuietActivityTs = ({
   lastActivityTs,
   snoozedUntilTs,
@@ -138,14 +150,14 @@ const quietEligibleActivityTs = (input: ThreadQuietInput, now: number): number |
   return activityTs > 0 ? activityTs : undefined;
 };
 
-/** Whether a Needs you thread is read and inactive for QUIET_AFTER_MS and folds into Quiet. */
+/** Whether a Open thread is read and inactive for QUIET_AFTER_MS and folds into Quiet. */
 export const isQuietThread = (input: ThreadQuietInput, now: number): boolean => {
   if (hasForegroundWaitingSignal(input.signals)) return false;
   const activityTs = quietEligibleActivityTs(input, now);
   return activityTs !== undefined && now - activityTs >= QUIET_AFTER_MS;
 };
 
-/** When a non-quiet Needs you thread will become quiet from the clock alone, if ever. */
+/** When a non-quiet Open thread will become quiet from the clock alone, if ever. */
 export const nextThreadQuietTs = (input: ThreadQuietInput, now: number): number | undefined => {
   const activityTs = quietEligibleActivityTs(input, now);
   if (activityTs === undefined) return undefined;

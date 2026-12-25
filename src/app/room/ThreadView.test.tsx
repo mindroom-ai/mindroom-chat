@@ -16,14 +16,14 @@ import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider
 import { ComposerActionsMenu } from '../composer/ComposerActionsMenu';
 import type { RoomInputProps } from '../composer/RoomInput';
 import {
-  adoptedCaptionBoardAtomFamily,
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   getRoomInputDraftKey,
-  publishAdoptedCaption,
   roomIdToMsgDraftAtomFamily,
+  captionBoardAtomFamily,
   roomIdToReplyDraftAtomFamily,
 } from '../composer/roomInputDrafts';
+import { adoptUploadDraft } from '../composer/uploadDraftOffers';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import {
   shownConversationViewsAtom,
@@ -458,24 +458,23 @@ it.each(['visible', 'hidden'] as const)(
     };
     const key = getRoomInputDraftKey(mx.getSafeUserId(), room.roomId, THREAD);
     const board = composerUploadItemsAtom(room.roomId, first);
-    const binding = adoptedCaptionBoardAtomFamily(key);
+    const binding = captionBoardAtomFamily(key);
     const caption: Descendant[] = [{ type: 'paragraph', children: [{ text: 'With notes' }] }];
     act(() => {
       store.set(composerReplyDraftAtom(room.roomId, first), reply);
-      store.set(board, { type: 'PUT', item });
-      publishAdoptedCaption(store, key, board, [item], caption, first);
+      adoptUploadDraft(store, board, { key, items: [item], fragment: caption }, first!);
     });
-    const claimed = store.get(binding);
+    expect(store.get(binding)).toBe(board);
     expect(store.get(composerReplyDraftAtom(room.roomId, second))).toBeUndefined();
     rerender(views('visible', '$other'));
     expect(composerUploadItemsAtom(room.roomId, state.composerViews.at(-2))).toBe(board);
     rerender(views('hidden'));
     expect.soft(onUnmount).not.toHaveBeenCalled();
-    expect.soft(store.get(binding)).toBe(claimed);
+    expect.soft(store.get(binding)).toBe(board);
     rerender(views('visible'));
     expect.soft(composerUploadItemsAtom(room.roomId, first)).toBe(board);
     expect.soft(store.get(board)).toEqual([item]);
-    expect.soft(store.get(binding)).toBe(claimed);
+    expect.soft(store.get(binding)).toBe(board);
     if (closing === 'hidden') rerender(views('hidden'));
     await act(async () => unmount());
     expect(onUnmount).toHaveBeenCalledExactlyOnceWith(THREAD);

@@ -16,10 +16,10 @@ import {
 /* eslint-enable no-restricted-imports */
 import { ContainerColor as containerColor } from '../styles/ContainerColor.css';
 import {
+  glassControlMotion,
   glassFlat,
   glassFloating,
   glassInheritTint,
-  glassOutline,
   glassScrollPanel,
   glassSurface,
 } from '../styles/Glass.css';
@@ -73,23 +73,25 @@ type IconButtonProps = Pick<
   'variant' | 'size' | 'radii' | 'outlined' | 'fill'
 >;
 
-// Small controls share the material without an optical filter or observer per button.
+const ariaTrue = (value: unknown) => value === true || value === 'true';
+
+// Inline controls do not create a new surface.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ as: element, type, className, fill, variant = 'SurfaceVariant', ...props }, ref) => (
-    <FoldsIconButton
-      {...props}
-      as={element}
-      type={type ?? (!element || element === 'button' ? 'button' : undefined)}
-      ref={ref}
-      fill={fill}
-      variant={variant}
-      className={classNames(
-        fill !== 'None' && glassSurface({ level: 'control', variant }),
-        iconButtonSurface,
-        className
-      )}
-    />
-  )
+  ({ as: element, type, className, fill, variant = 'SurfaceVariant', ...props }, ref) => {
+    const active = ariaTrue(props['aria-pressed']) || ariaTrue(props['aria-expanded']);
+    const disabled = props.disabled || ariaTrue(props['aria-disabled']);
+    return (
+      <FoldsIconButton
+        {...props}
+        as={element}
+        type={type ?? (!element || element === 'button' ? 'button' : undefined)}
+        ref={ref}
+        fill={fill ?? (active && !disabled ? 'Soft' : 'None')}
+        variant={variant}
+        className={classNames(fill !== 'None' && glassControlMotion, iconButtonSurface, className)}
+      />
+    );
+  }
 );
 
 type ChipProps = Pick<
@@ -108,11 +110,7 @@ export const Chip = as<'button', ChipProps>(
       variant={variant}
       size={size}
       className={classNames(
-        fill !== 'None' && [
-          glassSurface({ level: 'control', variant }),
-          glassFloating,
-          glassOutline,
-        ],
+        fill !== 'None' && glassControlMotion,
         chipSurface({ size }),
         className
       )}

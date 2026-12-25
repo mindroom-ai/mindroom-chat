@@ -155,7 +155,7 @@ enum MeetingBleedTests {
             let meters = audio.takeMeters(now: Double(i - start) / rate)
             micLevels.append(meters.mic.level)
         }
-        _ = audio.close { stopped[$0, default: []].append($1) }
+        _ = audio.close(final: { stopped[$0, default: []].append($1) })
         return (drained, stopped, micLevels, worstMs)
     }
 
@@ -210,7 +210,12 @@ enum MeetingBleedTests {
                 precondition(abs(remote[0].startedAtMs - baseline.startedAtMs) <= 1)
             }
         }
-        for pollHAL in [false, true] {
+        #if MEETING_TEST_NO_HAL
+        let routes = [false]
+        #else
+        let routes = [false, true]
+        #endif
+        for pollHAL in routes {
             let timing = try runPCM(mic, reference: reference, pollHAL: pollHAL)
             precondition(timing.drained["self"] == nil && timing.stopped["self"] == nil)
             let mode = pollHAL ? "HAL polling" : "injected route"
@@ -480,7 +485,8 @@ enum MeetingBleedTests {
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_410)!
         buffer.frameLength = 4_410
         for i in 0..<4_410 { buffer.floatChannelData![0][i] = 0.125 }
-        let start = AVAudioTime.hostTime(forSeconds: 50), epoch = AVAudioTime.seconds(forHostTime: start)
+        // Audio host times lie in the past, also on a Mac that has just booted.
+        let start = host, epoch = AVAudioTime.seconds(forHostTime: start)
         var converted = 0, assembled = 0, finishing = false, tail = 0
         source.observePCM = { pcm, time in
             precondition(abs(time! - epoch - Double(converted) / 16_000) < 1e-6)
@@ -498,7 +504,7 @@ enum MeetingBleedTests {
         }
         finishing = true
         let audio = MeetingAudio(mic: source, bleedEnabled: false)
-        _ = audio.close { _, stretch in precondition(stretch.samples.count == assembled) }
+        _ = audio.close(final: { _, stretch in precondition(stretch.samples.count == assembled) })
         precondition(tail > 0 && assembled == converted / 320 * 320, "Flush the converter tail on its sample clock")
 
         var stretcher = MeetingStretcher(), frameTimes = [Double?]()

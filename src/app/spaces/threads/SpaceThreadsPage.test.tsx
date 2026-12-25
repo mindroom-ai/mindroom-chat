@@ -1247,7 +1247,7 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.threadCardBadgesCalls).not.toContain('~local-root');
   });
 
-  it('folds inactive read Needs you threads into a collapsible Quiet section when Sections are enabled', () => {
+  it('folds inactive read Open threads into a collapsible Quiet section when Sections are enabled', () => {
     const now = Date.now();
     const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
     const entries = [
@@ -1309,7 +1309,7 @@ describe('SpaceThreadsPage', () => {
     expect(emptyNeedsYou?.querySelector('[data-workflow-count] > :last-child')?.textContent).toBe(
       '0'
     );
-    expect(emptyNeedsYou?.contains(screen.getByText('Nothing needs you'))).toBe(true);
+    expect(emptyNeedsYou?.contains(screen.getByText('No open threads'))).toBe(true);
     expect(screen.queryByText('Pinned stale thread')).toBeNull();
 
     act(() => {
@@ -1320,7 +1320,7 @@ describe('SpaceThreadsPage', () => {
       });
     });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
-    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    expect(screen.queryByText('No open threads')).toBeNull();
     expect(screen.getByText('Unpinned stale thread')).toBeTruthy();
   });
 

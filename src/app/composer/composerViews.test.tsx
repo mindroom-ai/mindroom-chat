@@ -10,8 +10,8 @@ import {
   getRoomInputDraftKey,
   readKeptFileNames,
   roomIdToUploadItemsAtomFamily,
-  roomUploadAtomFamily,
 } from './roomInputDrafts';
+import { roomUploadAtomFamily } from './roomInputAttachmentState';
 import type { TUploadItem } from '../matrix/state/upload';
 import { ConversationViewContext, composerStateKey } from '../navigation/conversationView';
 import { useRoomInputAttachments } from './useRoomInputAttachments';

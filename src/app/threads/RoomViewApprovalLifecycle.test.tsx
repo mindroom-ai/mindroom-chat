@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSetAtom } from 'jotai';
+import { useSetAtom, useStore } from 'jotai';
 import { threadViewVoiceComposersAtom, voiceComposerKey } from '../composer/roomInputDrafts';
 import { useInConversationView } from '../navigation/conversationView';
 import { act, create } from 'react-test-renderer';
@@ -17,7 +17,11 @@ import { RoomView } from '../room/RoomView';
 import { useRoomInputSendSessionController } from '../composer/useRoomInputSendSessionController';
 import type { TUploadItem } from '../matrix/state/upload';
 import { Upload, UploadStatus } from '../matrix/state/upload';
-import type { RoomInputAttachmentAccess } from '../composer/roomInputAttachmentAccess';
+import {
+  claimAttachmentBatch,
+  type RoomInputAttachmentAccess,
+} from '../composer/roomInputAttachmentAccess';
+import { updateClaimedItem } from '../composer/roomInputAttachmentState';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 
@@ -181,41 +185,32 @@ function Composer({
     },
   ]);
   const [version, setVersion] = useState(0);
-  const enrolledRef = useRef<TUploadItem[]>([]);
+  const store = useStore();
   const listenersRef = useRef(new Set<() => void>());
   const attachments = useMemo<RoomInputAttachmentAccess>(
     () => ({
       snapshot: () => ({
         staged: [...selectedFilesRef.current],
-        enrolled: [...enrolledRef.current],
-        uploads: [...uploadsRef.current],
       }),
+      upload: (file) => uploadsRef.current.find((upload) => upload.file === file),
       append: (_roomId, items) => {
         selectedFilesRef.current = [...selectedFilesRef.current, ...items];
         setVersion((value) => value + 1);
       },
-      remove: (_roomId, files) => {
+      remove: (_roomId, files, reason) => {
         selectedFilesRef.current = selectedFilesRef.current.filter(
           (value) => !files.includes(value.file)
         );
-        enrolledRef.current = enrolledRef.current.filter((value) => !files.includes(value.file));
+        if (reason !== 'acknowledged') files.forEach((file) => updateClaimedItem(file, 'withdraw'));
         uploadsRef.current = uploadsRef.current.filter((value) => !files.includes(value.file));
         setVersion((value) => value + 1);
       },
-      enroll: (items) => {
-        enrolledRef.current = [...items];
-        setVersion((value) => value + 1);
-      },
-      clearEnrollment: () => {
-        enrolledRef.current = [];
-        setVersion((value) => value + 1);
-      },
+      claim: (items) => claimAttachmentBatch(store, items),
       protectPasteItems: () => noop,
       release: (_roomId, files) => {
         selectedFilesRef.current = selectedFilesRef.current.filter(
           (value) => !files.includes(value.file)
         );
-        enrolledRef.current = enrolledRef.current.filter((value) => !files.includes(value.file));
         setVersion((value) => value + 1);
       },
       subscribe: (listener) => {
@@ -225,7 +220,7 @@ function Composer({
         };
       },
     }),
-    []
+    [store]
   );
   useEffect(() => {
     let disposed = false;

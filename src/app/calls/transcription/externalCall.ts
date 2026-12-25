@@ -91,6 +91,7 @@ export function startExternalCall({
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let wakeDrain: (() => void) | undefined;
   let possibleLines = 0;
+  let startCancelled = false;
   let paused = false;
   let resumeAfter = initialCutoff;
   let disconnected = offline();
@@ -251,8 +252,8 @@ export function startExternalCall({
             const code = codeOf(error.body);
             if (error.status === 503 && code === 'unavailable') {
               if (await sleep(1_000, retry)) continue;
-              if (stopStartRetry.signal.aborted) {
-                dispose();
+              if (stopStartRetry.signal.aborted && !budget.signal.aborted) {
+                startCancelled = true;
                 return;
               }
             }
@@ -518,6 +519,7 @@ export function startExternalCall({
     stopWork();
     if (lifetime.signal.aborted) return null;
     if (!result) {
+      if (startCancelled) return 'empty';
       fail();
       return null;
     }

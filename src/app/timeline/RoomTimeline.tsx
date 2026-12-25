@@ -62,7 +62,7 @@ export type RoomTimelineProps = {
   onSearchQueryFlush?: (query: string, clearFreeText?: boolean) => void;
   savedViewsControls?: SavedViewsControls | undefined;
   searchResetKey?: number | undefined;
-  /** Compact shows its cards in sections (Needs you, Working, Later, Done). */
+  /** Compact shows its cards in sections (Open, Working, Later, Done). */
   threadSections?: boolean;
   onSelectLayout?: (layout: CompactThreadLayout) => void;
   /** Compact transposes workflow sections into side-by-side columns when wide enough. */

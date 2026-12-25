@@ -115,6 +115,7 @@ export {
 } from './db/cacheStoreAllThreads';
 
 export {
+  loadRoomCacheGap,
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,
   loadCachedEventsAcrossRoomScopes,

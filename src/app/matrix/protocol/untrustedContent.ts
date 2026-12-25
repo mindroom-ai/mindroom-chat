@@ -202,6 +202,20 @@ let installed = false;
 let sdkReplacingEvent: ((this: MatrixEvent) => MatrixEvent | null) | undefined;
 let sdkOriginalContent: typeof MatrixEvent.prototype.getOriginalContent | undefined;
 
+/** Reads original room document JSON for Developer Tools, or undefined without clear content. */
+export const readRoomDocumentContent = (
+  event: MatrixEvent
+): Record<string, unknown> | undefined => {
+  if (event.isEncrypted()) {
+    if (event.isRedacted() || event.isDecryptionFailure()) return undefined;
+    const clear: unknown = event.getClearContent();
+    return isRecord(clear) ? clear : undefined;
+  }
+  // The SDK hides locally redacted content but keeps fields that survive server redaction.
+  const content: unknown = (sdkOriginalContent ?? event.getOriginalContent).call(event);
+  return isRecord(content) ? content : {};
+};
+
 /** The SDK needs unsanitized wire content; agent metadata readers must apply the guard here. */
 export const canReadAgentWireMetadata = (sender: string | undefined, roomId?: string): boolean =>
   !installed || isTrustedAgentSender(sender, roomId);

@@ -273,6 +273,7 @@ export function VoiceAudioContent({
             <IconButton
               className={css.PlayButton}
               variant="Primary"
+              fill="Soft"
               size="300"
               radii="Pill"
               disabled={playbackFailed}

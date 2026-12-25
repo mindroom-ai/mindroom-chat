@@ -179,8 +179,9 @@ const useOverlayInsets = (
         measureUploadInset(area, stack, footerHeight);
       });
     });
+    // Match offsetHeight, including padding when only the safe-area inset changes.
     [headerRef, footerRef, dockRef].forEach((ref) => {
-      if (ref.current) observer.observe(ref.current);
+      if (ref.current) observer.observe(ref.current, { box: 'border-box' });
     });
     if (stack) observer.observe(stack, { box: 'border-box' });
     return () => {

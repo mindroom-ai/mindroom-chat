@@ -336,7 +336,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     if (!columnsShown || !liveNeedsYouActivityTs) return undefined;
     const shown = getHeldOrder();
     if (!shown?.needsYouActivityTs) return liveNeedsYouActivityTs;
-    // A held card may still show in Needs you after its live timestamp has left that section.
+    // A held card may still show in Open after its live timestamp has left that section.
     let timestamps: Map<string, number> | undefined;
     let displayed: Set<string> | undefined;
     for (const id of shown.sections?.find(({ id }) => id === 'needsYou')?.rootIds ?? []) {

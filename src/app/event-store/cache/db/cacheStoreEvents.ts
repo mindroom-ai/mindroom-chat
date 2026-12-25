@@ -842,6 +842,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
   roomId: string,
   eventIds: readonly string[],
   roomScopeIds?: Set<string>,
+  mode: 'background' | 'interactive' = 'background',
   requireCache = false
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
@@ -852,17 +853,23 @@ export const loadCachedEventsAcrossRoomScopes = async (
     if (requireCache) throw new Error('History cache unavailable');
     return loaded;
   }
+  const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
+    const read = () => readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
+    if (mode === 'interactive') {
+      // Open every bounded read up front so later chunks do not queue behind later writers.
+      reads.push(read());
+      continue;
+    }
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
-      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
-    );
+    await enqueueBackgroundMetaRead(sessionId, read);
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
     }
   }
+  if (reads.length) await Promise.all(reads);
   return loaded;
 };
 

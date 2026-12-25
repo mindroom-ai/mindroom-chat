@@ -560,18 +560,11 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
             className={PageNavScrollbar}
           />
         </Box>
-        <ScrollTopContainer scrollRef={scrollRef} style={{ top: toRem(62) }}>
-          <IconButton
-            size="300"
-            radii="Pill"
-            variant="Surface"
-            outlined
-            aria-label={t('featureUi.room.membersDrawer.scrollToTop')}
-            onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-          >
-            <Icon size="200" src={Icons.ChevronTop} />
-          </IconButton>
-        </ScrollTopContainer>
+        <ScrollTopContainer
+          scrollRef={scrollRef}
+          style={{ top: toRem(62) }}
+          label={t('featureUi.room.membersDrawer.scrollToTop')}
+        />
       </Box>
     </Box>
   );

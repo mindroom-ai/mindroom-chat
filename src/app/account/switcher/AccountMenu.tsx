@@ -1,17 +1,20 @@
 import { useId, type FocusEvent } from 'react';
-import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Avatar, Box, Icon, Icons, Text } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, type IconSrc } from 'folds';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { PopOut, ownDirectionLine } from '../../ui/directional';
+import { PopOut, ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../../ui/glass/menuBehaviour';
 import { useViewportMenuPlacement } from '../../ui/useViewportMenuPlacement';
-import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
+import { MenuEntry } from '../../ui/MenuEntry';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import type { StoredSession } from '../../matrix/session/sessions';
 import { nameInitials } from '../../lib/common';
 import { stopPropagation } from '../../lib/keyboard';
+import { formatEndTime } from '../../lib/time';
+import { useHour24Clock } from '../../preferences/useHour24Clock';
+import { personalStatusAtom, type PersonalStatusControl } from '../status/personalStatusState';
 import * as css from './AccountMenu.css';
 
 /** An account signed in on this device, as the menu lists it. */
@@ -24,7 +27,7 @@ export type AccountMenuAccount = {
 type AccountMenuProps = {
   /** The rail button the menu opens from; pressing it again closes the menu. */
   anchor: HTMLElement;
-  /** The signed-in account, named in the centered card at the top. */
+  /** The signed-in account, shown in the header. */
   active: { userId: string; displayName: string; avatarUrl?: string };
   /** The device's other accounts; choosing one switches to it. */
   others: AccountMenuAccount[];
@@ -45,38 +48,106 @@ function AccountAvatar({
   userId,
   name,
   src,
-  size,
+  large = false,
 }: {
   userId: string;
   name: string;
   src?: string;
-  size: '300' | '500';
+  large?: boolean;
 }) {
   // Decoration: the name beside it, or the row's label, already says whose picture it is, and a
   // menu may hold nothing but its items, so the picture stays out of the accessibility tree.
   return (
-    <Avatar size={size} radii="Pill" aria-hidden="true">
+    <Avatar radii="Pill" aria-hidden="true" className={large ? css.HeaderAvatar : css.Avatar}>
       <UserAvatar
         userId={userId}
         src={src}
         alt={name}
-        renderFallback={() => (
-          <Text size={size === '500' ? 'H4' : 'L400'}>{nameInitials(name)}</Text>
-        )}
+        renderFallback={() => <Text size={large ? 'H4' : 'L400'}>{nameInitials(name)}</Text>}
       />
     </Avatar>
   );
 }
 
-/**
- * The menu of the rail's account button: centered account details, Settings (paired with
- * Profiles when available), other accounts with Manage, and a split Add account / Log out
- * footer. It opens beside the button; arrow keys walk every actionable item in visual order,
- * and Escape or a press elsewhere closes it. Like the app's
- * other menus it leaves keyboard focus to `installOverlayFocus`: opened with Enter or Space it
- * focuses Settings, and a key that closes it gives focus back to the button. On a short window
- * the header and the accounts scroll above the footer, and the menu follows window resizes.
- */
+const ManageIcon: IconSrc = () => (
+  <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+    <circle cx="9" cy="8.5" r="3.5" />
+    <path d="M2.8 19.5c.5-3.5 3-5.5 6.2-5.5s5.7 2 6.2 5.5M15.5 5.3a3.5 3.5 0 0 1 0 6.4M18 14.6a6.2 6.2 0 0 1 3.2 4.9" />
+  </g>
+);
+
+const ProfilesIcon: IconSrc = () => (
+  <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+    <rect x="3" y="3.5" width="13.5" height="12" rx="2" />
+    <path d="M3 7.5h13.5M7.5 19a2 2 0 0 0 2 2H19a2 2 0 0 0 2-2v-9a2 2 0 0 0-1.5-2" />
+  </g>
+);
+
+const LogOutIcon: IconSrc = () => (
+  <path
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"
+  />
+);
+
+function RowIcon({ src, directional }: { src: IconSrc; directional?: boolean }) {
+  return (
+    <Icon
+      size="100"
+      src={src}
+      className={css.LeadingIcon}
+      aria-hidden
+      data-directional={directional || undefined}
+    />
+  );
+}
+
+function StatusRow({
+  status,
+  onOpen,
+}: {
+  status: PersonalStatusControl['status'];
+  onOpen: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
+  return (
+    <MenuItem
+      role="menuitem"
+      size="400"
+      radii="300"
+      variant="SurfaceVariant"
+      fill="Soft"
+      className={css.StatusRow}
+      before={<RowIcon src={Icons.Clock} />}
+      after={
+        status && <Icon size="50" src={Icons.Pencil} className={css.TrailingIcon} aria-hidden />
+      }
+      onClick={onOpen}
+    >
+      <Box as="span" direction="Column" className={css.TextColumn}>
+        <Text as="span" size="B400" priority={status ? undefined : '300'} {...ownDirectionBlock}>
+          {status?.text ?? t('featureUi.personalStatus.set')}
+        </Text>
+        {status && (
+          <>
+            {' '}
+            <Text as="span" size="T200" priority="300">
+              {t('featureUi.personalStatus.ends', {
+                time: formatEndTime(Date.parse(status.expires_at), hour24Clock, i18n.language),
+              })}
+            </Text>
+          </>
+        )}
+      </Box>
+    </MenuItem>
+  );
+}
+
+/** Account switching and actions in one scrolling menu beside the rail or phone account button. */
 export function AccountMenu({
   anchor,
   active,
@@ -91,9 +162,9 @@ export function AccountMenu({
   below = false,
 }: AccountMenuProps) {
   const { t } = useTranslation();
+  const personalStatus = useAtomValue(personalStatusAtom);
   const nameId = useId();
   const userIdId = useId();
-  const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
   const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
   // The app's focus manager focuses the first item without scrolling, so a short menu would hide
@@ -127,162 +198,113 @@ export function AccountMenu({
           ref={entries.ref}
           onKeyDown={entries.onKeyDown}
           className={css.MenuBody}
+          onFocus={showFocusedItem}
         >
-          <div className={css.MenuScrollBody} onFocus={showFocusedItem}>
-            <div className={css.Identity}>
-              <AccountAvatar
-                userId={active.userId}
-                name={active.displayName}
-                src={active.avatarUrl}
-                size="500"
-              />
+          <div className={css.Identity}>
+            <AccountAvatar
+              userId={active.userId}
+              name={active.displayName}
+              src={active.avatarUrl}
+              large
+            />
+            <Box direction="Column" className={css.TextColumn}>
               <Text id={nameId} size="H5" truncate className={css.HeaderName} {...ownDirectionLine}>
                 {active.displayName}
               </Text>
-              <Text
-                id={userIdId}
-                size="T200"
-                priority="300"
-                truncate
-                className={css.HeaderUserId}
-                {...ownDirectionLine}
-              >
+              <Text id={userIdId} size="T200" priority="300" truncate {...ownDirectionLine}>
                 {active.userId}
               </Text>
-            </div>
-            <div className={classNames(css.Actions, onOpenProfiles && css.PairedActions)}>
-              {/* eslint-disable-next-line mindroom/no-raw-button -- Settings wraps its shortcut with the label in the paired account grid. */}
-              <button
-                type="button"
-                role="menuitem"
-                className={css.ActionButton}
-                {...shortcutAttributes('settings')}
-                onClick={closeThen(onOpenSettings)}
-              >
-                <Icon size="100" src={Icons.Setting} className={css.ActionIcon} aria-hidden />
-                <span className={css.ControlLabel}>{t('settings.title')}</span>
-                <ShortcutHint id="settings" />
-              </button>
-              {onOpenProfiles && (
-                // eslint-disable-next-line mindroom/no-raw-button -- Profiles shares the wrapping account grid and its equal-width Settings slot.
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={css.ActionButton}
-                  onClick={closeThen(onOpenProfiles)}
-                >
-                  <Icon
-                    size="100"
-                    className={css.ActionIcon}
-                    aria-hidden
-                    src={() => (
-                      <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                        <rect x="3" y="3.5" width="13.5" height="12" rx="2" />
-                        <path d="M3 7.5h13.5M7.5 19a2 2 0 0 0 2 2H19a2 2 0 0 0 2-2v-9a2 2 0 0 0-1.5-2" />
-                      </g>
-                    )}
-                  />
-                  <span className={css.ControlLabel}>{t('featureUi.desktopProfiles.title')}</span>
-                </button>
-              )}
-            </div>
-            {others.length > 0 && (
-              <div role="group" aria-labelledby={othersHeadingId} className={css.Accounts}>
-                <div className={css.AccountsHead}>
-                  <Text as="span" id={othersHeadingId} size="T200" priority="300">
-                    {t('featureUi.accountMenu.otherAccounts')}
-                  </Text>
-                  {onManageAccounts && (
-                    <MenuItem
-                      role="menuitem"
-                      size="300"
-                      radii="300"
-                      variant="Surface"
-                      className={css.ManageButton}
-                      // Named by its visible label, as voice control needs; the heading tells
-                      // a screen reader what it manages.
-                      aria-describedby={othersHeadingId}
-                      onClick={closeThen(onManageAccounts)}
-                    >
-                      <Text as="span" size="T200">
-                        {t('featureUi.accountMenu.manage')}
-                      </Text>
-                    </MenuItem>
-                  )}
-                </div>
-                {others.map((account) => (
-                  <MenuItem
-                    key={account.session.sessionId}
-                    role="menuitem"
-                    size="400"
-                    radii="300"
-                    variant="SurfaceVariant"
-                    className={css.AccountRow}
-                    aria-label={t('accountsRail.switchAria', {
-                      name: account.displayName,
-                      userId: account.session.userId,
-                    })}
-                    before={
-                      <AccountAvatar
-                        userId={account.session.userId}
-                        name={account.displayName}
-                        src={account.avatarUrl}
-                        size="300"
-                      />
-                    }
-                    after={
-                      <Icon
-                        size="50"
-                        className={css.RowArrow}
-                        src={Icons.ChevronRight}
-                        data-directional
-                        aria-hidden
-                      />
-                    }
-                    onClick={closeThen(() => onSwitchAccount(account.session))}
-                  >
-                    <Box as="span" direction="Column" className={css.TextColumn}>
-                      <Text as="span" size="B400" truncate {...ownDirectionLine}>
-                        {account.displayName}
-                      </Text>
-                      <Text
-                        as="span"
-                        size="T200"
-                        priority="300"
-                        className={css.AccountId}
-                        {...ownDirectionLine}
-                      >
-                        {account.session.userId}
-                      </Text>
-                    </Box>
-                  </MenuItem>
-                ))}
-              </div>
-            )}
+            </Box>
           </div>
+          {personalStatus && (
+            <StatusRow
+              status={personalStatus.status}
+              onOpen={closeThen(() => personalStatus.edit(anchor))}
+            />
+          )}
           <Line variant="Surface" size="300" role="separator" className={css.Divider} />
-          <div className={css.SplitFooter}>
-            {/* eslint-disable-next-line mindroom/no-raw-button -- Add account owns one half of the split footer and its keyboard order. */}
-            <button
-              type="button"
+          {others.map((account) => (
+            <MenuItem
+              key={account.session.sessionId}
               role="menuitem"
-              className={css.SplitFooterButton}
-              onClick={closeThen(onAddAccount)}
+              size="400"
+              radii="300"
+              variant="Surface"
+              className={css.Row}
+              aria-label={t('accountsRail.switchAria', {
+                name: account.displayName,
+                userId: account.session.userId,
+              })}
+              before={
+                <AccountAvatar
+                  userId={account.session.userId}
+                  name={account.displayName}
+                  src={account.avatarUrl}
+                />
+              }
+              after={
+                <Icon
+                  size="50"
+                  className={css.TrailingIcon}
+                  src={Icons.ChevronRight}
+                  data-directional
+                  aria-hidden
+                />
+              }
+              onClick={closeThen(() => onSwitchAccount(account.session))}
             >
-              <Icon size="100" src={Icons.Plus} className={css.IconShrink} aria-hidden />
-              <span className={css.ControlLabel}>{t('accountsRail.addAccount')}</span>
-            </button>
-            {/* eslint-disable-next-line mindroom/no-raw-button -- Log out owns the critical half of the split footer and its separator. */}
-            <button
-              type="button"
+              <Box as="span" direction="Column" className={css.TextColumn}>
+                <Text as="span" size="B400" truncate {...ownDirectionLine}>
+                  {account.displayName}
+                </Text>
+                <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
+                  {account.session.userId}
+                </Text>
+              </Box>
+            </MenuItem>
+          ))}
+          <MenuEntry
+            role="menuitem"
+            className={css.Row}
+            label={t('accountsRail.addAccount')}
+            before={<RowIcon src={Icons.Plus} />}
+            onSelect={closeThen(onAddAccount)}
+          />
+          {onManageAccounts && (
+            <MenuEntry
               role="menuitem"
-              className={classNames(css.SplitFooterButton, css.SplitFooterSignOut)}
-              onClick={closeThen(onSignOut)}
-            >
-              <Icon size="100" src={Icons.Power} className={css.IconShrink} aria-hidden />
-              <span className={css.ControlLabel}>{t('featureUi.accountMenu.logOut')}</span>
-            </button>
-          </div>
+              className={css.Row}
+              label={t('accountsRail.manageAccounts')}
+              before={<RowIcon src={ManageIcon} />}
+              onSelect={closeThen(onManageAccounts)}
+            />
+          )}
+          <Line variant="Surface" size="300" role="separator" className={css.Divider} />
+          <MenuEntry
+            role="menuitem"
+            className={css.Row}
+            label={t('settings.title')}
+            before={<RowIcon src={Icons.Setting} />}
+            shortcut="settings"
+            onSelect={closeThen(onOpenSettings)}
+          />
+          {onOpenProfiles && (
+            <MenuEntry
+              role="menuitem"
+              className={css.Row}
+              label={t('featureUi.desktopProfiles.title')}
+              before={<RowIcon src={ProfilesIcon} />}
+              onSelect={closeThen(onOpenProfiles)}
+            />
+          )}
+          <MenuEntry
+            role="menuitem"
+            className={css.SignOutRow}
+            label={t('featureUi.accountMenu.logOut')}
+            before={<RowIcon src={LogOutIcon} directional />}
+            critical
+            onSelect={closeThen(onSignOut)}
+          />
         </div>
       </Menu>
     </FocusTrap>

@@ -9,9 +9,11 @@ import {
   useState,
 } from 'react';
 import {
+  ClientEvent,
   EventStatus,
   EventTimelineSet,
   MatrixEvent,
+  MatrixEventEvent,
   RelationType,
   Room,
   RoomEvent,
@@ -62,6 +64,8 @@ type UseThreadRenderStateOpts = {
   /** A fork draft's fork point: the rows end there when it is one of the thread's own events. */
   forkAt?: string;
   ignoredUsersSet?: ReadonlySet<string>;
+  showHiddenEvents?: boolean;
+  keepIds?: ReadonlySet<string>;
 };
 
 type ThreadRelationState = {
@@ -214,6 +218,8 @@ export const useThreadRenderState = ({
   prefixEvents = EMPTY_THREAD_EVENTS,
   forkAt,
   ignoredUsersSet = NO_IGNORED_USERS,
+  showHiddenEvents = false,
+  keepIds,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   /** Visible own history, indexed without the fork prefix or display-only rows. */
@@ -410,6 +416,29 @@ export const useThreadRenderState = ({
     };
   }, [room, setSupplementalThreadEvents, threadId]);
 
+  useEffect(() => {
+    // The SDK cannot authorize redactions for replies only the cache holds.
+    const handleRedaction = (mEvent: MatrixEvent) => {
+      if (!mEvent.isRedaction() || mEvent.getRoomId() !== room.roomId) return;
+      const targetId = mEvent.getAssociatedId();
+      const sender = mEvent.getSender();
+      const fallback = fallbackThreadEventsRef.current;
+      if (!targetId || !sender || fallback.threadId !== threadId || room.findEventById(targetId))
+        return;
+      const row = fallback.events.find((row) => row.getId() === targetId);
+      if (row && room.currentState.maySendRedactionForEvent(row, sender)) {
+        // The cache write announces this deletion; the rendered copy must not lower the count again.
+        room.reEmitter.stopReEmitting(row, [MatrixEventEvent.BeforeRedaction]);
+        setSupplementalThreadEvents(threadId, [mEvent]);
+      }
+    };
+    const mx = room.client;
+    mx.on(ClientEvent.Event, handleRedaction);
+    return () => {
+      mx.removeListener(ClientEvent.Event, handleRedaction);
+    };
+  }, [room, setSupplementalThreadEvents, threadId]);
+
   const fallbackEvents =
     fallbackThreadEventsState.threadId === threadId
       ? fallbackThreadEventsState.events
@@ -503,9 +532,29 @@ export const useThreadRenderState = ({
   const audits = useMemo(
     () =>
       events.length > 0 && runs.length > 0
-        ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
+        ? projectThreadSilentRuns(
+            events,
+            runs,
+            threadId,
+            forkEnd,
+            ignoredUsersSet,
+            room,
+            showHiddenEvents,
+            prefixLength,
+            keepIds
+          )
         : undefined,
-    [events, forkEnd, ignoredUsersSet, room, runs, threadId]
+    [
+      events,
+      forkEnd,
+      ignoredUsersSet,
+      keepIds,
+      prefixLength,
+      room,
+      runs,
+      showHiddenEvents,
+      threadId,
+    ]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(

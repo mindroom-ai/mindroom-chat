@@ -1329,6 +1329,7 @@
       "downloadValue1": "تنزيل ⁨{{value1}}⁩"
     },
     "time": {
+      "todayValue1": "اليوم ⁨{{value1}}⁩",
       "yesterdayValue1": "أمس ⁨{{value1}}⁩"
     },
     "voicePlaybackRateButton": {

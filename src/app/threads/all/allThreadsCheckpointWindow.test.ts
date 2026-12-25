@@ -2,8 +2,12 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
-import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreEvents';
+import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
+import {
+  loadCachedThreadRootsByIds,
+  saveRoomEventsToCache,
+} from '../../event-store/cache/db/cacheStoreEvents';
+import { EVENTS_STORE, META_STORE } from '../../event-store/cache/db/cacheStoreSchema';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { readCheckpointWindow } from './allThreadsCheckpointWindow';
 
@@ -26,22 +30,31 @@ const message = (
   type: 'm.room.message',
   content: { msgtype: 'm.text', body, 'm.relates_to': relation },
 });
-const open = () => {
+const open = (roomIds = [ROOM], waitingRows = 0) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-  const room = new Room(ROOM, mx, ME);
+  const rooms = new Map(roomIds.map((id) => [id, new Room(id, mx, ME)]));
   const read = () =>
     readCheckpointWindow(
       mx,
       SESSION,
-      new Map([[ROOM, room]]),
-      [{ roomId: ROOM, rootId: '$bench', offset: -8 }],
-      () => [{ id: '$bench', indexed: false, activity: 100, replyId: '$reply' }]
+      rooms,
+      roomIds.map((roomId) => ({ roomId, rootId: '$bench', offset: -8 })),
+      () => [
+        { id: '$bench', indexed: false, activity: 100, replyId: '$reply' },
+        ...Array.from({ length: waitingRows }, (_, n) => ({
+          id: `$bed${n}`,
+          indexed: false,
+          activity: 50,
+          waitingIds: [`$question${n}`],
+        })),
+      ]
     );
-  return { room, read };
+  return { room: rooms.get(ROOM)!, read };
 };
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
+  vi.restoreAllMocks();
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
 });
@@ -77,4 +90,45 @@ it('never uses an old plaintext event for an encrypted viewport', async () => {
     }),
   ]);
   expect((await read()).events.size).toBe(0);
+});
+
+it('restores the saved card before queued background reads drain', async () => {
+  const { read } = open();
+  await saveRoomEventsToCache(SESSION, ROOM, [message('$bench', 'Check the potting bench')]);
+  let finished = 0;
+  const scans = Array.from({ length: 12 }, (_, n) =>
+    loadCachedThreadRootsByIds(SESSION, `!garden${n}:example.org`, ['$root']).then(() => {
+      finished += 1;
+    })
+  );
+  const { events } = await read();
+  const finishedAtRestore = finished;
+  await Promise.all(scans);
+  expect(events.get(getCrossRoomThreadIndexKey(ROOM, '$bench'))?.root?.getContent().body).toBe(
+    'Check the potting bench'
+  );
+  expect(finishedAtRestore).toBeLessThan(scans.length);
+});
+
+it('opens every chunk of every room before an overlapping writer finishes', async () => {
+  const rooms = [ROOM, '!meadow:example.org'];
+  // 42 distinct IDs per room: two bounded chunks each.
+  const { read } = open(rooms, 20);
+  await Promise.all(
+    rooms.map((id) =>
+      saveRoomEventsToCache(SESSION, id, [{ ...message('$bench', 'Check the bench'), room_id: id }])
+    )
+  );
+  const db = (await openCacheStore(SESSION))!;
+  const transactions = vi.spyOn(db, 'transaction');
+  const writer = db.transaction([EVENTS_STORE, META_STORE], 'readwrite');
+  writer.objectStore(META_STORE).delete('unused-key');
+  const written = new Promise<void>((resolve) =>
+    writer.addEventListener('complete', () => resolve())
+  );
+  const restored = read();
+  await written;
+  const readsAtWriteCompletion = transactions.mock.calls.filter(([, mode]) => mode === 'readonly');
+  expect((await restored).events.size).toBe(rooms.length);
+  expect(readsAtWriteCompletion).toHaveLength(rooms.length * 2);
 });

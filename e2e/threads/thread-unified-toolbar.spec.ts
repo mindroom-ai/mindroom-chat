@@ -331,16 +331,18 @@ const expectLayoutPill = async (layouts: Locator, controlHeight: number) => {
     .toEqual({ aligned: true, fullHeight: true, rimContrast: true, textContrast: true });
 };
 
-const expectCoarseTouchHeight = (button: Locator) =>
+const expectCoarseTouchHeight = (button: Locator, name = 'control') =>
   expect
-    .poll(() =>
-      button.evaluate((el) => {
-        const { x, y, width, height } = el.getBoundingClientRect();
-        // Probe just inside both ends of a centered 44 px hit target, not its visual border.
-        return [-21.5, 21.5].map((offset) =>
-          el.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset))
-        );
-      })
+    .poll(
+      () =>
+        button.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          // Probe just inside both ends of a centered 44 px hit target, not its visual border.
+          return [-21.5, 21.5].map((offset) =>
+            el.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset))
+          );
+        }),
+      { message: `${name} has 44 px of touch height` }
     )
     .toEqual([true, true]);
 
@@ -714,6 +716,17 @@ test('Compact toolbar fits one row with navigation and members beside the room',
   await expect(search).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(geometry).toEqual(collapsed);
 
+  const visibility = await openFilterFacet(toolbar, 'Visibility');
+  await visibility.locator('[data-visibility-option="resolved:any"]').click();
+  await visibility.locator('[data-visibility-option="unread:include"]').click();
+  await closeFilterPopover(toolbar);
+  await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName('Filters 2');
+  const clear = toolbar.getByRole('button', { name: 'Clear facet filters' });
+  await expect(clear).toBeVisible();
+  await expect.configure({ soft: true, timeout: 2_000 }).poll(geometry).toEqual(collapsed);
+  await clear.click();
+  await expect(toolbar.locator('[data-filters-button]')).toBeFocused();
+
   await search.click();
   const input = toolbar.getByRole('textbox', { name: 'Search threads', exact: true });
   await expect(input).toBeFocused();
@@ -918,7 +931,14 @@ test.describe('375 px', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);
     const toggle = toolbar.locator('[data-search-toggle]');
-    await expectCollapsedSearchHitArea(page, toolbar, 32);
+    for (const width of [340, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectCollapsedSearchHitArea(page, toolbar, 32);
+      const filters = toolbar.getByRole('button', { name: 'Filters', exact: true });
+      expect
+        .soft((await toggle.boundingBox())!.y, `Search beside Filters at ${width}px`)
+        .toBe((await filters.boundingBox())!.y);
+    }
     await toggle.tap();
     const search = toolbar.locator('[data-search-input]');
     await expect(search).toBeFocused();
@@ -1031,7 +1051,7 @@ test.describe('375 px', () => {
         documentWidth: document.documentElement.scrollWidth,
       }));
       expect(dimensions.height).toBeGreaterThanOrEqual(32);
-      expect(dimensions.height).toBeLessThanOrEqual(32 * 2 + 12);
+      expect(dimensions.height).toBeLessThanOrEqual(32 + 44 + 1);
       expect(dimensions.overflow).toBeLessThanOrEqual(0);
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
     };
@@ -1079,8 +1099,9 @@ test.describe('375 px', () => {
       const box = await button.boundingBox();
       expect(box, name).toMatchObject({ width: 32, height: 32 });
       await expect(button.locator('svg:visible')).toHaveCSS('width', '14px');
-      await expectCoarseTouchHeight(button);
+      await expectCoarseTouchHeight(button, name);
     }
+    await expectCoarseTouchHeight(toolbar.locator('[data-filters-button]'), 'Filters');
     const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
     await expect(layouts.getByRole('button')).toHaveCount(2);
     await expect(layouts).toHaveCSS('width', '64px');

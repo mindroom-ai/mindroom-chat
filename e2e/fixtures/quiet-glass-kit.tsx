@@ -531,6 +531,10 @@ if (params.has('buttonRollout')) {
   void import('./quiet-glass-action-edges').then(({ SettingsActionEdges }) =>
     root.render(<SettingsActionEdges />)
   );
+} else if (params.has('roomAddresses')) {
+  void import('./quiet-glass-consumer-layout').then(({ RoomAddressesLayout }) =>
+    root.render(<RoomAddressesLayout />)
+  );
 } else if (params.has('consumerLayout')) {
   void import('./quiet-glass-consumer-layout').then(({ ConsumerLayout }) =>
     root.render(<ConsumerLayout />)
@@ -548,7 +552,9 @@ if (params.has('buttonRollout')) {
     root.render(<ChoiceSample legacySwitch={params.has('legacySwitch')} />)
   );
 } else if (params.has('touchFamilies')) {
-  void import('./quiet-glass-touch').then(({ TouchFamilies }) => root.render(<TouchFamilies />));
+  void import('./quiet-glass-touch').then(({ TouchFamilies }) =>
+    root.render(<TouchFamilies selection={params.has('selection')} />)
+  );
 } else if (params.has('peekAndProfile')) {
   void import('./quiet-glass-touch').then(({ PeekAndProfileTouch }) =>
     root.render(<PeekAndProfileTouch />)

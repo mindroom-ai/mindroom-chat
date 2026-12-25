@@ -1,6 +1,6 @@
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
-import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
+import { IconActivity, IconMessageCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -28,26 +28,25 @@ import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
+import { THREAD_WAITING_CUES } from '../../threads/threadWaitingCue';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
 import { ThreadStreamingDot } from '../../threads/ThreadStreamingDot';
 import { ThreadLiveStatusRows } from '../../threads/ThreadLiveStatusRows';
 import { ThreadNavPluginDetails } from './ThreadNavPluginDetails';
 import { useRoomViewMode } from '../../navigation/useRoomViewMode';
+import { useToggleThreadIgnore } from '../../threads/ignore/useThreadIgnoreActions';
 import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags';
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
-import { rowControlsShift } from '../../ui/nav/NavItem.css';
+import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
-type ThreadNavItemProps = {
-  entry: CrossRoomThreadIndexEntry;
-  section: LiveThreadWorkflowRow['section'];
-  /** Pinned to the top of this user's sidebar list (not a room pin). */
-  pinned: boolean;
-  onTogglePin: () => void;
+type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
+  focusDockHeading: () => void;
   selected: boolean;
   /** Hint-only rows may display a saved root but must not give it to the SDK. */
   rootFallback?: 'adopt' | 'display' | 'none';
@@ -139,16 +138,14 @@ export const useThreadEntryRow = (
 };
 
 /**
- * One thread in the sidebar's THREADS list: its title, an unread dot, and on hover the room,
- * agents, size and age of the thread, what runs in it now and plugins' details, with actions to
- * pin it in the sidebar and resolve it.
+ * One thread in the Live threads dock, with hover details and quick Ignore and Resolve actions.
  */
 export const ThreadNavItem = memo(
   ({
     entry,
     section,
-    pinned,
-    onTogglePin,
+    waitingKind,
+    focusDockHeading,
     selected,
     rootFallback = 'adopt',
   }: ThreadNavItemProps) => {
@@ -159,7 +156,6 @@ export const ThreadNavItem = memo(
       rootFallback === 'display',
       { state: preserveHomeRoomsScrollState }
     );
-    const [pinHovered, setPinHovered] = useState(false);
 
     // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
     // known only from its replies (an offline start) takes its root from the event cache.
@@ -175,6 +171,7 @@ export const ThreadNavItem = memo(
       <ThreadNavItemRow
         entry={entry}
         section={section}
+        waitingKind={waitingKind}
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
@@ -188,10 +185,7 @@ export const ThreadNavItem = memo(
         activityTitle={viewModel?.lastActivityTitle}
         relativeTime={relativeTime}
         shownRef={shownRef}
-        pinned={pinned}
-        pinHovered={pinHovered}
-        setPinHovered={setPinHovered}
-        onTogglePin={onTogglePin}
+        focusDockHeading={focusDockHeading}
         selected={selected}
         onOpen={open}
         t={t}
@@ -202,9 +196,7 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-type RowProps = {
-  entry: CrossRoomThreadIndexEntry;
-  section: LiveThreadWorkflowRow['section'];
+type RowProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -215,10 +207,7 @@ type RowProps = {
   activityTitle?: string;
   relativeTime?: string;
   shownRef: ReturnType<typeof useInitializeShownThread>;
-  pinned: boolean;
-  pinHovered: boolean;
-  setPinHovered: (hovered: boolean) => void;
-  onTogglePin: () => void;
+  focusDockHeading: () => void;
   selected: boolean;
   onOpen: () => void;
   t: TFunction;
@@ -227,6 +216,7 @@ type RowProps = {
 function ThreadNavItemRow({
   entry,
   section,
+  waitingKind,
   room,
   title,
   streaming,
@@ -236,10 +226,7 @@ function ThreadNavItemRow({
   activityTitle,
   relativeTime,
   shownRef,
-  pinned,
-  pinHovered,
-  setPinHovered,
-  onTogglePin,
+  focusDockHeading,
   selected,
   onOpen,
   t,
@@ -248,9 +235,12 @@ function ThreadNavItemRow({
   const { canToggle, setResolved, updating } = useToggleThreadResolution(room);
   // A thread pinned in the room is kept there on purpose, so the sidebar offers no Resolve for it.
   const roomPinned = roomPinnedIds.includes(entry.threadRootId);
-  const pinLabel = pinned ? t('threadNav.unpin') : t('threadNav.pin');
+  const canResolve = canToggle && !roomPinned && !entry.isResolved;
+  const confirmed = isConfirmedMatrixEventId(entry.threadRootId);
+  const toggleIgnore = useToggleThreadIgnore(room, entry.threadRootId, entry.threadRecord);
   const working = section === 'working';
-  const StatusIcon = working ? IconActivity : IconAlertCircle;
+  const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
+  const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
 
   const details = (
     <Box direction="Column" gap="200">
@@ -310,7 +300,7 @@ function ThreadNavItemRow({
       {(triggerRef) => (
         <NavItem
           ref={triggerRef}
-          className={css.Entry}
+          className={classNames(css.Entry, CompactTouchNavRows)}
           data-scroll-anchor={entry.key}
           variant="Background"
           radii="400"
@@ -323,6 +313,7 @@ function ThreadNavItemRow({
             aria-label={[
               t('thread.aria.openThread', { title }),
               t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
+              waitingCue && t(waitingCue.labelKey),
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),
@@ -335,7 +326,8 @@ function ThreadNavItemRow({
               <span className={css.EntryStatusSlot} aria-hidden>
                 <StatusIcon
                   className={css.EntryStatus}
-                  data-working={working || undefined}
+                  data-waiting={waitingKind}
+                  data-working={(!waitingKind && working) || undefined}
                   size="1em"
                   stroke={1.8}
                 />
@@ -362,38 +354,49 @@ function ThreadNavItemRow({
               </Box>
             </NavItemContent>
           </NavButton>
-          <Box
-            as="span"
-            alignItems="Center"
-            gap="100"
-            className={classNames(css.EntryActions, rowControlsShift)}
-          >
-            <IconButton
-              size="300"
-              radii="300"
-              variant="Background"
-              className={pinned ? css.EntryPinButtonPinned : undefined}
-              aria-label={pinLabel}
-              aria-pressed={pinned}
-              onMouseEnter={() => setPinHovered(true)}
-              onMouseLeave={() => setPinHovered(false)}
-              onClick={onTogglePin}
+          {(confirmed || canResolve) && (
+            <Box
+              as="span"
+              alignItems="Center"
+              gap="100"
+              className={classNames(css.EntryActions, rowControlsShift)}
             >
-              <Icon size="100" src={Icons.Pin} filled={pinned || pinHovered} />
-            </IconButton>
-            {canToggle && !roomPinned && !entry.isResolved && (
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Background"
-                aria-label={t('thread.resolve')}
-                disabled={updating}
-                onClick={() => void setResolved(entry.threadRootId, true)}
-              >
-                <Icon size="100" src={Icons.CheckTwice} />
-              </IconButton>
-            )}
-          </Box>
+              {confirmed && (
+                <IconButton
+                  type="button"
+                  size="300"
+                  radii="300"
+                  variant="Background"
+                  aria-label={t('threadActions.ignore')}
+                  onClick={({ currentTarget, detail }) =>
+                    toggleIgnore((nextIgnored) => {
+                      if (
+                        nextIgnored &&
+                        detail === 0 &&
+                        currentTarget.ownerDocument.activeElement === currentTarget
+                      ) {
+                        focusDockHeading();
+                      }
+                    })
+                  }
+                >
+                  <Icon size="100" src={Icons.EyeBlind} />
+                </IconButton>
+              )}
+              {canResolve && (
+                <IconButton
+                  size="300"
+                  radii="300"
+                  variant="Background"
+                  aria-label={t('thread.resolve')}
+                  disabled={updating}
+                  onClick={() => void setResolved(entry.threadRootId, true)}
+                >
+                  <Icon size="100" src={Icons.CheckTwice} />
+                </IconButton>
+              )}
+            </Box>
+          )}
         </NavItem>
       )}
     </TooltipProvider>

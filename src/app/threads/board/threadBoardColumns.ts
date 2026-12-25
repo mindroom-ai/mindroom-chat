@@ -5,7 +5,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 export const THREAD_BOARD_COLUMNS = ['working', 'later', 'open', 'done'] as const;
 export type ThreadBoardColumn = (typeof THREAD_BOARD_COLUMNS)[number];
 
-/** Open is the board's label for the shared Needs you bucket. */
+/** The board uses its own ID for the shared Open bucket. */
 export const threadBoardColumn = ({ status }: ThreadRecord, now: number): ThreadBoardColumn => {
   const bucket = classifyThreadWorkflow(status, now);
   return bucket === 'needsYou' ? 'open' : bucket;

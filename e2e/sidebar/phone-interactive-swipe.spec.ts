@@ -1230,18 +1230,18 @@ test('Welcome and All Threads fit wide layouts; the Home splitter survives a roo
       await page.mouse.move(x + pixels, y, { steps: 8 });
       await page.mouse.up();
     };
-    const surface = page.locator('main#main-content > div').first();
-    const corners = () =>
+    const corners = (surface: Locator) =>
       surface.evaluate((element) => parseFloat(getComputedStyle(element).borderTopLeftRadius));
     const short = { width: 1200, height: 460 };
     const tall = { width: 1200, height: 800 };
 
     await page.setViewportSize(tall);
     await page.goto('/home/');
-    const welcome = page.getByRole('main').getByRole('heading', { level: 1 });
+    const homeSurface = page.locator('main#main-content > div:has(h1)');
+    const welcome = homeSurface.getByRole('heading', { level: 1 });
     await expect(welcome).toBeVisible();
     await expect(page.locator('[data-all-threads-layer]')).toHaveCount(0);
-    await expect.poll(corners).toBeGreaterThan(0);
+    await expect.poll(() => corners(homeSurface)).toBeGreaterThan(0);
     await expect.poll(sidebarWidth).toBe(256);
     await dragSplitter(80);
     await expect.poll(sidebarWidth).toBe(336);
@@ -1256,10 +1256,10 @@ test('Welcome and All Threads fit wide layouts; the Home splitter survives a roo
     // Coarse pointer and a short, wide viewport uses the flat layout, not the drawer.
     await page.setViewportSize(short);
     await expect(page.locator('[data-phone-page]')).toHaveCount(0);
-    await expect.poll(corners).toBe(0);
+    await expect.poll(() => corners(homeSurface)).toBe(0);
     await dragSplitter(32);
     await expect.poll(sidebarWidth).toBe(368);
-    const homeBox = (await surface.boundingBox())!;
+    const homeBox = (await homeSurface.boundingBox())!;
     const navBox = (await panel.boundingBox())!;
     expect(homeBox.x).toBeGreaterThanOrEqual(navBox.x + navBox.width);
     expect(homeBox.x + homeBox.width).toBeLessThanOrEqual(short.width);
@@ -1267,13 +1267,18 @@ test('Welcome and All Threads fit wide layouts; the Home splitter survives a roo
 
     await page.setViewportSize(tall);
     await page.goto('/threads/');
-    await expect(surface.locator('[data-space-threads-list]')).toBeVisible({ timeout: 30_000 });
+    const threadsSurface = page.locator(
+      'main#main-content div:has(> header):has([data-space-threads-list])'
+    );
+    await expect(threadsSurface.locator('[data-space-threads-list]')).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(page.getByRole('main')).toHaveCount(1);
-    await expect.poll(corners).toBeGreaterThan(0);
+    await expect.poll(() => corners(threadsSurface)).toBeGreaterThan(0);
     await saveShot(page, testInfo, 'chromium', 'overview-threads-floating');
     await page.setViewportSize(short);
-    await expect.poll(corners).toBe(0);
-    const threadsBox = (await surface.boundingBox())!;
+    await expect.poll(() => corners(threadsSurface)).toBe(0);
+    const threadsBox = (await threadsSurface.boundingBox())!;
     expect(threadsBox.width).toBeGreaterThan(homeBox.width);
     expect(threadsBox.x + threadsBox.width).toBeLessThanOrEqual(short.width);
     await saveShot(page, testInfo, 'chromium', 'overview-threads-flat');

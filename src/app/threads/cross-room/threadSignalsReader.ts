@@ -1,5 +1,6 @@
 import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { useCallback, useSyncExternalStore } from 'react';
+import { useThrottle } from '../../lib/hooks/useThrottle';
 import {
   ClientEvent,
   EventType,
@@ -339,9 +340,16 @@ export const useThreadSignalsVersion = (
   roomId?: string,
   threadRootId?: string
 ): number => {
+  // Opening a thread emits timeline, edit and decryption events one by one. Keep versions
+  // current, but don't synchronously lay out the entire Compact board for each event.
+  const refreshBoard = useThrottle((notify: () => void) => notify(), { immediate: true });
   const subscribe = useCallback(
-    (listener: () => void) => (roomId ? subscribeRoomSignals(mx, roomId, listener) : () => {}),
-    [mx, roomId]
+    (listener: () => void) => {
+      if (!roomId || !canTrackSignals(mx)) return () => {};
+      const batch = !threadRootId && mx.getRoom(roomId)?.hasEncryptionStateEvent();
+      return subscribeRoomSignals(mx, roomId, batch ? () => refreshBoard(listener) : listener);
+    },
+    [mx, roomId, threadRootId, refreshBoard]
   );
   const snapshot = useCallback(
     () =>

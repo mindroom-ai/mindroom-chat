@@ -2,7 +2,7 @@ import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
-import { touchTarget } from '../styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../styles/touchTarget';
 
 const mutedText = `color-mix(in srgb, ${color.Surface.OnContainer} 62%, transparent)`;
 export const Field = style({
@@ -40,7 +40,7 @@ const coarseControlMinimum = createVar();
 export const TouchControl = style({
   '@media': {
     '(pointer: coarse)': {
-      vars: { [coarseControlMinimum]: 'max(44px, 2.5rem)' },
+      vars: { [coarseControlMinimum]: `max(${MIN_TARGET}, 2.5rem)` },
       selectors: { '&&': { minBlockSize: coarseControlMinimum } },
     },
   },
@@ -170,6 +170,15 @@ export const LargeInput = style({
   },
 });
 export const SmallInput = style({ minBlockSize: toRem(30) });
+// The field is its own painted hit box, so its companions meet its height on touch screens.
+export const companionHeight = toRem(32);
+export const coarseCompanionHeight = `max(${MIN_TARGET}, ${companionHeight})`;
+export const FieldCompanion = style({
+  selectors: { '&&&': { minBlockSize: companionHeight } },
+  '@media': {
+    '(pointer: coarse)': { selectors: { '&&&': { minBlockSize: coarseCompanionHeight } } },
+  },
+});
 const inputStartPadding = createVar();
 const inputEndPadding = createVar();
 export const TextInput = style({

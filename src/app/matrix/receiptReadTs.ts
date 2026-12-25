@@ -117,9 +117,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
   };
   const stopTargets = onThreadReceiptTargetsChange(userId, (roomId) => {
     const room = mx.getRoom(roomId);
-    if (!room) return;
-    namedEventsOf(room).version += 1;
-    proofHydrated.get(mx)?.forEach((notify) => notify(roomId));
+    if (room) readBoundaryChanged(mx, room);
   });
   mx.prependListener(RoomEvent.Receipt, onReceipt);
   mx.prependListener(ClientEvent.Event, observe);
@@ -159,6 +157,29 @@ export const onReceiptProofHydrated = (mx: MatrixClient, notify: (roomId: string
     unbindClose();
     unsubscribe();
   };
+};
+
+const readBoundaryChanged = (mx: MatrixClient, room: Room) => {
+  namedEventsOf(room).version += 1;
+  proofHydrated.get(mx)?.forEach((notify) => notify(room.roomId));
+};
+
+// The SDK keeps the local echo of a thread receipt even when its request fails.
+const failedThreadReceipts = new WeakMap<Room, Set<string>>();
+
+/** Stops a failed thread receipt's local echo from reading the thread, until it is sent again. */
+export const setThreadReceiptFailed = (
+  mx: MatrixClient,
+  room: Room,
+  eventId: string,
+  failed: boolean
+) => {
+  const ids = failedThreadReceipts.get(room) ?? new Set<string>();
+  if (ids.has(eventId) === failed) return;
+  if (failed) ids.add(eventId);
+  else ids.delete(eventId);
+  failedThreadReceipts.set(room, ids);
+  readBoundaryChanged(mx, room);
 };
 
 /** Capture evidence brought by timeline events or local cache hydration, never by reads. */
@@ -333,6 +354,7 @@ export const threadedReceiptEventIds = (
     // An SDK synthetic receipt can mask the real receipt outside the loaded timeline.
     for (const realOnly of [false, true]) {
       const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
+      if (receipt && !realOnly && failedThreadReceipts.get(room)?.has(receipt.eventId)) continue;
       if (receipt && receipt.data?.thread_id === threadId) ids.add(receipt.eventId);
     }
   }

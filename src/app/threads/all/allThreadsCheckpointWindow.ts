@@ -122,7 +122,8 @@ export const readCheckpointWindow = async (
     roomId: string,
     room: Room,
     rows: AllThreadsFact[],
-    previews: (id: string) => boolean
+    previews: (id: string) => boolean,
+    mode: 'background' | 'interactive'
   ) => {
     if (signal?.aborted || !rows.length) return;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
@@ -139,7 +140,9 @@ export const readCheckpointWindow = async (
               id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
             )
           : [fact.id]),
-      ])
+      ]),
+      undefined,
+      mode
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
       incomplete.add(roomId);
@@ -215,7 +218,7 @@ export const readCheckpointWindow = async (
       const rows = [...facts(roomId)].filter(
         ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)
       );
-      return read(roomId, room, rows, previews);
+      return read(roomId, room, rows, previews, 'interactive');
     })
   );
   // A committed encrypted search hydrates offscreen rows in idle batches.
@@ -231,7 +234,7 @@ export const readCheckpointWindow = async (
         await yieldMacrotask().then(() => waitForInteractionIdle(signal));
         if (signal.aborted) return { events: restored };
         // eslint-disable-next-line no-await-in-loop
-        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true);
+        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true, 'background');
       }
       if (!incomplete.has(roomId)) searched.add(roomId);
     }

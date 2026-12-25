@@ -62,7 +62,7 @@ export type CompactRoomViewProps = {
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**
-   * Set while the cards show in sections (Needs you, Working, Later, Quiet and Done, each folding
+   * Set while the cards show in sections (Open, Working, Later, Quiet and Done, each folding
    * own): the snooze clock the list was filtered at (`useThreadIndex`'s `snoozeNow`), which the
    * sections classify at too, so they show what the selected tab does.
    */

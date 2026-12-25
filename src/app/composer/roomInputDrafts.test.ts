@@ -2,7 +2,6 @@ import { createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearRoomInputDrafts,
-  composerOfferAtom,
   composerReplyDraftAtom,
   composerUploadItemsAtom,
   pendingVoiceSendDraftAtom,
@@ -18,6 +17,7 @@ import {
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
+import { composerOfferAtom } from './uploadDraftOffers';
 import { confirmedVoiceThreadId } from './RoomInputExtensions';
 import * as mediaCompressionJobs from './mediaCompressionJobs';
 

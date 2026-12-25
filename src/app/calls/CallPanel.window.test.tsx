@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, createStore, useAtomValue } from 'jotai';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { IconButton } from 'folds';
 import { MemoryRouter } from 'react-router-dom';
@@ -44,7 +44,11 @@ import {
 
 const USER = '@me:panel.test';
 const room = { roomId: '!standup:panel.test', getJoinedMemberCount: () => 5 } as Room;
-const callRoom = { roomId: '!agent-call:panel.test', getJoinedMemberCount: () => 2 } as Room;
+const callRoom = {
+  roomId: '!agent-call:panel.test',
+  getJoinedMemberCount: () => 2,
+  hasEncryptionStateEvent: () => false,
+} as Room;
 
 const calls = vi.hoisted(() => ({
   active: undefined as ActiveCall | undefined,
@@ -107,15 +111,18 @@ vi.mock('./callStore', async (importOriginal) => ({
 vi.mock('./CallControls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./CallControls')>()),
   DeviceControl: ({
+    cameraDisabled,
     chosen,
     onChoose,
   }: {
+    cameraDisabled?: boolean;
     chosen: CallDevices;
     onChoose: (kind: CallDeviceKind, deviceId: string) => void;
   }) => (
     <button
       type="button"
       aria-label="Settings"
+      data-camera-disabled={cameraDisabled || undefined}
       data-microphone={chosen.audioinput}
       onClick={() => onChoose('audioinput', 'second-mic')}
     />
@@ -167,6 +174,10 @@ const dismissNativeScreenShareStatus = vi.fn();
 const dismissStoppedInput = vi.fn();
 const callMethods = {
   setLiveDesktop: vi.fn(),
+  stopAgentVisualShare: vi.fn(),
+  startAgentCamera: vi.fn(async () => undefined),
+  startAgentScreenShare: vi.fn(async () => undefined),
+  subscribe: () => () => undefined,
   setMicrophone,
   setCamera,
   setScreenShare,
@@ -685,6 +696,7 @@ describe('the control bar', () => {
       ...calls.state!,
       screenShare: true,
       copilotShare: share,
+      visualSource: 'window',
       liveDesktop: { state: 'connecting', shareId: share.shareId },
     };
     const { rerender } = renderPanel();
@@ -722,6 +734,7 @@ describe('the control bar', () => {
       ...calls.state!,
       screenShare: true,
       copilotShare: share,
+      visualSource: 'window',
       liveDesktop: { state: 'on', shareId: share.shareId },
     };
     const bar = frame(true);
@@ -748,6 +761,7 @@ describe('the control bar', () => {
       ...calls.state!,
       screenShare: true,
       copilotShare: share,
+      visualSource: 'window',
       liveDesktop: { state: 'on', shareId: share.shareId },
     };
     const { rerender } = renderPanel();
@@ -773,7 +787,12 @@ describe('the control bar', () => {
     try {
       const { rerender } = renderPanel();
       expect(button('Allow live desktop actions')).toBeNull();
-      calls.state = { ...calls.state!, screenShare: true, copilotShare: share };
+      calls.state = {
+        ...calls.state!,
+        screenShare: true,
+        copilotShare: share,
+        visualSource: 'window',
+      };
       rerender(panel());
       expect(request).toHaveBeenCalledWith({
         kind: 'eligible',
@@ -821,6 +840,116 @@ describe('the control bar', () => {
     }
   });
 
+  it('opens a separate OpenAI consent sheet from Camera in an eligible private call', () => {
+    agentCall({ roomId: room.roomId });
+    const { rerender } = renderPanel();
+    press('Start Camera');
+    expect(screen.queryByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeNull();
+    calls.state = { ...calls.state!, agentCameraAvailable: true };
+    rerender(panel());
+    const start = screen.getByRole('button', { name: 'Start Camera' });
+    start.focus();
+    fireEvent.click(start);
+    expect(screen.getByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeTruthy();
+    expect(screen.getByText(/The call server can see what you share/)).toBeTruthy();
+    expect(setCamera).not.toHaveBeenCalled();
+    expect(callMethods.startAgentCamera).not.toHaveBeenCalled();
+    press('Share camera');
+    expect(callMethods.startAgentCamera).toHaveBeenCalledWith(expect.any(MouseEvent));
+    expect(screen.queryByRole('dialog', { name: 'Share camera with OpenAI?' })).toBeNull();
+  });
+
+  it.each([false, true])(
+    'keeps iPad camera consent and chooser scoped to bridge present: %s',
+    (native) => {
+      support.inAppOnly = true;
+      support.nativeShares = native;
+      agentCall({ roomId: room.roomId });
+      calls.state = { ...calls.state!, agentCameraAvailable: true };
+      renderPanel();
+      expect(
+        screen.getByRole('button', { name: 'Settings' }).hasAttribute('data-camera-disabled')
+      ).toBe(native);
+      press('Start Camera');
+      const consent = screen.getByRole('dialog', { name: 'Share camera with OpenAI?' });
+      if (native) {
+        expect(within(consent).getByRole('button', { name: 'Share front camera' })).toBeTruthy();
+        expect(
+          within(consent).getByText(/automatically resume when available in this call/)
+        ).toBeTruthy();
+      }
+      press(native ? 'Share rear camera' : 'Share camera');
+      expect(callMethods.startAgentCamera).toHaveBeenCalledWith(
+        expect.any(MouseEvent),
+        ...(native ? ['environment'] : [])
+      );
+      expect(button('Share with @mindroom_helper:panel.test')).toBeTruthy();
+    }
+  );
+
+  it('hands the camera Stop affordance back to account chrome when the docked panel folds', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      copilotShare: share,
+      visualSource: 'camera',
+      visualMode: 'openai_live_video',
+    };
+    store.set(callPanelRoomAtom, room.roomId);
+    const setLayout = vi.fn();
+    const docked = (layout: PanelFrame['layout']) => (
+      <PanelFrameProvider value={{ label: 'Call', layout, setLayout }}>
+        {panel()}
+      </PanelFrameProvider>
+    );
+    const hasVisibleStop = () =>
+      screen.getByTestId('call-panel').hasAttribute('data-call-visual-controls');
+    const { rerender } = render(docked('beside'));
+    expect(hasVisibleStop()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Stop Camera' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Call to the edge' }));
+    expect(setLayout).toHaveBeenCalledWith('folded');
+    rerender(docked('folded'));
+    expect(hasVisibleStop()).toBe(false);
+    expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
+    expect(callMethods.stopAgentVisualShare).not.toHaveBeenCalled();
+    rerender(docked('beside'));
+    expect(hasVisibleStop()).toBe(true);
+  });
+
+  it('keeps the camera menu choice disabled during startup and available after confirmation', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, visualSource: 'camera', copilotStatus: 'selecting' };
+    const { rerender } = renderPanel();
+    expect(button('Settings')?.getAttribute('data-camera-disabled')).toBe('true');
+    calls.state = { ...calls.state, copilotStatus: 'publishing' };
+    rerender(panel());
+    expect(button('Settings')?.getAttribute('data-camera-disabled')).toBe('true');
+    calls.state = { ...calls.state, copilotStatus: undefined, copilotShare: share };
+    rerender(panel());
+    expect(button('Settings')?.hasAttribute('data-camera-disabled')).toBe(false);
+  });
+
+  it('names the whole display in both views, without offering desktop control', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = {
+      ...calls.state!,
+      copilotShare: share,
+      screenShare: true,
+      visualSource: 'display',
+      visualMode: 'openai_live_video',
+    };
+    const { rerender } = renderPanel();
+    expect(screen.getByText('OpenAI live view: whole display')).toBeTruthy();
+    expect(button('Allow live desktop actions')).toBeNull();
+    rerender(panel({ frame: frame(true) }));
+    expect(screen.getByText('whole display').getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByText('OpenAI live view: whole display')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Screenshare' }));
+    expect(setScreenShare).toHaveBeenLastCalledWith(false);
+    expect(document.activeElement).toBe(document.querySelector('[data-call-window-handle]'));
+  });
+
   it('distinguishes cancellation, Stop during startup and missing Screen Recording', () => {
     agentCall({ roomId: room.roomId });
     calls.state = { ...calls.state!, copilotStatus: 'selecting' };
@@ -842,15 +971,15 @@ describe('the control bar', () => {
     expect(button('Open System Settings')).toBeTruthy();
     calls.state = { ...calls.state, copilotStatus: 'no-windows' };
     rerender(panel());
-    expect(screen.getByText(/TextEdit on this desktop/)).toBeTruthy();
+    expect(screen.getByText(/No windows or displays are available/)).toBeTruthy();
     expect(button('Open System Settings')).toBeNull();
     calls.state = { ...calls.state, copilotStatus: 'unverified' };
     rerender(panel());
-    expect(screen.getByText(/password fields and close protected windows/)).toBeTruthy();
+    expect(screen.getByText(/Close system authentication/)).toBeTruthy();
     expect(screen.queryByText(/TextEdit/)).toBeNull();
     calls.state = { ...calls.state, copilotStatus: 'agent' };
     rerender(panel());
-    expect(screen.getByText(/verify screen sharing with the agent/)).toBeTruthy();
+    expect(screen.getByText(/verify sharing with the agent/)).toBeTruthy();
     calls.state = { ...calls.state, copilotStatus: 'unavailable' };
     rerender(panel());
     expect(screen.getByText(/a private call with the agent/)).toBeTruthy();
@@ -1170,11 +1299,47 @@ describe('the shortcut to the call view', () => {
     }
   );
 
+  it('unfolds the docked panel from its tab and goes to its title', () => {
+    // A panel open on the call to join has no call on, so no call button in the rail.
+    store.set(callPanelRoomAtom, room.roomId);
+    function Docked() {
+      const [layout, setLayout] = useState<PanelFrame['layout']>('folded');
+      return (
+        <PanelFrameProvider value={{ label: 'Call', layout, setLayout }}>
+          {/* The panel's box hides its folded content (PanelFrame.css.ts). */}
+          <div data-testid="box" inert={layout === 'folded'}>
+            {panel()}
+          </div>
+        </PanelFrameProvider>
+      );
+    }
+    render(<Docked />);
+    typing();
+    expect(goToCall()).toBe(true);
+    expect(screen.getByTestId('box').hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Standup' }));
+    expect(store.get(focusHandOffAtom)).toBeUndefined();
+  });
+
+  it("goes to a view on screen as it is, before the rail's call button", () => {
+    roomCall([me, person('@ana:panel.test')]);
+    const bar = { x: 600, y: 704, width: 400, height: 56 };
+    store.set(getCallWindowSettingsAtom(USER), { mode: 'floating', rect: bar });
+    renderInWindow();
+    renderRail();
+    typing();
+    expect(goToCall()).toBe(true);
+    expect(screen.getByTestId('call-window').hasAttribute('data-bar')).toBe(true);
+    expect(document.activeElement).toBe(
+      screen.getByRole('group', { name: 'Move minimized call window' })
+    );
+  });
+
   it('leaves the key to the browser while no call view shows, or when it cannot take the focus', () => {
     roomCall([me, person('@ana:panel.test')]);
     expect(hasShortcutHandler('callView')).toBe(false);
 
-    // The docked panel folded to its tab at the room's edge shows nothing to focus.
+    // A title that cannot take the focus, as in an inert page.
     renderPanel();
     const title = screen.getByRole('heading', { name: 'Standup' });
     vi.spyOn(title, 'focus').mockImplementation(() => undefined);
@@ -1270,6 +1435,33 @@ describe('the minimized bar', () => {
     expect(inFrame.expand).toHaveBeenCalledOnce();
     fireEvent.click(within(bar).getByRole('button', { name: 'Close call view' }));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows a short paused camera status in the minimized bar and keeps Stop working', () => {
+    agentCall({ roomId: room.roomId });
+    calls.state = { ...calls.state!, visualSource: 'camera', copilotStatus: 'camera-paused' };
+    store.set(getCallWindowSettingsAtom(USER), {
+      mode: 'floating',
+      rect: { x: 600, y: 240, width: 340, height: 480 },
+    });
+    renderInWindow();
+    press('Minimize');
+
+    const bar = screen.getByRole('group', { name: 'Move minimized call window' });
+    const fullStatus = 'Camera paused. It will resume when available.';
+    expect(within(bar).getByText('camera')).toBeTruthy();
+    expect(within(bar).getByText('Paused').closest('[aria-live="polite"]')).not.toBeNull();
+    expect(within(bar).getByText(fullStatus).closest('[aria-live="polite"]')).not.toBeNull();
+    const stop = within(bar).getByRole('button', { name: 'Stop Camera' });
+    stop.focus();
+    fireEvent.click(stop);
+    expect(setScreenShare).toHaveBeenCalledExactlyOnceWith(false);
+    expect(document.activeElement).toBe(bar);
+
+    press('Expand');
+    expect(screen.getByText(fullStatus).closest('[role="status"]')).not.toBeNull();
+    press('Stop Camera');
+    expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
   });
 
   it('shows no list of faces to someone alone in the call', () => {
@@ -1592,6 +1784,7 @@ describe('in-app screen share and stopped-device notices', () => {
       body: 'Everything on your screen, including notifications and other apps, will be visible to the call.',
       caption: 'Tap the button above, then tap Start Broadcast.',
       cancel: 'Cancel',
+      retry: 'Share again',
     };
     support.inAppOnly = true;
     support.webShares = true;
@@ -1648,28 +1841,56 @@ describe('in-app screen share and stopped-device notices', () => {
     expect(setNativeScreenShare).toHaveBeenCalledWith(false);
   });
 
-  it('omits native whole-screen share controls on MindRoom agent calls even when native sharing is available', () => {
-    support.inAppOnly = true;
-    support.webShares = true;
-    support.nativeShares = true;
-    agentCall({ roomId: room.roomId });
-    const { rerender } = renderPanel();
+  it.each(['Desktop', 'Mobile'] as const)(
+    'requires separate iOS screen consent on %s, with disclosure and Stop',
+    (size) => {
+      support.inAppOnly = true;
+      support.webShares = true;
+      support.nativeShares = true;
+      agentCall({ roomId: room.roomId });
+      const { rerender } = renderPanel({ size });
+      const name = 'Share with @mindroom_helper:panel.test';
+      press(name);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(setScreenShare).not.toHaveBeenCalled();
 
-    // Agent calls never use either the web or native iOS capture path.
-    expect(button('Share entire screen')).toBeNull();
-    expect(button('Start Screenshare')).toBeNull();
-    expect(button('Share this app')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Share with @mindroom_helper:panel.test' }));
-    expect(setScreenShare).toHaveBeenCalledWith(true);
-    expect(setNativeScreenShare).not.toHaveBeenCalled();
+      calls.state = { ...calls.state!, agentScreenAvailable: true };
+      rerender(panel({ size }));
+      const opener = screen.getByRole('button', { name });
+      opener.focus();
+      press(name);
+      const consent = screen.getByRole('dialog', { name: 'Show your screen to OpenAI?' });
+      expect(within(consent).getByText(/OpenAI can see other apps and notifications/)).toBeTruthy();
+      expect(within(consent).getByText(/The call server can see what you share/)).toBeTruthy();
+      expect(within(consent).getByRole('button', { name: 'Share this app' })).toBeTruthy();
+      fireEvent.click(within(consent).getByRole('button', { name: 'Cancel' }));
+      expect(callMethods.startAgentScreenShare).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(opener);
 
-    // With web sharing unavailable, renders no native screen-share button at all.
-    support.webShares = false;
-    rerender(panel());
-    expect(button('Share entire screen')).toBeNull();
-    expect(button('Share this app')).toBeNull();
-    expect(button('Start Screenshare')).toBeNull();
-  });
+      press(name);
+      press('Share entire screen');
+      expect(callMethods.startAgentScreenShare).toHaveBeenCalledWith(
+        'ios_screen',
+        expect.anything(),
+        expect.objectContaining({ body: expect.stringContaining('OpenAI') })
+      );
+      expect(setNativeScreenShare).not.toHaveBeenCalled();
+      calls.state = {
+        ...calls.state,
+        agentScreenAvailable: false,
+        visualSource: 'ios_screen',
+        copilotStatus: 'publishing',
+      };
+      rerender(panel({ size }));
+      const notice = screen.getByText(/Connecting.*entire screen/i).closest('[role="status"]');
+      expect(notice).not.toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop sharing entire screen' });
+      expect(notice?.contains(stop)).toBe(true);
+      expect(stop.textContent).toContain('Stop sharing entire screen');
+      fireEvent.click(stop);
+      expect(callMethods.stopAgentVisualShare).toHaveBeenCalledOnce();
+    }
+  );
 
   it('renders localized native screen-share status notices with dismiss only when not connecting', () => {
     roomCall([me, person('@bob:panel.test')]);

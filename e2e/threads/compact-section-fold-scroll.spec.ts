@@ -168,7 +168,7 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
   const top = await position(view, 0);
   await toggle('needsYou', top, false, COUNTS.working);
   const topFolded = await position(view, 10);
-  near(topFolded.top, 10, 'start slightly scrolled with Needs you folded');
+  near(topFolded.top, 10, 'start slightly scrolled with Open folded');
   await shot('top-before-unfold');
   const topOpen = await toggle('needsYou', topFolded, true, ACTIVE);
   await shot('top-after-unfold');
@@ -198,6 +198,9 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
   const clamped = await toggle('later', inside, false, ACTIVE);
   near(clamped.top, clamped.end, 'folding clamps to the true bottom');
   expect(clamped.later && clamped.done, 'both folded headers are unobscured').toBeTruthy();
+  await expect(header('later', false)).toHaveCSS('height', '44px');
+  await expect(header('done', false)).toHaveCSS('height', '44px');
+  near(clamped.doneTop - clamped.laterTop, 44, 'consecutive folded headers use one hit row each');
 
   await toggle('done', clamped, true, ACTIVE + COUNTS.done);
   const middle = await position(view, 'middle');

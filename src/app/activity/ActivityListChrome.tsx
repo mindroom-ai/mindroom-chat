@@ -51,8 +51,9 @@ export function ActivityListHeader({
   onExpand,
 }: ActivityListHeaderProps) {
   const { t } = useTranslation();
+  const showUnread = !isSupplementalView(view);
   return (
-    <div className={css.Header}>
+    <div className={classNames(css.Header, showUnread && css.HeaderWithUnread)}>
       {/* The sheet's own header names it already. */}
       {variant === 'sheet' ? (
         <span className={css.Grow} />
@@ -61,7 +62,7 @@ export function ActivityListHeader({
           {t('activity.title')}
         </Text>
       )}
-      {!isSupplementalView(view) && (
+      {showUnread && (
         <>
           {/* The label names the switch and toggles it too; its title says what it does. */}
           <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>

@@ -317,6 +317,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         timelineRevision: current.timelineRevision + 1,
         ...confirmedBackwardPatch(result.confirmedBackwardStart, backwardStart),
         unbackedBackwardGap: !result.confirmedBackwardStart && current.unbackedBackwardGap,
+        // These pages reach past the gap. Older ones load under the root again.
+        cacheCoverage: current.cacheCoverage && {
+          ...current.cacheCoverage,
+          hasSyncGap: current.cacheCoverage.hasSyncGap && result.pageFailed,
+        },
         tailLoaded: true,
       }));
       return true;
@@ -403,6 +408,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const debugTraceId =
           ports.debugTraceId ?? createTimelineDebugTrace('thread-open', openRoute.roomId, threadId);
         const runtime = { ...ports, debugTraceId };
+        const reopeningThread = runtimeRef.current !== undefined;
         runtimeRef.current = runtime;
         const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
@@ -494,9 +500,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           },
         });
         const resetForOpen = () => reset(firstPaint.held, true);
-        // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
-        // state is not part of the click and can render without blocking the slide.
-        if (firstPaint.held) resetForOpen();
+        // A held paint is urgent: partial rows must not flash. So is a reopen, whose rows are on
+        // screen: the virtualizer takes its options during render, so row sizes that arrive during
+        // a sliced render of the shorter list go to the wrong rows. A fresh open changes no rows
+        // and can render without blocking the slide.
+        if (firstPaint.held || reopeningThread) resetForOpen();
         else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
         const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
@@ -516,9 +524,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const cacheCompleteForWindow = () =>
           cacheComplete && cacheRoomWindow === room.getLiveTimeline() && cacheCoversThreadLength();
         let hydratedPage: HydratedThreadCachePage | undefined;
+        let readCoverage: ThreadCacheCoverage | null | undefined;
         let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
-          threadSeedHasGap(room, threadId, readRows(), hydratedPage?.cacheCoverage);
+          threadSeedHasGap(room, threadId, readRows(), readCoverage);
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -552,6 +561,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 : 0;
               cacheComplete = complete;
               const coverage = hydratedPage?.cacheCoverage;
+              readCoverage = coverage ?? null;
               const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
               const cacheBackwardGap = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
@@ -587,7 +597,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
           }).then((page) => {
             settledCachePage = page;
-            if (cacheCompleteForWindow()) firstPaint.ready();
+            if (cacheCompleteForWindow() || !missingKnownReplies()) firstPaint.ready();
           });
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
@@ -764,6 +774,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 render: { ...render, append: appendOpenRows },
                 beginCacheWrite: () => persistThreadEventCache,
               });
+              firstPaint.ready();
               if (!isCurrentThreadOpen()) return;
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -952,7 +963,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           openInFlight &&
           !backwardBoundaryConfirmed &&
           !loadError &&
-          !(thread && hasLoadedFirstThreadPage(thread)),
+          (!!state.cacheCoverage?.hasSyncGap || !(thread && hasLoadedFirstThreadPage(thread))),
       },
     },
     commands,

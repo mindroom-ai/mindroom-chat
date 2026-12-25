@@ -22,6 +22,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import { THREAD_NAV_CATEGORY_ID } from './ThreadNavCategory';
+import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { LiveThreadsDock } from './LiveThreadsDock';
 import {
   clearRecentlyOpenedPanelHeightStore,
@@ -102,20 +103,17 @@ vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => unde
 vi.mock('./ThreadNavItem', () => ({
   ThreadNavItem: ({
     entry,
-    pinned,
-    onTogglePin,
     rootFallback,
-  }: {
-    entry: CrossRoomThreadIndexEntry;
-    pinned: boolean;
-    onTogglePin: () => void;
-    rootFallback: string;
-  }) =>
+    waitingKind,
+  }: Pick<LiveThreadWorkflowRow, 'entry' | 'waitingKind'> & { rootFallback: string }) =>
     React.createElement(
       'div',
-      { 'data-thread-key': entry.key, 'data-pinned': pinned, 'data-root-fallback': rootFallback },
-      entry.summaryText,
-      React.createElement('button', { 'aria-label': `pin-${entry.key}`, onClick: onTogglePin })
+      {
+        'data-thread-key': entry.key,
+        'data-root-fallback': rootFallback,
+        'data-waiting': waitingKind,
+      },
+      entry.summaryText
     ),
 }));
 vi.mock('./threadNav.css', () => ({
@@ -307,12 +305,16 @@ describe('LiveThreadsDock', () => {
     expect(renderer!.root.findAllByProps({ 'aria-label': 'For me' })).toHaveLength(0);
   });
 
-  it('moves a pinned thread above newer activity', async () => {
+  const pinOlder = () =>
+    store.set(makeThreadSidebarPreferencesAtom(USER_ID), {
+      type: 'TOGGLE_PIN',
+      threadKey: older.key,
+    });
+
+  it('moves a pinned thread above newer activity', () => {
     renderCategory();
 
-    await act(() =>
-      renderer!.root.findByProps({ 'aria-label': `pin-${older.key}` }).props.onClick()
-    );
+    act(pinOlder);
 
     expect(
       renderer!.root
@@ -321,11 +323,9 @@ describe('LiveThreadsDock', () => {
     ).toEqual([older.key, newer.key]);
   });
 
-  it('hides archived threads and restores their pin preference', async () => {
+  it('hides archived threads and restores their pin preference', () => {
     renderCategory();
-    await act(() =>
-      renderer!.root.findByProps({ 'aria-label': `pin-${older.key}` }).props.onClick()
-    );
+    act(pinOlder);
     act(() => store.set(archivedRoomsAtom, new Set([older.roomId])));
     const visibleKeys = () =>
       renderer!.root
@@ -404,7 +404,7 @@ describe('LiveThreadsDock', () => {
     expect(group.getAttribute('aria-pressed')).toBe('true');
     const workingId = makeNavCategoryId('mindroom', 'threads', 'working');
     const workingHeading = screen.getByRole('button', { name: 'Working · 1' });
-    expect(screen.getByRole('button', { name: 'Needs you · 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open · 1' })).toBeTruthy();
     expect(threadKeys()).toEqual([older.key, working.key]);
 
     fireEvent.click(workingHeading);
@@ -417,11 +417,14 @@ describe('LiveThreadsDock', () => {
 
     expect(saved()).toMatchObject({ v: 1, layout: 'recent' });
     expect(group.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByRole('button', { name: 'Needs you · 1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open · 1' })).toBeNull();
     expect(threadKeys()).toEqual([newer.key, older.key]);
   });
 
   it.each(['recent', 'sections'])('filters the %s layout with For me', (layout) => {
+    readSignals.mockImplementation((_room, entry) =>
+      (entry as CrossRoomThreadIndexEntry).key === newer.key ? { pendingApproval: {} } : undefined
+    );
     store.set(crossRoomThreadIndexAtom, {
       ...store.get(crossRoomThreadIndexAtom),
       entries: new Map([
@@ -437,12 +440,12 @@ describe('LiveThreadsDock', () => {
 
     expect(forMe.getAttribute('aria-pressed')).toBe('true');
     expect(group.getAttribute('aria-pressed')).toBe(String(grouped));
-    expect(screen.getByText(older.summaryText)).toBeTruthy();
+    expect(screen.getByText(older.summaryText).hasAttribute('data-waiting')).toBe(false);
     expect(screen.queryByText(newer.summaryText)).toBeNull();
-    if (grouped) expect(screen.getByRole('button', { name: 'Needs you · 1' })).toBeTruthy();
+    if (grouped) expect(screen.getByRole('button', { name: 'Open · 1' })).toBeTruthy();
     fireEvent.click(forMe);
     expect(forMe.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByText(newer.summaryText)).toBeTruthy();
+    expect(screen.getByText(newer.summaryText).getAttribute('data-waiting')).toBe('approval');
   });
 
   it('keeps a pinned uninvolved thread visible with For me on', () => {
@@ -610,7 +613,7 @@ describe('LiveThreadsDock', () => {
     expect(screen.getByText(thread.summaryText)).toBeTruthy();
   });
 
-  it('keeps the outside Needs you link visible when open or collapsed, with reactive counts', () => {
+  it('keeps the Open elsewhere link visible when open or collapsed, with reactive counts', () => {
     const focused = '!space:example.org';
     store.set(roomToParentsAtom, {
       type: 'INITIALIZE',
@@ -633,12 +636,12 @@ describe('LiveThreadsDock', () => {
     render(categoryTree(makeClosedNavCategoriesAtom(USER_ID), focused));
     const list = screen.getByTestId('thread-nav-list');
     expect(within(list).queryByRole('link')).toBeNull();
-    expect(screen.getByRole('link', { name: /^Needs you elsewhere\s?60$/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /^Open elsewhere\s?60$/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Live threads' }));
-    expect(screen.getByText('Needs you: 1 · Working: 0')).toBeTruthy();
+    expect(screen.getByText('Open: 1 · Working: 0')).toBeTruthy();
     expect(screen.queryByTestId('thread-nav-list')).toBeNull();
     actDom(() => update(1));
-    const elsewhere = screen.getByRole('link', { name: /^Needs you elsewhere\s?1$/ });
+    const elsewhere = screen.getByRole('link', { name: /^Open elsewhere\s?1$/ });
     fireEvent.click(elsewhere);
     expect(decodeURIComponent(screen.getByTestId('location').textContent ?? '')).toBe(
       '/!space:example.org/threads?needsYouOutside=1'
@@ -663,7 +666,7 @@ describe('LiveThreadsDock', () => {
       });
     });
     expect(screen.queryByRole('separator')).toBeNull();
-    expect(screen.getByText('Needs you: 3 · Working: 0')).toBeTruthy();
+    expect(screen.getByText('Open: 3 · Working: 0')).toBeTruthy();
     account.userId = OTHER_ID;
     actDom(() => seedSidebarFolds(store, OTHER_ID));
     rerender(categoryTree(reopened));

@@ -95,6 +95,29 @@ function parse(args: unknown[]): LiveRequest | undefined {
   return undefined;
 }
 
+// This is the original live-control compatibility boundary, not a viewing allowlist.
+const CONTROL_WINDOWS = new Set([
+  'com.apple.TextEdit',
+  'com.apple.Preview',
+  'com.apple.iWork.Pages',
+  'com.apple.iWork.Keynote',
+  'com.apple.iWork.Numbers',
+  'com.apple.Notes',
+  'com.apple.dt.Xcode',
+  'com.apple.Safari',
+  'com.google.Chrome',
+  'org.mozilla.firefox',
+  'com.microsoft.edgemac',
+  'com.microsoft.VSCode',
+  'com.microsoft.Word',
+  'com.microsoft.Excel',
+  'com.microsoft.Powerpoint',
+  'com.figma.Desktop',
+  'md.obsidian',
+  'org.libreoffice.script',
+  'com.sublimetext.4',
+]);
+
 // Live input currently requires PID routing. Even computer scope cannot make a display actionable.
 function selectedWindow(
   { bridge, capture }: Options,
@@ -103,8 +126,11 @@ function selectedWindow(
 ) {
   if (!bridge.supportsLiveDesktop?.()) return undefined;
   const current = capture.getCopilotCapture(owner);
-  return current?.shareId === shareId && current.source.kind === 'window'
-    ? current.source
+  const source = current?.source;
+  return current?.shareId === shareId &&
+    source?.kind === 'window' &&
+    CONTROL_WINDOWS.has(source.appId)
+    ? source
     : undefined;
 }
 

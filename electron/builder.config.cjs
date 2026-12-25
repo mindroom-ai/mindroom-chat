@@ -81,7 +81,7 @@ module.exports = {
       NSMicrophoneUsageDescription:
         'MindRoom uses the microphone for voice messages, voice calls, and meetings you choose to transcribe.',
       NSCameraUsageDescription:
-        'MindRoom needs camera access to capture photos and videos to send in chats.',
+        'MindRoom needs camera access to capture photos and videos to send in chats. You can also choose to share live video in calls.',
       NSLocalNetworkUsageDescription: 'MindRoom needs to connect to your local Matrix homeserver.',
       NSAudioCaptureUsageDescription:
         'MindRoom uses audio capture for screen sharing and app audio in meetings you choose to transcribe.',

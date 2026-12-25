@@ -4,7 +4,7 @@ MindRoom Chat is a single-page React app that talks to a Matrix homeserver throu
 
 ## Stack
 
-React 19.3, TypeScript 5.4 and Vite 5.4; vanilla-extract for styles (`*.css.ts`) and the folds component library; jotai for UI state, TanStack Query for server reads, React Router 6, Slate for the composer, i18next for translations; `matrix-js-sdk` 45.1 with its Rust crypto (`@matrix-org/matrix-sdk-crypto-wasm`); `livekit-client` for calls; Workbox for the service worker; Capacitor 9 for the iOS and Android shells. Versions are pinned in `package.json`, and `patches/` holds patch-package fixes to some of them (`matrix-js-sdk`, `folds` and others), applied by `npm ci`.
+React 19.3, TypeScript 5.4 and Vite 5.4; vanilla-extract for styles (`*.css.ts`) and the folds component library; jotai for UI state, TanStack Query for server reads, React Router 6, Slate for the composer, i18next for translations; `matrix-js-sdk` 45.4 with its Rust crypto (`@matrix-org/matrix-sdk-crypto-wasm`); `livekit-client` for calls; Workbox for the service worker; Capacitor 9 for the iOS and Android shells. Versions are pinned in `package.json`, and `patches/` holds patch-package fixes to some of them (`matrix-js-sdk`, `folds` and others), applied by `npm ci`.
 
 ## How the app starts
 
@@ -100,6 +100,10 @@ Space Threads and All threads combine live discoveries with summaries from the s
 Compact and Space insert missing summaries from server listings and standalone roots. A first listing can promote a standalone under the same key, retaining a newer root edit. Neither view replaces an indexed thread with its local record. Space adds missing cards to its live list. Even a live stub owns its count, preview and signals. Neither a listing omission nor viewport or search hydration in Space changes a shared summary. Only All refreshes summaries from its ordinary live records. As before, these can include SDK cache replays before a new listing arrives. Synced edits and durable event removal still apply independently of discovery. The reply counter retains the time but not the event ID of an already subtracted latest reply so durable removal cannot subtract it twice.
 
 Event copies and detached relations use the same revision resolver. Only actual history loaders adopt SDK roots or establish downloaded coverage. The sidebar index stays independent. Title notices retain their own store.
+
+The SDK disconnects a thread from its room only when it unregisters that exact model.
+The room drops a thread lookup hint as soon as its owner loses the event ID.
+The reply-count watcher releases its timeline subscription on Delete and only rebinds to a registered model, so a thread deleted before the first list load can still be reused.
 
 The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases. Space and All reproject conflicting stored winners and start saving a newly discovered listing in the same commit as its cards, before the timer for later changes. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.
 

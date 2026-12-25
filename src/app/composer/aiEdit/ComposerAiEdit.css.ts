@@ -1,7 +1,8 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ButtonFace } from '../../ui/kit/Button.css';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
-import { touchTarget } from '../../ui/styles/touchTarget';
+import { MIN_TARGET, touchTarget } from '../../ui/styles/touchTarget';
 
 export const Anchor = style({ position: 'relative' });
 export const Docked = style({
@@ -26,8 +27,9 @@ export const FloatingPill = style([
     flexWrap: 'wrap',
     alignItems: 'center',
     columnGap: toRem(2),
-    rowGap: toRem(16),
+    rowGap: toRem(4),
     padding: 4,
+    '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
     borderRadius: config.radii.Pill,
     userSelect: 'none',
     WebkitUserSelect: 'none',
@@ -53,20 +55,34 @@ export const SparkleIcon = style({
   flexShrink: 0,
 });
 
-export const ActionButton = style({
-  flexShrink: 0,
+export const ActionButton = style({ flexShrink: 0 });
+const actionFaceBlock = toRem(28);
+globalStyle(`${FloatingPill} ${ActionButton} > ${ButtonFace}`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: actionFaceBlock, paddingInline: toRem(10) } },
+});
+
+// Only the phone selection menu has the divider; floating status and review keep their layout.
+const selectionMenu = `${PhoneSelection}:has(> ${Hairline})`;
+const actionMargin = `calc(${toRem(4)} - max(0px, (${MIN_TARGET} - ${actionFaceBlock}) / 2))`;
+const actionOverhang = `max(0px, -1 * ${actionMargin})`;
+globalStyle(selectionMenu, {
   '@media': {
     '(pointer: coarse)': {
-      selectors: { [`${FloatingPill} &&&`]: { minBlockSize: toRem(28) } },
+      // Reserve both overhangs between rows and keep the lower hit edge clear of the composer.
+      rowGap: `calc(max(4px, ${toRem(4)}) + 2 * ${actionOverhang})`,
+      insetBlockEnd: `calc(100% + ${config.space.S200} + ${actionOverhang})`,
+      // Keep single-row corners when more actions wrap inside the painted shell.
+      borderRadius: toRem(18),
     },
   },
+});
+globalStyle(`${selectionMenu} > ${ActionButton}`, {
+  '@media': { '(pointer: coarse)': { marginBlock: actionMargin } },
 });
 export const PresetChip = style([
   ActionButton,
   { '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(24) } } } } },
 ]);
-
-const touchRowGap = toRem(12);
 
 export const Prompt = style({
   display: 'grid',
@@ -105,7 +121,6 @@ export const Presets = style({
   alignItems: 'center',
   columnGap: toRem(6),
   rowGap: toRem(6),
-  '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
 });
 export const Scope = style({
   marginInlineStart: 'auto',
@@ -129,15 +144,6 @@ export const Actions = style({
   columnGap: toRem(4),
   rowGap: toRem(4),
   marginInlineStart: 'auto',
-  '@media': {
-    '(pointer: coarse)': {
-      rowGap: touchRowGap,
-      // Floating status actions use the same 28px height as the selection pill.
-      selectors: {
-        [`${FloatingPill} &`]: { rowGap: toRem(16) },
-      },
-    },
-  },
 });
 export const Status = style({
   display: 'inline-flex',

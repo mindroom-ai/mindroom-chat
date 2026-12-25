@@ -326,6 +326,8 @@ export const reconcileCachedThreadBackwardToken = (
   const cachedEarliestAnchor = getThreadCursorAnchor(page.events[0]);
   const threadTimelineAnchor = getEarliestLoadedReplyAnchor(threadEvents, threadId);
   if (
+    // The cached token lies before the gap: the SDK would skip the replies in it.
+    !page.cacheCoverage.hasSyncGap &&
     backwardToken !== undefined &&
     firstThreadTimeline.getBackwardPaginationTokenForCache() !== undefined &&
     cachedEarliestAnchor &&

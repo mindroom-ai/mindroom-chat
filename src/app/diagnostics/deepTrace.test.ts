@@ -106,6 +106,31 @@ describe('opt-in deep diagnostic trace', () => {
     );
   });
 
+  it('retains only allowlisted agent camera events and no error strings', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const names = [
+      'calls.agent_camera.interrupted',
+      'calls.agent_camera.recovered',
+      ...[
+        'binding_or_publication',
+        'hidden',
+        'input_error',
+        'peer_refusal',
+        'permission',
+        'stop',
+        'timeout',
+      ].map((reason) => `calls.agent_camera.stopped.${reason}`),
+    ];
+    for (const name of names) recordDeepTraceEvent(name, { error: 'synthetic input error' });
+    recordDeepTraceEvent('calls.agent_camera.stopped.unknown');
+    const events = (await readDeepTraceSnapshot()).events.filter(({ name }) =>
+      name.startsWith('calls.agent_camera.')
+    );
+    expect(events.map(({ name, data }) => [name, data])).toEqual(
+      names.map((name) => [name, undefined])
+    );
+  });
+
   it('stops capture immediately while retaining the bounded trace for export', async () => {
     await setDeepTraceEnabled(true, storage);
     recordDeepTraceEvent('test.before_disable');
@@ -519,26 +544,78 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
-  it('records whether a surface tap hit the live slide shield during a slide', async () => {
+  it('captures allowlisted keyboard evidence exactly once per event while enabled', async () => {
+    const editor = document.body.appendChild(document.createElement('textarea'));
+    editor.value = 'fixture editor text';
+    const emit = (type: string) =>
+      window.dispatchEvent(new CustomEvent(type, { detail: { keyboardHeight: 300, id: 42 } }));
+    const evidence = async () =>
+      (await readDeepTraceSnapshot()).events.filter(({ name }) => name.startsWith('keyboard.'));
+    try {
+      emit('keyboardWillShow');
+      expect(await evidence()).toEqual([]);
+      await setDeepTraceEnabled(true, storage);
+
+      editor.focus();
+      emit('keyboardWillShow');
+      emit('keyboardDidShow');
+      editor.blur();
+      emit('keyboardWillHide');
+      emit('keyboardDidHide');
+      recordDeepTraceEvent('keyboard.did_hide', {
+        layout_height: Infinity,
+        editor_focused: 'fixture',
+        id: 42,
+      });
+
+      await setDeepTraceEnabled(false, storage);
+      emit('keyboardDidShow');
+      await setDeepTraceEnabled(true, storage);
+      emit('keyboardDidHide');
+
+      const snapshot = (editorFocused: boolean) => ({
+        editor_focused: editorFocused,
+        layout_height: window.innerHeight,
+      });
+      expect((await evidence()).map(({ name, data }) => [name, data])).toEqual([
+        ['keyboard.will_show', snapshot(true)],
+        ['keyboard.did_show', snapshot(true)],
+        ['keyboard.will_hide', snapshot(false)],
+        ['keyboard.did_hide', snapshot(false)],
+        ['keyboard.did_hide', undefined],
+        ['keyboard.did_hide', snapshot(false)],
+      ]);
+    } finally {
+      editor.remove();
+    }
+  });
+
+  it('records focus and layout height alongside phone slide shield hits', async () => {
     await setDeepTraceEnabled(true, storage);
     const stage = document.createElement('div');
     stage.setAttribute('data-swipe-thread-stage', '');
     const shield = document.createElement('div');
     shield.setAttribute('data-swipe-hold-shield', '');
     const child = stage.appendChild(document.createElement('div'));
+    const editor = stage.appendChild(document.createElement('textarea'));
     stage.append(shield);
     document.body.append(stage);
     try {
+      editor.focus();
       shield.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       child.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       shield.remove();
+      editor.blur();
       child.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       const { events } = await readDeepTraceSnapshot();
-      expect(
-        events
-          .filter(({ name }) => name === 'interaction.pointer.surface.app')
-          .map(({ data }) => data?.phone_slide_shield_hit)
-      ).toEqual([true, false, undefined]);
+      const taps = events.filter(({ name }) => name === 'interaction.pointer.surface.app');
+      expect(taps.map(({ data }) => data?.phone_slide_shield_hit)).toEqual([
+        true,
+        false,
+        undefined,
+      ]);
+      expect(taps.map(({ data }) => data?.editor_focused)).toEqual([true, true, false]);
+      for (const { data } of taps) expect(data?.layout_height).toBe(window.innerHeight);
     } finally {
       stage.remove();
     }
@@ -613,9 +690,10 @@ describe('opt-in deep diagnostic trace', () => {
       });
       const { events } = await readDeepTraceSnapshot();
       const controls = events.filter(({ name }) => name === 'interaction.pointer.control.app');
+      const snapshot = { layout_height: window.innerHeight, editor_focused: false };
       expect(controls.map(({ data }) => data)).toEqual([
-        { hit_tag: 'caption', hit_role: 'region', pointer_count: 0 },
-        { hit_tag: 'other', hit_role: 'other', pointer_count: 0 },
+        { ...snapshot, hit_tag: 'caption', hit_role: 'region', pointer_count: 0 },
+        { ...snapshot, hit_tag: 'other', hit_role: 'other', pointer_count: 0 },
         { pointer_count: 1 },
       ]);
     } finally {

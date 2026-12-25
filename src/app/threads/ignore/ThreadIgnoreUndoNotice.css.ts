@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
 import { noticeCard, noticeCardOnPage } from '../../ui/noticeSlots.css';
 
@@ -9,6 +9,11 @@ export const Card = style({
   alignItems: 'center',
   gap: config.space.S200,
   maxInlineSize: toRem(640),
+});
+
+// Keep the message gap, but let the two native touch targets meet edge to edge.
+globalStyle(`${Card} > button + button`, {
+  '@media': { '(pointer: coarse)': { marginInlineStart: `calc(-1 * ${config.space.S200})` } },
 });
 
 export const Message = style({

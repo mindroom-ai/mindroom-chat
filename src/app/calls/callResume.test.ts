@@ -110,30 +110,33 @@ describe('resuming a call after a reload', () => {
     vi.unstubAllGlobals();
   });
 
-  it('takes up the call the previous page was in, once', () => {
-    const { mx } = clientWith();
-    rememberCallForResume(
-      mx,
-      activeCall(
-        { microphone: false, camera: true, devices: { audioinput: 'mic-2' } },
-        { kind: 'agent', agentUserId: '@mindroom_helper:calls.test', origin: { roomId: '!o' } }
-      ),
-      1_000
-    );
-    expect(takeCallResume(mx, 1_500)).toEqual({
-      userId: ME,
-      deviceId: DEVICE,
-      roomId: '!call:calls.test',
-      kind: 'agent',
-      agentUserId: '@mindroom_helper:calls.test',
-      origin: { roomId: '!o' },
-      microphone: false,
-      camera: true,
-      devices: { audioinput: 'mic-2' },
-      savedAt: 1_000,
-    });
-    expect(takeCallResume(mx, 1_500)).toBeUndefined();
-  });
+  it.each(['room', 'agent'] as const)(
+    'takes up the %s call once, preserving only human camera intent',
+    (kind) => {
+      const { mx } = clientWith();
+      rememberCallForResume(
+        mx,
+        activeCall(
+          { microphone: false, camera: true, devices: { audioinput: 'mic-2' } },
+          { kind, agentUserId: '@mindroom_helper:calls.test', origin: { roomId: '!o' } }
+        ),
+        1_000
+      );
+      expect(takeCallResume(mx, 1_500)).toEqual({
+        userId: ME,
+        deviceId: DEVICE,
+        roomId: '!call:calls.test',
+        kind,
+        agentUserId: '@mindroom_helper:calls.test',
+        origin: { roomId: '!o' },
+        microphone: false,
+        camera: kind === 'room',
+        devices: { audioinput: 'mic-2' },
+        savedAt: 1_000,
+      });
+      expect(takeCallResume(mx, 1_500)).toBeUndefined();
+    }
+  );
 
   it('starts without the call when the page comes back late or for another session', () => {
     const { mx } = clientWith();

@@ -55,7 +55,7 @@ const validId = (value: unknown, sigil: '!' | '$'): value is string =>
   value.length > 1 &&
   value.length <= 255 &&
   !/[^!-~]/.test(value);
-const validTime = (value: unknown): value is string => {
+export const validTime = (value: unknown): value is string => {
   if (
     typeof value !== 'string' ||
     !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)$/.test(

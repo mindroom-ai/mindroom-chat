@@ -1,4 +1,5 @@
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
@@ -6,8 +7,10 @@ import { Icons, toRem, type IconSrc, type RectCords } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
+import { glassSurface } from '../ui/styles/Glass.css';
 import { useConversationHidden } from '../navigation/conversationView';
 import { usePointerLongPress } from '../lib/hooks/usePointerLongPress';
+import { stopPropagation } from '../lib/keyboard';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { ComposerIconButton } from './ComposerIconButton';
 import * as css from './RoomInput.css';
@@ -213,7 +216,8 @@ export function ComposerSendButton({
             isKeyBackward: arrowKey('arrowup'),
             // The lift that ends the hold closes nothing: usePointerLongPress drops its events.
             clickOutsideDeactivates: close,
-            escapeDeactivates: () => {
+            escapeDeactivates: (event) => {
+              if (!stopPropagation(event)) return false;
               // The text box keeps the focus it had; focus in the menu goes back to the button.
               refocusRef.current = !!menuRef.current?.contains(document.activeElement);
               return close();
@@ -279,7 +283,10 @@ export function ComposerSendButton({
         label={label}
         icon={upArrow ? Icons.ArrowTop : Icons.Send}
         directional={!upArrow}
-        className={upArrow ? css.ComposerPrimarySend : undefined}
+        className={classNames(
+          glassSurface({ level: 'control', variant: 'Primary' }),
+          upArrow && css.ComposerPrimarySend
+        )}
         variant="Primary"
         onPress={(event) => {
           if (acceptClick?.(event.detail) === false) return undefined;

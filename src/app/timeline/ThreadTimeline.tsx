@@ -47,7 +47,7 @@ import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
-import { useRoomThreadForks } from '../threads/fork/useThreadForks';
+import { useRoomThreadForks, useThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
 import { useStore } from 'jotai';
@@ -112,6 +112,7 @@ import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import {
@@ -149,6 +150,7 @@ import {
   ReplyAboveAction,
   ThreadLoadOlderLine,
   ThreadLoadingLines,
+  TopActions,
   threadViewStyle,
 } from './RoomTimelineOverlays';
 import {
@@ -332,6 +334,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const atBottomRef = useLatestRef(atBottom);
   const focusEventId = focusItem?.eventId;
 
+  const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
+  const newlyRevealed = [
+    eventId ?? restore?.eventId,
+    focusEventId,
+    session.targets.getPending()?.eventId,
+  ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
+  if (newlyRevealed.length)
+    pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
+  const revealed = pluginRevealedRef.current;
+  const forksByPoint = useThreadForks(room, threadId);
+  const keepIds = useMemo(
+    () => new Set([...revealed, ...forksByPoint.keys()]),
+    [revealed, forksByPoint]
+  );
+
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
   const forkPrefix = useThreadForkPrefix(room, liveThreadRoot ?? cachedThreadRoot);
@@ -348,6 +365,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     prefixEvents: forkPrefix.events,
     forkAt,
     ignoredUsersSet,
+    showHiddenEvents: settings.showHiddenEvents,
+    keepIds,
   });
   threadStateRef.current = threadState;
   const {
@@ -408,9 +427,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     loadedReplyCount: threadState.loadedReplyCount,
     targetedOpen: !!eventId,
   });
-  const threadLoadOlderAt = showThreadLoadOlder
-    ? (threadEventIndexMap.get(threadId) ?? -1)
-    : undefined;
+  const gapThread = session.snapshot.history.cacheCoverage?.hasSyncGap ? threadState.thread : null;
+  const threadLoadOlderAt = useMemo(() => {
+    if (!showThreadLoadOlder) return undefined;
+    // Replies missing after a sync gap load where they belong: below the cached history, above the
+    // newest replies, which the SDK holds in one piece.
+    for (const event of gapThread ? getThreadTimelineEvents(gapThread) : []) {
+      const id = event.getId() ?? '';
+      const index = id === threadId ? undefined : threadEventIndexMap.get(id);
+      if (index !== undefined) return index - 1;
+    }
+    return threadEventIndexMap.get(threadId) ?? -1;
+  }, [showThreadLoadOlder, gapThread, threadEventIndexMap, threadId]);
   const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
@@ -569,13 +597,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     };
   }, [rowDataRevision, threadEvents, timelineSetForRow]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
-  const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
-  const newlyRevealed = [eventId ?? restore?.eventId, focusEventId].filter(
-    (id): id is string => !!id && !pluginRevealedRef.current.has(id)
-  );
-  if (newlyRevealed.length)
-    pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
-  const revealed = pluginRevealedRef.current;
   const isHiddenByPlugin = useCallback(
     (event: MatrixEvent) => isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed),
     [getRowContent, threadRowHidden, revealed]
@@ -709,7 +730,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       };
     }, [foldPlanBase, revealed])
   );
-  const { forksByPoint } = feature;
   const modelChanges = useModelChangePlan(
     useMemo(
       () => ({
@@ -1240,7 +1260,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,
     inlineBoundaryKey:
-      threadLoadOlderAt !== undefined && threadLoadOlderAt >= 0 ? threadId : undefined,
+      threadLoadOlderAt === undefined ? undefined : threadEvents[threadLoadOlderAt]?.getId(),
     // Keep the control attached offscreen, even when it shares the first tile with the root.
     pinThreadLeadingItem: threadLoadOlderAt === -1 || threadLoadOlderAt === 0,
     minSelectableIndex: threadLeadingOffset,
@@ -1405,6 +1425,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]
   );
+  const { runs } = useRoomActiveRuns(room);
+  const runningAgents = useMemo(
+    () => new Set(runs.filter((run) => run.threadId === threadId).map((run) => run.agentId)),
+    [runs, threadId]
+  );
   const replyAbove = useThreadReplyAbove({
     viewKey,
     enabled: !hideOpeningThreadRows && !forkAt && !restoring,
@@ -1421,6 +1446,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
+    runningAgents,
     displayOnlyEvent,
     // After landing on an unread reply, defer partial-visibility finish receipts until Latest
     // without hiding the reply-above affordance.
@@ -1803,28 +1829,30 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       canvasPlacement={canvasPlacement}
       minimap={minimap}
       atBottom={atBottom}
-      replyAbove={
-        replyAbove.shown && (
-          <ReplyAboveAction
-            kind={replyAbove.shown.kind}
-            agent={
-              getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
-            }
-            focusFallback={scrollElement}
-            onView={() => {
-              const replyId = replyAbove.shown?.replyId;
-              if (!replyId) return;
-              replyAbove.clear();
-              void handleOpenEvent(replyId, true, (scrolled) => {
-                if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
-              });
-            }}
-            onDismiss={replyAbove.clear}
-          />
+      topActions={
+        (unreadJump.shown || replyAbove.shown) && (
+          <TopActions>
+            {unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />}
+            {replyAbove.shown && (
+              <ReplyAboveAction
+                kind={replyAbove.shown.kind}
+                agent={
+                  getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
+                }
+                focusFallback={scrollElement}
+                onView={() => {
+                  const replyId = replyAbove.shown?.replyId;
+                  if (!replyId) return;
+                  replyAbove.clear();
+                  void handleOpenEvent(replyId, true, (scrolled) => {
+                    if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
+                  });
+                }}
+                onDismiss={replyAbove.clear}
+              />
+            )}
+          </TopActions>
         )
-      }
-      unreadActions={
-        unreadJump.shown && <UnreadActions onJumpToUnread={() => void unreadJump.jump()} />
       }
       onJumpToLatest={() => {
         unreadJump.dismiss();

@@ -86,7 +86,7 @@
     "livekit-client": "2.26.2",
     "markdown-it": "15.0.3",
     "markdown-it-footnote": "4.0.0",
-    "matrix-js-sdk": "45.2.0",
+    "matrix-js-sdk": "45.4.0",
     "mediabunny": "1.66.5",
     "mermaid": "12.4.1",
     "onnxruntime-web": "1.31.1",

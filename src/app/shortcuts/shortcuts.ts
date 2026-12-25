@@ -86,8 +86,9 @@ const DEFINITIONS = {
     group: 'general',
     field: 'always',
   },
-  // Moves the focus to the open call view: the floating window renders after the page, so Tab
-  // reaches it last, and the docked panel sits after the conversation.
+  // Moves the focus to the call view, opening or unfolding it first when needed: the floating
+  // window renders after the page, so Tab reaches it last, and the docked panel sits after the
+  // conversation.
   callView: {
     keys: 'mod+shift+l',
     labelKey: 'shortcuts.actions.callView',

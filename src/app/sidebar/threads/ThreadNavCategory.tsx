@@ -152,6 +152,11 @@ export function ThreadNavCategory({
   const selectedThreadId = getRoomSearchParams(searchParams).threadId;
   const { needsYouOutside } = getSpaceThreadsSearchParams(searchParams);
   const headingId = useId();
+  const headingRef = useRef<HTMLButtonElement>(null);
+  const focusDockHeading = useCallback(
+    () => headingRef.current?.focus({ preventScroll: true }),
+    []
+  );
   const selected =
     !closed && selectedThreadId && selectedRoomId
       ? flat.find(
@@ -168,8 +173,9 @@ export function ThreadNavCategory({
         key={row.entry.key}
         entry={row.entry}
         section={row.section}
+        waitingKind={row.waitingKind}
         selected={row === visibleSelected}
-        pinned={pinned.has(row.entry.key)}
+        focusDockHeading={focusDockHeading}
         rootFallback={
           matchesSidebarThreadInvolvement(row.entry, involvedOnly, pinned)
             ? 'adopt'
@@ -177,7 +183,6 @@ export function ThreadNavCategory({
               ? 'display'
               : 'none'
         }
-        onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: row.entry.key })}
       />
     ));
   const sectionLabel = (id: LiveThreadWorkflowRow['section']) =>
@@ -196,6 +201,7 @@ export function ThreadNavCategory({
     >
       <NavCategoryHeader className={css.CategoryHeader} style={{ paddingInline: 0 }}>
         <RoomNavCategoryButton
+          ref={headingRef}
           id={headingId}
           data-category-id={THREAD_NAV_CATEGORY_ID}
           aria-controls={listId}

@@ -1,5 +1,5 @@
 import { KitButton } from '../ui/kit/Button';
-import { IconButton } from '../ui/glass/GlassPrimitives';
+import { SquareButton } from '../ui/kit/Button.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtom, useAtomValue, useStore } from 'jotai';
@@ -49,6 +49,8 @@ import { allowMembersToCall, readCallAccess, type CallAccess } from './callAcces
 import { liveCallRequest, type LiveShare } from '../lib/liveDesktop';
 import { desktopBridge } from '../lib/nativeShell';
 import { CallControl, DeviceControl, ScreenShareControl } from './CallControls';
+import { AgentCameraControl, AgentCameraPreview, AgentIosScreenControl } from './AgentVisualShare';
+import { useVisualShareStatus } from './useVisualShareStatus';
 import { CallMemberAvatar } from './CallTile';
 import { CallStage } from './CallStage';
 import { hasVideo, pickScope, type StageView } from './stageLayout';
@@ -106,6 +108,29 @@ function Notice({
       </Text>
       {action && <span className={css.NoticeAction}>{action}</span>}
     </div>
+  );
+}
+
+function NoticeDismiss({
+  label,
+  onClick,
+  critical,
+}: {
+  label: string;
+  onClick: () => void;
+  critical?: boolean;
+}) {
+  return (
+    <KitButton
+      size="sm"
+      fill="None"
+      tone={critical ? 'critical' : 'warning'}
+      className={classNames(SquareButton, css.NoticeDismiss)}
+      aria-label={label}
+      onClick={onClick}
+    >
+      <Icon size="100" src={Icons.Cross} aria-hidden="true" />
+    </KitButton>
   );
 }
 
@@ -195,6 +220,8 @@ const SHARE_PROBLEM_KEYS = {
   stopped: 'featureUi.calls.panel.nativeScreenShareStopped',
   agent: 'featureUi.calls.panel.shareAgentError',
   'live-unconfirmed': 'featureUi.calls.panel.shareLiveUnconfirmed',
+  'camera-unavailable': 'featureUi.calls.visual.cameraUnavailable',
+  'camera-stopped': 'featureUi.calls.panel.cameraStopped',
 } as const;
 
 /** MindRoom starts its notices with "Voice call error:"; the panel names the error itself. */
@@ -246,11 +273,15 @@ function JoinedCall({
     .map(({ flag }) => flag)
     .join();
   const { copilotStatus } = state;
+  const visualStatus = useVisualShareStatus(state);
   const selectingShare = copilotStatus === 'selecting';
   const startingShare = selectingShare || copilotStatus === 'publishing';
-  const shareProblem = startingShare ? undefined : copilotStatus;
+  const shareProblem =
+    startingShare || copilotStatus === 'camera-paused' ? undefined : copilotStatus;
   const liveShare =
-    agentCall && state.copilotShare?.agentUserId === agentUserId ? state.copilotShare : undefined;
+    agentCall && state.visualSource === 'window' && state.copilotShare?.agentUserId === agentUserId
+      ? state.copilotShare
+      : undefined;
   const live =
     state.liveDesktop?.shareId === liveShare?.shareId ? state.liveDesktop?.state : undefined;
   // Controls belong to the current share. An unconfirmed helper close outlives its capture.
@@ -308,11 +339,15 @@ function JoinedCall({
     : t('featureUi.call.controls.turnOnMicrophone');
   const microphoneIcon = state.microphone ? Icons.Mic : Icons.MicMute;
   const webScreenShareAvailable = browserSharesScreens();
-  const nativeScreenShareAvailable = !agentCall && isNativeScreenShareAvailable();
-  const stoppingShare = state.screenShare || startingShare;
-  const screenShareLabel = t(
-    SHARE_LABEL_KEYS[screenShareIsInAppOnly() ? 'app' : 'screen'][stoppingShare ? 1 : 0]
-  );
+  const nativeIos = isNativeScreenShareAvailable();
+  const inAppOnly = screenShareIsInAppOnly();
+  const iosAgentCall = agentCall && (nativeIos || inAppOnly);
+  const iosStopNotice =
+    iosAgentCall &&
+    visualStatus &&
+    (state.visualSource === 'ios_app' || state.visualSource === 'ios_screen');
+  const stoppingShare = state.screenShare || (startingShare && state.visualSource !== 'camera');
+  const screenShareLabel = t(SHARE_LABEL_KEYS[inAppOnly ? 'app' : 'screen'][stoppingShare ? 1 : 0]);
   const startEntireScreenLabel = t('featureUi.call.controls.startEntireScreenShare');
   const stopEntireScreenLabel = t('featureUi.call.controls.stopEntireScreenShare');
   const startNativeShare = () =>
@@ -321,6 +356,7 @@ function JoinedCall({
       body: t('featureUi.calls.panel.nativeScreenShareSheetBody'),
       caption: t('featureUi.calls.panel.nativeScreenShareSheetCaption'),
       cancel: t('threadActions.cancel'),
+      retry: t('featureUi.calls.panel.shareAgain'),
     });
   const stopShare = () => {
     if (state.nativeScreenShare) void call.setNativeScreenShare(false);
@@ -335,7 +371,12 @@ function JoinedCall({
   };
 
   let screenShareControl: ReactNode = null;
-  if (stoppingShare) {
+  if (iosAgentCall) {
+    if (!iosStopNotice)
+      screenShareControl = (
+        <AgentIosScreenControl call={call} state={state} agent={agentUserId ?? title} />
+      );
+  } else if (stoppingShare) {
     screenShareControl = (
       <CallControl
         label={
@@ -346,7 +387,7 @@ function JoinedCall({
               : screenShareLabel
         }
         icon={Icons.ScreenShare}
-        pressed
+        pressed={state.screenShare}
         onClick={stopShare}
       />
     );
@@ -359,11 +400,11 @@ function JoinedCall({
         }
         icon={Icons.ScreenShare}
         disabled={state.phase !== 'connected'}
-        held={state.copilotWaiting}
+        held={state.copilotWaiting || state.visualSource === 'camera'}
         onClick={() => void call.setScreenShare(true)}
       />
     );
-  } else if (nativeScreenShareAvailable && webScreenShareAvailable) {
+  } else if (nativeIos && webScreenShareAvailable) {
     screenShareControl = (
       <ScreenShareControl
         label={t('featureUi.call.controls.startScreenshare')}
@@ -373,7 +414,7 @@ function JoinedCall({
         onShareApp={() => void call.setScreenShare(true)}
       />
     );
-  } else if (nativeScreenShareAvailable) {
+  } else if (nativeIos) {
     screenShareControl = (
       <CallControl
         label={startEntireScreenLabel}
@@ -453,16 +494,24 @@ function JoinedCall({
           off={!state.microphone}
           onClick={toggleMicrophone}
         />
-        <CallControl
-          label={
-            state.camera
-              ? t('featureUi.call.controls.stopCamera')
-              : t('featureUi.call.controls.startCamera')
-          }
-          icon={state.camera ? Icons.VideoCamera : Icons.VideoCameraMute}
-          onClick={() => void call.setCamera(!state.camera)}
-        />
-        {agentCall ? <Box ref={shareControl}>{screenShareControl}</Box> : screenShareControl}
+        {agentCall ? (
+          <AgentCameraControl call={call} state={state} nativeIos={nativeIos} />
+        ) : (
+          <CallControl
+            label={
+              state.camera
+                ? t('featureUi.call.controls.stopCamera')
+                : t('featureUi.call.controls.startCamera')
+            }
+            icon={state.camera ? Icons.VideoCamera : Icons.VideoCameraMute}
+            onClick={() => void call.setCamera(!state.camera)}
+          />
+        )}
+        {agentCall && screenShareControl ? (
+          <Box ref={shareControl}>{screenShareControl}</Box>
+        ) : (
+          screenShareControl
+        )}
         {liveShare && showLive && (
           <KitButton
             ref={liveControl}
@@ -497,6 +546,9 @@ function JoinedCall({
         />
         <TranscriptionControls room={call.room} />
         <DeviceControl
+          cameraDisabled={
+            (agentCall && nativeIos) || (state.visualSource === 'camera' && !state.copilotShare)
+          }
           chosen={state.devices}
           onChoose={(kind, id) => void call.setDevice(kind, id)}
         />
@@ -540,6 +592,11 @@ function JoinedCall({
     // then. The bar says what went wrong as the expanded view's notice does: why the call stopped,
     // or why the microphone it just turned on stays off.
     status: problem,
+    visual: visualStatus && {
+      ...visualStatus,
+      camera: state.visualSource === 'camera',
+      stop: () => void call.setScreenShare(false),
+    },
     closes: finished,
     controls: finished ? (
       <KitButton onClick={dismissCall}>
@@ -585,15 +642,11 @@ function JoinedCall({
         <Notice
           critical
           action={
-            <IconButton
-              size="300"
-              radii="300"
-              variant="Critical"
-              aria-label={t('featureUi.call.callView.dismissVoiceCallError')}
+            <NoticeDismiss
+              critical
+              label={t('featureUi.call.callView.dismissVoiceCallError')}
               onClick={dismissFailure}
-            >
-              <Icon size="100" src={Icons.Cross} />
-            </IconButton>
+            />
           }
         >
           {`${t('featureUi.call.callView.voiceCallError')}: ${withoutErrorPrefix(
@@ -602,13 +655,21 @@ function JoinedCall({
         </Notice>
       )}
       {liveNotice && <Notice>{t(liveNotice)}</Notice>}
-      {startingShare && (
-        <Notice info>
-          {selectingShare
-            ? t('featureUi.calls.panel.shareSelecting')
-            : t(NATIVE_SCREEN_SHARE_STATUS_KEYS.connecting)}
+      {visualStatus && (
+        <Notice
+          info
+          action={
+            iosStopNotice && (
+              <KitButton className={css.WrapButton} onClick={call.stopAgentVisualShare}>
+                {visualStatus.stopLabel}
+              </KitButton>
+            )
+          }
+        >
+          {visualStatus.text}
         </Notice>
       )}
+      {state.visualSource === 'camera' && <AgentCameraPreview call={call} state={state} />}
       {shareProblem && (
         <Notice
           action={
@@ -629,15 +690,10 @@ function JoinedCall({
                   </Text>
                 </KitButton>
               )}
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Warning"
-                aria-label={t('mindroomUi.notices.dismiss')}
+              <NoticeDismiss
+                label={t('mindroomUi.notices.dismiss')}
                 onClick={() => call.dismissCopilotNotice()}
-              >
-                <Icon size="100" src={Icons.Cross} />
-              </IconButton>
+              />
             </Box>
           }
         >
@@ -676,15 +732,10 @@ function JoinedCall({
                     {t(`featureUi.calls.panel.${share ? 'shareAgain' : 'turnBackOn'}`)}
                   </Text>
                 </KitButton>
-                <IconButton
-                  size="300"
-                  radii="300"
-                  variant="Warning"
-                  aria-label={t('mindroomUi.notices.dismiss')}
+                <NoticeDismiss
+                  label={t('mindroomUi.notices.dismiss')}
                   onClick={() => dismiss(call)}
-                >
-                  <Icon size="100" src={Icons.Cross} />
-                </IconButton>
+                />
               </Box>
             }
           >
@@ -696,15 +747,10 @@ function JoinedCall({
         <Notice
           action={
             state.nativeScreenShareStatus === 'connecting' ? undefined : (
-              <IconButton
-                size="300"
-                radii="300"
-                variant="Warning"
-                aria-label={t('mindroomUi.notices.dismiss')}
+              <NoticeDismiss
+                label={t('mindroomUi.notices.dismiss')}
                 onClick={() => call.dismissNativeScreenShareStatus()}
-              >
-                <Icon size="100" src={Icons.Cross} />
-              </IconButton>
+              />
             )
           }
         >

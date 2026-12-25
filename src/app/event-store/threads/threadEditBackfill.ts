@@ -1,4 +1,5 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { mapEventDetached } from '../../matrix/eventRevision';
 import { MessageEvent } from '../../matrix/types/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -61,4 +62,29 @@ export const markThreadEditBackfillAttempted = (
   threadTailLoaded: boolean
 ): void => {
   attemptedEvents.set(mEvent, getThreadEditBackfillPhase(threadTailLoaded));
+};
+
+export const applyEditBackfillRedaction = (
+  mx: MatrixClient,
+  room: Room,
+  events: MatrixEvent[],
+  original: MatrixEvent | null | undefined
+): boolean => {
+  const id = events[0]?.getId();
+  if (!original || !id || original.getId() !== id) return false;
+  const cause = original.getUnsigned().redacted_because;
+  const local = original.localRedactionEvent();
+  // The local marker shares the echo object, even after the send response assigns a server ID.
+  if (!cause || cause === local?.event) return false;
+
+  const redaction = mapEventDetached(room, mx.getEventMapper({ decrypt: false }), cause);
+  // A pending delete already sets isRedacted(), so the mapper only merged the server marker.
+  if (local) original.makeRedacted(redaction, room, false);
+  for (const event of events) {
+    if (event.isRedacted()) continue;
+    // The SDK owns the room announcement. Rendered copies must not lower its counts again.
+    room.reEmitter.stopReEmitting(event, [MatrixEventEvent.BeforeRedaction]);
+    event.makeRedacted(redaction, room, false);
+  }
+  return true;
 };

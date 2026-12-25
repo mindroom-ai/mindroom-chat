@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   matchesSidebarThreadInvolvement,
@@ -270,7 +270,57 @@ describe('shared workflow precedence', () => {
 });
 
 describe('the Live threads dock projection', () => {
-  it('counts Needs you outside a nested, multi-parent scope before capping either layout', () => {
+  it('carries waiting kinds within Open and Working without altering For me', () => {
+    const open = makeSectionEntry({ key: 'discussion' });
+    const question = makeSectionEntry({ key: 'question', scheduledTaskCount: 1 });
+    const working = {
+      ...makeSectionEntry({ key: 'working', isStreaming: true }),
+      isForUser: false,
+    };
+    const signalsOf = vi.fn(({ key }: CrossRoomThreadIndexEntry) => ({
+      mentionedMe: false,
+      newCount: 0,
+      newSenderIds: [],
+      automation: false,
+      ...(key === 'question' && {
+        pendingQuestion: {
+          eventId: '$q',
+          senderId: '@agent:server',
+          text: 'Continue?',
+          options: [],
+        },
+      }),
+      ...(key === 'working' && {
+        pendingApproval: {} as NonNullable<ThreadSignals['pendingApproval']>,
+      }),
+    }));
+    const pins = new Set<string>();
+    const { scoped } = partitionLiveThreadWorkflow(
+      [open, question, working],
+      new Map(),
+      undefined,
+      pins,
+      100,
+      signalsOf
+    );
+    expect(scoped.map(({ section, waitingKind }) => [section, waitingKind])).toEqual([
+      ['idle', undefined],
+      ['idle', 'question'],
+      ['working', 'approval'],
+    ]);
+    expect(signalsOf.mock.calls.map(([entry]) => entry.key)).toEqual([
+      'discussion',
+      'question',
+      'working',
+    ]);
+    expect(
+      scoped
+        .filter(({ entry }) => matchesSidebarThreadInvolvement(entry, true, pins))
+        .map(({ entry }) => entry.key)
+    ).toEqual(['discussion', 'question']);
+  });
+
+  it('counts Open elsewhere in a nested, multi-parent scope before capping either layout', () => {
     const now = 1_000_000;
     const parents = new Map([
       ['nested', new Set(['focus'])],

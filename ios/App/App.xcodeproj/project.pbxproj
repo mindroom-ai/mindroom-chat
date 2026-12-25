@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A9412C6B10F5411309BE9816 /* AgentBroadcastApproval.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9805 /* AgentBroadcastApproval.swift */; platformFilter = ios; };
+		A9412C6B10F5411309BE9814 /* AgentScreenLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9804 /* AgentScreenLifecycle.swift */; platformFilter = ios; };
+		A9412C6B10F5411309BE9815 /* AgentScreenLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9804 /* AgentScreenLifecycle.swift */; };
+		A9412C6B10F5411309BE9813 /* BroadcastPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9803 /* BroadcastPickerSheet.swift */; platformFilter = ios; };
+		A9412C6B10F5411309BE9812 /* AgentScreenFrameGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9802 /* AgentScreenFrameGate.swift */; platformFilter = ios; };
+		A9412C6B10F5411309BE9811 /* AgentScreenPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9412C6B10F5411309BE9801 /* AgentScreenPublisher.swift */; platformFilter = ios; };
 		00793D37691CA6A2C357C1DA /* MindRoomWatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3699D35CE23E26A1F83E11 /* MindRoomWatchPlugin.swift */; };
 		04BF986D5944CED16F35DEA0 /* MindRoomNotificationKit in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = D59117155A8FD663E0B64F59 /* MindRoomNotificationKit */; };
 		3239663AB279ED0721CDAFB0 /* MindRoomNotificationKit in Frameworks */ = {isa = PBXBuildFile; productRef = E38C9CB3D65D811FC3476DDC /* MindRoomNotificationKit */; };
@@ -119,6 +125,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A9412C6B10F5411309BE9805 /* AgentBroadcastApproval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBroadcastApproval.swift; sourceTree = "<group>"; };
+		A9412C6B10F5411309BE9804 /* AgentScreenLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentScreenLifecycle.swift; sourceTree = "<group>"; };
+		A9412C6B10F5411309BE9803 /* BroadcastPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastPickerSheet.swift; sourceTree = "<group>"; };
+		A9412C6B10F5411309BE9802 /* AgentScreenFrameGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentScreenFrameGate.swift; sourceTree = "<group>"; };
+		A9412C6B10F5411309BE9801 /* AgentScreenPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentScreenPublisher.swift; sourceTree = "<group>"; };
 		0C534A4503B3860B63E31A5E /* MindRoomWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MindRoomWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		22D0A354FCF049E547B16316 /* MindRoomNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MindRoomNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		24830AA74AB4EBDA19AB5F84 /* MindRoomWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MindRoomWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -396,6 +407,11 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				BF3699D35CE23E26A1F83E11 /* MindRoomWatchPlugin.swift */,
 				7653CE543FC53D1DA0B46A8D /* MindRoomNotificationsPlugin.swift */,
+				A9412C6B10F5411309BE9801 /* AgentScreenPublisher.swift */,
+				A9412C6B10F5411309BE9802 /* AgentScreenFrameGate.swift */,
+				A9412C6B10F5411309BE9803 /* BroadcastPickerSheet.swift */,
+				A9412C6B10F5411309BE9804 /* AgentScreenLifecycle.swift */,
+				A9412C6B10F5411309BE9805 /* AgentBroadcastApproval.swift */,
 				40F7B2AB2800B94A49207DC7 /* MindRoomScreenSharePlugin.swift */,
 			);
 			path = App;
@@ -706,6 +722,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A9412C6B10F5411309BE9815 /* AgentScreenLifecycle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -728,6 +745,11 @@
 				D1A60000000000000000000C /* MindRoomWebKitMemory.swift in Sources */,
 				00793D37691CA6A2C357C1DA /* MindRoomWatchPlugin.swift in Sources */,
 				9C13823873EFC353A8CAB26F /* MindRoomNotificationsPlugin.swift in Sources */,
+				A9412C6B10F5411309BE9811 /* AgentScreenPublisher.swift in Sources */,
+				A9412C6B10F5411309BE9812 /* AgentScreenFrameGate.swift in Sources */,
+				A9412C6B10F5411309BE9813 /* BroadcastPickerSheet.swift in Sources */,
+				A9412C6B10F5411309BE9814 /* AgentScreenLifecycle.swift in Sources */,
+				A9412C6B10F5411309BE9816 /* AgentBroadcastApproval.swift in Sources */,
 				D168FD4D04AB3645D2D41D60 /* MindRoomScreenSharePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

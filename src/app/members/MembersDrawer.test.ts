@@ -215,8 +215,8 @@ vi.mock('../matrix/hooks/useSpace', () => ({
 }));
 
 vi.mock('../ui/ScrollTopContainer', () => ({
-  ScrollTopContainer: ({ children }: { children: React.ReactNode }) =>
-    React.createElement(React.Fragment, null, children),
+  ScrollTopContainer: ({ label }: { label: string }) =>
+    React.createElement('button', { 'aria-label': label }),
 }));
 
 vi.mock('../avatars/UserAvatar', () => ({

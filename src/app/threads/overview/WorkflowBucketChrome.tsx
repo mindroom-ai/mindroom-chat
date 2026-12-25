@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { IconBell, IconCheck, IconClock, IconLoader, IconZzz } from '@tabler/icons-react';
+import { IconCheck, IconClock, IconLoader, IconMessageCircle, IconZzz } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { localDigits } from '../../lib/localDigits';
 import { motionAllowed } from '../../ui/listMotion';
@@ -8,12 +8,12 @@ import { COMPACT_THREAD_SECTION_ORDER, type CompactThreadSectionId } from './com
 import * as css from './WorkflowBucketChrome.css';
 
 const WORKFLOW_BUCKET_ICONS = {
-  needsYou: IconBell,
+  needsYou: IconMessageCircle,
   working: IconLoader,
   later: IconClock,
   quiet: IconZzz,
   done: IconCheck,
-} satisfies Record<CompactThreadSectionId, typeof IconBell>;
+} satisfies Record<CompactThreadSectionId, typeof IconMessageCircle>;
 
 type BucketMotion = { count: number; prevCount?: number; turn: number };
 

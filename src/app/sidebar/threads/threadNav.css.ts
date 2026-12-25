@@ -3,6 +3,7 @@ import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { listInset, quietNavInk } from '../ListNavigation.css';
+import { Panel as PhoneNavDrawer } from '../PhoneNavDrawer.css';
 import { StackedCategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 
 export const CategoryHeader = style({
@@ -28,6 +29,7 @@ export const HeaderControls = style({
   flexWrap: 'wrap',
   gap: toRem(4),
   maxInlineSize: '100%',
+  selectors: { [`${PhoneNavDrawer} &`]: { paddingInlineEnd: config.space.S200 } },
 });
 
 export const HeaderToggle = style([
@@ -273,8 +275,11 @@ export const EntryContent = style({ selectors: { '&&': { paddingInlineStart: toR
 export const EntryStatus = style({
   fontSize: toRem(16),
   flexShrink: 0,
-  color: `color-mix(in srgb, ${color.Warning.Main} 82%, ${color.Background.OnContainer})`,
+  color: quietNavInk,
   selectors: {
+    '&[data-waiting]': {
+      color: `color-mix(in srgb, ${color.Warning.Main} 82%, ${color.Background.OnContainer})`,
+    },
     '&[data-working]': {
       color: `color-mix(in srgb, ${color.Success.Main} 82%, ${color.Primary.Main})`,
     },
@@ -322,10 +327,6 @@ export const EntryActions = style({
   background: `linear-gradient(${actionDirection}, transparent, ${actionFill} 45%)`,
   vars: { [actionDirection]: 'to right' },
   selectors: { 'html[dir=rtl] &': { vars: { [actionDirection]: 'to left' } } },
-});
-
-export const EntryPinButtonPinned = style({
-  color: color.Primary.Main,
 });
 
 export const EntryTooltip = style({

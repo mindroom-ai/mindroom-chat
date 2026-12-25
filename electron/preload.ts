@@ -156,6 +156,7 @@ const bridge = {
             navigator.userActivation.isActive
               ? ipcRenderer.invoke('desktop:copilot-settings')
               : Promise.reject(new Error('User activation required')),
+          // Main returns only the approved mode and source kind, never a native source ID.
           ready: (id): ReturnType<CopilotCaptureBridge['ready']> =>
             ipcRenderer.invoke('desktop:copilot-ready', id),
           frame: (id) => ipcRenderer.invoke('desktop:copilot-frame', id),
@@ -293,9 +294,11 @@ const bridge = {
           setWatcherConfig: (config) => meetingInvoke<MeetingCaptureStatus>('configure', config),
           pause: (id) => meetingInvoke<void>('pause', id),
           resume: (id) => meetingInvoke<void>('resume', id),
-          stop: (id) => meetingInvoke<void>('stop', id),
+          stop: (id, silentEnd) =>
+            meetingInvoke<void>('stop', id, ...(silentEnd ? [silentEnd] : [])),
           requestManualPrompt: (pid) => meetingInvoke<void>('prompt', pid),
           openPermissionSettings: (kind) => meetingInvoke<void>('settings', kind),
+          updateCompletion: (id, stage) => meetingInvoke<void>('update-completion', id, stage),
           notifySaved: (id, summary) => meetingInvoke<void>('saved', id, summary),
           setInputDevice: (id, revision, deviceId) =>
             meetingInvoke<boolean>('set-input-device', id, revision, deviceId),

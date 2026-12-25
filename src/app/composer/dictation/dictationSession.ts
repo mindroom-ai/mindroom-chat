@@ -206,7 +206,11 @@ const describeUploadError = (error: unknown): string =>
     : 'Could not transcribe dictation audio.';
 
 export const createDictationSession = (options: DictationSessionOptions): DictationSession => {
+  // Keep options out of long-lived closures so options.recovered cannot retain pruned WAVs.
   const {
+    getUserMedia,
+    createAudioContext,
+    workletUrl,
     client,
     rateBudget: explicitRateBudget,
     roomId,
@@ -215,7 +219,12 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     recovered,
     maxRetainedWavBytes = DICTATION_MAX_RETAINED_WAV_BYTES,
     loadVad = loadSileroVad,
-    captureFactory = createDefaultDictationCaptureFactory(options),
+    captureFactory = createDefaultDictationCaptureFactory({
+      getUserMedia,
+      createAudioContext,
+      workletUrl,
+    }),
+    traceStartup: traceStartupEnabled,
     now = () => Date.now(),
     sleep = defaultSleep,
     finishPolishTimeoutMs = DEFAULT_FINISH_POLISH_TIMEOUT_MS,
@@ -749,7 +758,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     captureAbort = requestAbort;
     requestMode = mode;
     const traceStartup =
-      mode === 'start' && options.traceStartup === true && generation === activeGen;
+      mode === 'start' && traceStartupEnabled === true && generation === activeGen;
     let awaitingFirstFrame = traceStartup;
     if (traceStartup) recordDeepTraceEvent('dictation.start.capture_request');
 

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useContext, useEffect, useLayoutEffect } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, type MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
   activeCallAtom,
@@ -63,7 +63,9 @@ vi.mock('../bug-reports/error-reporting/errorReporting', async (importOriginal) 
 }));
 
 const { mx, room, state } = vi.hoisted(() => {
-  const listeners = new Map<string, (...args: unknown[]) => void>();
+  type Listener = (...args: unknown[]) => void;
+  const listeners = new Map<string, Set<Listener>>();
+  const removeListener = (name: string, handler: Listener) => listeners.get(name)?.delete(handler);
   const members = [
     { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
@@ -89,7 +91,7 @@ const { mx, room, state } = vi.hoisted(() => {
       userId: '@alice:example.org',
       /** How many times the conversation mounted. */
       mounts: 0,
-      loadedCanvases: new Map<string, MatrixEvent>(),
+      loadedEvents: new Map<string, MatrixEvent>(),
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -100,9 +102,13 @@ const { mx, room, state } = vi.hoisted(() => {
       getRoom: () => null,
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
-      on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
-      removeListener: (name: string) => listeners.delete(name),
-      off: (name: string) => listeners.delete(name),
+      on: (name: string, handler: Listener) => {
+        const handlers = listeners.get(name) ?? new Set<Listener>();
+        handlers.add(handler);
+        listeners.set(name, handlers);
+      },
+      removeListener,
+      off: removeListener,
     },
     room: {
       roomId: '!room:example.org',
@@ -110,8 +116,9 @@ const { mx, room, state } = vi.hoisted(() => {
       getMyMembership: () => 'join',
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
+      findTimelineEventById: (eventId: string) => state.loadedEvents.get(eventId),
       findEventById: (eventId: string) =>
-        state.loadedCanvases.get(eventId) ??
+        state.loadedEvents.get(eventId) ??
         (['$thread', '$other'].includes(eventId)
           ? { getId: () => eventId, isSending: () => false }
           : undefined),
@@ -383,16 +390,12 @@ let serial = 0;
 /** An agent's live request in the conversation, as sync delivers it. */
 const agentRequest = (action: string, extra: Record<string, unknown> = {}) =>
   act(async () => {
-    state.listeners.get('Room.timeline')?.(
-      makeUiEvent(
-        { action, ...extra },
-        { event_id: `$request-${(serial += 1)}`, origin_server_ts: Date.now() }
-      ),
-      room,
-      false,
-      false,
-      { liveEvent: true }
+    const event = makeUiEvent(
+      { action, ...extra },
+      { event_id: `$request-${(serial += 1)}`, origin_server_ts: Date.now() }
     );
+    state.loadedEvents.set(event.getId()!, event);
+    for (const listener of state.listeners.get(ClientEvent.Event)!) listener(event);
   });
 
 const open = async (panel: CorePanel) => {
@@ -487,7 +490,7 @@ describe('the side panels of a room', () => {
     state.userId = '@alice:example.org';
     localStorage.clear();
     state.mounts = 0;
-    state.loadedCanvases.clear();
+    state.loadedEvents.clear();
     state.roomId = room.roomId;
     state.threadId = '$thread';
     sketchSeen.frame = undefined;
@@ -673,7 +676,7 @@ describe('the side panels of a room', () => {
     act(() => store.set(activeCallAtom, call));
     render(<ReturnShortcut />);
     fireEvent.click(screen.getByRole('button', { name: 'Return' }));
-    // The destination composer can take focus before the room consumes the unfold request.
+    // The person can move the focus before the room consumes the unfold request.
     screen.getByRole('textbox', { name: 'Message' }).focus();
     expect(store.get(focusHandOffAtom)).toBeUndefined();
     await showRoom(room.roomId);
@@ -1852,7 +1855,7 @@ describe('the side panels of a room', () => {
       action: 'show_canvas',
       canvas: { title: 'Listed', html: '<p></p>' },
     });
-    state.loadedCanvases.set('$request', listed);
+    state.loadedEvents.set('$request', listed);
     const { requestCanvasOpen } = await import('../canvas/useCanvasOpenRequest');
     requestCanvasOpen(room.roomId, '$request');
     const showRoom = await renderRoom(ScreenSize.Mobile);

@@ -157,6 +157,15 @@ export const SectionToggle = style({
   selectors: { '&&': { whiteSpace: 'normal' } },
 });
 
+const interactiveSectionHeader = `${SectionHeader}:has(> ${SectionToggle})`;
+globalStyle(interactiveSectionHeader, {
+  '@media': { '(pointer: coarse)': { paddingBlockStart: 0 } },
+});
+// Cancel only the list gap between consecutive toggle rows, not gaps next to cards or labels.
+globalStyle(`${Cards} > ${interactiveSectionHeader} + ${interactiveSectionHeader}`, {
+  '@media': { '(pointer: coarse)': { marginBlockStart: `calc(-1 * ${config.space.S100})` } },
+});
+
 export const PassiveSectionLabel = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -222,6 +231,7 @@ export const StaleBandDivider = style({
   flexWrap: 'wrap',
   paddingBlock: config.space.S200,
   rowGap: config.space.S100,
+  '@media': { '(pointer: coarse)': { paddingBlock: 0 } },
 });
 export const StaleBandHeading = style({
   display: 'inline-flex',
@@ -529,6 +539,18 @@ export const IgnoredBadge = style({
   whiteSpace: 'nowrap',
 });
 
+export const WaitingBadge = style([
+  IgnoredBadge,
+  {
+    backgroundColor: color.Warning.Container,
+    color: color.Warning.OnContainer,
+    fontWeight: 500,
+    minInlineSize: 0,
+    maxInlineSize: '100%',
+  },
+]);
+globalStyle(`${WaitingBadge} > svg`, { flexShrink: 0 });
+
 export const TitleRow = style({
   display: 'flex',
   alignItems: 'baseline',
@@ -612,9 +634,8 @@ export const MetadataRow = style({
 // The row's marks after the writers (the resolver's byline, a plugin's badges, the tags): one line
 // of them, and a second, hidden one for those that do not fit, so a mark shows whole or not at
 // all. They take only the room the writers and the stats leave (a zero basis), so they give way
-// first. A mark wider than the whole line is hidden too, but for the resolver's byline, which is
-// capped at the line's width and ends in an ellipsis. A badge must fit the row's height: one taller
-// loses its bottom.
+// first. A mark wider than the whole line is hidden too, except for waiting badges and resolver
+// bylines: they fit the line and truncate their text. A badge taller than the row loses its bottom.
 export const Chips = style({
   display: 'flex',
   flex: '1 1 0',
@@ -622,9 +643,15 @@ export const Chips = style({
   alignItems: 'center',
   alignContent: 'flex-start',
   columnGap: config.space.S200,
-  minWidth: 0,
+  minInlineSize: 0,
   blockSize: toRem(24),
   overflow: 'hidden',
+  selectors: {
+    [`&:has(> ${WaitingBadge})`]: {
+      // Keep the icon, its label gap, and both sides of the pill ahead of schedule text.
+      minInlineSize: `calc(${toRem(12)} + ${config.space.S100} + 2 * ${config.space.S200})`,
+    },
+  },
   // A zero-width strut makes the first line the row's height, so its marks sit centred on it.
   '::before': {
     content: "''",
@@ -680,8 +707,8 @@ export const ResolutionByline = style({
   fontWeight: 500,
 });
 
-export const ResolutionBylineLabel = style({
-  minWidth: 0,
+export const ChipLabel = style({
+  minInlineSize: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',

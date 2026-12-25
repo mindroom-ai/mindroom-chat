@@ -66,7 +66,7 @@ private final class MeetingHelper {
     }
 
     private let process: MeetingProcesses
-    private let panel = MeetingPanel()
+    private let panel: MeetingPanel
     private let output = MeetingOutput()
     private var activity: NSObjectProtocol?
     private var mode: MeetingActivity = .none
@@ -81,11 +81,13 @@ private final class MeetingHelper {
     private var episodes = MeetingEpisodes()
     private var prompt: Prompt?
     private var session: MeetingSession? { didSet { updateActivity() } }
-    private var ended = [(id: String, destination: MeetingDestination)]()
     private var microphone = "unknown"
     private var systemAudio = "unknown"
 
-    init(parent: pid_t) { process = MeetingProcesses(parent: parent) }
+    init(parent: pid_t, icon: NSImage?, showsCompletionProgress: Bool) {
+        process = MeetingProcesses(parent: parent)
+        panel = MeetingPanel(icon: icon, showsCompletionProgress: showsCompletionProgress)
+    }
 
     private func updateActivity() {
         let desired = MeetingActivity.desired(shuttingDown: shuttingDown, sleeping: sleep.sleeping,
@@ -130,6 +132,7 @@ private final class MeetingHelper {
         add(workspace, NSWorkspace.willSleepNotification) { helper, _ in helper.willSleep() }
         add(workspace, NSWorkspace.didWakeNotification) { helper, _ in helper.wake() }
         add(workspace, NSWorkspace.screensDidWakeNotification) { helper, _ in helper.wake() }
+        add(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { helper, _ in helper.panel.refreshAppearance() }
         add(.default, NSApplication.didChangeScreenParametersNotification) { helper, _ in helper.panel.refit() }
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -211,13 +214,12 @@ private final class MeetingHelper {
         case .resume(let id): if let session, session.id == id { resume(session, native: false) }
         case .setInputDevice(let id, let revision, let device):
             if let session, session.id == id { selectLive(session, revision: revision, device: device) }
-        case .stop(let id): if let session, session.id == id { finish(session, reason: "user-stop") }
-        case .saved(let id, let room, let event):
-            guard let event, !event.isEmpty, session == nil, prompt == nil,
-                  let index = ended.firstIndex(where: { $0.id == id && $0.destination.id == room })
-            else { return }
-            let destination = ended.remove(at: index).destination
-            panel.toast("Saved to \(destination.label)", action: "Open transcript") { [weak self] in self?.open(destination.id, event) }
+        case .stop(let id, let silentEnd):
+            if let session, session.id == id { finish(session, reason: "user-stop", silentEnd: silentEnd) }
+        case .completion(let id, let stage):
+            panel.updateCompletion(session: id, stage: stage)
+        case .saved(let id, let room, let event, let partial):
+            panel.saved(session: id, room: room, event: event, partial: partial) { [weak self] in self?.open($0, $1) }
         case .quit: quit()
         }
     }
@@ -352,14 +354,7 @@ private final class MeetingHelper {
         guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
         guard process.alive(active.app) else { throw MeetingAudioError.app }
         let audio = MeetingAudio()
-        let id = audio.id
-        try audio.start(scope: scope, input: input, approval: approval) { [weak self] in
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.sleep.sleeping, let active = self.session, active.audio?.id == id,
-                      self.validate(active) else { return }
-                self.recover(active)
-            }
-        }
+        try audio.start(scope: scope, input: input, approval: approval)
         guard micPermission() == "granted", process.alive(active.app) else {
             _ = audio.close()
             throw micPermission() == "granted" ? MeetingAudioError.app : MeetingAudioError.microphone
@@ -598,6 +593,7 @@ private final class MeetingHelper {
     private func meterTick() {
         guard !sleep.sleeping, let active = session, !active.paused, let audio = active.audio, validate(active) else { return }
         guard audio.trustedBinding else { recover(active, preserveAudio: false); return }
+        guard audio.formatsCurrent else { recover(active); return }
         do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
         catch { recover(active, preserveAudio: false); return }
         let (mic, remote) = audio.takeMeters(now: now)
@@ -625,15 +621,20 @@ private final class MeetingHelper {
         return { self.sendStretch(active, source: $0, stretch: $1) }
     }
 
-    private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true) {
-        active.closeAudio(final: finalAudio(active, allowed: flush))
+    private func finish(_ active: MeetingSession, reason: String, error: MeetingAudioError? = nil, flush: Bool = true, silentEnd: Bool = false) {
+        active.closeAudio(final: finalAudio(active, allowed: flush), afterSealing: {
+            if reason == "user-stop", error == nil, flush, !silentEnd {
+                emit("session-stopping", ["sessionId": active.id])
+                panel.stopping()
+            }
+        })
         session = nil
         inputReader = MeetingInputReader()
         updateActivity()
         episodes.finish(active.app.identity, automatically: reason == "auto-end")
-        panel.hide()
-        if ended.count == 16 { ended.removeFirst() }
-        ended.append((active.id, active.destination))
+        if !silentEnd && ((flush && error == nil) || (reason == "app-exited" && error == .app)) {
+            panel.finishing(session: active.id, destination: active.destination)
+        } else { panel.hide() }
         emit("session-ended", ["sessionId": active.id, "reason": reason, "errorCode": error.map { $0.rawValue as Any } ?? NSNull()])
         if let error, error != .app { showError(error) }
     }
@@ -678,11 +679,15 @@ private final class MeetingHelper {
 @main
 struct MeetingHelperMain {
     @MainActor static func main() {
-        guard CommandLine.arguments.count == 2, let pid = pid_t(CommandLine.arguments[1]), pid > 1, pid != getpid() else { exit(2) }
+        let args = CommandLine.arguments
+        guard (2...3).contains(args.count), let pid = pid_t(args[1]), pid > 1, pid != getpid() else { exit(2) }
+        // The legacy PID-only launcher cannot send completion updates.
+        let showsCompletionProgress = args.count == 3
+        let icon = showsCompletionProgress ? NSImage(contentsOfFile: args[2]) : nil
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let helper = MeetingHelper(parent: pid)
+        let helper = MeetingHelper(parent: pid, icon: icon, showsCompletionProgress: showsCompletionProgress)
         let parent = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         parent.setEventHandler { helper.quit() }
         parent.setRegistrationHandler { if kill(pid, 0) == -1 && errno == ESRCH { helper.quit() } }

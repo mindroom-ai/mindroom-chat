@@ -89,6 +89,7 @@ import {
 } from '../navigation/useRoomExit';
 import { forgetRoomIssueAtom } from '../rooms/ForgetRoomNotice';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { personalStatusAtom } from '../account/status/personalStatusState';
 import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { roomIdToTypingMembersAtom } from '../matrix/state/typingMembers';
@@ -146,6 +147,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(activityUnreadOnlyAtom),
   toInitial(activityShowAutomationsAtom),
   toInitial(userDirectoryCacheAtom),
+  toInitial(personalStatusAtom),
   toInitial(lastExitedThreadAtom),
   toInitial(pendingRoomExitAtom),
   toInitial(roomRouteExitTargetAtom),

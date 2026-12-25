@@ -1,337 +1,174 @@
-import {
-  type StyleRule,
-  createContainer,
-  createVar,
-  fallbackVar,
-  globalStyle,
-  style,
-} from '@vanilla-extract/css';
+import { createVar, fallbackVar, style, type StyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuItemRadius } from '../ui/glass/Surface.css';
-import { touchTarget } from '../ui/styles/touchTarget';
+import { Segment, Segments } from '../ui/styles/Segmented.css';
+import { MIN_TARGET, touchTarget } from '../ui/styles/touchTarget';
 
-const blend = {
-  color: 'inherit',
-  background: 'transparent',
-  font: 'inherit',
-} as const;
-
-const control = {
-  ...blend,
-  margin: 0,
-  border: 0,
-  cursor: 'pointer',
-} as const;
-
-// Secondary text: dimmed rather than recolored, so it follows the surface it sits on.
-const muted: StyleRule = { opacity: config.opacity.P300 };
-
-const hairline = (tone: string) => `${config.borderWidth.B300} solid ${tone}`;
-
+const muted = { color: color.SurfaceVariant.OnContainer };
+const hairline = `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`;
 const column: StyleRule = { display: 'flex', flexDirection: 'column' };
+const centeredRow = (gap: string): StyleRule => ({ display: 'flex', alignItems: 'center', gap });
+const wrapText = { minInlineSize: 0, overflowWrap: 'anywhere' } as const;
+const coarse = '(pointer: coarse)';
 
-const centeredRow = (gap: string): StyleRule => ({
-  display: 'flex',
-  alignItems: 'center',
-  gap,
-});
-
-const ellipsis: StyleRule = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
-
-// A hover fill and a focus ring in the colors of the control's tone.
-const hoverAndFocus = (fill: string, ring: string) =>
-  ({
-    '&:hover': { backgroundColor: fill },
-    '&:focus-visible': { outline: `2px solid ${ring}` },
-  }) as const;
-
-const pickerWidth = toRem(272);
-const effortWidth = toRem(192);
-const panelMaxWidth = `calc(100vw - ${toRem(32)})`;
-
-// The menu above the model button, the message menu's glass and rows. Its rows scroll inside it.
 export const Panel = style([
   column,
   {
-    width: pickerWidth,
-    maxWidth: panelMaxWidth,
-  },
-]);
-
-// With reasoning levels: the models, and the effort column beside them, T3 Code's docked picker.
-export const EffortPanel = style({
-  display: 'flex',
-  width: `calc(${pickerWidth} + ${effortWidth})`,
-  maxWidth: panelMaxWidth,
-});
-
-const picker = createContainer();
-
-// The filter, the status and the rows, which scroll inside it. On a phone, over the Effort row, it
-// scrolls as a whole once it is short.
-export const Picker = style([
-  column,
-  {
-    flex: '1 1 auto',
-    minWidth: 0,
-    minHeight: 0,
-    selectors: {
-      [`${Panel} > &`]: {
-        overflowY: 'auto',
-        overscrollBehavior: 'contain',
-        containerName: picker,
-        containerType: 'size',
-      },
-    },
-  },
-]);
-
-// Too short for the controls and a scrolling list, as with a phone's keyboard up: they take their
-// full heights and scroll together, so a long error or a filter never hides the models or Retry.
-globalStyle(`${Panel} > ${Picker} > *`, {
-  '@container': {
-    [`${picker} (max-height: ${toRem(200)})`]: {
-      flex: 'none',
-      minHeight: 0,
-      overflow: 'visible !important',
-    },
-  },
-});
-
-const effortSurface = `color-mix(in srgb, ${color.SurfaceVariant.Container} 40%, transparent)`;
-
-export const EffortColumn = style([
-  column,
-  {
-    flex: 'none',
-    width: effortWidth,
-    minHeight: 0,
-    borderInlineStart: hairline(color.SurfaceVariant.ContainerLine),
-    backgroundColor: effortSurface,
-    selectors: {
-      // On a phone the levels fill the menu in place of the models.
-      '&[data-mode="view"]': {
-        flex: '1 1 auto',
-        width: 'auto',
-        borderInlineStart: 'none',
-        backgroundColor: 'transparent',
-      },
-    },
-  },
-]);
-
-// "Effort" and the model's name, over a rule.
-export const EffortHeader = style([
-  centeredRow(config.space.S200),
-  {
-    flex: 'none',
-    height: toRem(32),
-    marginInline: config.space.S300,
-    marginBlockStart: config.space.S100,
-    borderBlockEnd: hairline(color.SurfaceVariant.ContainerLine),
-    fontSize: config.fontSize.T300,
-    selectors: {
-      // The view's header holds Back, a finger's height.
-      '[data-mode="view"] > &': {
-        gap: toRem(4),
-        height: toRem(48),
-        marginInline: 0,
-        marginBlockStart: 0,
-        paddingInline: `${toRem(2)} ${config.space.S300}`,
-        fontWeight: config.fontWeight.W500,
-      },
-    },
-  },
-]);
-
-// Back to the models, 44 px square to a finger.
-export const EffortBack = style([
-  control,
-  {
-    flex: 'none',
-    display: 'grid',
-    placeItems: 'center',
-    width: toRem(44),
-    height: toRem(44),
-    borderRadius: config.radii.R300,
-    outline: 'none',
-    selectors: {
-      '&:hover, &:focus-visible': { backgroundColor: color.Surface.ContainerHover },
-    },
-  },
-]);
-
-// A chevron that points the way the text runs.
-export const Mirrored = style({ selectors: { '[dir=rtl] &': { transform: 'scaleX(-1)' } } });
-
-export const EffortModel = style([
-  ellipsis,
-  muted,
-  {
-    minWidth: 0,
-    marginInlineStart: 'auto',
-    fontSize: config.fontSize.T200,
-  },
-]);
-
-export const EffortLevels = style([
-  column,
-  {
-    flex: '1 1 auto',
-    minHeight: 0,
+    inlineSize: toRem(424),
+    maxInlineSize: `calc(100vw - ${toRem(24)})`,
+    // Only scroll the whole panel if the header and a usable body cannot both fit.
     overflowY: 'auto',
-    overscrollBehavior: 'contain',
-    gap: toRem(2),
-    padding: config.space.S100,
+    overscrollBehaviorY: 'contain',
   },
 ]);
 
-export const EffortRow = style([
-  control,
-  centeredRow(config.space.S200),
-  {
-    flex: 'none',
-    width: '100%',
-    height: toRem(32),
-    paddingInline: config.space.S200,
-    borderRadius: menuItemRadius,
-    fontSize: config.fontSize.T300,
-    textAlign: 'start',
-    outline: 'none',
-    '@media': { '(pointer: coarse)': { height: toRem(40) } },
-    selectors: {
-      '&:hover, &:focus-visible': { backgroundColor: color.Surface.ContainerHover },
-      '&[aria-checked="true"]': { fontWeight: config.fontWeight.W500 },
-      '&[aria-disabled="true"]': { cursor: 'default', opacity: config.opacity.Disabled },
-      '[data-mode="view"] &': { height: toRem(40) },
-    },
-  },
-]);
-
-export const EffortLabel = style([ellipsis, { flex: '1 1 auto', minWidth: 0 }]);
-
-export const EffortDefault = style([muted, { flexShrink: 0, fontSize: config.fontSize.T200 }]);
-
-export const EffortNone = style([
-  muted,
-  {
-    paddingBlock: config.space.S200,
-    paddingInline: config.space.S300,
-    fontSize: config.fontSize.T300,
-  },
-]);
-
-// On a phone, pinned under the models over a rule: the row that opens the levels.
-export const EffortEntryBar = style([
-  column,
-  {
-    flex: 'none',
-    padding: config.space.S100,
-    borderBlockStart: hairline(color.SurfaceVariant.ContainerLine),
-  },
-]);
-
-export const EffortEntry = style([
-  control,
-  centeredRow(config.space.S200),
-  {
-    height: toRem(48),
-    paddingInline: `${config.space.S300} ${config.space.S200}`,
-    borderRadius: menuItemRadius,
-    fontSize: config.fontSize.T300,
-    textAlign: 'start',
-    outline: 'none',
-    selectors: {
-      '&:hover, &:focus-visible': { backgroundColor: color.Surface.ContainerHover },
-    },
-  },
-]);
-
-export const EffortValue = style([muted, { flexShrink: 0 }]);
-
-// The status and Retry under the levels; a long error scrolls rather than hiding the levels.
-export const ViewStatus = style({
-  maxHeight: '50%',
+export const Scroll = style({
+  minBlockSize: toRem(72),
   overflowY: 'auto',
-  overscrollBehavior: 'contain',
-  paddingBlockEnd: config.space.S100,
+  paddingInline: config.space.S300,
+  paddingBlockEnd: config.space.S200,
+  '@media': {
+    // In a tiny touch viewport, let swipes use the full panel instead of a sliver under the field.
+    [`${coarse} and (max-height: 14rem)`]: { flexShrink: 0, overflow: 'visible' },
+  },
 });
 
-// The filter field, runtime chooser and status above the rows, which stay while the rows scroll.
-export const Controls = style([
-  column,
-  {
-    flex: 'none',
-    gap: config.space.S100,
-    paddingBlockStart: config.space.S100,
-    paddingInline: config.space.S100,
-  },
-]);
+export const Controls = style({
+  flexShrink: 0,
+  paddingBlock: config.space.S200,
+  paddingInline: config.space.S300,
+});
 
 export const RuntimeRow = style([
   centeredRow(config.space.S200),
-  {
-    paddingInline: config.space.S200,
-    fontSize: config.fontSize.T200,
-  },
+  { paddingBlock: config.space.S100, fontSize: config.fontSize.T200 },
 ]);
-
-export const RuntimeLabel = style([muted, { flexShrink: 0 }]);
+export const RuntimeLabel = style([muted, wrapText]);
 
 export const StatusRow = style([
   centeredRow(config.space.S200),
   muted,
-  {
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S200,
-    fontSize: config.fontSize.T200,
-  },
+  wrapText,
+  { padding: config.space.S200, fontSize: config.fontSize.T200 },
 ]);
-
-const danger = color.Critical;
 
 export const Error = style([
   column,
+  wrapText,
   {
     gap: config.space.S100,
-    paddingBlock: config.space.S200,
-    paddingInline: config.space.S300,
-    color: danger.OnContainer,
-    backgroundColor: danger.Container,
+    padding: config.space.S200,
+    color: color.Critical.OnContainer,
+    backgroundColor: color.Critical.Container,
     borderRadius: config.radii.R300,
     fontSize: config.fontSize.T200,
   },
 ]);
+export const ErrorActions = style({ display: 'flex', justifyContent: 'flex-end' });
 
-export const ErrorActions = style({
-  display: 'flex',
-  justifyContent: 'flex-end',
+// Rows, not the composite with virtual focus, carry the highlight.
+export const Results = style({ outline: 'none' });
+export const Current = style({
+  marginBlockStart: config.space.S100,
+  marginBlockEnd: config.space.S400,
+});
+export const Row = style([centeredRow(config.space.S100), { scrollMarginBlock: toRem(2) }]);
+export const MainCell = style({ flex: '1 1 auto', minInlineSize: 0 });
+export const EffortCell = style({ flex: '0 0 auto', maxInlineSize: '34%' });
+
+export const Option = style({
+  selectors: {
+    '&&': {
+      inlineSize: '100%',
+      minBlockSize: toRem(52),
+      blockSize: 'auto',
+      gap: config.space.S300,
+      paddingBlock: config.space.S200,
+      paddingInline: config.space.S200,
+      textAlign: 'start',
+      whiteSpace: 'normal',
+    },
+    '&&[aria-disabled=true]': { opacity: config.opacity.Disabled, cursor: 'default' },
+    [`${Results}:focus-visible &&[data-active=true], ${Panel}:has(input[role=searchbox]:focus-visible) ${Results} &&[data-active=true]`]:
+      {
+        backgroundColor: color.Surface.ContainerHover,
+      },
+  },
+  '@media': {
+    [coarse]: { selectors: { '&&': { minBlockSize: `max(${toRem(52)}, ${MIN_TARGET})` } } },
+  },
 });
 
-// The highlight shows the row the keys are on; the list itself draws no focus ring.
-export const Results = style([
-  column,
+export const OptionText = style([column, wrapText, { flex: '1 1 auto', gap: toRem(2) }]);
+export const Featured = style({});
+export const OptionTitle = style({
+  fontSize: config.fontSize.T300,
+  fontWeight: config.fontWeight.W500,
+  lineHeight: 1.25,
+  selectors: {
+    [`${Featured} &`]: { fontSize: config.fontSize.T400, fontWeight: config.fontWeight.W600 },
+  },
+});
+export const OptionDetail = style([muted, { fontSize: config.fontSize.T200, lineHeight: 1.3 }]);
+
+export const OptionIcon = style({
+  flexShrink: 0,
+  display: 'inline-grid',
+  placeItems: 'center',
+  inlineSize: toRem(32),
+  blockSize: toRem(32),
+  borderRadius: menuItemRadius,
+  color: color.Primary.Main,
+  backgroundColor: 'color-mix(in srgb, currentColor 9%, transparent)',
+  selectors: {
+    [`${Featured} &`]: { inlineSize: toRem(38), blockSize: toRem(38) },
+    '&[data-provider*="anthropic" i]': { color: color.Warning.Main },
+    '&[data-provider*="google" i], &[data-provider*="gemini" i]': { color: color.Secondary.Main },
+  },
+});
+export const DefaultIcon = style([muted, { flexShrink: 0 }]);
+export const IconImage = style({
+  display: 'block',
+  objectFit: 'contain',
+  borderRadius: config.radii.R300,
+});
+
+export const Check = style({ flexShrink: 0, color: color.Primary.Main });
+export const CurrentMark = style([
+  centeredRow(config.space.S100),
+  wrapText,
   {
-    gap: config.space.S100,
-    padding: config.space.S100,
-    outline: 'none',
+    flex: '0 0 auto',
+    maxInlineSize: '35%',
+    color: color.Primary.Main,
+    fontSize: config.fontSize.T200,
+    fontWeight: config.fontWeight.W500,
   },
 ]);
 
-export const Group = style([column, { gap: config.space.S100 }]);
-
-export const GroupHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-  paddingBlockStart: config.space.S200,
-  paddingInline: config.space.S300,
-});
-
-export const GroupTitle = style([
+export const SectionHeading = style([
+  centeredRow(config.space.S200),
   muted,
-  ellipsis,
+  {
+    paddingInline: config.space.S200,
+    paddingBlock: config.space.S100,
+    fontSize: config.fontSize.T200,
+    fontWeight: config.fontWeight.W500,
+    '::after': { content: '', borderBlockStart: hairline, flex: 1 },
+  },
+]);
+export const GroupHeader = style([
+  centeredRow(config.space.S200),
+  muted,
+  {
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    paddingInline: config.space.S200,
+    paddingBlockStart: config.space.S200,
+  },
+]);
+export const GroupTitle = style([
+  wrapText,
   {
     fontSize: config.fontSize.O400,
     lineHeight: toRem(16),
@@ -341,103 +178,129 @@ export const GroupTitle = style([
   },
 ]);
 
-// Two lines, 48 px tall, so a row is a finger's height on a phone too.
-export const Option = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: config.space.S200,
-  paddingBlock: toRem(6),
-  paddingInlineStart: config.space.S300,
-  paddingInlineEnd: config.space.S200,
-  borderRadius: menuItemRadius,
-  cursor: 'pointer',
-  selectors: {
-    '&[data-active="true"]': { backgroundColor: color.Surface.ContainerHover },
-    '&[aria-disabled="true"]': { cursor: 'default', opacity: config.opacity.Disabled },
-  },
-});
-
-export const OptionIcon = style({
-  flexShrink: 0,
-  display: 'inline-grid',
-  placeItems: 'center',
-  width: toRem(20),
-  height: toRem(20),
-  overflow: 'hidden',
-});
-
-export const IconImage = style({
-  display: 'block',
-  objectFit: 'contain',
-  borderRadius: config.radii.R300,
-});
-
-export const OptionText = style([
-  column,
+export const EffortAction = style([
+  muted,
+  wrapText,
   {
-    flex: '1 1 auto',
-    minWidth: 0,
-  },
-]);
-
-export const OptionTitle = style([
-  ellipsis,
-  {
-    fontSize: config.fontSize.T300,
-    lineHeight: toRem(20),
     selectors: {
-      [`[aria-selected="true"] > ${OptionText} > &`]: { fontWeight: config.fontWeight.W500 },
+      '&&': {
+        blockSize: 'auto',
+        minBlockSize: toRem(36),
+        fontSize: config.fontSize.T200,
+        fontWeight: config.fontWeight.W400,
+        lineHeight: 1.3,
+        paddingInline: config.space.S100,
+        whiteSpace: 'normal',
+        gap: toRem(2),
+      },
+    },
+    '@media': {
+      [coarse]: { selectors: { '&&': { minBlockSize: MIN_TARGET, minInlineSize: MIN_TARGET } } },
     },
   },
 ]);
 
-export const OptionDetail = style([
-  ellipsis,
-  muted,
+export const Mirrored = style({
+  flexShrink: 0,
+  selectors: { '[dir=rtl] &': { transform: 'scaleX(-1)' } },
+});
+export const EffortHeading = style([
+  centeredRow(config.space.S200),
   {
-    fontSize: config.fontSize.T200,
-    lineHeight: toRem(16),
+    flexShrink: 0,
+    padding: config.space.S200,
+    marginInline: config.space.S100,
+    borderBlockEnd: hairline,
+  },
+]);
+export const Back = style({
+  flexShrink: 0,
+  '@media': { [coarse]: { minBlockSize: MIN_TARGET, minInlineSize: MIN_TARGET } },
+});
+
+export const EffortSegments = style([
+  Segments,
+  {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: toRem(2),
+    padding: config.space.S100,
+    backgroundColor: `color-mix(in srgb, ${color.Surface.OnContainer} 6%, transparent)`,
+  },
+]);
+export const EffortSegment = style([
+  Segment,
+  wrapText,
+  {
+    selectors: {
+      '&&': {
+        flex: '1 1 0',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        minInlineSize: toRem(34),
+        minBlockSize: toRem(50),
+        blockSize: 'auto',
+        gap: config.space.S100,
+        whiteSpace: 'normal',
+        paddingBlock: config.space.S100,
+        paddingInline: toRem(2),
+        fontSize: config.fontSize.T200,
+        lineHeight: 1.2,
+      },
+      '&&[aria-pressed=true]': {
+        backgroundColor: color.Surface.Container,
+        color: color.Primary.Main,
+        boxShadow: `0 1px 3px color-mix(in srgb, ${color.Surface.OnContainer} 16%, transparent)`,
+      },
+      '&&[aria-disabled=true]': { opacity: config.opacity.Disabled, cursor: 'default' },
+    },
+    '@media': {
+      [coarse]: {
+        selectors: {
+          '&&': { minInlineSize: MIN_TARGET, minBlockSize: `max(${toRem(50)}, ${MIN_TARGET})` },
+        },
+      },
+    },
   },
 ]);
 
-// The default row names each agent's model; its line wraps rather than cutting names off.
-export const RoomDefaultDetail = style([
-  OptionDetail,
-  { whiteSpace: 'normal', overflowWrap: 'anywhere' },
-]);
-
-export const Check = style({
-  flexShrink: 0,
-  color: color.Primary.Main,
+export const EffortLevels = style([column, { paddingBlock: config.space.S200, gap: toRem(2) }]);
+export const EffortLevel = style({
+  selectors: {
+    '&&': {
+      blockSize: 'auto',
+      minBlockSize: `max(${toRem(44)}, ${MIN_TARGET})`,
+      gap: config.space.S300,
+      paddingBlock: config.space.S100,
+      paddingInline: config.space.S300,
+      textAlign: 'start',
+      whiteSpace: 'normal',
+    },
+    '&&[aria-disabled=true]': { opacity: config.opacity.Disabled, cursor: 'default' },
+  },
 });
+export const EffortLabel = style([wrapText, { flex: '1 1 auto' }]);
+export const EffortDefault = style([muted, wrapText, { fontSize: config.fontSize.T200 }]);
 
 export const UsageFooter = style([
   centeredRow(config.space.S200),
   {
-    flex: 'none',
     justifyContent: 'flex-end',
     flexWrap: 'wrap',
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S300,
-    borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+    paddingBlockStart: config.space.S100,
+    borderBlockStart: hairline,
     fontSize: config.fontSize.T200,
   },
 ]);
-
-export const UsageUpdated = style([muted, ellipsis, { marginInlineEnd: 'auto' }]);
-
+export const UsageUpdated = style([muted, wrapText, { marginInlineEnd: 'auto' }]);
+export const UsageActions = style({
+  display: 'flex',
+  gap: config.space.S100,
+  maxInlineSize: '100%',
+});
 export const UsageLink = style([
-  control,
-  {
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
-    color: color.Primary.Main,
-    fontSize: config.fontSize.T200,
-    fontWeight: config.fontWeight.W500,
-    overflowWrap: 'anywhere',
-    selectors: hoverAndFocus(color.Surface.ContainerHover, color.Primary.Main),
-  },
+  wrapText,
+  { selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } },
 ]);
 
 export const Empty = style([
@@ -452,7 +315,7 @@ export const Empty = style([
 const triggerSize = toRem(32);
 export const modelTriggerReach = createVar();
 
-// The button at the start of the composer: the model's logo in the glass frame of the buttons
+// The button at the start of the composer: the model's logo beside the buttons
 // after it, the same 32 px square, 44 px tall and 40 px wide to a finger (4 px gap + 1 px
 // divider + 4 px gap = 9 px to the next button, so 4 px stays on its side of the hairline).
 export const Trigger = style([
@@ -465,6 +328,13 @@ export const Trigger = style([
       // With a level, its bars follow the logo and the button grows to hold them.
       '&[data-effort="true"]': { gap: toRem(4), paddingInline: toRem(6) },
     },
+    '@media': {
+      '(forced-colors: none)': {
+        selectors: {
+          '&&[aria-expanded=true]': { backgroundColor: color.SurfaceVariant.ContainerActive },
+        },
+      },
+    },
   },
 ]);
 
@@ -476,8 +346,7 @@ export const TriggerDivider = style({
   backgroundColor: color.SurfaceVariant.ContainerLine,
 });
 
-// The model's name in the button, for screen readers and the text a test reads; the tooltip
-// shows it.
+// Keep the model button name and grouped provider prefixes available to assistive technology.
 export const VisuallyHidden = style({
   position: 'absolute',
   width: 1,

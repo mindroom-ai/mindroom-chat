@@ -1,5 +1,12 @@
-import { createContainer, keyframes, style, type StyleRule } from '@vanilla-extract/css';
+import {
+  createContainer,
+  globalStyle,
+  keyframes,
+  style,
+  type StyleRule,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { glassSurface } from '../ui/styles/Glass.css';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
 
 const { space, radii, borderWidth } = config;
@@ -65,6 +72,13 @@ export const BarFaces = style(
   lined('row', space.S100, { flexShrink: 0, margin: 0, padding: 0, listStyle: 'none' })
 );
 
+// The source replaces the faces so it survives truncation of the descriptive status line.
+export const BarVisualSource = style({
+  flexShrink: 0,
+  maxInlineSize: '30%',
+  overflowWrap: 'anywhere',
+});
+
 // Round like the avatar it holds, and ringed in the call's green while its person talks, as on
 // the stage.
 const talking = { boxShadow: `0 0 0 ${toRem(2)} ${color.Success.Main}` };
@@ -82,6 +96,27 @@ export const Body = style(
     padding: space.S300,
   })
 );
+
+export const VisualShareNotice = style(
+  lined('row', space.S300, {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: space.S300,
+    borderRadius: radii.R400,
+    border: hairline,
+  })
+);
+// The fallback stays present until the call chrome actually offers its own visible Stop.
+globalStyle(`body:has([data-call-visual-controls]) ${VisualShareNotice}`, { display: 'none' });
+
+export const CameraPreview = style({
+  display: 'block',
+  inlineSize: toRem(112),
+  aspectRatio: '4 / 3',
+  objectFit: 'contain',
+  borderRadius: radii.R300,
+  backgroundColor: color.SurfaceVariant.Container,
+});
 
 const speakingPulse = keyframes({
   from: { boxShadow: `0 0 0 0 ${color.Success.Main}` },
@@ -140,11 +175,14 @@ export const ScreenVideo = style({
   objectFit: 'contain',
 });
 
-export const ScreenFullScreen = style({
-  position: 'absolute',
-  insetBlockStart: space.S100,
-  insetInlineEnd: space.S100,
-});
+export const ScreenFullScreen = style([
+  glassSurface({ level: 'control', variant: 'Surface' }),
+  {
+    position: 'absolute',
+    insetBlockStart: space.S100,
+    insetInlineEnd: space.S100,
+  },
+]);
 
 export const TileVideo = style({
   position: 'absolute',
@@ -213,6 +251,17 @@ export const Notice = style([
 
 export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
+
+// The flat kit face's hover uses the notice's own container palette.
+export const NoticeDismiss = style({
+  vars: { [color.Surface.ContainerHover]: color.Warning.ContainerHover },
+  selectors: {
+    [`${NoticeCritical} &`]: {
+      vars: { [color.Surface.ContainerHover]: color.Critical.ContainerHover },
+      color: color.Critical.OnContainer,
+    },
+  },
+});
 
 // The text keeps a readable width; an action that does not fit beside it moves under it, at the end.
 export const NoticeText = style({

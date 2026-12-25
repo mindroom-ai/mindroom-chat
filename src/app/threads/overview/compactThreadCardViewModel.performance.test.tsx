@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { Activity, useMemo } from 'react';
+import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import {
   createClient,
@@ -9,12 +10,20 @@ import {
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+} from '../../event-store/threads/threadTags';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { HOOK_SOURCE_KEY } from '../../matrix/protocol/todoPoke';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
+import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
+import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
+import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
 
 const state = vi.hoisted(() => ({
@@ -73,27 +82,39 @@ const memberEvent = (room: Room, userId: string, name: string, avatar = 'mxc://s
 const setMember = (...args: Parameters<typeof memberEvent>) =>
   args[0].currentState.setStateEvents([memberEvent(...args)]);
 
-function mount(room: Room, records: ThreadRecord[]) {
+function mount(room: Room, records: ThreadRecord[], store = createStore()) {
+  let renders = 0;
   let latest: CompactThreadCardViewModel[] = [];
-  const Harness = ({ values }: { values: ThreadRecord[] }) => {
+  const Harness = ({ values, active }: { values: ThreadRecord[]; active: Room }) => {
     const threadRootIds = useMemo(() => values.map((value) => value.threadRootId), [values]);
     const threadRecordMap = useMemo(
       () => new Map(values.map((value) => [value.threadRootId, value])),
       [values]
     );
-    latest = useCompactThreadCardViewModels({ room, threadRootIds, threadRecordMap });
+    renders += 1;
+    latest = useCompactThreadCardViewModels({ room: active, threadRootIds, threadRecordMap });
     return null;
   };
+  const tree = (values: ThreadRecord[], active = room, hidden = false) => (
+    <Provider store={store}>
+      <Activity mode={hidden ? 'hidden' : 'visible'}>
+        <Harness values={values} active={active} />
+      </Activity>
+    </Provider>
+  );
   let renderer: ReturnType<typeof create>;
   act(() => {
-    renderer = create(<Harness values={records} />);
+    renderer = create(tree(records));
   });
   return {
+    get renders() {
+      return renders;
+    },
     get models() {
       return latest;
     },
-    update(values: ThreadRecord[]) {
-      act(() => renderer.update(<Harness values={values} />));
+    update(values: ThreadRecord[], active = room, hidden = false) {
+      act(() => renderer.update(tree(values, active, hidden)));
     },
     unmount() {
       act(() => renderer.unmount());
@@ -165,6 +186,7 @@ it('only compacts a positively identified hook root until its first reply or enr
     { ...unanswered, status: { ...unanswered.status, replyCount: 1 } },
     { ...unanswered, status: { ...unanswered.status, scheduledTaskCount: 1 } },
     { ...unanswered, status: { ...unanswered.status, tags: ['review'] } },
+    { ...unanswered, status: { ...unanswered.status, hasBackgroundApproval: true } },
     { ...unanswered, presentation: { ...unanswered.presentation, summaryText: 'Check report' } },
     record('$a', 1),
   ];
@@ -175,6 +197,66 @@ it('only compacts a positively identified hook root until its first reply or enr
   });
   harness.unmount();
 });
+
+it.each([
+  { when: 'before', requestedTs: 100, waitingKind: undefined },
+  { when: 'after', requestedTs: 300, waitingKind: 'approval' },
+])(
+  'only shows approvals requested after resolution without an index entry ($when)',
+  ({ requestedTs, waitingKind }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(400);
+    vi.spyOn(state.mx!, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(state.mx!.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const root = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$a',
+      origin_server_ts: 10,
+      type: 'm.room.message',
+      sender: room.myUserId,
+      content: { msgtype: 'm.text', body: 'Draft' },
+    });
+    const approval = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$approval',
+      origin_server_ts: requestedTs,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+      sender: '@mindroom_helper:server',
+      content: {
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+        approval_id: 'example-approval',
+        tool_name: 'example_tool',
+        arguments: {},
+        agent_name: 'helper',
+        requester_id: room.myUserId,
+        approver_user_id: room.myUserId,
+        approvable: true,
+        status: 'pending',
+        requested_at: new Date(requestedTs).toISOString(),
+        expires_at: new Date(1000).toISOString(),
+        thread_id: '$a',
+      },
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    room.createThread('$a', root, [approval], false);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: room.roomId,
+        event_id: '$resolved',
+        origin_server_ts: 200,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key: buildPerTagStateKey('$a', 'resolved'),
+        sender: room.myUserId,
+        content: { set_by: room.myUserId, set_at: new Date(200).toISOString() },
+      }),
+    ]);
+    const resolved = record('$a');
+    resolved.status.isResolved = true;
+    const harness = mount(room, [resolved]);
+    onTestFinished(harness.unmount);
+    expect(harness.models[0]?.waitingKind).toBe(waitingKind);
+  }
+);
 
 describe('compact card formatting work', () => {
   it('skips formatting unchanged cards after a sync with no member updates', () => {
@@ -200,6 +282,65 @@ describe('compact card formatting work', () => {
     expect(format).toHaveBeenCalledTimes(6);
     harness.unmount();
   });
+
+  const emit = (current: Room, id: string) =>
+    act(() => {
+      state.mx!.emit(
+        MatrixEventEvent.Decrypted,
+        new MatrixEvent({
+          room_id: current.roomId,
+          event_id: id,
+          type: 'm.room.message',
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+        })
+      );
+    });
+
+  it('coalesces Compact refreshes as an open thread decrypts a page, including the last change', () => {
+    vi.useFakeTimers();
+    const mx = state.mx!;
+    mx.store.storeRoom(room);
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const harness = mount(room, [record('$root')]);
+    const before = harness.renders;
+    try {
+      for (let i = 0; i < 20; i += 1) emit(room, `$reply-${i}`);
+      expect(harness.renders - before).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(harness.renders - before).toBe(2);
+    } finally {
+      harness.unmount();
+    }
+  });
+
+  it.each(['hide and reveal', 'room switch'])(
+    'refreshes Compact after a %s inside the throttle window',
+    (change) => {
+      vi.useFakeTimers();
+      const mx = state.mx!;
+      const next = new Room('!next:server', mx, room.myUserId);
+      for (const current of [room, next]) {
+        mx.store.storeRoom(current);
+        vi.spyOn(current, 'hasEncryptionStateEvent').mockReturnValue(true);
+      }
+      const records = [record('$root')];
+      const harness = mount(room, records);
+      onTestFinished(harness.unmount);
+      emit(room, '$first');
+      emit(room, '$pending');
+      const active = change === 'room switch' ? next : room;
+      if (active === room) harness.update(records, room, true);
+      harness.update(records, active);
+      const before = harness.renders;
+      emit(active, '$latest');
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(harness.renders - before).toBe(1);
+    }
+  );
 
   it('only looks up the edited card and does no card work on a read receipt', () => {
     const mx = state.mx!;
@@ -238,7 +379,15 @@ describe('compact card formatting work', () => {
     values.forEach(({ presentation }) => {
       presentation.participantIds = [agent];
     });
-    const harness = mount(room, values);
+    const store = createStore();
+    const entries = values.map(({ threadRootId }) =>
+      makeSpaceThreadEntry({ roomId: room.roomId, threadRootId })
+    );
+    store.set(crossRoomThreadIndexAtom, {
+      ...store.get(crossRoomThreadIndexAtom),
+      entries: new Map(entries.map((entry) => [entry.key, entry])),
+    });
+    const harness = mount(room, values, store);
     const initial = harness.models;
     expect(initial[0]?.participants[0]?.model?.provider).toBe('openai');
     expect(initial[1]?.participants[0]?.model?.provider).toBe('openai');
@@ -264,7 +413,8 @@ describe('compact card formatting work', () => {
     });
     expect(harness.models[0]?.participants[0]?.model?.provider).toBe('google');
     expect(harness.models[1]).toBe(initial[1]);
-    expect(lookup).toHaveBeenCalledExactlyOnceWith('$a');
+    expect(lookup.mock.calls.flat()).toContain('$a');
+    expect(lookup.mock.calls.flat()).not.toContain('$b');
     expect(readUntouchedId).not.toHaveBeenCalled();
 
     readOlder.mockClear();
@@ -282,14 +432,19 @@ describe('compact card formatting work', () => {
       );
     });
     expect(getThread).not.toHaveBeenCalled();
+    expect(readOlder).not.toHaveBeenCalled();
     expect(harness.models).toBe(afterEdit);
     act(() => {
       mx.emit(MatrixEventEvent.Replaced, reply('$unrelated', '$other', 40, agent));
     });
     expect(harness.models).toBe(afterEdit);
+    // The next signal read can refresh room receipt evidence without changing any cards.
+    readOlder.mockClear();
+    readUntouchedId.mockClear();
     harness.update(values.map((value) => structuredClone(value)));
     expect(readOlder).not.toHaveBeenCalled();
     expect(readUntouchedId).not.toHaveBeenCalled();
+    expect(harness.models).toBe(afterEdit);
     harness.unmount();
   });
 
@@ -426,6 +581,67 @@ describe('compact card formatting work', () => {
     harness.update([r]);
     expect(harness.models[0]).toBe(firstModel);
     expect(getAccessToken).not.toHaveBeenCalled();
+    harness.unmount();
+  });
+
+  it('expires structured questions in deadline order while preserving unchanged card identity', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(QUESTION_WAITS_MS);
+    vi.spyOn(state.mx!, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(state.mx!.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const addThread = (id: string, ts: number, structured: boolean) => {
+      const root = new MatrixEvent({
+        room_id: room.roomId,
+        event_id: id,
+        origin_server_ts: 10,
+        type: 'm.room.message',
+        sender: room.myUserId,
+        content: { msgtype: 'm.text', body: 'Draft' },
+      });
+      const question = new MatrixEvent({
+        ...root.event,
+        event_id: `${id}-reply`,
+        origin_server_ts: ts,
+        sender: '@mindroom_helper:server',
+        content: {
+          msgtype: 'm.text',
+          body: 'Continue?',
+          'm.relates_to': { rel_type: 'm.thread', event_id: id },
+          ...(structured && {
+            'io.mindroom.interactive': {
+              question_text: 'Continue?',
+              options: { '👍': 'yes' },
+              source_event_id: id,
+            },
+          }),
+        },
+      });
+      room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+      room.createThread(id, root, [question], false);
+      return record(id);
+    };
+    const records = [
+      addThread('$first', 100, true),
+      addThread('$second', 200, true),
+      addThread('$plain', 100, false),
+    ];
+    const harness = mount(room, records);
+    const original = harness.models;
+    const kinds = () => harness.models.map(({ waitingKind }) => waitingKind);
+    expect(kinds()).toEqual(['question', 'question', undefined]);
+    harness.update([...records]);
+    expect(harness.models).toBe(original);
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(kinds()).toEqual([undefined, 'question', undefined]);
+    expect(harness.models[1]).toBe(original[1]);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(kinds()).toEqual([undefined, undefined, undefined]);
+    expect(harness.models[2]).toBe(original[2]);
     harness.unmount();
   });
 

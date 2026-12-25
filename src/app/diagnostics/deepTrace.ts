@@ -3,6 +3,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
+import { isTextEditor } from '../lib/textEditor';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
 import { THREAD_TRACE_PHASES } from './threadTraceSchema';
@@ -57,6 +58,7 @@ const LOOP_STALL_THRESHOLD_MS = 250;
 const SLOW_PHASE_THRESHOLD_MS = 16;
 
 const DEEP_TRACE_PHASE_EVENTS = {
+  'allThreads.restore': 'performance.phase.all_threads_restore',
   'spaceThreads.collect': 'performance.phase.space_threads_collect',
   'spaceThreads.filterSort': 'performance.phase.space_threads_filter_sort',
   'roomOverview.threadIndex': 'performance.phase.room_overview_thread_index',
@@ -309,7 +311,21 @@ const nowMonotonic = (): number =>
 
 const roundMetric = (value: number): number => Math.round(value * 10) / 10;
 
+const KEYBOARD_TRACE_EVENTS = {
+  keyboardWillShow: 'keyboard.will_show',
+  keyboardDidShow: 'keyboard.did_show',
+  keyboardWillHide: 'keyboard.will_hide',
+  keyboardDidHide: 'keyboard.did_hide',
+} as const;
+
+export const readKeyboardTraceSnapshot = (doc: Document) => ({
+  layout_height: doc.defaultView?.innerHeight ?? doc.documentElement.clientHeight,
+  editor_focused: isTextEditor(doc.activeElement),
+});
+
 const STATIC_EVENT_NAMES = new Set([
+  'calls.agent_camera.interrupted',
+  'calls.agent_camera.recovered',
   'calls.meeting.manual_verification_failed',
   ...Object.values(THREAD_TRACE_PHASES).map(([name]) => name),
   'dictation.start.browser.mic_settled',
@@ -326,12 +342,14 @@ const STATIC_EVENT_NAMES = new Set([
   'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
+  ...Object.values(KEYBOARD_TRACE_EVENTS),
   'lifecycle.hidden',
   'lifecycle.pagehide',
   'lifecycle.pageshow',
   'lifecycle.visible',
   'memory.media',
   'memory.sample',
+  'navigation.phone_slide.back.handoff_start',
   'network.offline',
   'network.online',
   ...Object.values(DEEP_TRACE_PHASE_EVENTS),
@@ -378,6 +396,7 @@ const SURFACE_HIT_TEST_SELECTOR = Array.from(
 const liveElement = (selector: string): Element | null => document.querySelector(selector);
 
 const SAFE_EVENT_PATTERNS = [
+  /^calls\.agent_camera\.stopped\.(binding_or_publication|hidden|input_error|peer_refusal|permission|stop|timeout)$/,
   /^calls\.ring\.join\.(none|ring|notification)$/,
   /^calls\.ring\.local_echo\.(encrypting|queued|sending|sent|not_sent|cancelled|unknown)$/,
   /^calls\.ring\.sent\.(ring|notification)$/,
@@ -407,6 +426,9 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
+      if (key === 'layout_height') return typeof item === 'number' && Number.isFinite(item);
+      if (key === 'editor_focused') return typeof item === 'boolean';
+      if (name.startsWith('keyboard.')) return false;
       if (key === 'operation' && name.startsWith('storage.cache.transaction_')) {
         return CACHE_TRANSACTION_OPERATIONS.some((op) => op === item);
       }
@@ -821,17 +843,11 @@ export const recordDeepTraceEvent = (
 export const isDeepTraceRecording = (): boolean =>
   !!runtime && runtime.enabled && !runtime.disposed;
 
-/** Measures a synchronous hot path when deep trace is active, recording passes >= 16 ms. */
-export const measureDeepTracePhase = <T>(
-  phase: DeepTracePhaseName,
-  fn: () => T,
-  details?: Readonly<Record<string, number>>
-): T => {
-  if (!isDeepTraceRecording()) return fn();
+/** Starts a possibly async phase; undefined when not recording. Finishing records passes >= 16 ms. */
+export const startDeepTracePhase = (phase: DeepTracePhaseName) => {
+  if (!isDeepTraceRecording()) return undefined;
   const startedAt = nowMonotonic();
-  try {
-    return fn();
-  } finally {
+  return (details?: Readonly<Record<string, number>>) => {
     const durationMs = nowMonotonic() - startedAt;
     if (durationMs >= SLOW_PHASE_THRESHOLD_MS) {
       const receiptMs = details?.receipt_ms;
@@ -843,6 +859,21 @@ export const measureDeepTracePhase = <T>(
         duration_ms: roundMetric(durationMs),
       });
     }
+  };
+};
+
+/** Measures a synchronous hot path when deep trace is active, recording passes >= 16 ms. */
+export const measureDeepTracePhase = <T>(
+  phase: DeepTracePhaseName,
+  fn: () => T,
+  details?: Readonly<Record<string, number>>
+): T => {
+  const finish = startDeepTracePhase(phase);
+  if (!finish) return fn();
+  try {
+    return fn();
+  } finally {
+    finish(details);
   }
 };
 
@@ -1071,6 +1102,7 @@ const startGlobalCapture = (target: Runtime): void => {
     const panel = surface && liveElement('[data-testid="resizable-plugin-panel"]');
     const appRoot = surface && document.getElementById('root');
     recordDeepTraceEvent(`interaction.pointer.${action.kind}.${action.surface}`, {
+      ...readKeyboardTraceSnapshot(document),
       ...slideDetails,
       ...(action.kind === 'control'
         ? { hit_tag: action.hitTag ?? 'other', hit_role: action.hitRole ?? 'other' }
@@ -1096,6 +1128,10 @@ const startGlobalCapture = (target: Runtime): void => {
     });
   };
 
+  for (const [type, name] of Object.entries(KEYBOARD_TRACE_EVENTS)) {
+    // Capacitor dispatches these on window. Do not read the native event payload.
+    listen(window, type, () => recordDeepTraceEvent(name, readKeyboardTraceSnapshot(document)));
+  }
   listen(document, 'visibilitychange', visibility);
   listen(window, 'pagehide', () => lifecycle('pagehide'));
   listen(window, 'pageshow', () => lifecycle('pageshow'));

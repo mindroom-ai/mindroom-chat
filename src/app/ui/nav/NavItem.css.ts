@@ -25,6 +25,13 @@ const NavItemRow = style({});
 export const navItemMinBlockSizeVar = createVar();
 export const navItemMinBlockSize = fallbackVar(navItemMinBlockSizeVar, toRem(36));
 
+/** Full-width touch rows can scale with Page Zoom without dropping below the 24px WCAG floor. */
+export const CompactTouchNavRows = style({
+  '@media': {
+    '(pointer: coarse)': { vars: { [navItemMinBlockSizeVar]: `max(24px, ${toRem(36)})` } },
+  },
+});
+
 // A sidebar row. Its action (NavButton or NavLink) fills it; NavItemOptions sit at its end.
 export const NavItem = recipe({
   base: [
@@ -99,9 +106,14 @@ export const NavAction = style([
     borderRadius: 'inherit',
     outline: 'none',
     '@media': {
-      // Fill the row in flow without changing its compact desktop layout or the options slot.
+      // Keep the in-flow touch floor unless the row explicitly supplies its own pitch.
       '(pointer: coarse)': {
-        selectors: { 'button&, a&': { minBlockSize: MIN_TARGET, minInlineSize: MIN_TARGET } },
+        selectors: {
+          'button&, a&': {
+            minBlockSize: fallbackVar(navItemMinBlockSizeVar, MIN_TARGET),
+            minInlineSize: MIN_TARGET,
+          },
+        },
       },
     },
     selectors: {

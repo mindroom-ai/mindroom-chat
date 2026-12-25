@@ -489,6 +489,9 @@ test('tablet Record and Send keep the thread without waking an idle editor', asy
         if (mode === 'inline idle') {
           const pause = footer.getByRole('button', { name: 'Pause voice recording', exact: true });
           await expect(pause).toBeEnabled();
+          const capsule = pause.locator('xpath=../..');
+          await expect(capsule).toHaveCSS('height', '44px');
+          await expect(capsule.locator('..')).toHaveCSS('margin-block-end', '8px');
           const { x, y, width } = (await pause.boundingBox())!;
           // Tap above the visible button, inside the extended touch target.
           await page.touchscreen.tap(x + width / 2, y - 2);
