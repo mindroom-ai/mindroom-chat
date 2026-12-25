@@ -102,3 +102,18 @@ export const scanIndexKeyPages = async (
     await yieldMacrotask();
   }
 };
+
+// Admit one background operation per cache at a time so interactive reads can go next.
+const backgroundWork = new Map<string, Promise<void>>();
+export const enqueueCacheBackgroundWork = <T>(
+  sessionId: string,
+  run: () => Promise<T>
+): Promise<T> => {
+  const work = (backgroundWork.get(sessionId) ?? Promise.resolve()).then(run);
+  const release = () => {
+    if (backgroundWork.get(sessionId) === tail) backgroundWork.delete(sessionId);
+  };
+  const tail = work.then(release, release);
+  backgroundWork.set(sessionId, tail);
+  return work;
+};

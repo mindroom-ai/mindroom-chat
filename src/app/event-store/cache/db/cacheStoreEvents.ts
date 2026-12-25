@@ -24,7 +24,7 @@ import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
 import { loadKnownRedactedRelationEventIds, loadBatchRedactions } from './cacheStoreRedactions';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
-import { yieldMacrotask } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, transactionComplete, yieldMacrotask } from './cacheStorePages';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -605,6 +605,49 @@ type ScopedCursorResult = {
   meta: CachedMetaRecord | undefined;
 };
 
+// Read a tail in three requests instead of keeping the transaction open for a turn per row.
+const readNewestPage = (
+  index: IDBIndex,
+  range: IDBKeyRange,
+  limit: number,
+  take: (record: CachedEventRecord) => CachedThreadEvent | undefined,
+  done: (events: CachedThreadEvent[], hasMoreBefore: boolean) => void
+): void => {
+  const events: CachedThreadEvent[] = [];
+  const read = (page: IDBKeyRange) => {
+    // Allow for a stored root and one more valid row to tell whether there is older history.
+    const count = limit - events.length + 2;
+    const oldest = index.openKeyCursor(page, 'prev');
+    let advance = count - 1;
+    oldest.onsuccess = () => {
+      const cursor = oldest.result;
+      if (advance > 0) {
+        if (!cursor) return done(events, false);
+        cursor.advance(advance);
+        advance = 0;
+        return;
+      }
+      const key = cursor?.key;
+      const rows = index.getAll(
+        key === undefined ? page : IDBKeyRange.bound(key, page.upper, false, page.upperOpen)
+      );
+      rows.onsuccess = () => {
+        for (const record of (rows.result as CachedEventRecord[]).reverse()) {
+          const event = take(record);
+          if (!event) continue;
+          if (events.length >= limit) return done(events, true);
+          events.push(event);
+        }
+        // Skips can leave a full raw batch without enough usable rows. Continue below it.
+        if (key !== undefined && indexedDB.cmp(key, page.lower) > 0)
+          read(IDBKeyRange.bound(page.lower, key, page.lowerOpen, true));
+        else done(events, false);
+      };
+    };
+  };
+  read(range);
+};
+
 export const runScopedCursor = async (
   options: ScopedCursorOptions
 ): Promise<ScopedCursorResult> => {
@@ -627,7 +670,7 @@ export const runScopedCursor = async (
 
     const metaRequest = metaStore.get(buildMetaKey(options.roomId, options.scope));
 
-    const events: (Partial<IEvent> & { event_id: string; origin_server_ts: number })[] = [];
+    let events: CachedThreadEvent[] = [];
     const beforeMillisecond: typeof events = [];
     let hasMoreBefore = false;
     const take = (record: CachedEventRecord) => {
@@ -656,26 +699,10 @@ export const runScopedCursor = async (
       };
     }
 
-    const cursorRequest = index.openCursor(range, 'prev');
-    cursorRequest.onsuccess = () => {
-      const cursor = cursorRequest.result;
-      if (!cursor) return;
-
-      const normalized = take(cursor.value as CachedEventRecord);
-      if (!normalized) {
-        cursor.continue();
-        return;
-      }
-
-      if (events.length < options.limit) {
-        events.push(normalized);
-        cursor.continue();
-        return;
-      }
-
-      hasMoreBefore = true;
-    };
-    cursorRequest.onerror = () => reject(cursorRequest.error);
+    readNewestPage(index, range, options.limit, take, (page, hasMore) => {
+      events = page;
+      hasMoreBefore = hasMore;
+    });
 
     transaction.oncomplete = () =>
       resolve({
@@ -797,18 +824,6 @@ export const loadCachedRoomEvent = async (
   });
 };
 
-// Don't let room-wide scans queue multiple events/meta transactions ahead of interactive work.
-const backgroundMetaReads = new Map<string, Promise<void>>();
-const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
-  const read = (backgroundMetaReads.get(sessionId) ?? Promise.resolve()).then(run);
-  const release = () => {
-    if (backgroundMetaReads.get(sessionId) === tail) backgroundMetaReads.delete(sessionId);
-  };
-  const tail = read.then(release, release);
-  backgroundMetaReads.set(sessionId, tail);
-  return read;
-};
-
 export const PAGE_SIZE = 32;
 const THREAD_ROOT_CURSOR_PAGE_SIZE = 8;
 
@@ -836,7 +851,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
       continue;
     }
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, read);
+    await enqueueCacheBackgroundWork(sessionId, read);
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
@@ -1342,7 +1357,7 @@ const readRoomThreadRoots = async (
   for (;;) {
     let lastKey: string | undefined;
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheBackgroundWork(sessionId, () =>
       readThreadRootPage(db, (metas, events) => {
         const page = metas.getAll(range, THREAD_ROOT_CURSOR_PAGE_SIZE);
         page.onsuccess = () => {
@@ -1395,7 +1410,7 @@ export const loadCachedThreadRootsByIds = async (
   for (let offset = 0; offset < ids.length; offset += THREAD_ROOT_CURSOR_PAGE_SIZE) {
     const chunk = ids.slice(offset, offset + THREAD_ROOT_CURSOR_PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheBackgroundWork(sessionId, () =>
       readThreadRootPage(db, (metas, events) => {
         chunk.forEach((id) => {
           const meta = metas.get(buildMetaKey(roomId, id));
@@ -1448,6 +1463,36 @@ const buildThreadEventPage = (
         tailLoaded: meta?.tailLoaded === true,
       };
 
+const readThreadReply = (record: CachedEventRecord, roomId: string, threadId: string) =>
+  record.eventId === threadId || isOtherRoomEvent(record.rawEvent, roomId)
+    ? undefined
+    : toRawEventInternal(record.rawEvent);
+
+export const readCachedThreadSnapshot = async (
+  sessionId: string,
+  roomId: string,
+  threadId: string
+): Promise<CachedThreadEventPage> => {
+  const db = await openCacheStore(sessionId);
+  if (!db) return buildThreadEventPage(undefined, [], false, roomId);
+
+  const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
+  const meta = transaction.objectStore(META_STORE).get(buildMetaKey(roomId, threadId));
+  const rows = transaction
+    .objectStore(EVENTS_STORE)
+    .index(EVENTS_BY_SCOPE_TS_INDEX)
+    .getAll(
+      IDBKeyRange.bound([roomId, threadId, 0, ''], [roomId, threadId, MAX_EVENT_TS, MAX_EVENT_ID])
+    );
+  const done = transactionComplete(transaction);
+  transaction.commit();
+  await done;
+  const events = (rows.result as CachedEventRecord[]).flatMap(
+    (record) => readThreadReply(record, roomId, threadId) ?? []
+  );
+  return buildThreadEventPage(meta.result as CachedMetaRecord | undefined, events, false, roomId);
+};
+
 export const loadLatestCachedThreadEvents = async (
   sessionId: string,
   roomId: string,
@@ -1487,7 +1532,7 @@ export const loadLatestCachedThreadEventsBatch = async (
   for (let offset = 0; offset < uniqueThreadIds.length; offset += chunkSize) {
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheBackgroundWork(sessionId, () =>
       runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages, heldRootEdits)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
@@ -1510,7 +1555,7 @@ const runLatestCachedThreadEventsChunk = async (
   await readThreadRootPage(db, (metaStore, eventsStore) => {
     const eventIndex = eventsStore.index(EVENTS_BY_SCOPE_TS_INDEX);
     threadIds.forEach((threadId) => {
-      const events: CachedThreadEvent[] = [];
+      let events: CachedThreadEvent[] = [];
       let hasMoreBefore = false;
       const range = IDBKeyRange.bound(
         [roomId, threadId, 0, ''],
@@ -1518,31 +1563,26 @@ const runLatestCachedThreadEventsChunk = async (
       );
       let removed: ReadonlySet<string> | undefined;
       const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
-      const cursorRequest = eventIndex.openCursor(range, 'prev');
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result;
-        if (cursor) {
-          const record = cursor.value as CachedEventRecord;
-          const normalized = toRawEventInternal(record.rawEvent);
-          if (!normalized || record.eventId === threadId || isOtherRoomEvent(normalized, roomId))
-            return cursor.continue();
-          if (events.length < limit) {
-            events.push(normalized);
-            return cursor.continue();
-          }
-          hasMoreBefore = true;
+      readNewestPage(
+        eventIndex,
+        range,
+        limit,
+        (record) => readThreadReply(record, roomId, threadId),
+        (page, hasMore) => {
+          events = page;
+          hasMoreBefore = hasMore;
+          const candidates = collectRawRedactionTargets(events);
+          const heldEdit = heldRootEdits?.get(threadId);
+          if (heldEdit) candidates.add(heldEdit).add(threadId);
+          // A held unedited root only needs a marker if it disappeared from metadata.
+          const meta = metaRequest.result as CachedMetaRecord | undefined;
+          if (heldEdit === null && !meta?.rootEvent) candidates.add(threadId);
+          if (candidates.size)
+            loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
+              removed = ids;
+            });
         }
-        const candidates = collectRawRedactionTargets(events);
-        const heldEdit = heldRootEdits?.get(threadId);
-        if (heldEdit) candidates.add(heldEdit).add(threadId);
-        // A held unedited root only needs a marker if it disappeared from metadata.
-        const meta = metaRequest.result as CachedMetaRecord | undefined;
-        if (heldEdit === null && !meta?.rootEvent) candidates.add(threadId);
-        if (candidates.size)
-          loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
-            removed = ids;
-          });
-      };
+      );
       collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
         const page = buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
@@ -1654,7 +1694,7 @@ const saveCacheScopes = async (
   roomSave: RoomSave | undefined,
   threadSaves: readonly LeasedThreadSave[],
   chunk?: ChunkProgress
-): Promise<boolean> => {
+): Promise<boolean | undefined> => {
   const current = () => (chunk ? hasCurrentLease(chunk) : threadSaves.some(hasCurrentLease));
   const writable = () => isCacheWritable() && current();
   if (!writable()) return false;
@@ -1705,21 +1745,26 @@ const saveCacheScopes = async (
       }
     }
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    let changed: string[] | undefined;
+    const gapPending = () => chunk && hasUnsavedRoomCacheGap(sessionId, roomId);
+    let changed: string[] | null | undefined;
     try {
-      if (!writable()) return false;
-      const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
-      if (!hasWrites) return true;
-      const owners = [
-        ...(room?.attachmentOwners ?? []),
-        ...writes.flatMap((save) => save.attachmentOwners ?? []),
-      ];
-      changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
+      changed = await enqueueCacheBackgroundWork(sessionId, () => {
         if (!writable()) return Promise.resolve(undefined);
-        const ready = writes.filter(hasCurrentLease);
-        return room || ready.length || chunk?.offlineProgressPatch
-          ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
-          : Promise.resolve([]);
+        // Release the slot so the marker can commit before this room batch retries.
+        if (gapPending()) return Promise.resolve(null);
+        const live = writes.filter(hasCurrentLease);
+        if (!room && !live.length && !chunk?.offlineProgressPatch) return Promise.resolve([]);
+        const owners = [
+          ...(room?.attachmentOwners ?? []),
+          ...live.flatMap((save) => save.attachmentOwners ?? []),
+        ];
+        return withAttachmentWriteScope(db, roomId, owners, (scope) => {
+          if (!writable()) return Promise.resolve(undefined);
+          const ready = live.filter(hasCurrentLease);
+          return room || ready.length || chunk?.offlineProgressPatch
+            ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+            : Promise.resolve([]);
+        });
       });
     } finally {
       // Let the batch settle before readers load its final state. An abort cannot undo the scrub.
@@ -1727,6 +1772,7 @@ const saveCacheScopes = async (
         if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
       }
     }
+    if (changed === null) return undefined;
     if (!changed) return false;
     for (const threadId of changed) {
       if (
@@ -1778,7 +1824,7 @@ export const saveRoomChunkToCacheCommitted = async ({
 const drainThreadSaves = async (sessionId: string, rooms: Map<string, QueuedThreadSave[]>) => {
   for (const [roomId, entries] of rooms) {
     const committed = await saveCacheScopes(sessionId, roomId, undefined, entries);
-    entries.forEach((entry) => entry.settle(committed && hasCurrentLease(entry)));
+    entries.forEach((entry) => entry.settle(committed === true && hasCurrentLease(entry)));
   }
 };
 
@@ -2142,7 +2188,7 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
     const committed = enqueueCacheWrite(sessionId, async () => {
       pendingOpenStamps.delete(sessionId);
       try {
-        await drainOpenStamps(sessionId, entries);
+        await enqueueCacheBackgroundWork(sessionId, () => drainOpenStamps(sessionId, entries));
       } finally {
         holds.forEach((release) => release());
       }

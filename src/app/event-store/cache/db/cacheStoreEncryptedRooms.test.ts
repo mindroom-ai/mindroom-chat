@@ -517,6 +517,24 @@ describe('thread titles in the offline cache', () => {
     }
   );
 
+  it('does not reopen the cache for a queued encrypted title after sign-out', async () => {
+    register((roomId) => roomId === SECURE);
+    await openCacheStore(SESSION_ID);
+    const reads = Promise.allSettled(
+      Array.from({ length: 4 }, (_, i) =>
+        cache.loadCachedThreadRootsByIds(SESSION_ID, SECURE, [`$root-${i}`])
+      )
+    );
+    // Let the reads enter the queue before scheduling the title and deleting the account cache.
+    await Promise.resolve();
+    const title = cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$root', {
+      eventId: '$notice',
+    });
+    await cache.deleteCacheStoreDb(SESSION_ID);
+    await Promise.all([reads, title]);
+    expect(await indexedDB.databases()).toEqual([]);
+  });
+
   it('keeps no plaintext if the combined transaction aborts during pointer writes', async () => {
     await putLegacyTitle(SECURE, '$old');
     register((roomId) => roomId === SECURE);
