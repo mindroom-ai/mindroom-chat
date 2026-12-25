@@ -5,7 +5,7 @@ import { useOwnDeviceTrust } from './useOwnDeviceTrust';
 import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { WelcomeNotice } from '../onboarding/WelcomeNotice';
-import { recoveryDialogAtom } from '../encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { useRecoveryState } from '../encryption/recoveryState';
 
 /**

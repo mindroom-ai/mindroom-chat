@@ -14,7 +14,7 @@ import {
   endRecoveryPromptSnooze,
   isRecoveryPromptSnoozed,
   recoveryDialogAtom,
-} from './recoveryDialog';
+} from '../../navigation/recoveryDialog';
 import { useRecoveryState } from './recoveryState';
 
 // Accounts already prompted since the app started; a page load starts it over.

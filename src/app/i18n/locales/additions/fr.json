@@ -2001,6 +2001,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Impossible de vérifier le chiffrement de cette session. Réessayez.",
+      "verifyFailed": "Impossible de vérifier l’appareil de l’agent. Réessayez.",
+      "mismatch": "Le serveur d’accueil indique une clé différente pour cet appareil.",
+      "exportFailed": "Impossible d’exporter les clés des salons. Réessayez."
+    },
     "connectionsHost": {
       "saveServer": "Choisissez et enregistrez un serveur MindRoom de confiance pour ce compte sur cet appareil avant de gérer les connexions.",
       "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",

@@ -1941,6 +1941,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "无法检查此会话的加密状态。请重试。",
+      "verifyFailed": "无法验证代理的设备。请重试。",
+      "mismatch": "主服务器为此设备列出了不同的密钥。",
+      "exportFailed": "无法导出房间密钥。请重试。"
+    },
     "connectionsHost": {
       "saveServer": "管理连接前，请为此设备上的这个帐户选择并保存一个受信任的 MindRoom 服务器。",
       "chooseServer": "选择一个 MindRoom 服务器以管理其连接。",

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { tourAtom, type TourStepId } from '../navigation/tourState';
 import { TourRenderer } from './TourRenderer';
 import { QUICK_STEP_COUNT } from './tourSteps';

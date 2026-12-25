@@ -11,7 +11,7 @@ import {
   RoomKeyExportError,
   decryptRoomKeyExport,
   encryptRoomKeyExport,
-} from '../encryption/roomKeyExport';
+} from '../../matrix/encryption/roomKeyExport';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { saveFile } from '../../native/nativeFileSave';
 import { describeError } from '../../lib/describeError';

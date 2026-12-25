@@ -1971,6 +1971,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Kon de versleuteling van deze sessie niet controleren. Probeer het opnieuw.",
+      "verifyFailed": "Kon het apparaat van de agent niet verifiëren. Probeer het opnieuw.",
+      "mismatch": "De homeserver vermeldt een andere sleutel voor dit apparaat.",
+      "exportFailed": "Kon kamersleutels niet exporteren. Probeer het opnieuw."
+    },
     "connectionsHost": {
       "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
       "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",

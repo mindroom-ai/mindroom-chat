@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasServerEncryptionSetup } from '../devices/serverEncryptionSetup';
-import { isRecoveryPromptSnoozed, recoveryDialogAtom } from './recoveryDialog';
+import { isRecoveryPromptSnoozed, recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { RecoveryDialogRenderer } from './RecoveryDialogRenderer';
 import {
   useRecoveryState,
@@ -14,7 +14,9 @@ import {
 const client = vi.hoisted(() => ({ getSafeUserId: () => '@alice:example.org' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('./recoveryState', () => ({ useRecoveryState: vi.fn() }));
-vi.mock('../devices/serverEncryptionSetup', () => ({ hasServerEncryptionSetup: vi.fn() }));
+vi.mock('../devices/serverEncryptionSetup', () => ({
+  hasServerEncryptionSetup: vi.fn(),
+}));
 vi.mock('../verification/SecurityOverlay', () => ({
   SecurityOverlay: ({
     children,

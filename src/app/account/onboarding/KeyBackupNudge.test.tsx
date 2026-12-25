@@ -4,7 +4,7 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { recoveryDialogAtom } from '../encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { useRecoveryState, type RecoveryState } from '../encryption/recoveryState';
 import { KeyBackupNudge } from './KeyBackupNudge';
 

@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
 import { LocalKeyBackup } from './LocalKeyBackup';
-import { encryptRoomKeyExport } from '../encryption/roomKeyExport';
+import { encryptRoomKeyExport } from '../../matrix/encryption/roomKeyExport';
 
 // How a failed key import or export reads: the file's own problems in words, anything else as
 // a translated sentence with the error's text beside it.

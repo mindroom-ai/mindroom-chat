@@ -4,8 +4,8 @@ import {
   getStorageItemSafe,
   removeStorageItemSafe,
   setStorageItemSafe,
-} from '../../lib/safeLocalStorage';
-import { recoveryPromptSnoozeStorageKey } from '../../preferences/accountStorageKeys';
+} from '../lib/safeLocalStorage';
+import { recoveryPromptSnoozeStorageKey } from '../preferences/accountStorageKeys';
 
 /**
  * The recovery dialog to show, if any: `setup` a recovery password, `unlock` with one, `reset`

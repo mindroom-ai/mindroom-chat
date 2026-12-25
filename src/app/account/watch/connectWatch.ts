@@ -1,4 +1,5 @@
 import { ClientPrefix, Method, type AuthDict, type MatrixClient } from 'matrix-js-sdk';
+import { holdsCrossSigningKeys, verifyOwnDevice } from '../../matrix/encryption/verifyOwnDevice';
 import { AuthenticationCancelled } from '../uia/useAuthenticatedAction';
 import { hasCloudflareAccess } from '../../native/cloudflareAccess';
 import type {
@@ -71,11 +72,6 @@ export const connectWatch = async (
 
 export type VerifyResult = 'verified' | 'no-backup' | 'no-cross-signing' | 'timeout';
 
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
 /**
  * Verifies the watch's new device: cross-signs it once its keys reach this client, so the account's
  * other devices and other people trust it, and only when the homeserver lists the signing key the
@@ -93,26 +89,12 @@ export const verifyWatch = async (
   { timeoutMs = 30_000, pollMs = 2_000 }: { timeoutMs?: number; pollMs?: number } = {}
 ): Promise<VerifyResult> => {
   const crypto = mx.getCrypto();
-  if (!crypto) return 'no-cross-signing';
-  const { privateKeysCachedLocally: keys } = await crypto.getCrossSigningStatus();
-  if (!keys.masterKey || !keys.selfSigningKey || !keys.userSigningKey) return 'no-cross-signing';
+  if (!crypto || !holdsCrossSigningKeys(await crypto.getCrossSigningStatus()))
+    return 'no-cross-signing';
   const userId = mx.getSafeUserId();
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    // Polls one download at a time until the server lists the new device.
-    // eslint-disable-next-line no-await-in-loop
-    const listed = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
-    if (listed) {
-      if (listed.getFingerprint() !== deviceKey) {
-        throw new Error('The homeserver lists another key for the watch.');
-      }
-      break;
-    }
-    if (Date.now() + pollMs > deadline) return 'timeout';
-    // eslint-disable-next-line no-await-in-loop
-    await wait(pollMs);
-  }
-  await crypto.crossSignDevice(deviceId);
+  const result = await verifyOwnDevice(crypto, userId, deviceId, deviceKey, { timeoutMs, pollMs });
+  if (result === 'mismatch') throw new Error('The homeserver lists another key for the watch.');
+  if (result === 'timeout') return 'timeout';
   const bundle: unknown = await crypto.exportSecretsBundle?.();
   if (bundle === undefined) return 'no-backup';
   await send({ v: 1, kind: 'secrets', userId, bundle: JSON.stringify(bundle) });
