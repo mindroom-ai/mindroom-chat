@@ -222,6 +222,11 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     reportObserver(readEdgeObserver(), isIntersecting, target);
   };
   const runFrames = () => frames.splice(0).forEach((frame) => frame(0));
+  const restScroll = () =>
+    act(async () => {
+      rests.splice(0).forEach((resolve) => resolve());
+      await Promise.resolve();
+    });
   const focusWindow = () => {
     act(() => {
       window.dispatchEvent(new Event('focus'));
@@ -231,6 +236,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
   beforeEach(() => {
     observers.length = 0;
     frames = [];
+    rests.length = 0;
     vi.clearAllMocks();
     vi.stubGlobal('IntersectionObserver', FakeObserver);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
@@ -575,10 +581,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     const openThread = { threadId: '$thread', threadEventsLength: 2 };
     /** Lets the scroll area come to rest, then runs the frames that rest scheduled. */
     const rest = async () => {
-      await act(async () => {
-        rests.splice(0).forEach((resolve) => resolve());
-        await Promise.resolve();
-      });
+      await restScroll();
       runFrames();
     };
     /** A scroll area whose lower edge is at 500 px. */
@@ -873,91 +876,153 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
   });
 
   describe('coming back to the window', () => {
-    const marker = { inLiveTimeline: true, readUptoEventId: '$linked' };
+    const liveMarkerOptions = (eventId = '$linked') => ({
+      room: roomWithTimelines,
+      readUptoEventIdRef: { current: eventId },
+      unreadInfo: { inLiveTimeline: true, readUptoEventId: eventId },
+    });
 
-    /**
-     * A scroll area 800 px tall holding the read marker's row, which starts `rowTop` px below the
-     * area's top; `place` moves it.
-     */
-    const areaWithMarkerRow = (rowTop: number) => {
+    const focusArea = (gap = 0) => {
       const area = document.createElement('div');
-      const row = document.createElement('div');
-      row.setAttribute('data-message-id', marker.readUptoEventId);
-      area.append(row);
-      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 800 } as DOMRect);
-      const place = (top: number) =>
-        vi
-          .spyOn(row, 'getBoundingClientRect')
-          .mockReturnValue({ top, bottom: top + 40 } as DOMRect);
-      place(rowTop);
-      return { area, place };
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 800));
+      const anchorRect = vi.spyOn(anchor, 'getBoundingClientRect');
+      const placeEdge = (gap: number) =>
+        anchorRect.mockReturnValue(new DOMRect(0, 800 + gap, 400, 0));
+      placeEdge(gap);
+      return { area, placeEdge };
     };
 
-    /** Mounts the room with its read marker, focuses the window, and answers its scroll callback. */
-    const focusAtMarker = (area: HTMLElement | null = null) => {
+    it.each([
+      { gap: 0, buttonAtBottom: false },
+      { gap: 900, buttonAtBottom: true },
+    ])('reads on return when the unread jump leaves a $gap px gap', ({ gap, buttonAtBottom }) => {
+      const { area, placeEdge } = focusArea();
+      const handleOpenEvent = vi.fn<ControllerOptions['handleOpenEvent']>(
+        (_eventId, _highlight, onScroll) => {
+          placeEdge(gap);
+          onScroll?.(gap > 0);
+        }
+      );
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+      mount(
+        optionsWith({
+          ...liveMarkerOptions(),
+          atBottomRef: { current: buttonAtBottom },
+          getScrollElement: () => area,
+          handleOpenEvent,
+        })
+      );
+      reportAnchor(true);
+      runFrames();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+
+      focused.mockReturnValue(true);
+      focusWindow();
+      runFrames();
+      expect(handleOpenEvent.mock.lastCall?.slice(0, 2)).toEqual(['$linked', false]);
+      expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
+      expect(markMainTimelineAsRead).toHaveBeenCalledBefore(handleOpenEvent);
+      expect(markRoomAndThreadsAsRead).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['above the live follow edge', 90, {}],
+      ['outside the live window', 0, { atLiveEndRef: { current: false } }],
+      ['when the marker becomes detached', 0, liveMarkerOptions('$detached')],
+      ['in Compact', 0, { readsMainTimeline: false }],
+    ] as const)('does not jump or read %s', (_why, gap, overrides) => {
+      const { area } = focusArea(gap);
       const handleOpenEvent = vi.fn();
       mount(
         optionsWith({
+          ...liveMarkerOptions(),
+          ...overrides,
           getScrollElement: () => area,
           handleOpenEvent,
-          readUptoEventIdRef: { current: marker.readUptoEventId },
-          room: roomWithTimelines,
-          unreadInfo: marker,
         })
       );
+
       focusWindow();
-      expect(handleOpenEvent).toHaveBeenCalledWith('$linked', false, expect.any(Function));
-      return handleOpenEvent.mock.calls[0]?.[2] as (scrolled: boolean) => void;
-    };
-    /** Lets the scroll area come to rest once. */
-    const scrollRests = () =>
-      act(async () => {
-        rests.splice(0).forEach((rest) => rest());
+      runFrames();
+      expect(handleOpenEvent).not.toHaveBeenCalled();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+    });
+
+    const focusClassic = (markerTop: number, accepted = true) => {
+      const { area, placeEdge } = focusArea();
+      const row = document.createElement('div');
+      row.dataset.messageId = '$linked';
+      area.append(row);
+      const rowRect = vi.spyOn(row, 'getBoundingClientRect');
+      const placeMarker = (top: number) => rowRect.mockReturnValue(new DOMRect(0, top, 400, 40));
+      placeMarker(markerTop);
+      const reply = { getId: () => '$classic-reply' } as MatrixEvent;
+      const options = optionsWith({
+        ...liveMarkerOptions(),
+        classicRows: () => [reply],
+        getScrollElement: () => area,
+        handleOpenEvent: (_eventId, _highlight, onScroll) => onScroll?.(accepted),
       });
+      mount(options);
+      focusWindow();
+      return { options, placeEdge, placeMarker, reply };
+    };
 
-    it('goes to a read marker in the live timeline and reads the room when nothing scrolled', () => {
-      focusAtMarker()(false);
-      runFrames();
-      expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
-    });
+    it.each(['declined', 'stationary', 'backgrounded', 'switched rooms'] as const)(
+      'keeps Classic replies on the guarded read path when the jump is %s',
+      async (outcome) => {
+        const { options, reply } = focusClassic(300, outcome !== 'declined');
+        expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
+        if (outcome === 'backgrounded') vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+        if (outcome === 'switched rooms') {
+          const next = { ...roomWithTimelines, roomId: '!next:example.org' } as Room;
+          rerender({ ...options, room: next });
+        }
+        if (outcome !== 'declined') {
+          runFrames();
+          expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+          await restScroll();
+        }
+        expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+        runFrames();
+        if (outcome === 'stationary' || outcome === 'declined') {
+          expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+            mx,
+            room.roomId,
+            [reply],
+            false
+          );
+        } else expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+        expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
+      }
+    );
 
-    it('reads the room once a jump has reached the read marker with the newest rows in reach', async () => {
-      const onScroll = focusAtMarker(areaWithMarkerRow(300).area);
+    it.each([1, 900])(
+      'waits through an early rest before a Classic jump leaves a %i px gap',
+      async (gap) => {
+        const { placeEdge, placeMarker, reply } = focusClassic(-2_000);
+        await restScroll();
+        runFrames();
+        expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
 
-      onScroll(true);
-      runFrames();
-      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
-
-      await scrollRests();
-      runFrames();
-      expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
-    });
-
-    it('waits for a jump that has not reached the read marker when the scroll area rests', async () => {
-      // A busy machine: the area rests before the jump has moved it.
-      const { area, place } = areaWithMarkerRow(-2_000);
-      const onScroll = focusAtMarker(area);
-
-      onScroll(true);
-      await scrollRests();
-      runFrames();
-      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
-
-      place(300);
-      await scrollRests();
-      runFrames();
-      expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
-    });
-
-    it('reads nothing when the jump to the read marker leaves the newest rows below the view', async () => {
-      vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({ top: 2_000 } as DOMRect);
-      const onScroll = focusAtMarker(areaWithMarkerRow(300).area);
-
-      onScroll(true);
-      await scrollRests();
-      runFrames();
-      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
-    });
+        placeMarker(300);
+        placeEdge(gap);
+        await restScroll();
+        runFrames();
+        if (gap === 900) {
+          expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+          placeEdge(0);
+          reportObserver(readEdgeObserver(), true);
+          runFrames();
+        }
+        expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+          mx,
+          room.roomId,
+          [reply],
+          false
+        );
+      }
+    );
 
     it('reads the room directly without a read marker in the live timeline', () => {
       const handleOpenEvent = vi.fn();
@@ -979,21 +1044,12 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markThreadAsRead).toHaveBeenCalledTimes(1);
     });
 
-    it('does nothing away from the bottom, or when the window loses focus', () => {
+    it('does not jump or read when the document is hidden', () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
       const handleOpenEvent = vi.fn();
-      mount(
-        optionsWith({
-          atBottom: false,
-          atBottomRef: { current: false },
-          handleOpenEvent,
-          unreadInfo: marker,
-        })
-      );
+      mount(optionsWith({ ...liveMarkerOptions(), handleOpenEvent }));
 
       focusWindow();
-      act(() => {
-        window.dispatchEvent(new Event('blur'));
-      });
       runFrames();
       expect(handleOpenEvent).not.toHaveBeenCalled();
       expect(markMainTimelineAsRead).not.toHaveBeenCalled();
