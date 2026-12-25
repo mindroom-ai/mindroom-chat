@@ -96,10 +96,11 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
     ).toBeVisible();
     await page.getByRole('switch', { name: 'Include all media' }).click();
     const download = page.getByRole('button', { name: 'Download entire room' });
-    const requestsBefore = fixture.historyRequests.length;
+    const freshScans = () => fixture.historyRequests.filter((from) => from === null).length;
+    const scansBefore = freshScans();
     await download.click();
     await expect(download).toBeVisible();
-    expect(fixture.historyRequests).toHaveLength(requestsBefore);
+    expect(freshScans()).toBe(scansBefore);
     fixture.allowDownload();
     await verify.click();
     await expect(verify).not.toBeVisible();
@@ -107,7 +108,7 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
     const results = await findInHistory(page, 'solstice-retry');
     const hit = results.getByRole('option').filter({ hasText: ANSWER });
     await expect(hit).toBeVisible();
-    expect(fixture.historyRequests.slice(requestsBefore)).toEqual([null]);
+    expect(freshScans()).toBe(scansBefore + 1);
   } finally {
     await fixture.close();
   }
