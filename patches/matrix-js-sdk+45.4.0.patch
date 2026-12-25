@@ -3702,7 +3702,7 @@ index 0a4c443..30ae98b 100644
  
    /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.d.ts b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
-index 0701a60..7110109 100644
+index 0701a60..db479b5 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 @@ -1,5 +1,5 @@
@@ -3833,7 +3833,7 @@ index 0701a60..7110109 100644
      processEvent(event: MatrixEvent | null | undefined): Promise<void>;
      /**
       * Processes the receipts that were caught during initial sync
-@@ -153,8 +192,15 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -153,8 +192,16 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       */
      private processReceipts;
      private getRootEventBundledRelationship;
@@ -3845,11 +3845,12 @@ index 0701a60..7110109 100644
 +    deferLiveTimelineReset(backPaginationToken?: string | null, forwardPaginationToken?: string | null): Promise<void> | undefined;
 +    /** Fork synchronously, and keep conversion work visible until pagination can safely use its tokens. */
 +    flushPendingTimelineReset(): Promise<void> | undefined;
++    private retryConversions;
 +    private convertResetToken;
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -170,8 +216,45 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -170,8 +217,45 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
      resetLiveTimeline(backPaginationToken?: string | null, forwardPaginationToken?: string | null): Promise<void>;
@@ -3896,7 +3897,7 @@ index 0701a60..7110109 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526..8ac16ee 100644
+index 8b8e526..3b82464 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
 @@ -51,32 +51,61 @@ export function determineFeatureSupport(stable, unstable) {
@@ -4357,7 +4358,7 @@ index 8b8e526..8ac16ee 100644
    async processEvent(event) {
      if (event) {
        this.setEventMetadata(event);
-@@ -491,27 +602,104 @@ export class Thread extends ReadReceipt {
+@@ -491,27 +602,109 @@ export class Thread extends ReadReceipt {
    getRootEventBundledRelationship(rootEvent = this.rootEvent) {
      return rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name);
    }
@@ -4448,16 +4449,21 @@ index 8b8e526..8ac16ee 100644
 +
 +  /** Fork synchronously, and keep conversion work visible until pagination can safely use its tokens. */
 +  flushPendingTimelineReset() {
-+    // The initial page does not use these tokens and only discards them if it arrives.
-+    if (this.firstPage?.timeline === this.liveTimeline) return undefined;
-+    this.failedTimelineResets.splice(0).forEach(retry => retry());
++    for (const retry of this.failedTimelineResets.splice(0)) retry();
 +    const pending = this.pendingTimelineReset;
 +    this.pendingTimelineReset = undefined;
-+    if (pending) this.applyTimelineReset(pending, true);
++    if (pending) {
++      this.retryConversions(pending);
++      this.applyTimelineReset(pending);
++    }
 +    if (!this.timelineResetPromises.size) return undefined;
 +    const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +    void waiting.catch(() => undefined);
 +    return waiting;
++  }
++  retryConversions(pending) {
++    pending.backwardConversion = pending.backwardConversion.catch(() => this.convertResetToken(pending.back, Direction.Forward));
++    pending.forwardConversion = pending.forwardConversion.catch(() => this.convertResetToken(pending.forward, Direction.Backward));
 +  }
 +  convertResetToken(token, direction) {
 +    // Thread relations need /messages tokens rather than the tokens supplied by sync.
@@ -4473,7 +4479,7 @@ index 8b8e526..8ac16ee 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,123 +714,313 @@ export class Thread extends ReadReceipt {
+@@ -526,123 +719,310 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -4487,7 +4493,7 @@ index 8b8e526..8ac16ee 100644
 +      forwardConversion: this.convertResetToken(forwardPaginationToken, Direction.Backward)
 +    });
 +  }
-+  applyTimelineReset(pending, retryRejected = false) {
++  applyTimelineReset(pending) {
      const oldLive = this.liveTimeline;
 -    this.timelineSet.resetLiveTimeline(backPaginationToken ?? undefined, forwardPaginationToken ?? undefined);
 -    const newLive = this.liveTimeline;
@@ -4521,33 +4527,29 @@ index 8b8e526..8ac16ee 100644
 -      newLive.setPaginationToken(newBackward ?? null, Direction.Backward);
 -    }
 +    let newLive = oldLive;
-+    const apply = (timeline, direction, raw, original) => {
-+      const needed = () => !!raw && timeline().getPaginationToken(direction) === raw && this.timelineSet.getTimelines().includes(timeline());
-+      const request = () => needed() ? this.convertResetToken(raw, direction === Direction.Backward ? Direction.Forward : Direction.Backward) : undefined;
-+      const retry = () => {
-+        if (needed()) void convert(Promise.resolve().then(request));
-+      };
-+      const convert = response => {
-+        const conversion = response.then(token => {
-+          this.timelineResetPromises.delete(conversion);
-+          if (needed()) timeline().setPaginationToken(token ?? null, direction);
-+        }, error => {
-+          this.timelineResetPromises.delete(conversion);
-+          if (!needed()) return;
-+          this.failedTimelineResets.push(retry);
-+          throw error;
-+        });
-+        this.timelineResetPromises.add(conversion);
-+        void conversion.catch(() => undefined);
-+        return conversion;
-+      };
-+      return convert(retryRejected ? original.catch(request) : original);
++    const retry = () => {
++      if (!this.timelineSet.getTimelines().includes(newLive)) return;
++      this.retryConversions(pending);
++      void convert();
 +    };
-+    const conversion = Promise.all([
-+      apply(() => newLive, Direction.Backward, pending.back, pending.backwardConversion),
-+      apply(() => oldLive, Direction.Forward, pending.forward, pending.forwardConversion)
-+    ]).then(() => undefined);
-+    void conversion.catch(() => undefined);
++    const convert = () => {
++      const conversion = Promise.all([pending.backwardConversion, pending.forwardConversion]).then(([back, forward]) => {
++        if (pending.forward && oldLive.getPaginationToken(Direction.Forward) === pending.forward) {
++          oldLive.setPaginationToken(forward ?? null, Direction.Forward);
++        }
++        if (pending.back && newLive.getPaginationToken(Direction.Backward) === pending.back) {
++          newLive.setPaginationToken(back ?? null, Direction.Backward);
++        }
++      });
++      this.timelineResetPromises.add(conversion);
++      const cleanup = () => { this.timelineResetPromises.delete(conversion); };
++      void conversion.then(cleanup, () => {
++        cleanup();
++        this.failedTimelineResets.push(retry);
++      });
++      return conversion;
++    };
++    const conversion = convert();
 +    this.timelineSet.resetLiveTimeline(pending.back ?? undefined, pending.forward ?? undefined);
 +    newLive = this.liveTimeline;
 +    return conversion;
@@ -4748,6 +4750,7 @@ index 8b8e526..8ac16ee 100644
 +      this.processRootEventPromise = undefined;
 +      // The first page replaces the whole timeline, so a gap recorded meanwhile no longer matters.
 +      this.pendingTimelineReset = undefined;
++      this.failedTimelineResets.length = 0;
 +    }
 +    const signal = this.client.getBackgroundAbortSignal?.();
 +    const work = this.initialEventsFetched ? this.retryMissingRoot() : this.updateThreadMetadata(true);
@@ -4863,7 +4866,7 @@ index 8b8e526..8ac16ee 100644
          }
        }));
      }
-@@ -656,7 +1034,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +1036,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -10020,7 +10023,7 @@ index 1e288a5..bb1f642 100644
  
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081e..c0c2ce8 100644
+index 664081e..5e3d30b 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
 @@ -17,7 +17,7 @@ limitations under the License.
@@ -10591,7 +10594,7 @@ index 664081e..c0c2ce8 100644
      public async processEvent(event: MatrixEvent | null | undefined): Promise<void> {
          if (event) {
              this.setEventMetadata(event);
-@@ -576,37 +738,150 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -576,37 +738,161 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          return rootEvent?.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name);
      }
  
@@ -10725,16 +10728,27 @@ index 664081e..c0c2ce8 100644
 +
 +    /** Fork synchronously, and keep conversion work visible until pagination can safely use its tokens. */
 +    public flushPendingTimelineReset(): Promise<void> | undefined {
-+        // The initial page does not use these tokens and only discards them if it arrives.
-+        if (this.firstPage?.timeline === this.liveTimeline) return undefined;
-+        this.failedTimelineResets.splice(0).forEach((retry) => retry());
++        for (const retry of this.failedTimelineResets.splice(0)) retry();
 +        const pending = this.pendingTimelineReset;
 +        this.pendingTimelineReset = undefined;
-+        if (pending) this.applyTimelineReset(pending, true);
++        if (pending) {
++            this.retryConversions(pending);
++            this.applyTimelineReset(pending);
++        }
 +        if (!this.timelineResetPromises.size) return undefined;
 +        const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +        void waiting.catch(() => undefined);
 +        return waiting;
++    }
++
++    /** Ask again only for the conversions that failed. */
++    private retryConversions(pending: PendingThreadTimelineReset): void {
++        pending.backwardConversion = pending.backwardConversion.catch(() =>
++            this.convertResetToken(pending.back, Direction.Forward),
++        );
++        pending.forwardConversion = pending.forwardConversion.catch(() =>
++            this.convertResetToken(pending.forward, Direction.Backward),
++        );
 +    }
 +
 +    private convertResetToken(token: string | null | undefined, direction: Direction): Promise<string | undefined> {
@@ -10755,7 +10769,7 @@ index 664081e..c0c2ce8 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,122 +896,316 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,122 +907,305 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -10798,7 +10812,25 @@ index 664081e..c0c2ce8 100644
 -                forwardPaginationToken,
 -                1,
 -                Direction.Backward,
--            );
++    private applyTimelineReset(pending: PendingThreadTimelineReset): Promise<void> {
++        const oldLive = this.liveTimeline;
++        let newLive = oldLive;
++        const retry = (): void => {
++            if (!this.timelineSet.getTimelines().includes(newLive)) return;
++            this.retryConversions(pending);
++            void convert();
++        };
++        const convert = (): Promise<void> => {
++            const conversion = Promise.all([pending.backwardConversion, pending.forwardConversion]).then(
++                ([back, forward]) => {
++                    if (pending.forward && oldLive.getPaginationToken(Direction.Forward) === pending.forward) {
++                        oldLive.setPaginationToken(forward ?? null, Direction.Forward);
++                    }
++                    if (pending.back && newLive.getPaginationToken(Direction.Backward) === pending.back) {
++                        newLive.setPaginationToken(back ?? null, Direction.Backward);
++                    }
++                },
+             );
 -            oldForward = res.start;
 -        }
 -        // Only replace the token if we don't have paginated away from this position already. This situation doesn't
@@ -10809,48 +10841,17 @@ index 664081e..c0c2ce8 100644
 -        if (backPaginationToken && newLive.getPaginationToken(Direction.Backward) === backPaginationToken) {
 -            newLive.setPaginationToken(newBackward ?? null, Direction.Backward);
 -        }
-+    private applyTimelineReset(pending: PendingThreadTimelineReset, retryRejected = false): Promise<void> {
-+        const oldLive = this.liveTimeline;
-+        let newLive = oldLive;
-+        const apply = (
-+            timeline: () => EventTimeline,
-+            direction: Direction,
-+            raw: string | null | undefined,
-+            original: Promise<string | undefined>,
-+        ): Promise<void> => {
-+            const needed = () =>
-+                !!raw && timeline().getPaginationToken(direction) === raw &&
-+                this.timelineSet.getTimelines().includes(timeline());
-+            const request = () => needed()
-+                ? this.convertResetToken(raw, direction === Direction.Backward ? Direction.Forward : Direction.Backward)
-+                : undefined;
-+            const retry = (): void => {
-+                if (needed()) void convert(Promise.resolve().then(request));
++            this.timelineResetPromises.add(conversion);
++            const cleanup = (): void => {
++                this.timelineResetPromises.delete(conversion);
 +            };
-+            const convert = (response: Promise<string | undefined>): Promise<void> => {
-+                const conversion = response.then(
-+                    (token) => {
-+                        this.timelineResetPromises.delete(conversion);
-+                        if (needed()) timeline().setPaginationToken(token ?? null, direction);
-+                    },
-+                    (error: unknown) => {
-+                        this.timelineResetPromises.delete(conversion);
-+                        if (!needed()) return;
-+                        this.failedTimelineResets.push(retry);
-+                        throw error;
-+                    },
-+                );
-+                this.timelineResetPromises.add(conversion);
-+                void conversion.catch(() => undefined);
-+                return conversion;
-+            };
-+            return convert(retryRejected ? original.catch(request) : original);
++            void conversion.then(cleanup, () => {
++                cleanup();
++                this.failedTimelineResets.push(retry);
++            });
++            return conversion;
 +        };
-+        const conversion = Promise.all([
-+            apply(() => newLive, Direction.Backward, pending.back, pending.backwardConversion),
-+            apply(() => oldLive, Direction.Forward, pending.forward, pending.forwardConversion),
-+        ]).then(() => undefined);
-+        void conversion.catch(() => undefined);
++        const conversion = convert();
 +        this.timelineSet.resetLiveTimeline(pending.back ?? undefined, pending.forward ?? undefined);
 +        newLive = this.liveTimeline;
 +        return conversion;
@@ -11055,6 +11056,7 @@ index 664081e..c0c2ce8 100644
 +            this.processRootEventPromise = undefined;
 +            // The first page replaces the whole timeline, so a gap recorded meanwhile no longer matters.
 +            this.pendingTimelineReset = undefined;
++            this.failedTimelineResets.length = 0;
 +        }
 +        const signal = this.client.getBackgroundAbortSignal?.();
 +        const work = this.initialEventsFetched ? this.retryMissingRoot() : this.updateThreadMetadata(true);

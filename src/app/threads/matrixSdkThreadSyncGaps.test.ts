@@ -190,13 +190,15 @@ describe('deferred thread sync gaps', () => {
     expect(http).not.toHaveBeenCalled();
     conversion.reject(new Error('conversion failed'));
     await expect(request).rejects.toThrow('conversion failed');
-    expect(old.getPaginationToken(Direction.Forward)).toBe('converted-forward');
 
     messages.mockReset().mockResolvedValue({ chunk: [], end: 'converted-back' });
+    await thread.flushPendingTimelineReset();
+    expect(messages.mock.calls).toEqual([[room.roomId, 'back', 1, Direction.Forward]]);
+    expect(old.getPaginationToken(Direction.Forward)).toBe('converted-forward');
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('converted-back');
     await expect(
       client.paginateEventTimeline(thread.liveTimeline, { backwards: true })
     ).resolves.toBe(true);
-    expect(messages.mock.calls).toEqual([[room.roomId, 'back', 1, Direction.Forward]]);
     expect(new URL(http.mock.calls[0]![1], 'https://example.org').searchParams.get('from')).toBe(
       'converted-back'
     );
