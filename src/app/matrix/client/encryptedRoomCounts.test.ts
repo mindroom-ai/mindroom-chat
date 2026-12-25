@@ -200,6 +200,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
+  const relations = vi.fn(() => json({ chunk: [] }));
   let batch = 0;
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -212,6 +213,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
       if (path.endsWith('/pushrules/')) return json(pushRules);
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (path.endsWith('/capabilities')) return json({ capabilities: {} });
+      if (path.includes('/relations/')) return relations();
       if (path.endsWith('/sync')) {
         const next = pendingSyncs.shift();
         if (next) return json(next);
@@ -345,6 +347,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     decrypt,
     threadCount,
     totalCount,
+    relations,
   };
 };
 
@@ -1420,6 +1423,8 @@ const threadReceipt = (id: string) => ({
   content: { [id]: { 'm.read': { [ME]: { ts: 900, thread_id: ROOT } } } },
 });
 
+const gapTail = () => [encrypted(ROOT, ME, 2), encrypted('$tail', AGENT, 30, inThread)];
+
 const unreadGap = async () => {
   const f = await fixture(true);
   const fetchPage = vi.spyOn(f.mx, 'fetchRelations');
@@ -1427,7 +1432,7 @@ const unreadGap = async () => {
   const hidden = encrypted(REPLY, AGENT, 10, inThread);
   const unread = { limited: true, counts: { room: 0, threads: { [ROOT]: 4 } } };
   const start = (receipts: unknown[] = [], options = unread) =>
-    f.deliver([encrypted(ROOT, ME, 2), encrypted('$tail', AGENT, 30, inThread)], receipts, options);
+    f.deliver(gapTail(), receipts, options);
   const highlight = () =>
     f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight);
   return { ...f, fetchPage, decryptCopy, hidden, unread, start, highlight };
@@ -1473,6 +1478,41 @@ describe('unloaded encrypted thread mentions', () => {
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
+  });
+
+  it.each([false, true])('bounds the probe (read point on page one: %s)', async (read) => {
+    const f = await unreadGap();
+    f.decryptCopy.mockResolvedValue(undefined);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [f.hidden], next_batch: 'second' })
+      .mockResolvedValueOnce({ chunk: [], next_batch: 'third' })
+      .mockResolvedValueOnce({ chunk: [], next_batch: 'fourth' })
+      .mockResolvedValue({ chunk: [] });
+    await f.start(read ? [threadReceipt(REPLY)] : []);
+    expect(f.fetchPage.mock.calls.map(([, , , , options]) => options?.from)).toEqual(
+      read ? [undefined] : [undefined, 'second', 'third']
+    );
+  });
+
+  it('waits for live sync before probing a thread from saved sync', async () => {
+    const saved = new SyncAccumulator();
+    saved.accumulate({
+      next_batch: 'saved',
+      rooms: {
+        join: {
+          [ROOM]: {
+            state: { events: [encryption, member(ME), member(AGENT)] },
+            timeline: { events: gapTail(), prev_batch: 'older', limited: true },
+            unread_thread_notifications: { [ROOT]: { notification_count: 4, highlight_count: 0 } },
+          },
+        },
+      },
+    } as unknown as ISyncResponse);
+    const f = await fixture(true, saved.getJSON());
+    expect(f.threadCount()).toBeGreaterThan(0);
+    expect(f.relations).not.toHaveBeenCalled();
+    await f.deliver([], [], { counts: { room: 0, threads: { [ROOT]: 4 } }, state: false });
+    await vi.waitFor(() => expect(f.relations).toHaveBeenCalledOnce());
   });
 
   it('recovers a mention privately, leaves the total alone, and clears on another device’s receipt', async () => {
@@ -1618,33 +1658,47 @@ describe('unloaded encrypted thread mentions', () => {
     expect(f.fetchPage).toHaveBeenCalledOnce();
   });
 
-  it('rechecks a streaming reply when its terminal mention syncs without the original', async () => {
-    const f = await unreadGap();
-    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
-    let detached: MatrixEvent | undefined;
-    f.decryptCopy.mockImplementation(async (copy) => {
-      if (copy.getId() !== REPLY) return;
-      detached = copy;
-      await f.decrypt(copy, clear[REPLY]);
-    });
-    await f.start();
-    await vi.waitFor(() => expect(detached?.getClearContent()).toBeTruthy());
-    expect(f.highlight()).toBe(0);
+  it.each([false, true])(
+    'recovers a late terminal mention (server count reached zero: %s)',
+    async (read) => {
+      const f = await unreadGap();
+      const readReply = encrypted('$read-reply', AGENT, 20, inThread);
+      f.fetchPage.mockResolvedValue({ chunk: read ? [readReply, f.hidden] : [f.hidden] });
+      let detached: MatrixEvent | undefined;
+      f.decryptCopy.mockImplementation(async (copy) => {
+        if (copy.getId() !== REPLY) return;
+        detached = copy;
+        await f.decrypt(copy, clear[REPLY]);
+      });
+      await f.start();
+      await vi.waitFor(() => expect(detached?.getClearContent()).toBeTruthy());
+      expect(f.highlight()).toBe(0);
 
-    const finish = encrypted('$finish', AGENT, 40, editsReply);
-    finish.content['io.mindroom.stream_status'] = 'completed';
-    await f.deliver([finish], [], { counts: f.unread.counts, state: false });
-    expect(f.room().findEventById(REPLY)).toBeUndefined();
-    expect(f.room().getThread(ROOT)?.findEventById(REPLY)).toBeUndefined();
-    expect(getFinishingEdit(detached!)).toBe(f.find('$finish'));
-    expect(f.highlight()).toBe(0);
-    await f.decrypt(f.find('$finish'), terminalMention);
-    expect(f.fetchPage).toHaveBeenCalledOnce();
-    expect(f.highlight()).toBe(1);
-    await f.deliver([], [threadReceipt('$finish')], { counts: f.unread.counts, state: false });
-    expect(f.highlight()).toBe(0);
-    expect(f.fetchPage).toHaveBeenCalledOnce();
-  });
+      if (read) {
+        await f.decrypt(f.find('$tail'), { ...regularReply, msgtype: 'm.notice' });
+        await f.deliver([], [threadReceipt(readReply.event_id)], {
+          counts: { room: 0, threads: { [ROOT]: 0 } },
+          state: false,
+        });
+        expect(f.threadCount()).toBe(0);
+        expect(f.fetchPage).toHaveBeenCalledOnce();
+      }
+
+      const finish = encrypted('$finish', AGENT, 40, editsReply);
+      finish.content['io.mindroom.stream_status'] = 'completed';
+      await f.deliver([finish], [], { counts: f.unread.counts, state: false });
+      expect(f.room().findEventById(REPLY)).toBeUndefined();
+      expect(f.room().getThread(ROOT)?.findEventById(REPLY)).toBeUndefined();
+      expect(getFinishingEdit(detached!)).toBe(f.find('$finish'));
+      expect(f.highlight()).toBe(0);
+      await f.decrypt(f.find('$finish'), terminalMention);
+      expect(f.highlight()).toBe(1);
+      expect(f.fetchPage).toHaveBeenCalledTimes(read ? 2 : 1);
+      await f.deliver([], [threadReceipt('$finish')], { counts: f.unread.counts, state: false });
+      expect(f.highlight()).toBe(0);
+      expect(f.fetchPage).toHaveBeenCalledTimes(read ? 2 : 1);
+    }
+  );
 
   it('keeps the newest effective mention on a page after a partial receipt', async () => {
     const f = await unreadGap();
@@ -1807,7 +1861,7 @@ describe('unloaded encrypted thread mentions', () => {
     expect(f.fetchPage).not.toHaveBeenCalled();
   });
 
-  it('does not retry after a push-rules-only sync mutes the room', async () => {
+  it.each(['muted', 'deleted'])('does not retry after the room is %s', async (change) => {
     const f = await unreadGap();
     const delay = 1379;
     const resume = holdRetryDelay(delay);
@@ -1820,11 +1874,16 @@ describe('unloaded encrypted thread mentions', () => {
     await vi.waitFor(() => expect(resume).toHaveLength(1));
     expect(f.fetchPage).toHaveBeenCalledOnce();
 
-    const rule = { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) };
-    await f.deliverPushRules({
-      global: { ...pushRules.global, override: [rule, ...pushRules.global.override] },
-    });
-    expect(isRoomMuted(f.mx.pushRules, ROOM)).toBe(true);
+    if (change === 'muted') {
+      const rule = { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) };
+      await f.deliverPushRules({
+        global: { ...pushRules.global, override: [rule, ...pushRules.global.override] },
+      });
+      expect(isRoomMuted(f.mx.pushRules, ROOM)).toBe(true);
+    } else {
+      f.mx.store.removeRoom(ROOM);
+      f.mx.emit(ClientEvent.DeleteRoom, ROOM);
+    }
     resume[0]!();
     await settle();
     expect(f.fetchPage).toHaveBeenCalledOnce();

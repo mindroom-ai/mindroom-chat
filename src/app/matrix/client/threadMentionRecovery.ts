@@ -17,7 +17,7 @@ import { getSameSenderBundledEdit } from '../editEvent';
 import { collectRawRedactionTargets, isKnownRedactedEventId } from '../eventRevision';
 import { isRoomMuted } from '../hooks/useRoomsNotificationPreferences';
 import { getAppliedEdit } from '../protocol/untrustedContent';
-import { isClientDeactivated, onClientDeactivate } from './closeClient';
+import { onClientDeactivate } from './closeClient';
 import { releaseDetachedDecryptionsOnAbort } from './detachedEventDecryption';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -90,8 +90,8 @@ export const recoverThreadMentions = (
     entries.delete(work.thread);
     discard(work);
   };
-  const forget = (room?: Room) => {
-    for (const work of entries.values()) if (!room || work.room === room) drop(work);
+  const forget = (roomId?: string) => {
+    for (const work of entries.values()) if (!roomId || work.room.roomId === roomId) drop(work);
   };
   const check = (work: Work, replies: Iterable<Reply>, fetched?: MatrixEvent[]) => {
     const point = assess(work.room, work.thread, work, fetched);
@@ -142,7 +142,7 @@ export const recoverThreadMentions = (
       );
       if (work.lifetime.signal.aborted) return;
       const replies = chunk.map((raw) => {
-        const event = new MatrixEvent({ ...structuredClone(raw), room_id: roomId });
+        const event = new MatrixEvent({ ...raw, room_id: roomId });
         const bundled = getSameSenderBundledEdit(event.event);
         const bundle = bundled && new MatrixEvent({ ...bundled, room_id: roomId });
         return { event, bundle };
@@ -222,19 +222,18 @@ export const recoverThreadMentions = (
     live = state === SyncState.Syncing && !data?.fromCache && !data?.catchingUp;
     if (!live) return;
     // A count-only sync can omit the thread without emitting a receipt or timeline event.
-    for (const { room, thread, lifetime } of entries.values()) {
-      if (!lifetime.signal.aborted && !hasServerUnread(room, thread.id)) schedule(room.roomId);
-    }
+    for (const { room, thread } of entries.values())
+      if (!hasServerUnread(room, thread.id)) schedule(room.roomId);
     wake();
   };
   const onReset = (room: Room | undefined, set: EventTimelineSet | undefined) => {
     if (room && set === room.getUnfilteredTimelineSet()) {
-      forget(room);
+      forget(room.roomId);
       schedule(room.roomId);
     }
   };
   const onMembership = (room: Room, membership: string) => {
-    if (membership !== 'join') forget(room);
+    if (membership !== 'join') forget(room.roomId);
   };
   const onEvent = (event: MatrixEvent) => {
     if (event.getType() !== 'm.room.redaction') return;
@@ -247,6 +246,7 @@ export const recoverThreadMentions = (
   };
   mx.on(ClientEvent.Sync, onSync);
   mx.on(ClientEvent.Event, onEvent);
+  mx.on(ClientEvent.DeleteRoom, forget);
   mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(RoomEvent.MyMembership, onMembership);
   const stop = () => {
@@ -255,6 +255,7 @@ export const recoverThreadMentions = (
     forget();
     mx.removeListener(ClientEvent.Sync, onSync);
     mx.removeListener(ClientEvent.Event, onEvent);
+    mx.removeListener(ClientEvent.DeleteRoom, forget);
     mx.removeListener(RoomEvent.TimelineReset, onReset);
     mx.removeListener(RoomEvent.MyMembership, onMembership);
   };
@@ -265,15 +266,14 @@ export const recoverThreadMentions = (
       stop();
     },
     highlight: (room: Room, thread: Thread, eligible: boolean) => {
-      if (room.getMyMembership() !== 'join' || isClientDeactivated(mx)) return 0;
-      const muted = isRoomMuted(mx.pushRules, room.roomId);
-      const candidate = eligible && !muted;
+      if (room.getMyMembership() !== 'join') return 0;
       let work = entries.get(thread);
-      if (work && !hasServerUnread(room, thread.id)) {
-        if (work.retries === undefined) discard(work);
-        else drop(work);
+      if (!hasServerUnread(room, thread.id)) {
+        if (work) drop(work);
         return 0;
       }
+      const muted = isRoomMuted(mx.pushRules, room.roomId);
+      const candidate = eligible && !muted;
       if (
         work &&
         ((work.retries !== undefined && !candidate) ||
