@@ -173,9 +173,9 @@ export const reconcileDetachedRevision = async (
       sessionId
         ? readCachedRedactedEventIds(sessionId, room.roomId, ids).catch(cacheError)
         : undefined;
-    const savedEdit =
-      sessionId &&
-      (await readCanonicalReplacement(sessionId, room, id, raw, current).catch(cacheError));
+    const savedEdit = sessionId
+      ? await readCanonicalReplacement(sessionId, room, id, raw, current).catch(cacheError)
+      : undefined;
     const saved =
       source === 'exact' && indexed && lease && current()
         ? await loadCanonicalDetachedEvent(lease, id).catch(cacheError)
