@@ -500,7 +500,7 @@ describe('opening a saved room permalink', () => {
   });
 
   it.each([true, false])(
-    'cold-opens an encrypted standalone edit only with a readable private copy (key: %s)',
+    'opens the readable saved revision of an encrypted message (edit key: %s)',
     async (unlocked) => {
       const original = {
         ...raw,
@@ -534,7 +534,9 @@ describe('opening a saved room permalink', () => {
         typeof view.mx.getCrypto
       >);
       await view.openSaved();
-      expect(view.shownBodies()).toEqual(unlocked ? ['Revised encrypted message.'] : []);
+      expect(view.shownBodies()).toEqual(
+        unlocked ? ['Revised encrypted message.'] : [raw.content.body]
+      );
       expect(decryptEvent.mock.calls.map(([event]) => event.getId())).toEqual([
         eventId,
         edit.event_id,

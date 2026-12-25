@@ -19,7 +19,6 @@ import {
   isCacheStoreWriteLeaseCurrent,
 } from '../../event-store/cache/eventRepository';
 import { readCachedRedactedEventIds } from '../../event-store/cache/recallRepository';
-import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../../event-store/engine';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
@@ -137,6 +136,10 @@ export const createThreadOpenTargetSession = ({
     indexed ? findIndexedTarget(id) === indexed : canShowDetached(id);
   const showReply = (id: string, target: MatrixEvent, permits: (event: MatrixEvent) => boolean) => {
     if (!leased() || !permits(target) || !isVisibleTarget(target)) return false;
+    if (room.findTimelineEventById(id) === target) {
+      showTarget(target);
+      return true;
+    }
 
     // Let sync redact this reply without putting it on a timeline or creating a thread.
     const { event: reply, release } = registerScopedKnownEvent(room, target);
@@ -179,20 +182,16 @@ export const createThreadOpenTargetSession = ({
     );
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
     const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
-    if (!saved) return false;
-    if (!indexed) return showReply(id, saved.event, saved.permits);
-    if (!saved.permits(indexed)) return false;
-    showTarget(indexed);
-    return true;
+    return !!saved && showReply(id, saved.event, saved.permits);
   };
   const showExact = async (id: string, indexed?: MatrixEvent) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
-    const readRedactions = async (ids: string[]) =>
-      lease && readCachedRedactedEventIds(lease.sessionId, room.roomId, ids).catch(() => undefined);
-    if (indexed) {
+    if (indexed && lease) {
       // Do not refetch a retained reply already known to have been withdrawn.
-      const redacted = await readRedactions([id]);
+      const redacted = await readCachedRedactedEventIds(lease.sessionId, room.roomId, [id]).catch(
+        () => undefined
+      );
       if (redacted?.has(id) || !current()) return false;
     }
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
@@ -204,19 +203,16 @@ export const createThreadOpenTargetSession = ({
       raw.event_id !== id ||
       raw.room_id !== room.roomId ||
       raw.state_key !== undefined ||
-      raw.unsigned?.redacted_because ||
-      !belongsToThread(raw)
+      raw.unsigned?.redacted_because
     )
       return false;
-    const [hydrateError, target] = indexed
-      ? [null, indexed]
-      : await to(hydrateLoadedEvent(mx, raw));
-    if (hydrateError || !target) return false;
-    const permits = await reconcileDetachedRevision(mx, room, target, raw, current, readRedactions);
-    if (!permits?.()) return false;
-    if (!indexed) return showReply(id, target, permits);
-    showTarget(indexed);
-    return true;
+    if (!belongsToThread(raw)) return false;
+    const resolved = await reconcileDetachedRevision(mx, room, raw, current, {
+      sessionId: lease?.sessionId,
+      source: 'exact',
+      indexed,
+    });
+    return !!resolved && showReply(id, resolved.event, resolved.permits);
   };
   // SDK thread context also requests the root and its relations. A denial there
   // is not a denial of the explicit reply itself.

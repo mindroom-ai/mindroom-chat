@@ -14,6 +14,8 @@ import {
   SyncState,
   type IEvent,
 } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -341,8 +343,8 @@ const joinReaderRoom = (mx: ThreadOpenRuntime['mx'], room: Room, memberId: strin
   room.updateMyMembership(KnownMembership.Join);
 };
 
-const savedReplyFixture = async () => {
-  const { mx, room } = makeReaderRoom();
+const savedReplyFixture = async (roomId?: string) => {
+  const { mx, room } = makeReaderRoom(false, roomId);
   joinReaderRoom(mx, room, '$first-join');
   const event = threadMessage(room.roomId, '$saved', 2, { threadId: '$root', body: 'Saved reply' });
   const reply = { ...event.event, event_id: '$saved', origin_server_ts: 2 };
@@ -381,6 +383,54 @@ it('cold-opens a saved standalone reply edit from another cache scope before Rec
   expect(fetch).not.toHaveBeenCalled();
   expect(room.findTimelineEventById(reply.event_id)).toBeUndefined();
 });
+
+it.each(['exact', 'saved with an older edit'] as const)(
+  'opens a readable encrypted reply when its newest edit key is missing (%s)',
+  async (source) => {
+    const online = source === 'exact';
+    vi.stubGlobal('navigator', { onLine: online });
+    const { mx, room, reply } = await savedReplyFixture('!encrypted-reply:example.org');
+    const relation = { rel_type: RelationType.Replace, event_id: reply.event_id };
+    const encrypted = {
+      ...reply,
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'sealed', 'm.relates_to': reply.content?.['m.relates_to'] },
+    };
+    const newer = {
+      ...encrypted,
+      event_id: '$newest-edit',
+      origin_server_ts: 4,
+      content: { ciphertext: 'newest', 'm.relates_to': relation },
+    };
+    const older = { ...newer, event_id: '$older-edit', origin_server_ts: 3 };
+    const raw = { ...encrypted, unsigned: { 'm.relations': { 'm.replace': newer } } };
+    const decryptEvent = vi.fn(async (event: MatrixEvent) => {
+      if (event.getId() === newer.event_id) {
+        throw new DecryptionError(
+          DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
+          'No key'
+        );
+      }
+      const content =
+        event.getId() === older.event_id
+          ? { 'm.relates_to': relation, 'm.new_content': { msgtype: 'm.text', body: 'Older edit' } }
+          : reply.content;
+      return { clearEvent: { type: 'm.room.message', content } };
+    });
+    vi.spyOn(mx, 'getCrypto').mockReturnValue({ decryptEvent } as never);
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(raw);
+    const readReplacements = vi.spyOn(recallCache, 'readRecallReplacementPages');
+    if (!online) await saveRoomEventsToCache(sessionFor(mx), room.roomId, [raw, older]);
+    const view = await mountThreadSession({ mx, room, eventId: reply.event_id });
+    await waitForView(() => expect(view.bodies()).toEqual([online ? 'Saved reply' : 'Older edit']));
+    expect(view.highlight()).toBe(reply.event_id);
+    expect(decryptEvent.mock.calls.map(([event]) => event.getId())).toContain(newer.event_id);
+    if (online) {
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, reply.event_id);
+      expect(readReplacements).not.toHaveBeenCalled();
+    } else expect(fetch).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['denied', 'missing', 'unreachable', 'server', 'unplaced'] as const)(
   'uses the explicit server target before disk (%s)',
@@ -952,6 +1002,7 @@ it.each([
   'edited reopen',
   'new standalone offline reopen',
   'new standalone online reopen',
+  'retained edit online reopen',
   'new bundle offline reopen',
   'redacted edit reopen',
   'redacted edit with saved bundle reopen',
@@ -976,6 +1027,7 @@ it.each([
   const onlineReopen = mode.includes('online');
   const standalone = mode.includes('standalone');
   const newSaved = standalone || mode.startsWith('new bundle');
+  const edited = mode === 'edited reopen' || mode === 'retained edit online reopen';
   const survivingBundle = mode.includes('with saved bundle');
   const scrubbedEdit = mode.startsWith('redacted edit');
   const scrubbedOriginal = mode.startsWith('redacted original');
@@ -1211,14 +1263,10 @@ it.each([
       } else if (mode === 'redacted edit with saved bundle online reopen') {
         fetch.mockRejectedValue(new ConnectionError('Offline despite navigator.onLine'));
       } else if (onlineReopen) {
-        const serverEdit = exactEarlierBundle
-          ? olderEdit
-          : scrubbedEdit || newSaved
-            ? edit
-            : undefined;
+        const serverEdit = exactEarlierBundle ? olderEdit : scrubbedEdit ? edit : undefined;
         fetch.mockResolvedValue(serverEdit ? withEdit(serverEdit) : older);
       }
-      if (mode === 'edited reopen') {
+      if (edited) {
         displayed.makeReplaced(new MatrixEvent(edit));
       }
       if (mode === 'linked reopen') {
@@ -1235,7 +1283,7 @@ it.each([
       const body =
         survivingBundle || exactEarlierBundle
           ? 'Earlier saved edit'
-          : mode === 'edited reopen' || newSaved
+          : edited || newSaved
             ? 'Edited context reply'
             : 'Context reply';
       if (hiddenReopen) {
