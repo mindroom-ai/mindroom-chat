@@ -3,6 +3,7 @@
 
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Direction } from 'matrix-js-sdk';
+import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -17,7 +18,6 @@ import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
 import { isOtherRoomEvent } from '../cache/db/cacheStoreNormalize';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import { readExactRecallEvidence } from '../cache/recallRepository';
-import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
 import {
@@ -159,7 +159,10 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         return 'continuation-deferred';
       }
       if (!running() || !(await observed.settle()) || !running()) return 'policy-deferred';
-      const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk) ? response.chunk : [];
+      // The cache mapper stamps the room ID, so reject explicitly foreign events first.
+      const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk)
+        ? response.chunk.filter((event: Partial<IEvent>) => !isOtherRoomEvent(event, room.roomId))
+        : [];
       const overlapsCachedTail = chunk.some(
         (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
       );
@@ -179,9 +182,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
           if (page) {
-            const candidates = collectExplicitRedactedEventIds(
-              chunk.filter((event) => !isOtherRoomEvent(event, room.roomId))
-            );
+            const candidates = collectExplicitRedactedEventIds(chunk);
             if (candidates.size) {
               const evidence = await readExactRecallEvidence(sessionId, room.roomId, [
                 ...candidates,
