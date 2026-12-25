@@ -219,6 +219,8 @@ export function SecretRequestAnswer({
         result = 'unconfirmed';
       } else if (caught instanceof SecretRequestPinsMissingError) {
         setError(t('mindroomUi.messages.secretRequestCard.connectOnce'));
+      } else if (caught instanceof MindroomServerError && caught.status === 429) {
+        setError(t('errors.rateLimited'));
       } else {
         setError(
           caught instanceof MindroomServerError && caught.status === 413

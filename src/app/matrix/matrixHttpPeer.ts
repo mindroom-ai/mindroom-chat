@@ -1,4 +1,4 @@
-import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixError, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import {
@@ -10,6 +10,7 @@ import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { refreshStaleMembers } from './client/roomMemberGaps';
+import { ErrorCode } from './cs-errorcode';
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
@@ -295,7 +296,19 @@ export const dispatchHttpRequest = async (
           await sending;
           return;
         } catch (error) {
-          const delay = once ? undefined : toDeviceRateLimitDelay(error, attempt);
+          if (once) {
+            if (
+              error instanceof MatrixError &&
+              error.httpStatus === 429 &&
+              error.errcode === ErrorCode.M_LIMIT_EXCEEDED
+            ) {
+              // The homeserver refused delivery, so keep the answer available for a manual retry.
+              markAmbiguous(false);
+              throw new MindroomServerError('The homeserver rate limited delivery.', 429);
+            }
+            throw error;
+          }
+          const delay = toDeviceRateLimitDelay(error, attempt);
           if (delay === undefined) throw error;
           markAmbiguous(false);
           await abortableDelay(delay, signal);

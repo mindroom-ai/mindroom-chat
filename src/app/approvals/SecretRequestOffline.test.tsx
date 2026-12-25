@@ -227,42 +227,77 @@ it.each([4097, 3800])(
   }
 );
 
-it.each(['direct refusal', 'direct loss', 'Matrix rate limit', 'Matrix MXC reply'] as const)(
-  'does not switch or resubmit on %s',
-  async (result) => {
-    const net = network();
-    const t = setup();
-    const request = keyRequest();
-    const card = render(view(t, request));
-    await warmed();
-    net.link.offline = result.startsWith('Matrix');
-    if (result === 'direct refusal')
-      net.post.mockResolvedValue(new Response(null, { status: 403 }));
-    if (result === 'direct loss') net.post.mockRejectedValue(new TypeError('Response lost'));
-    if (result === 'Matrix rate limit')
-      t.put
-        .mockImplementationOnce(t.matrix)
-        .mockResolvedValueOnce(Response.json({ errcode: 'M_LIMIT_EXCEEDED' }, { status: 429 }));
-    if (result === 'Matrix MXC reply')
-      t.replies.post = { status: 200, headers: {}, body_mxc: P6_MXC };
-    await answerCard('Save');
-    const alert = await screen.findByRole('alert');
-    if (result !== 'direct refusal') {
-      expect(alert.textContent).toContain('Wait for the agent');
-      expect(screen.getByRole('textbox')).toHaveProperty('value', '');
+it('keeps the field and permits a manual retry after an explicit homeserver rate limit', async () => {
+  const net = network();
+  const t = setup();
+  const request = keyRequest();
+  render(view(t, request));
+  await warmed();
+  net.link.offline = true;
+  t.put
+    .mockImplementationOnce(t.matrix)
+    .mockResolvedValueOnce(
+      Response.json({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, { status: 429 })
+    );
+
+  await answerCard('Save');
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Too many requests. Wait a moment and try again.'
+  );
+  expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
+  expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+  expect(t.put).toHaveBeenCalledTimes(2);
+  expect(net.post).not.toHaveBeenCalled();
+
+  // Once the homeserver accepts writes again, the next click is a fresh attempt.
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText('Saved, waiting for the agent');
+  expect(t.put).toHaveBeenCalledTimes(4);
+  expect(net.post).not.toHaveBeenCalled();
+});
+
+it.each([
+  'direct refusal',
+  'direct loss',
+  'Matrix PUT loss',
+  'Matrix unclassified 429',
+  'Matrix MXC reply',
+] as const)('does not switch or resubmit on %s', async (result) => {
+  const net = network();
+  const t = setup();
+  const request = keyRequest();
+  const card = render(view(t, request));
+  await warmed();
+  net.link.offline = result.startsWith('Matrix');
+  if (result === 'direct refusal') net.post.mockResolvedValue(new Response(null, { status: 403 }));
+  if (result === 'direct loss') net.post.mockRejectedValue(new TypeError('Response lost'));
+  if (result === 'Matrix PUT loss')
+    t.put.mockImplementationOnce(t.matrix).mockRejectedValueOnce(new TypeError('Response lost'));
+  if (result === 'Matrix unclassified 429')
+    t.put
+      .mockImplementationOnce(t.matrix)
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  if (result === 'Matrix MXC reply')
+    t.replies.post = { status: 200, headers: {}, body_mxc: P6_MXC };
+  await answerCard('Save');
+  const alert = await screen.findByRole('alert');
+  if (result !== 'direct refusal') {
+    expect(alert.textContent).toContain('Wait for the agent');
+    expect(screen.getByRole('textbox')).toHaveProperty('value', '');
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    if (result === 'direct loss' || result === 'Matrix PUT loss') {
+      card.unmount();
+      const reloaded = setup();
+      render(view(reloaded, request));
+      expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
       fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-      if (result === 'direct loss') {
-        card.unmount();
-        render(view(t, request));
-        expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
-        fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-      }
+      expect(reloaded.put).not.toHaveBeenCalled();
     }
-    expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 2 : 0);
-    expect(net.post).toHaveBeenCalledTimes(net.link.offline ? 0 : 1);
-    expect(screen.queryByText('Saved, waiting for the agent')).toBeNull();
   }
-);
+  expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 2 : 0);
+  expect(net.post).toHaveBeenCalledTimes(net.link.offline ? 0 : 1);
+  expect(screen.queryByText('Saved, waiting for the agent')).toBeNull();
+});
 
 it.each([502, 503, 504, 'timeout'])(
   'does not retry an attempted direct POST after %s',
