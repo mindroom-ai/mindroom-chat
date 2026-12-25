@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { watchMemberList, refreshStaleMembers } from '../client/roomMemberGaps';
 import type { Room } from 'matrix-js-sdk';
 
 /**
@@ -8,14 +9,17 @@ import type { Room } from 'matrix-js-sdk';
 export const useMemberListSettled = (room: Room | null): boolean => {
   const [settledRoom, setSettledRoom] = useState<Room>();
   useEffect(() => {
-    if (!room || room.membersLoaded()) return undefined;
+    if (!room) return undefined;
     let disposed = false;
     const settle = () => {
       if (!disposed) setSettledRoom(room);
     };
-    room.loadMembersIfNeeded().then(settle, settle);
+    const stop = watchMemberList(room, settle);
+    if (room.membersLoaded()) refreshStaleMembers(room);
+    else room.loadMembersIfNeeded().then(settle, settle);
     return () => {
       disposed = true;
+      stop();
     };
   }, [room]);
   return !room || room.membersLoaded() || settledRoom === room;

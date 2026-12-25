@@ -2,6 +2,7 @@ import { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { isRecord } from '../lib/isRecord';
 import { isMindroomAgentUserIdForViewer } from './protocol/agentIdentity';
+import { refreshStaleMembers } from './client/roomMemberGaps';
 import { deviceSignedByOwner } from './matrix-crypto';
 
 export type ModelRuntime = { id: string; userId: string; deviceId: string; curveKey: string };
@@ -43,6 +44,7 @@ export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefin
 };
 
 export const joinedModelCandidates = (mx: MatrixClient, room: Room): string[] => {
+  refreshStaleMembers(room);
   const viewer = mx.getUserId();
   if (!viewer || room.getMember(viewer)?.membership !== 'join') return [];
   return room
