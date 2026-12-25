@@ -342,11 +342,7 @@ export const createAllThreadsRoomSnapshot = (
       const held = read();
       const changes = changed;
       changed = new Map();
-      changes.forEach((change, id) => {
-        if (change.before && fence.removed.size)
-          change.before = scrubAllThreadsFact(change.before, removed);
-        change.next = held.get(id)?.fact;
-      });
+      changes.forEach((change, id) => (change.next = held.get(id)?.fact));
       saving = saveAllThreadsFacts(
         captureAllThreadsWriteLease(sessionId, roomId),
         changes,

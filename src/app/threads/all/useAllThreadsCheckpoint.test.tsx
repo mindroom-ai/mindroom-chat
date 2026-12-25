@@ -89,6 +89,8 @@ import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
+import { readMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
+import { SCOPE as CHECKPOINT_SCOPE } from '../../event-store/cache/db/cacheStoreThreadFacts';
 import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
 import * as interactionIdle from '../../navigation/interactionIdle';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -3369,6 +3371,50 @@ it('drains a bundled edit that commits during the opening read only after placem
   }
 });
 
+it('rereads an offscreen search row when its new reply pointer commits', async () => {
+  const { mx, page, roomById } = setup(false, 'mint');
+  const room = roomById.get(ORCHARD)!;
+  enableEncryption(room);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  const original = root();
+  const first = reply('$first', 200, 'Grow lavender');
+  const second = reply('$second', 300, 'Grow mint');
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const source = [original, first, second].find((copy) => copy.getId() === event.getId());
+    if (source)
+      event['setClearData']({
+        clearEvent: { type: source.getType(), content: source.getContent() },
+      });
+  });
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    decrypted(original).event,
+    decrypted(first).event,
+  ]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { id: '$root', indexed: true, activity: 200, replyId: '$first', replyTs: 200 },
+  ]);
+  const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const view = render(page(false));
+  try {
+    await waitFor(() => expect(screen.getByRole('status').dataset.ready).toBe('true'));
+    expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([['$root', '$first']]);
+    const listed = listRoot(room, decrypted(original), decrypted(second));
+    view.rerender(page(false, [listed]));
+    await waitFor(async () => expect((await savedRow())?.replyId).toBe('$second'));
+    // The retained pointer changed in a live projection, without a viewport or search reread.
+    expect(read).toHaveBeenCalledOnce();
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(second).event]));
+    await waitFor(() =>
+      expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([
+        ['$root', '$first'],
+        ['$root', '$second'],
+      ])
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
 it('aborts a running committed-change read and ignores later commits after unmount', async () => {
   const visit = await encryptedParticipationVisit();
   const { multi, store } = visit;
@@ -3776,6 +3822,64 @@ it('starts saving a newly listed catalogue before the next timer or pagehide', a
     vi.useRealTimers();
   }
 });
+
+it.each(['unrelated event', 'proposed reply'] as const)(
+  'keeps a queued discovery on cold reopen after accepting a redaction (%s)',
+  async (target) => {
+    const { page, roomById } = setup();
+    const view = render(page(false));
+    await screen.findByText('empty');
+    const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+    const started = deferred<void>();
+    const background = deferred<void>();
+    const blocked = enqueueCacheWork(SESSION, 'background', () => {
+      started.resolve();
+      return background.promise;
+    });
+    await started.promise;
+    const gap = holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+    const answer = reply('$answer', 200, 'Use compost');
+    let redaction: Promise<boolean> | undefined;
+    try {
+      const listed = listRoot(roomById.get(ORCHARD)!, root(), answer);
+      view.rerender(page(false, [listed]));
+      const proposal = writes.mock.calls[0]?.[1].get('$root')?.next;
+      expect(proposal?.replyId).toBe('$answer');
+      const checkpoint = writes.mock.results[0]!.value;
+      const removed =
+        target === 'proposed reply' ? answer : reply('$unrelated', 50, 'Water the mint');
+      const committed = vi.fn();
+      act(() => {
+        redaction = saveRoomEventsToCacheCommitted(SESSION, ORCHARD, [redactedCopy(removed)]);
+      });
+      void redaction?.then(committed);
+      expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removed.getId()!)).toBe(
+        true
+      );
+      view.unmount();
+      background.resolve();
+      await checkpoint;
+      expect(committed).not.toHaveBeenCalled();
+
+      const cold = setup();
+      const reopened = render(cold.page(false));
+      await waitFor(() => expect(reopened.getByRole('status').dataset.ready).toBe('true'));
+      expect(cold.entries().map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+      const stored = (await readMetaRecord(SESSION, ORCHARD, `${CHECKPOINT_SCOPE}:$root`))?.fact;
+      expect(stored?.replyId).toBe(target === 'proposed reply' ? undefined : '$answer');
+      expect(stored?.presentation?.preview).toBe(
+        target === 'proposed reply' ? undefined : 'Use compost'
+      );
+      reopened.unmount();
+    } finally {
+      view.unmount();
+      background.resolve();
+      gap();
+      await blocked;
+      await redaction;
+    }
+  }
+);
 
 it('saves during continuous updates and flushes only the dirty latest frame on departure', async () => {
   const { page, roomById } = setup();

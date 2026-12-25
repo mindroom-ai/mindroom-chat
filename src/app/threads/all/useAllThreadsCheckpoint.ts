@@ -53,6 +53,7 @@ import {
   retainsSpaceVisit,
 } from './allThreadsCheckpointVisit';
 import {
+  checkpointEventIds,
   checkpointLocation,
   type RoomSnapshot,
   clearSearchWindow,
@@ -168,17 +169,15 @@ export function useAllThreadsCheckpoint({
         const { roomId } = room;
         const held = visit.rooms.get(roomId);
         if (held?.room !== room) continue;
-        const includesPreview = (id: string) =>
-          (room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)) ||
-          !!visit.viewport?.anchors.some((a) => a.roomId === roomId && a.rootId === id);
+        const anchors =
+          room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)
+            ? Array.from(roots, (rootId) => ({ roomId, rootId }))
+            : (visit.viewport?.anchors ?? []);
         const rows = held.read();
         const facts = () => [...roots].flatMap((id) => rows.get(id)?.fact ?? []);
+        const rooms = new Map([[roomId, room]]);
         // eslint-disable-next-line no-await-in-loop
-        const result = await read(new Map([[roomId, room]]), [], facts, {
-          signal,
-          reads,
-          includesPreview,
-        }).catch(() => undefined);
+        const result = await read(rooms, anchors, facts, { signal, reads }).catch(() => undefined);
         if (signal.aborted || !result || visit.rooms.get(roomId) !== held) continue;
         if (storeWindow(visit, result.events)) refreshWindow();
       }
@@ -191,8 +190,13 @@ export function useAllThreadsCheckpoint({
       if (!room || !seen) return;
       const changed = new Set([...(ids ?? []), ...(removed ?? [])]);
       const queue = pending.get(room) ?? new Set<string>();
-      for (const [root, pointers] of seen)
-        if (pointers.some((id) => changed.has(id))) queue.add(root);
+      const rows = visit.rooms.get(roomId)?.read();
+      const matches = (id: string) => changed.has(id);
+      for (const [root, pointers] of seen) {
+        const fact = rows?.get(root)?.fact;
+        if (pointers.some(matches) || (fact && checkpointEventIds(fact).some(matches)))
+          queue.add(root);
+      }
       if (!queue.size) return;
       if (removed?.length)
         recordAllThreadsRemovals(captureCacheStoreWriteLease(sessionId, roomId), new Set(removed));

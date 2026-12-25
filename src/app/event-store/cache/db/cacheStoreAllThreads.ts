@@ -41,24 +41,21 @@ import {
   type AllThreadsLocation,
 } from './cacheStoreThreadFacts';
 
-// Removal revisions order reads and writes without revoking unrelated cache writers. A room
-// clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
-const roomFences = new Map<
-  string,
-  { lease: CacheStoreWriteLease; removed: Set<string>; version: number; discarded: boolean }
->();
+const createRoomFence = (lease: CacheStoreWriteLease, version = 0) => ({
+  lease,
+  removed: new Set<string>(),
+  version,
+  writeVersion: 0, // Only a plaintext scrub invalidates proposals within a current lease.
+  discarded: false,
+});
+const roomFences = new Map<string, ReturnType<typeof createRoomFence>>();
 const roomFence = (lease: CacheStoreWriteLease, roomId: string) => {
   const key = roomLeaseKey(lease.sessionId, roomId);
   const current = roomFences.get(key);
   if (current && !current.discarded && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
   // A mounted reader can span a discard or write lease replacement. Its room revision
   // must not go backwards even though the old tombstones no longer apply.
-  const next = {
-    lease,
-    removed: new Set<string>(),
-    version: current?.version ?? 0,
-    discarded: false,
-  };
+  const next = createRoomFence(lease, current?.version);
   if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
   return next;
 };
@@ -91,7 +88,7 @@ export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () =>
 export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   const fence = roomFence(lease, roomId);
-  return { ...lease, roomId, fence, version: fence.version };
+  return { ...lease, roomId, fence, version: fence.version, writeVersion: fence.writeVersion };
 };
 
 const notifyInvalidation = (sessionId: string) =>
@@ -190,7 +187,9 @@ const stripPlaintext = (db: IDBDatabase, roomId: string, discard = false) => {
 };
 
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
-  captureAllThreadsWriteLease(sessionId, roomId).fence.version++;
+  const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
+  fence.version++;
+  fence.writeVersion++;
   notifyInvalidation(sessionId);
   try {
     const db = await openCacheStore(sessionId);
@@ -215,19 +214,19 @@ const checked = (
   const prepared = new Map<AllThreadsFact, AllThreadsFact>();
   const encrypted = isEncryptedRoom(sessionId, roomId);
   for (const raw of values) {
-    if (!raw) continue;
-    const value = normalizeFact(raw, encrypted);
-    if (value) prepared.set(raw, value);
+    const value = raw && normalizeFact(raw, encrypted);
+    if (raw && value) prepared.set(raw, value);
   }
+  const gone = (id: string) => fence.removed.has(id);
   const ids = new Set([...prepared.values()].flatMap(factEventIds));
   loadBatchRedactions(meta, roomId, ids, fence.removed, (removed) => {
-    // A durable removal may predate this engine. Keep stale SDK copies from becoming
-    // a new proposal as soon as the view adopts a scrubbed winner.
+    // Remember durable removals for stale SDK copies, but validate against the live set:
+    // another removal can be accepted after the durable lookup takes its snapshot.
     if (removed !== fence.removed) removed.forEach((id) => fence.removed.add(id));
     const transitioned = !encrypted && isEncryptedRoom(sessionId, roomId);
     accept((raw) => {
       const fact = raw && (transitioned ? normalizeFact(raw, true) : prepared.get(raw));
-      return fact && removed.size ? scrubAllThreadsFact(fact, (id) => removed.has(id)) : fact;
+      return fact && fence.removed.size ? scrubAllThreadsFact(fact, gone) : fact;
     });
   });
 };
@@ -255,7 +254,7 @@ export const saveAllThreadsFacts = async (
   const writable = () =>
     isCacheWritable() &&
     isAllThreadsWriteLeaseCurrent(lease) &&
-    lease.version === fence.version &&
+    lease.writeVersion === fence.writeVersion &&
     canWrite();
   if (!isRoomId(roomId) || !writable()) return false;
   const conflicts = new Map<string, AllThreadsFact | undefined>();
@@ -268,10 +267,9 @@ export const saveAllThreadsFacts = async (
       if (!db || !writable()) return;
       const txn = db.transaction(stores, 'readwrite');
       const meta = txn.objectStore(META_STORE);
-      const pending = Array.from(changes, ([id, { before, next }]) => ({
+      const pending = Array.from(changes, ([id, change]) => ({
+        ...change,
         id,
-        before,
-        next,
         read: meta.get(factKey(roomId, id)),
       }));
       pending.at(-1)!.read.onsuccess = () => {
@@ -283,7 +281,7 @@ export const saveAllThreadsFacts = async (
         checked(
           meta,
           lease,
-          rows.flatMap(({ previous, next }) => [previous, next]),
+          rows.flatMap(({ before, previous, next }) => [before, previous, next]),
           (valid) => {
             if (!writable()) return;
             let delta = 0;
@@ -294,7 +292,7 @@ export const saveAllThreadsFacts = async (
                 isEventId(id) &&
                 (!before || before.id === id) &&
                 (!next || proposal?.id === id) &&
-                arePlainValuesEqual(existing, before);
+                arePlainValuesEqual(existing, valid(before));
               const winner = accepted ? proposal : existing;
               if (!arePlainValuesEqual(winner, next)) conflicts.set(id, winner);
               if (!arePlainValuesEqual(winner, previous))

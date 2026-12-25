@@ -82,7 +82,8 @@ export const createCheckpointWindow = () => ({
   completedSearchRooms: undefined as ReadonlySet<string> | undefined,
 });
 type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
-export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
+type WindowAnchor = Pick<AllThreadsLocation['anchors'][number], 'roomId' | 'rootId'>;
+export const keyOf = ({ roomId, rootId }: WindowAnchor) =>
   getCrossRoomThreadIndexKey(roomId, rootId);
 
 /** Tagged standalones can enter the shared index without ever becoming threads. */
@@ -101,25 +102,32 @@ export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: A
 
 type WindowReads = Map<Room, Map<string, string[]>>;
 
+export const checkpointEventIds = (fact: AllThreadsFact, preview = true, encrypted = true) =>
+  (fact.waitingIds ?? []).concat(
+    preview
+      ? previewPointers(fact).flatMap(([, id, edit]) =>
+          id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
+        )
+      : [fact.id]
+  );
+
 /** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
   mx: MatrixClient,
   sessionId: string,
   rooms: ReadonlyMap<string, Room>,
-  anchors: AllThreadsLocation['anchors'],
+  anchors: readonly WindowAnchor[],
   facts: (roomId: string) => Iterable<AllThreadsFact>,
   {
     includeOffscreenSignals = true,
     searchRoomIds,
     signal,
     reads,
-    includesPreview,
   }: {
     includeOffscreenSignals?: boolean;
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
     reads?: WindowReads;
-    includesPreview?: (id: string) => boolean;
   } = {}
 ) => {
   const restored = new Map<string, AllThreadsLocalEvents>();
@@ -136,28 +144,23 @@ export const readCheckpointWindow = async (
     if (signal?.aborted || !rows.length) return;
     const { roomId } = room;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
+    const stale = () => {
+      const revoked = signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease);
+      if (revoked) incomplete.add(roomId);
+      return revoked;
+    };
     // When the SDK lacked the target, write-through stored the edit separately. Read both
     // ciphertexts in this batch so hydration can apply the same sender and revision checks.
     const encrypted = room.hasEncryptionStateEvent();
-    const seen = reads?.get(room) ?? new Map<string, string[]>();
-    reads?.set(room, seen);
+    const seen = reads && (reads.get(room) ?? new Map<string, string[]>());
+    if (seen) reads?.set(room, seen);
     const ids = rows.flatMap((fact) => {
-      const pointers = [
-        ...(fact.waitingIds ?? []),
-        ...(previews(fact.id)
-          ? previewPointers(fact).flatMap(([, id, edit]) =>
-              id && encrypted && edit ? [id, edit.eventId] : (id ?? [])
-            )
-          : [fact.id]),
-      ];
-      seen.set(fact.id, pointers);
+      const pointers = checkpointEventIds(fact, previews(fact.id), encrypted);
+      seen?.set(fact.id, pointers);
       return pointers;
     });
     const batch = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, lane);
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
-      incomplete.add(roomId);
-      return;
-    }
+    if (stale()) return;
     const valid: MatrixEvent[] = [];
     for (const [id, raw] of batch) {
       if (
@@ -172,17 +175,15 @@ export const readCheckpointWindow = async (
     }
     hydrateCachedEvents({ room, events: valid });
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
-    const detached = new Set(valid);
-    for (const event of valid) detached.add(event.replacingEvent() ?? event);
+    const copies = new Set(valid);
+    for (const event of valid) copies.add(event.replacingEvent() ?? event);
+    const detached = [...copies];
     const batchLife = new AbortController();
     const batchSignal = combineAbortSignals(signal, batchLife.signal).signal;
-    await decryptDetachedEvents(mx, [...detached], batchSignal);
+    await decryptDetachedEvents(mx, detached, batchSignal);
     batchLife.abort();
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
-      incomplete.add(roomId);
-      return;
-    }
-    if (encrypted && [...detached].some((event) => !event.isRedacted() && isUnreadableYet(event)))
+    if (stale()) return;
+    if (encrypted && detached.some((event) => !event.isRedacted() && isUnreadableYet(event)))
       incomplete.add(roomId);
     const events = new Map<string, MatrixEvent>();
     for (const event of valid)
@@ -190,7 +191,7 @@ export const readCheckpointWindow = async (
     for (const { id, replyId, titleId, presentation, waitingIds } of rows) {
       if (isKnownRedactedEventId(room, id)) continue;
       const preview = previews(id);
-      const root = preview || waitingIds?.length ? events.get(id) : undefined;
+      const root = events.get(id);
       const related = (pointer?: string) => {
         if (!pointer || isKnownRedactedEventId(room, pointer)) return undefined;
         const event = events.get(pointer);
@@ -220,8 +221,7 @@ export const readCheckpointWindow = async (
   // Queue visible cards and waiting evidence for every room before newer writes.
   await Promise.all(
     [...rooms].map(([roomId, room]) => {
-      const previews =
-        includesPreview ?? ((id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id)));
+      const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
       if (!includeOffscreenSignals && !visibleRooms.has(roomId)) return;
       const rows = [...facts(roomId)].filter(
         ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)

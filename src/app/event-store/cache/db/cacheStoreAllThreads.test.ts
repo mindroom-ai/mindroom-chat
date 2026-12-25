@@ -216,7 +216,15 @@ describe('All threads checkpoint', () => {
         content: {},
       },
     ]);
-    expect(await saveAllThreadsFacts(stale, changes(fact()))).toBe(false);
+    const next = { ...edited, activity: 60 };
+    const result = await saveAllThreadsFacts(
+      stale,
+      new Map([[edited.id, { before: edited, next }]])
+    );
+    expect(result).toBeInstanceOf(Map);
+    expect(await stored()).toMatchObject({ activity: 60 });
+    expect((await stored())?.replyEdit).toBeUndefined();
+    expect((await stored())?.presentation?.preview).toBeUndefined();
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title', '$root-edit']);
     const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
     expect(kept).toMatchObject({
