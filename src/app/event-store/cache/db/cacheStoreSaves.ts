@@ -138,21 +138,22 @@ const saveCacheScopes = async (
       }
     }
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    let changed: string[] | undefined;
+    let changed: string[] | false | undefined;
     try {
       if (!writable()) return false;
-      // Release the lane so the marker can commit before this room batch retries.
-      if (chunk && hasUnsavedRoomCacheGap(sessionId, roomId)) return undefined;
       const owners = [
         ...(room?.attachmentOwners ?? []),
         ...writes.filter(hasCurrentLease).flatMap((save) => save.attachmentOwners ?? []),
       ];
-      changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
-        if (!writable()) return Promise.resolve(undefined);
+      changed = await withAttachmentWriteScope(db, roomId, owners, async (scope) => {
+        if (!writable()) return false;
+        // Release the lane so the marker can commit before this room batch retries. A delete queued
+        // meanwhile goes first, so the retry can save its event again, until the redaction is saved.
+        if (chunk && hasUnsavedRoomCacheGap(sessionId, roomId)) return undefined;
         const ready = writes.filter(hasCurrentLease);
         return room || ready.length || chunk?.offlineProgressPatch
           ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
-          : Promise.resolve([]);
+          : [];
       });
     } finally {
       // Let the batch settle before readers load its final state. An abort cannot undo the scrub.
@@ -160,7 +161,7 @@ const saveCacheScopes = async (
         if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
       }
     }
-    if (!changed) return false;
+    if (!changed) return changed;
     for (const threadId of changed) {
       if (
         !scrubbedRoots.has(threadId) &&

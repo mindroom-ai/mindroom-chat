@@ -29,6 +29,7 @@ import {
   META_STORE,
   ROOM_LEDGER_STORE,
 } from '../index';
+import { EVENTS_BY_ROOM_EVENT_INDEX } from '../cacheStoreSchema';
 import { PAGE_SIZE } from '../cacheStoreEvents';
 import { enqueueCacheWork } from '../cacheScheduler';
 import {
@@ -43,6 +44,7 @@ import {
   updateMetaRecord,
   updateRoomOfflineProgress,
 } from '../cacheStoreMeta';
+import type { RoomSave } from '../cacheStoreSaveTransaction';
 import { putLegacyRows } from './legacyRows';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 import { deferred } from '../../../../threads/open/test-utils/deferred';
@@ -778,24 +780,102 @@ describe('room chunk batching', () => {
     expect(order).toEqual(['marker', 'message']);
   });
 
-  it('saves a gap marker that appears while a room batch prepares before that batch', async () => {
+  it.each<[string, RoomSave]>([
+    [
+      'what it redacts',
+      { rawEvents: [{ ...rawEvent('$event', 2), type: 'm.room.redaction', redacts: '$gone' }] },
+    ],
+    [
+      'its attachments',
+      {
+        rawEvents: [rawEvent('$event', 2)],
+        attachmentOwners: [
+          {
+            roomId: ROOM_ID,
+            eventId: '$event',
+            revisionTs: 2,
+            attachments: [],
+            requiresExistingReference: true,
+          },
+        ],
+      },
+    ],
+  ])(
+    'saves a gap marker that appears while a room batch looks up %s first',
+    async (_, roomSave) => {
+      const db = (await openCacheStore(SESSION_ID))!;
+      const transaction = db.transaction.bind(db);
+      const order: string[] = [];
+      let marked: Promise<unknown> | undefined;
+      // The batch makes this lookup first, already in its turn of the background lane.
+      vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
+        const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
+        marked = markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1, prevBatch: 'gap' })
+          .then(() => order.push('marker'))
+          .finally(releaseGap);
+        return transaction(stores, mode, options);
+      });
+      const saved = await saveRoomChunkToCacheCommitted({
+        sessionId: SESSION_ID,
+        roomId: ROOM_ID,
+        writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
+        roomSave,
+      });
+      expect(saved).toBe(true);
+      order.push('message');
+      await marked;
+      expect(order).toEqual(['marker', 'message']);
+    }
+  );
+
+  it.each([
+    ['in its thread, saved before the retry', '$root', true],
+    ['in its thread, saved after the retry', '$root', false],
+    ['in the room, saved after the retry', undefined, false],
+  ])('removes a reaction from a batch that retries: redaction %s', async (_, threadId, early) => {
     const db = (await openCacheStore(SESSION_ID))!;
     const transaction = db.transaction.bind(db);
-    const order: string[] = [];
-    const redaction = { ...rawEvent('$redaction', 2), type: 'm.room.redaction', redacts: '$gone' };
-    let marked: Promise<unknown> | undefined;
-    // The batch first looks up what it redacts, already in its turn of the background lane.
+    const reaction = { ...rawEvent('$reaction', 2), type: 'm.reaction' };
+    const redact = (redacts: string) => ({
+      ...rawEvent(`$redaction-of-${redacts}`, 3),
+      type: 'm.room.redaction',
+      redacts,
+    });
+    const saveRedaction = () =>
+      threadId
+        ? saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, threadId, [redact('$reaction')])
+        : saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [redact('$reaction')]);
+    const copies = () =>
+      new Promise<number>((resolve) => {
+        const events = transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
+        const request = events.index(EVENTS_BY_ROOM_EVENT_INDEX).count([ROOM_ID, '$reaction']);
+        request.onsuccess = () => resolve(request.result);
+      });
+    let deleted: Promise<unknown> | undefined;
+    let redacted: Promise<boolean> | undefined;
+    // A gap and the redaction arrive while the batch looks up what it redacts itself.
     vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
       const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
-      marked = markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1, prevBatch: 'gap' })
-        .then(() => order.push('marker'))
-        .finally(releaseGap);
+      deleted = threadId
+        ? deleteThreadEventsFromCache(SESSION_ID, ROOM_ID, threadId, ['$reaction'])
+        : deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$reaction');
+      if (early) redacted = saveRedaction();
+      void markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1 }).finally(releaseGap);
       return transaction(stores, mode, options);
     });
-    expect(await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [redaction])).toBe(true);
-    order.push('message');
-    await marked;
-    expect(order).toEqual(['marker', 'message']);
+    const saved = await saveRoomChunkToCacheCommitted({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
+      roomSave: { rawEvents: [redact('$gone'), reaction] },
+      threadSaves: [{ threadId: '$root', rawEvents: [reaction] }],
+    });
+    expect(saved).toBe(true);
+    // The delete went before the retry. A late redaction still finds both copies.
+    expect(await deleted).toEqual(threadId ? undefined : []);
+    expect(await copies()).toBe(early ? 0 : 2);
+    expect(await (redacted ?? saveRedaction())).toBe(true);
+    expect(await copies()).toBe(0);
   });
 
   it('releases the background queue after an explicitly committed meta write aborts', async () => {
