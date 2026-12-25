@@ -563,12 +563,15 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const titleRecords = showingCompactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
-  useEncryptedThreadTitles(
-    room,
-    overviewActive && (showingCompactCards || viewMode === 'threaded')
-      ? overviewThreadRootIds.filter((id) => (titleRecords.get(id)?.status.replyCount ?? 0) > 0)
-      : undefined
+  const showTitles = overviewActive && (showingCompactCards || viewMode === 'threaded');
+  const titleIds = useMemo(
+    () =>
+      showTitles
+        ? overviewThreadRootIds.filter((id) => (titleRecords.get(id)?.status.replyCount ?? 0) > 0)
+        : undefined,
+    [showTitles, overviewThreadRootIds, titleRecords]
   );
+  useEncryptedThreadTitles(room, titleIds);
   useThreadOverviewResumeController({
     alive,
     enabled: overviewActive,

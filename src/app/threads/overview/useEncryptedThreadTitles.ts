@@ -41,7 +41,22 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
     releaseDetachedDecryptionsOnAbort(mx, copies, AbortSignal.abort());
   lifetime.addEventListener('abort', () => waiting.forEach((stop) => stop()));
 
-  const watchKeys = (id: string, copies: MatrixEvent[]) => {
+  const watchKeys = (id: string, pending: MatrixEvent[], scanned?: Set<string>) => {
+    // Match edits to their row before sampling one missing event per session.
+    const samples = new Map<string, MatrixEvent>();
+    for (const copy of pending) {
+      const relation = copy.getRelation();
+      const row = relation?.rel_type === RelationType.Replace ? relation.event_id : copy.getId();
+      const key: unknown = copy.getWireContent().session_id;
+      if (typeof key === 'string' && !samples.has(key) && (!scanned || (row && scanned.has(row)))) {
+        samples.set(key, copy);
+      } else release([copy]);
+    }
+    if (!samples.size) {
+      if (!scanned) failed.add(id);
+      return;
+    }
+    const copies = [...samples.values()];
     const stop = () => {
       copies.forEach((copy) => copy.off(MatrixEventEvent.Decrypted, ready));
       waiting.delete(id);
@@ -77,8 +92,7 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
           ...stripRedactedRelationsFromRawEvent(raw, removed),
           room_id: raw.room_id ?? roomId,
         }));
-      const samples = new Map<string, MatrixEvent>();
-      let unreadable = false;
+      const pending: MatrixEvent[] = [];
       // eslint-disable-next-line no-await-in-loop
       const map = await mapCachedPagesForOverview(
         mx,
@@ -87,28 +101,26 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
         signal,
         (_, copy) => {
           if (!isUndecrypted(copy)) return false;
-          unreadable = true;
-          const key: unknown = copy.getWireContent().session_id;
-          if (typeof key !== 'string' || samples.has(key)) return false;
-          samples.set(key, copy);
+          pending.push(copy);
           return true;
         }
       );
       if (signal.aborted || !valid()) {
-        release([...samples.values()]);
+        release(pending);
         signal.throwIfAborted();
         return;
       }
       reread.delete(threadId);
-      if (samples.size) watchKeys(threadId, [...samples.values()]);
-      else if (unreadable) failed.add(threadId);
+      const scanned = pending.length ? new Set<string>() : undefined;
       for (const raw of events) {
+        scanned?.add(raw.event_id);
         const event = map(raw);
         if (event.getRoomId() !== roomId || event.threadRootId !== threadId) continue;
         if (!event.isRelation(RelationType.Thread)) continue;
         event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
         const title = getNoticeTitle(room, threadId, event, true);
         if (!title) continue;
+        if (scanned) watchKeys(threadId, pending, scanned);
         storeThreadSummaryInState(sessionId, roomId, threadId, title);
         // Serialize only the writes. Redaction or a newer title can retire a queued notice.
         saves = saves
@@ -126,7 +138,7 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
           .catch(() => {});
         return;
       }
-      if (unreadable) return;
+      if (pending.length) return watchKeys(threadId, pending);
       if (!page.next_batch || page.next_batch === from) break;
       from = page.next_batch;
     }

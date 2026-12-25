@@ -13,12 +13,9 @@ import {
   makeRoom,
   matrixClientMock,
 } from '../test-utils/RoomTimeline.test.shared';
+import * as repository from '../../event-store/cache/eventRepository';
 import * as edits from '../../event-store/cache/eventCacheEditUtils';
-import {
-  resetCacheStoreForTesting,
-  saveCachedThreadSummaries,
-  saveThreadEventsToCache,
-} from '../../event-store/cache/db';
+import { resetCacheStoreForTesting, saveCachedThreadSummaries } from '../../event-store/cache/db';
 import {
   clearThreadSummarySharedState,
   getThreadSummaryStateSnapshot,
@@ -79,7 +76,7 @@ const showCompact = async (ids: string[], encrypted = true) => {
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   matrixClientMock.decryptEventIfNeeded.mockImplementation(async (event: MatrixEvent) => {
     const { ciphertext, session_id, ...relation } = event.getWireContent();
-    if (session_id === 'waiting' || event.getRoomId() !== roomId) return;
+    if (session_id === 'waiting' || session_id === 'older' || event.getRoomId() !== roomId) return;
     const message = ciphertext
       ? {
           msgtype: 'm.notice',
@@ -131,10 +128,11 @@ afterEach(() => {
 });
 
 it('shows an encrypted title behind the synced tail on first opening Compact', async () => {
+  const persist = vi.spyOn(repository, 'persistRoomChunkWithPreferLive');
   const fetch = matrixClientMock.fetchRelations;
   fetch.mockResolvedValueOnce({ chunk: [wire('$later', '$root')], next_batch: 'older' });
   fetch.mockResolvedValueOnce({
-    chunk: [wire('$notice', '$root', 'Release notes')],
+    chunk: [wire('$nearby', '$root'), wire('$notice', '$root', 'Release notes')],
     next_batch: 'unused',
   });
   const { view, title } = await showCompact(['$root']);
@@ -146,7 +144,9 @@ it('shows an encrypted title behind the synced tail on first opening Compact', a
       [RelationType.Thread, expect.objectContaining({ from: 'older', recurse: false })],
     ]);
     expect(saveCachedThreadSummaries).toHaveBeenCalled();
-    expect(saveThreadEventsToCache).not.toHaveBeenCalled();
+    expect(persist.mock.calls.map(([{ chunk }]) => chunk.map((row) => row.event_id))).toEqual([
+      ['$notice'],
+    ]);
   } finally {
     act(() => view.unmount());
   }
@@ -232,6 +232,18 @@ it('continues queued title reads when a thread replaces the Compact list', async
   }
 });
 
+const unlock = async (id: string) => {
+  const copy = matrixClientMock.decryptEventIfNeeded.mock.calls.find(
+    ([row]) => row.getId() === id
+  )![0];
+  await act(async () => {
+    copy.event.content = { ...copy.getWireContent(), session_id: undefined };
+    await matrixClientMock.decryptEventIfNeeded(copy);
+    copy.emit(MatrixEventEvent.Decrypted, copy);
+  });
+  await idle();
+};
+
 it('re-reads after a late key without reviving a notice redacted in the meantime', async () => {
   const fetch = matrixClientMock.fetchRelations;
   const pending = wire('$notice', '$root', 'Deleted');
@@ -244,25 +256,41 @@ it('re-reads after a late key without reviving a notice redacted in the meantime
   const { view } = await showCompact(['$root']);
   await idle();
   expect(summaries().get('$root')?.summaryText).toBe('Older title');
-  const copy = matrixClientMock.decryptEventIfNeeded.mock.calls.find(
-    ([row]) => row.getId() === '$notice'
-  )![0];
   // The server redacts the notice while this device still lacks its room key.
   const removed = {
     ...pending,
     unsigned: { redacted_because: { ...wire('$redaction', '$root'), type: 'm.room.redaction' } },
   };
   fetch.mockResolvedValueOnce({ chunk: [removed, fallback] });
-  await act(async () => {
-    copy.event.content = { ...copy.getWireContent(), session_id: undefined };
-    await matrixClientMock.decryptEventIfNeeded(copy);
-    copy.emit(MatrixEventEvent.Decrypted, copy);
-  });
-  await idle();
+  await unlock('$notice');
   expect(summaries().get('$root')?.summaryText).toBe('Older title');
   expect(pending.content.session_id).toBe('waiting');
   expect(fetch.mock.calls.map(([, , , , options]) => options.from)).toEqual([undefined, undefined]);
   act(() => view.unmount());
+});
+
+it('ignores a late key for an older row but rereads once for the winning notice edit', async () => {
+  const fetch = matrixClientMock.fetchRelations;
+  const notice = wire('$notice', '$root', 'Original');
+  const edit = wire('$edit', '$notice', 'Edited', true);
+  const older = wire('$older', '$root', 'Older');
+  older.content.session_id = 'older';
+  edit.content.session_id = 'waiting';
+  notice.unsigned = { 'm.relations': { 'm.replace': edit } };
+  fetch.mockResolvedValue({ chunk: [notice, older] });
+  const { view, title } = await showCompact(['$root']);
+  try {
+    await idle();
+    expect(title('$root')).toBe('Original');
+    await unlock('$older');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    edit.content.session_id = undefined;
+    await unlock('$edit');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(title('$root')).toBe('Edited');
+  } finally {
+    act(() => view.unmount());
+  }
 });
 
 it('does not request titles for a plain room', async () => {
