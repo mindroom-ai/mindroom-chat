@@ -25,6 +25,7 @@ import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
+import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import * as recoveryModule from './threadMentionRecovery';
@@ -1710,6 +1711,40 @@ describe('unloaded encrypted thread mentions', () => {
     expect(f.fetchPage).toHaveBeenCalledOnce();
   });
 
+  it('keeps a recovered mention after paging back past the read point until a threaded receipt', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    expect(f.threadCount()).toBe(4);
+
+    const room = f.room();
+    const thread = room.getThread(ROOT)!;
+    const heldReplies = thread.events.map((event) => event.getId());
+    const timeline = room.getLiveTimeline();
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBeNull();
+    expect(timeline.getEvents()[0]?.getTs()).toBe(2);
+    vi.spyOn(f.mx, 'createMessagesRequest').mockResolvedValueOnce({
+      start: 'before-1',
+      end: 'before-page',
+      chunk: [encrypted('$before-join', AGENT, 0)],
+    });
+    // The room page crosses the reader's join at ts=1 without filling the thread's gap.
+    expect(await paginateRoomHistory(f.mx, room, timeline, true, 20, false)).toBe(true);
+    expect(timeline.getEvents()[0]?.getId()).toBe('$before-join');
+    expect(thread.events.map((event) => event.getId())).toEqual(heldReplies);
+    expect(f.threadCount()).toBe(1);
+    expect(f.highlight()).toBe(1);
+
+    await f.deliver([], [threadReceipt(REPLY)], { counts: f.unread.counts, state: false });
+    expect(f.highlight()).toBe(0);
+    expect(f.threadCount()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])('uses a bundled terminal edit (already read: %s)', async (read) => {
     const f = await unreadGap();
     const finish = encrypted('$finish', AGENT, 20, editsReply);
@@ -1787,6 +1822,28 @@ describe('unloaded encrypted thread mentions', () => {
     await f.deliver([], [], { state: false });
     expect(f.highlight()).toBe(0);
     expect(f.fetchPage).toHaveBeenCalledOnce();
+  });
+
+  it('aborts recovery on live sync after the SDK unregisters a thread', async () => {
+    const f = await unreadGap();
+    const finish = holdRelationsPage(f);
+    try {
+      await f.start();
+      await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+      const signal = f.fetchPage.mock.calls[0]?.[4]?.abortSignal;
+      expect(signal?.aborted).toBe(false);
+      const room = f.room();
+      expect(room.getThread(ROOT)).not.toBeNull();
+      // The SDK no longer lists or returns a thread once it unregisters it.
+      vi.spyOn(room, 'getThreads').mockReturnValue([]);
+      vi.spyOn(room, 'getThread').mockReturnValue(null);
+      await f.deliver([], [], { state: false });
+      expect(signal?.aborted).toBe(true);
+      expect(f.fetchPage).toHaveBeenCalledOnce();
+    } finally {
+      finish({ chunk: [] });
+      await settle();
+    }
   });
 
   it('recovers a new mention after the thread is read and its room has another sync gap', async () => {

@@ -233,6 +233,12 @@ const ownLastTsIn = (
   return -Infinity;
 };
 
+export type CountHelpers = {
+  countContext: typeof countContext;
+  ownJoinTsOf: typeof ownJoinTsOf;
+  ownLastTsIn: typeof ownLastTsIn;
+};
+
 type Recovery = ReturnType<typeof import('./threadMentionRecovery').recoverThreadMentions>;
 type Recover = (
   room: Room,
@@ -268,10 +274,12 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
     const recovered =
       thread &&
       recover(room, thread, (fromServer?.total ?? 0) > 0, readTs < since && local.highlight === 0);
+    // A room history page can make the total local without filling the thread's gap.
+    if (recovered) local.highlight = Math.max(local.highlight, recovered);
     if (readTs >= since || !fromServer) return local;
     return {
       total: Math.max(local.total, fromServer.total - local.serverOnly),
-      highlight: Math.max(local.highlight, fromServer.highlight, recovered ?? 0),
+      highlight: Math.max(local.highlight, fromServer.highlight),
     };
   };
   setCounts(room, undefined, count(room.getLiveTimeline().getEvents(), roomSince));

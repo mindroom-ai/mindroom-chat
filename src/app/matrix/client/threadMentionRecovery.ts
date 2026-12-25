@@ -18,10 +18,11 @@ import { getSameSenderBundledEdit } from '../editEvent';
 import { collectRawRedactionTargets, isKnownRedactedEventId } from '../eventRevision';
 import { isRoomMuted } from '../hooks/useRoomsNotificationPreferences';
 import { getAppliedEdit } from '../protocol/untrustedContent';
-import { exactThreadReceiptState, type ThreadReceiptState } from '../receiptReadTs';
+import { exactThreadReceiptState } from '../receiptReadTs';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { onClientDeactivate } from './closeClient';
 import { releaseDetachedDecryptionsOnAbort } from './detachedEventDecryption';
+import type { CountHelpers } from './encryptedRoomCounts';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 import { threadListRetryDelay } from './threadListRetryDelay';
 
@@ -37,26 +38,6 @@ type Work = {
   hit?: Reply;
   pending: Set<Reply>;
 };
-type CountHelpers = {
-  ownJoinTsOf: (room: Room, userId: string) => number;
-  ownLastTsIn: (
-    room: Room,
-    events: readonly MatrixEvent[],
-    userId: string,
-    threadId: string
-  ) => number;
-  countContext: (
-    mx: MatrixClient,
-    room: Room,
-    events: readonly MatrixEvent[],
-    threadId: string,
-    readTs: number,
-    userId: string,
-    state: ThreadReceiptState | undefined,
-    finishFor: (event: MatrixEvent) => MatrixEvent | undefined
-  ) => { highlight: number };
-};
-
 const liveSync = (state: SyncState | null, data?: SyncStateData | null) =>
   state === SyncState.Syncing && !data?.fromCache && !data?.catchingUp;
 
@@ -281,8 +262,11 @@ export const recoverThreadMentions = (
     live = liveSync(state, data);
     if (!live) return;
     // A count-only sync can omit the thread without emitting a receipt or timeline event.
-    for (const { room, thread } of entries.values())
-      if (!hasServerUnread(room, thread.id)) schedule(room.roomId);
+    for (const work of entries.values()) {
+      const { room, thread } = work;
+      if (room.getThread(thread.id) !== thread) drop(work);
+      else if (!hasServerUnread(room, thread.id)) schedule(room.roomId);
+    }
     wake();
   };
   const onReset = (room: Room | undefined, set: EventTimelineSet | undefined) => {
