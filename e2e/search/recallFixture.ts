@@ -184,8 +184,8 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
       page.evaluate(
         async ({ sessionId, roomId, events, path }) => {
           const { saveRoomEventsToCacheCommitted } = (await import(
-            /* @vite-ignore */ `${path}cacheStoreEvents.ts`
-          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreEvents');
+            /* @vite-ignore */ `${path}cacheStoreSaves.ts`
+          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreSaves');
           const { updateRoomOfflineProgress } = (await import(
             /* @vite-ignore */ `${path}cacheStoreMeta.ts`
           )) as typeof import('../../src/app/event-store/cache/db/cacheStoreMeta');
