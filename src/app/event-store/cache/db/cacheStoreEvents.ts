@@ -378,44 +378,39 @@ export const loadRoomOfflineEventBatch = async (
     if (requireCache) throw new Error('History cache unavailable');
     return { events: [], roomScopeIds };
   }
-  return enqueueCacheWork(
-    sessionId,
-    'background',
-    () =>
-      new Promise((resolve, reject) => {
-        const transaction = db.transaction(EVENTS_STORE, 'readonly');
-        const events = new Map<string, Partial<IEvent>>();
-        let nextEventId: string | undefined;
-        const request = transaction
-          .objectStore(EVENTS_STORE)
-          .index(EVENTS_BY_ROOM_EVENT_INDEX)
-          .openCursor(
-            IDBKeyRange.bound([roomId, afterEventId ?? ''], [roomId, MAX_EVENT_ID], !!afterEventId)
-          );
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) return;
-          const row = cursor.value as CachedEventRecord;
-          if (isOtherRoomEvent(row.rawEvent, roomId)) {
-            cursor.continue();
-            return;
-          }
-          if (!events.has(row.eventId) && events.size >= limit) {
-            nextEventId = [...events.keys()].at(-1);
-            return;
-          }
-          if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
-          events.set(row.eventId, mergeRawEventRevisions(events.get(row.eventId), row.rawEvent));
-          cursor.continue();
-        };
-        request.onerror = () => reject(request.error);
-        transaction.onabort = () => reject(transaction.error ?? new Error('History read aborted'));
-        transaction.oncomplete = () =>
-          resolve({
-            events: [...events.values()],
-            roomScopeIds,
-            ...(nextEventId && { nextEventId }),
-          });
-      })
-  );
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(EVENTS_STORE, 'readonly');
+    const events = new Map<string, Partial<IEvent>>();
+    let nextEventId: string | undefined;
+    const request = transaction
+      .objectStore(EVENTS_STORE)
+      .index(EVENTS_BY_ROOM_EVENT_INDEX)
+      .openCursor(
+        IDBKeyRange.bound([roomId, afterEventId ?? ''], [roomId, MAX_EVENT_ID], !!afterEventId)
+      );
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const row = cursor.value as CachedEventRecord;
+      if (isOtherRoomEvent(row.rawEvent, roomId)) {
+        cursor.continue();
+        return;
+      }
+      if (!events.has(row.eventId) && events.size >= limit) {
+        nextEventId = [...events.keys()].at(-1);
+        return;
+      }
+      if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
+      events.set(row.eventId, mergeRawEventRevisions(events.get(row.eventId), row.rawEvent));
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('History read aborted'));
+    transaction.oncomplete = () =>
+      resolve({
+        events: [...events.values()],
+        roomScopeIds,
+        ...(nextEventId && { nextEventId }),
+      });
+  });
 };

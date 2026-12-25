@@ -108,6 +108,9 @@ setHistoryCacheChangePublisher((message) => {
 
 export type { CachedRecallVector };
 
+export const enqueueRecallHistoryScan = <T>(sessionId: string, read: () => Promise<T>) =>
+  enqueueCacheWork(sessionId, 'background', read);
+
 async function readRecallReceipts(
   meta: IDBObjectStore,
   roomId: string,
@@ -165,7 +168,7 @@ export async function* readRecallReplacementPages(sessionId: string, roomId: str
     // eslint-disable-next-line no-await-in-loop
     await enqueueCacheWork(
       sessionId,
-      'background',
+      'interactive',
       () =>
         new Promise<void>((resolve, reject) => {
           const transaction = db.transaction(EMBEDDED_EVENTS_STORE);
@@ -211,7 +214,11 @@ export async function readRecallVectorBlock(
   after?: string
 ) {
   const db = await openRecallVectorStore(sessionId);
-  return enqueueRecallVectorWork(sessionId, () => readRecallVectorBlockTxn(db, requested, after));
+  return enqueueRecallVectorWork(
+    sessionId,
+    () => readRecallVectorBlockTxn(db, requested, after),
+    typeof requested === 'string' ? 'interactive' : 'background'
+  );
 }
 
 const readRecallVectorBlockTxn = (

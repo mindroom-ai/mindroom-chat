@@ -1328,12 +1328,12 @@ it.each([
             sessionId,
             room.roomId,
             ['$older'],
-            'background',
+            'interactive',
             undefined,
             true,
           ]);
           const replacementRead = [
-            [sessionId, room.roomId, [edit.event_id], 'background', undefined, true],
+            [sessionId, room.roomId, [edit.event_id], 'interactive', undefined, true],
           ];
           if (standalone || reads.length > 1) expect(reads.slice(1)).toEqual(replacementRead);
         }

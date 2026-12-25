@@ -495,6 +495,34 @@ it('does not score a cold page read for a dropped projection even if identical c
   }
 });
 
+it('does not score a disk vector with an older revision of the current passage', async () => {
+  const { runtime, entry, history } = documentRuntime();
+  vi.mocked(readRecallVectorBlock).mockResolvedValueOnce({
+    rows: [
+      {
+        roomId: entry.roomId,
+        key: JSON.stringify([entry.key, 0]),
+        signature: 'fixture',
+        revision: 'superseded',
+        sourceIds: entry.sourceIds,
+        vector: Int8Array.of(127, 0),
+        scale: 1 / 127,
+      },
+    ],
+  });
+  try {
+    await runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
+    expect(readRecallVectorBlock).toHaveBeenCalledExactlyOnceWith(
+      'fixture',
+      entry.roomId,
+      undefined
+    );
+    expect(history.worker.send).not.toHaveBeenCalled();
+  } finally {
+    runtime.stop();
+  }
+});
+
 it('reclaims a page of unchanged disk passages in one read before the next dispatch tick', async () => {
   const { runtime, entry, embed, history } = documentRuntime();
   const batch = Array.from({ length: 12 }, (_, i) => ({ ...entry, key: `entry-${i}` }));

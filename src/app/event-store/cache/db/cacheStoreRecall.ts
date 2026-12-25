@@ -32,7 +32,16 @@ export const openRecallVectorStore = async (sessionId: string) => {
 export const recallVectorRoomRange = (roomId: string, after?: string) =>
   IDBKeyRange.bound([roomId, after ?? ''], [roomId, []], after !== undefined);
 
-export async function enqueueRecallVectorWork<T>(sessionId: string, run: () => Promise<T>) {
+export async function enqueueRecallVectorWork<T>(
+  sessionId: string,
+  run: () => Promise<T>,
+  lane: 'background' | 'interactive' = 'background'
+) {
+  if (lane === 'interactive') {
+    // Ranking checks row revisions, so only wait for the purge already pending.
+    await purges.get(sessionId);
+    return enqueueCacheWork(sessionId, lane, run);
+  }
   // A history commit can queue a purge while this work is waiting for its turn.
   // Release the turn if that happens: the purge needs the same lane.
   /* eslint-disable no-await-in-loop */

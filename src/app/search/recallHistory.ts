@@ -16,7 +16,10 @@ import {
   subscribeCacheStoreRevocation,
   type CacheStoreWriteLease,
 } from '../event-store/cache/eventRepository';
-import { subscribeHistoryCacheChanges } from '../event-store/cache/recallRepository';
+import {
+  enqueueRecallHistoryScan,
+  subscribeHistoryCacheChanges,
+} from '../event-store/cache/recallRepository';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -315,15 +318,15 @@ export function startRecallHistory(
             ids.forEach((id) => scan.pending.add(id));
         } else if (scan.cursor !== null) {
           if (!scan.cursor) await ensureThreadSummaryStateLoaded(sessionId, scan.room.roomId);
-          const page = await loadRoomOfflineEventBatch(
-            sessionId,
-            scan.room.roomId,
-            scan.cursor,
-            PAGE,
-            true
+          const after = scan.cursor;
+          const page = await enqueueRecallHistoryScan(sessionId, () =>
+            roomCurrent(scan)
+              ? loadRoomOfflineEventBatch(sessionId, scan.room.roomId, after, PAGE, true)
+              : Promise.resolve(undefined)
           );
           // The cursor enumerates IDs; only the cross-scope reader resolves their revisions.
           if (
+            page &&
             roomCurrent(scan) &&
             (await process(
               scan,
