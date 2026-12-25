@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Activity, useMemo } from 'react';
 import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import {
@@ -85,19 +85,21 @@ const setMember = (...args: Parameters<typeof memberEvent>) =>
 function mount(room: Room, records: ThreadRecord[], store = createStore()) {
   let renders = 0;
   let latest: CompactThreadCardViewModel[] = [];
-  const Harness = ({ values }: { values: ThreadRecord[] }) => {
+  const Harness = ({ values, active }: { values: ThreadRecord[]; active: Room }) => {
     const threadRootIds = useMemo(() => values.map((value) => value.threadRootId), [values]);
     const threadRecordMap = useMemo(
       () => new Map(values.map((value) => [value.threadRootId, value])),
       [values]
     );
     renders += 1;
-    latest = useCompactThreadCardViewModels({ room, threadRootIds, threadRecordMap });
+    latest = useCompactThreadCardViewModels({ room: active, threadRootIds, threadRecordMap });
     return null;
   };
-  const tree = (values: ThreadRecord[]) => (
+  const tree = (values: ThreadRecord[], active = room, hidden = false) => (
     <Provider store={store}>
-      <Harness values={values} />
+      <Activity mode={hidden ? 'hidden' : 'visible'}>
+        <Harness values={values} active={active} />
+      </Activity>
     </Provider>
   );
   let renderer: ReturnType<typeof create>;
@@ -111,8 +113,8 @@ function mount(room: Room, records: ThreadRecord[], store = createStore()) {
     get models() {
       return latest;
     },
-    update(values: ThreadRecord[]) {
-      act(() => renderer.update(tree(values)));
+    update(values: ThreadRecord[], active = room, hidden = false) {
+      act(() => renderer.update(tree(values, active, hidden)));
     },
     unmount() {
       act(() => renderer.unmount());
@@ -281,6 +283,19 @@ describe('compact card formatting work', () => {
     harness.unmount();
   });
 
+  const emit = (current: Room, id: string) =>
+    act(() => {
+      state.mx!.emit(
+        MatrixEventEvent.Decrypted,
+        new MatrixEvent({
+          room_id: current.roomId,
+          event_id: id,
+          type: 'm.room.message',
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+        })
+      );
+    });
+
   it('coalesces Compact refreshes as an open thread decrypts a page, including the last change', () => {
     vi.useFakeTimers();
     const mx = state.mx!;
@@ -289,17 +304,7 @@ describe('compact card formatting work', () => {
     const harness = mount(room, [record('$root')]);
     const before = harness.renders;
     try {
-      for (let i = 0; i < 20; i += 1) {
-        const event = new MatrixEvent({
-          room_id: room.roomId,
-          event_id: `$reply-${i}`,
-          type: 'm.room.message',
-          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
-        });
-        act(() => {
-          mx.emit(MatrixEventEvent.Decrypted, event);
-        });
-      }
+      for (let i = 0; i < 20; i += 1) emit(room, `$reply-${i}`);
       expect(harness.renders - before).toBe(1);
       act(() => {
         vi.advanceTimersByTime(200);
@@ -309,6 +314,33 @@ describe('compact card formatting work', () => {
       harness.unmount();
     }
   });
+
+  it.each(['hide and reveal', 'room switch'])(
+    'refreshes Compact after a %s inside the throttle window',
+    (change) => {
+      vi.useFakeTimers();
+      const mx = state.mx!;
+      const next = new Room('!next:server', mx, room.myUserId);
+      for (const current of [room, next]) {
+        mx.store.storeRoom(current);
+        vi.spyOn(current, 'hasEncryptionStateEvent').mockReturnValue(true);
+      }
+      const records = [record('$root')];
+      const harness = mount(room, records);
+      onTestFinished(harness.unmount);
+      emit(room, '$first');
+      emit(room, '$pending');
+      const active = change === 'room switch' ? next : room;
+      if (active === room) harness.update(records, room, true);
+      harness.update(records, active);
+      const before = harness.renders;
+      emit(active, '$latest');
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(harness.renders - before).toBe(1);
+    }
+  );
 
   it('only looks up the edited card and does no card work on a read receipt', () => {
     const mx = state.mx!;
