@@ -641,22 +641,27 @@ test.describe('messages missed in a gappy sync show', () => {
   });
 
   (['chromium', 'webkit'] as const).forEach((engine) => {
-    (['open', 'background', 'reload', 'elsewhere', 'closed', 'rejoined'] as const).forEach((scenario) => {
-      (['classic', 'threaded', 'compact'] as const).forEach((viewMode) => {
-        const label = `${scenario}-${viewMode}-${engine}`;
-        test(`${scenario}, ${viewMode} view, ${engine}`, async ({ browser, baseURL }) => {
-          test.skip(engine === 'webkit' && !WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE');
-          test.setTimeout(300_000);
-          const host = engine === 'webkit' ? await launchWebKit() : undefined;
-          const context = await (host ?? browser).newContext({ ...DESKTOP, baseURL });
-          try {
-            await runScenario(context, fixture, scenario, viewMode, label);
-          } finally {
-            await context.close();
-            await host?.close();
-          }
+    (['open', 'background', 'reload', 'elsewhere', 'closed', 'rejoined'] as const).forEach(
+      (scenario) => {
+        (['classic', 'threaded', 'compact'] as const).forEach((viewMode) => {
+          const label = `${scenario}-${viewMode}-${engine}`;
+          test(`${scenario}, ${viewMode} view, ${engine}`, async ({ browser, baseURL }) => {
+            test.skip(
+              engine === 'webkit' && !WEBKIT_EXECUTABLE,
+              'Set PLAYWRIGHT_WEBKIT_EXECUTABLE'
+            );
+            test.setTimeout(300_000);
+            const host = engine === 'webkit' ? await launchWebKit() : undefined;
+            const context = await (host ?? browser).newContext({ ...DESKTOP, baseURL });
+            try {
+              await runScenario(context, fixture, scenario, viewMode, label);
+            } finally {
+              await context.close();
+              await host?.close();
+            }
+          });
         });
-      });
-    });
+      }
+    );
   });
 });

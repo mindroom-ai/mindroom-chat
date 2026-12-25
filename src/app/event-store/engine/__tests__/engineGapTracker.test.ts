@@ -9,12 +9,30 @@
  * `enqueue`; per-room coalescing lives in the executor.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Direction, type EventTimelineSet, type MatrixClient, type Room } from 'matrix-js-sdk';
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  createClient,
+  Direction,
+  MemoryStore,
+  RoomEvent,
+  SyncState,
+  type EventTimelineSet,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { createEngineGapTracker, type GapFillJob } from '../engineGapTracker';
+import { createSessionId } from '../../../matrix/session/sessions';
+import { createBackfillScheduler } from '../backfillScheduler';
+import { createGapFillExecutor } from '../gapFillExecutor';
+import { createSyncEngine } from '../syncEngine';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import {
+  deleteCacheStoreDb,
   hasUnsavedRoomCacheGap,
+  loadLatestCachedRoomEvents,
+  loadRoomTailDiscontinuity,
+  saveRoomEventsToCacheCommitted,
   loadRoomCacheGap,
   revokeCacheStoreWrites,
   type CachedRoomEventPage,
@@ -574,4 +592,206 @@ describe('createEngineGapTracker (ISSUE-207 P3.2)', () => {
     tracker.stop();
     expect(hasUnsavedRoomCacheGap('version-error-session', '!a')).toBe(false);
   });
+});
+
+describe('new joined rooms from SDK sync', () => {
+  const baseUrl = 'https://join-gap.example.test';
+  const reader = '@reader:example.test';
+  const roomId = '!room:example.test';
+  const sessionId = createSessionId(baseUrl, reader);
+  const message = (event_id: string, origin_server_ts: number) => ({
+    event_id,
+    origin_server_ts,
+    sender: reader,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: event_id },
+  });
+  const before = message('$before', 2);
+  const missed = message('$missed', 3);
+  const live = message('$live', 4);
+  const joined = (...events: (typeof live)[]) => ({
+    state: {
+      events: [
+        {
+          event_id: '$joined',
+          origin_server_ts: 1,
+          sender: reader,
+          state_key: reader,
+          type: 'm.room.member',
+          content: { membership: 'join' },
+        },
+      ],
+    },
+    timeline: { events, prev_batch: 'before-live', limited: true },
+  });
+  const cachedIds = async () =>
+    (await loadLatestCachedRoomEvents(sessionId, roomId, 10)).events.map((event) => event.event_id);
+
+  const setup = (saved: 'absent' | 'without-room' | 'with-room') => {
+    const store = new MemoryStore();
+    if (saved !== 'absent') {
+      vi.spyOn(store, 'getSavedSyncToken').mockResolvedValue('saved');
+      vi.spyOn(store, 'getSavedSync').mockResolvedValue({
+        accountData: [],
+        nextBatch: 'saved',
+        roomsData: { join: saved === 'with-room' ? { [roomId]: joined(before) } : {} },
+      });
+    }
+    const requests: URL[] = [];
+    const sync = Promise.withResolvers<Response>();
+    const messages = Promise.withResolvers<Response>();
+    const mx = createClient({
+      baseUrl,
+      userId: reader,
+      accessToken: 'fixture',
+      store,
+      timelineSupport: true,
+      fetchFn: (input) => {
+        const url = new URL(String(input));
+        requests.push(url);
+        if (url.pathname.endsWith('/sync')) {
+          return requests.filter((request) => request.pathname === url.pathname).length === 1
+            ? sync.promise
+            : new Promise(() => undefined);
+        }
+        if (url.pathname.endsWith('/messages')) return messages.promise;
+        if (url.pathname.endsWith('/versions'))
+          return Promise.resolve(Response.json({ versions: ['v1.11'] }));
+        if (url.pathname.endsWith('/filter'))
+          return Promise.resolve(Response.json({ filter_id: 'fixture' }));
+        return Promise.resolve(Response.json({}));
+      },
+    });
+    const scheduler = createBackfillScheduler({ mx });
+    const executor = createGapFillExecutor({
+      mx,
+      sessionId,
+      scheduler,
+      pageAllowance: () => 200,
+      reservePage: () => ({ limit: 200, settle: () => undefined }),
+      canSavePage: async () => true,
+    });
+    const loadCachedTail = vi.fn(loadLatestCachedRoomEvents);
+    const gapTracker = createEngineGapTracker({
+      mx,
+      sessionId,
+      loadCachedTail,
+      enqueueGapFill: executor.enqueue,
+    });
+    const engine = createSyncEngine({ mx, gapTracker });
+    const firstTimeline = vi.fn(() => ({
+      held: hasUnsavedRoomCacheGap(sessionId, roomId),
+      stored: !!mx.getRoom(roomId),
+    }));
+    mx.once(RoomEvent.Timeline, firstTimeline);
+    engine.start();
+    onTestFinished(async () => {
+      executor.stop();
+      engine.stop();
+      scheduler.abortAll();
+      mx.stopClient();
+      await deleteCacheStoreDb(sessionId);
+    });
+    return {
+      mx,
+      loadCachedTail,
+      firstTimeline,
+      request: (name: string) => requests.find((url) => url.pathname.endsWith(name)),
+      deliver: (...events: (typeof live)[]) =>
+        sync.resolve(
+          Response.json({
+            next_batch: 'live',
+            rooms: { join: { [roomId]: joined(...events) } },
+          })
+        ),
+      deliverHistory: () =>
+        messages.resolve(Response.json({ chunk: [missed, before], end: 'earlier' })),
+    };
+  };
+
+  it.each(['without-room', 'absent'] as const)(
+    'marks and fills a gap with saved sync %s',
+    async (saved) => {
+      const fixture = setup(saved);
+      expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [before])).toBe(true);
+      await fixture.mx.startClient();
+      await vi.waitFor(() => expect(fixture.request('/sync')).toBeDefined());
+      expect(fixture.request('/sync')?.searchParams.get('since')).toBe(
+        saved === 'absent' ? null : 'saved'
+      );
+      expect(fixture.mx.getRoom(roomId)).toBeNull();
+
+      fixture.deliver(live);
+      await vi.waitFor(async () =>
+        expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
+          prevBatch: 'before-live',
+          overlapEventIds: ['$before'],
+        })
+      );
+      await vi.waitFor(() =>
+        expect(fixture.request('/messages')?.searchParams.get('from')).toBe('before-live')
+      );
+
+      fixture.deliverHistory();
+      await vi.waitFor(async () => {
+        expect(await loadRoomCacheGap(sessionId, roomId)).toBeUndefined();
+        expect(await cachedIds()).toContain('$missed');
+      });
+    }
+  );
+
+  it('holds the room before any timeline event and writes no live event until the marker commits', async () => {
+    const fixture = setup('without-room');
+    const tail = Promise.withResolvers<CachedRoomEventPage>();
+    fixture.loadCachedTail.mockReturnValueOnce(tail.promise);
+    expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [before])).toBe(true);
+    await fixture.mx.startClient();
+    await vi.waitFor(() => expect(fixture.mx.getSyncState()).toBe(SyncState.Prepared));
+
+    fixture.deliver(live);
+    await vi.waitFor(() => expect(fixture.mx.getRoom(roomId)).not.toBeNull());
+    expect(fixture.firstTimeline.mock.results[0]?.value).toEqual({ held: true, stored: false });
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeUndefined();
+    expect(await cachedIds()).toEqual(['$before']);
+
+    tail.resolve({ events: [before], hasMoreBefore: false });
+    await vi.waitFor(async () => expect(await cachedIds()).toEqual(['$before', '$live']));
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeDefined();
+  });
+
+  it('leaves an older saved-sync timeline alone even when later rows are cached', async () => {
+    const fixture = setup('with-room');
+    expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [live])).toBe(true);
+    await fixture.mx.startClient();
+    await vi.waitFor(() => expect(fixture.mx.getSyncState()).toBe(SyncState.Prepared));
+    expect(
+      fixture.mx
+        .getRoom(roomId)
+        ?.getLiveTimeline()
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(['$before']);
+    expect(fixture.firstTimeline.mock.results[0]?.value).toEqual({ held: false, stored: false });
+    expect(fixture.loadCachedTail).not.toHaveBeenCalled();
+    expect(await loadRoomCacheGap(sessionId, roomId)).toBeUndefined();
+  });
+
+  it.each(['empty', 'overlapping'] as const)(
+    'releases the hold without marking a join with %s cache',
+    async (cache) => {
+      const fixture = setup('without-room');
+      if (cache === 'overlapping') {
+        expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [before])).toBe(true);
+      }
+      await fixture.mx.startClient();
+      await vi.waitFor(() => expect(fixture.mx.getSyncState()).toBe(SyncState.Prepared));
+
+      fixture.deliver(...(cache === 'overlapping' ? [before, live] : [live]));
+      await vi.waitFor(async () => expect(await cachedIds()).toContain('$live'));
+      expect(fixture.firstTimeline.mock.results[0]?.value).toEqual({ held: true, stored: false });
+      expect(fixture.loadCachedTail).toHaveBeenCalledTimes(1);
+      expect(await loadRoomCacheGap(sessionId, roomId)).toBeUndefined();
+      expect(fixture.request('/messages')).toBeUndefined();
+    }
+  );
 });
