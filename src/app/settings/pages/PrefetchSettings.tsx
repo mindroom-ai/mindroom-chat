@@ -6,6 +6,7 @@ import { useSetting } from '../../preferences/useSetting';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
+import './PrefetchSettings.css';
 
 /** Menu order runs from the narrowest reach to the widest. */
 const SCOPE_LABEL_KEYS = {
