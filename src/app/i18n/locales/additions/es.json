@@ -764,6 +764,7 @@
         "placeholder": "Buscar en ajustes"
       },
       "scope": {
+        "accountDevice": "Tu cuenta en este dispositivo",
         "device": "Este dispositivo",
         "account": "Tu cuenta (todos los dispositivos)",
         "roomPersonal": "Esta sala, para ti",
@@ -2000,6 +2001,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "No se pudo comprobar el cifrado de esta sesión. Inténtalo de nuevo.",
+      "verifyFailed": "No se pudo verificar el dispositivo del agente. Inténtalo de nuevo.",
+      "mismatch": "El servidor de origen muestra una clave distinta para este dispositivo.",
+      "exportFailed": "No se pudieron exportar las claves de las salas. Inténtalo de nuevo."
+    },
     "connectionsHost": {
       "saveServer": "Elige y guarda un servidor de MindRoom de confianza para esta cuenta en este dispositivo antes de gestionar las conexiones.",
       "chooseServer": "Elige un servidor de MindRoom para gestionar sus conexiones.",
@@ -4019,5 +4026,52 @@
     "previous": "Coincidencia anterior",
     "next": "Coincidencia siguiente",
     "close": "Cerrar búsqueda"
+  },
+  "recall": {
+    "title": "Buscar en el historial descargado",
+    "description": "Encuentra mensajes antiguos y títulos de hilos en la búsqueda. Solo incluye el historial disponible para esta cuenta en este dispositivo.",
+    "off": "Desactivado",
+    "keywords": "Palabras clave",
+    "meaning": "Palabras clave + significado",
+    "section": "De tu historial",
+    "coverage": "Salas indexadas: {{rooms}} · Títulos de hilos: {{titles}} · Mensajes: {{passages}}",
+    "semanticCoverage": "Fragmentos para la búsqueda por significado: {{count}}",
+    "warming": "Buscando en el historial descargado",
+    "partial": "Algunos mensajes antiguos solo aparecen en las búsquedas después de descargar el historial de la sala.",
+    "missingKeys": "Faltan las claves de cifrado de algunos mensajes.",
+    "offline": "Mostrando el historial descargado",
+    "noMatches": "No hay coincidencias en el historial indexado",
+    "limited": "La búsqueda en el historial está limitada en este dispositivo.",
+    "unavailable": "Búsqueda por significado no disponible. Se muestran coincidencias por palabras clave.",
+    "paused": "Búsqueda por significado en pausa. Se muestran coincidencias por palabras clave.",
+    "changed": "El proveedor de búsqueda cambió. Revisa los ajustes.",
+    "messageUnavailable": "Mensaje no disponible.",
+    "related": "Relacionado",
+    "settings": "Ajustes de búsqueda en el historial",
+    "download": "Incluir más historial",
+    "admissionRoom": "Sala de acceso",
+    "admissionDescription": "Si se necesita una sala para acceder, elige una a la que te hayas unido y donde un agente anuncie este servidor.",
+    "instanceAccess": "Acceso a toda la instancia",
+    "admissionUnavailable": "Sala de acceso no disponible",
+    "verifyRoom": "Verificar el historial para la búsqueda",
+    "verifyRoomDescription": "Comprueba en el servidor los mensajes antiguos solo de esta sala.",
+    "roomDownload": "Descargar más historial de esta sala",
+    "downloadDescription": "Elige «Todas las salas» para ampliar las descargas automáticas. Descarga mensajes más antiguos en los ajustes sin conexión de la sala. Los mensajes y archivos ocupan espacio. Descargar todos los archivos consume más datos.",
+    "provider": "Proveedor de vectores",
+    "custom": "Punto de conexión personalizado compatible con OpenAI",
+    "endpoint": "URL de vectores",
+    "model": "Modelo",
+    "dimensions": "Dimensiones (opcional)",
+    "queryPrefix": "Prefijo de consulta (literal)",
+    "documentPrefix": "Prefijo de mensaje (literal)",
+    "key": "Clave de acceso (opcional, solo en memoria)",
+    "keyExpired": "Tras volver a abrir la app, introduce la clave y autoriza de nuevo al proveedor.",
+    "looking": "Buscando servidores de MindRoom…",
+    "test": "Probar con texto de muestra",
+    "approve": "Permitir búsqueda por significado",
+    "approved": "Autorizado: {{destination}} · {{model}}",
+    "review": "Destino: {{destination}} · Modelo: {{model}} · Proveedor: {{provider}} · Etiquetas: {{tags}}",
+    "noTags": "No declaradas",
+    "disclosure": "La prueba solo envía texto de muestra. Si lo autorizas, esta cuenta enviará al destino indicado los títulos y mensajes descargados y futuros aptos (incluidos mensajes directos sin cifrar) y tus consultas de búsqueda. El contenido de salas cifradas se queda en el dispositivo. La privacidad puede variar entre proveedores locales y alojados. El proveedor puede cobrarte."
   }
 }

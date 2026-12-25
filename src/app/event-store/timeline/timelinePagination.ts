@@ -15,6 +15,8 @@ export type TimelineRange = {
 export type Timeline = {
   linkedTimelines: EventTimeline[];
   range: TimelineRange;
+  /** A single saved row for an explicit address, not an SDK context chain. */
+  cachedPermalinkEventId?: string;
 };
 
 type VisibilityFlag = 'hideMembershipEvents' | 'hideNickAvatarEvents' | 'showHiddenEvents';

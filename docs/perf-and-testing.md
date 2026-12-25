@@ -149,6 +149,27 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```
   Reads `CHROMIUM_PATH` and `PLAYWRIGHT_WEBKIT_EXECUTABLE` when set.
 
+### Evaluating downloaded history search
+
+Use [the keyword index tests](../src/app/search/recallIndex.test.ts) and [the Recall browser spec](../e2e/search/recall.spec.ts) for deterministic keyword, coverage, exact-reply navigation, and mocked provider checks.
+Use [the direct transport tests](../src/app/search/recallServer.test.ts) for hosted response and admission mocks, not as evidence of live provider behavior.
+For a separate live evaluation, use a disposable HTTPS deployment with synthetic joined readers who have never posted, including one who joins late.
+Follow the [provider configuration](configuration.md#search-downloaded-history) and make separate direct HTTPS runs with an approved real local embedding provider and an explicitly mocked hosted provider that never forwards requests.
+Use the local model's configured vector width and literal prefixes, and confirm no unauthorized requests or results.
+Keep private content and real hosted credentials out of the run, and record only synthetic IDs, aggregate timings, destinations, request counts, and byte totals.
+
+Start with 66 rooms and 500 threads, then scale to 5,000 titles and at least 25,000 messages with duplicate titles, unrelated distractors, and a short reply buried in an unopened thread.
+Check limited coverage before explicit download, then open and highlight the exact reply by keyboard and touch on desktop and phone in Chromium and available WebKit.
+Repeat after reload, offline for keywords, and with the embedding provider unavailable.
+Compare existing title and server search, Keywords, and Keywords + meaning on the same 20 title paraphrases, 20 reply-only questions, 10 typo titles, and 10 unique exact tokens.
+Track coverage and misses alongside recall@3 in All and recall@5 in Messages, separating empty, warm reload, resident, and cold nonresident-block runs.
+Use the [palette typing spec](../e2e/perf/palette-typing.spec.ts) for key-to-paint timing only, and measure p50 and p95 from the last key to the correct painted row and from selection to visible focus.
+Also record index fill time, throughput, peak worker memory, IndexedDB bytes, and cold-block reads.
+
+Before enabling Keywords by default, require at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
+The end-to-end performance measurements are not available, so Keywords stays opt-in and this recipe is not an automated performance gate.
+
 ## Testing and verification scripts (`scripts/`)
 
 | Script                                                                                          | Purpose                                                                                                                            |

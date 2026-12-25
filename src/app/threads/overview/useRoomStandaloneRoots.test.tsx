@@ -230,7 +230,7 @@ it('keeps held roots and falls back to the live cursor after a cache read throws
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
   room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
   request.mockResolvedValueOnce({ start: 'live-edge', chunk: [text('$older', 50)] });
-  vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementationOnce(() => {
+  vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementationOnce(() => {
     throw new Error('cache read failed');
   });
   commit([]);
@@ -333,9 +333,9 @@ it.each(['error', 'space'] as const)(
 it('retries an aborted cache read under the new mount', async () => {
   const { room, wrapper, request } = setup();
   await saveRoomEventsToCache(sessionId, roomId, [text('$cached', 100)], null);
-  const original = IDBIndex.prototype.openCursor;
+  const original = IDBIndex.prototype.openKeyCursor;
   const opened = new Promise<void>((resolve) => {
-    vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementationOnce(function (
+    vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementationOnce(function (
       this: IDBIndex,
       ...args
     ) {

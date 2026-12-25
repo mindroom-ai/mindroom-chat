@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({ storePrivateKey: vi.fn(), fetchKeyBackupVersio
 vi.mock('../../matrix/client/secretStorageKeys', () => ({
   storePrivateKey: mocks.storePrivateKey,
 }));
-vi.mock('./keyBackupVersion', () => ({ fetchKeyBackupVersion: mocks.fetchKeyBackupVersion }));
+vi.mock('./keyBackupVersion', () => ({
+  fetchKeyBackupVersion: mocks.fetchKeyBackupVersion,
+}));
 
 type FakeCrypto = Record<string, ReturnType<typeof vi.fn>>;
 
@@ -43,9 +45,7 @@ const makeCrypto = (calls: string[]): FakeCrypto => {
 };
 
 const clientWith = (crypto: FakeCrypto | undefined, server = makeSecretStorageHttp()) =>
-  ({ getCrypto: () => crypto, ...server }) as unknown as Parameters<
-    typeof turnOnKeyBackup
-  >[0];
+  ({ getCrypto: () => crypto, ...server }) as unknown as Parameters<typeof turnOnKeyBackup>[0];
 
 beforeEach(() => {
   vi.clearAllMocks();

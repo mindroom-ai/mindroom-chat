@@ -9,10 +9,10 @@ import {
   MeetingCaptureInProgress,
 } from '../../account/lifecycle/sessionLifecycle';
 import { PrefetchSettings } from './PrefetchSettings';
+import { RecallSettings } from './RecallSettings';
 import { StorageStatusCard } from './StorageStatusCard';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
-import { SequenceCardStyle } from '../../ui/settings/styles.css';
 
 /** What this device loads ahead in the background, and the cache it keeps. */
 export function StorageOffline({ requestClose }: SettingsPageProps) {
@@ -26,7 +26,8 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
       requestClose={requestClose}
     >
       <StorageStatusCard />
-      <PrefetchSettings className={SequenceCardStyle} />
+      <RecallSettings />
+      <PrefetchSettings />
       <SettingsSection>
         <SettingTile
           focusId="clearCache"

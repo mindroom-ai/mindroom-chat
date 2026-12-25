@@ -229,6 +229,10 @@ export const parseToolBlockMarker = (html: string): ToolRefParseResult | undefin
   return toolRef && parseToolRefIndexFromTextPrefix(html) === toolRef.index ? toolRef : undefined;
 };
 
+/** The displayed prose starts after any tool blocks at the head of this element. */
+export const withoutLeadingToolBlocks = (node: Element): ChildNode[] =>
+  takeLeadingToolRefs(node, (marker) => parseToolBlockMarker(marker) !== undefined);
+
 export type RenderedToolRefs = {
   /** Markers shown as tool blocks, in document order. */
   toolBlocks: ToolRefParseResult[];

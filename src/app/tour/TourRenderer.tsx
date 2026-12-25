@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
-import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { tourAtom, type TourLevel, type TourRequest } from '../navigation/tourState';
 import { TourDialog } from './TourDialog';
 import { TourHandoff } from './TourHandoff';

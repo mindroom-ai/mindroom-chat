@@ -85,6 +85,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
+import { saveRoomEventsToCacheCommitted } from '../../event-store/cache/db/cacheStoreSaves';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import {
   resetCacheStoreForTesting,
@@ -179,6 +180,7 @@ const setup = (
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot, departing?: boolean) => void) | undefined;
   const frames: string[] = [];
+  const localBodies: unknown[][] = [];
   const List = ({
     live,
     memberVersion,
@@ -234,6 +236,9 @@ const setup = (
     const contents = ready || entries.length > 0 ? summaries || 'empty' : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
+      localBodies.push(
+        Array.from(roots?.values() ?? [], ({ root }) => root?.event?.getContent().body)
+      );
     });
     const waiting = entries.flatMap((entry) => {
       const { pendingQuestion } = signalsOf(entry);
@@ -274,6 +279,7 @@ const setup = (
     store,
     page,
     frames,
+    localBodies,
     roomById,
     scrollMemory,
     entries: () => projected,
@@ -1395,17 +1401,17 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   act(() => warm.reportViewport(position(0), true));
   act(() => warm.reportViewport(position(), true));
   view.unmount();
+  const cold = setup();
+  render(cold.page(false));
+  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
+  expect(cold.scrollMemory.get('all')).toEqual(position(0));
+  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
   const globalKeys = new Set(await savedIds(ORCHARD));
   expect(globalKeys.size).toBe(5000);
   expect.soft(globalKeys.has('$item0')).toBe(true);
   expect.soft(globalKeys.has('$item1')).toBe(false);
   const older = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 5000 });
   expect(older.facts.get(ORCHARD)?.some((f) => f.id === '$item1')).toBe(true);
-  const cold = setup();
-  render(cold.page(false));
-  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
-  expect(cold.scrollMemory.get('all')).toEqual(position(0));
-  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
 it.each([false, true])(
@@ -2284,6 +2290,37 @@ it('shows existing live cards on the first frame of a warm remount', async () =>
   expect(frames[0]).toBe('Orchard bench');
 });
 
+it('publishes an opening larger than the read limit once, around a save it reads', async () => {
+  const roomIds = Array.from({ length: 40 }, (_, n) => `!bed${n}:example.org`);
+  const saveRoot = (roomId: string, body: string) =>
+    saveRoomEventsToCacheCommitted(SESSION, roomId, [
+      { ...root().event, room_id: roomId, content: { msgtype: 'm.text', body } },
+    ]);
+  await Promise.all(
+    roomIds.flatMap((id) => [save(id, 'Water the bed'), saveRoot(id, 'Water the bed')])
+  );
+  await saveLocation({
+    scrollTop: 0,
+    anchors: roomIds.map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
+  });
+  const { page, localBodies } = setup(false, '', false, false, roomIds);
+  const load = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const saved = new Promise<boolean>((resolve) => {
+    load.mockImplementationOnce((...args) => {
+      resolve(saveRoot(roomIds.at(-1)!, 'Weed the bed'));
+      return loadCachedEventsAcrossRoomScopes(...args);
+    });
+  });
+
+  render(page(false));
+  expect(await saved).toBe(true);
+  expect(localBodies.flat()).toEqual([]);
+  // The save committed before the last room was read, so its card shows the saved text.
+  const complete = [...roomIds.slice(1).map(() => 'Water the bed'), 'Weed the bed'];
+  await waitFor(() => expect(localBodies.at(-1)).toEqual(complete));
+  expect(new Set(localBodies.map(String))).toEqual(new Set(['', String(complete)]));
+});
+
 it('restores the saved position on a fresh client whose background listing has finished', async () => {
   const { page, frames, roomById, scrollMemory } = setup();
   const live = liveBench(roomById.get(ORCHARD)!);
@@ -2345,7 +2382,9 @@ it.each(['plain', 'in the shared index'])(
     act(() => warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] }));
     await waitFor(async () => {
       expect(
-        (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'])).has('$bench')
+        (await loadCachedEventsAcrossRoomScopes(SESSION, ORCHARD, ['$bench'], 'background')).has(
+          '$bench'
+        )
       ).toBe(true);
     });
     view.unmount();
@@ -5420,6 +5459,31 @@ it.each(['remount', 'Outside'] as const)(
     expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
   }
 );
+
+it('discovers a standalone Space message once, then promotes it when it is listed with replies', async () => {
+  const { room, store, multi } = coldVisit();
+  const live = liveBench(room, '$root');
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  const discover = vi.spyOn(checkpointModel, 'createThreadDiscoveryReader');
+  const view = multi('space');
+  await waitFor(async () => expect(await savedRow()).toMatchObject({ indexed: false }));
+  expect(discover).toHaveBeenCalled();
+  discover.mockClear();
+  const { checkpoint } = view.result.current;
+  act(() => checkpoint.refresh?.());
+  act(() => checkpoint.refresh?.());
+  expect(discover).not.toHaveBeenCalled();
+
+  const answer = reply('$answer', 200, 'Use cedar');
+  listRoot(room, room.findEventById('$root')!, answer);
+  act(() => checkpoint.refresh?.());
+  await waitFor(async () =>
+    expect(await savedRow()).toMatchObject({ indexed: true, replyId: '$answer' })
+  );
+});
 
 const stubResizeObserver = () =>
   vi.stubGlobal(

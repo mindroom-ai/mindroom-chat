@@ -3,7 +3,7 @@ import { Icons } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { recoveryDialogAtom } from '../encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { useRecoveryState } from '../encryption/recoveryState';
 import { WelcomeNotice } from './WelcomeNotice';
 

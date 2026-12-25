@@ -14,7 +14,7 @@ import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import {
   RelationType,
-  type EventTimeline,
+  EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -29,7 +29,10 @@ import type {
   ThreadFilterState,
   ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
-import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
+import {
+  getRenderableEventEntries,
+  isRenderableEvent,
+} from '../event-store/timeline/roomTimelineEvents';
 import {
   getEmptyTimeline,
   getInitialTimeline,
@@ -41,7 +44,12 @@ import {
   getTimelineTargetAnchor,
   getUnreadTargetAnchor,
 } from '../event-store/timeline/timelineScrollUtils';
-import { useEventTimelineLoader, type RoomEventLoadContext } from './timelinePaginationController';
+import { captureCacheStoreWriteLease } from '../event-store/cache/eventRepository';
+import {
+  isEventContextTransportError,
+  useEventTimelineLoader,
+  type RoomEventLoadContext,
+} from './timelinePaginationController';
 import {
   fetchRoomEventThreadTarget,
   isRoomEventThreadRedirectActive,
@@ -58,6 +66,7 @@ import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { countsRoomRows } from './roomTimelineClassicRows';
 import { InRoomEventRouteContext } from './inRoomEventRoute';
+import { openCachedRoomPermalink } from './roomCachedPermalink';
 
 export type OpenRoomEventOptions = {
   behavior?: ScrollBehavior;
@@ -88,7 +97,7 @@ export type ApplyLoadedEventTimeline = (
   eventId: string,
   linkedTimelines: EventTimeline[],
   absoluteIndex: number,
-  options: { highlight: boolean; scrollTo: boolean; unread?: boolean }
+  options: { highlight: boolean; scrollTo: boolean; unread?: boolean; cachedPermalink?: boolean }
 ) => void;
 
 const EMPTY_LIST: never[] = [];
@@ -99,6 +108,7 @@ export const useRoomEventOpenController = (opts: {
   alive: () => boolean;
   cancelThreadBottomSettle?: () => void;
   effectiveViewMode: RoomViewMode;
+  eventId?: string;
   focusEventInRoom?: boolean;
   hasMindroomAgents?: boolean;
   hasPendingThreadOrigin?: (eventId: string) => boolean;
@@ -129,6 +139,7 @@ export const useRoomEventOpenController = (opts: {
   scrollToElement: ScrollToElement;
   scrollToItem?: ScrollToItem;
   searchQuery?: string;
+  sessionId?: string;
   setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   notifyThreadEventsChanged?: () => void;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
@@ -159,6 +170,16 @@ export const useRoomEventOpenController = (opts: {
 } => {
   const optsRef = useLatestRef(opts);
   const threadJumpGenerationRef = useRef(0);
+  const releaseSavedTargetRef = useRef<() => void>(undefined);
+  const releaseSavedTarget = useCallback(() => {
+    const release = releaseSavedTargetRef.current;
+    releaseSavedTargetRef.current = undefined;
+    release?.();
+  }, []);
+  useEffect(
+    () => releaseSavedTarget,
+    [opts.room, opts.mx, opts.sessionId, opts.eventId, releaseSavedTarget]
+  );
 
   const openThreadTarget = useCallback(
     (target: { threadId: string; eventId?: string }, routedEventId?: string) => {
@@ -202,9 +223,15 @@ export const useRoomEventOpenController = (opts: {
   );
 
   const applyLoadedEventTimeline = useCallback<ApplyLoadedEventTimeline>(
-    (evtId, linkedTimelines, eventAbsoluteIndex, { highlight, scrollTo, unread }) => {
+    (
+      evtId,
+      linkedTimelines,
+      eventAbsoluteIndex,
+      { highlight, scrollTo, unread, cachedPermalink }
+    ) => {
       const o = optsRef.current;
       if (!o.alive()) return;
+      if (!cachedPermalink) releaseSavedTarget();
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       const renderableEntries = getRenderableEventEntries(
         linkedTimelines,
@@ -275,10 +302,11 @@ export const useRoomEventOpenController = (opts: {
       const depth = o.prefetchDepthRef?.current ?? 0;
       o.setTimeline({
         linkedTimelines,
+        ...(cachedPermalink && { cachedPermalinkEventId: evtId }),
         range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
       });
     },
-    [optsRef]
+    [optsRef, releaseSavedTarget]
   );
 
   const loadEventTimeline = useEventTimelineLoader(
@@ -304,6 +332,7 @@ export const useRoomEventOpenController = (opts: {
     (context) => {
       const o = optsRef.current;
       if (!o.alive() || context?.isCurrentRoute?.() === false) return;
+      releaseSavedTarget();
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       o.setTimeline(
         countsRoomRows(
@@ -439,10 +468,13 @@ export const useRoomEventOpenController = (opts: {
         return;
       }
       // A route lookup can be abandoned. Keep the current rows until it commits a result.
-      if (!context?.fromRoute) setTimeline(getEmptyTimeline());
+      if (!context?.fromRoute) {
+        releaseSavedTarget();
+        setTimeline(getEmptyTimeline());
+      }
       await loadEventTimeline(evtId, context);
     },
-    [loadEventTimeline, optsRef]
+    [loadEventTimeline, optsRef, releaseSavedTarget]
   );
 
   // The SDK loads no room timeline at a thread reply, so a route to a reply that is not loaded
@@ -454,6 +486,61 @@ export const useRoomEventOpenController = (opts: {
       if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return false;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
+      let redirected = false;
+      const isCurrent = () =>
+        o.alive() &&
+        isCurrentRoute() &&
+        optsRef.current.room === o.room &&
+        optsRef.current.sessionId === o.sessionId &&
+        optsRef.current.mx === o.mx &&
+        optsRef.current.threadId === o.threadId;
+      const lease =
+        !o.threadId && o.sessionId
+          ? captureCacheStoreWriteLease(o.sessionId, o.room.roomId)
+          : undefined;
+      const openSaved = async (isCurrentLoad: () => boolean) => {
+        if (!lease) return false;
+        return openCachedRoomPermalink(
+          o.mx,
+          o.room,
+          lease,
+          targetEventId,
+          () => isCurrentLoad() && !o.room.getTimelineForEvent(targetEventId),
+          (event) => {
+            const filters = optsRef.current.recalibrateFilterOptsRef?.current ?? optsRef.current;
+            return isRenderableEvent(
+              event,
+              o.room,
+              undefined,
+              filters.ignoredUsersSet,
+              filters.showHiddenEvents,
+              filters.hideMembershipEvents,
+              filters.hideNickAvatarEvents
+            );
+          },
+          ({ event, release }) => {
+            // A single display row, with no SDK timeline placement, links, or pagination tokens.
+            const detached = new EventTimeline(o.room.getUnfilteredTimelineSet());
+            detached.getEvents().push(event);
+            redirected = !returned && redirectRoomEventDeepLink(targetEventId, [detached], true);
+            if (redirected) return false;
+            releaseSavedTargetRef.current = release ?? releaseSavedTargetRef.current;
+            applyLoadedEventTimeline(targetEventId, [detached], 0, {
+              cachedPermalink: true,
+              highlight: true,
+              scrollTo: true,
+            });
+            return true;
+          }
+        );
+      };
+      const offline = navigator.onLine === false;
+      if (offline && lease) {
+        const opened = await openSaved(isCurrent);
+        if (opened && isCurrent()) optsRef.current.clearPendingThreadOrigin?.(targetEventId);
+        if (!isCurrent() || opened || redirected) return opened && isCurrent();
+      }
+      let replaySavedAllowed = !offline && !!lease;
       if (
         !returned &&
         isRoomEventThreadRedirectActive({
@@ -463,8 +550,10 @@ export const useRoomEventOpenController = (opts: {
         }) &&
         (!loaded || loaded.getRelation()?.rel_type === RelationType.Replace)
       ) {
-        const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId);
-        if (!o.alive() || !isCurrentRoute()) return false;
+        const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId, (error) => {
+          if (!isEventContextTransportError(error)) replaySavedAllowed = false;
+        });
+        if (!isCurrent()) return false;
         if (target) {
           openThreadTarget(target, targetEventId);
           return false;
@@ -472,24 +561,32 @@ export const useRoomEventOpenController = (opts: {
       }
       // A timeline lookup can still find the thread. Clear only once the room open settles,
       // including hits already in the viewport and the loader's missing-event fallback.
-      let redirected = false;
       try {
         await handleOpenEvent(targetEventId, true, undefined, undefined, {
           fromRoute: true,
           returned,
-          isCurrentRoute,
+          isCurrentRoute: isCurrent,
+          openSavedAfterTransportFailure: replaySavedAllowed
+            ? async (isCurrentLoad) => (await openSaved(isCurrentLoad)) || redirected
+            : undefined,
           onRedirect: () => {
             redirected = true;
           },
         });
       } finally {
-        if (!redirected && o.alive() && isCurrentRoute()) {
+        if (!redirected && isCurrent()) {
           optsRef.current.clearPendingThreadOrigin?.(targetEventId);
         }
       }
-      return !redirected && !o.threadId && o.alive() && isCurrentRoute();
+      return !redirected && !o.threadId && isCurrent();
     },
-    [handleOpenEvent, openThreadTarget, optsRef, redirectRoomEventDeepLink]
+    [
+      applyLoadedEventTimeline,
+      handleOpenEvent,
+      openThreadTarget,
+      optsRef,
+      redirectRoomEventDeepLink,
+    ]
   );
 
   return { handleOpenEvent, openRoomEventRoute, applyLoadedEventTimeline };

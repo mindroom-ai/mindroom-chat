@@ -6,7 +6,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
-  type EventTimeline,
+  EventTimeline,
 } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -222,6 +222,25 @@ const detached = ({ targetFirst = true } = {}) => {
 };
 
 describe('useRoomTimelineResetRelink with a detached context', () => {
+  it('keeps a display-only permalink until the SDK can rebind its exact row', async () => {
+    const state = detached();
+    const savedRow = new EventTimeline(state.timelineSet);
+    savedRow.getEvents().push(state.target);
+    await state.mount({
+      timeline: {
+        cachedPermalinkEventId: '$target',
+        linkedTimelines: [savedRow],
+        range: { start: 0, end: 1 },
+      },
+    });
+    expect(state.setRelinkedTimeline).not.toHaveBeenCalled();
+    await act(() => state.sync());
+    expect(state.applyLoadedEventTimeline).toHaveBeenCalledWith('$target', [state.live], 1, {
+      highlight: false,
+      scrollTo: true,
+    });
+  });
+
   it('coalesces the sync batch and rebinds at the target without rebuilding', async () => {
     const state = detached();
     state.applyLoadedEventTimeline.mockImplementation(() => {

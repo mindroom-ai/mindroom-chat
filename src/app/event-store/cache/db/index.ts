@@ -1,5 +1,5 @@
 import { resetCacheStoreForTesting as resetDbForTesting } from './cacheStoreDb';
-import { resetThreadRootReadsForTesting } from './cacheStoreEvents';
+import { resetThreadRootReadsForTesting } from './cacheStoreThreadReads';
 
 export const resetCacheStoreForTesting = (): void => {
   resetDbForTesting();
@@ -80,28 +80,34 @@ export {
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
+} from './cacheStoreDeletes';
+export {
   loadCachedRoomEvent,
   loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,
+  loadLatestCachedRoomEvents,
+  type CachedRoomEventPage,
+} from './cacheStoreEvents';
+export {
   loadCachedThreadEvent,
   loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   type CachedThreadRoot,
   loadCachedThreadEventsBefore,
-  loadLatestCachedRoomEvents,
+  readCachedThreadSnapshot,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
-  noteRoomOpened,
-  noteThreadOpened,
+  type CachedThreadEventPage,
+} from './cacheStoreThreadReads';
+export { noteRoomOpened } from './cacheStoreOpenStamps';
+export {
   saveRoomEventsToCache,
   saveRoomEventsToCacheCommitted,
   saveRoomChunkToCacheCommitted,
   saveThreadEventsToCache,
   saveThreadEventsToCacheCommitted,
-  type CachedRoomEventPage,
-  type CachedThreadEventPage,
-} from './cacheStoreEvents';
+} from './cacheStoreSaves';
 
 export { readLedgerSnapshot } from './cacheStoreLedger';
 export {

@@ -7,6 +7,7 @@ import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentSchedu
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor } from './cacheStoreEvents';
 import { yieldMacrotask } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
 import { readRoomOfflineProgress } from './cacheStoreMeta';
 import {
@@ -82,15 +83,20 @@ export const loadCachedStandaloneRootsForRoom = async ({
   let hasGap = false;
   /* eslint-disable no-await-in-loop -- Release IndexedDB between bounded room-scope pages. */
   while (!signal?.aborted && events.length < maxRoots) {
-    const page = await runScopedCursor({
-      sessionId,
-      roomId,
-      scope: ROOM_SCOPE,
-      limit: 128,
-      ...(nextBefore ? { upperBound: nextBefore } : {}),
-      shouldSkip: () => false,
-    });
-    if (signal?.aborted) return undefined;
+    const upperBound = nextBefore;
+    const page = await enqueueCacheWork(sessionId, 'background', () =>
+      signal?.aborted
+        ? Promise.resolve(undefined)
+        : runScopedCursor({
+            sessionId,
+            roomId,
+            scope: ROOM_SCOPE,
+            limit: 128,
+            upperBound,
+            shouldSkip: () => false,
+          })
+    );
+    if (!page || signal?.aborted) return undefined;
     hasGap = !!page.meta?.tailDiscontinuity;
     const candidates = page.events.filter((raw) => isRawStandaloneRootCandidate(raw, roomId, room));
     const available = maxRoots - events.length;
@@ -106,8 +112,10 @@ export const loadCachedStandaloneRootsForRoom = async ({
   }
   /* eslint-enable no-await-in-loop */
   if (signal?.aborted) return undefined;
-  const offline = await readRoomOfflineProgress(sessionId, roomId);
-  return signal?.aborted
+  const offline = await enqueueCacheWork(sessionId, 'background', () =>
+    signal?.aborted ? Promise.resolve(undefined) : readRoomOfflineProgress(sessionId, roomId)
+  );
+  return !offline || signal?.aborted
     ? undefined
     : {
         events,

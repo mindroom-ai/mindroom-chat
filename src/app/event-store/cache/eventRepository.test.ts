@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetCacheHealthForTesting } from './cacheHealth';
@@ -17,7 +18,8 @@ import {
   serializeRoomCacheEvents,
   serializeThreadCacheEvents,
 } from './eventRepository';
-import type { saveThreadEventsToCacheCommitted } from './db';
+import { deleteCacheStoreDb, saveThreadEventsToCacheCommitted } from './db';
+import { putLegacyRows } from './db/__tests__/legacyRows';
 import type { CachedRoomEvent } from './db/cacheStoreNormalize';
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
@@ -557,6 +559,14 @@ describe('eventRepository cache persistence snapshots', () => {
   });
 });
 
+const threadSnapshotIds = { sessionId: 'snapshot', roomId: '!room:example.org', threadId: '$root' };
+const seedThreadSnapshot = (events: Partial<IEvent>[]) =>
+  putLegacyRows(threadSnapshotIds.sessionId, threadSnapshotIds.roomId, {
+    events: events.map((rawEvent) => ({ scope: threadSnapshotIds.threadId, rawEvent })),
+  });
+
+afterEach(() => deleteCacheStoreDb(threadSnapshotIds.sessionId));
+
 describe('eventRepository cached thread snapshots', () => {
   it('first-paints the newer cached replacement onto an overlapping SDK thread event', async () => {
     const live = mapRawEvent(makeRawMessage('$reply', 'v1', { ts: 200 }));
@@ -566,90 +576,33 @@ describe('eventRepository cached thread snapshots', () => {
       findEventById: (eventId: string) => (eventId === '$reply' ? live : undefined),
     };
 
+    await seedThreadSnapshot([makeRawMessage('$reply', 'v1', { ts: 200, replacement: edit })]);
     const snapshot = await loadThreadCachedSnapshot({
-      sessionId: 'session',
-      roomId: '!room:example.org',
-      threadId: '$root',
-      limit: 50,
-      maxPages: 1,
+      ...threadSnapshotIds,
       mapEvent: createPreferLiveEventMapper(room as never, mapRawEvent),
-      loadLatest: async () => ({
-        events: [makeRawMessage('$reply', 'v1', { ts: 200, replacement: edit })],
-        hasMoreBefore: false,
-      }),
     });
 
     expect(snapshot?.events).toEqual([live]);
     expect(live.replacingEvent()?.getId()).toBe('$edit-v2');
   });
 
-  it('loads and stitches cached thread pages from newest to oldest', async () => {
-    const rootEvent = { event_id: '$root', origin_server_ts: 10 };
-    const newerReply = { event_id: '$newer', origin_server_ts: 30 };
-    const olderReply = { event_id: '$older', origin_server_ts: 20 };
-    const loadedPageIndexes: number[] = [];
-
-    const snapshot = (await loadCachedThreadSnapshot({
-      sessionId: 'session',
-      roomId: '!room:example.org',
-      threadId: '$root',
-      limit: 2,
-      maxPages: 5,
-      loadLatest: async () => ({
-        rootEvent,
-        events: [newerReply],
-        hasMoreBefore: true,
-        beforeToken: 'before-newer',
-        expectedReplyCount: 2,
-        snapshotComplete: true,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-      }),
-      loadBefore: async (_sessionId, _roomId, _threadId, anchor) => {
-        expect(anchor).toEqual({ eventId: '$newer', ts: 30 });
-        return {
-          events: [olderReply],
-          hasMoreBefore: false,
-          beforeToken: null,
-        };
-      },
-      onPage: (_page, pageIndex) => {
-        loadedPageIndexes.push(pageIndex);
-      },
-    }))!;
-
-    expect(snapshot.events.map((event) => event.event_id)).toEqual(['$older', '$newer']);
-    expect(snapshot.rootEvent).toBe(rootEvent);
-    expect(snapshot.beforeToken).toBeNull();
-    expect(snapshot.hasMoreBefore).toBe(false);
-    expect(snapshot.expectedReplyCount).toBe(2);
-    expect(snapshot.snapshotComplete).toBe(true);
-    expect(snapshot.relationSnapshotComplete).toBe(true);
-    expect(snapshot.tailLoaded).toBe(true);
-    expect(loadedPageIndexes).toEqual([1, 2]);
-  });
-
   it('loads mapped cached thread snapshot events in normalized order', async () => {
+    const { sessionId, roomId, threadId } = threadSnapshotIds;
+    await saveThreadEventsToCacheCommitted(
+      sessionId,
+      roomId,
+      threadId,
+      [makeRawMessage('$reply', 'Reply', { ts: 200 })],
+      makeRawMessage(threadId, 'Root'),
+      null,
+      true,
+      true,
+      1,
+      true
+    );
     const snapshot = await loadThreadCachedSnapshot({
-      sessionId: 'session',
-      roomId: '!room:example.org',
-      threadId: '$root',
-      limit: 50,
-      maxPages: 5,
-      mapEvent: (rawEvent) =>
-        makeEvent(rawEvent.event_id ?? '$missing', {
-          ts: rawEvent.origin_server_ts,
-        }),
-      loadLatest: async () => ({
-        rootEvent: { event_id: '$root', origin_server_ts: 100 },
-        events: [{ event_id: '$reply', origin_server_ts: 200 }],
-        hasMoreBefore: false,
-        beforeToken: null,
-        expectedReplyCount: 1,
-        snapshotComplete: true,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-      }),
+      ...threadSnapshotIds,
+      mapEvent: mapRawEvent,
     });
 
     expect(snapshot?.events.map((event) => event.getId())).toEqual(['$root', '$reply']);
@@ -1209,12 +1162,6 @@ describe('collectLegacyStandaloneReplaceIds (ISSUE-207 P1.4)', () => {
 describe('loadCachedThreadSnapshot lazy cleanup (ISSUE-207 P1.4)', () => {
   it('deletes legacy standalone same-sender replace records whose target is in the batch', async () => {
     const deleteEvents = vi.fn(async () => undefined);
-    const rootEvent = {
-      event_id: '$root',
-      origin_server_ts: 100,
-      sender: '@alice:example.org',
-      content: {},
-    };
     const targetEvent = {
       event_id: '$target',
       origin_server_ts: 200,
@@ -1247,23 +1194,11 @@ describe('loadCachedThreadSnapshot lazy cleanup (ISSUE-207 P1.4)', () => {
       },
     };
 
-    await loadCachedThreadSnapshot({
-      sessionId: 'session',
-      roomId: '!room:example.org',
-      threadId: '$root',
-      limit: 50,
-      maxPages: 1,
-      loadLatest: async () => ({
-        rootEvent,
-        events: [targetEvent, legacyEdit1, legacyEdit2],
-        hasMoreBefore: false,
-        beforeToken: null,
-      }),
-      deleteEvents,
-    });
+    await seedThreadSnapshot([targetEvent, legacyEdit1, legacyEdit2]);
+    await loadCachedThreadSnapshot({ ...threadSnapshotIds, deleteEvents });
 
     expect(deleteEvents).toHaveBeenCalledTimes(1);
-    expect(deleteEvents).toHaveBeenCalledWith('session', '!room:example.org', '$root', [
+    expect(deleteEvents).toHaveBeenCalledWith('snapshot', '!room:example.org', '$root', [
       '$edit-1',
       '$edit-2',
     ]);
@@ -1272,27 +1207,8 @@ describe('loadCachedThreadSnapshot lazy cleanup (ISSUE-207 P1.4)', () => {
   it('does not delete anything when no legacy standalone replaces are present', async () => {
     const deleteEvents = vi.fn(async () => undefined);
 
-    await loadCachedThreadSnapshot({
-      sessionId: 'session',
-      roomId: '!room:example.org',
-      threadId: '$root',
-      limit: 50,
-      maxPages: 1,
-      loadLatest: async () => ({
-        rootEvent: { event_id: '$root', origin_server_ts: 100, sender: '@a', content: {} },
-        events: [
-          {
-            event_id: '$reply',
-            origin_server_ts: 200,
-            sender: '@a',
-            content: { body: 'hi' },
-          },
-        ],
-        hasMoreBefore: false,
-        beforeToken: null,
-      }),
-      deleteEvents,
-    });
+    await seedThreadSnapshot([makeRawMessage('$reply', 'Hello')]);
+    await loadCachedThreadSnapshot({ ...threadSnapshotIds, deleteEvents });
 
     expect(deleteEvents).not.toHaveBeenCalled();
   });

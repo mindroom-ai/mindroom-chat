@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   clearAllCacheAndReload,
@@ -13,18 +13,40 @@ vi.mock('../../account/lifecycle/sessionLifecycle', async (original) => ({
   ...(await original<typeof import('../../account/lifecycle/sessionLifecycle')>()),
   clearAllCacheAndReload: vi.fn(),
 }));
-vi.mock('./PrefetchSettings', () => ({ PrefetchSettings: () => null }));
 vi.mock('./StorageStatusCard', () => ({ StorageStatusCard: () => null }));
 
 afterEach(cleanup);
 
-it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
-  const client = {} as MatrixClient;
+const renderStorage = () => {
+  const client = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
   render(
     <MatrixClientProvider value={client}>
       <StorageOffline requestClose={vi.fn()} />
     </MatrixClientProvider>
   );
+  return client;
+};
+
+it('places one prefetch picker in its own card next to the history guidance', () => {
+  renderStorage();
+  const pickers = screen
+    .getAllByRole('button')
+    .filter((button) => button.getAttribute('aria-description') === 'Prefetch scope');
+  expect(pickers).toHaveLength(1);
+  const picker = pickers[0]!;
+  const guidance = screen.getByText('Include more history');
+
+  const tile = picker.closest('[data-setting-id]');
+  expect(tile?.getAttribute('data-setting-id')).toBe('prefetchScope');
+  const historyCard = guidance.closest('[data-sequence-card]');
+  const prefetchCard = picker.closest('[data-sequence-card]');
+  expect(historyCard?.parentElement?.nextElementSibling).toBe(prefetchCard?.parentElement);
+  expect(historyCard?.parentElement?.children).toHaveLength(1);
+  expect(prefetchCard?.parentElement?.children).toHaveLength(1);
+});
+
+it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
+  const client = renderStorage();
   const clear = screen.getByRole('button', { name: 'Clear Cache' });
   vi.mocked(clearAllCacheAndReload)
     .mockRejectedValueOnce(new MeetingCaptureInProgress())

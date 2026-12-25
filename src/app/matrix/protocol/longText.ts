@@ -302,6 +302,11 @@ const normalizeHydratedContent = (
   return normalizedContent;
 };
 
+export const readLongTextSidecarContent = (text: string) => {
+  const content = parseLongTextJsonSidecar(text);
+  return content && normalizeHydratedContent(content);
+};
+
 export const getLongTextSource = (content: Record<string, unknown>): LongTextSource | undefined => {
   const candidates = getLongTextCandidates(content);
   for (const candidate of candidates) {
@@ -414,9 +419,7 @@ export const hydrateLongTextSource = async (
         // finally-cleanup — before inflight.set below, pinning an
         // already-resolved preview promise in the map forever.
         const sidecarText = await Promise.resolve().then(() => loadSidecarText(source));
-        const hydratedContent = parseLongTextJsonSidecar(sidecarText);
-        if (!hydratedContent) return undefined;
-        return normalizeHydratedContent(hydratedContent);
+        return readLongTextSidecarContent(sidecarText);
       } catch {
         return undefined;
       } finally {

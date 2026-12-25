@@ -6,7 +6,13 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { Direction, type EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  ConnectionError,
+  Direction,
+  type EventTimeline,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { useAlive } from '../lib/hooks/useAlive';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { decryptAllTimelineEvent } from '../matrix/room';
@@ -37,16 +43,15 @@ const decryptQuietly = async (mx: MatrixClient, timeline: EventTimeline): Promis
   }
 };
 
-/** The timeline the server returns around `eventId`; undefined when it has none or fails. */
-const fetchEventContext = async (
-  mx: MatrixClient,
-  room: Room,
-  eventId: string
-): Promise<EventTimeline | undefined> => {
+export const isEventContextTransportError = (error: unknown) => error instanceof ConnectionError;
+
+/** Only a transport failure permits the route to try a saved permalink. */
+const fetchEventContext = async (mx: MatrixClient, room: Room, eventId: string) => {
   try {
-    return (await mx.getEventTimeline(room.getUnfilteredTimelineSet(), eventId)) ?? undefined;
-  } catch {
-    return undefined;
+    const timeline = await mx.getEventTimeline(room.getUnfilteredTimelineSet(), eventId);
+    return { timeline: timeline ?? undefined, connectionFailed: false };
+  } catch (error) {
+    return { timeline: undefined, connectionFailed: isEventContextTransportError(error) };
   }
 };
 
@@ -55,6 +60,7 @@ export type RoomEventLoadContext = {
   fromRoute?: boolean;
   isCurrentRoute?: () => boolean;
   onRedirect?: () => void;
+  openSavedAfterTransportFailure?: (isCurrent: () => boolean) => Promise<boolean>;
 };
 
 /**
@@ -86,16 +92,24 @@ export const useEventTimelineLoader = (
   return useCallback(
     async (eventId: string, context?: RoomEventLoadContext): Promise<void> => {
       const generation = ++generationRef.current;
-      const isCurrent = () => roomRef.current === room && generationRef.current === generation;
+      const isCurrent = () =>
+        roomRef.current === room &&
+        generationRef.current === generation &&
+        context?.isCurrentRoute?.() !== false;
       const fetched = await fetchEventContext(mx, room, eventId);
       if (!isCurrent()) return;
       const timelineSet = room.getUnfilteredTimelineSet();
       const findHolder = () => timelineSet.getTimelineForEvent(eventId) ?? undefined;
-      let holder = findHolder() ?? fetched;
+      let holder = findHolder() ?? fetched.timeline;
       if (!holder) {
         await room.waitForLiveEventBatch?.();
         if (!isCurrent()) return;
         holder = findHolder();
+        if (!holder && fetched.connectionFailed && context?.openSavedAfterTransportFailure) {
+          const opened = await context.openSavedAfterTransportFailure(isCurrent);
+          if (!isCurrent() || opened) return;
+          holder = findHolder();
+        }
         if (!holder) {
           handlersRef.current.onError(context);
           return;

@@ -1,3 +1,11 @@
+import type { RecallObservation } from './db/cacheStoreRecallAccess';
+export {
+  bindRecallAccess,
+  recallMembershipId,
+  readRecallVerification,
+  readRoomHistoryCoverage,
+} from './db/cacheStoreRecallAccess';
+export { purgeRecallVectors } from './db/cacheStoreRecall';
 import {
   RelationType,
   type EventTimeline,
@@ -15,7 +23,7 @@ import {
   loadCachedThreadEvent,
   loadCachedThreadEventsBefore as loadCachedThreadEventsBeforeFromCache,
   loadLatestCachedRoomEvents as loadLatestCachedRoomEventsFromCache,
-  loadLatestCachedThreadEvents as loadLatestCachedThreadEventsFromCache,
+  readCachedThreadSnapshot,
   normalizeCachedRoomEvents,
   normalizeCachedThreadEvents,
   saveRoomEventsToCache as saveRoomEventsToCacheToStorage,
@@ -75,10 +83,16 @@ import {
 
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
-export { PAGE_SIZE } from './db/cacheStoreEvents';
+export { PAGE_SIZE, loadRoomOfflineEventBatch } from './db/cacheStoreEvents';
+export { readRoomOfflineProgress } from './db/cacheStoreMeta';
 export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
+export {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
+  type CacheStoreWriteLease,
+} from './db/cacheStoreDb';
 
 export {
   ALL_THREADS_LOCATION_ROOM,
@@ -167,8 +181,6 @@ export const createPreferLiveEventMapper =
     return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room });
   };
 
-type ThreadCursorAnchor = ReturnType<typeof getCachedThreadCursorAnchor>;
-
 type SaveThreadEventsToCache = (
   ...args: Parameters<typeof saveThreadEventsToCacheCommitted>
 ) => Promise<void | boolean>;
@@ -183,12 +195,7 @@ type LoadCachedThreadSnapshotOptions = {
   sessionId: string;
   roomId: string;
   threadId: string;
-  limit: number;
-  maxPages: number;
   shouldContinue?: () => boolean;
-  onPage?: (page: CachedThreadEventPage, pageIndex: number, snapshot: CachedThreadSnapshot) => void;
-  loadLatest?: typeof loadLatestCachedThreadEventsFromCache;
-  loadBefore?: typeof loadCachedThreadEventsBeforeFromCache;
   /**
    * ISSUE-207 P1.4: injected so tests can observe/override the lazy cleanup
    * of legacy standalone m.replace records. Defaults to the storage-backed
@@ -272,66 +279,10 @@ export const loadCachedThreadSnapshot = async ({
   sessionId,
   roomId,
   threadId,
-  limit,
-  maxPages,
   shouldContinue,
-  onPage,
-  loadLatest = loadLatestCachedThreadEventsFromCache,
-  loadBefore = loadCachedThreadEventsBeforeFromCache,
   deleteEvents,
 }: LoadCachedThreadSnapshotOptions): Promise<CachedThreadSnapshot | undefined> => {
-  let cachedPage = await loadLatest(sessionId, roomId, threadId, limit);
-  const cachedThreadEvents = [...cachedPage.events];
-  let cachedRootEvent = cachedPage.rootEvent;
-  let cachedBeforeToken = cachedPage.beforeToken;
-  let cachedHasMoreBefore = cachedPage.hasMoreBefore;
-  let cachedExpectedReplyCount = cachedPage.expectedReplyCount;
-  const cachedSnapshotComplete = cachedPage.snapshotComplete === true;
-  const cachedRelationSnapshotComplete = cachedPage.relationSnapshotComplete === true;
-  const tailLoaded = cachedPage.tailLoaded === true;
-
-  onPage?.(cachedPage, 1, {
-    ...cachedPage,
-    beforeToken: cachedBeforeToken,
-    events: cachedThreadEvents,
-    hasMoreBefore: cachedHasMoreBefore,
-    rootEvent: cachedRootEvent,
-    expectedReplyCount: cachedExpectedReplyCount,
-    relationSnapshotComplete: cachedRelationSnapshotComplete,
-    snapshotComplete: cachedSnapshotComplete,
-    tailLoaded,
-  });
-
-  for (let pageIndex = 1; cachedPage.hasMoreBefore && pageIndex < maxPages; pageIndex += 1) {
-    if (shouldContinue && !shouldContinue()) return undefined;
-
-    const earliestCachedReply = cachedPage.events[0];
-    const beforeAnchor: ThreadCursorAnchor = getCachedThreadCursorAnchor(earliestCachedReply);
-    if (!beforeAnchor) break;
-
-    cachedPage = await loadBefore(sessionId, roomId, threadId, beforeAnchor, limit);
-    cachedThreadEvents.unshift(...cachedPage.events);
-    cachedRootEvent ??= cachedPage.rootEvent;
-    cachedBeforeToken = cachedPage.beforeToken;
-    cachedHasMoreBefore = cachedPage.hasMoreBefore;
-    cachedExpectedReplyCount = cachedPage.expectedReplyCount ?? cachedExpectedReplyCount;
-    onPage?.(cachedPage, pageIndex + 1, {
-      ...cachedPage,
-      beforeToken: cachedBeforeToken,
-      events: cachedThreadEvents,
-      hasMoreBefore: cachedHasMoreBefore,
-      rootEvent: cachedRootEvent,
-      expectedReplyCount: cachedExpectedReplyCount,
-      relationSnapshotComplete: cachedRelationSnapshotComplete,
-      snapshotComplete: cachedSnapshotComplete,
-      tailLoaded,
-    });
-
-    if (cachedPage.events.length === 0) {
-      break;
-    }
-  }
-
+  const cachedPage = await readCachedThreadSnapshot(sessionId, roomId, threadId);
   if (shouldContinue && !shouldContinue()) return undefined;
 
   // ISSUE-207 P1.4: lazy cleanup — legacy standalone m.replace records
@@ -342,23 +293,13 @@ export const loadCachedThreadSnapshot = async ({
   // resolved lazily so the storage import is not touched when a test-injected
   // deleter is passed (avoids evaluating the storage identifier under
   // partial vitest mocks that reject unlisted exports).
-  const legacyReplaceIds = collectLegacyStandaloneReplaceIds(cachedThreadEvents);
+  const legacyReplaceIds = collectLegacyStandaloneReplaceIds(cachedPage.events);
   if (legacyReplaceIds.length > 0) {
     const resolvedDeleteEvents = deleteEvents ?? compactThreadEventsInCache;
     resolvedDeleteEvents(sessionId, roomId, threadId, legacyReplaceIds).catch(() => undefined);
   }
 
-  return {
-    ...cachedPage,
-    beforeToken: cachedBeforeToken,
-    events: cachedThreadEvents,
-    hasMoreBefore: cachedHasMoreBefore,
-    rootEvent: cachedRootEvent,
-    expectedReplyCount: cachedExpectedReplyCount,
-    relationSnapshotComplete: cachedRelationSnapshotComplete,
-    snapshotComplete: cachedSnapshotComplete,
-    tailLoaded,
-  };
+  return cachedPage;
 };
 
 export const mapCachedThreadPageEvents = ({
@@ -1317,6 +1258,7 @@ export const persistRoomChunkWithPreferLive = async ({
   mappedEvents,
   roomScopeEventIds,
   offlineProgressPatch,
+  recallObservation,
   skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
@@ -1333,6 +1275,8 @@ export const persistRoomChunkWithPreferLive = async ({
   roomScopeEventIds?: ReadonlySet<string>;
   skipEvictionCheck?: boolean;
   offlineProgressPatch?: RoomOfflineProgressPatch;
+  /** Only a transport owner may supply this, never a local replay. */
+  recallObservation?: RecallObservation | null;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
   const mapper = mx.getEventMapper({ decrypt: false });
@@ -1407,6 +1351,7 @@ export const persistRoomChunkWithPreferLive = async ({
       sessionId,
       room.roomId,
       missing,
+      'background',
       roomScopeIds
     );
     await Promise.all(
@@ -1510,45 +1455,48 @@ export const persistRoomChunkWithPreferLive = async ({
     roomSave,
     threadSaves,
     skipEvictionCheck,
-    offlineProgressPatch: (current) => {
-      const patch =
-        typeof offlineProgressPatch === 'function'
-          ? offlineProgressPatch(current)
-          : offlineProgressPatch;
-      const latest = { ...current, ...patch };
-      // Apply only this pass's observations to current metadata. An unresolved
-      // ID seen in the starting snapshot must not re-add another pass's repair.
-      const merge = (
-        latest: string[] | undefined,
-        pending: Set<string>,
-        before: string[] | undefined
-      ) => {
-        const result = new Set(latest);
-        processed.forEach((id) => {
-          if (!pending.has(id)) result.delete(id);
-        });
-        pending.forEach((id) => {
-          if (!before?.includes(id)) result.add(id);
-        });
-        return [...result];
-      };
-      const relations = { ...latest.unresolvedRelations };
-      processed.forEach((id) => {
-        if (!unresolved[id]) delete relations[id];
-      });
-      Object.entries(unresolved).forEach(([id, target]) => {
-        if (!progress.unresolvedRelations?.[id]) relations[id] = target;
-      });
-      return {
-        ...patch,
-        unresolvedRelations: relations,
-        undecryptedEventIds: merge(
-          latest.undecryptedEventIds,
-          undecrypted,
-          progress.undecryptedEventIds
-        ),
-      };
-    },
+    recallObservation,
+    offlineProgressPatch: recallObservation?.verification
+      ? undefined
+      : (current) => {
+          const patch =
+            typeof offlineProgressPatch === 'function'
+              ? offlineProgressPatch(current)
+              : offlineProgressPatch;
+          const latest = { ...current, ...patch };
+          // Apply only this pass's observations to current metadata. An unresolved
+          // ID seen in the starting snapshot must not re-add another pass's repair.
+          const merge = (
+            latest: string[] | undefined,
+            pending: Set<string>,
+            before: string[] | undefined
+          ) => {
+            const result = new Set(latest);
+            processed.forEach((id) => {
+              if (!pending.has(id)) result.delete(id);
+            });
+            pending.forEach((id) => {
+              if (!before?.includes(id)) result.add(id);
+            });
+            return [...result];
+          };
+          const relations = { ...latest.unresolvedRelations };
+          processed.forEach((id) => {
+            if (!unresolved[id]) delete relations[id];
+          });
+          Object.entries(unresolved).forEach(([id, target]) => {
+            if (!progress.unresolvedRelations?.[id]) relations[id] = target;
+          });
+          return {
+            ...patch,
+            unresolvedRelations: relations,
+            undecryptedEventIds: merge(
+              latest.undecryptedEventIds,
+              undecrypted,
+              progress.undecryptedEventIds
+            ),
+          };
+        },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
@@ -1574,7 +1522,7 @@ const publishRoomChunkSummaries = async (
   const eventIds = [...summariesByThread.values()].flatMap((summaries) =>
     summaries.map(({ eventId }) => eventId)
   );
-  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds);
+  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds, 'background');
   if (!isCacheStoreWriteLeaseCurrent(lease)) return;
   runThreadSummaryBatch(sessionId, roomId, () => {
     for (const [threadId, summaries] of summariesByThread) {

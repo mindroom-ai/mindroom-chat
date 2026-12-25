@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 import { waitForLoggedInShell } from '../helpers/auth';
 import { buildLoginPath } from '../env';
+import type { RecallWork, RecallWorkResult } from '../../src/app/search/recall.worker';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -103,6 +104,54 @@ const reloadOffline = async (context: BrowserContext, page: Page): Promise<void>
   await expectRoom(page);
 };
 
+test('the downloaded-history worker can first run offline after a cold install', async ({
+  baseURL,
+  context,
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await context.route('**/*', (route) =>
+    new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort()
+  );
+  await page.goto(buildLoginPath('http://127.0.0.1:1'));
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 120_000 })
+    .toBe(true);
+  const shell = await precached(page);
+  test.skip(!shell.includes('/index.html'), 'Needs a production build');
+
+  const workerPaths = shell.filter((path) => /^\/assets\/recall\.worker-[^/]+\.js$/.test(path));
+  expect(workerPaths).toHaveLength(1);
+  const workerPath = workerPaths[0]!;
+  expect(await keptAtRuntime(page)).not.toContain(workerPath);
+  await page.evaluate(() => caches.delete('mindroom-build-assets'));
+  await goOffline(context);
+
+  const result = await page.evaluate(async (url) => {
+    const worker = new Worker(url, { type: 'module' });
+    const send = (work: RecallWork) =>
+      new Promise<RecallWorkResult>((resolve, reject) => {
+        worker.onmessage = ({ data }: MessageEvent<RecallWorkResult>) => resolve(data);
+        worker.onerror = () => reject(new Error('Could not load the downloaded-history worker'));
+        worker.postMessage(work);
+      });
+    try {
+      const added = await send({
+        id: 1,
+        action: 'update',
+        removes: [],
+        puts: [{ key: 'sample', parts: [{ start: 0, text: 'offline garden checklist' }] }],
+      });
+      const found = await send({ id: 2, action: 'search', query: 'garden', titlesOnly: false });
+      return { added, found };
+    } finally {
+      worker.terminate();
+    }
+  }, workerPath);
+  expect(result.added).toEqual({ id: 1, admitted: ['sample'] });
+  expect(result.found).toMatchObject({ id: 2, ranks: [{ key: 'sample', start: 0 }] });
+});
+
 test(
   'a first visit precaches the signed-in start and keeps on-demand chunks once they load',
   { tag: '@webkit' },
@@ -139,7 +188,7 @@ test(
     expect(shell.some((path) => /^\/assets\/mindroom-logo-[^/]+\.png$/.test(path))).toBe(true);
     expect(
       shell.filter((path) =>
-        /^\/assets\/(?:emoji|EmojiBoard|katex|KaTeX_|RoomCall|ComputerScreen|thinking-mark)/.test(
+        /^\/assets\/(?:emoji-|EmojiBoard|katex|KaTeX_|RoomCall|ComputerScreen|thinking-mark)/.test(
           path
         )
       )

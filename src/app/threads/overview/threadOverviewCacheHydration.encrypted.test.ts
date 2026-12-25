@@ -9,7 +9,7 @@ import {
   applyThreadOverviewCachedMetadataUpdates,
   type ThreadOverviewCachedMetadataUpdate,
 } from './threadOverviewCacheMetadata';
-import type { CachedThreadEventPage } from '../../event-store/cache/db/cacheStoreEvents';
+import type { CachedThreadEventPage } from '../../event-store/cache/db/cacheStoreThreadReads';
 import {
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,

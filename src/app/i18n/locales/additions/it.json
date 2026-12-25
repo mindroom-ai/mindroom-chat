@@ -764,6 +764,7 @@
         "placeholder": "Cerca nelle impostazioni"
       },
       "scope": {
+        "accountDevice": "Il tuo account su questo dispositivo",
         "device": "Questo dispositivo",
         "account": "Il tuo account (tutti i dispositivi)",
         "roomPersonal": "Questa stanza, per te",
@@ -2000,6 +2001,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Impossibile controllare la crittografia di questa sessione. Riprova.",
+      "verifyFailed": "Impossibile verificare il dispositivo dell’agente. Riprova.",
+      "mismatch": "Il server di appartenenza indica una chiave diversa per questo dispositivo.",
+      "exportFailed": "Impossibile esportare le chiavi delle stanze. Riprova."
+    },
     "connectionsHost": {
       "saveServer": "Scegli e salva un server MindRoom attendibile per questo account su questo dispositivo prima di gestire le connessioni.",
       "chooseServer": "Scegli un server MindRoom per gestire le sue connessioni.",
@@ -4019,5 +4026,52 @@
     "previous": "Corrispondenza precedente",
     "next": "Corrispondenza successiva",
     "close": "Chiudi ricerca"
+  },
+  "recall": {
+    "title": "Cerca nella cronologia scaricata",
+    "description": "Trova vecchi messaggi e titoli delle discussioni nella ricerca. È inclusa solo la cronologia disponibile per questo account su questo dispositivo.",
+    "off": "Disattivata",
+    "keywords": "Parole chiave",
+    "meaning": "Parole chiave + significato",
+    "section": "Dalla tua cronologia",
+    "coverage": "Stanze indicizzate: {{rooms}} · Titoli dei thread: {{titles}} · Messaggi: {{passages}}",
+    "semanticCoverage": "Frammenti per la ricerca per significato: {{count}}",
+    "warming": "Ricerca nella cronologia scaricata",
+    "partial": "Alcuni messaggi meno recenti compaiono nei risultati di ricerca solo dopo aver scaricato la cronologia della stanza.",
+    "missingKeys": "Per alcuni messaggi mancano le chiavi di cifratura.",
+    "offline": "Visualizzazione della cronologia scaricata",
+    "noMatches": "Nessun risultato nella cronologia indicizzata",
+    "limited": "Ricerca nella cronologia limitata su questo dispositivo.",
+    "unavailable": "Ricerca per significato non disponibile. Sono mostrati i risultati per parole chiave.",
+    "paused": "Ricerca per significato in pausa. Sono mostrati i risultati per parole chiave.",
+    "changed": "Il fornitore di ricerca è cambiato. Controlla le impostazioni.",
+    "messageUnavailable": "Messaggio non disponibile.",
+    "related": "Correlato",
+    "settings": "Impostazioni di ricerca nella cronologia",
+    "download": "Includi più cronologia",
+    "admissionRoom": "Stanza per l’accesso",
+    "admissionDescription": "Se per accedere serve una stanza, scegline una a cui ti sei unito e in cui un agente annuncia questo server.",
+    "instanceAccess": "Accesso all’intera istanza",
+    "admissionUnavailable": "Stanza di accesso non disponibile",
+    "verifyRoom": "Verifica la cronologia per la ricerca",
+    "verifyRoomDescription": "Controlla sul server i messaggi precedenti solo di questa stanza.",
+    "roomDownload": "Scarica più cronologia per questa stanza",
+    "downloadDescription": "Scegli Tutte le stanze per estendere i download automatici. Usa le impostazioni offline di una stanza per scaricare messaggi più vecchi. I messaggi e i media occupano spazio. Scaricare tutti i media consuma più dati.",
+    "provider": "Fornitore di embedding",
+    "custom": "Endpoint personalizzato compatibile con OpenAI",
+    "endpoint": "URL di embedding",
+    "model": "Modello",
+    "dimensions": "Dimensioni (facoltative)",
+    "queryPrefix": "Prefisso della ricerca (letterale)",
+    "documentPrefix": "Prefisso dei messaggi (letterale)",
+    "key": "Chiave di accesso (facoltativa, solo in memoria)",
+    "keyExpired": "Quando riapri l’app, inserisci la chiave di accesso e autorizza di nuovo il fornitore.",
+    "looking": "Ricerca di server MindRoom…",
+    "test": "Prova con testo di esempio",
+    "approve": "Consenti la ricerca per significato",
+    "approved": "Autorizzato: {{destination}} · {{model}}",
+    "review": "Destinazione: {{destination}} · Modello: {{model}} · Fornitore: {{provider}} · Etichette: {{tags}}",
+    "noTags": "Nessuna dichiarata",
+    "disclosure": "Il test invia solo testo di esempio. Se acconsenti, questo account invierà alla destinazione indicata titoli e messaggi idonei scaricati e futuri (inclusi i messaggi diretti non cifrati) e le tue ricerche. I contenuti delle stanze cifrate restano sul dispositivo. I fornitori locali e ospitati possono avere pratiche di riservatezza diverse. Il fornitore potrebbe addebitarti costi."
   }
 }

@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect } from 'react';
 import { useSetAtom, useStore } from 'jotai';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
 import { CrossRoomThreadIndexFeature } from '../threads/cross-room/CrossRoomThreadIndexFeature';
+import { RecallFeature } from '../search/RecallFeature';
 import { ActivityRowsFeature } from '../activity/ActivityRowsFeature';
 import { ThreadTitlesFeature } from '../threads/summary/ThreadTitlesFeature';
 import { InviteNotifications } from '../notifications/InviteNotifications';
@@ -170,6 +171,7 @@ export function ClientNonUIFeatures() {
       <ActiveSpacePrefetchFeature />
       <DiscoverableMindroomAgentsFeature />
       <CrossRoomThreadIndexFeature />
+      <RecallFeature />
       <ActivityRowsFeature />
       <ThreadTitlesFeature />
       <JoinedRoomThreadListsFeature />

@@ -36,7 +36,7 @@ export type CommandPaletteListNote = {
 };
 
 export type CommandPaletteListSection = {
-  id: CommandPaletteSectionId;
+  id: CommandPaletteSectionId | 'history';
   title: string;
   items: CommandPaletteItem[];
   /** What to mark in each row that matched typed text, by row ID. */
@@ -50,6 +50,11 @@ export type CommandPaletteListSection = {
   /** Leading recently visited rows promoted above the rest while nothing is typed. */
   recentVisits?: { count: number; recentLabel: string; otherLabel: string };
 };
+
+export const countPaletteMatches = ({ id, items }: CommandPaletteListSection): number =>
+  items.filter(
+    (item) => item.kind !== 'search-page' && !(id === 'history' && item.kind === 'action')
+  ).length;
 
 type CommandPaletteListProps = {
   id: string;
@@ -195,24 +200,25 @@ const getDescriptionField = (
 };
 
 /**
- * `shown` with the parts that matched typed text marked. Text the row shows differently from the
- * field the search read, such as a name with its direction controls revealed, gets no marks:
- * the ranges are of the field.
+ * Mark the ranges only when `shown` is the text the search read. Titles revealed before this
+ * step may differ and get no marks. For Recall messages, reveal controls after taking slices
+ * at the original offsets, so the displayed expansion cannot displace the marks.
  */
-const markField = (shown: string, field: MarkedField | undefined): ReactNode => {
-  if (!field?.ranges?.length || field.text !== shown) return shown;
+const markField = (shown: string, field?: MarkedField, message = false): ReactNode => {
+  const display = message ? revealDirectionControls : (text: string) => text;
+  if (!field?.ranges?.length || field.text !== shown) return display(shown);
   const parts: ReactNode[] = [];
   let last = 0;
   field.ranges.forEach(([start, end]) => {
-    if (start > last) parts.push(shown.slice(last, start));
+    if (start > last) parts.push(display(shown.slice(last, start)));
     parts.push(
-      <mark key={start} className={css.TitleMatch} data-match="">
-        {shown.slice(start, end)}
+      <mark key={start} className={message ? css.Match : css.TitleMatch} data-match="">
+        {display(shown.slice(start, end))}
       </mark>
     );
     last = end;
   });
-  if (last < shown.length) parts.push(shown.slice(last));
+  if (last < shown.length) parts.push(display(shown.slice(last)));
   return parts;
 };
 
@@ -263,27 +269,34 @@ function MessageRowText({ item }: { item: CommandPaletteMessageItem }) {
     item.threadName === undefined
       ? undefined
       : item.threadName || t('commandPalette.messageSearch.thread');
+  const location = (
+    <span className={css.RowPlace}>
+      <bdi>{revealDirectionControls(item.roomName)}</bdi>
+      {thread !== undefined && (
+        <>
+          {' '}
+          › <bdi>{revealDirectionControls(thread)}</bdi>
+        </>
+      )}
+    </span>
+  );
+  const namedThread = !!item.threadName;
   return (
     <span className={css.RowText}>
       <span className={css.RowHeading}>
         <span className={css.RowTitle} {...ownDirectionLine}>
           {item.senderName}
         </span>
-        {/* Room, then thread, in the interface's order; each name keeps its own direction. */}
-        <span className={css.RowPlace}>
-          <bdi>{revealDirectionControls(item.roomName)}</bdi>
-          {thread !== undefined && (
-            <>
-              {' '}
-              › <bdi>{thread}</bdi>
-            </>
-          )}
-        </span>
+        {!namedThread && location}
+        {item.related && <span className={css.Tag}>{t('recall.related')}</span>}
         <MessageTime timestamp={item.timestamp} />
       </span>
       <span className={css.RowDescription} {...ownDirectionLine}>
-        {markMatches(revealDirectionControls(item.snippet), item.highlights)}
+        {item.ranges
+          ? markField(item.snippet, { text: item.snippet, ranges: item.ranges }, true)
+          : markMatches(revealDirectionControls(item.snippet), item.highlights)}
       </span>
+      {namedThread && location}
     </span>
   );
 }
@@ -407,7 +420,7 @@ export function CommandPaletteList({
   return (
     <div id={id} role="listbox" aria-label={label}>
       {sections.map((section) => {
-        const count = section.items.filter((item) => item.kind !== 'search-page').length;
+        const count = countPaletteMatches(section);
         const recentVisits =
           section.recentVisits && section.recentVisits.count > 0 ? section.recentVisits : undefined;
         const recentSubgroupId = `${id}-${section.id}-recent`;

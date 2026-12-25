@@ -15,6 +15,7 @@
  * version does not change and older readers ignore it.
  */
 
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { readMetaRecord, readMetaRecords, updateMetaRecord } from './cacheStoreMeta';
 import { buildMetaKey, ROOM_SCOPE, type CachedMetaRecord } from './cacheStoreSchema';
 
@@ -34,6 +35,7 @@ export const markRoomTailDiscontinuity = async (
   roomId: string,
   marker: TailDiscontinuityMarker
 ): Promise<TailDiscontinuityMarker> => {
+  let opened = false;
   const durableMarker = await updateMetaRecord(sessionId, roomId, ROOM_SCOPE, (existing, store) => {
     const existingMarker = existing?.tailDiscontinuity;
     if (existingMarker && existingMarker.markedAt > marker.markedAt) {
@@ -57,11 +59,13 @@ export const markRoomTailDiscontinuity = async (
           updatedAt: Date.now(),
           tailDiscontinuity: nextMarker,
         };
+    opened = !existingMarker;
     store.put(nextMeta);
     return nextMarker;
   });
 
   if (!durableMarker) throw new Error('Tail-discontinuity marker was not committed.');
+  if (opened) notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged: true });
   return durableMarker;
 };
 
@@ -75,7 +79,8 @@ export const clearRoomTailDiscontinuity = async (
   roomId: string,
   expectedGeneration?: string
 ): Promise<boolean> => {
-  return updateMetaRecord(sessionId, roomId, ROOM_SCOPE, (existing, store) => {
+  let removed = false;
+  const cleared = await updateMetaRecord(sessionId, roomId, ROOM_SCOPE, (existing, store) => {
     if (!existing?.tailDiscontinuity) return true;
     if (
       expectedGeneration &&
@@ -84,9 +89,13 @@ export const clearRoomTailDiscontinuity = async (
       return false;
     }
     const { tailDiscontinuity: _drop, ...rest } = existing;
+    removed = true;
     store.put({ ...rest, updatedAt: Date.now() } satisfies CachedMetaRecord);
     return true;
   });
+  if (cleared && removed)
+    notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged: true });
+  return cleared;
 };
 
 /** Advance a marker only when it still belongs to the running generation. */

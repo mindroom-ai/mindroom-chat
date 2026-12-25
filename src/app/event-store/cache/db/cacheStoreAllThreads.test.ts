@@ -31,12 +31,10 @@ import {
   subscribeCacheStoreRevocation,
 } from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
-import {
-  deleteRoomEventsFromCache,
-  loadCachedThreadEvent,
-  saveRoomEventsToCache,
-  saveThreadEventsToCache,
-} from './cacheStoreEvents';
+import { deleteRoomEventsFromCache } from './cacheStoreDeletes';
+import { loadCachedThreadEvent } from './cacheStoreThreadReads';
+import { enqueueCacheWork } from './cacheScheduler';
+import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import {
   buildMetaKey,
@@ -49,6 +47,7 @@ import {
 } from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { loadCachedThreadSnapshot } from '../eventRepository';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 
 vi.mock('./cacheStoreLegacyWipe', () => ({ performLegacyDbWipe: vi.fn(async () => undefined) }));
 
@@ -301,8 +300,6 @@ describe('All threads checkpoint', () => {
       sessionId: SESSION,
       roomId: ORCHARD,
       threadId: row.id,
-      limit: 20,
-      maxPages: 1,
     });
     expect(snapshot?.events.map((event) => event.event_id)).toEqual(['$reply', '$edit']);
     await vi.waitFor(async () => {
@@ -544,6 +541,84 @@ it.each([6, 8])(
     }
   }
 );
+
+// A delete does not wait for a scan. The checkpoint saves behind the scan start after it.
+const deleteDuringScan = async (eventId: string) => {
+  await openCacheStore(SESSION);
+  const scan = deferred<void>();
+  const running = enqueueCacheWork(SESSION, 'background', () => scan.promise);
+  const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, [eventId]);
+  await new Promise((resolve) => setImmediate(resolve));
+  return {
+    finishScan: async () => {
+      scan.resolve();
+      await Promise.all([running, deleted]);
+    },
+  };
+};
+
+it('saves a discovery made after a delete during a scan, without the deleted event', async () => {
+  const { finishScan } = await deleteDuringScan('$reaction');
+  const owner = pointerFact('$gate', false);
+  const kept = { ...owner, waitingIds: ['$question'] };
+  const saved = save(ORCHARD, fact('$bench'), { ...owner, waitingIds: ['$reaction', '$question'] });
+  await finishScan();
+  expect(await saved).toEqual(new Map([['$gate', kept]]));
+  expect(await stored('$bench')).toEqual(fact('$bench'));
+  expect(await stored()).toEqual(kept);
+});
+
+it('keeps the promotion of a standalone message after an unrelated delete during a scan', async () => {
+  const standalone = fact('$gate', false);
+  await save(ORCHARD, standalone);
+  const { finishScan } = await deleteDuringScan('$unrelated');
+  // Compact tries insert-only first, then promotes the row it found with the same lease.
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const promoted = saveAllThreadsFacts(lease, changes(fact())).then(
+    (conflicts) =>
+      conflicts &&
+      saveAllThreadsFacts(
+        lease,
+        new Map([['$gate', { before: conflicts.get('$gate'), next: fact() }]])
+      )
+  );
+  await finishScan();
+  expect(await promoted).toEqual(new Map());
+  expect(await stored()).toEqual(fact());
+});
+
+it.each([
+  ['batches of thread saves', false],
+  ['rooms of one batch of thread saves', true],
+])('restores the newest checkpoint before the %s queued ahead of it', async (_, oneBatch) => {
+  let committed = 0;
+  const backlog: Promise<void>[] = [];
+  for (let i = 0; i < 20; i++) {
+    const roomId = oneBatch ? `!garden${i}:example.org` : GARDEN;
+    const root = { event_id: `$bed${i}`, origin_server_ts: i };
+    backlog.push(
+      saveThreadEventsToCache(SESSION, roomId, root.event_id, [], root).then(() => {
+        committed += 1;
+      })
+    );
+    // A batch ends in the microtask after its first save.
+    // eslint-disable-next-line no-await-in-loop
+    if (!oneBatch) await Promise.resolve();
+  }
+  await Promise.resolve();
+  const lease = captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM);
+  const location = { scrollTop: 40, anchors: [] };
+  const checkpoint = [
+    save(ORCHARD, fact()),
+    saveAllThreadsLocation(lease, { ...location, scrollTop: 20 }),
+    saveAllThreadsLocation(lease, location),
+  ];
+  const restored = await load(ORCHARD);
+  expect(committed).toBeLessThan(backlog.length);
+  expect(restored).toMatchObject({ facts: new Map([[ORCHARD, [fact()]]]), location });
+  expect(await Promise.all(checkpoint)).toEqual([new Map(), true, true]);
+  await Promise.all(backlog);
+});
 
 it('retains unseen discoveries and accounts for summary-only rooms in the eviction budget', async () => {
   await save(ORCHARD, fact());

@@ -1,4 +1,4 @@
-import { isTag, isText, type ChildNode } from 'domhandler';
+import type { ChildNode } from 'domhandler';
 import {
   EventType,
   MsgType,
@@ -15,17 +15,13 @@ import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuesti
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent } from '../../matrix/protocol/longText';
 import { sanitizeContentForSender } from '../../matrix/protocol/untrustedContent';
-import {
-  getReplySlot,
-  parseRenderedHtml,
-  prepareAgentReplyDom,
-} from '../../messages/agent-run/replyDom';
+import { parseRenderedHtml, prepareAgentReplyDom } from '../../messages/agent-run/replyDom';
 import { stripTrailingRunErrorText } from '../../messages/agent-run/runErrorHtml';
 import {
   canvasFindCaption,
   type CanvasFindTitle,
 } from '../../messages/canvas/canvasPlacementSlots';
-import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
+import { walkMessageProse } from '../../messages/agent-run/visibleMessageProse';
 import { projectChronologicalMessageDom } from '../../messages/html/chronologicalMessageDom';
 import { hasRoomMention } from '../../messages/html/roomMentions';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
@@ -89,36 +85,24 @@ const projectHtmlText = (
     projection.add(text, false);
     projection.blockBreak();
   };
-  const read = (nodes: readonly ChildNode[], preserve = false, toolBlocks = !!agentReply) => {
-    for (const node of nodes) {
-      if (isText(node)) projection.add(node.data, preserve);
-      if (!isTag(node)) continue;
-      const slot = getReplySlot(node);
-      if (slot) {
-        if (slot.kind === 'canvas') {
-          const title = remaining?.get(slot.eventId);
-          remaining?.delete(slot.eventId);
-          addBlock(title ? canvasFindCaption(title, slot.label) : slot.label);
-        } else if (slot.kind === 'questionCard' && agentReply?.questionText) {
-          addBlock(agentReply.questionText);
-        }
-        continue;
+  walkMessageProse(dom, !!agentReply, false, {
+    text: (text, preserve) => projection.add(text, preserve),
+    slot: (slot) => {
+      if (slot.kind === 'canvas') {
+        const title = remaining?.get(slot.eventId);
+        remaining?.delete(slot.eventId);
+        addBlock(title ? canvasFindCaption(title, slot.label) : slot.label);
+      } else if (slot.kind === 'questionCard' && agentReply?.questionText) {
+        addBlock(agentReply.questionText);
       }
+    },
+    element: (node, preserve, children) => {
       const block = isFindBlock(node.name);
       if (block) projection.blockBreak();
-      const children = toolBlocks
-        ? takeLeadingToolRefs(node, (marker) => parseToolBlockMarker(marker) !== undefined)
-        : node.children;
-      // Lists, quotes and other custom blocks render their interior with the base parser.
-      read(
-        children,
-        findPreservesWhitespace(node.name, preserve, inlineWhiteSpace(node.attribs.style)),
-        toolBlocks && (node.name === 'div' || node.name === 'details')
-      );
+      children(findPreservesWhitespace(node.name, preserve, inlineWhiteSpace(node.attribs.style)));
       if (block) projection.blockBreak();
-    }
-  };
-  read(dom);
+    },
+  });
   // A live answer may draw a slot before its link is written to Matrix.
   remaining?.forEach(([title]) => addBlock(title));
   return projection.text();

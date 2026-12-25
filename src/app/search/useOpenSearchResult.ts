@@ -10,11 +10,18 @@ export const useOpenSearchResult = () => {
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
 
   return useCallback(
-    async (roomId: string, target: SearchResultOpenTarget) => {
+    async (
+      roomId: string,
+      target: SearchResultOpenTarget,
+      options?: { knownTarget?: boolean; authorize?: () => boolean }
+    ) => {
+      if (options?.authorize && !options.authorize()) return false;
       const { mainEventId: id } = target;
-      const resolved = target.threadRootId
-        ? target
-        : await fetchSearchHitThread(client, roomId, id).catch(() => null);
+      const resolved =
+        options?.knownTarget || target.threadRootId
+          ? target
+          : await fetchSearchHitThread(client, roomId, id).catch(() => null);
+      if (options?.authorize && !options.authorize()) return false;
       if (resolved?.threadRootId) {
         navigateRoomThread(
           roomId,
@@ -23,6 +30,7 @@ export const useOpenSearchResult = () => {
           revealHomeRoomOptions
         );
       } else navigateRoom(roomId, id, revealHomeRoomOptions);
+      return true;
     },
     [client, navigateRoom, navigateRoomThread]
   );
