@@ -14,7 +14,10 @@ import {
   loadRoomTailDiscontinuity,
 } from '../cache/db';
 import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
+import { isOtherRoomEvent } from '../cache/db/cacheStoreNormalize';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
+import { readExactRecallEvidence } from '../cache/recallRepository';
+import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
 import {
@@ -175,6 +178,21 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             recallObservation: observed.forEvents(chunk) ?? null,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
+          if (page) {
+            const candidates = collectExplicitRedactedEventIds(
+              chunk.filter((event) => !isOtherRoomEvent(event, room.roomId))
+            );
+            if (candidates.size) {
+              const evidence = await readExactRecallEvidence(sessionId, room.roomId, [
+                ...candidates,
+              ]);
+              if (!evidence) throw new Error('History cache unavailable');
+              // Only the durable markers authorize taking redactions on the current room.
+              if (isCacheStoreWriteLeaseCurrent(writeLease) && mx.getRoom(room.roomId) === room) {
+                evidence.redacted.forEach((id) => room.redactedBundledEdits.add(id));
+              }
+            }
+          }
           onCommitted(page?.events);
         } catch {
           return 'continuation-deferred';
