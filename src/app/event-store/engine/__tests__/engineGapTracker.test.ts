@@ -610,6 +610,10 @@ describe('new joined rooms from SDK sync', () => {
   const missed = message('$missed', 3);
   const live = message('$live', 4);
   const joined = (...events: (typeof live)[]) => ({
+    summary: {},
+    ephemeral: { events: [] },
+    account_data: { events: [] },
+    unread_notifications: {},
     state: {
       events: [
         {
@@ -634,7 +638,12 @@ describe('new joined rooms from SDK sync', () => {
       vi.spyOn(store, 'getSavedSync').mockResolvedValue({
         accountData: [],
         nextBatch: 'saved',
-        roomsData: { join: saved === 'with-room' ? { [roomId]: joined(before) } : {} },
+        roomsData: {
+          join: saved === 'with-room' ? { [roomId]: joined(before) } : {},
+          invite: {},
+          leave: {},
+          knock: {},
+        },
       });
     }
     const requests: URL[] = [];

@@ -1,19 +1,9 @@
 /**
  * ISSUE-207 P3.2: engine gap tracker.
  *
- * Two live signals converge here:
- *
- *   1. `RoomEvent.TimelineReset` on the room's unfiltered timelineSet
- *      — the SDK's way of saying "your last sync token wasn't good
- *      enough; I discarded the tail and started fresh from a newer
- *      state, so events between then and now are gone". The tracker
- *      durably marks the room as tail-discontinuous in the cache (so
- *      the fill survives a page reload) and enqueues a `limited-sync`
- *      gap-fill job. This marker is the sole gap-detection signal.
- *   2. `ClientEvent.Sync → PREPARED` on the initial cold start —
- *      startup jobs are enqueued only for joined rooms whose durable
- *      tail-discontinuity markers survived a previous session, so an
- *      unfinished fill resumes after a restart.
+ * A limited sync can reset an existing room's unfiltered timeline or install the first
+ * live timeline of a room not in the SDK store. Both can leave a gap against cached history.
+ * The durable tail-discontinuity marker lets a later startup resume any unfinished fill.
  *
  * The tracker only MARKS and ENQUEUES. Executing the fill is the
  * gap-fill executor's job; it supersedes stale work by the marker's
@@ -21,7 +11,7 @@
  * AC13 evidence handle.
  */
 
-import type { EventTimelineSet, MatrixClient, Room } from 'matrix-js-sdk';
+import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Direction } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cache/cacheProbe';
 import {
@@ -69,6 +59,8 @@ export type EngineGapTracker = {
     timelineSet: EventTimelineSet | undefined,
     resetAllTimelines?: boolean
   ): void;
+  handleNewJoinedRoom(room: Room, events: readonly MatrixEvent[]): void;
+  handleRoomStored(room: Room): void;
   handleSyncPrepared(): Promise<void>;
   stop(): void;
 };
@@ -105,6 +97,8 @@ type PendingGapMark = {
     overlapEventIds?: string[];
   };
   overlapPromise?: Promise<string[] | undefined>;
+  /** If present, this new timeline still needs a continuity check against the cached tail. */
+  liveEventIds?: ReadonlySet<string | undefined>;
   failureCount: number;
   reported: boolean;
   retryTimer?: ReturnType<typeof globalThis.setTimeout>;
@@ -145,8 +139,7 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
     console.error('[MindRoom gap tracker] Retrying an undurable timeline gap.', normalizedError);
   };
 
-  // A room whose cache was cleared meanwhile has no hole left to record: its cache starts again.
-  const dropClearedPendingMark = (roomId: string, pending: PendingGapMark): void => {
+  const dropPendingMark = (roomId: string, pending: PendingGapMark): void => {
     if (stopped || pendingMarks.get(roomId) !== pending) return;
     if (pending.retryTimer) globalThis.clearTimeout(pending.retryTimer);
     pendingMarks.delete(roomId);
@@ -157,7 +150,8 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
   const isPendingActive = (roomId: string, pending: PendingGapMark): boolean => {
     if (stopped) return false;
     if (!isCacheStoreWriteLeaseCurrent(pending.writeLease)) {
-      dropClearedPendingMark(roomId, pending);
+      // A cleared room starts with an empty cache, so it no longer has a gap to record.
+      dropPendingMark(roomId, pending);
       return false;
     }
     return pendingMarks.get(roomId) === pending;
@@ -192,6 +186,15 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
 
         const overlapEventIds = await captureOverlap(roomId, pending);
         if (!isPendingActive(roomId, pending)) continue;
+        const liveEventIds = pending.liveEventIds;
+        if (
+          liveEventIds &&
+          overlapEventIds &&
+          (overlapEventIds.length === 0 || overlapEventIds.some((id) => liveEventIds.has(id)))
+        ) {
+          dropPendingMark(roomId, pending);
+          continue;
+        }
 
         try {
           const durableMarker = await markDiscontinuity(options.sessionId, roomId, {
@@ -246,6 +249,11 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
     // rebuild); those are not gap events.
     if (timelineSet !== room.getUnfilteredTimelineSet()) return;
 
+    holdGap(room);
+  };
+
+  const holdGap = (room: Room, newTimeline?: readonly MatrixEvent[]) => {
+    if (stopped) return;
     const prevBatch = room.getLiveTimeline().getPaginationToken(Direction.Backward);
     const markedAt = now();
     const marker = { markedAt, prevBatch };
@@ -253,10 +261,7 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
 
     const previous = pendingMarks.get(room.roomId);
     if (previous?.retryTimer) globalThis.clearTimeout(previous.retryTimer);
-    const overlapPromise =
-      previous && isCacheStoreWriteLeaseCurrent(previous.writeLease)
-        ? previous.overlapPromise
-        : undefined;
+    const previousIsCurrent = previous && isCacheStoreWriteLeaseCurrent(previous.writeLease);
     pendingMarks.set(room.roomId, {
       releaseUnsavedGap: holdUnsavedRoomCacheGap(options.sessionId, room.roomId),
       writeLease: captureCacheStoreWriteLease(options.sessionId, room.roomId),
@@ -265,12 +270,24 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
         generation,
         nextToken: prevBatch,
       },
-      overlapPromise,
+      overlapPromise: previousIsCurrent ? previous.overlapPromise : undefined,
+      // A pending reset is already a confirmed gap, so do not waive it on overlap.
+      liveEventIds:
+        newTimeline && (!previousIsCurrent || previous.liveEventIds)
+          ? new Set(newTimeline.map((event) => event.getId()))
+          : undefined,
       failureCount: 0,
       reported: false,
     });
     previous?.releaseUnsavedGap();
-    enqueueMarkWork(room.roomId);
+    if (newTimeline) markQueue.delete(room.roomId);
+    else enqueueMarkWork(room.roomId);
+  };
+
+  // Hold before the SDK emits any timeline events, but don't start a fill until the room is stored.
+  const handleNewJoinedRoom = (room: Room, events: readonly MatrixEvent[]) => holdGap(room, events);
+  const handleRoomStored = (room: Room) => {
+    if (pendingMarks.has(room.roomId)) enqueueMarkWork(room.roomId);
   };
 
   const handleSyncPrepared = async () => {
@@ -304,6 +321,8 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
 
   return {
     handleTimelineReset,
+    handleNewJoinedRoom,
+    handleRoomStored,
     handleSyncPrepared,
     stop,
   };

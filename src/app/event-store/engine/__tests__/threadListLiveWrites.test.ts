@@ -133,6 +133,8 @@ describe('engine live writes and the SDK thread lists', () => {
   ) => {
     const gapTracker = {
       handleTimelineReset: vi.fn(),
+      handleNewJoinedRoom: () => undefined,
+      handleRoomStored: () => undefined,
       handleSyncPrepared: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn(),
     } as unknown as EngineGapTracker;

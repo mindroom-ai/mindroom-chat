@@ -38,21 +38,24 @@ index 21f5e57..ddac792 100644
      /**
       * If this is an OAuth2-native session (as per MSC2965/MSC3861), the OAuth client ID this
       * application is registered with the delegated auth server under.
-@@ -785,6 +790,8 @@ export declare enum ClientEvent {
+@@ -785,6 +790,10 @@ export declare enum ClientEvent {
       * ```
       */
      DeleteRoom = "deleteRoom",
 +    /** Wire timeline evidence from a freshly received joined room, after its state is applied. */
 +    SyncTimeline = "sync.timeline",
++    /** A joined room's first live sync timeline, before any timeline events are emitted. */
++    NewJoinedRoomTimeline = "sync.newJoinedRoomTimeline",
      SyncUnexpectedError = "sync.unexpectedError",
      /**
       * Fires when the client .well-known info is fetched.
-@@ -812,7 +819,9 @@ export type ClientEventHandlerMap = {
+@@ -812,7 +819,10 @@ export type ClientEventHandlerMap = {
      [ClientEvent.AccountData]: (event: MatrixEvent, lastEvent?: MatrixEvent) => void;
      [ClientEvent.Room]: (room: Room) => void;
      [ClientEvent.DeleteRoom]: (roomId: string) => void;
 -    [ClientEvent.SyncUnexpectedError]: (error: Error) => void;
 +    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Partial<IEvent>[]) => void;
++    [ClientEvent.NewJoinedRoomTimeline]: (room: Room, events: readonly MatrixEvent[]) => void;
 +    /** `fromCache`: the error was thrown while the saved sync was replayed. */
 +    [ClientEvent.SyncUnexpectedError]: (error: Error, fromCache?: boolean) => void;
      [ClientEvent.ClientWellKnown]: (data: IClientWellKnown) => void;
@@ -158,11 +161,12 @@ index b99360d..3ca84c7 100644
  const TURN_CHECK_INTERVAL = 10 * 60 * 1000; // poll for turn credentials every 10 minutes
  
  export let PendingEventOrdering = /*#__PURE__*/function (PendingEventOrdering) {
-@@ -302,6 +304,7 @@ export let ClientEvent = /*#__PURE__*/function (ClientEvent) {
+@@ -302,6 +304,8 @@ export let ClientEvent = /*#__PURE__*/function (ClientEvent) {
     * ```
     */
    ClientEvent["DeleteRoom"] = "deleteRoom";
 +  ClientEvent["SyncTimeline"] = "sync.timeline";
++  ClientEvent["NewJoinedRoomTimeline"] = "sync.newJoinedRoomTimeline";
    ClientEvent["SyncUnexpectedError"] = "sync.unexpectedError";
    /**
     * Fires when the client .well-known info is fetched.
@@ -6484,6 +6488,18 @@ index 0df3e63..af8e954 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
+@@ -1142,8 +1298,11 @@
+       if (joinObj.isBrandNewRoom) {
+         // set the back-pagination token. Do this *before* adding any
+         // events so that clients can start back-paginating.
+         if (joinObj.timeline.prev_batch !== null) {
+           room.getLiveTimeline().setPaginationToken(joinObj.timeline.prev_batch, EventTimeline.BACKWARDS);
+         }
++        if (!syncEventData.fromCache && !this.stopped) {
++          client.emit(ClientEvent.NewJoinedRoomTimeline, room, timelineEvents);
++        }
+       } else if (joinObj.timeline.limited) {
+         let limited = true;
 @@ -1160,9 +1316,12 @@ export class SyncApi {
          // which we'll try to paginate but not get any new events (which
          // will stop us linking the empty timeline into the chain).
@@ -6689,21 +6705,24 @@ index 693c291..3814a74 100644
      /**
       * If this is an OAuth2-native session (as per MSC2965/MSC3861), the OAuth client ID this
       * application is registered with the delegated auth server under.
-@@ -1109,6 +1117,8 @@ export enum ClientEvent {
+@@ -1109,6 +1117,10 @@ export enum ClientEvent {
       * ```
       */
      DeleteRoom = "deleteRoom",
 +    /** Wire timeline evidence from a freshly received joined room, after its state is applied. */
 +    SyncTimeline = "sync.timeline",
++    /** A joined room's first live sync timeline, before any timeline events are emitted. */
++    NewJoinedRoomTimeline = "sync.newJoinedRoomTimeline",
      SyncUnexpectedError = "sync.unexpectedError",
      /**
       * Fires when the client .well-known info is fetched.
-@@ -1186,7 +1196,9 @@ export type ClientEventHandlerMap = {
+@@ -1186,7 +1196,10 @@ export type ClientEventHandlerMap = {
      [ClientEvent.AccountData]: (event: MatrixEvent, lastEvent?: MatrixEvent) => void;
      [ClientEvent.Room]: (room: Room) => void;
      [ClientEvent.DeleteRoom]: (roomId: string) => void;
 -    [ClientEvent.SyncUnexpectedError]: (error: Error) => void;
 +    [ClientEvent.SyncTimeline]: (room: Room, events: readonly Partial<IEvent>[]) => void;
++    [ClientEvent.NewJoinedRoomTimeline]: (room: Room, events: readonly MatrixEvent[]) => void;
 +    /** `fromCache`: the error was thrown while the saved sync was replayed. */
 +    [ClientEvent.SyncUnexpectedError]: (error: Error, fromCache?: boolean) => void;
      [ClientEvent.ClientWellKnown]: (data: IClientWellKnown) => void;
@@ -12653,6 +12672,18 @@ index 5213a32..7be11cc 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
+@@ -1354,8 +1522,11 @@
+                 if (joinObj.isBrandNewRoom) {
+                     // set the back-pagination token. Do this *before* adding any
+                     // events so that clients can start back-paginating.
+                     if (joinObj.timeline.prev_batch !== null) {
+                         room.getLiveTimeline().setPaginationToken(joinObj.timeline.prev_batch, EventTimeline.BACKWARDS);
+                     }
++                    if (!syncEventData.fromCache && !this.stopped) {
++                        client.emit(ClientEvent.NewJoinedRoomTimeline, room, timelineEvents);
++                    }
+                 } else if (joinObj.timeline.limited) {
+                     let limited = true;
 @@ -1372,9 +1540,15 @@ export class SyncApi {
                      // which we'll try to paginate but not get any new events (which
                      // will stop us linking the empty timeline into the chain).
