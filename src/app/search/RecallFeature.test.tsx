@@ -148,7 +148,7 @@ it('does not revive an unopened reply’s redacted synced edit after Find anythi
     expect(room.getThread(threadId)).toBeNull();
     const before = runtime;
 
-    // Gap recovery commits the redaction without sending it through the SDK’s live timeline.
+    // History persistence takes the redaction without sending it through the live timeline.
     await act(async () => {
       await persist([
         {
@@ -159,7 +159,7 @@ it('does not revive an unopened reply’s redacted synced edit after Find anythi
         },
       ]);
     });
-    expect(getSyncedEdit('$reply', mx)?.getId()).toBe(gone.event_id);
+    expect(getSyncedEdit('$reply', mx)).toBeUndefined();
     expect((await readExactRecallEvidence(sessionId, roomId, [gone.event_id]))?.redacted).toEqual(
       new Set([gone.event_id])
     );

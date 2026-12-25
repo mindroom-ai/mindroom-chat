@@ -70,6 +70,7 @@ import {
 } from '../threads/threadSummaryState';
 import { countCacheProbe } from './cacheProbe';
 import {
+  collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
   collectKnownRedactedEventIds,
   compareEventRevisions,
@@ -1456,9 +1457,19 @@ export const persistRoomChunkWithPreferLive = async ({
   });
   await resolve(observed.map(({ targetId }) => targetId));
   // Only relations in the chunk or its pending retries add new durable retry work.
+  // A durable redaction can prevent a bundled edit from materializing. The wire
+  // bundle still identifies its owner, so stop retrying that resolved redaction.
+  const embeddedIds = collectEmbeddedRelationEventIds(chunk);
   const unresolved = Object.fromEntries(
     observed.flatMap(({ id, targetId }) => {
-      if (!id || bundled.has(targetId)) return [];
+      if (
+        !id ||
+        bundled.has(targetId) ||
+        (embeddedIds.has(targetId) &&
+          byId.get(id)?.isRedaction() &&
+          isKnownRedactedEventId(room, targetId))
+      )
+        return [];
       const target = byId.get(targetId);
       // A thread-only root can mend this view but cannot absorb the room's edit row yet.
       const canRepairInRoom = canWriteRoomEvent(targetId);
