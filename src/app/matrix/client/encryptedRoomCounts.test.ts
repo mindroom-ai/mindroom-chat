@@ -18,7 +18,7 @@ import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
-import { roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
+import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
@@ -249,6 +249,18 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
     stopCounts.push(keepEncryptedRoomCounts(mx));
   }
 
+  const deliverSync = async (response: unknown) => {
+    const waiting = waitingSyncs.shift();
+    if (waiting) waiting(json(response));
+    else pendingSyncs.push(response);
+    await settle();
+  };
+  const deliverPushRules = (content: unknown) =>
+    deliverSync({
+      next_batch: `batch-${++batch}`,
+      account_data: { events: [{ type: 'm.push_rules', content }] },
+    });
+
   /**
    * Answers the client's next /sync with these events of the room; `limited` when the server left
    * out older ones, `counts` the server's unread counts (main timeline and threads) when it sends them.
@@ -288,10 +300,7 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
         },
       },
     };
-    const waiting = waitingSyncs.shift();
-    if (waiting) waiting(json(response));
-    else pendingSyncs.push(response);
-    await settle();
+    await deliverSync(response);
   };
 
   void mx.startClient({ threadSupport: true });
@@ -326,7 +335,17 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
   /** Events the server holds that no sync brought, as after a gap. */
   const serverHolds = (events: IEvent[]) =>
     events.forEach((event) => serverEvents.set(event.event_id, event));
-  return { mx, deliver, serverHolds, room, find, decrypt, threadCount, totalCount };
+  return {
+    mx,
+    deliver,
+    deliverPushRules,
+    serverHolds,
+    room,
+    find,
+    decrypt,
+    threadCount,
+    totalCount,
+  };
 };
 
 /** The reader opened the thread and read the reply's start. */
@@ -1432,6 +1451,22 @@ const holdRelationsPage = ({ fetchPage }: Awaited<ReturnType<typeof unreadGap>>)
   return complete;
 };
 
+// Hold just this Retry-After timer, without changing the SDK's sync or the other test timers.
+const holdRetryDelay = (ms: number) => {
+  const timeout = globalThis.setTimeout;
+  const resume: (() => void)[] = [];
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    if (delay !== ms) return timeout(callback, delay, ...args);
+    const handle = timeout(() => undefined, delay);
+    resume.push(() => {
+      clearTimeout(handle);
+      callback(...args);
+    });
+    return handle;
+  });
+  return resume;
+};
+
 describe('unloaded encrypted thread mentions', () => {
   afterEach(() => {
     clearThreadReceiptTargets(ME);
@@ -1684,6 +1719,28 @@ describe('unloaded encrypted thread mentions', () => {
     }
   );
 
+  it('clears a detached mention when its ordinary replacement decrypts later', async () => {
+    const f = await unreadGap();
+    const edit = encrypted('$edit', AGENT, 20, editsReply);
+    f.hidden.unsigned = { 'm.relations': { 'm.replace': edit } };
+    f.fetchPage.mockResolvedValue({ chunk: [f.hidden] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === REPLY) await f.decrypt(copy, earlierMention);
+      if (copy.getId() === '$edit') await f.decrypt(copy, undefined);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    const copyOf = (id: string) =>
+      f.decryptCopy.mock.calls.find(([event]) => event.getId() === id)![0];
+    expect(copyOf(REPLY).getPushActions()?.tweaks?.highlight).toBe(true);
+    expect(copyOf('$edit').isDecryptionFailure()).toBe(true);
+
+    await f.decrypt(copyOf('$edit'), ordinaryEdit(false));
+    expect(copyOf(REPLY).getContent().body).toBe(regularReply.body);
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+    expect(f.highlight()).toBe(0);
+  });
+
   it('retains at most one pending copy when a later page fails and retries', async () => {
     const f = await unreadGap();
     const waiting = new Set<MatrixEvent>();
@@ -1719,7 +1776,7 @@ describe('unloaded encrypted thread mentions', () => {
     const waits: number[] = [];
     const timeout = globalThis.setTimeout;
     vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
-      if (delay === 1000 || delay === 2000 || delay === 4000) {
+      if (delay !== undefined && [1000, 2000, 4000, 8000].includes(delay)) {
         waits.push(delay);
         return timeout(callback, 10, ...args);
       }
@@ -1748,6 +1805,29 @@ describe('unloaded encrypted thread mentions', () => {
     await f.start();
     expect(f.highlight()).toBe(0);
     expect(f.fetchPage).not.toHaveBeenCalled();
+  });
+
+  it('does not retry after a push-rules-only sync mutes the room', async () => {
+    const f = await unreadGap();
+    const delay = 1379;
+    const resume = holdRetryDelay(delay);
+    f.fetchPage
+      .mockRejectedValueOnce(
+        new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: delay }, 429)
+      )
+      .mockResolvedValue({ chunk: [] });
+    await f.start();
+    await vi.waitFor(() => expect(resume).toHaveLength(1));
+    expect(f.fetchPage).toHaveBeenCalledOnce();
+
+    const rule = { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) };
+    await f.deliverPushRules({
+      global: { ...pushRules.global, override: [rule, ...pushRules.global.override] },
+    });
+    expect(isRoomMuted(f.mx.pushRules, ROOM)).toBe(true);
+    resume[0]!();
+    await settle();
+    expect(f.fetchPage).toHaveBeenCalledOnce();
   });
 
   it('uses one request across streaming edits, then one more after a room timeline reset', async () => {
@@ -1790,6 +1870,37 @@ describe('unloaded encrypted thread mentions', () => {
     await settle();
     expect(f.fetchPage).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(3), 2000);
+  });
+
+  it('holds the client queue on a rate limit that exhausts the failing thread', async () => {
+    const f = await unreadGap();
+    const delay = 1379;
+    const resume = holdRetryDelay(delay);
+    const second = '$second';
+    let tries = 0;
+    f.fetchPage.mockImplementation(async (_room, thread) => {
+      if (thread !== ROOT) return { chunk: [] };
+      throw new MatrixError(
+        { errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: ++tries === 4 ? delay : 5 },
+        429
+      );
+    });
+    await f.deliver(
+      [
+        encrypted(ROOT, ME, 2),
+        encrypted(second, ME, 3),
+        encrypted('$second-tail', AGENT, 20, { rel_type: 'm.thread', event_id: second }),
+        encrypted('$tail', AGENT, 30, inThread),
+      ],
+      [],
+      { ...f.unread, counts: { room: 0, threads: { [ROOT]: 4, [second]: 2 } } }
+    );
+    await vi.waitFor(() => expect(tries).toBe(4));
+    const requested = () => f.fetchPage.mock.calls.map(([, thread]) => thread);
+    expect(requested()).toEqual([ROOT, ROOT, ROOT, ROOT]);
+    expect(resume).toHaveLength(1);
+    resume[0]!();
+    await vi.waitFor(() => expect(requested()).toEqual([ROOT, ROOT, ROOT, ROOT, second]));
   });
 
   it('discards an in-flight response on client close', async () => {

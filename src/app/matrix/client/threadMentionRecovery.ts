@@ -16,6 +16,7 @@ import { isUnreadableYet } from '../decryptionWaits';
 import { getSameSenderBundledEdit } from '../editEvent';
 import { collectRawRedactionTargets, isKnownRedactedEventId } from '../eventRevision';
 import { isRoomMuted } from '../hooks/useRoomsNotificationPreferences';
+import { getAppliedEdit } from '../protocol/untrustedContent';
 import { isClientDeactivated, onClientDeactivate } from './closeClient';
 import { releaseDetachedDecryptionsOnAbort } from './detachedEventDecryption';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
@@ -83,7 +84,6 @@ export const recoverThreadMentions = (
     work.lifetime.abort();
     work.pending.clear();
     work.targets.clear();
-    work.ownTs = -Infinity;
     delete work.hit;
   };
   const drop = (work: Work) => {
@@ -105,7 +105,13 @@ export const recoverThreadMentions = (
         work.pending.delete(reply);
         continue;
       }
-      if (bundle && !streamed) event.makeReplaced(redacted(work, bundle) ? undefined : bundle);
+      if (bundle && !streamed) {
+        const replacement = redacted(work, bundle) || isUnreadableYet(bundle) ? undefined : bundle;
+        if (getAppliedEdit(event) !== (replacement ?? null)) {
+          event.makeReplaced(replacement);
+          event.setPushDetails();
+        }
+      }
       if (
         event.isDecryptionFailure() ||
         (streamed ? !finish || isUnreadableYet(finish) : bundle?.isDecryptionFailure())
@@ -173,7 +179,7 @@ export const recoverThreadMentions = (
   const pump = async () => {
     if (!live || retry || reading) return;
     const work = [...entries.values()]
-      .filter((w) => w.retries !== undefined)
+      .filter((w) => w.retries !== undefined && !isRoomMuted(mx.pushRules, w.room.roomId))
       .sort(
         (a, b) => (b.thread.replyToEvent?.getTs() ?? 0) - (a.thread.replyToEvent?.getTs() ?? 0)
       )[0];
@@ -185,11 +191,14 @@ export const recoverThreadMentions = (
       await readPages(work);
     } catch (error) {
       if (!work.lifetime.signal.aborted) {
-        const delay = retries < 3 ? threadListRetryDelay(error, retries) : undefined;
+        const delay = threadListRetryDelay(error, retries);
         if (delay !== undefined && delay >= 0) {
-          discard(work);
-          work.lifetime = new AbortController();
-          work.retries = retries + 1;
+          if (retries < 3) {
+            discard(work);
+            work.lifetime = new AbortController();
+            work.ownTs = -Infinity;
+            work.retries = retries + 1;
+          }
           if (error instanceof ConnectionError) live = false;
           else
             retry = setTimeout(() => {
