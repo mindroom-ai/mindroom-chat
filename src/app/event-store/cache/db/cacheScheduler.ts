@@ -15,7 +15,7 @@
 export type CachePriority = 'interactive' | 'background';
 
 /** A new write waits for the reads already running, so this also bounds how long a save waits. */
-const MAX_INTERACTIVE_READS = 8;
+const MAX_INTERACTIVE_READS = 16;
 
 /** First come, first served, with at most `limit` running jobs per session. */
 const createLane = (limit: number) => {
