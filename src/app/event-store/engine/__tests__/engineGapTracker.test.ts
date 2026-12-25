@@ -24,6 +24,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
+import { THREAD_RELATION_TYPE } from 'matrix-js-sdk/lib/models/thread';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { createEngineGapTracker, type GapFillJob } from '../engineGapTracker';
@@ -1007,7 +1008,7 @@ describe('limited leaves from SDK sync', () => {
         room_id: roomId,
         content: {
           ...missed.content,
-          'm.relates_to': { rel_type: 'm.thread', event_id: first.event_id },
+          'm.relates_to': { rel_type: THREAD_RELATION_TYPE.name, event_id: first.event_id },
         },
       };
       const http = vi
