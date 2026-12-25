@@ -344,6 +344,47 @@ describe('useDictationServer', () => {
     });
   });
 
+  it.each([
+    { native: true, advertised: false, persisted: false },
+    { native: false, advertised: true, persisted: false },
+    { native: true, advertised: true, persisted: true },
+  ])(
+    'keeps dictation after no peer and an offline fallback: %o',
+    async ({ native, advertised, persisted }) => {
+      if (native) installNativeIOSAudio();
+      const { mx, onHello } = setupMatrixHttp();
+      vi.mocked(mx.getRoom).mockRestore();
+      const roomId = '!offline:example.org';
+      const room = await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      if (advertised)
+        room.currentState.setStateEvents([
+          stateEvent(roomId, MINDROOM_SERVER_EVENT, httpAgent, { matrix_http: { v: 1 } }),
+        ]);
+      if (persisted)
+        localStorage.setItem(
+          dictationAvailabilityStorageKey(VIEWER),
+          JSON.stringify({ [roomId]: true })
+        );
+      onHello.mockImplementation(() => undefined);
+      const store = createStore();
+      store.set(getComputerServicePreferenceAtom(VIEWER), 'https://offline.example');
+      state.send.mockRejectedValue(new MindroomServerError('Network unavailable', 0));
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, { roomId, store });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
+      expect(state.send).toHaveBeenCalledOnce();
+      const onDevice = native && !persisted;
+      expect(result.current).toMatchObject({
+        available: true,
+        mode: onDevice ? 'native-ios' : undefined,
+        temporarilyUnavailable: !onDevice,
+      });
+      if (persisted) expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['online', 'backoff'] as const)(
     'rediscovers the Matrix peer after an unreachable direct fallback (%s)',
     async (retry) => {
