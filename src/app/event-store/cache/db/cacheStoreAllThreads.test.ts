@@ -542,20 +542,51 @@ it.each([6, 8])(
   }
 );
 
-it('saves a discovery ahead of a waiting delete, which still removes its event from the facts', async () => {
+// A delete does not wait for a scan. The checkpoint saves behind the scan start after it.
+const deleteDuringScan = async (eventId: string) => {
   const scan = deferred<void>();
   const running = enqueueCacheWork(SESSION, 'background', () => scan.promise);
-  const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, ['$reaction']);
-  await new Promise((resolve) => setTimeout(resolve));
+  const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, [eventId]);
+  for (let turn = 0; turn < 20; turn++) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return {
+    finishScan: async () => {
+      scan.resolve();
+      await Promise.all([running, deleted]);
+    },
+  };
+};
+
+it('saves a discovery made after a delete during a scan, without the deleted event', async () => {
+  const { finishScan } = await deleteDuringScan('$reaction');
   const owner = pointerFact('$gate', false);
+  const kept = { ...owner, waitingIds: ['$question'] };
   const saved = save(ORCHARD, fact('$bench'), { ...owner, waitingIds: ['$reaction', '$question'] });
-  scan.resolve();
-  await Promise.all([running, deleted]);
-  expect(await saved).toEqual(new Map());
-  expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([
-    fact('$bench'),
-    { ...owner, waitingIds: ['$question'] },
-  ]);
+  await finishScan();
+  expect(await saved).toEqual(new Map([['$gate', kept]]));
+  expect(await stored('$bench')).toEqual(fact('$bench'));
+  expect(await stored()).toEqual(kept);
+});
+
+it('keeps the promotion of a standalone message after an unrelated delete during a scan', async () => {
+  const standalone = fact('$gate', false);
+  await save(ORCHARD, standalone);
+  const { finishScan } = await deleteDuringScan('$unrelated');
+  // Compact tries insert-only first, then promotes the row it found with the same lease.
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const promoted = saveAllThreadsFacts(lease, changes(fact())).then(
+    (conflicts) =>
+      conflicts &&
+      saveAllThreadsFacts(
+        lease,
+        new Map([['$gate', { before: conflicts.get('$gate'), next: fact() }]])
+      )
+  );
+  await finishScan();
+  expect(await promoted).toEqual(new Map());
+  expect(await stored()).toEqual(fact());
 });
 
 it.each([

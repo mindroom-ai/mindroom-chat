@@ -123,7 +123,7 @@ export const readCheckpointWindow = async (
     room: Room,
     rows: AllThreadsFact[],
     previews: (id: string) => boolean,
-    priority: 'background' | 'interactive'
+    lane: 'background' | 'interactive'
   ) => {
     if (signal?.aborted || !rows.length) return;
     const lease = captureCacheStoreWriteLease(sessionId, roomId);
@@ -141,7 +141,7 @@ export const readCheckpointWindow = async (
             )
           : [fact.id]),
       ]),
-      priority
+      lane
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
       incomplete.add(roomId);

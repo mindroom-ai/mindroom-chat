@@ -230,7 +230,7 @@ const trackCheckpointSave = <T>(sessionId: string, save: Promise<T>): Promise<T>
     if (pendingCheckpointSaves.get(sessionId) === tail) pendingCheckpointSaves.delete(sessionId);
   };
   const tail = save.then(release, release);
-  // Both saves queue as `backgroundFirst`, in order, so the newest pending save covers earlier ones.
+  // Both saves enter the same FIFO, so the newest pending save covers earlier ones.
   pendingCheckpointSaves.set(sessionId, tail);
   return save;
 };
@@ -254,9 +254,7 @@ export const saveAllThreadsFacts = async (
   if (!changes.size) return conflicts;
   try {
     let applied = false;
-    // A delete that runs first raises the version, and this save would be lost. One that runs
-    // later removes its events from these facts too.
-    const save = enqueueCacheWork(sessionId, 'backgroundFirst', async () => {
+    const save = enqueueCacheWork(sessionId, 'background', async () => {
       if (!writable()) return;
       const db = await openCacheStore(sessionId);
       if (!db || !writable()) return;
@@ -334,8 +332,7 @@ export const saveAllThreadsLocation = async (
         } satisfies CachedMetaRecord);
         return true;
       },
-      writable,
-      'backgroundFirst'
+      writable
     );
     return await trackCheckpointSave(sessionId, save);
   } catch (error) {
@@ -365,8 +362,7 @@ export const loadAllThreadsCheckpoint = async (
   roomIds: readonly string[],
   query: Query = { global: true }
 ) => {
-  // A cold restore must see checkpoint saves started on departure. They wait for the background job
-  // that is running, not for the ones queued behind it.
+  // A cold restore must see checkpoint saves started on departure, not unrelated work.
   const pending = query.after ? undefined : pendingCheckpointSaves.get(sessionId);
   if (pending) await pending;
   const leases = new Map(

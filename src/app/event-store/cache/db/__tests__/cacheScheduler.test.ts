@@ -31,8 +31,8 @@ const requestedIds = savedIds.flatMap((id) => [
 ]);
 const save = (ids: string[]) =>
   saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, ids.map(rawEvent));
-const read = (ids: string[], priority: 'interactive' | 'background') =>
-  loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, ids, priority);
+const read = (ids: string[], lane: 'interactive' | 'background') =>
+  loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, ids, lane);
 
 const spyOnTransactions = async () => {
   const db = (await openCacheStore(SESSION_ID))!;
@@ -73,7 +73,7 @@ it('finishes a background read before the visible reads that fill their lane', a
   await visible;
 });
 
-it('keeps both lanes going after its transactions abort', async () => {
+it('keeps every lane going after its transactions abort', async () => {
   await save(savedIds);
   const { db, transactions } = await spyOnTransactions();
   const open = IDBDatabase.prototype.transaction.bind(db);

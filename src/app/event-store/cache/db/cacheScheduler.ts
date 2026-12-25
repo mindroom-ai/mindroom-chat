@@ -4,36 +4,33 @@
  * A job waiting here has created no transaction and holds up nobody.
  * A single small read for the screen needs no turn.
  *
- * A job ends when its own transactions end. It must not wait for the network, the user or another
- * job of its lane. It checks its own leases: when it starts, and again inside its transaction.
+ * `interactive`: reads that something on screen waits for.
+ * `write`: event saves, deletes and open stamps, one at a time.
+ * `background`: every other queued read and save, one at a time. The final transaction of an event
+ * save or open stamp takes a turn here too. A delete takes none, so it never waits for a scan.
+ *
+ * A `write` job may wait for a `background` turn, never the reverse. No job waits for its own lane,
+ * the network or the user. A job checks its leases when it starts, and again in its transaction.
  */
-
-/**
- * `interactive`: a read that something on screen waits for.
- * `background`: every other queued read and every queued write, one at a time.
- * `backgroundFirst`: a background job that goes ahead of the `background` jobs still waiting.
- */
-export type CachePriority = 'interactive' | 'background' | 'backgroundFirst';
+export type CacheLane = 'interactive' | 'write' | 'background';
 
 /** A new write waits for the reads already running, so this is how many reads it can wait for. */
 const MAX_INTERACTIVE_READS = 16;
 
-type Lane = { running: number; first: (() => void)[]; waiting: (() => void)[] };
-
-/** First come, first served in each list, with at most `limit` running jobs per session. */
+/** First come, first served, with at most `limit` running jobs per session. */
 const createLane = (limit: number) => {
-  const sessions = new Map<string, Lane>();
-  return <T>(sessionId: string, run: () => Promise<T>, goFirst = false): Promise<T> => {
-    const lane = sessions.get(sessionId) ?? { running: 0, first: [], waiting: [] };
+  const sessions = new Map<string, { running: number; waiting: (() => void)[] }>();
+  return <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+    const lane = sessions.get(sessionId) ?? { running: 0, waiting: [] };
     sessions.set(sessionId, lane);
     let turn = Promise.resolve();
     if (lane.running < limit) lane.running += 1;
-    else turn = new Promise((start) => (goFirst ? lane.first : lane.waiting).push(start));
+    else turn = new Promise((start) => lane.waiting.push(start));
     // Even a free lane starts the job after the caller's turn, so a new batch can still fill.
     const result = turn.then(run);
     const release = () => {
       // Pass the slot on. The last job of a session leaves no entry behind.
-      const next = lane.first.shift() ?? lane.waiting.shift();
+      const next = lane.waiting.shift();
       if (next) next();
       else if ((lane.running -= 1) === 0) sessions.delete(sessionId);
     };
@@ -43,13 +40,14 @@ const createLane = (limit: number) => {
   };
 };
 
-const lanes = { interactive: createLane(MAX_INTERACTIVE_READS), background: createLane(1) };
+const lanes = {
+  interactive: createLane(MAX_INTERACTIVE_READS),
+  write: createLane(1),
+  background: createLane(1),
+};
 
 export const enqueueCacheWork = <T>(
   sessionId: string,
-  priority: CachePriority,
+  lane: CacheLane,
   run: () => Promise<T>
-): Promise<T> =>
-  priority === 'interactive'
-    ? lanes.interactive(sessionId, run)
-    : lanes.background(sessionId, run, priority === 'backgroundFirst');
+): Promise<T> => lanes[lane](sessionId, run);

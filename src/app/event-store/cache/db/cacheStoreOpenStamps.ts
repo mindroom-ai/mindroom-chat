@@ -41,7 +41,7 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
       };
     }
     transaction.oncomplete = () => resolve();
-    // Request errors abort the transaction. Keep the turn until that abort ends.
+    // Request errors abort the transaction. Keep the write slot until that abort ends.
     transaction.onabort = () => reject(transaction.error);
   });
 };
@@ -56,10 +56,10 @@ export const noteRoomOpened = (
   if (!pending) {
     const entries = new Map<string, OpenStamp>();
     const holds = new Map<string, () => void>();
-    const committed = enqueueCacheWork(sessionId, 'background', async () => {
+    const committed = enqueueCacheWork(sessionId, 'write', async () => {
       pendingOpenStamps.delete(sessionId);
       try {
-        await drainOpenStamps(sessionId, entries);
+        await enqueueCacheWork(sessionId, 'background', () => drainOpenStamps(sessionId, entries));
       } finally {
         holds.forEach((release) => release());
       }

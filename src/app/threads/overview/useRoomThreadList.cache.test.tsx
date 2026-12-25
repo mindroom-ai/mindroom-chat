@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Direction, MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
@@ -595,15 +595,23 @@ it.each(['completion', 'error'])(
   }
 );
 
-it('shows the saved thread list while a background read is still running', async () => {
+it('shows a thread whose save still waited behind a background read when the list opened', async () => {
   const { mx, room, engine } = setUpRoom();
-  await saveThreadEventsToCache(sessionId, roomId, '$saved', [], listedRoot('$saved').event);
   vi.spyOn(room, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  const turns = async () => {
+    for (let turn = 0; turn < 20; turn++) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
   const scan = deferred<void>();
   void enqueueCacheWork(sessionId, 'background', () => scan.promise);
-  onTestFinished(() => scan.resolve());
+  void saveThreadEventsToCache(sessionId, roomId, '$saved', [], listedRoot('$saved').event);
+  await turns();
 
   const list = showList(mx, engine, room);
+  await act(turns);
+  scan.resolve();
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(list.current?.threads.map((thread) => thread.id)).toEqual(['$saved']);

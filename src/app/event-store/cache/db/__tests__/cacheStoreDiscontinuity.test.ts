@@ -12,9 +12,11 @@ import {
   loadRoomTailDiscontinuity,
   markRoomTailDiscontinuity,
 } from '../cacheStoreDiscontinuity';
-import { resetCacheStoreForTesting } from '../cacheStoreDb';
+import { enqueueCacheWork } from '../cacheScheduler';
+import { resetCacheStoreForTesting, revokeCacheStoreWrites } from '../cacheStoreDb';
 import { updateRoomOfflineProgress } from '../cacheStoreMeta';
-import { saveThreadEventsToCache } from '../cacheStoreSaves';
+import { saveThreadEventsToCache, saveThreadEventsToCacheCommitted } from '../cacheStoreSaves';
+import { deferred } from '../../../../threads/open/test-utils/deferred';
 
 const SESSION_ID = 'session-p32';
 const ROOM_ID = '!room:example.org';
@@ -121,6 +123,25 @@ describe('cacheStoreDiscontinuity (ISSUE-207 P3.2)', () => {
     const marker = await loadRoomTailDiscontinuity(SESSION_ID, ROOM_ID);
     expect(marker?.markedAt).toBe(1500);
     expect(marker?.prevBatch).toBe('batch-2');
+  });
+
+  it('keeps a marker noted during a scan when the engine stops amid the saves waiting there', async () => {
+    const scan = deferred<void>();
+    const running = enqueueCacheWork(SESSION_ID, 'background', () => scan.promise);
+    const saves: Promise<boolean>[] = [];
+    for (let i = 0; i < 10; i++) {
+      const reply = { event_id: `$reply${i}`, origin_server_ts: i };
+      saves.push(saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, `$thread${i}`, [reply]));
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.resolve(); // Each save is its own batch.
+    }
+    const marker = { markedAt: 1000, prevBatch: 'batch-1' };
+    const marked = markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, marker);
+    scan.resolve();
+    await saves[3];
+    revokeCacheStoreWrites(SESSION_ID);
+    await Promise.allSettled([running, marked, ...saves]);
+    expect(await loadRoomTailDiscontinuity(SESSION_ID, ROOM_ID)).toEqual(marker);
   });
 
   it('clears the marker (subsequent reads return undefined)', async () => {

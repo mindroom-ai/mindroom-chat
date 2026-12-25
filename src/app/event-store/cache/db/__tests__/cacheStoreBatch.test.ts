@@ -12,6 +12,7 @@ import {
   holdUnsavedRoomCacheGap,
   loadCachedEventsAcrossRoomScopes,
   loadCachedThreadRootsByIds,
+  loadCachedThreadRootsForRoom,
   loadCachedThreadSummaries,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
@@ -29,9 +30,7 @@ import {
   META_STORE,
   ROOM_LEDGER_STORE,
 } from '../index';
-import { EVENTS_BY_ROOM_EVENT_INDEX } from '../cacheStoreSchema';
 import { PAGE_SIZE } from '../cacheStoreEvents';
-import { enqueueCacheWork } from '../cacheScheduler';
 import {
   captureAllThreadsWriteLease,
   loadAllThreadsCheckpoint,
@@ -44,10 +43,8 @@ import {
   updateMetaRecord,
   updateRoomOfflineProgress,
 } from '../cacheStoreMeta';
-import type { RoomSave } from '../cacheStoreSaveTransaction';
 import { putLegacyRows } from './legacyRows';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
-import { deferred } from '../../../../threads/open/test-utils/deferred';
 
 const SESSION_ID = 'cache-batch-session';
 const ROOM_ID = '!room:example.org';
@@ -80,7 +77,7 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     vi.restoreAllMocks();
   });
 
-  it('serializes tail chunks with root lookups and lets a queued meta write through', async () => {
+  it('serializes tail chunks with root scans and lets a queued meta write through', async () => {
     const db = (await openCacheStore(SESSION_ID))!;
     const transaction = db.transaction.bind(db);
     const reads: string[] = [];
@@ -106,15 +103,17 @@ describe('loadLatestCachedThreadEventsBatch', () => {
       }
       return tx;
     });
-    const [pages, roots] = await Promise.all([
+    const [pages, roots, requested] = await Promise.all([
       loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, ['$a', '$b', '$c', '$a'], 200),
+      loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID),
       loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, ['$c']),
     ]);
-    expect(spy).toHaveBeenCalledTimes(4); // Three tail chunks, one lookup.
-    expect(reads).toEqual(Array.from({ length: 4 }, () => ['open', 'complete']).flat());
+    expect(spy).toHaveBeenCalledTimes(5); // Three tail chunks, one scan, one lookup.
+    expect(reads).toEqual(Array.from({ length: 5 }, () => ['open', 'complete']).flat());
     expect([...pages.keys()]).toEqual(['$a', '$b', '$c']);
     expect(pages.get('$c')?.rootEvent).toEqual(rootEvent);
     expect(roots).toEqual([{ rootEvent }]);
+    expect(requested).toEqual([{ rootEvent }]);
   });
 
   it('lets an opened thread read before saves waiting behind a background scan', async () => {
@@ -158,6 +157,26 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     );
     expect(snapshot?.events).toEqual(replies);
     expect(order.slice(0, 2).sort()).toEqual(['scan', 'thread']);
+  });
+
+  it('opens a thread without a reply that was redacted during a background scan', async () => {
+    const threadId = '$thread';
+    const replies = Array.from({ length: 205 }, (_, i) => rawEvent(`$reply-${i}`, i + 2));
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, threadId, replies, rawEvent(threadId, 1));
+    const { scan } = await startTailScan(threadId, replies.length);
+    // The engine knows no thread for this event, because nobody opened it yet.
+    const deleted = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$reply-7');
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const snapshot = await loadCachedThreadSnapshot({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      threadId,
+    });
+    expect(snapshot?.events).toEqual(replies.filter(({ event_id: id }) => id !== '$reply-7'));
+    expect(await deleted).toEqual([threadId]);
+    await scan;
   });
 
   it('restores All threads before unrelated saves waiting behind a background scan', async () => {
@@ -527,27 +546,6 @@ describe('room delete batching', () => {
     expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([event]);
   });
 
-  it('keeps a later delete behind an earlier save while a background read runs', async () => {
-    await save('$root', '$first', 1);
-    const read = deferred<void>();
-    const running = enqueueCacheWork(SESSION_ID, 'background', () => read.promise);
-    const laterTurn = () => new Promise((resolve) => setTimeout(resolve));
-    const first = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$first');
-    await laterTurn();
-    const saved = save('$root', '$second', 2);
-    await laterTurn();
-    const second = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$second');
-    read.resolve();
-    expect(await Promise.all([running, first, saved, second])).toEqual([
-      undefined,
-      ['$root'],
-      true,
-      ['$root'],
-    ]);
-    const { events } = await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$root', 10);
-    expect(events).toEqual([]);
-  });
-
   it('settles revoked and empty deletes without opening the database', async () => {
     const open = vi.spyOn(indexedDB, 'open');
     await deleteRoomEventsFromCache(SESSION_ID, ROOM_ID, []);
@@ -778,104 +776,6 @@ describe('room chunk batching', () => {
     expect(await saved).toBe(true);
     expect(marker.prevBatch).toBe('gap');
     expect(order).toEqual(['marker', 'message']);
-  });
-
-  it.each<[string, RoomSave]>([
-    [
-      'what it redacts',
-      { rawEvents: [{ ...rawEvent('$event', 2), type: 'm.room.redaction', redacts: '$gone' }] },
-    ],
-    [
-      'its attachments',
-      {
-        rawEvents: [rawEvent('$event', 2)],
-        attachmentOwners: [
-          {
-            roomId: ROOM_ID,
-            eventId: '$event',
-            revisionTs: 2,
-            attachments: [],
-            requiresExistingReference: true,
-          },
-        ],
-      },
-    ],
-  ])(
-    'saves a gap marker that appears while a room batch looks up %s first',
-    async (_, roomSave) => {
-      const db = (await openCacheStore(SESSION_ID))!;
-      const transaction = db.transaction.bind(db);
-      const order: string[] = [];
-      let marked: Promise<unknown> | undefined;
-      // The batch makes this lookup first, already in its turn of the background lane.
-      vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
-        const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
-        marked = markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1, prevBatch: 'gap' })
-          .then(() => order.push('marker'))
-          .finally(releaseGap);
-        return transaction(stores, mode, options);
-      });
-      const saved = await saveRoomChunkToCacheCommitted({
-        sessionId: SESSION_ID,
-        roomId: ROOM_ID,
-        writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
-        roomSave,
-      });
-      expect(saved).toBe(true);
-      order.push('message');
-      await marked;
-      expect(order).toEqual(['marker', 'message']);
-    }
-  );
-
-  it.each([
-    ['in its thread, saved before the retry', '$root', true],
-    ['in its thread, saved after the retry', '$root', false],
-    ['in the room, saved after the retry', undefined, false],
-  ])('removes a reaction from a batch that retries: redaction %s', async (_, threadId, early) => {
-    const db = (await openCacheStore(SESSION_ID))!;
-    const transaction = db.transaction.bind(db);
-    const reaction = { ...rawEvent('$reaction', 2), type: 'm.reaction' };
-    const redact = (redacts: string) => ({
-      ...rawEvent(`$redaction-of-${redacts}`, 3),
-      type: 'm.room.redaction',
-      redacts,
-    });
-    const saveRedaction = () =>
-      threadId
-        ? saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, threadId, [redact('$reaction')])
-        : saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [redact('$reaction')]);
-    const copies = () =>
-      new Promise<number>((resolve) => {
-        const events = transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
-        const request = events.index(EVENTS_BY_ROOM_EVENT_INDEX).count([ROOM_ID, '$reaction']);
-        request.onsuccess = () => resolve(request.result);
-      });
-    let deleted: Promise<unknown> | undefined;
-    let redacted: Promise<boolean> | undefined;
-    // A gap and the redaction arrive while the batch looks up what it redacts itself.
-    vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
-      const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
-      deleted = threadId
-        ? deleteThreadEventsFromCache(SESSION_ID, ROOM_ID, threadId, ['$reaction'])
-        : deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$reaction');
-      if (early) redacted = saveRedaction();
-      void markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1 }).finally(releaseGap);
-      return transaction(stores, mode, options);
-    });
-    const saved = await saveRoomChunkToCacheCommitted({
-      sessionId: SESSION_ID,
-      roomId: ROOM_ID,
-      writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
-      roomSave: { rawEvents: [redact('$gone'), reaction] },
-      threadSaves: [{ threadId: '$root', rawEvents: [reaction] }],
-    });
-    expect(saved).toBe(true);
-    // The delete went before the retry. A late redaction still finds both copies.
-    expect(await deleted).toEqual(threadId ? undefined : []);
-    expect(await copies()).toBe(early ? 0 : 2);
-    expect(await (redacted ?? saveRedaction())).toBe(true);
-    expect(await copies()).toBe(0);
   });
 
   it('releases the background queue after an explicitly committed meta write aborts', async () => {

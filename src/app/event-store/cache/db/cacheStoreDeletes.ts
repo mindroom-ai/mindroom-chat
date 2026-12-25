@@ -26,17 +26,18 @@ type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
-// Queue one delete batch per session in the background lane, with one transaction per room.
+// Queue one delete batch per session in the write lane, with one transaction per room.
 const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
   let rooms = pendingRoomDeletes.get(sessionId);
   if (!rooms) {
     const pending = new Map<string, QueuedRoomDelete[]>();
     pendingRoomDeletes.set(sessionId, pending);
-    // Reserve the turn now, but let same-turn deletes join. Seal the batch even while the lane is
-    // busy: a later delete must not go ahead of a save queued before it. Queued before the job, the
-    // seal also comes first in a free lane.
-    queueMicrotask(() => pendingRoomDeletes.delete(sessionId));
-    void enqueueCacheWork(sessionId, 'background', () => drainRoomDeletes(sessionId, pending));
+    void enqueueCacheWork(sessionId, 'write', async () => {
+      // Reserve the write slot now, but let same-turn deletes join before sealing the batch.
+      await Promise.resolve();
+      pendingRoomDeletes.delete(sessionId);
+      await drainRoomDeletes(sessionId, pending);
+    });
     rooms = pending;
   }
   const entries = rooms.get(roomId) ?? [];

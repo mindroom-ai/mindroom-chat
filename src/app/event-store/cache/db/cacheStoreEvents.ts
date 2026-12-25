@@ -2,7 +2,7 @@ import type { IEvent } from 'matrix-js-sdk';
 import { mergeRawEventRevisions } from '../../../matrix/eventRevision';
 import { getCachedPaginationToken } from '../eventCacheTokenUtils';
 import { yieldMacrotask } from './cacheStorePages';
-import { enqueueCacheWork, type CachePriority } from './cacheScheduler';
+import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
@@ -283,7 +283,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
   eventIds: readonly string[],
-  priority: CachePriority,
+  lane: 'interactive' | 'background',
   roomScopeIds?: Set<string>
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
@@ -294,10 +294,10 @@ export const loadCachedEventsAcrossRoomScopes = async (
   const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
-    const read = enqueueCacheWork(sessionId, priority, () =>
+    const read = enqueueCacheWork(sessionId, lane, () =>
       readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
     );
-    if (priority === 'interactive') {
+    if (lane === 'interactive') {
       // Take every turn up front, so chunks run together as far as the lane allows.
       reads.push(read);
       continue;
