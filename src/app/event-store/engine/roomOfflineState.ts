@@ -37,7 +37,6 @@ export type OfflineRoomController = {
   isHistoryDownloadActive(roomId: string): boolean;
   subscribe(roomId: string, listener: () => void): () => void;
   download(roomId: string, options?: { includeAllMedia?: boolean }): void;
-  verifyHistory(roomId: string): void;
   cancel(roomId: string): void;
   setPinned(roomId: string, pinned: boolean): Promise<void>;
   clear(roomId: string): Promise<void>;
@@ -60,16 +59,14 @@ export const initialSnapshot = () => ({
   pinned: false,
   downloading: false,
 });
-export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot> & {
-  verificationGeneration?: string;
-};
+export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot>;
 
 const initialRoomIntent = () => ({
-  snapshot: initialSnapshot() as OfflineRoomSnapshot,
+  snapshot: initialSnapshot(),
   used: 0,
   reserved: 0,
   visit: 0,
-  explicit: undefined as 'download' | { verify: string } | undefined,
+  explicit: undefined as 'download' | undefined,
   fullScanPending: false,
   includeAllMedia: false,
   canceled: false,

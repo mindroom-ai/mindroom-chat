@@ -1,10 +1,5 @@
-import type { RecallObservation } from './db/cacheStoreRecallAccess';
-export {
-  bindRecallAccess,
-  recallMembershipId,
-  readRecallVerification,
-  readRoomHistoryCoverage,
-} from './db/cacheStoreRecallAccess';
+import { isOtherRoomEvent } from './db/cacheStoreNormalize';
+import type { RoomOfflineProgress } from './db/cacheStoreSchema';
 export { purgeRecallVectors } from './db/cacheStoreRecall';
 import {
   RelationType,
@@ -44,7 +39,7 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
-import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
+import { readRoomOfflineProgress } from './db/cacheStoreMeta';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
@@ -84,7 +79,7 @@ import {
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { PAGE_SIZE, loadRoomOfflineEventBatch } from './db/cacheStoreEvents';
-export { readRoomOfflineProgress } from './db/cacheStoreMeta';
+export { readRoomHistoryCoverage, readRoomOfflineProgress } from './db/cacheStoreMeta';
 export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export {
@@ -1230,7 +1225,8 @@ export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
 ): void => {
-  if (!eventWriteLeases.has(event)) eventWriteLeases.set(event, lease);
+  if (!eventWriteLeases.has(event))
+    eventWriteLeases.set(event, lease.signal ? { ...lease, signal: undefined } : lease);
 };
 export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string): boolean => {
   const lease = eventWriteLeases.get(event);
@@ -1259,7 +1255,6 @@ export const persistRoomChunkWithPreferLive = async ({
   mappedEvents,
   roomScopeEventIds,
   offlineProgressPatch,
-  recallObservation,
   skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
@@ -1275,14 +1270,15 @@ export const persistRoomChunkWithPreferLive = async ({
   /** Cache retries mix scopes; unlike server pages, only their room-scope inputs can extend a room write. */
   roomScopeEventIds?: ReadonlySet<string>;
   skipEvictionCheck?: boolean;
-  offlineProgressPatch?: RoomOfflineProgressPatch;
-  /** Only a transport owner may supply this, never a local replay. */
-  recallObservation?: RecallObservation | null;
-}): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
-  if (chunk.length === 0) return undefined;
+  offlineProgressPatch?: (current: RoomOfflineProgress, pageSize: number) => RoomOfflineProgress;
+}) => {
+  const local = (raw: Partial<IEvent>) => !isOtherRoomEvent(raw, room.roomId);
   const mapper = mx.getEventMapper({ decrypt: false });
   const preferLive = createPreferLiveEventMapper(room, mapper);
-  const mapped = mappedEvents ?? chunk.map((raw) => preferLive({ ...raw, room_id: room.roomId }));
+  const mapped =
+    mappedEvents?.filter((event) => local(event.event)) ??
+    chunk.filter(local).map((raw) => preferLive({ ...raw, room_id: room.roomId }));
+  if (!mapped.length && !offlineProgressPatch) return;
   const roomScopeIds = new Set(
     roomScopeEventIds ??
       mapped.flatMap((event) => {
@@ -1328,7 +1324,7 @@ export const persistRoomChunkWithPreferLive = async ({
     })
   );
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
-  const progress = await readRoomOfflineProgress(sessionId, room.roomId);
+  const progress = mapped.length ? await readRoomOfflineProgress(sessionId, room.roomId) : {};
   const byId = new Map<string | undefined, MatrixEvent>();
   const bundled = new Map<string, MatrixEvent>();
   const remember = (event: MatrixEvent) => {
@@ -1455,49 +1451,27 @@ export const persistRoomChunkWithPreferLive = async ({
     writeLease,
     roomSave,
     threadSaves,
-    skipEvictionCheck,
-    recallObservation,
-    offlineProgressPatch: recallObservation?.verification
-      ? undefined
-      : (current) => {
-          const patch =
-            typeof offlineProgressPatch === 'function'
-              ? offlineProgressPatch(current)
-              : offlineProgressPatch;
-          const latest = { ...current, ...patch };
-          // Apply only this pass's observations to current metadata. An unresolved
-          // ID seen in the starting snapshot must not re-add another pass's repair.
-          const merge = (
-            latest: string[] | undefined,
-            pending: Set<string>,
-            before: string[] | undefined
-          ) => {
-            const result = new Set(latest);
-            processed.forEach((id) => {
-              if (!pending.has(id)) result.delete(id);
-            });
-            pending.forEach((id) => {
-              if (!before?.includes(id)) result.add(id);
-            });
-            return [...result];
-          };
-          const relations = { ...latest.unresolvedRelations };
-          processed.forEach((id) => {
-            if (!unresolved[id]) delete relations[id];
-          });
-          Object.entries(unresolved).forEach(([id, target]) => {
-            if (!progress.unresolvedRelations?.[id]) relations[id] = target;
-          });
-          return {
-            ...patch,
-            unresolvedRelations: relations,
-            undecryptedEventIds: merge(
-              latest.undecryptedEventIds,
-              undecrypted,
-              progress.undecryptedEventIds
-            ),
-          };
-        },
+    skipEvictionCheck: mapped.length ? skipEvictionCheck : undefined,
+    offlineProgressPatch: (current) => {
+      const patch = offlineProgressPatch?.(current, mapped.length) ?? {};
+      if (!mapped.length) return patch;
+      const latest = { ...current, ...patch };
+      // Apply only this pass's observations to current metadata. An unresolved
+      // ID seen in the starting snapshot must not re-add another pass's repair.
+      const pending = new Set(latest.undecryptedEventIds);
+      const relations = { ...latest.unresolvedRelations };
+      processed.forEach((id) => {
+        if (!undecrypted.has(id)) pending.delete(id);
+        if (!unresolved[id]) delete relations[id];
+      });
+      undecrypted.forEach((id) => {
+        if (!progress.undecryptedEventIds?.includes(id)) pending.add(id);
+      });
+      Object.entries(unresolved).forEach(([id, target]) => {
+        if (!progress.unresolvedRelations?.[id]) relations[id] = target;
+      });
+      return { ...patch, unresolvedRelations: relations, undecryptedEventIds: [...pending] };
+    },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
@@ -1509,6 +1483,7 @@ export const persistRoomChunkWithPreferLive = async ({
     beforeTokenForEarliest: roomSave.beforeTokenForEarliest,
     write,
     events: resolvedEvents,
+    pageEvents: mapped,
   };
 };
 

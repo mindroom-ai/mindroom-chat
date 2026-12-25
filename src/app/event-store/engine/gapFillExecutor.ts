@@ -1,7 +1,7 @@
 /** One committed gap page per scheduler turn. Durable overlap markers and
  * cursors survive policy pauses; only overlap or exhaustion clears the gap. */
 
-import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Direction } from 'matrix-js-sdk';
 import {
   captureCacheStoreWriteLease,
@@ -13,8 +13,7 @@ import {
   loadLatestCachedRoomEvents,
   loadRoomTailDiscontinuity,
 } from '../cache/db';
-import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
-import { isOtherRoomEvent } from '../cache/db/cacheStoreNormalize';
+import { isJoined } from '../../matrix/state/roomList';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
@@ -74,7 +73,6 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
 
   const runOnce = async (
     job: GapFillJob,
-    signal: AbortSignal,
     writeLease: CacheStoreWriteLease,
     background: boolean,
     onCommitted: (events?: readonly MatrixEvent[]) => void,
@@ -82,7 +80,11 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
   ): Promise<GapFillTurn> => {
     const room: Room | null | undefined = mx.getRoom?.(job.roomId);
     if (!room) return;
-    const running = () => !stopped && !signal.aborted && isCacheStoreWriteLeaseCurrent(writeLease);
+    const running = () =>
+      !stopped &&
+      isCacheStoreWriteLeaseCurrent(writeLease) &&
+      mx.getRoom(job.roomId) === room &&
+      isJoined(room);
     let durableMarker;
     try {
       durableMarker = await loadDiscontinuity(sessionId, job.roomId);
@@ -142,8 +144,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!reservation) return 'policy-deferred';
     let committedCount = 0;
     try {
-      const observed = await captureRecallObservation(sessionId, mx, room);
-      if (!running() || !observed.current()) return 'policy-deferred';
+      if (!running()) return 'policy-deferred';
       let response;
       try {
         response = await mx.createMessagesRequest(
@@ -156,14 +157,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         // Keep intent for the next connection/focus change, without looping.
         return 'continuation-deferred';
       }
-      if (!running() || !(await observed.settle()) || !running()) return 'policy-deferred';
-      // The cache mapper stamps the room ID, so reject explicitly foreign events first.
-      const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk)
-        ? response.chunk.filter((event: Partial<IEvent>) => !isOtherRoomEvent(event, room.roomId))
-        : [];
-      const overlapsCachedTail = chunk.some(
-        (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
-      );
+      if (!running()) return 'policy-deferred';
+      const chunk = Array.isArray(response?.chunk) ? response.chunk : [];
+      let overlapsCachedTail = false;
       if (chunk.length > 0) {
         try {
           // The chunk preserves tombstones and commits room and thread rows together.
@@ -176,16 +172,17 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             beforeTokenForEarliest: response.end ?? null,
             writeLease,
             roomTailLoaded: true,
-            recallObservation: observed.forEvents(chunk) ?? null,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
           onCommitted(page?.events);
+          committedCount = page?.pageEvents.length ?? 0;
+          overlapsCachedTail =
+            page?.pageEvents.some((event) => overlapEventIdSet.has(event.getId() ?? '')) ?? false;
         } catch {
           return 'continuation-deferred';
         }
-        committedCount = chunk.length;
       }
-      if (!running() || !observed.current()) return 'policy-deferred';
+      if (!running()) return 'policy-deferred';
       // Only committed overlap or exhaustion proves continuity.
       if (overlapsCachedTail || !response.end) {
         const cleared = await clearRoomTailDiscontinuity(sessionId, job.roomId, generation).catch(
@@ -239,8 +236,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
               execute: async (signal) => {
                 result = await runOnce(
                   job,
-                  signal,
-                  writeLease,
+                  { ...writeLease, signal },
                   background,
                   (events) => {
                     recovered = events ?? recovered ?? [];

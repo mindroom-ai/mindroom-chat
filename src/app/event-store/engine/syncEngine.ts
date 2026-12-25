@@ -1,8 +1,3 @@
-import {
-  captureRecallObservation,
-  recordRecallSync,
-  revokeRecallAccess,
-} from '../cache/db/cacheStoreRecallAccess';
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
@@ -25,7 +20,6 @@ import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
-import { isCacheWritable } from '../cache/cacheHealth';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -237,6 +231,8 @@ export const createSyncEngine = ({
     current,
     previous
   ) => {
+    const stored = mx.getRoom(room.roomId);
+    if (stored && stored !== room) return;
     const wasJoined = matchesEnum(previous, KnownMembership.Join);
     const isJoined = matchesEnum(current, KnownMembership.Join);
     if (
@@ -245,17 +241,7 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      // Sync has installed the event. Only a transition from join can end a Recall grant.
-      const membership = room.getMember(mx.getUserId() ?? '')?.events.member;
-      const ended =
-        membership && matchesEnum(membership.getPrevContent().membership, KnownMembership.Join)
-          ? membership.getUnsigned().replaces_state
-          : undefined;
-      void revokeRecallAccess(
-        sessionId,
-        room.roomId,
-        typeof ended === 'string' ? ended : undefined
-      ).catch(() => undefined);
+      purgeRoomVectors(room.roomId);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (liveMode && isJoined !== wasJoined) offline.recheck();
@@ -319,19 +305,12 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
-  const handleSyncTimeline: ClientEventHandlerMap[ClientEvent.SyncTimeline] = (room, events) => {
-    if (!isCacheWritable()) return;
-    void captureRecallObservation(sessionId, mx, room)
-      .then(({ forEvents }) => {
-        if (started) return recordRecallSync(sessionId, room.roomId, forEvents(events));
-        return undefined;
-      })
-      .catch(() => undefined);
+  const purgeRoomVectors = (roomId: string) => {
+    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
   };
-
   const scrubEncryptedRoom = (roomId: string) => {
     void scrubAllThreadsPlaintext(sessionId, roomId);
-    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
+    purgeRoomVectors(roomId);
   };
 
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
@@ -403,8 +382,7 @@ export const createSyncEngine = ({
   const trackedRooms = new Map<string, Room>();
   const trackRoom = (room: Room) => {
     const before = trackedRooms.get(room.roomId);
-    if (before && before !== room)
-      void revokeRecallAccess(sessionId, room.roomId).catch(() => undefined);
+    if (before && before !== room) purgeRoomVectors(room.roomId);
     trackedRooms.set(room.roomId, room);
     if (before !== room && room.hasEncryptionStateEvent?.()) scrubEncryptedRoom(room.roomId);
   };
@@ -417,7 +395,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    void revokeRecallAccess(sessionId, roomId).catch(() => undefined);
+    purgeRoomVectors(roomId);
     void discardAllThreadsRoom(sessionId, roomId);
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
@@ -455,7 +433,6 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.Timeline, handleTimeline);
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
-    mx.on(ClientEvent.SyncTimeline, handleSyncTimeline);
     mx.on(RoomEvent.Redaction, handleRedaction);
     mx.on(RoomStateEvent.Events, handleEncryptionState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
@@ -501,7 +478,6 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
-      mx.removeListener(ClientEvent.SyncTimeline, handleSyncTimeline);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);

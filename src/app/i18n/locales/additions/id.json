@@ -3804,8 +3804,6 @@
     "admissionDescription": "Jika akses memerlukan ruang, pilih ruang yang Anda ikuti tempat agen mengumumkan server ini.",
     "instanceAccess": "Akses seluruh instans",
     "admissionUnavailable": "Ruang akses tidak tersedia",
-    "verifyRoom": "Verifikasi riwayat untuk pencarian",
-    "verifyRoomDescription": "Memeriksa pesan lama di server hanya untuk ruang ini.",
     "roomDownload": "Unduh lebih banyak riwayat ruang ini",
     "downloadDescription": "Pilih Semua ruang untuk memperluas unduhan otomatis. Unduh riwayat lama melalui pengaturan luring ruang. Pesan dan media menggunakan penyimpanan. Mengunduh semua media menggunakan lebih banyak data.",
     "provider": "Penyedia embedding",

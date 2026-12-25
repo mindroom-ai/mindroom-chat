@@ -1,12 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistoryCacheChange } from '../historyCacheChanges';
-import { purgeRecallVectors } from './cacheStoreRecall';
-import {
-  scheduleRecallReceipts,
-  scheduleUnverifiedHistory,
-  type RecallObservation,
-} from './cacheStoreRecallAccess';
+import { notifyHistorySourceChange } from '../historyCacheChanges';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -253,7 +247,6 @@ export type ChunkProgress = {
   skipEvictionCheck?: boolean;
   writeLease: CacheStoreWriteLease;
   offlineProgressPatch?: RoomOfflineProgressPatch;
-  recallObservation?: RecallObservation | null;
 };
 
 export const hasCurrentLease = ({ writeLease }: ChunkProgress) =>
@@ -286,7 +279,7 @@ export const runSaveRoomAndThreadBatchTxn = (
         META_STORE,
         EMBEDDED_EVENTS_STORE,
         ...attachmentScope.stores,
-        ...(hasEvents || chunk?.recallObservation?.ids.length ? [ROOM_LEDGER_STORE] : []),
+        ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
       ],
       chunk ? 'save_room_events' : 'save_thread_events'
     );
@@ -298,7 +291,6 @@ export const runSaveRoomAndThreadBatchTxn = (
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
     let coverageChanged = false;
     const historyChanges = new Set<string>();
-    let recallReceipts: string[] = [];
     const changed = new Set<string>();
     const fail = () => {
       /* Request errors abort the transaction; wait for onabort. */
@@ -440,7 +432,6 @@ export const runSaveRoomAndThreadBatchTxn = (
       });
     };
     const finish = () => {
-      // Queue the event ledger write before receipts read it to add their charge.
       if (ledger && ledgerStore) ledger.finalize(ledgerStore);
       // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
       const pendingOwners = new Map<string, Promise<void>>();
@@ -449,21 +440,6 @@ export const runSaveRoomAndThreadBatchTxn = (
           .get(save)
           ?.forEach((owner) => writeAttachmentOwner(transaction, owner, pendingOwners))
       );
-      if (chunk?.recallObservation) {
-        const observation = chunk.recallObservation;
-        scheduleRecallReceipts(metaStore, roomId, observation, (ids) => {
-          if (!ids) abortTransaction(transaction);
-          else {
-            recallReceipts = ids;
-            // Refresh recall coverage even if ordinary download coverage did not change.
-            coverageChanged ||= !!observation.verification?.exhausted;
-          }
-        });
-      } else if (chunk?.recallObservation === null) {
-        scheduleUnverifiedHistory(metaStore, roomId, () => {
-          coverageChanged = true;
-        });
-      }
       if (chunk?.offlineProgressPatch) {
         const { offlineProgressPatch, writeLease } = chunk;
         const metaKey = buildMetaKey(roomId, OFFLINE_SCOPE);
@@ -530,13 +506,7 @@ export const runSaveRoomAndThreadBatchTxn = (
       attachmentScope.schedule(transaction, scheduleBatch);
     };
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, {
-        roomId,
-        ids: [...new Set([...historyChanges, ...recallReceipts])],
-        coverageChanged,
-      });
-      if (historyChanges.size)
-        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
       resolve([...changed]);
     };
     transaction.onabort = () =>

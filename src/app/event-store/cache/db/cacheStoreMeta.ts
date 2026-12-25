@@ -6,12 +6,13 @@ import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
-import { transactionComplete } from './cacheStorePages';
+import { requestResult, transactionComplete } from './cacheStorePages';
 import { enqueueCacheWork } from './cacheScheduler';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
   META_STORE,
+  ROOM_SCOPE,
   type CachedMetaRecord,
   type RoomOfflineProgress,
 } from './cacheStoreSchema';
@@ -118,6 +119,19 @@ export const readRoomOfflineProgress = async (
   roomId: string
 ): Promise<RoomOfflineProgress> =>
   (await readMetaRecord(sessionId, roomId, OFFLINE_SCOPE))?.offline ?? {};
+
+/** Read the same committed coverage for download status and history search. */
+export async function readRoomHistoryCoverage(sessionId: string, roomId: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) throw new CacheStoreMetaUnavailableError();
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const read = (scope: string) =>
+    requestResult<CachedMetaRecord | undefined>(meta.get(buildMetaKey(roomId, scope)));
+  const [room, offline] = await Promise.all([read(ROOM_SCOPE), read(OFFLINE_SCOPE)]);
+  const progress = offline?.offline ?? {};
+  const hasGap = !!room?.tailDiscontinuity;
+  return { progress, hasGap, offlineComplete: progress.exhausted === true && !hasGap };
+}
 
 export type RoomOfflineProgressPatch =
   Partial<RoomOfflineProgress> | ((current: RoomOfflineProgress) => Partial<RoomOfflineProgress>);
