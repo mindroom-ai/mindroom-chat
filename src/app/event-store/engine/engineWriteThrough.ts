@@ -187,6 +187,7 @@ export const createEngineWriteThrough = (
   };
 
   const handleRedactionLive = (event: MatrixEvent, room: Room, meta: EngineLiveEventMeta) => {
+    if (event.status) return; // A pending redaction can fail without a cancellation.
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const sdkThreadIdHint = meta.kind === 'redaction' ? meta.sdkThreadId : undefined;
     const cleanupPlan = planRedactionCacheCleanup({

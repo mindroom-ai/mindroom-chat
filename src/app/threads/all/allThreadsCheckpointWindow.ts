@@ -308,6 +308,7 @@ export const reportCheckpointViewport = async (
     engine?: SyncEngine;
     locationLease?: ReturnType<typeof captureCacheStoreWriteLease>;
   },
+  mx: MatrixClient,
   rooms: ReadonlyMap<string, Room>,
   snapshot: ScrollAnchorSnapshot,
   departing?: boolean,
@@ -385,17 +386,10 @@ export const reportCheckpointViewport = async (
   try {
     const facts = (id: string) =>
       Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
-    const { events } = await readCheckpointWindow(
-      engine.mx,
-      engine.sessionId,
-      rooms,
-      missing,
-      facts,
-      {
-        includeOffscreenSignals: false,
-        reads,
-      }
-    );
+    const { events } = await readCheckpointWindow(mx, engine.sessionId, rooms, missing, facts, {
+      includeOffscreenSignals: false,
+      reads,
+    });
     return storeWindow(visit, events, requested);
   } finally {
     for (const anchor of missing) requested.get(keyOf(anchor))?.pending.delete(anchor.rootId);

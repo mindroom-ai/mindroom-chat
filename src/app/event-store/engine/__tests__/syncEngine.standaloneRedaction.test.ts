@@ -3,6 +3,7 @@ import {
   ClientEvent,
   createClient,
   Direction,
+  EventStatus,
   MatrixEvent,
   MatrixEventEvent,
   Room,
@@ -26,6 +27,7 @@ import {
   saveThreadEventsToCache,
 } from '../../cache/db';
 import {
+  isAllThreadsEventRemoved,
   persistRoomChunkWithPreferLive,
   persistRoomEventCacheSnapshot,
 } from '../../cache/eventRepository';
@@ -38,6 +40,7 @@ import {
   receiptReadTs,
 } from '../../../matrix/receiptReadTs';
 import { createSyncEngine } from '../syncEngine';
+import { enqueueCacheWork } from '../../cache/db/cacheScheduler';
 
 const roomId = '!room:example.org';
 const author = '@writer:example.org';
@@ -70,6 +73,53 @@ const redaction = (id: string, target: string, sender: string, ts: number) =>
   });
 const rootBodies = (room: Room) =>
   getRoomStandaloneRoots(room).map((root) => root.getContent<{ body?: string }>().body);
+
+it('keeps a cached reaction until its pending redaction is confirmed', async () => {
+  const { mx, room } = makeRoom();
+  const engine = makeEngine(mx);
+  const { sessionId } = engine;
+  const parent = text('$parent', 'Orchard bench', 100);
+  const reaction = {
+    ...text('$reaction', '', 101),
+    type: 'm.reaction',
+    content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$parent', key: '🌿' } },
+  };
+  await room.addLiveEvents([new MatrixEvent(parent), new MatrixEvent(reaction)], {
+    addToState: false,
+  });
+  await saveRoomEventsToCache(sessionId, roomId, [parent, reaction]);
+  const load = (id: string) => loadCachedRoomEvent(sessionId, roomId, id);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
+  engine.start();
+  mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  try {
+    expect(room.findEventById('$reaction')?.getType()).toBe('m.reaction');
+    const cached = await load('$reaction');
+    expect(cached?.content).toEqual(reaction.content);
+    const pending = redaction('~withdraw', '$reaction', author, 102);
+    pending.setStatus(EventStatus.SENDING);
+    room.addPendingEvent(pending, 'withdraw');
+    expect(room.getLiveTimeline().getEvents()).toContain(pending);
+    room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+    await room.addLiveEvents([new MatrixEvent(text('$barrier', 'Write barrier', 103))], {
+      addToState: false,
+    });
+    await vi.waitFor(async () => expect(await load('$barrier')).toBeDefined());
+    await enqueueCacheWork(sessionId, 'write', async () => {});
+    expect.soft(isAllThreadsEventRemoved(sessionId, roomId, '$reaction')).toBe(false);
+    expect.soft(await load('$reaction')).toEqual(cached);
+    const confirmed = redaction('$confirmed', '$reaction', '@peer:example.org', 104);
+    await room.addLiveEvents([confirmed], { addToState: false });
+    mx.emit(ClientEvent.Event, confirmed);
+    await vi.waitFor(async () => {
+      expect(await load('$confirmed')).toBeDefined();
+      expect((await load('$reaction'))?.content?.['m.relates_to']).toBeUndefined();
+    });
+  } finally {
+    engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
 
 it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
   '%s keeps an unauthorized detached root redaction out of the cache',

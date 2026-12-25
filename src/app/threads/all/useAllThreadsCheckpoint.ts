@@ -55,6 +55,7 @@ import {
 import {
   checkpointEventIds,
   checkpointLocation,
+  keyOf,
   type RoomSnapshot,
   clearSearchWindow,
   reportCheckpointViewport,
@@ -169,7 +170,7 @@ export function useAllThreadsCheckpoint({
         const { roomId } = room;
         const held = visit.rooms.get(roomId);
         if (held?.room !== room) continue;
-        const anchors =
+        const anchors = () =>
           room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)
             ? Array.from(roots, (rootId) => ({ roomId, rootId }))
             : (visit.viewport?.anchors ?? []);
@@ -177,8 +178,13 @@ export function useAllThreadsCheckpoint({
         const facts = () => [...roots].flatMap((id) => rows.get(id)?.fact ?? []);
         const rooms = new Map([[roomId, room]]);
         // eslint-disable-next-line no-await-in-loop
-        const result = await read(rooms, anchors, facts, { signal, reads }).catch(() => undefined);
+        const result = await read(rooms, anchors(), facts, { signal, reads }).catch(
+          () => undefined
+        );
         if (signal.aborted || !result || visit.rooms.get(roomId) !== held) continue;
+        const visible = new Set(anchors().map(keyOf));
+        for (const [key, { waiting }] of result.events)
+          if (!visible.has(key)) result.events.set(key, { waiting });
         if (storeWindow(visit, result.events)) refreshWindow();
       }
       running = false;
@@ -628,15 +634,14 @@ export function useAllThreadsCheckpoint({
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
       const { paused, roomById } = latest.current;
-      const { anchors, columns } = snapshot;
-      if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
-      void reportCheckpointViewport(visit, roomById, snapshot, departing, global, opened.reads)
+      if ((paused && !departing) || (!snapshot.anchors.length && !snapshot.columns)) return;
+      void reportCheckpointViewport(visit, mx, roomById, snapshot, departing, global, opened.reads)
         .then((changed) => {
           if (changed) refreshWindow();
         })
         .catch(() => {});
     },
-    [engine, latest, opened, visit, global]
+    [latest, mx, opened, visit, global]
   );
 
   return {

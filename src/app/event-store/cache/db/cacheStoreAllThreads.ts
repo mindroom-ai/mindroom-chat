@@ -55,7 +55,7 @@ const roomFence = (lease: CacheStoreWriteLease, roomId: string) => {
   if (current && !current.discarded && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
   // A mounted reader can span a discard or write lease replacement. Its room revision
   // must not go backwards even though the old tombstones no longer apply.
-  const next = createRoomFence(lease, current?.version);
+  const next = createRoomFence({ ...lease, signal: undefined }, current?.version);
   if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
   return next;
 };

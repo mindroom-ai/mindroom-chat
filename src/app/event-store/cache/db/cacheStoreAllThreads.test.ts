@@ -13,6 +13,8 @@ import {
 import {
   captureAllThreadsWriteLease,
   discardAllThreadsRoom,
+  isAllThreadsEventRemoved,
+  recordAllThreadsRemovals,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
@@ -26,6 +28,7 @@ import {
   deleteCacheStoreDb,
   resetCacheStoreForTesting,
   revokeCacheStoreWrites,
+  revokeRoomCacheStoreWrites,
   revokeAllCacheStoreWrites,
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
@@ -176,6 +179,27 @@ describe('All threads checkpoint', () => {
     revokeCacheStoreWrites(SESSION);
     expect(await saveAllThreadsFacts(other, changes(fact()))).toBe(false);
   });
+
+  it.each(['room', 'session'] as const)(
+    'retains the removal fence after its operation aborts, until %s revocation',
+    (scope) => {
+      const operation = new AbortController();
+      const lease = { ...captureCacheStoreWriteLease(SESSION, ORCHARD), signal: operation.signal };
+      const removed = (id: string) => isAllThreadsEventRemoved(SESSION, ORCHARD, id);
+      recordAllThreadsRemovals(lease, new Set(['$accepted']));
+      operation.abort();
+      recordAllThreadsRemovals(lease, new Set(['$aborted']));
+      expect(removed('$aborted')).toBe(false);
+      expect.soft(removed('$accepted')).toBe(true);
+      const fence = captureAllThreadsWriteLease(SESSION, ORCHARD);
+      expect.soft(fence.fence.removed.has('$accepted')).toBe(true);
+      if (scope === 'room') revokeRoomCacheStoreWrites(SESSION, ORCHARD);
+      else revokeCacheStoreWrites(SESSION);
+      expect(removed('$accepted')).toBe(false);
+      recordAllThreadsRemovals(fence, new Set(['$revoked']));
+      expect(removed('$revoked')).toBe(false);
+    }
+  );
 
   it('finishes an encryption scrub after stop without reopening a deleted cache', async () => {
     await save(ORCHARD, fact());

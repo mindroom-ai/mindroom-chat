@@ -46,6 +46,7 @@ import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/eng
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { AllThreadsView } from './AllThreadsView';
+import { threadListNeighbor } from '../../room/threadListStep';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
@@ -3187,6 +3188,149 @@ const queuedEncryptedMention = (
   revised.setUnsigned({ 'm.relations': { 'm.replace': decrypted(replacement).event } });
   return { revised, replacement, decrypt };
 };
+
+it('ignores a failed chronological redaction of a listed thread until its echo', async () => {
+  const { mx, roomById, page, entries } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const engine = createSyncEngine({
+    mx,
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+  });
+  const { sessionId } = engine;
+  vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+  const target = root();
+  const listed = listRoot(room, target, reply('$answer', 200, 'Use compost'));
+  await room.addLiveEvents([target], { addToState: false });
+  const lease = captureAllThreadsWriteLease(sessionId, ORCHARD);
+  await seedFacts(lease, [{ ...captureLive(room, listed), indexed: true }]);
+  const factRow = () => readMetaRecord(sessionId, ORCHARD, `${CHECKPOINT_SCOPE}:$root`);
+  const order = ['$older', '$root', '$newer'].map((threadId) => ({ roomId: ORCHARD, threadId }));
+  const raw = { ...redactedCopy(target).unsigned.redacted_because, sender: ME };
+  const pending = new MatrixEvent({ ...raw, event_id: '~withdraw' });
+  pending.setTxnId('withdraw');
+  pending.setStatus(EventStatus.SENDING);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.LocalEchoUpdated]);
+  engine.start();
+  mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  const view = render(page(false, [listed]));
+  try {
+    await waitFor(() =>
+      expect(entries().some((entry) => entry.threadRootId === '$root')).toBe(true)
+    );
+    const before = (await factRow())?.fact;
+    expect(before?.id).toBe('$root');
+    await act(async () => {
+      room.addPendingEvent(pending, 'withdraw');
+      room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+      await room.addLiveEvents(
+        [new MatrixEvent({ ...target.event, event_id: '$barrier', origin_server_ts: 300 })],
+        { addToState: false }
+      );
+    });
+    expect(room.getLiveTimeline().getEvents()).toContain(pending);
+    expect(pending.status).toBe(EventStatus.NOT_SENT);
+    await waitFor(async () =>
+      expect((await loadCachedRoomEvent(sessionId, ORCHARD, '$barrier'))?.event_id).toBe('$barrier')
+    );
+    expect.soft(entries().map((entry) => entry.threadRootId)).toContain('$root');
+    expect.soft(threadListNeighbor(mx, sessionId, order, 0, 1)).toEqual(order[1]);
+    expect.soft(threadListNeighbor(mx, sessionId, order, 2, -1)).toEqual(order[1]);
+    expect.soft((await factRow())?.fact).toEqual(before);
+
+    const confirmed = mx.getEventMapper({ decrypt: false })({
+      ...raw,
+      unsigned: { transaction_id: 'withdraw' },
+    });
+    expect(confirmed.status).toBeNull();
+    await act(async () => {
+      await room.addLiveEvents([confirmed], { addToState: false });
+      mx.emit(ClientEvent.Event, confirmed);
+    });
+    expect(pending.status).toBeNull();
+    await waitFor(async () => {
+      expect(entries().map((entry) => entry.threadRootId)).not.toContain('$root');
+      expect((await factRow())?.fact).toBeUndefined();
+    });
+  } finally {
+    view.unmount();
+    engine.stop();
+  }
+});
+
+it('does not restore offscreen previews from a committed reread after search is cleared', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  store.set(filter, { ...createDefaultThreadFilterState(), forMe: true });
+  const editReady = deferred<void>();
+  const { revised, decrypt } = queuedEncryptedMention(visit, editReady.promise);
+  const question = reply('$waiting', 250, 'Which tray?');
+  await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(question).event]);
+  const before = (await savedRow())!;
+  await saveAllThreadsFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    new Map([[before.id, { before, next: { ...before, waitingIds: ['$waiting'] } }]])
+  );
+  const decryptPreview = decrypt.getMockImplementation()!;
+  let hasWaitingKey = false;
+  decrypt.mockImplementation(async (event) => {
+    if (event.getId() !== '$waiting') return decryptPreview(event);
+    if (hasWaitingKey)
+      event['setClearData']({
+        clearEvent: { type: question.getType(), content: question.getContent() },
+      });
+  });
+  const read = vi.spyOn(windowReader, 'readCheckpointWindow');
+  const view = multi('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const hasPreview = () => !!view.result.current.checkpoint.roots?.get(key)?.root?.event;
+  try {
+    await waitFor(() => expect(hasPreview()).toBe(true));
+    hasWaitingKey = true;
+    await act(() => saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]));
+    await waitFor(() =>
+      expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
+    );
+    const reread = read.mock.results.at(-1)!.value;
+    act(() => store.set(filter, createDefaultThreadFilterState()));
+    expect(hasPreview()).toBe(false);
+    await act(async () => {
+      editReady.resolve();
+      await reread;
+    });
+    expect(hasPreview()).toBe(false);
+    expect(
+      view.result.current.checkpoint.roots?.get(key)?.waiting?.map((event) => event.getId())
+    ).toEqual(['$waiting']);
+  } finally {
+    view.unmount();
+    editReady.resolve();
+  }
+});
+
+it('decrypts an encrypted viewport-only card with the hook client', async () => {
+  const { multi, mx, giveKey } = await encryptedParticipationVisit();
+  const decrypt = vi
+    .spyOn(mx, 'decryptEventIfNeeded')
+    .mockImplementation(async (event) => giveKey(event));
+  const view = multi('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(decrypt).not.toHaveBeenCalled();
+    act(() =>
+      view.result.current.checkpoint.onViewport?.({ scrollTop: 0, anchors: [{ key, offset: 0 }] })
+    );
+    await waitFor(() =>
+      expect(view.result.current.checkpoint.roots?.get(key)?.root?.event?.getContent().body).toBe(
+        'Plant the lavender'
+      )
+    );
+    expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$root');
+  } finally {
+    view.unmount();
+  }
+});
 
 it('never publishes a root whose redaction is already queued', async () => {
   const { multi, space, mx, giveKey } = await encryptedParticipationVisit();
