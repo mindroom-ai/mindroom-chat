@@ -1,5 +1,12 @@
 import { expect, it, vi } from 'vitest';
-import { RecallIndex, fuseRecallRanks, quantizeRecallVector, recallCosine } from './recallIndex';
+import {
+  RecallIndex,
+  fuseRecallRanks,
+  quantizeRecallVector,
+  recallCosine,
+  recallMatchRanges,
+  recallTerms,
+} from './recallIndex';
 
 it('loads and matches whole folded terms without Intl.Segmenter', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')!;
@@ -85,4 +92,21 @@ it('finds words within unspaced Chinese and Japanese passages', () => {
   index.put('japanese', [{ start: 0, text: '再起動手順を確認してください' }]);
   expect(index.search('数据库').map(({ key }) => key)).toEqual(['chinese']);
   expect(index.search('手順').map(({ key }) => key)).toEqual(['japanese']);
+});
+
+it('maps the indexed terms back to their original spelling in mixed text', () => {
+  const text = '😀 café Cafe\u0301 ﬁle ™ ｒｅｌｅａｓｅ＿ｎｏｔｅｓ 请检查数据库 再起動手順';
+  const terms = recallTerms(text);
+  const ranges = recallMatchRanges(text, new Set(terms));
+  const words = ranges.map(([start, end]) => text.slice(start, end));
+  expect(words).toEqual([
+    'café',
+    'Cafe\u0301',
+    'ﬁle',
+    '™',
+    'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ',
+    '请检查数据库',
+    '再起動手順',
+  ]);
+  expect(words.flatMap(recallTerms)).toEqual(terms);
 });

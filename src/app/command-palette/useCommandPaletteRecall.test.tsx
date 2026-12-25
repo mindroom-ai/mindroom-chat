@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { RecallIndex } from '../search/recallIndex';
 import { documentKey } from '../search/recallSources';
+import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
 vi.mock('../search/RecallFeature', () => ({ useRecallRuntime: vi.fn() }));
@@ -106,16 +107,60 @@ const renderRecall = (
   return { expectLabel, rerender: (text = query) => rerender(text), openReply, result };
 };
 
+const filler = 'plonvek '.repeat(48);
+
+const expectExcerpt = async (result: ReturnType<typeof renderRecall>['result'], word: string) => {
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const { container } = render(
+    <CommandPaletteList
+      id="results"
+      label="Results"
+      sections={[{ id: 'history', title: 'History', items: result.current.recall!.items }]}
+      onSelect={vi.fn()}
+      onHighlight={vi.fn()}
+    />
+  );
+  const marks = [...container.querySelectorAll('mark')];
+  expect(marks.map((mark) => mark.textContent)).toEqual([word]);
+  const mark = marks[0]!;
+  const snippet = mark.parentElement!;
+  const lead = document.createRange();
+  lead.selectNodeContents(snippet);
+  lead.setEndBefore(mark);
+  expect(lead.toString().length).toBeLessThanOrEqual(25);
+  const text = snippet.textContent ?? '';
+  // Under /u, a surrogate in a pair is not matched as a standalone code point.
+  expect(/[\uD800-\uDFFF]/u.test(text)).toBe(false);
+  return text;
+};
+
 it('centers the excerpt on the accented match and highlights it as written', async () => {
-  const hit = makeEntry('message', '$reply', `${'plonvek '.repeat(48)}Zévrulik`);
+  const hit = makeEntry('message', '$reply', `${filler}Zévrulik`);
   const { result, rerender } = renderRecall([], undefined, { query: 'zevrulik', hit });
-  const expectMatch = () =>
-    expect(result.current.recall?.items).toMatchObject([
-      { kind: 'message', snippet: expect.stringContaining('Zévrulik'), highlights: ['Zévrulik'] },
-    ]);
-  await waitFor(expectMatch);
+  expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
   rerender('zévrulik');
-  await waitFor(expectMatch);
+  expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
+});
+
+it.each([
+  { query: '数据库', word: '数据库', body: `${'请稍等片刻。'.repeat(48)}请检查数据库备份是否成功` },
+  { query: '手順', word: '手順', body: `${'詳細は後で知らせます。'.repeat(30)}再起動手順を確認してください` },
+  { query: 'release_notes', word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ', body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ` },
+  { query: 'cafe', word: 'café', body: `café-bar ${filler}café` },
+  { query: 'zevrulik', word: 'Ze\u0301vrulik', body: `${filler}Ze\u0301vrulik` },
+  { query: 'zavren', word: 'zavren', body: `${filler}😀abcdefghijklmnopqr zavren` },
+])('shows the actual $word match near the front of the excerpt', async ({ query, word, body }) => {
+  const hit = makeEntry('message', '$reply', body);
+  const { result } = renderRecall([], undefined, { query, hit });
+  const snippet = await expectExcerpt(result, word);
+  expect(snippet).toMatch(/^…/);
+  expect(snippet).not.toContain('café-bar');
+});
+
+it('keeps a short excerpt and marks the match after a revealed direction control', async () => {
+  const hit = makeEntry('message', '$reply', 'Ab\u202e cd café');
+  const { result } = renderRecall([], undefined, { query: 'cafe', hit });
+  expect(await expectExcerpt(result, 'café')).toBe('Ab<U+202E> cd café');
 });
 
 it('labels a reply-only hit with the bounded start of the admitted root when there is no summary', async () => {
