@@ -8,6 +8,7 @@ import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor as createExecutor } from '../gapFillExecutor';
 import { GAP_FILL_OVERLAP_TAIL_LIMIT } from '../engineGapTracker';
 import {
+  clearRoomCachedContent,
   clearRoomTailDiscontinuity,
   loadRoomTailDiscontinuity,
   markRoomTailDiscontinuity,
@@ -378,6 +379,10 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     });
     mx.__rooms.set('!room:mindroom.chat', makeRoomStub('!room:mindroom.chat'));
 
+    await markRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat', {
+      markedAt: 1,
+      prevBatch: 'tok-0',
+    });
     const scheduler = createBackfillScheduler({ mx });
     const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
 
@@ -474,15 +479,11 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
   });
 
   it('a startup job for a room with no prevBatch still enters the scheduler and completes (AC13 mechanism)', async () => {
-    // This is the AC13 shape: Sync→PREPARED enqueues a `startup` job
-    // per joined room, with `prevBatch = getPaginationToken(Backward)`
-    // which is often undefined on a cold reload. The executor MUST
-    // hand the job to the scheduler and drive runOnce to completion —
-    // otherwise the docker probe reads `schedulerCompleted=0` and the
-    // gate fails.
+    // On PREPARED, a persisted marker without a token still enters the scheduler.
     const mx = createMockClient(() => ({ chunk: [] })); // end undefined → reached end
     mx.__rooms.set('!room:mindroom.chat', makeRoomStub('!room:mindroom.chat'));
 
+    await markRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat', { markedAt: 1 });
     const scheduler = createBackfillScheduler({ mx });
     const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
 
@@ -573,24 +574,29 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
       const empty = change.endsWith('-empty');
       const marker = { markedAt: 1, prevBatch: 'before', generation: 'gap', overlapEventIds: [] };
       await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
-      const request = vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async () => {
-        if (profile) join('$profile', 2, '$join');
-        if (!profile) room.updateMyMembership(KnownMembership.Leave);
-        if (change === 'rejoin') revokeRoomCacheStoreWrites(SESSION_ID, roomId);
-        if (change === 'rejoin') join('$rejoin', 3);
-        return {
-          start: 'before',
-          chunk: empty ? [] : [rawEvent('$page', 10)],
-        };
+      const response = { start: 'before', chunk: empty ? [] : [rawEvent('$page', 10)] };
+      let releasePage!: (page: typeof response) => void;
+      const held = new Promise<typeof response>((resolve) => {
+        releasePage = resolve;
       });
+      const request = vi
+        .spyOn(mx, 'createMessagesRequest')
+        .mockReturnValueOnce(held)
+        .mockResolvedValue(response);
       const scheduler = createBackfillScheduler({ mx });
       const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
       try {
         executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
-        await vi.waitFor(() => expect(getCacheProbeSnapshot().schedulerCompleted).toBe(1));
+        await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+        if (profile) join('$profile', 2, '$join');
+        else {
+          room.updateMyMembership(KnownMembership.Leave);
+          revokeRoomCacheStoreWrites(SESSION_ID, roomId);
+        }
+        releasePage(response);
+        await waitForCompleted();
         expect(request).toHaveBeenCalledOnce();
-        if (change !== 'left-empty')
-          expect(room.getMember(reader)?.events.member).not.toBe(originalMember);
+        if (profile) expect(room.getMember(reader)?.events.member).not.toBe(originalMember);
         const gap = await loadRoomTailDiscontinuity(SESSION_ID, roomId);
         const event = await loadCachedRoomEvent(SESSION_ID, roomId, '$page');
         if (profile) {
@@ -600,12 +606,47 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
           expect(gap).toEqual(marker);
           expect(event).toBeUndefined();
         }
+        if (change === 'rejoin') {
+          join('$rejoin', 3);
+          executor.recheckDeferred(roomId);
+          await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+          await waitForCompleted(2);
+          expect(request.mock.calls.map(([, token]) => token)).toEqual(['before', 'before']);
+          expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$page')).toBeDefined();
+          expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
+        }
       } finally {
+        releasePage(response);
         executor.stop();
         scheduler.abortAll();
       }
     }
   );
+
+  it('does not resume a generationless job after clearing its gap', async () => {
+    const roomId = '!room:mindroom.chat';
+    const mx = createMockClient(() => ({ chunk: [rawEvent('$stale', 10)] }));
+    mx.__rooms.set(roomId, makeRoomStub(roomId));
+    const marker = { markedAt: 1, prevBatch: 'before', overlapEventIds: [] };
+    await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
+    const scheduler = createBackfillScheduler({ mx });
+    const { callbacks, grant } = allowance(0);
+    const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler, ...callbacks });
+    try {
+      executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
+      await waitForCompleted();
+      expect(mx.__messages).toHaveLength(0);
+      await clearRoomCachedContent(SESSION_ID, roomId);
+      grant(200);
+      executor.recheckDeferred(roomId);
+      await waitForCompleted(2);
+      expect(mx.__messages).toHaveLength(0);
+      expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$stale')).toBeUndefined();
+    } finally {
+      executor.stop();
+      scheduler.abortAll();
+    }
+  });
 
   it.each(['boundary-read', 'empty-response'] as const)(
     'keeps a revoked gap task from mutating metadata after %s',
@@ -728,6 +769,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!room:mindroom.chat';
     const mx = createMockClient(() => ({ chunk: [rawEvent('$committed', 1)] }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
+    await markRoomTailDiscontinuity(SESSION_ID, roomId, { markedAt: 1, prevBatch: 'gap' });
     const scheduler = createBackfillScheduler({ mx });
     const onRoomRecovered = vi.fn();
     const executor = createGapFillExecutor({
@@ -1049,6 +1091,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!room:mindroom.chat';
     const mx = createMockClient(() => ({ chunk: [rawEvent('$background', 10)] }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
+    await markRoomTailDiscontinuity(SESSION_ID, roomId, { markedAt: 1 });
     const scheduler = createBackfillScheduler({ mx });
     const enqueue = vi.spyOn(scheduler, 'enqueue');
     const persistChunk = vi.fn(persistRoomChunkWithPreferLive);
