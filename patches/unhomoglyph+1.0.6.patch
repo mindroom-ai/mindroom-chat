@@ -1,0 +1,36 @@
+diff --git a/node_modules/unhomoglyph/index.js b/node_modules/unhomoglyph/index.js
+index 39150ea..1c107a5 100644
+--- a/node_modules/unhomoglyph/index.js
++++ b/node_modules/unhomoglyph/index.js
+@@ -3,18 +3,20 @@
+
+ var data = require('./data.json');
+
+-function escapeRegexp(str) {
+-  return str.replace(/([.?*+^$[\]\\(){}|-])/g, '\\$1');
+-}
+-
+-var REPLACE_RE = RegExp(Object.keys(data).map(escapeRegexp).join('|'), 'g');
+-
+-function replace_fn(match) {
+-  return data[match];
+-}
+-
+ function unhomoglyph(str) {
+-  return str.replace(REPLACE_RE, replace_fn);
++  var result = '';
++  var start = 0;
++  var index = 0;
++
++  // Each key is one code point; only look up the input, never the replacements.
++  for (var char of str) {
++    if (Object.prototype.hasOwnProperty.call(data, char)) {
++      result += str.slice(start, index) + data[char];
++      start = index + char.length;
++    }
++    index += char.length;
++  }
++  return start === 0 ? str : result + str.slice(start);
+ }
+
+ module.exports = unhomoglyph;
