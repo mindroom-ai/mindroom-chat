@@ -109,7 +109,11 @@ const renderRecall = (
 
 const filler = 'plonvek '.repeat(48);
 
-const expectExcerpt = async (result: ReturnType<typeof renderRecall>['result'], word: string) => {
+const expectExcerpt = async (
+  result: ReturnType<typeof renderRecall>['result'],
+  word: string,
+  maxLead = 25
+) => {
   await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
   const { container } = render(
     <CommandPaletteList
@@ -127,7 +131,7 @@ const expectExcerpt = async (result: ReturnType<typeof renderRecall>['result'], 
   const lead = document.createRange();
   lead.selectNodeContents(snippet);
   lead.setEndBefore(mark);
-  expect(lead.toString().length).toBeLessThanOrEqual(25);
+  expect(lead.toString().length).toBeLessThanOrEqual(maxLead);
   const text = snippet.textContent ?? '';
   // Under /u, a surrogate in a pair is not matched as a standalone code point.
   expect(/[\uD800-\uDFFF]/u.test(text)).toBe(false);
@@ -143,18 +147,78 @@ it('centers the excerpt on the accented match and highlights it as written', asy
 });
 
 it.each([
-  { query: '数据库', word: '数据库', body: `${'请稍等片刻。'.repeat(48)}请检查数据库备份是否成功` },
-  { query: '手順', word: '手順', body: `${'詳細は後で知らせます。'.repeat(30)}再起動手順を確認してください` },
+  {
+    query: '数据库',
+    word: '数据库',
+    body: `${'请稍等片刻。'.repeat(48)}请检查数据库备份是否成功`,
+    maxLead: 9,
+  },
+  {
+    query: '手順',
+    word: '手順',
+    body: `${'詳細は後で知らせます。'.repeat(30)}再起動手順を確認してください`,
+    maxLead: 9,
+  },
+  { query: 'zavren', word: 'zavren', body: `${'请稍等片刻。'.repeat(48)} zavren`, maxLead: 9 },
   { query: 'release_notes', word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ', body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ` },
   { query: 'cafe', word: 'café', body: `café-bar ${filler}café` },
   { query: 'zevrulik', word: 'Ze\u0301vrulik', body: `${filler}Ze\u0301vrulik` },
   { query: 'zavren', word: 'zavren', body: `${filler}😀abcdefghijklmnopqr zavren` },
-])('shows the actual $word match near the front of the excerpt', async ({ query, word, body }) => {
+])(
+  'shows the actual $word match near the front of the excerpt',
+  async ({ query, word, body, maxLead }) => {
+    const hit = makeEntry('message', '$reply', body);
+    const { result } = renderRecall([], undefined, { query, hit });
+    const snippet = await expectExcerpt(result, word, maxLead);
+    expect(snippet).toMatch(/^…/);
+    expect(snippet).not.toContain('café-bar');
+  }
+);
+
+const beforeMatch = '请稍等片刻'.repeat(48);
+const afterMatch = '请检查备份是否成功'.repeat(30).slice(0, 237);
+
+it.each([
+  {
+    cut: 'leading punctuation',
+    body: `${beforeMatch}。现在请检查这个预算是否正确`,
+    snippet: '…。现在请检查这个预算是否正确',
+  },
+  {
+    cut: 'trailing punctuation',
+    body: `预算${afterMatch}。请确认`,
+    snippet: `预算${afterMatch}…`,
+  },
+  {
+    cut: 'a leading astral ideograph',
+    body: `${beforeMatch}𠮷现在请检查这个预算是否正确`,
+    snippet: '…𠮷现在请检查这个预算是否正确',
+  },
+  {
+    cut: 'a trailing astral ideograph',
+    body: `预算${afterMatch.slice(1)}𠮷请确认`,
+    snippet: `预算${afterMatch.slice(1)}…`,
+  },
+])('keeps CJK context at $cut', async ({ body, snippet }) => {
   const hit = makeEntry('message', '$reply', body);
-  const { result } = renderRecall([], undefined, { query, hit });
-  const snippet = await expectExcerpt(result, word);
-  expect(snippet).toMatch(/^…/);
-  expect(snippet).not.toContain('café-bar');
+  const { result } = renderRecall([], undefined, { query: '预算', hit });
+  expect(await expectExcerpt(result, '预算')).toBe(snippet);
+});
+
+const shortTitle = `${'请稍等片刻。'.repeat(20)}请检查数据库备份是否成功`;
+it.each([
+  {
+    length: 'long',
+    body: `${'请稍等片刻。'.repeat(48)}请检查数据库备份是否成功`,
+    summaryText: '…稍等片刻。请检查数据库备份是否成功',
+  },
+  { length: 'short', body: shortTitle, summaryText: shortTitle },
+])('keeps the match visible for a $length downloaded title', async ({ body, summaryText }) => {
+  const hit = makeEntry('title', ROOT, body);
+  const { result } = renderRecall([], undefined, { query: '数据库', hit });
+  await waitFor(() => {
+    expect(result.current.recall?.items).toMatchObject([{ kind: 'thread', summaryText }]);
+  });
 });
 
 it('keeps a short excerpt and marks the match after a revealed direction control', async () => {
