@@ -707,26 +707,21 @@ test('limited sync tokens page thread relations', async () => {
   const boundary = await send(writer.accessToken, roomId, note('Boundary'));
   const newest = await sendReply('Newest');
   const path = `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(root)}`;
+  const page = async (from: string, dir: 'b' | 'f') => {
+    const query = new URLSearchParams({ from, dir });
+    const { chunk } = await matrixFetch<{ chunk: RawEvent[] }>(homeserver, `${path}?${query}`, {
+      accessToken,
+      apiVersion: 'v1',
+    });
+    return chunk.map((event) => event.event_id);
+  };
   const check = async (timeline: SyncTimeline) => {
     expect(timeline.limited).toBe(true);
     expect(timeline.events[0]?.event_id).toBe(boundary);
-    for (const [from, dir, expected] of [
-      [timeline.prev_batch, 'b', [missed, seen]],
-      [timeline.prev_batch, 'f', [newest]],
-      [since, 'b', [seen]],
-      [since, 'f', [missed, newest]],
-    ] as const) {
-      const query = new URLSearchParams({ from, dir });
-      // eslint-disable-next-line no-await-in-loop
-      const { chunk } = await matrixFetch<{ chunk: RawEvent[] }>(homeserver, `${path}?${query}`, {
-        accessToken,
-        apiVersion: 'v1',
-      });
-      expect(
-        chunk.map((event) => event.event_id),
-        `from ${from}, dir ${dir}`
-      ).toEqual(expected);
-    }
+    expect(await page(timeline.prev_batch, 'b')).toEqual([missed, seen]);
+    expect(await page(timeline.prev_batch, 'f')).toEqual([newest]);
+    expect(await page(since, 'b')).toEqual([seen]);
+    expect(await page(since, 'f')).toEqual([missed, newest]);
   };
   await check((await sync(2, since)).rooms.join[roomId]!.timeline);
   await leaveRoom(accessToken, roomId);

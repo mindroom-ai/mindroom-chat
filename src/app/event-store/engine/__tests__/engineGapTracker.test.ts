@@ -984,6 +984,7 @@ describe('limited leaves from SDK sync', () => {
     'opens and pages back after refused leave conversions (flushed while left: %s)',
     async (flushWhileLeft) => {
       const { mx, room, apply } = await prepare();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const root = room.findEventById(first.event_id)!;
       const thread = room.createThread(first.event_id, root, [], false);
       await thread.initialize();
