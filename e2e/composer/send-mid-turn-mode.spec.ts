@@ -162,15 +162,19 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   // Typing goes on in the text box under it.
   await page.keyboard.type(' Soon.');
   await expect(composer(page)).toContainText('Then the lighthouse lamp. Soon.');
-  const steer = menu.getByRole('menuitem', { name: 'Steer (default)' });
-  const row = await steer.boundingBox();
-  if (!row) throw new Error('Steer is not on the page');
+  const auto = menu.getByRole('menuitem', { name: 'Auto' });
+  const row = await auto.boundingBox();
+  if (!row) throw new Error('Auto is not on the page');
   await page.mouse.move(box.x + box.width / 2, row.y + row.height / 2, { steps: 8 });
   await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2, { steps: 8 });
-  await steer.click();
+  await auto.click();
   await expect(menu).toBeHidden();
-  const steered = await sentContent(reader.accessToken, roomId, 'Then the lighthouse lamp. Soon.');
-  expect(steered['io.mindroom.mid_turn']).toBe('steer');
+  const hoveredPick = await sentContent(
+    reader.accessToken,
+    roomId,
+    'Then the lighthouse lamp. Soon.'
+  );
+  expect(hoveredPick['io.mindroom.mid_turn']).toBe('auto');
 
   // A click on Send while a resting mouse opened the menu sends with the default; leaving closes it.
   await composer(page).click();
@@ -200,12 +204,12 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   await expect(page.getByText('harbour-checklist.txt').last()).toBeVisible({ timeout: 20_000 });
   await holdSend(page);
   await expect(menu).toBeVisible();
-  await menu.getByRole('menuitem', { name: 'Steer (default)' }).click();
+  await menu.getByRole('menuitem', { name: 'Queue' }).click();
   await expect(menu).toBeHidden();
-  const steeredFile = await sentContent(reader.accessToken, roomId, 'harbour-checklist.txt');
-  expect(steeredFile.msgtype).toBe('m.file');
-  expect(steeredFile['io.mindroom.mid_turn']).toBe('steer');
-  expect(steeredFile['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: rootId });
+  const queuedFile = await sentContent(reader.accessToken, roomId, 'harbour-checklist.txt');
+  expect(queuedFile.msgtype).toBe('m.file');
+  expect(queuedFile['io.mindroom.mid_turn']).toBe('queue');
+  expect(queuedFile['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: rootId });
 
   // A hold the mouse lets go of without moving, then Escape: the menu's layer goes from over Send
   // and the browser tells Send the mouse is on it, which must not open the menu as a rest.

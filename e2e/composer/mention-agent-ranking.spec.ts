@@ -142,10 +142,10 @@ const mentionMind = async (page: Page, tag: string, pick: 'tab' | 'tap') => {
       msgtype: 'm.text',
       body: '@Mind check the launch numbers',
       format: 'org.matrix.custom.html',
-      formatted_body: `<a href="https://matrix.to/#/${accounts.mind.userId}">@Mind</a> check the launch numbers`,
+      formatted_body: `<p><a href="https://matrix.to/#/${accounts.mind.userId}">@Mind</a> check the launch numbers</p>`,
       'm.mentions': { user_ids: [accounts.mind.userId] },
       // The send button's default mid-turn choice (#519) rides along with every message.
-      'io.mindroom.mid_turn': 'auto',
+      'io.mindroom.mid_turn': 'steer',
     });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-${tag}.png` });
 };
