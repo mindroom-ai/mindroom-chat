@@ -18,7 +18,11 @@ import {
   useRecallRuntime,
 } from '../../search/RecallFeature';
 import { customRecallCandidate, type CustomRecallSettings } from '../../search/recallDirect';
-import { inspectRecallServer, recallRoomAdmission } from '../../search/recallServer';
+import {
+  inspectRecallServer,
+  recallRoomAdmission,
+  RecallServerDisabled,
+} from '../../search/recallServer';
 import {
   recallSessionId,
   setRecallSettings,
@@ -26,7 +30,7 @@ import {
   type RecallApproval,
   type RecallSettingsValue,
 } from '../../search/recallSettings';
-import type { RecallProvider } from '../../search/recallProvider';
+import { RecallProviderError, type RecallProvider } from '../../search/recallProvider';
 import { ModeChoices } from './RecallSettings.css';
 
 const MODES = ['off', 'keywords', 'meaning'] as const;
@@ -86,9 +90,10 @@ export function RecallSettings() {
           })}
         </Box>
       </SettingTile>
+      {setup && settings.mode !== 'meaning' && <Text size="T200">{t('recall.setupHint')}</Text>}
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
       {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}
-      {providerState && (
+      {!setup && providerState && (
         <Text size="T200" role="status">
           {t(`recall.${providerState}`)}
         </Text>
@@ -127,6 +132,8 @@ export function RecallSettings() {
   );
 }
 
+type SetupFailure = 'recall.setupDisabled' | 'recall.setupForbidden' | 'recall.setupFailed';
+
 function ProviderSetup({
   approval,
   onApprove,
@@ -150,6 +157,7 @@ function ProviderSetup({
     mindroom && bound === true
       ? mx.getRooms().filter((room) => recallRoomAdmission(mx, choice, room.roomId).current())
       : [];
+  const showRoomSelector = mindroom && (rooms.length > 0 || !!roomId);
   const admission = roomId ? recallRoomAdmission(mx, choice, roomId) : undefined;
   const roomAvailable = !roomId || (bound === true && admission?.current() === true);
   const [draft, setDraft] = useState<CustomRecallSettings>(
@@ -164,7 +172,8 @@ function ProviderSetup({
   );
   const [key, setKey] = useState('');
   const [probeState, setProbeState] = useState<
-    | { status: 'testing' | 'failed' }
+    | { status: 'testing' }
+    | { status: 'failed'; message: SetupFailure }
     | { status: 'checked'; approval: RecallApproval; provider: RecallProvider }
   >();
   const checked = probeState?.status === 'checked' ? probeState : undefined;
@@ -210,8 +219,15 @@ function ProviderSetup({
             : { ...info, kind: 'mindroom', admissionRoomId: roomId || undefined },
         });
       }
-    } catch {
-      if (authorize()) setProbeState({ status: 'failed' });
+    } catch (error) {
+      if (!authorize()) return;
+      let message: SetupFailure = 'recall.setupFailed';
+      if (mindroom && error instanceof RecallProviderError) {
+        if (error instanceof RecallServerDisabled || error.httpStatus === 404)
+          message = 'recall.setupDisabled';
+        else if (error.httpStatus === 403) message = 'recall.setupForbidden';
+      }
+      setProbeState({ status: 'failed', message });
     }
   };
   const fields = [
@@ -240,7 +256,7 @@ function ProviderSetup({
         />
       </Box>
       {pending && <Text size="T200">{t('recall.looking')}</Text>}
-      {mindroom && (rooms.length > 0 || roomId) && (
+      {showRoomSelector && (
         <Box direction="Column" gap="100">
           <Text size="L400">{t('recall.admissionRoom')}</Text>
           <Text size="T200">{t('recall.admissionDescription')}</Text>
@@ -317,7 +333,11 @@ function ProviderSetup({
       </Box>
       {probeState?.status === 'failed' && (
         <Text role="status" size="T200">
-          {t('recall.unavailable')}
+          {t(
+            showRoomSelector && probeState.message === 'recall.setupForbidden'
+              ? 'recall.setupForbiddenWithRoom'
+              : probeState.message
+          )}
         </Text>
       )}
       {checked && (checked.approval.kind === 'custom' || (mindroom && roomAvailable)) && (

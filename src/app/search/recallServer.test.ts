@@ -49,23 +49,39 @@ it('inspects status with dispatch authority, no text and a pinned HTTPS carrier'
 });
 
 it.each([401, 403, 404])(
-  'rejects unavailable status %i without dispatching text',
+  'preserves HTTP status %i without changing the unavailable state or dispatching text',
   async (status) => {
     const { route, send, signal } = fixture();
-    send.mockResolvedValue(new Response(null, { status }));
-    await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toThrow();
+    const response = new Response(null, { status });
+    responseTargetKeys.set(response, origin);
+    send.mockResolvedValueOnce(response);
+    await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toMatchObject({
+      state: 'unavailable',
+      httpStatus: status,
+    });
     expect(send).toHaveBeenCalledTimes(1);
   }
 );
 
-it('rejects disabled and unpinned status and never falls back', async () => {
+it.each([false, undefined, 'true'])('recognizes disabled status (enabled: %j)', async (enabled) => {
   const { route, send, signal } = fixture();
-  const disabled = Response.json({ enabled: false });
+  const disabled = Response.json({ enabled });
   responseTargetKeys.set(disabled, origin);
-  send.mockResolvedValueOnce(disabled).mockResolvedValueOnce(Response.json(capability));
-  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toThrow();
-  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toThrow();
-  expect(send).toHaveBeenCalledTimes(2);
+  send.mockResolvedValueOnce(disabled);
+  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toMatchObject({
+    name: 'RecallServerDisabled',
+    state: 'unavailable',
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('rejects unpinned status and never falls back', async () => {
+  const { route, send, signal } = fixture();
+  send.mockResolvedValueOnce(Response.json(capability));
+  await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toMatchObject({
+    state: 'changed',
+  });
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it('rejects a mismatched v1 input limit during inspection without sending any text', async () => {

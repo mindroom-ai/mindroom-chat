@@ -53,7 +53,7 @@ export const recallHttpError = (response: Response): RecallProviderError => {
       readRetryAfterMs(response.headers.get('Retry-After')) ?? 30_000,
       response.status
     );
-  return new RecallProviderError();
+  return new RecallProviderError('unavailable', undefined, response.status);
 };
 export const authorizeRecall = (signal: AbortSignal, authorize: DispatchAuthority) => {
   signal.throwIfAborted();
