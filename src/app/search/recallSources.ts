@@ -116,7 +116,7 @@ const visibleHtml = (nodes: readonly ChildNode[], tools: boolean) => {
         text += summary ? ` ${visibleHtml([summary], tools)} ` : ' ';
         return;
       }
-      const block = /^(p|div|li|h[1-6]|br|pre|tr|blockquote|details|summary)$/.test(name);
+      const block = /^(p|div|li|h[1-6]|br|pre|tr|td|th|blockquote|details|summary)$/.test(name);
       if (block) text += ' ';
       children(context);
       if (block) text += ' ';

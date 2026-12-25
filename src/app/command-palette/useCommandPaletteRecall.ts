@@ -11,7 +11,12 @@ import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useRecallRuntime } from '../search/RecallFeature';
 import { recallSessionId, useRecallSettings } from '../search/recallSettings';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import { fuseRecallRanks, recallTerms, type RecallRank } from '../search/recallIndex';
+import {
+  fuseRecallRanks,
+  recallHighlights,
+  recallTerms,
+  type RecallRank,
+} from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import type { CommandPaletteListNote } from './CommandPaletteList';
@@ -123,6 +128,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
     if (providerState) notes.push({ id: 'provider', text: t(`recall.${providerState}`) });
     if (unavailable === key) notes.push({ id: 'stale', text: t('recall.messageUnavailable') });
   }
+  const terms = new Set(recallTerms(text));
   const items = fuseRecallRanks(words, related).flatMap(
     ({ key: id, start, related: byMeaning }): ExecutableCommandPaletteItem[] => {
       const entry = history.entries.get(id);
@@ -146,12 +152,9 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         }
       }
       const range = splitRecallText(entry.text).find((part) => part.start === start);
-      const highlights = byMeaning ? [] : recallTerms(text);
-      const snippet = getSearchResultBodySnippet(
-        entry.text.slice(start, range?.end),
-        highlights,
-        SNIPPET_CHARS
-      );
+      const passage = entry.text.slice(start, range?.end);
+      const highlights = byMeaning ? [] : recallHighlights(passage, terms);
+      const snippet = getSearchResultBodySnippet(passage, highlights, SNIPPET_CHARS);
       const select = async () => {
         const opened = await open(
           entry.roomId,

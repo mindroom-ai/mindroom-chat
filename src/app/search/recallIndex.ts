@@ -10,15 +10,26 @@ const cjkWords =
   typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
+const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu;
+const segmentCjk = (term: string) =>
+  cjkWords && cjk.test(term)
+    ? Array.from(cjkWords.segment(term), ({ segment, isWordLike }) =>
+        isWordLike ? segment : ''
+      ).filter(Boolean)
+    : undefined;
 export const recallTerms = (text: string) =>
-  (text.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu) ?? []).flatMap(
-    (term) =>
-      cjkWords && cjk.test(term)
-        ? Array.from(cjkWords.segment(term), ({ segment, isWordLike }) =>
-            isWordLike ? segment.toLowerCase() : ''
-          ).filter(Boolean)
-        : [fold(term)]
+  (text.normalize('NFKC').match(wordPattern) ?? []).flatMap(
+    (term) => segmentCjk(term)?.map((segment) => segment.toLowerCase()) ?? [fold(term)]
   );
+export const recallHighlights = (passage: string, terms: ReadonlySet<string>) => [
+  ...new Set(
+    (passage.match(wordPattern) ?? []).flatMap(
+      (word) =>
+        segmentCjk(word)?.filter((segment) => terms.has(segment.normalize('NFKC').toLowerCase())) ??
+        (terms.has(fold(word)) ? [word] : [])
+    )
+  ),
+];
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
