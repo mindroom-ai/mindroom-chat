@@ -44,6 +44,8 @@ import {
   useSecretRequestLine,
   type InlineSecretRequest,
 } from '../inlineSecretRequests';
+import { useClearSecretAnswerOnReceipt } from '../../computer/sendSecretRequestAnswer';
+import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { SecretRequestLine } from '../../approvals/SecretRequestLine';
 import { PasteMarkerBadge } from './PasteMarkerBadge';
 import * as css from './HtmlBlocks.css';
@@ -565,6 +567,7 @@ function InlineSecretRequestBlock({
   const { eventId, request, agentUserId } = secret;
   const toolName = request.kind === 'key' ? request.displayName : (request.label ?? request.env);
   const roomId = message?.roomId;
+  useClearSecretAnswerOnReceipt(useOptionalMatrixClient()?.getUserId(), roomId, request);
   const fold = shown ? undefined : use(ToolCallsFoldContext);
   const hidden = !!fold && !fold.open;
   const { line, taken, lineRef } = useSecretRequestLine(eventId, !!roomId, hidden);

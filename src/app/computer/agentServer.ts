@@ -1,5 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import type { ClientConfig } from '../config/useClientConfig';
+import type { ClientConfig, ClientConfigAuthority } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 
 /** Each MindRoom agent's server in a room, as state keyed by the agent's own user ID. */
@@ -61,6 +61,12 @@ export const isLoopbackOrigin = (origin: string): boolean => {
 export const distinctServerUrls = (servers: AgentServer[]): string[] => [
   ...new Set([...servers].sort((a, b) => b.ts - a.ts).flatMap((server) => server.apiUrl ?? [])),
 ];
+
+/** Use cached deployment trust offline, but never in preference to a fresh config. */
+export const chosenServerComputers = (
+  shown: ClientConfig | undefined,
+  authority: ClientConfigAuthority
+) => (typeof authority === 'object' ? authority : shown)?.mindroom?.computers;
 
 /**
  * The origins a published server must be on to count as one: the configured server
