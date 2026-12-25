@@ -30,6 +30,7 @@ import {
   ROOM_LEDGER_STORE,
 } from '../index';
 import { PAGE_SIZE } from '../cacheStoreEvents';
+import { enqueueCacheWork } from '../cacheScheduler';
 import {
   captureAllThreadsWriteLease,
   loadAllThreadsCheckpoint,
@@ -44,6 +45,7 @@ import {
 } from '../cacheStoreMeta';
 import { putLegacyRows } from './legacyRows';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
+import { deferred } from '../../../../threads/open/test-utils/deferred';
 
 const SESSION_ID = 'cache-batch-session';
 const ROOM_ID = '!room:example.org';
@@ -521,6 +523,27 @@ describe('room delete batching', () => {
     expect(await Promise.all([deleted, saved])).toEqual([undefined, true]);
     expect(trace.order).toEqual(['write:open', 'write:complete', 'write:open', 'write:complete']);
     expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([event]);
+  });
+
+  it('keeps a later delete behind an earlier save while a background read runs', async () => {
+    await save('$root', '$first', 1);
+    const read = deferred<void>();
+    const running = enqueueCacheWork(SESSION_ID, 'background', () => read.promise);
+    const laterTurn = () => new Promise((resolve) => setTimeout(resolve));
+    const first = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$first');
+    await laterTurn();
+    const saved = save('$root', '$second', 2);
+    await laterTurn();
+    const second = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$second');
+    read.resolve();
+    expect(await Promise.all([running, first, saved, second])).toEqual([
+      undefined,
+      ['$root'],
+      true,
+      ['$root'],
+    ]);
+    const { events } = await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$root', 10);
+    expect(events).toEqual([]);
   });
 
   it('settles revoked and empty deletes without opening the database', async () => {
