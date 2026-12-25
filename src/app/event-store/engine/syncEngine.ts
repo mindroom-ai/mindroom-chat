@@ -410,6 +410,8 @@ export const createSyncEngine = ({
     started = true;
     mx.getRooms?.().forEach(trackRoom);
     mx.on(ClientEvent.Room, trackRoom);
+    mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
+    mx.on(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
     mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);
     unsubscribeRevocations = subscribeCacheStoreRevocation(sessionId, clearKnownRoomEvents);
     offline.start();
@@ -466,6 +468,8 @@ export const createSyncEngine = ({
       // Structural teardown must finish even if the best-effort flush fails;
       // destructive account cleanup may delete these stores immediately.
       mx.removeListener(ClientEvent.Room, trackRoom);
+      mx.removeListener(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
+      mx.removeListener(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
       mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
       unsubscribeRevocations?.();
       clearKnownRoomEvents();

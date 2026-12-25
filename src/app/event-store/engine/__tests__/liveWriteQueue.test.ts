@@ -74,6 +74,8 @@ const createMockClient = (syncState: SyncState = SyncState.Syncing): MockClient 
 
 const makeStubGapTracker = (): EngineGapTracker => ({
   handleTimelineReset: vi.fn(),
+  handleNewJoinedRoom: () => undefined,
+  handleRoomStored: () => undefined,
   handleSyncPrepared: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn(),
 });

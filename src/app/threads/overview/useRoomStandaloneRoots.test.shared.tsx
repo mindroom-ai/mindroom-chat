@@ -160,6 +160,8 @@ export const startSyncEngine = (mx: ReturnType<typeof createClient>, room: Room)
     writeThrough: { handleLiveEvent, flush: vi.fn() },
     gapTracker: {
       handleTimelineReset: vi.fn(), // Gap filling defers and never commits a page.
+      handleNewJoinedRoom: () => undefined,
+      handleRoomStored: () => undefined,
       handleSyncPrepared: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn(),
     },

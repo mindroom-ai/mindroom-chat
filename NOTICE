@@ -274,3 +274,6 @@ Modified dependencies
   @tanstack/virtual-core 3.19.16 (MIT),
   patches/@tanstack+virtual-core+3.19.16.patch modifies:
     dist/cjs/index.cjs, dist/cjs/index.d.cts, dist/esm/index.js, dist/esm/index.d.ts.
+
+  unhomoglyph 1.0.6 (MIT, Copyright (c) 2016 Vitaly Puzrin),
+  patches/unhomoglyph+1.0.6.patch modifies index.js.

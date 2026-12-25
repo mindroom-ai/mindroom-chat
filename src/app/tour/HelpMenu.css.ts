@@ -5,7 +5,7 @@ export const MenuSurface = style({
   inlineSize: toRem(292),
   maxInlineSize: 'calc(100vw - 2rem)',
   maxBlockSize:
-    'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
+    'calc(100dvh - 1rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))',
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
