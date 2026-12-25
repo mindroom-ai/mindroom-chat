@@ -47,7 +47,11 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
 };
 
 /** Coalesce queued stamps, then seal the batch before opening its transaction. */
-const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly string[]) => {
+export const noteRoomOpened = (
+  sessionId: string,
+  roomId: string,
+  threadId?: string
+): Promise<void> => {
   let pending = pendingOpenStamps.get(sessionId);
   if (!pending) {
     const entries = new Map<string, OpenStamp>();
@@ -67,7 +71,7 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
   if (!pending.holds.has(roomId))
     pending.holds.set(roomId, holdEvictionOpenStamp(sessionId, roomId));
   const openedTs = Date.now();
-  for (const scope of scopes) {
+  for (const scope of threadId ? [ROOM_SCOPE, threadId] : [ROOM_SCOPE]) {
     const key = buildMetaKey(roomId, scope);
     const previous = pending.entries.get(key);
     if (
@@ -80,16 +84,3 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
   }
   return pending.committed;
 };
-
-export const noteRoomOpened = (
-  sessionId: string,
-  roomId: string,
-  threadId?: string
-): Promise<void> =>
-  noteScopesOpened(sessionId, roomId, threadId ? [ROOM_SCOPE, threadId] : [ROOM_SCOPE]);
-
-export const noteThreadOpened = (
-  sessionId: string,
-  roomId: string,
-  threadId: string
-): Promise<void> => noteScopesOpened(sessionId, roomId, [threadId]);

@@ -29,23 +29,16 @@ const getEventTs = (rawEvent: Partial<IEvent>): number =>
     ? rawEvent.origin_server_ts
     : 0;
 
-const isRawLocalEchoEventId = (eventId: unknown): boolean =>
+export const isRawLocalEchoEventId = (eventId: unknown): boolean =>
   typeof eventId === 'string' && eventId.startsWith('~');
 
 const isRawLocalEchoEvent = (rawEvent: Partial<IEvent>): boolean =>
   isRawLocalEchoEventId(rawEvent.event_id);
 
-const toCachedRoomEvent = (rawEvent: Partial<IEvent>): CachedRoomEvent | undefined => {
-  if (typeof rawEvent.event_id !== 'string' || rawEvent.event_id.length === 0) return undefined;
-  return {
-    ...rawEvent,
-    event_id: rawEvent.event_id,
-    origin_server_ts: getEventTs(rawEvent),
-  };
-};
-
-const toCachedThreadEvent = (rawEvent: Partial<IEvent>): CachedThreadEvent | undefined => {
-  if (typeof rawEvent.event_id !== 'string' || rawEvent.event_id.length === 0) return undefined;
+export const toCachedEvent = (
+  rawEvent: Partial<IEvent> | undefined
+): CachedRoomEvent | undefined => {
+  if (typeof rawEvent?.event_id !== 'string' || rawEvent.event_id.length === 0) return undefined;
   return {
     ...rawEvent,
     event_id: rawEvent.event_id,
@@ -61,7 +54,7 @@ export const normalizeCachedRoomEvents = (rawEvents: Partial<IEvent>[]): CachedR
   const eventMap = new Map<string, CachedRoomEvent>();
 
   rawEvents.forEach((rawEvent) => {
-    const normalized = toCachedRoomEvent(rawEvent);
+    const normalized = toCachedEvent(rawEvent);
     if (!normalized) return;
     if (isRawLocalEchoEvent(normalized)) return;
     eventMap.set(normalized.event_id, normalized);
@@ -150,7 +143,7 @@ export const normalizeCachedThreadEvents = (
     keys.map((key) => eventMap.get(key)).find((mEvent): mEvent is CachedThreadEvent => !!mEvent);
 
   rawEvents.forEach((rawEvent) => {
-    const normalized = toCachedThreadEvent(rawEvent);
+    const normalized = toCachedEvent(rawEvent);
     if (!normalized) return;
     if (isRawLocalEchoEvent(normalized)) return;
     const incomingKeys = getRawEventKeys(normalized);
@@ -165,7 +158,7 @@ export const normalizeCachedThreadEvents = (
     setEventForKeys(mergedKeys, preferredEvent);
   });
 
-  const normalizedRoot = rootEvent ? toCachedThreadEvent(rootEvent) : undefined;
+  const normalizedRoot = toCachedEvent(rootEvent);
   if (normalizedRoot && !isRawLocalEchoEvent(normalizedRoot)) {
     const rootKeys = getRawEventKeys(normalizedRoot);
     if (rootKeys.length > 0 && !findExistingEvent(rootKeys)) {

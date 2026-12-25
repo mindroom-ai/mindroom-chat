@@ -19,6 +19,8 @@ import {
 } from './cacheStoreSchema';
 import {
   isOtherRoomEvent,
+  isRawLocalEchoEventId,
+  toCachedEvent,
   type CachedRoomEvent,
   type CachedThreadEvent,
   type CursorAnchor,
@@ -30,27 +32,10 @@ import {
 // legacy per-domain behaviors (skip local-echo in the room cursor; skip
 // the root record in the thread cursor) are preserved.
 
-const isRawLocalEchoEventId = (eventId: unknown): boolean =>
-  typeof eventId === 'string' && eventId.startsWith('~');
-
 export type CachedRoomEventPage = {
   events: CachedRoomEvent[];
   hasMoreBefore: boolean;
   beforeToken?: string | null;
-};
-
-export const toRawEventInternal = (
-  raw: Partial<IEvent> | undefined
-): (Partial<IEvent> & { event_id: string; origin_server_ts: number }) | undefined => {
-  if (!raw || typeof raw.event_id !== 'string' || raw.event_id.length === 0) return undefined;
-  return {
-    ...raw,
-    event_id: raw.event_id,
-    origin_server_ts:
-      typeof raw.origin_server_ts === 'number' && Number.isFinite(raw.origin_server_ts)
-        ? raw.origin_server_ts
-        : 0,
-  };
 };
 
 type ScopedCursorOptions = {
@@ -139,7 +124,7 @@ export const runScopedCursor = async (
     const beforeMillisecond: typeof events = [];
     let hasMoreBefore = false;
     const take = (record: CachedEventRecord) => {
-      const normalized = toRawEventInternal(record.rawEvent);
+      const normalized = toCachedEvent(record.rawEvent);
       return normalized &&
         !isOtherRoomEvent(normalized, options.roomId) &&
         !options.shouldSkip(record, normalized)
@@ -272,7 +257,7 @@ export const loadCachedRoomEvent = async (
 
     transaction.oncomplete = () => {
       const record = eventRequest.result as CachedEventRecord | undefined;
-      const normalized = record ? toRawEventInternal(record.rawEvent) : undefined;
+      const normalized = record ? toCachedEvent(record.rawEvent) : undefined;
       if (!normalized) {
         resolve(undefined);
         return;

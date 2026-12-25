@@ -180,7 +180,7 @@ const setup = (
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot, departing?: boolean) => void) | undefined;
   const frames: string[] = [];
-  const localRoots: number[] = [];
+  const localBodies: unknown[][] = [];
   const List = ({
     live,
     memberVersion,
@@ -236,7 +236,9 @@ const setup = (
     const contents = ready || entries.length > 0 ? summaries || 'empty' : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
-      localRoots.push(roots?.size ?? 0);
+      localBodies.push(
+        Array.from(roots?.values() ?? [], ({ root }) => root?.event?.getContent().body)
+      );
     });
     const waiting = entries.flatMap((entry) => {
       const { pendingQuestion } = signalsOf(entry);
@@ -277,7 +279,7 @@ const setup = (
     store,
     page,
     frames,
-    localRoots,
+    localBodies,
     roomById,
     scrollMemory,
     entries: () => projected,
@@ -2301,7 +2303,7 @@ it('publishes an opening larger than the read limit once, around a save it reads
     scrollTop: 0,
     anchors: roomIds.map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
   });
-  const { page, localRoots } = setup(false, '', false, false, roomIds);
+  const { page, localBodies } = setup(false, '', false, false, roomIds);
   const load = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
   const saved = new Promise<boolean>((resolve) => {
     load.mockImplementationOnce((...args) => {
@@ -2312,9 +2314,11 @@ it('publishes an opening larger than the read limit once, around a save it reads
 
   render(page(false));
   expect(await saved).toBe(true);
-  expect(new Set(localRoots)).toEqual(new Set([0]));
-  await waitFor(() => expect(localRoots.at(-1)).toBe(roomIds.length));
-  expect(new Set(localRoots)).toEqual(new Set([0, roomIds.length]));
+  expect(localBodies.flat()).toEqual([]);
+  // The save committed before the last room was read, so its card shows the saved text.
+  const complete = [...roomIds.slice(1).map(() => 'Water the bed'), 'Weed the bed'];
+  await waitFor(() => expect(localBodies.at(-1)).toEqual(complete));
+  expect(new Set(localBodies.map(String))).toEqual(new Set(['', String(complete)]));
 });
 
 it('restores the saved position on a fresh client whose background listing has finished', async () => {

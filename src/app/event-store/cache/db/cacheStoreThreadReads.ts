@@ -25,11 +25,12 @@ import {
 import {
   isOtherRoomEvent,
   normalizeExpectedReplyCount,
+  toCachedEvent,
   type CachedThreadEvent,
   type CursorAnchor,
 } from './cacheStoreNormalize';
 import { NO_EVENT_IDS } from './cacheStoreEventRows';
-import { toRawEventInternal, readNewestPage, runScopedCursor } from './cacheStoreEvents';
+import { readNewestPage, runScopedCursor } from './cacheStoreEvents';
 
 export type CachedThreadEventPage = {
   /** Durable targets checked for this overview tail and the held root revision. */
@@ -258,7 +259,7 @@ const buildThreadEventPage = (
 const readThreadReply = (record: CachedEventRecord, roomId: string, threadId: string) =>
   record.eventId === threadId || isOtherRoomEvent(record.rawEvent, roomId)
     ? undefined
-    : toRawEventInternal(record.rawEvent);
+    : toCachedEvent(record.rawEvent);
 
 export const readCachedThreadSnapshot = async (
   sessionId: string,
@@ -436,7 +437,7 @@ export const loadCachedThreadEvent = async (
       const own =
         record && !isOtherRoomEvent(record.rawEvent, roomId) ? record.rawEvent : undefined;
       const raw = own ?? (eventId === threadId ? meta?.rootEvent : undefined);
-      resolve(isOtherRoomEvent(meta?.rootEvent, roomId) ? undefined : toRawEventInternal(raw));
+      resolve(isOtherRoomEvent(meta?.rootEvent, roomId) ? undefined : toCachedEvent(raw));
     };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);

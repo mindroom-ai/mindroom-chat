@@ -100,7 +100,7 @@ export {
   loadLatestCachedThreadEventsBatch,
   type CachedThreadEventPage,
 } from './cacheStoreThreadReads';
-export { noteRoomOpened, noteThreadOpened } from './cacheStoreOpenStamps';
+export { noteRoomOpened } from './cacheStoreOpenStamps';
 export {
   saveRoomEventsToCache,
   saveRoomEventsToCacheCommitted,
