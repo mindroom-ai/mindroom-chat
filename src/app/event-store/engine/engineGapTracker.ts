@@ -198,15 +198,10 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
           const markers = await loadRoomDiscontinuities(options.sessionId, [roomId]).catch(
             () => undefined
           );
-          if (
-            stopped ||
-            pendingMarks.has(roomId) ||
-            !isCacheStoreWriteLeaseCurrent(pending.writeLease)
-          ) {
-            continue;
-          }
           const marker = markers?.get(roomId);
-          if (marker) enqueueGapFill(roomId, 'limited-sync', marker);
+          if (!marker || stopped || pendingMarks.has(roomId)) continue;
+          if (!isCacheStoreWriteLeaseCurrent(pending.writeLease)) continue;
+          enqueueGapFill(roomId, 'limited-sync', marker);
           continue;
         }
 

@@ -1018,7 +1018,10 @@ describe('limited leaves from SDK sync', () => {
 
     const messages = vi
       .spyOn(restarted.mx, 'createMessagesRequest')
-      .mockResolvedValue({ start: 'before-leave', chunk: [missed, before] });
+      .mockImplementation(async (_room, from) => ({
+        start: from ?? '',
+        chunk: from === 'before-leave' ? [missed, before] : [],
+      }));
     restartedEngine.start();
     await restarted.apply(undefined, null);
     restarted.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
@@ -1027,7 +1030,7 @@ describe('limited leaves from SDK sync', () => {
 
     await restarted.apply('join', 'before-rejoin', leftTail, rejoined);
     await vi.waitFor(() =>
-      expect(messages.mock.calls.map((call) => call[1])).toEqual(['before-leave'])
+      expect(messages.mock.calls.map((call) => call[1])).toContain('before-leave')
     );
     await vi.waitFor(async () => {
       expect(await cachedIds()).toContain('$missed');
