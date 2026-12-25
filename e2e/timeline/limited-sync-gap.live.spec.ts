@@ -537,9 +537,15 @@ const checkRoom = async (
   if (viewMode !== 'threaded') return;
   // The thread's replies the gap held show in the thread too.
   const replies = await listThreadReplies(fixture.sender.accessToken, room.roomId, room.rootId);
-  // The reader has scrolled to the room's start, where the thread's root shows its replies.
+  // Seeing every ID does not mean the virtual list is still at the room's start.
   const repliesButton = page.locator(`[data-thread-root-id="${room.rootId}"]`).first();
-  await repliesButton.scrollIntoViewIfNeeded();
+  const scroller = await findScroller(page, viewMode);
+  await expect(async () => {
+    await scroller.evaluate((view) => view.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(repliesButton, 'The thread root should show its replies at the top').toBeVisible({
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 60_000 });
   await repliesButton.click();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 60_000 });
   await checkShown(page, 'threaded', replies, `${label}-thread`);
