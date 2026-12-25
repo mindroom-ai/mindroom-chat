@@ -222,6 +222,11 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     reportObserver(readEdgeObserver(), isIntersecting, target);
   };
   const runFrames = () => frames.splice(0).forEach((frame) => frame(0));
+  const restScroll = () =>
+    act(async () => {
+      rests.splice(0).forEach((resolve) => resolve());
+      await Promise.resolve();
+    });
   const focusWindow = () => {
     act(() => {
       window.dispatchEvent(new Event('focus'));
@@ -231,6 +236,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
   beforeEach(() => {
     observers.length = 0;
     frames = [];
+    rests.length = 0;
     vi.clearAllMocks();
     vi.stubGlobal('IntersectionObserver', FakeObserver);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
@@ -575,10 +581,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     const openThread = { threadId: '$thread', threadEventsLength: 2 };
     /** Lets the scroll area come to rest, then runs the frames that rest scheduled. */
     const rest = async () => {
-      await act(async () => {
-        rests.splice(0).forEach((resolve) => resolve());
-        await Promise.resolve();
-      });
+      await restScroll();
       runFrames();
     };
     /** A scroll area whose lower edge is at 500 px. */
@@ -945,44 +948,78 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     });
 
-    it.each(['stationary', 'blurred', 'moved'] as const)(
-      'keeps Classic replies on the guarded read path when %s',
-      (outcome) => {
-        const { area, placeEdge } = focusArea();
-        const reply = { getId: () => '$classic-reply' } as MatrixEvent;
-        mount(
-          optionsWith({
-            ...liveMarkerOptions(),
-            classicRows: () => [reply],
-            getScrollElement: () => area,
-            handleOpenEvent: (_eventId, _highlight, onScroll) => {
-              if (outcome === 'moved') placeEdge(900);
-              onScroll?.(outcome === 'moved');
-            },
-          })
-        );
+    const focusClassic = (markerTop: number, accepted = true) => {
+      const { area, placeEdge } = focusArea();
+      const row = document.createElement('div');
+      row.dataset.messageId = '$linked';
+      area.append(row);
+      const rowRect = vi.spyOn(row, 'getBoundingClientRect');
+      const placeMarker = (top: number) => rowRect.mockReturnValue(new DOMRect(0, top, 400, 40));
+      placeMarker(markerTop);
+      const reply = { getId: () => '$classic-reply' } as MatrixEvent;
+      const options = optionsWith({
+        ...liveMarkerOptions(),
+        classicRows: () => [reply],
+        getScrollElement: () => area,
+        handleOpenEvent: (_eventId, _highlight, onScroll) => onScroll?.(accepted),
+      });
+      mount(options);
+      focusWindow();
+      return { options, placeEdge, placeMarker, reply };
+    };
 
-        focusWindow();
-        expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
-        if (outcome === 'blurred') vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-        runFrames();
-        expect(markShownThreadRepliesAsRead).toHaveBeenCalledTimes(
-          outcome === 'stationary' ? 1 : 0
-        );
-
-        if (outcome === 'moved') {
-          placeEdge(0);
-          reportObserver(readEdgeObserver(), true);
-          runFrames();
+    it.each(['declined', 'stationary', 'backgrounded', 'switched rooms'] as const)(
+      'keeps Classic replies on the guarded read path when the jump is %s',
+      async (outcome) => {
+        const { options, reply } = focusClassic(300, outcome !== 'declined');
+        expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
+        if (outcome === 'backgrounded') vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+        if (outcome === 'switched rooms') {
+          rerender({ ...options, room: { ...roomWithTimelines, roomId: '!next:example.org' } });
         }
-        if (outcome !== 'blurred') {
+        if (outcome !== 'declined') {
+          runFrames();
+          expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+          await restScroll();
+        }
+        expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+        runFrames();
+        if (outcome === 'stationary' || outcome === 'declined') {
           expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
             mx,
             room.roomId,
             [reply],
             false
           );
+        } else expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+        expect(markMainTimelineAsRead).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it.each([1, 900])(
+      'waits through an early rest before a Classic jump leaves a %i px gap',
+      async (gap) => {
+        const { placeEdge, placeMarker, reply } = focusClassic(-2_000);
+        await restScroll();
+        runFrames();
+        expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+
+        placeMarker(300);
+        placeEdge(gap);
+        await restScroll();
+        runFrames();
+        if (gap === 900) {
+          expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+          placeEdge(0);
+          reportObserver(readEdgeObserver(), true);
+          runFrames();
         }
+        expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+          mx,
+          room.roomId,
+          [reply],
+          false
+        );
       }
     );
 

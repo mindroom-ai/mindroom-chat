@@ -26,6 +26,7 @@ import type { ThreadInitialRenderMode } from '../event-store/threads/threadRende
 import { getEventTimeline } from '../event-store/timeline/timelinePagination';
 import { getFirstLinkedTimeline } from '../event-store/timeline/linkedTimelines';
 import {
+  getEventElementById,
   TIMELINE_BOTTOM_THRESHOLD_PX,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -39,6 +40,12 @@ import { useConversationOutOfSightAtom } from '../navigation/conversationView';
  * short overshoot does not flash Jump to Latest.
  */
 const SCROLLED_AWAY_DELAY_MS = 500;
+
+/**
+ * How many times the scroll area may come to rest before a jump to the read marker has reached
+ * it; after that, the edge observer reads Classic replies when the reader scrolls back down.
+ */
+const MARKER_JUMP_RESTS = 4;
 
 /**
  * How many times the scroll area may come to rest before the open thread has landed at the end of
@@ -56,6 +63,15 @@ const THREAD_LANDING_RESTS = 4;
  */
 const LANDED_PX = 1;
 
+/** Whether the row of `eventId` shows in the scroll area `area`. */
+const rowShown = (area: HTMLElement | null | undefined, eventId: string): boolean => {
+  const row = getEventElementById(area, eventId);
+  if (!area || !row) return false;
+  const view = area.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  return rect.bottom > view.top && rect.top < view.bottom;
+};
+
 type ReadReceiptControllerOptions = {
   atBottom: boolean;
   atBottomAnchorRef: MutableRefObject<HTMLElement | null>;
@@ -67,7 +83,7 @@ type ReadReceiptControllerOptions = {
   handleOpenEvent: (
     eventId: string,
     highlight?: boolean,
-    onScroll?: (scrolled: boolean) => void
+    onScroll?: (accepted: boolean) => void
   ) => void | Promise<void>;
   hideActivity: boolean;
   mx: MatrixClient;
@@ -330,13 +346,30 @@ export const useTimelineReadReceiptController = (
         return;
       // Read the main timeline at the live edge, before the jump moves the newest rows out of view.
       void markMainTimelineAsRead(mx, room.roomId, hideActivity);
-      void context.handleOpenEvent(marker.readUptoEventId, false, (scrolled) => {
-        // If the jump moved, leave Classic replies to the edge observer.
-        if (classicRows && !scrolled)
-          readRoomOnNextFrame(contextRef.current, readUptoEventIdRef?.current, stillReading, false);
+      void context.handleOpenEvent(marker.readUptoEventId, false, (accepted) => {
+        if (!classicRows) return;
+        const read = () =>
+          readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading, false);
+        // An accepted jump may stay put, or start after the first rest.
+        const readOnceLanded = (rests: number) => {
+          void waitForScrollQuiescence(getScrollElement() ?? null).then(() => {
+            if (rowShown(getScrollElement(), marker.readUptoEventId)) read();
+            else if (rests > 1) readOnceLanded(rests - 1);
+          });
+        };
+        if (accepted) readOnceLanded(MARKER_JUMP_RESTS);
+        else read();
       });
     },
-    [atBottomRef, atLiveEndRef, contextRef, readerSees, readUptoEventIdRef, stillReading]
+    [
+      atBottomRef,
+      atLiveEndRef,
+      contextRef,
+      getScrollElement,
+      readerSees,
+      readUptoEventIdRef,
+      stillReading,
+    ]
   );
   useDocumentFocusChange(handleWindowFocus);
   // Coming back into sight counts as coming back to the window.
