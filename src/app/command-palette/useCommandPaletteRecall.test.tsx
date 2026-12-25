@@ -160,7 +160,11 @@ it.each([
     maxLead: 9,
   },
   { query: 'zavren', word: 'zavren', body: `${'请稍等片刻。'.repeat(48)} zavren`, maxLead: 9 },
-  { query: 'release_notes', word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ', body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ` },
+  {
+    query: 'release_notes',
+    word: 'ｒｅｌｅａｓｅ＿ｎｏｔｅｓ',
+    body: `${filler}ｒｅｌｅａｓｅ＿ｎｏｔｅｓ`,
+  },
   { query: 'cafe', word: 'café', body: `café-bar ${filler}café` },
   { query: 'zevrulik', word: 'Ze\u0301vrulik', body: `${filler}Ze\u0301vrulik` },
   { query: 'zavren', word: 'zavren', body: `${filler}😀abcdefghijklmnopqr zavren` },

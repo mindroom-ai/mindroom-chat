@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   ANSWER,
+  ANSWER_EXCERPT,
   QUESTION,
   RECALL_ROOM,
   expectFocusedReply,
@@ -48,10 +49,10 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     await expect(
       palette.getByText('Some older messages are searchable only after a room download.')
     ).toBeVisible();
-    await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
+    await expect(palette.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toHaveCount(0);
     await downloadRoom(page, fixture.allowDownload);
     const results = await findInHistory(page, 'solstice-retry');
-    const row = results.getByRole('option').filter({ hasText: ANSWER });
+    const row = results.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
     await expect(row).toBeVisible({ timeout: 90_000 });
     await expect(results.getByText(/Thread titles: 1\b/)).toBeVisible();
     await expect(results.getByText(/No results found/)).toHaveCount(0);
@@ -64,7 +65,7 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     await context.setOffline(true);
     const offline = await findInHistory(page, 'solstice-retry');
     await expect(offline.getByText('Showing downloaded history')).toBeVisible();
-    const cached = offline.getByRole('option').filter({ hasText: ANSWER });
+    const cached = offline.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
     await expect(cached).toBeVisible({ timeout: 90_000 });
     await offline.getByRole('combobox').press('Enter');
     await expectFocusedReply(page);
@@ -87,7 +88,7 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
     await expect(
       palette.getByText('Some older messages are searchable only after a room download.')
     ).toBeVisible();
-    await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
+    await expect(palette.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toHaveCount(0);
     await page.getByRole('option', { name: 'Download more history for this room' }).click();
     const verify = page.getByRole('button', { name: 'Verify history for search' });
     await expect(verify).toBeVisible();
@@ -106,7 +107,7 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
     await expect(verify).not.toBeVisible();
     await closeSettings(page);
     const results = await findInHistory(page, 'solstice-retry');
-    const hit = results.getByRole('option').filter({ hasText: ANSWER });
+    const hit = results.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
     await expect(hit).toBeVisible();
     expect(freshScans()).toBe(scansBefore + 1);
   } finally {
@@ -129,7 +130,7 @@ test.describe('phone', () => {
       await findInHistory(page, 'solstice-retry', true);
       await downloadRoom(page, fixture.allowDownload, true);
       const downloaded = await findInHistory(page, 'solstice-retry', true);
-      await expect(downloaded.getByRole('option').filter({ hasText: ANSWER })).toBeVisible({
+      await expect(downloaded.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toBeVisible({
         timeout: 30_000,
       });
       await page.goto('/settings/storage');
@@ -160,7 +161,9 @@ test.describe('phone', () => {
       await expect(
         recovering.getByText(/Meaning search (paused|unavailable)\. Showing keyword matches\./)
       ).toBeVisible();
-      await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      await expect(
+        recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
+      ).toBeVisible();
       await recovering.getByRole('combobox').fill(QUESTION);
       fixture.rejectEmbeddings(false);
       await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toContainText(
@@ -171,7 +174,9 @@ test.describe('phone', () => {
       await expect(
         recovering.getByText('Meaning search paused. Showing keyword matches.')
       ).toBeVisible();
-      await expect(recovering.getByRole('option').filter({ hasText: ANSWER })).toBeVisible();
+      await expect(
+        recovering.getByRole('option').filter({ hasText: ANSWER_EXCERPT })
+      ).toBeVisible();
       expect(fixture.madeAuthenticatedEmbeddingRequest()).toBe(false);
       expect(fixture.sent).toEqual([]);
     } finally {

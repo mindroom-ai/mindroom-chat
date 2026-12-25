@@ -7,6 +7,8 @@ export const ROOT = '$recall_root';
 export const REPLY = '$recall_reply';
 export const ANSWER =
   'The operating system suspends background transfers. Use the solstice-retry marker.';
+/** What a keyword row shows of the answer: a few words before the match, then the rest. */
+export const ANSWER_EXCERPT = '…transfers. Use the solstice-retry marker.';
 export const QUESTION = 'Why did uploading stop when my phone locked?';
 const READER = '@e2e:localhost';
 const WRITER = '@writer:localhost';
