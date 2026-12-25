@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Direction, MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
@@ -15,6 +15,7 @@ import {
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
+import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
@@ -592,6 +593,25 @@ it.each(['completion', 'error'])(
     }
   }
 );
+
+it('shows the saved thread list while a background read is still running', async () => {
+  const { mx, room, engine } = setUpRoom();
+  await saveThreadEventsToCache(sessionId, roomId, '$saved', [], listedRoot('$saved').event);
+  vi.spyOn(room, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  let finishScan!: () => void;
+  void enqueueCacheWork(
+    sessionId,
+    'background',
+    () => new Promise<void>((resolve) => (finishScan = resolve))
+  );
+  onTestFinished(() => finishScan());
+
+  const list = showList(mx, engine, room);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(list.current?.threads.map((thread) => thread.id)).toEqual(['$saved']);
+  });
+});
 
 it('shows SDK threads in a cold peek without fetching or restoring the list, but allows retry', async () => {
   const { mx, room, engine } = setUpRoom();
