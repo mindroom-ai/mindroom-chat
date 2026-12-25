@@ -1196,7 +1196,6 @@
     "accountMenu": {
       "open": "Открыть меню учётной записи {{name}}",
       "otherAccounts": "Другие учётные записи",
-      "manage": "Управлять",
       "logOut": "Выйти"
     },
     "personalStatus": {

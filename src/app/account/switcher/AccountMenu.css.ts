@@ -1,190 +1,89 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { menuItemRadius } from '../../ui/glass/Surface.css';
+import { Label } from '../../ui/MenuEntry.css';
+import { ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
 
 export const MenuSurface = style({
-  inlineSize: toRem(272),
+  inlineSize: toRem(296),
   maxInlineSize: 'calc(100vw - 5rem)',
-  maxBlockSize:
-    'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
   display: 'flex',
   flexDirection: 'column',
-  overflow: 'hidden',
 });
 
-export const MenuBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  flex: '1 1 auto',
-  minBlockSize: 0,
-});
-
-export const MenuScrollBody = style({
-  flex: '1 1 auto',
-  minBlockSize: 0,
-  overflowY: 'auto',
-  overscrollBehavior: 'contain',
-  // An item scrolled into view keeps room for its focus ring.
-  scrollPaddingBlock: toRem(6),
-});
+export const MenuBody = style([
+  ScrollableMenuRows,
+  {
+    padding: config.space.S200,
+    // An item scrolled into view keeps room for its focus ring.
+    scrollPaddingBlock: toRem(6),
+  },
+]);
 
 export const Identity = style({
   display: 'flex',
-  flexDirection: 'column',
   alignItems: 'center',
-  textAlign: 'center',
-  padding: `${toRem(18)} ${toRem(13)} ${toRem(14)}`,
-  gap: toRem(3),
+  gap: config.space.S300,
+  padding: toRem(10),
+  marginBlockEnd: config.space.S100,
 });
 
 export const HeaderName = style({
-  maxInlineSize: '100%',
-  marginBlockStart: config.space.S100,
-  selectors: { '&&': { fontSize: toRem(17), lineHeight: 1.3 } },
-});
-
-export const HeaderUserId = style({ maxInlineSize: '100%' });
-
-export const Actions = style({
-  display: 'flex',
-  justifyContent: 'center',
-  gap: toRem(6),
-  marginInline: toRem(13),
-  marginBlockEnd: config.space.S200,
-});
-
-export const PairedActions = style({
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-});
-
-const Control = style({
-  minInlineSize: 0,
-  border: 0,
-  borderRadius: config.radii.R300,
-  backgroundColor: 'transparent',
-  color: color.Surface.OnContainer,
-  fontSize: config.fontSize.B400,
-  fontWeight: config.fontWeight.W500,
-  lineHeight: 1.25,
-  cursor: 'pointer',
   selectors: {
-    '&:hover': { backgroundColor: color.Surface.ContainerHover },
-    '&:active': { backgroundColor: color.Surface.ContainerActive },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
-      outlineOffset: `calc(0px - ${config.borderWidth.B400})`,
-    },
+    '&&': { fontSize: toRem(17), fontWeight: config.fontWeight.W600, lineHeight: 1.3 },
   },
 });
 
-export const ActionButton = style([
-  Control,
-  {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    alignContent: 'center',
-    justifyContent: 'center',
-    gap: `${toRem(2)} ${config.space.S100}`,
-    minBlockSize: toRem(37),
-    padding: `${config.space.S100} ${toRem(5)}`,
-    border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-    backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 32%, transparent)`,
-    selectors: { [`${PairedActions} &`]: { paddingInline: toRem(1) } },
-  },
-]);
-
-export const ControlLabel = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
-export const IconShrink = style({ flexShrink: 0 });
-export const ActionIcon = style([IconShrink, { color: color.Primary.Main }]);
-
-// The Settings button's face across the menu, reading from its start.
-export const StatusField = style([
-  ActionButton,
-  {
-    inlineSize: `calc(100% - ${toRem(26)})`,
-    marginInline: toRem(13),
-    marginBlockEnd: config.space.S200,
-    selectors: {
-      '&&': { flexWrap: 'nowrap', gap: config.space.S200, paddingInline: config.space.S200 },
-    },
-  },
-]);
-
-export const Accounts = style({
-  padding: `${config.space.S100} ${toRem(13)} ${config.space.S200}`,
+const iconColumn = toRem(32);
+export const Avatar = style({
+  selectors: { '&&': { inlineSize: iconColumn, blockSize: iconColumn } },
+});
+export const HeaderAvatar = style({
+  selectors: { '&&': { inlineSize: toRem(48), blockSize: toRem(48) } },
 });
 
-export const AccountsHead = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S100,
-  overflowWrap: 'anywhere',
-  paddingInline: toRem(7),
-});
-
-export const ManageButton = style({
-  marginInlineEnd: toRem(-6),
-  selectors: { '&&': { inlineSize: 'auto', color: color.Primary.Main } },
-});
-
-export const AccountRow = style({
+export const Row = style({
   selectors: {
-    '&&': {
+    '&&&': {
       blockSize: 'auto',
-      minBlockSize: toRem(46),
-      padding: `${toRem(5)} ${toRem(7)}`,
+      minBlockSize: toRem(44),
+      gap: config.space.S300,
+      paddingBlock: toRem(6),
+      paddingInline: toRem(10),
     },
   },
 });
 
-export const TextColumn = style({ minInlineSize: 0, flexGrow: 1, textAlign: 'start' });
-export const AccountId = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
-export const RowArrow = style([IconShrink, { opacity: config.opacity.P300 }]);
-export const Divider = style({ flexShrink: 0, opacity: config.opacity.P300 });
+globalStyle(`${Row} .${Label}`, {
+  minInlineSize: 0,
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+});
 
-export const SplitFooter = style({
+export const LeadingIcon = style({
   flexShrink: 0,
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-  gap: config.space.S100,
-  padding: `${toRem(6)} ${config.space.S200}`,
+  opacity: config.opacity.P400,
+  selectors: { '&&': { inlineSize: iconColumn } },
 });
 
-export const SplitFooterButton = style([
-  Control,
-  {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: config.space.S100,
-    minBlockSize: toRem(34),
-    padding: `${config.space.S100} 0`,
-    borderRadius: menuItemRadius,
-    textAlign: 'start',
-  },
-]);
+export const TrailingIcon = style({ flexShrink: 0, opacity: config.opacity.P300 });
 
-export const SplitFooterSignOut = style({
-  color: color.Critical.Main,
-  position: 'relative',
-  selectors: {
-    '&::before': {
-      content: '""',
-      position: 'absolute',
-      insetInlineStart: toRem(-2),
-      insetBlock: toRem(7),
-      borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-      pointerEvents: 'none',
-    },
-    '&:hover': { backgroundColor: color.Critical.Container, color: color.Critical.OnContainer },
-    '&:active': {
-      backgroundColor: color.Critical.ContainerActive,
-      color: color.Critical.OnContainer,
-    },
-    '&:focus-visible': { outlineColor: color.Critical.Main },
-  },
+export const TextColumn = style({
+  flexGrow: 1,
+  minInlineSize: 0,
+  textAlign: 'start',
+  overflowWrap: 'anywhere',
+});
+
+export const StatusRow = style([Row, { selectors: { '&&&': { paddingBlock: toRem(10) } } }]);
+export const Divider = style({ marginBlock: toRem(6), opacity: config.opacity.P300 });
+
+export const SignOutRow = style([
+  Row,
+  { selectors: { '&&:not(:hover, :focus-visible, :active)': { color: color.Critical.Main } } },
+]);
+globalStyle(`${SignOutRow} .${LeadingIcon}`, { opacity: 1 });
+
+// A phone or a touch screen has no keyboard for the shortcut's keys.
+globalStyle(`${Row} kbd[data-keys]`, {
+  '@media': { '(max-width: 480px), (pointer: coarse)': { display: 'none' } },
 });

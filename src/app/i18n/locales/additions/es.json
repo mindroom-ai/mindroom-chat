@@ -1176,7 +1176,6 @@
     "accountMenu": {
       "open": "Abrir el menú de la cuenta de {{name}}",
       "otherAccounts": "Otras cuentas",
-      "manage": "Gestionar",
       "logOut": "Cerrar sesión"
     },
     "personalStatus": {

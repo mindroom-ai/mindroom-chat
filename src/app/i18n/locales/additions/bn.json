@@ -1156,7 +1156,6 @@
     "accountMenu": {
       "open": "{{name}} এর জন্য অ্যাকাউন্ট মেনু খুলুন",
       "otherAccounts": "অন্যান্য অ্যাকাউন্ট",
-      "manage": "পরিচালনা করুন",
       "logOut": "লগআউট"
     },
     "personalStatus": {

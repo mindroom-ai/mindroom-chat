@@ -1136,7 +1136,6 @@
     "accountMenu": {
       "open": "{{name}} 계정 메뉴 열기",
       "otherAccounts": "다른 계정",
-      "manage": "관리",
       "logOut": "로그아웃"
     },
     "personalStatus": {

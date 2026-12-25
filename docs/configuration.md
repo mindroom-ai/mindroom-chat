@@ -186,7 +186,13 @@ Invalid fields are ignored individually, with a console warning per issue per lo
 
 After live server sync, accounts see a quiet notice linking to Local MindRoom settings if they have no joined rooms, pending invites, or active Local MindRoom connections, provided the provisioning service is available.
 
-On top of these, each person picks which of Threads, Canvases, Connections, Explore Community, Create Space, Search (the command palette) and Local MindRoom their own rail shows, in Settings > App > Sidebar. The choice is stored in the account's `io.mindroom.settings` account data, so it follows the account to every device; a button the deployment hides has no switch there. A hidden page stays reachable: Threads, Connections and Explore Community from the ⋮ menu of Home, Create Space from the command palette, the command palette from its keyboard shortcut (Ctrl + K, or ⌘ K on Apple devices), and Local MindRoom from its Settings page. The rail's account button opens a menu that names the signed-in account and offers Settings, Add Account and Logout (which asks for confirmation first). With more than one account on the device, the menu also lists the other accounts, each of which switches to that account, under an "Other accounts" heading with a Manage link that opens the Accounts dialog, where an inactive account can be removed.
+On top of these, each person picks which of Threads, Canvases, Connections, Explore Community, Create Space, Search (the command palette) and Local MindRoom their own rail shows, in Settings > App > Sidebar.
+The choice is stored in the account's `io.mindroom.settings` account data, so it follows the account to every device; a button the deployment hides has no switch there.
+A hidden page stays reachable: Threads, Connections and Explore Community from the ⋮ menu of Home, Create Space from the command palette, the command palette from its keyboard shortcut (Ctrl + K, or ⌘ K on Apple devices), and Local MindRoom from its Settings page.
+
+The rail's account menu names the signed-in account, shows its status when the server supports it, and offers Add account, Settings, Profiles in the desktop app, and Log out.
+Log out asks for confirmation first.
+With more than one account on the device, the menu lists each other account for quick switching and offers Manage accounts to open the Accounts dialog, where an inactive account can be removed.
 
 Thirteen more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, Show Tool Calls, Show usage details, link previews in unencrypted rooms, hiding typing and read receipts, the 24-hour clock, the date format, what Send does while an agent replies, Media compression, and Compress large files (.zip). Settings labels each of them "Your account (all devices)".
 

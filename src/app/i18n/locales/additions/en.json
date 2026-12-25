@@ -1156,7 +1156,6 @@
     "accountMenu": {
       "open": "Open account menu for {{name}}",
       "otherAccounts": "Other accounts",
-      "manage": "Manage",
       "logOut": "Log out"
     },
     "personalStatus": {

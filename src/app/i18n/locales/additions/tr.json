@@ -1156,7 +1156,6 @@
     "accountMenu": {
       "open": "{{name}} için hesap menüsünü aç",
       "otherAccounts": "Diğer hesaplar",
-      "manage": "Yönet",
       "logOut": "Çıkış yap"
     },
     "personalStatus": {

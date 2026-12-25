@@ -1156,7 +1156,6 @@
     "accountMenu": {
       "open": "Accountmenu voor {{name}} openen",
       "otherAccounts": "Andere accounts",
-      "manage": "Beheren",
       "logOut": "Uitloggen"
     },
     "personalStatus": {

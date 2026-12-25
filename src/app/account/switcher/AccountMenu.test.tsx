@@ -157,19 +157,17 @@ afterEach(() => {
 });
 
 describe('AccountMenu', () => {
-  it('renders the centered identity, Other accounts section with Manage, and split footer with multiple accounts', () => {
+  it('names the menu for the active account and lists switching and actions in visual order', () => {
     open([BOB, CAROL]);
-    const menu = screen.getByRole('menu');
-    expect(menu.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(screen.getByRole('menu', { name: 'Alice @alice:mindroom.chat' })).toBeTruthy();
     expect(screen.getByText('Alice')).toBeTruthy();
     expect(screen.getByText('@alice:mindroom.chat')).toBeTruthy();
-    expect(screen.getByText('Other accounts')).toBeTruthy();
     expect(entryNames()).toEqual([
-      'Settings',
-      'Manage',
       'Switch to account Bob (@bob:matrix.org)',
       'Switch to account Carol (@carol:example.org)',
       'Add account',
+      'Manage accounts',
+      'Settings',
       'Log out',
     ]);
     // Each account shows its picture, name and Matrix ID.
@@ -189,13 +187,15 @@ describe('AccountMenu', () => {
       source_url: null,
     };
     const { anchor, onClose } = open([BOB], { status: { ...control, status } });
-    expect(entryNames().slice(0, 3)).toEqual(['Focus mode until 11:59 PM', 'Settings', 'Manage']);
-    fireEvent.click(screen.getByRole('menuitem', { name: /Focus mode/ }));
+    const entries = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    const statusRow = screen.getByRole('menuitem', { name: 'Focus mode until 11:59 PM' });
+    expect(entries[0]).toBe(statusRow);
+    fireEvent.click(statusRow);
     expect(onClose).toHaveBeenCalled();
     expect(edit).toHaveBeenCalledExactlyOnceWith(anchor);
     cleanup();
     open([], { status: { ...control, status: null } });
-    expect(entryNames()).toEqual(['Set a status', 'Settings', 'Add account', 'Log out']);
+    expect(entryNames()).toEqual(['Set a status', 'Add account', 'Settings', 'Log out']);
   });
 
   it('keeps account pictures out of the accessibility tree, where a menu holds only its items', () => {
@@ -213,22 +213,9 @@ describe('AccountMenu', () => {
     ).toBeTruthy();
   });
 
-  it('names Manage by its visible label and describes it with the Other accounts heading', () => {
-    open([BOB]);
-    // Voice control speaks the visible word, so the name is that word in every language.
-    const manage = screen.getByRole('menuitem', { name: 'Manage' });
-    expect(manage.hasAttribute('aria-label')).toBe(false);
-    expect(manage.textContent).toBe('Manage');
-    const description = document.getElementById(manage.getAttribute('aria-describedby') ?? '');
-    expect(description?.textContent).toBe('Other accounts');
-  });
-
-  it('omits the Other accounts section and Manage with a single account', () => {
+  it('omits Manage accounts and Profiles when the handlers are absent', () => {
     open([]);
-    expect(screen.queryByText('Other accounts')).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Manage' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Profiles' })).toBeNull();
-    expect(entryNames()).toEqual(['Settings', 'Add account', 'Log out']);
+    expect(entryNames()).toEqual(['Add account', 'Settings', 'Log out']);
     // Settings shows its shortcut beside its name, not in it, and names it for assistive technology.
     const settings = screen.getByRole('menuitem', { name: 'Settings' });
     expect(settings.textContent).toBe('Settings');
@@ -255,7 +242,7 @@ describe('AccountMenu', () => {
     onAddAccount.mockImplementation(record('add account'));
     onSignOut.mockImplementation(record('logout'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage accounts' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add account' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
     // Each press closes the menu first, then acts, so what opens next finds the menu gone.
@@ -282,7 +269,6 @@ describe('AccountMenu', () => {
     expect(document.activeElement).toBe(anchor);
     const arrow = (key: 'ArrowDown' | 'ArrowUp', keyCode: number) =>
       fireEvent.keyDown(document.activeElement ?? document.body, { key, keyCode, which: keyCode });
-    // Settings -> Manage -> Bob -> Carol -> Add account -> Log out -> wraps to Settings
     for (const item of items) {
       arrow('ArrowDown', 40);
       expect(document.activeElement).toBe(item);
@@ -348,27 +334,22 @@ describe('AccountMenu', () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
     open([BOB]);
-    // The app's focus manager focuses Settings without scrolling when the menu opens by keyboard.
-    const settings = screen.getByRole('menuitem', { name: 'Settings' });
-    settings.focus({ preventScroll: true });
+    // The app's focus manager focuses the first row without scrolling when opened by keyboard.
+    const bob = screen.getByRole('menuitem', { name: /Bob/ });
+    bob.focus({ preventScroll: true });
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' });
-    expect(scrollIntoView.mock.contexts.at(-1)).toBe(settings);
-
-    const bob = screen.getByRole('menuitem', { name: /Bob/ });
-    bob.focus();
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(bob);
 
-    // The footer stays pinned below the scrolling body, always in view.
-    scrollIntoView.mockClear();
-    screen.getByRole('menuitem', { name: 'Log out' }).focus();
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    const logout = screen.getByRole('menuitem', { name: 'Log out' });
+    logout.focus();
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(logout);
   });
 });
 
 it('offers the optional Profiles entry even with only one signed-in account', () => {
   const { onOpenProfiles, onClose } = open([], { withProfiles: true });
-  expect(entryNames()).toEqual(['Settings', 'Profiles', 'Add account', 'Log out']);
+  expect(entryNames()).toEqual(['Add account', 'Settings', 'Profiles', 'Log out']);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Profiles' }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(onOpenProfiles).toHaveBeenCalledOnce();
