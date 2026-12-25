@@ -139,7 +139,7 @@ test(
     expect(shell.some((path) => /^\/assets\/mindroom-logo-[^/]+\.png$/.test(path))).toBe(true);
     expect(
       shell.filter((path) =>
-        /^\/assets\/(?:emoji|EmojiBoard|katex|KaTeX_|RoomCall|ComputerScreen|thinking-mark)/.test(
+        /^\/assets\/(?:emoji-|EmojiBoard|katex|KaTeX_|RoomCall|ComputerScreen|thinking-mark)/.test(
           path
         )
       )
