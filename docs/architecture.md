@@ -396,11 +396,13 @@ A health response the browser cannot expose, including one blocked by cross-orig
 Only if that probe finds the chosen HTTPS server unreachable can the card send the answer once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
 If the probe finds the server reachable, the attempt stays direct through sign-in and the answer POST, with no automatic retry on a 401.
 If connectivity is lost during sign-in, the field stays available and only a new click probes again and may choose Matrix.
-A confirmed direct HTTPS answer also lets the account rewarm pins for that origin without waiting for a browser connectivity event.
+A confirmed direct HTTPS answer lets the account rewarm pins without waiting for a browser connectivity event, but only fresh deployment policy or an explicit current Settings choice can authorize a pin read.
+While cached deployment policy awaits a fresh verdict it cannot authorize answers or pin refresh, and the client keeps existing pins until that verdict.
+If the policy load fails, the shown deployment can still accept direct answers or use its already bootstrapped pins, without refreshing them from cached policy alone.
 The version 1 hello goes to that same device, not to a room election, and room state and hello never grant authority.
 Before encrypting and again before dispatch, the client rechecks the selected origin, pin expiry, room membership and live device, and only sends an encrypted singleton with ciphertext for that Curve25519 key alone.
 The answer route is excluded from generic HTTP-over-Matrix, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.
-Missing or expired pins require a direct connection to the chosen HTTPS server before the card can answer over Matrix.
+The agent must have been eligible when an authenticated HTTPS pin read succeeded, and missing or expired pins prevent a Matrix answer.
 A submitted answer can finish after the card leaves view, and a remounted card follows the same in-flight attempt without starting another.
 Signing out stops the attempt, and the sender still checks its authorization before dispatch.
 Before dispatch, the client records only an account-scoped outcome marker for the request, initially unknown, so a reload during the write cannot offer a second submission.

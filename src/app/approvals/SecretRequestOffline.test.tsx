@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { readSecretRequestPins } from '../computer/secretRequestPins';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
@@ -48,7 +49,7 @@ it.each([
   async (makeRequest, label, body, waiting) => {
     const net = network();
     const initial = setup();
-    const shell = render(view(initial, undefined, {}));
+    const shell = render(view(initial, undefined, {}, true, 'pending'));
     act(() => {
       preference(ORIGIN);
     });
@@ -59,7 +60,7 @@ it.each([
     const offline = setup();
     offline.publish(ORIGIN);
     const request = makeRequest();
-    const card = render(view(offline, request, {}));
+    const card = render(view(offline, request, {}, true, 'pending'));
     await answerCard(label);
     await screen.findByText(waiting);
     expect(net.post).not.toHaveBeenCalled();
@@ -84,6 +85,45 @@ it.each([
     );
     expect(screen.queryByText(waiting)).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
+  }
+);
+
+it.each([{}, 'unavailable', () => undefined] as const)(
+  'waits for fresh deployment trust: %s',
+  async (authority) => {
+    const net = network();
+    const initial = render(view(setup()));
+    await warmed();
+    initial.unmount();
+    net.exchange.mockClear();
+    net.readPins.mockClear();
+    const t = setup();
+    const request = keyRequest();
+    const card = render(view(t, request, undefined, true, 'pending'));
+    await act(async () => {});
+    const decline = screen.getByRole('button', { name: 'Decline' });
+    expect(decline).toHaveProperty('disabled', true);
+    fireEvent.click(decline);
+    expect(readSecretRequestPins(VIEWER, ORIGIN)).toEqual([pin]);
+    expect(net.exchange).not.toHaveBeenCalled();
+    expect(net.health).not.toHaveBeenCalled();
+    expect(net.readPins).not.toHaveBeenCalled();
+    expect(t.put).not.toHaveBeenCalled();
+
+    card.rerender(view(t, request, undefined, true, authority));
+    await act(async () => {});
+    expect(net.exchange).not.toHaveBeenCalled();
+    expect(net.readPins).not.toHaveBeenCalled();
+    if (typeof authority === 'object') {
+      expect(readSecretRequestPins(VIEWER, ORIGIN)).toEqual([]);
+      expect(screen.queryByRole('textbox')).toBeNull();
+    } else {
+      net.link.offline = true;
+      await answerCard('Decline');
+      await screen.findByText('Declined, waiting for the agent');
+      expect(t.put).toHaveBeenCalledTimes(2);
+    }
+    expect(net.post).not.toHaveBeenCalled();
   }
 );
 

@@ -68,7 +68,7 @@ const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = {
     expect(url.pathname).toBe('/api/client-sessions/matrix-devices');
     return read(url.origin);
   });
-  const view = (authority?: ClientConfigAuthority) => (
+  const view = (authority: ClientConfigAuthority = { mindroom: { computers } }) => (
     <MatrixClientProvider value={mx}>
       <ClientConfigProvider value={{ mindroom: { computers } }} authority={authority}>
         <SecretRequestPinsFeature />

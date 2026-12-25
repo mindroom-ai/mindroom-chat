@@ -6,7 +6,11 @@ import { expect, vi } from 'vitest';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { disposeMindroomTransports } from '../computer/mindroomTransportLifecycle';
 import { readSecretRequestPins, SecretRequestPinsFeature } from '../computer/secretRequestPins';
-import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import {
+  ClientConfigProvider,
+  type ClientConfig,
+  type ClientConfigAuthority,
+} from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { P2_RESPONSE } from '../matrix/matrixHttp.testFixtures';
 import {
@@ -248,10 +252,11 @@ export const view = (
   t: ReturnType<typeof setup>,
   request?: SecretRequest,
   computers: NonNullable<ClientConfig['mindroom']>['computers'] = { apiUrl: ORIGIN },
-  warmPins = true
+  warmPins = true,
+  authority: ClientConfigAuthority = { mindroom: { computers } }
 ) => (
   <MatrixClientProvider value={t.mx}>
-    <ClientConfigProvider value={{ mindroom: { computers } }}>
+    <ClientConfigProvider value={{ mindroom: { computers } }} authority={authority}>
       {warmPins && <SecretRequestPinsFeature />}
       {request && <SecretRequestCard request={request} roomId={ROOM} agentUserId={AGENT} />}
     </ClientConfigProvider>

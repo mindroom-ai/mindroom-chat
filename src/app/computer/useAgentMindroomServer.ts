@@ -2,9 +2,11 @@ import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
+  getAuthoritativeClientConfig,
   useAuthoritativeClientConfig,
   useClientConfig,
   type ClientConfig,
+  type ClientConfigAuthority,
 } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 import {
@@ -46,6 +48,14 @@ const agentOrigin = (
     ? undefined
     : origin;
 };
+
+const chosenOriginReady = (
+  authority: ClientConfigAuthority,
+  origin: string | undefined,
+  preference: string | null
+) =>
+  authority !== 'pending' ||
+  (!!origin && origin === resolveComputerApiUrl(preference ?? undefined));
 
 /**
  * One agent's MindRoom server in a room, for requests that must reach that agent's own server
@@ -91,21 +101,19 @@ export const useAgentMindroomServer = (
   );
   const currentBinding = useLatestRef(binding);
   const apiUrl = agentOrigin(computers, preference, binding ? publishedServer : undefined, trust);
+  const configPending = trust === 'chosen' && !chosenOriginReady(authority, apiUrl, preference);
   const isCurrentOrigin = (origin: string) => {
     const binds = currentBinding.current;
     if (binds === undefined || trust !== 'chosen') return false;
+    const currentPreference = loadComputerServicePreference(userId);
+    if (!chosenOriginReady(getAuthoritativeClientConfig(), origin, currentPreference)) return false;
     const currentRoom = mx.getRoom(roomId);
     const published =
       binds && currentRoom
         ? roomAgentServers(currentRoom).find((server) => server.agentUserId === agentUserId)
         : undefined;
     return (
-      agentOrigin(
-        currentChosenServerComputers(),
-        loadComputerServicePreference(userId),
-        published,
-        'chosen'
-      ) === origin
+      agentOrigin(currentChosenServerComputers(), currentPreference, published, 'chosen') === origin
     );
   };
   const matrix =
@@ -114,7 +122,7 @@ export const useAgentMindroomServer = (
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
   return {
-    apiUrl,
+    apiUrl: configPending ? undefined : apiUrl,
     isCurrentOrigin,
     transport: matrix
       ? mindroomTransport(mx, {
@@ -130,6 +138,6 @@ export const useAgentMindroomServer = (
       : trust === 'room'
         ? directMindroomTransport(mx, apiUrl)
         : undefined,
-    pending: binding === undefined,
+    pending: binding === undefined || configPending,
   };
 };

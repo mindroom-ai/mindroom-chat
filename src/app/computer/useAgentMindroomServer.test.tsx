@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfigAuthority } from '../config/useClientConfig';
 import type { AgentServer } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
@@ -61,7 +61,7 @@ const resolve = (
   computers?: ComputersConfig,
   preference: string | null = null,
   trust?: 'chosen' | 'room',
-  authority?: ClientConfig
+  authority: ClientConfigAuthority = { mindroom: { computers } }
 ) => {
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
@@ -258,4 +258,12 @@ it('honours a fresh revocation even when a routing change keeps displaying the c
   expect(chosen.isCurrentOrigin(PUBLISHED)).toBe(false);
   expect(resolve(shown, PUBLISHED, 'chosen', fresh).isCurrentOrigin(PUBLISHED)).toBe(true);
   expect(resolve(shown, null, 'room', fresh).apiUrl).toBe(PUBLISHED);
+});
+
+it('keeps the cached deployment selection pending rather than switching to a different preference', () => {
+  const result = resolve({ apiUrl: DEPLOYMENT }, PERSONAL, 'chosen', 'pending');
+  expect(result.pending).toBe(true);
+  expect(result.apiUrl).toBeUndefined();
+  expect(result.isCurrentOrigin(DEPLOYMENT)).toBe(false);
+  expect(result.isCurrentOrigin(PERSONAL)).toBe(false);
 });

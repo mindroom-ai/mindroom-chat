@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
+  getAuthoritativeClientConfig,
   useAuthoritativeClientConfig,
   useClientConfig,
   type ClientConfig,
@@ -27,7 +28,6 @@ import {
 import { chosenServerComputers, trustedServerOrigins } from './agentServer';
 import { clientSessions } from './clientSessions';
 import {
-  currentChosenServerComputers,
   loadComputerServicePreference,
   getComputerServicePreferenceAtom,
 } from './computerServiceSettings';
@@ -106,9 +106,10 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
   const isCurrent = () =>
     !stop.aborted &&
     !isClientDeactivated(mx) &&
-    chosenHttpsOrigins(currentChosenServerComputers(), loadComputerServicePreference(viewer)).has(
-      origin
-    );
+    chosenHttpsOrigins(
+      chosenServerComputers(undefined, getAuthoritativeClientConfig()),
+      loadComputerServicePreference(viewer)
+    ).has(origin);
   const allowed = () => !signal.aborted && isCurrent();
   const storage = getSafeLocalStorage();
   const key = matrixDevicePinsStorageKey(viewer, origin);
@@ -147,7 +148,11 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
 export function SecretRequestPinsFeature() {
   const mx = useMatrixClient();
   const store = useStore();
-  const computers = chosenServerComputers(useClientConfig(), useAuthoritativeClientConfig());
+  const shown = useClientConfig();
+  const authority = useAuthoritativeClientConfig();
+  const retained = chosenServerComputers(shown, authority);
+  const refreshable = chosenServerComputers(undefined, authority);
+  const canPrune = authority !== 'pending';
   useEffect(() => {
     const viewer = mx.getUserId();
     if (!viewer || isClientDeactivated(mx)) return undefined;
@@ -160,17 +165,19 @@ export function SecretRequestPinsFeature() {
     };
     const refresh = (recovered?: string, restart = false) => {
       if (disposed) return;
-      const origins = chosenHttpsOrigins(computers, loadComputerServicePreference(viewer));
+      const preference = loadComputerServicePreference(viewer);
+      const origins = chosenHttpsOrigins(refreshable, preference);
       for (const [origin, stop] of pending) {
         if (origins.has(origin)) continue;
         stop.abort();
         pending.delete(origin);
       }
-      if (!recovered) {
+      if (canPrune && !recovered) {
+        const kept = chosenHttpsOrigins(retained, preference);
         const prefix = matrixDevicePinsStoragePrefix(viewer);
         const storage = getSafeLocalStorage();
         for (const key of getStorageKeysSafe(storage)) {
-          if (key.startsWith(prefix) && !origins.has(key.slice(prefix.length)))
+          if (key.startsWith(prefix) && !kept.has(key.slice(prefix.length)))
             removeStorageItemSafe(storage, key);
         }
       }
@@ -197,6 +204,6 @@ export function SecretRequestPinsFeature() {
       unregister();
       unsubscribe();
     };
-  }, [mx, computers, store]);
+  }, [mx, retained, refreshable, canPrune, store]);
   return null;
 }
