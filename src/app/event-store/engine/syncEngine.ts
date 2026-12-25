@@ -245,7 +245,7 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      void revokeRecallAccess(sessionId, room.roomId).catch(() => undefined);
+      void revokeRecallAccess(sessionId, room.roomId, 'membership-ended').catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (liveMode && isJoined !== wasJoined) offline.recheck();

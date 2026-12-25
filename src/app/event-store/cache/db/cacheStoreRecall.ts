@@ -47,8 +47,7 @@ export async function enqueueRecallVectorWork<T>(sessionId: string, run: () => P
 }
 
 /** The history transaction has already committed. Optional cleanup cannot fail that write. */
-async function purge(sessionId: string, roomId?: string, ids?: readonly string[]) {
-  const db = await openRecallVectorStore(sessionId);
+async function purge(db: IDBDatabase, roomId?: string, ids?: readonly string[]) {
   if (roomId && ids) {
     if (!ids.length) return;
     // Most history commits have no vectors to invalidate. The purge barrier is
@@ -91,7 +90,9 @@ async function purge(sessionId: string, roomId?: string, ids?: readonly string[]
 
 // Publish the barrier before opening IDB so a reprojection cannot reuse rows about to be deleted.
 export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
-  const task = enqueueCacheWork(sessionId, 'background', () => purge(sessionId, roomId, ids));
+  const task = openRecallVectorStore(sessionId).then((db) =>
+    enqueueCacheWork(sessionId, 'background', () => purge(db, roomId, ids))
+  );
   const pending = Promise.allSettled([purges.get(sessionId), task]).then(() => {
     if (purges.get(sessionId) === pending) purges.delete(sessionId);
   });

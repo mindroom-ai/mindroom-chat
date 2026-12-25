@@ -43,6 +43,8 @@ type RecallVerification = { nextToken?: string; recentTokens?: string[]; exhaust
 
 export type RecallAccessRecord = {
   memberId: string | null;
+  /** The last bound join, when sync observed that the viewer left. */
+  endedMemberId?: string;
   memberTs: number;
   /** Absent only on legacy records, whose rows have no recall grant. */
   generation?: string;
@@ -86,6 +88,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
     room.roomId,
     (previous) => {
       if (!current() || !isCacheWritable()) return previous;
+      if (previous?.endedMemberId === memberId) return previous;
       if (previous?.memberId === memberId && previous.generation) return previous;
       // A stale sync snapshot in another tab must not replace a newer authenticated membership.
       if (previous && member.getTs() < previous.memberTs) return previous;
@@ -108,13 +111,20 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
 }
 
 /** Called by the sync owner even if recall is disabled. Keep downloaded rows, not old receipts. */
-export const revokeRecallAccess = (sessionId: string, roomId: string) =>
+export const revokeRecallAccess = (
+  sessionId: string,
+  roomId: string,
+  reason?: 'membership-ended'
+) =>
   updateAccess(sessionId, roomId, (previous) =>
     previous?.memberId === null
       ? previous
       : {
           memberId: null,
           memberTs: previous?.memberTs ?? 0,
+          ...(reason === 'membership-ended' && previous?.memberId
+            ? { endedMemberId: previous.memberId }
+            : {}),
           generation: randomUuid(),
         }
   );
