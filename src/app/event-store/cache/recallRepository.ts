@@ -1,5 +1,5 @@
 import type { IEvent } from 'matrix-js-sdk';
-import { isCacheWritable } from './cacheHealth';
+import { isCacheWritable, reportCacheWriteError } from './cacheHealth';
 import { isRecord } from '../../lib/isRecord';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
 import {
@@ -168,7 +168,11 @@ async function listLegacyReplacements(db: IDBDatabase, sessionId: string, roomId
           next = { key: cursor.key, primaryKey: cursor.primaryKey };
         else cursor.continue();
       };
-      await transactionComplete(txn);
+      await transactionComplete(txn).catch((error: DOMException | null) => {
+        if (!error || scan.error?.name === error.name) throw error;
+        reportCacheWriteError('recall.legacyReplacements', error);
+        next = undefined;
+      });
       return next;
     });
   } while (after);
@@ -180,7 +184,7 @@ export async function* readRecallReplacementPages(sessionId: string, roomId: str
   if (!db) throw new Error('History cache unavailable');
   const fillKey = `${sessionId}\n${roomId}`;
   let fill = legacyFills.get(fillKey);
-  if (!fill) {
+  if (!fill && isCacheWritable()) {
     fill = listLegacyReplacements(db, sessionId, roomId).finally(() => legacyFills.delete(fillKey));
     legacyFills.set(fillKey, fill);
   }

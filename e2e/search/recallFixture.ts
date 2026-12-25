@@ -196,17 +196,6 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
             exhausted: true,
             savedEvents: events.length,
           });
-          const { openCacheStore } = (await import(
-            /* @vite-ignore */ `${path}cacheStoreDb.ts`
-          )) as typeof import('../../src/app/event-store/cache/db/cacheStoreDb');
-          const db = await openCacheStore(sessionId);
-          if (!db) throw new Error('No offline cache');
-          await new Promise<void>((resolve, reject) => {
-            const transaction = db.transaction('meta', 'readwrite');
-            transaction.objectStore('meta').delete(`${roomId}|__recall_access`);
-            transaction.oncomplete = () => resolve();
-            transaction.onabort = () => reject(new Error('Legacy fixture setup failed'));
-          });
         },
         { sessionId, roomId: RECALL_ROOM, events: old, path }
       ),

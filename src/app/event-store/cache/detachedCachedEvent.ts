@@ -7,6 +7,7 @@ import {
 } from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { getSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
@@ -79,8 +80,9 @@ const readCanonicalReplacement = async (
       if (!isReplacementFor(raw, roomId, edit) || isKnownRedactedEventId(room, editId)) continue;
       // eslint-disable-next-line no-await-in-loop -- Stop at the first readable edit.
       if (edit.isEncrypted()) await decryptLoadedEvent(mx, edit);
+      if (isReadableEdit(edit)) return current() ? edit : undefined;
+      releaseDetachedDecryptionsOnAbort(mx, [edit], AbortSignal.abort());
       if (!current()) return;
-      if (isReadableEdit(edit)) return edit;
     }
   }
   return undefined;
