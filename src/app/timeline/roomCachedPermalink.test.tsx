@@ -1,4 +1,3 @@
-import { EMBEDDED_EVENTS_STORE } from '../event-store/cache/db/cacheStoreSchema';
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import {
@@ -26,8 +25,16 @@ import { captureCacheStoreWriteLease, openCacheStore } from '../event-store/cach
 import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { requestResult, transactionComplete } from '../event-store/cache/db/cacheStorePages';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
-import { EMBED_REPLACEMENT, ROOM_SCOPE } from '../event-store/cache/db/cacheStoreSchema';
+import {
+  EMBEDDED_EVENTS_STORE,
+  EMBED_REPLACEMENT,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  PRE_V10_ROWS_KEY,
+  ROOM_SCOPE,
+} from '../event-store/cache/db/cacheStoreSchema';
 import * as repository from '../event-store/cache/eventRepository';
+import { readRecallReplacementPages } from '../event-store/cache/recallRepository';
+import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
@@ -346,6 +353,150 @@ describe('opening a saved room permalink', () => {
     const view = mount(false, false, cacheSession);
     await view.openSaved();
     expect(view.shownBodies()).toEqual(['Earlier saved edit.']);
+  });
+
+  const legacyFillFixture = async (cacheSession: string) => {
+    const threadId = '$thread';
+    const reply = {
+      ...raw,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      },
+    };
+    const body = 'The standalone legacy edit.';
+    const edit = {
+      ...raw,
+      event_id: '$z-edit',
+      origin_server_ts: 3,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
+        'm.new_content': { ...raw.content, body },
+      },
+    };
+    const duplicate = { ...edit, event_id: '$filler-0255', origin_server_ts: 1 };
+    vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
+    await putLegacyRows(cacheSession, roomId, {
+      events: [
+        ...Array.from({ length: 800 }, (_, i) => i)
+          .filter((i) => i !== 255)
+          .map((i) => ({
+            scope: ROOM_SCOPE,
+            rawEvent: { ...raw, event_id: `$filler-${String(i).padStart(4, '0')}` },
+          })),
+        // The scan boundary splits two copies with the same room/event index key.
+        { scope: threadId, rawEvent: duplicate },
+        { scope: ROOM_SCOPE, rawEvent: { ...duplicate, origin_server_ts: 2 } },
+        { scope: threadId, rawEvent: reply },
+        { scope: threadId, rawEvent: edit },
+      ],
+    });
+    const db = (await openCacheStore(cacheSession))!;
+    const txn = db.transaction(EMBEDDED_EVENTS_STORE, 'readwrite');
+    txn.objectStore(EMBEDDED_EVENTS_STORE).put(1, PRE_V10_ROWS_KEY);
+    await transactionComplete(txn);
+    return {
+      body,
+      duplicateId: duplicate.event_id,
+      threadId,
+      listed: () =>
+        requestResult(
+          db
+            .transaction(EMBEDDED_EVENTS_STORE)
+            .objectStore(EMBEDDED_EVENTS_STORE)
+            .getKey([roomId, '__replacements'])
+        ),
+      candidates: () => readRecallReplacementPages(cacheSession, roomId, eventId).next(),
+    };
+  };
+
+  const watchLegacyFill = (scan: (txn: IDBTransaction) => void) => {
+    const open = IDBIndex.prototype.openCursor;
+    vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementation(function (
+      this: IDBIndex,
+      ...args
+    ) {
+      const req = open.apply(this, args);
+      if (
+        this.name === EVENTS_BY_ROOM_EVENT_INDEX &&
+        this.objectStore.transaction.mode === 'readwrite'
+      )
+        scan(this.objectStore.transaction);
+      return req;
+    });
+  };
+
+  it('lets a normal save finish before the legacy replacement fill', async () => {
+    const cacheSession = 'legacy-fill-save';
+    const { candidates, listed } = await legacyFillFixture(cacheSession);
+    let save: Promise<IDBValidKey | undefined> | undefined;
+    watchLegacyFill(() => {
+      save ??= saveRoomEventsToCache(cacheSession, roomId, [{ ...raw, event_id: '$new' }]).then(
+        listed
+      );
+    });
+    await candidates();
+    expect(save).toBeDefined();
+    await expect(save).resolves.toBeUndefined();
+    await expect(readSavedEvent(cacheSession, roomId, '$new')).resolves.toMatchObject({
+      event_id: '$new',
+    });
+  });
+
+  it('shows the edited offline reply after a shared multi-batch legacy replacement fill', async () => {
+    const cacheSession = 'legacy-fill-reply';
+    const { body, duplicateId, threadId, candidates } = await legacyFillFixture(cacheSession);
+    const scans = vi.fn();
+    watchLegacyFill(scans);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { mx, room } = clientRoom();
+    const shown = vi.fn();
+    const queue = vi.fn();
+    const target = createThreadOpenTargetSession({
+      mx,
+      room,
+      sessionId: cacheSession,
+      threadId,
+      eventId,
+      isCurrentThreadOpen: () => true,
+      notifyEventsChanged: vi.fn(),
+      readRows: () => [],
+      showDetachedTarget: (event) => shown(event.getContent().body),
+      targets: {
+        queue,
+        getPending: () => undefined,
+        complete: vi.fn(),
+        discard: vi.fn(),
+        advanceAttempt: vi.fn(),
+        wakeRetry: vi.fn(),
+      },
+    });
+    try {
+      const [lookup] = await Promise.all([candidates(), target.loadCached()]);
+      expect(lookup.value).toEqual([
+        [roomId, eventId, EMBED_REPLACEMENT, 3, '$z-edit'],
+        [roomId, eventId, EMBED_REPLACEMENT, 2, duplicateId],
+        [roomId, eventId, EMBED_REPLACEMENT, 1, duplicateId],
+      ]);
+      expect(shown).toHaveBeenCalledWith(body);
+      expect(queue).toHaveBeenCalledWith({ threadId, eventId, highlight: true });
+      expect(scans).toHaveBeenCalledTimes(4);
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it('does not mark an interrupted legacy replacement fill as listed', async () => {
+    const { candidates, listed } = await legacyFillFixture('legacy-fill-interrupted');
+    let batches = 0;
+    watchLegacyFill((txn) => {
+      if (++batches === 2) txn.abort();
+    });
+    await expect(candidates()).rejects.toBeDefined();
+    await expect(listed()).resolves.toBeUndefined();
+    await expect(candidates()).resolves.toMatchObject({ done: false });
+    await expect(listed()).resolves.toEqual([roomId, '__replacements']);
   });
 
   it.each([true, false])(

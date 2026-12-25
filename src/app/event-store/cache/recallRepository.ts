@@ -3,6 +3,7 @@ import { isCacheWritable } from './cacheHealth';
 import { isRecord } from '../../lib/isRecord';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
 import {
+  captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
   type CacheStoreWriteLease,
@@ -121,8 +122,12 @@ export async function readCachedRedactedEventIds(
   );
 }
 
+const legacyFills = new Map<string, Promise<void>>();
+const LEGACY_REPLACEMENT_BATCH = 256;
+
 /** List older replacement rows once, without delaying the schema upgrade. */
-async function listLegacyReplacements(db: IDBDatabase, roomId: string) {
+async function listLegacyReplacements(db: IDBDatabase, sessionId: string, roomId: string) {
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
   const listed = [roomId, '__replacements'];
   const lookup = db.transaction(EMBEDDED_EVENTS_STORE).objectStore(EMBEDDED_EVENTS_STORE);
   const [legacy, ready] = await Promise.all([
@@ -130,32 +135,56 @@ async function listLegacyReplacements(db: IDBDatabase, roomId: string) {
     requestResult(lookup.getKey(listed)),
   ]);
   if (!legacy || ready) return;
-  const txn = db.transaction([EMBEDDED_EVENTS_STORE, EVENTS_STORE], 'readwrite');
-  const embedded = txn.objectStore(EMBEDDED_EVENTS_STORE);
-  const check = embedded.getKey(listed);
-  check.onsuccess = () => {
-    if (check.result) return;
-    const range = IDBKeyRange.bound([roomId], [roomId, []]);
-    const scan = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX).openCursor(range);
-    scan.onsuccess = () => {
-      const cursor = scan.result;
-      if (!cursor) {
-        embedded.put(1, listed);
-        return;
-      }
-      const key = standaloneReplacementKey(roomId, (cursor.value as CachedEventRecord).rawEvent);
-      if (key) embedded.put(1, key);
-      cursor.continue();
-    };
-  };
-  await transactionComplete(txn);
+  type Position = { key: IDBValidKey; primaryKey: IDBValidKey };
+  let after: Position | undefined;
+  do {
+    // eslint-disable-next-line no-await-in-loop
+    after = await enqueueCacheWork(sessionId, 'background', async () => {
+      if (!isCacheStoreWriteLeaseCurrent(lease)) throw new Error('History cache changed');
+      const txn = db.transaction([EMBEDDED_EVENTS_STORE, EVENTS_STORE], 'readwrite');
+      const embedded = txn.objectStore(EMBEDDED_EVENTS_STORE);
+      const range = IDBKeyRange.bound(after?.key ?? [roomId], [roomId, []]);
+      const scan = txn
+        .objectStore(EVENTS_STORE)
+        .index(EVENTS_BY_ROOM_EVENT_INDEX)
+        .openCursor(range);
+      let next: Position | undefined;
+      let count = 0;
+      scan.onsuccess = () => {
+        const cursor = scan.result;
+        if (!cursor) {
+          if (isCacheStoreWriteLeaseCurrent(lease)) embedded.put(1, listed);
+          return;
+        }
+        // A room/event index key can have more than one scope's row.
+        if (after && indexedDB.cmp(cursor.key, after.key) === 0) {
+          const order = indexedDB.cmp(cursor.primaryKey, after.primaryKey);
+          if (order < 0) return cursor.continuePrimaryKey(after.key, after.primaryKey);
+          if (order === 0) return cursor.continue();
+        }
+        const key = standaloneReplacementKey(roomId, (cursor.value as CachedEventRecord).rawEvent);
+        if (key) embedded.put(1, key);
+        if (++count === LEGACY_REPLACEMENT_BATCH)
+          next = { key: cursor.key, primaryKey: cursor.primaryKey };
+        else cursor.continue();
+      };
+      await transactionComplete(txn);
+      return next;
+    });
+  } while (after);
 }
 
 /** Only this target's candidate keys, newest first. The rows still need validation. */
 export async function* readRecallReplacementPages(sessionId: string, roomId: string, id: string) {
   const db = await openCacheStore(sessionId, false);
   if (!db) throw new Error('History cache unavailable');
-  await enqueueCacheWork(sessionId, 'interactive', () => listLegacyReplacements(db, roomId));
+  const fillKey = `${sessionId}\n${roomId}`;
+  let fill = legacyFills.get(fillKey);
+  if (!fill) {
+    fill = listLegacyReplacements(db, sessionId, roomId).finally(() => legacyFills.delete(fillKey));
+    legacyFills.set(fillKey, fill);
+  }
+  await fill;
   const prefix = [roomId, id, EMBED_REPLACEMENT];
   let before: IDBValidKey = [...prefix, []];
   while (true) {
