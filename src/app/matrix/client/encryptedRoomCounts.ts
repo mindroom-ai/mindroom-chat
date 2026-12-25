@@ -23,9 +23,8 @@ import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
-import { isClientClosed } from './closeClient';
+import { isClientClosed, isClientDeactivated } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
-import { recoverThreadMentions } from './threadMentionRecovery';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
 // unread count only when it is 0 and otherwise counts each event itself as it decrypts. Counting
@@ -233,49 +232,15 @@ const ownLastTsIn = (
   return -Infinity;
 };
 
-const mentionRecovery = (mx: MatrixClient, schedule: (id: string) => void) => {
-  const userId = mx.getUserId();
-  if (!userId) return;
-  return recoverThreadMentions(
-    mx,
-    (room, thread, evidence, fetched) => {
-      const state = exactThreadReceiptState(room, userId, thread.id, {
-        thread,
-        knownTargets: evidence.targets,
-      });
-      const ownTs = Math.max(
-        evidence.ownTs,
-        ownJoinTsOf(room, userId),
-        ownLastTsIn(room, thread.events, userId, thread.id),
-        ownLastTsIn(room, fetched?.toReversed() ?? [], userId, thread.id)
-      );
-      const receiptTs = state.readUpToTs ?? -Infinity;
-      const readTs = Math.max(ownTs, receiptTs);
-      return {
-        ownTs,
-        readTs,
-        highlights: (event, finish) =>
-          countContext(
-            mx,
-            room,
-            [event],
-            thread.id,
-            readTs,
-            userId,
-            ownTs <= receiptTs ? state : undefined,
-            () => finish
-          ).highlight > 0,
-      };
-    },
-    schedule
-  );
-};
-
-const recount = (
-  mx: MatrixClient,
+type Recovery = ReturnType<typeof import('./threadMentionRecovery').recoverThreadMentions>;
+type Recover = (
   room: Room,
-  recovery: ReturnType<typeof mentionRecovery>
-): void => {
+  thread: Thread | undefined,
+  unread: boolean,
+  eligible: boolean
+) => number | undefined;
+
+const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
   const userId = mx.getUserId();
   if (!userId) return;
   const ownJoinTs = ownJoinTsOf(room, userId);
@@ -301,11 +266,7 @@ const recount = (
     );
     const recovered =
       thread &&
-      recovery?.highlight(
-        room,
-        thread,
-        (fromServer?.total ?? 0) > 0 && readTs < since && local.highlight === 0
-      );
+      recover(room, thread, (fromServer?.total ?? 0) > 0, readTs < since && local.highlight === 0);
     if (readTs >= since || !fromServer) return local;
     return {
       total: Math.max(local.total, fromServer.total - local.serverOnly),
@@ -320,7 +281,10 @@ const recount = (
   // A thread the server counts of which the device holds nothing.
   Object.entries(room.serverThreadUnreadNotifications ?? {}).forEach(([threadId, counts]) => {
     const fromServer = serverCountsOf(counts);
-    if (fromServer && !room.getThread(threadId)) setCounts(room, threadId, fromServer);
+    if (fromServer && !room.getThread(threadId)) {
+      setCounts(room, threadId, fromServer);
+      recover(room, undefined, fromServer.total > 0, true);
+    }
   });
 };
 
@@ -336,10 +300,29 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     queueMicrotask(() => {
       if (!queued.delete(roomId) || isClientClosed(mx)) return;
       const room = mx.getRoom(roomId);
-      if (room?.hasEncryptionStateEvent()) recount(mx, room, recovery);
+      if (room?.hasEncryptionStateEvent()) recount(mx, room, recover);
     });
   };
-  const recovery = mentionRecovery(mx, schedule);
+  let recovery: Recovery;
+  let loading: Promise<void> | undefined;
+  let stopped = false;
+  const recover: Recover = (room, thread, unread, eligible) => {
+    if (unread && eligible && !loading && !stopped) {
+      loading = import('./threadMentionRecovery')
+        .then(({ recoverThreadMentions }) => {
+          if (!stopped && mx.clientRunning && !isClientDeactivated(mx))
+            recovery = recoverThreadMentions(mx, schedule, {
+              countContext,
+              ownJoinTsOf,
+              ownLastTsIn,
+            });
+        })
+        .catch(() => {
+          loading = undefined;
+        });
+    }
+    return thread && recovery?.highlight(room, thread, unread, eligible);
+  };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
@@ -359,6 +342,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    stopped = true;
     recovery?.stop();
     unsubscribeProof();
     unsubscribeTrust();

@@ -12,11 +12,14 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
+import { isRecord } from '../../lib/isRecord';
 import { isUnreadableYet } from '../decryptionWaits';
 import { getSameSenderBundledEdit } from '../editEvent';
 import { collectRawRedactionTargets, isKnownRedactedEventId } from '../eventRevision';
 import { isRoomMuted } from '../hooks/useRoomsNotificationPreferences';
 import { getAppliedEdit } from '../protocol/untrustedContent';
+import { exactThreadReceiptState, type ThreadReceiptState } from '../receiptReadTs';
+import { watchRoomThreads } from '../watchRoomThreads';
 import { onClientDeactivate } from './closeClient';
 import { releaseDetachedDecryptionsOnAbort } from './detachedEventDecryption';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
@@ -33,16 +36,28 @@ type Work = Evidence & {
   hit?: Reply;
   pending: Set<Reply>;
 };
-type Assess = (
-  room: Room,
-  thread: Thread,
-  evidence: Evidence,
-  fetched?: MatrixEvent[]
-) => {
-  ownTs: number;
-  readTs: number;
-  highlights: (event: MatrixEvent, finish: MatrixEvent | undefined) => boolean;
+type CountHelpers = {
+  ownJoinTsOf: (room: Room, userId: string) => number;
+  ownLastTsIn: (
+    room: Room,
+    events: readonly MatrixEvent[],
+    userId: string,
+    threadId: string
+  ) => number;
+  countContext: (
+    mx: MatrixClient,
+    room: Room,
+    events: readonly MatrixEvent[],
+    threadId: string,
+    readTs: number,
+    userId: string,
+    state: ThreadReceiptState | undefined,
+    finishFor: (event: MatrixEvent) => MatrixEvent | undefined
+  ) => { highlight: number };
 };
+
+const liveSync = (state: SyncState | null, data?: SyncStateData | null) =>
+  state === SyncState.Syncing && !data?.fromCache && !data?.catchingUp;
 
 const hasServerUnread = (room: Room, id: string) =>
   (room.serverThreadUnreadNotifications?.[id]?.notification_count ?? 0) > 0;
@@ -73,12 +88,14 @@ const rememberTarget = (work: Work, event: MatrixEvent | undefined) => {
 /** A client-serial read of missing encrypted replies, with no SDK mapping or write-through. */
 export const recoverThreadMentions = (
   mx: MatrixClient,
-  assess: Assess,
-  schedule: (roomId: string) => void
+  schedule: (roomId: string) => void,
+  { countContext, ownJoinTsOf, ownLastTsIn }: CountHelpers
 ) => {
+  const userId = mx.getUserId();
+  if (!userId) return;
   const entries = new Map<Thread, Work>();
   let reading: Work | undefined;
-  let live = false;
+  let live = liveSync(mx.getSyncState(), mx.getSyncStateData());
   let retry: ReturnType<typeof setTimeout> | undefined;
   const discard = (work: Work) => {
     work.lifetime.abort();
@@ -94,9 +111,22 @@ export const recoverThreadMentions = (
     for (const work of entries.values()) if (!roomId || work.room.roomId === roomId) drop(work);
   };
   const check = (work: Work, replies: Iterable<Reply>, fetched?: MatrixEvent[]) => {
-    const point = assess(work.room, work.thread, work, fetched);
-    work.ownTs = point.ownTs;
+    const { room, thread } = work;
+    const state = exactThreadReceiptState(room, userId, thread.id, {
+      thread,
+      knownTargets: work.targets,
+    });
+    const ownTs = Math.max(
+      work.ownTs,
+      ownJoinTsOf(room, userId),
+      ownLastTsIn(room, thread.events, userId, thread.id),
+      ownLastTsIn(room, fetched?.toReversed() ?? [], userId, thread.id)
+    );
+    work.ownTs = ownTs;
+    const receiptTs = state.readUpToTs ?? -Infinity;
+    const readTs = Math.max(ownTs, receiptTs);
     let newest = -Infinity;
+    let provisional = false;
     for (const reply of replies) {
       const { event, bundle } = reply;
       const streamed = isStreamedReply(event);
@@ -119,19 +149,43 @@ export const recoverThreadMentions = (
         work.pending.add(reply);
       else work.pending.delete(reply);
       const ts = (finish ?? event).getTs();
-      if (ts <= newest || !point.highlights(event, finish)) continue;
+      if (
+        ts <= newest ||
+        !countContext(
+          mx,
+          room,
+          [event],
+          thread.id,
+          readTs,
+          userId,
+          ownTs <= receiptTs ? state : undefined,
+          () => finish
+        ).highlight
+      )
+        continue;
+      if (work.pending.has(reply)) {
+        provisional = true;
+        continue;
+      }
       newest = ts;
       // Keep the selected edit even if a redaction later erases its terminal metadata.
       work.hit = finish ? { event, bundle: finish } : reply;
     }
-    return { readTs: point.readTs, matched: newest > -Infinity };
+    const settled = newest > -Infinity;
+    return { readTs, settled, matched: settled || provisional };
   };
   const readPages = async (work: Work) => {
     const roomId = work.room.roomId;
     const rootId = work.thread.id;
     let from: string | undefined;
     for (let page = 0; page < 3; page += 1) {
-      const opts = { dir: Direction.Backward, limit: 100, ...(from ? { from } : {}) };
+      const opts = {
+        dir: Direction.Backward,
+        limit: 100,
+        abortSignal: work.lifetime.signal,
+        localTimeoutMs: 8000,
+        ...(from ? { from } : {}),
+      };
       // eslint-disable-next-line no-await-in-loop -- depends on the previous page and its token
       const { chunk, next_batch: next } = await mx.fetchRelations(
         roomId,
@@ -167,12 +221,12 @@ export const recoverThreadMentions = (
           if (index >= 0 && !copy.isDecryptionFailure()) copies.splice(index, 1);
           schedule(roomId);
         });
-      const { readTs, matched } = check(
+      const { readTs, settled } = check(
         work,
         replies,
         replies.map(({ event }) => event)
       );
-      if (matched || !next || replies.some(({ event }) => event.getTs() <= readTs)) return;
+      if (settled || !next || replies.some(({ event }) => event.getTs() <= readTs)) return;
       from = next;
     }
   };
@@ -191,7 +245,11 @@ export const recoverThreadMentions = (
       await readPages(work);
     } catch (error) {
       if (!work.lifetime.signal.aborted) {
-        const delay = threadListRetryDelay(error, retries);
+        // The SDK's local deadline is an AbortError too, but leaves the work signal active.
+        const delay =
+          isRecord(error) && error.name === 'AbortError'
+            ? 1000 * 2 ** retries
+            : threadListRetryDelay(error, retries);
         if (delay !== undefined && delay >= 0) {
           if (retries < 3) {
             discard(work);
@@ -219,7 +277,7 @@ export const recoverThreadMentions = (
       void pump();
     });
   const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
-    live = state === SyncState.Syncing && !data?.fromCache && !data?.catchingUp;
+    live = liveSync(state, data);
     if (!live) return;
     // A count-only sync can omit the thread without emitting a receipt or timeline event.
     for (const { room, thread } of entries.values())
@@ -249,8 +307,10 @@ export const recoverThreadMentions = (
   mx.on(ClientEvent.DeleteRoom, forget);
   mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(RoomEvent.MyMembership, onMembership);
+  const stopThreads = watchRoomThreads(mx, { onThread: (room) => schedule(room.roomId) });
   const stop = () => {
     live = false;
+    stopThreads();
     clearTimeout(retry);
     forget();
     mx.removeListener(ClientEvent.Sync, onSync);
@@ -265,10 +325,10 @@ export const recoverThreadMentions = (
       offDeactivate();
       stop();
     },
-    highlight: (room: Room, thread: Thread, eligible: boolean) => {
+    highlight: (room: Room, thread: Thread, unread: boolean, eligible: boolean) => {
       if (room.getMyMembership() !== 'join') return 0;
       let work = entries.get(thread);
-      if (!hasServerUnread(room, thread.id)) {
+      if (!unread) {
         if (work) drop(work);
         return 0;
       }

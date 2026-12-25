@@ -26,6 +26,7 @@ import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadRe
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import * as recoveryModule from './threadMentionRecovery';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
@@ -1480,6 +1481,71 @@ describe('unloaded encrypted thread mentions', () => {
     vi.restoreAllMocks();
   });
 
+  it('starts recovery only once an encrypted thread needs it', async () => {
+    const recover = vi.spyOn(recoveryModule, 'recoverThreadMentions');
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.start([], { limited: true, counts: { room: 0, threads: { [ROOT]: 0 } } });
+    expect(recover).not.toHaveBeenCalled();
+    await f.deliver([encrypted('$new-tail', AGENT, 40, inThread)], [], {
+      counts: f.unread.counts,
+      state: false,
+    });
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it.each(['load fails', 'client closes'] as const)(
+    'does not start recovery during a module load when the %s',
+    async (scenario) => {
+      const loaded = vi.fn();
+      const recover = vi.fn();
+      let finish!: () => void;
+      const loading = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      vi.doMock('./threadMentionRecovery', async () => {
+        loaded();
+        if (scenario === 'load fails') throw new Error('chunk not available');
+        await loading;
+        return { recoverThreadMentions: recover };
+      });
+      try {
+        const f = await unreadGap();
+        f.fetchPage.mockResolvedValue({ chunk: [] });
+        await f.start();
+        expect(f.fetchPage).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+        if (scenario === 'client closes') {
+          closeClient(f.mx);
+          finish();
+          await settle();
+          expect(recover).not.toHaveBeenCalled();
+        } else {
+          vi.doUnmock('./threadMentionRecovery');
+          await f.deliver([encrypted('$new-tail', AGENT, 40, inThread)], [], {
+            counts: f.unread.counts,
+            state: false,
+          });
+          await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+        }
+      } finally {
+        finish();
+        vi.doUnmock('./threadMentionRecovery');
+      }
+    }
+  );
+
+  it('probes the first unread thread registered after sync without another room event', async () => {
+    const f = await unreadGap();
+    f.fetchPage.mockResolvedValue({ chunk: [] });
+    await f.deliver([encrypted(ROOT, ME, 2)], [], f.unread);
+    expect(f.room().getThread(ROOT)).toBeNull();
+    expect(f.fetchPage).not.toHaveBeenCalled();
+    f.room().createThread(ROOT, f.find(ROOT), [], false);
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
+  });
+
   it.each([false, true])('bounds the probe (read point on page one: %s)', async (read) => {
     const f = await unreadGap();
     f.decryptCopy.mockResolvedValue(undefined);
@@ -1528,6 +1594,8 @@ describe('unloaded encrypted thread mentions', () => {
     expect(f.fetchPage).toHaveBeenCalledExactlyOnceWith(ROOM, ROOT, 'm.thread', null, {
       dir: Direction.Backward,
       limit: 100,
+      localTimeoutMs: 8000,
+      abortSignal: expect.any(AbortSignal),
     });
     expect(f.threadCount()).toBe(4);
     expect(f.room().findEventById(REPLY)).toBeUndefined();
@@ -1773,6 +1841,28 @@ describe('unloaded encrypted thread mentions', () => {
     }
   );
 
+  it('finds an older mention behind a provisional hit that an edit removes', async () => {
+    const f = await unreadGap();
+    f.hidden.unsigned = {
+      'm.relations': { 'm.replace': encrypted('$edit', AGENT, 20, editsReply) },
+    };
+    const older = encrypted('$older', AGENT, 5, inThread);
+    f.fetchPage
+      .mockResolvedValueOnce({ chunk: [f.hidden], next_batch: 'older' })
+      .mockResolvedValue({ chunk: [older] });
+    f.decryptCopy.mockImplementation(async (copy) => {
+      if (copy.getId() === '$edit') await f.decrypt(copy, undefined);
+      if (copy.getId() === REPLY || copy.getId() === '$older')
+        await f.decrypt(copy, earlierMention);
+    });
+    await f.start();
+    await vi.waitFor(() => expect(f.highlight()).toBe(1));
+    const edit = f.decryptCopy.mock.calls.find(([copy]) => copy.getId() === '$edit')![0];
+    await f.decrypt(edit, ordinaryEdit(false));
+    expect(f.highlight()).toBe(1);
+    expect(f.fetchPage).toHaveBeenCalledTimes(2);
+  });
+
   it('clears a detached mention when its ordinary replacement decrypts later', async () => {
     const f = await unreadGap();
     const edit = encrypted('$edit', AGENT, 20, editsReply);
@@ -1793,6 +1883,22 @@ describe('unloaded encrypted thread mentions', () => {
     expect(copyOf(REPLY).getContent().body).toBe(regularReply.body);
     expect(f.fetchPage).toHaveBeenCalledOnce();
     expect(f.highlight()).toBe(0);
+  });
+
+  it('bounds a relations request and retries the SDK local timeout', async () => {
+    const f = await unreadGap();
+    const resume = holdRetryDelay(1000);
+    f.fetchPage
+      .mockRejectedValueOnce(new DOMException('Timed out', 'AbortError'))
+      .mockResolvedValue({ chunk: [] });
+    await f.start();
+    await vi.waitFor(() => expect(resume).toHaveLength(1));
+    expect(f.fetchPage.mock.calls[0]?.[4]).toMatchObject({
+      localTimeoutMs: 8000,
+      abortSignal: expect.any(AbortSignal),
+    });
+    resume[0]!();
+    await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledTimes(2));
   });
 
   it('retains at most one pending copy when a later page fails and retries', async () => {
@@ -1968,6 +2074,7 @@ describe('unloaded encrypted thread mentions', () => {
     await f.start();
     await vi.waitFor(() => expect(f.fetchPage).toHaveBeenCalledOnce());
     closeClient(f.mx);
+    expect(f.fetchPage.mock.calls[0]?.[4]?.abortSignal?.aborted).toBe(true);
     finish({ chunk: [f.hidden] });
     await settle();
     expect(f.decryptCopy.mock.calls.every(([event]) => event.getId() !== REPLY)).toBe(true);
