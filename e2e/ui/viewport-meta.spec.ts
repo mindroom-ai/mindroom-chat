@@ -66,3 +66,29 @@ test('Chromium keeps resizing the page for the on-screen keyboard', async ({
   expect(content).toContain('interactive-widget=resizes-content');
   expect(content).not.toContain('maximum-scale');
 });
+
+test('iPad browser tab content starts at the top but home-screen content keeps its inset', async ({
+  browser,
+  browserName,
+  baseURL,
+}) => {
+  test.skip(browserName !== 'chromium', 'Safe-area emulation requires CDP');
+  const contentY = async (standalone: boolean) => {
+    const page = await browser.newPage({ ...DEVICES.tablet, baseURL });
+    try {
+      await page.addInitScript((value) => {
+        Object.defineProperty(navigator, 'standalone', { value });
+      }, standalone);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 32 } });
+      await page.goto('/');
+      const content = page.locator('#root > :last-child');
+      await expect(content).toBeVisible({ timeout: 30_000 });
+      return (await content.boundingBox())?.y;
+    } finally {
+      await page.close();
+    }
+  };
+  expect(await contentY(true), 'home-screen app').toBe(32);
+  expect(await contentY(false), 'browser tab').toBe(0);
+});

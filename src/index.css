@@ -10,6 +10,11 @@
   --app-inset-top: env(safe-area-inset-top, 0px);
 }
 
+/* iOS browser chrome covers the top safe area even when WebKit still reports an inset. */
+html[data-browser-tab] {
+  --app-inset-top: 0px;
+}
+
 html[data-shell='desktop'][data-custom-titlebar] {
   --app-inset-top: 36px;
 }
