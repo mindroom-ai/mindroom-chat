@@ -453,9 +453,11 @@ describe('reader gestures', () => {
     const cancelScroll = vi.fn();
     const virtualizer = { scrollToIndex: vi.fn(), cancelScroll };
     const onFirstGesture = vi.fn();
+    let readGeneration = () => 0;
     const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
     function GestureHarness({ current }: { current: Options }) {
       const readerScrolledRef = useViewScopedFlag(`${ROOM}|${current.threadId ?? ''}`);
+      readGeneration = () => readerScrolledRef.current.generation ?? 0;
       const onReaderGesture = useReaderGestureNotification({ readerScrolledRef, onFirstGesture });
       useRoomFocusScrollController({ ...current, bottomFollow });
       useTimelineLiveEnd({
@@ -489,11 +491,14 @@ describe('reader gestures', () => {
       gesture('touchmove');
       expect(bottomFollow.shouldApply(stalePin)).toBe(false);
 
+      expect(readGeneration()).toBe(1);
       gesture('wheel');
       gesture('scroll');
+      expect(readGeneration()).toBe(2);
       expect(onFirstGesture).toHaveBeenCalledTimes(1);
 
       show({ ...options, threadId: undefined });
+      expect(readGeneration()).toBe(0);
       gesture('wheel');
       expect(onFirstGesture).toHaveBeenCalledTimes(2);
 

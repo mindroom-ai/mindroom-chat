@@ -18,13 +18,15 @@ import {
   isRecoveryPromptSnoozed,
   recoveryDialogAtom,
   snoozeRecoveryPrompt,
-} from './recoveryDialog';
+} from '../../navigation/recoveryDialog';
 import { useRecoveryState, type RecoveryState } from './recoveryState';
 import { recoveryPromptSnoozeStorageKey } from '../../preferences/accountStorageKeys';
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
 vi.mock('./recoveryState', () => ({ useRecoveryState: vi.fn() }));
-vi.mock('../devices/serverEncryptionSetup', () => ({ hasServerEncryptionSetup: vi.fn() }));
+vi.mock('../devices/serverEncryptionSetup', () => ({
+  hasServerEncryptionSetup: vi.fn(),
+}));
 
 const KEY = { keyId: 'key1', keyContent: {}, hasPassphrase: true };
 const LOCKED: RecoveryState = { kind: 'locked', key: KEY };

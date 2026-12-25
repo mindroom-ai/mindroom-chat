@@ -1,4 +1,8 @@
-import type { ConnectionsView, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
+import type {
+  AgentDeviceHost,
+  ConnectionsView,
+  ConnectionsWorkspaceProps,
+} from '@mindroom/connections-ui';
 import { color, configClass, varsClass } from 'folds';
 import { lazy, Suspense, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -18,6 +22,31 @@ const services = [
   { provider: 'notes', name: 'Example Notes', tool: 'Find notes', shared: false },
   { provider: 'calendar', name: 'Example Calendar', tool: 'Find events', shared: true },
 ];
+const params = new URLSearchParams(window.location.search);
+const dark = params.has('dark');
+const rooms = params.get('rooms');
+const archive = '/api/connections/agents/archive';
+const devicePath = `${archive}/matrix-device`;
+const identity = { device_id: 'AGENT', fingerprint: 'fixture-fingerprint' };
+const off = { allowed: true, state: 'off', reason: null };
+const on = { ...off, ...identity, state: 'on' };
+let device =
+  rooms === 'on' || rooms === 'unverified'
+    ? on
+    : rooms === 'error'
+      ? { ...off, state: 'error', reason: 'The device could not sign in. It will try again.' }
+      : off;
+let verified = rooms === 'on';
+const agentDevice: AgentDeviceHost = {
+  prepare: async () => true,
+  isVerified: async () => verified,
+  verify: async (id, fingerprint) => {
+    if (id !== identity.device_id || fingerprint !== identity.fingerprint)
+      throw new Error('The device key does not match.');
+    verified = true;
+  },
+  exportRoomKeys: async () => [{ key_file: 'example key file', passphrase: 'example passphrase' }],
+};
 const fixtureApi = new Map<string, object>([
   [
     '/api/connections',
@@ -25,7 +54,7 @@ const fixtureApi = new Map<string, object>([
       agents: [
         {
           agent_name: 'archive',
-          agent_display_name: 'Archive agent',
+          agent_display_name: rooms ? 'Mind' : 'Archive agent',
           is_shared: false,
           can_use: true,
           managers: [],
@@ -40,24 +69,46 @@ const fixtureApi = new Map<string, object>([
             tools: [provider],
             consent_group: null,
           })),
-          tools: services.map(({ provider, tool }) => ({
-            name: provider,
-            display_name: tool,
-            description: '',
-            icon: null,
-            provider,
-            mcp_available: true,
-          })),
+          tools: [
+            ...services.map(({ provider, tool }) => ({
+              name: provider,
+              display_name: tool,
+              description: '',
+              icon: null,
+              provider,
+              mcp_available: true,
+            })),
+            ...(rooms
+              ? [
+                  {
+                    name: 'matrix_user',
+                    display_name: 'Matrix as you',
+                    description: 'Read and send messages',
+                    provider: null,
+                    icon: null,
+                    mcp_available: false,
+                  },
+                ]
+              : []),
+          ],
         },
       ],
     },
   ],
-  [
-    '/api/connections/agents/archive/state',
-    { connected: { notes: false, calendar: true }, egress_services: null },
-  ],
+  [`${archive}/state`, { connected: { notes: false, calendar: true }, egress_services: null }],
+  ...services.map(({ provider, shared }): [string, object] => [
+    `${archive}/${provider}/status`,
+    {
+      provider,
+      connected: shared,
+      can_connect: !shared,
+      reset_required: false,
+      account_label: shared ? 'Garden plans' : null,
+      service_account: false,
+    },
+  ]),
   ['/api/connections/model-accounts', { accounts: [] }],
-  ['/api/connections/mcp/selection', { enabled: true, agents: {} }],
+  ['/api/connections/mcp/selection', { enabled: !rooms, agents: {} }],
   [
     '/api/connections/mcp/clients',
     {
@@ -77,7 +128,20 @@ const fixtureApi = new Map<string, object>([
   ],
 ]);
 const request: ConnectionsWorkspaceProps['request'] = async (path, { method }, read) => {
-  if (method === 'GET' && path === '/api/connections/agents/archive/avatar') {
+  if (path === devicePath) {
+    if (method === 'POST') {
+      if (rooms === 'turning-on') await new Promise((resolve) => setTimeout(resolve, 8000));
+      device = on;
+    }
+    if (method === 'DELETE') {
+      device = off;
+      verified = false;
+    }
+    return read(Response.json(device));
+  }
+  if (path === `${devicePath}/keys` && method === 'POST')
+    return read(Response.json({ imported: verified ? 1 : 0 }, { status: verified ? 200 : 400 }));
+  if (method === 'GET' && path === `${archive}/avatar`) {
     return read(new Response(null, { status: 404 }));
   }
   const value = fixtureApi.get(path);
@@ -85,7 +149,6 @@ const request: ConnectionsWorkspaceProps['request'] = async (path, { method }, r
   return read(Response.json(value));
 };
 
-const dark = new URLSearchParams(window.location.search).has('dark');
 document.documentElement.className = `${configClass} ${varsClass} ${dark ? darkTheme : lightTheme}`;
 const hostStyle: CSSProperties & Record<`--mindroom-connections-${string}`, string> = {
   display: 'flex',
@@ -106,20 +169,23 @@ function Fixture() {
   const [view, navigate] = useState<ConnectionsView>('overview');
   return (
     <>
-      <p className="hidden bg-primary" style={{ marginBlock: 9 }}>
-        Outside the workspace
-      </p>
+      {!rooms && (
+        <p className="hidden bg-primary" style={{ marginBlock: 9 }}>
+          Outside the workspace
+        </p>
+      )}
       <div data-theme={dark ? 'dark' : 'light'} style={hostStyle}>
         <Suspense fallback={<p>Loading workspace…</p>}>
           <Workspace
             view={view}
+            agentDevice={rooms ? agentDevice : undefined}
             navigate={navigate}
             onBack={() => navigate('overview')}
             backendOrigin={gateway}
             request={request}
             identity={{
-              matrix_user_id: '@reader:example.test',
-              display_name: 'Reader',
+              matrix_user_id: '@alice:example.com',
+              display_name: 'Alice',
               email: null,
               is_administrator: false,
               egress_enabled: false,

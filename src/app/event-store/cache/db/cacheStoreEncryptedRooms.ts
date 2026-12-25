@@ -13,7 +13,8 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 import {
   ENCRYPTED_THREAD_SUMMARY_META_PREFIX,
@@ -202,7 +203,7 @@ export const saveCachedThreadSummaries = async (
     await transactionComplete(transaction);
   };
   try {
-    if (canWritePointers()) await enqueueCacheBackgroundWork(sessionId, write);
+    if (canWritePointers()) await enqueueCacheWork(sessionId, 'background', write);
     else await write();
   } catch (error) {
     if (!scrubbedKeys || isCacheStoreWriteLeaseCurrent(lease)) {

@@ -37,6 +37,7 @@ export type OfflineRoomController = {
   isHistoryDownloadActive(roomId: string): boolean;
   subscribe(roomId: string, listener: () => void): () => void;
   download(roomId: string, options?: { includeAllMedia?: boolean }): void;
+  verifyHistory(roomId: string): void;
   cancel(roomId: string): void;
   setPinned(roomId: string, pinned: boolean): Promise<void>;
   clear(roomId: string): Promise<void>;
@@ -59,14 +60,16 @@ export const initialSnapshot = () => ({
   pinned: false,
   downloading: false,
 });
-export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot>;
+export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot> & {
+  verificationGeneration?: string;
+};
 
 const initialRoomIntent = () => ({
-  snapshot: initialSnapshot(),
+  snapshot: initialSnapshot() as OfflineRoomSnapshot,
   used: 0,
   reserved: 0,
   visit: 0,
-  explicit: false,
+  explicit: undefined as 'download' | { verify: string } | undefined,
   fullScanPending: false,
   includeAllMedia: false,
   canceled: false,
@@ -94,7 +97,7 @@ export const createOfflineRoomRegistry = () => {
     isObserved: (roomId: string) => listeners.has(roomId),
     publish: (roomId: string, patch: Partial<OfflineRoomSnapshot>) => {
       const intent = state(roomId);
-      intent.snapshot = { ...intent.snapshot, ...patch, downloading: intent.explicit };
+      intent.snapshot = { ...intent.snapshot, ...patch, downloading: !!intent.explicit };
       listeners.get(roomId)?.forEach((notify) => notify());
     },
     subscribe: (roomId: string, listener: () => void) => {
@@ -117,11 +120,12 @@ export const summarizeOfflineHistory = (
     undecryptedEventIds?: string[];
     unresolvedRelations?: Record<string, string>;
   },
-  hasGap: boolean
+  hasGap: boolean,
+  historyComplete: boolean
 ) => ({
   opened: progress.opened === true,
   historyExhausted: progress.exhausted === true,
-  historyComplete: progress.exhausted === true && !hasGap,
+  historyComplete,
   hasGap,
   savedEvents: progress.savedEvents ?? 0,
   undecryptedEvents: progress.undecryptedEventIds?.length ?? 0,

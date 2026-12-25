@@ -1,8 +1,9 @@
+import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBDatabase } from 'fake-indexeddb';
-import { Direction, MatrixEvent } from 'matrix-js-sdk';
-import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
+import { createClient, Direction, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { IEvent, IRoomEvent, MatrixClient } from 'matrix-js-sdk';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../../../matrix/client/clientSyncPolicy';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor as createExecutor } from '../gapFillExecutor';
@@ -16,9 +17,12 @@ import {
   resetCacheStoreForTesting,
   type CachedRoomEventPage,
 } from '../../cache/db';
+import { bindRecallAccess, revokeRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
 import { revokeRoomCacheStoreWrites } from '../../cache/db/cacheStoreDb';
+import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
+import { readExactRecallEvidence } from '../../cache/recallRepository';
 
 const SESSION_ID = 'session-p42';
 type ExecutorOptions = Parameters<typeof createExecutor>[0];
@@ -104,7 +108,7 @@ const createMockClient = (
   return client;
 };
 
-const rawEvent = (id: string, ts: number): Partial<IEvent> => ({
+const rawEvent = (id: string, ts: number): IRoomEvent => ({
   event_id: id,
   origin_server_ts: ts,
   type: 'm.room.message',
@@ -540,6 +544,80 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     expect(snapshot.schedulerCompleted).toBe(1);
   });
 
+  it.each(['profile', 'profile-empty', 'rejoin', 'revoked-empty'] as const)(
+    'settles an in-flight page only under its original grant (%s)',
+    async (change) => {
+      const roomId = '!room:mindroom.chat';
+      const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
+      const reader = mx.getSafeUserId();
+      const room = new Room(roomId, mx, reader);
+      vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+      const join = (id: string, ts: number, replaces?: string) => {
+        room.currentState.setStateEvents([
+          new MatrixEvent({
+            type: 'm.room.member',
+            room_id: roomId,
+            sender: reader,
+            state_key: reader,
+            event_id: id,
+            origin_server_ts: ts,
+            content: { membership: 'join', displayname: id },
+            unsigned: replaces
+              ? { replaces_state: replaces, prev_content: { membership: 'join' } }
+              : undefined,
+          }),
+        ]);
+        room.updateMyMembership(KnownMembership.Join);
+      };
+      join('$join', 1);
+      const initial = await bindRecallAccess(SESSION_ID, mx, room);
+      expect(initial).toBeTruthy();
+      const originalMember = room.getMember(reader)?.events.member;
+      const profile = change.startsWith('profile');
+      const empty = change.endsWith('-empty');
+      const marker = { markedAt: 1, prevBatch: 'before', generation: 'gap', overlapEventIds: [] };
+      await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
+      const request = vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async () => {
+        if (profile) join('$profile', 2, '$join');
+        if (change === 'rejoin') room.updateMyMembership(KnownMembership.Leave);
+        if (!profile) await revokeRecallAccess(SESSION_ID, roomId);
+        if (change === 'rejoin') join('$rejoin', 3);
+        return {
+          start: 'before',
+          chunk: empty ? [] : [rawEvent('$page', 10)],
+        };
+      });
+      const scheduler = createBackfillScheduler({ mx });
+      const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
+      try {
+        executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
+        await vi.waitFor(() => expect(getCacheProbeSnapshot().schedulerCompleted).toBe(1));
+        expect(request).toHaveBeenCalledOnce();
+        if (change !== 'revoked-empty')
+          expect(room.getMember(reader)?.events.member).not.toBe(originalMember);
+        const gap = await loadRoomTailDiscontinuity(SESSION_ID, roomId);
+        const event = await loadCachedRoomEvent(SESSION_ID, roomId, '$page');
+        const receipts = await filterRecallObservations(SESSION_ID, roomId, initial, ['$page']);
+        if (profile) {
+          expect(gap).toBeUndefined();
+          expect(event?.event_id).toBe(empty ? undefined : '$page');
+          expect(receipts).toEqual(new Set(empty ? [] : ['$page']));
+          expect(await bindRecallAccess(SESSION_ID, mx, room)).toBe(initial);
+        } else {
+          expect(gap).toEqual(marker);
+          expect(event).toBeUndefined();
+          expect(receipts.size).toBe(0);
+          expect(
+            (await readMetaRecord(SESSION_ID, roomId, '__recall_access'))?.recallAccess?.memberId
+          ).toBeNull();
+        }
+      } finally {
+        executor.stop();
+        scheduler.abortAll();
+      }
+    }
+  );
+
   it.each(['boundary-read', 'empty-response'] as const)(
     'keeps a revoked gap task from mutating metadata after %s',
     async (stage) => {
@@ -620,6 +698,43 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
 
     expect(mx.__messages[0]?.fromToken).toBe('tok-20');
     expect(await loadRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat')).toBeUndefined();
+  });
+
+  it('ignores foreign events and redactions in a gap response', async () => {
+    const roomId = '!room:mindroom.chat';
+    const foreignRoom = '!other:example.test';
+    const mx = createMockClient(() => ({
+      chunk: [
+        rawEvent('$local', 2),
+        { ...rawEvent('$foreign', 3), room_id: foreignRoom },
+        {
+          ...rawEvent('$redaction', 4),
+          room_id: foreignRoom,
+          type: 'm.room.redaction',
+          content: { redacts: '$local' },
+        },
+      ],
+    }));
+    mx.__rooms.set(roomId, makeRoomStub(roomId));
+    const marker = { markedAt: 1, prevBatch: 'gap', overlapEventIds: [] };
+    await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
+    const scheduler = createBackfillScheduler({ mx });
+    const { callbacks, settled } = allowance();
+    const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler, ...callbacks });
+    try {
+      executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
+      await waitForCompleted();
+      expect(settled).toEqual([1]);
+      expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
+      expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$local')).toBeDefined();
+      expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$foreign')).toBeUndefined();
+      expect((await readExactRecallEvidence(SESSION_ID, roomId, ['$local']))?.redacted).toEqual(
+        new Set()
+      );
+    } finally {
+      executor.stop();
+      scheduler.abortAll();
+    }
   });
 
   it('publishes a committed page even when cancellation races its completion', async () => {
@@ -969,7 +1084,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!other:mindroom.chat';
     const mx = createMockClient(() => ({
       end: 'older-token',
-      chunk: [rawEvent('$original-tail', 1)],
+      chunk: [{ ...rawEvent('$original-tail', 1), room_id: roomId }],
     }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
     await markRoomTailDiscontinuity(SESSION_ID, roomId, {

@@ -732,6 +732,7 @@
         "placeholder": "Cari pengaturan"
       },
       "scope": {
+        "accountDevice": "Akun Anda di perangkat ini",
         "device": "Perangkat ini",
         "account": "Akun Anda (semua perangkat)",
         "roomPersonal": "Ruangan ini, untuk Anda",
@@ -1940,6 +1941,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Enkripsi sesi ini tidak dapat diperiksa. Coba lagi.",
+      "verifyFailed": "Perangkat agen tidak dapat diverifikasi. Coba lagi.",
+      "mismatch": "Server asal mencantumkan kunci yang berbeda untuk perangkat ini.",
+      "exportFailed": "Kunci ruang tidak dapat diekspor. Coba lagi."
+    },
     "connectionsHost": {
       "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
       "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
@@ -3767,5 +3774,52 @@
     "previous": "Hasil sebelumnya",
     "next": "Hasil berikutnya",
     "close": "Tutup pencarian"
+  },
+  "recall": {
+    "title": "Cari riwayat yang diunduh",
+    "description": "Temukan pesan lama dan judul utas dalam pencarian. Hanya riwayat yang dapat diakses akun ini di perangkat ini yang disertakan.",
+    "off": "Nonaktif",
+    "keywords": "Kata kunci",
+    "meaning": "Kata kunci + makna",
+    "section": "Dari riwayat Anda",
+    "coverage": "Ruang terindeks: {{rooms}} · Judul utas: {{titles}} · Pesan: {{passages}}",
+    "semanticCoverage": "Potongan untuk pencarian makna: {{count}}",
+    "warming": "Mencari riwayat yang diunduh",
+    "partial": "Sebagian pesan lama hanya dapat ditemukan lewat pencarian setelah riwayat ruang diunduh.",
+    "missingKeys": "Beberapa pesan masih menunggu kunci enkripsi.",
+    "offline": "Menampilkan riwayat yang diunduh",
+    "noMatches": "Tidak ada kecocokan dalam riwayat yang diindeks",
+    "limited": "Pencarian riwayat terbatas di perangkat ini.",
+    "unavailable": "Pencarian makna tidak tersedia. Menampilkan kecocokan kata kunci.",
+    "paused": "Pencarian makna dijeda. Menampilkan kecocokan kata kunci.",
+    "changed": "Penyedia pencarian berubah. Tinjau pengaturan.",
+    "messageUnavailable": "Pesan tidak tersedia.",
+    "related": "Terkait",
+    "settings": "Pengaturan pencarian riwayat",
+    "download": "Sertakan lebih banyak riwayat",
+    "admissionRoom": "Ruang untuk akses",
+    "admissionDescription": "Jika akses memerlukan ruang, pilih ruang yang Anda ikuti tempat agen mengumumkan server ini.",
+    "instanceAccess": "Akses seluruh instans",
+    "admissionUnavailable": "Ruang akses tidak tersedia",
+    "verifyRoom": "Verifikasi riwayat untuk pencarian",
+    "verifyRoomDescription": "Memeriksa pesan lama di server hanya untuk ruang ini.",
+    "roomDownload": "Unduh lebih banyak riwayat ruang ini",
+    "downloadDescription": "Pilih Semua ruang untuk memperluas unduhan otomatis. Unduh riwayat lama melalui pengaturan luring ruang. Pesan dan media menggunakan penyimpanan. Mengunduh semua media menggunakan lebih banyak data.",
+    "provider": "Penyedia embedding",
+    "custom": "Endpoint khusus yang kompatibel dengan OpenAI",
+    "endpoint": "URL embedding",
+    "model": "Model",
+    "dimensions": "Dimensi (opsional)",
+    "queryPrefix": "Awalan kueri (literal)",
+    "documentPrefix": "Awalan pesan (literal)",
+    "key": "Kunci akses (opsional, hanya di memori)",
+    "keyExpired": "Masukkan kunci akses dan setujui kembali penyedia setelah membuka ulang aplikasi.",
+    "looking": "Mencari server MindRoom…",
+    "test": "Uji dengan contoh teks",
+    "approve": "Izinkan pencarian makna",
+    "approved": "Disetujui: {{destination}} · {{model}}",
+    "review": "Tujuan: {{destination}} · Model: {{model}} · Penyedia: {{provider}} · Tag: {{tags}}",
+    "noTags": "Tidak ada yang dinyatakan",
+    "disclosure": "Pengujian hanya mengirim contoh teks. Jika disetujui, akun ini akan mengirim judul dan pesan yang memenuhi syarat, baik yang diunduh maupun yang akan datang (termasuk pesan langsung tanpa enkripsi), serta kueri pencarian ke tujuan yang ditampilkan. Konten ruang terenkripsi tetap di perangkat ini. Praktik privasi penyedia lokal dan hos dapat berbeda. Penyedia mungkin mengenakan biaya."
   }
 }

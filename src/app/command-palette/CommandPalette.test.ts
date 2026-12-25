@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recallTargetKey } from '../search/recallSources';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import type { CommandPaletteMessages } from './useCommandPaletteMessages';
@@ -656,10 +657,14 @@ describe('CommandPalette', () => {
     const title = {
       ...messageHit(1),
       snippet: 'Investigate login incident',
-      titleOfThreadId: '$thread-incident',
+      recallKey: recallTargetKey('title', '!general:example.org', '$thread-incident'),
     };
     // Someone saying the same words is a message, never folded into the thread.
-    const said = { ...messageHit(2), snippet: 'Investigate login incident' };
+    const said = {
+      ...messageHit(2),
+      snippet: 'Investigate login incident',
+      recallKey: recallTargetKey('message', '!general:example.org', '$hit2'),
+    };
     setMessages({ status: 'done', items: [title, said] });
     const all = renderPalette();
     await type(all, 'login incident');
@@ -673,6 +678,167 @@ describe('CommandPalette', () => {
       'message:!general:example.org:$hit2',
       'search-page',
     ]);
+  });
+
+  it('keeps independent local replies and only removes displayed server duplicates', async () => {
+    const reply = { ...messageHit(1), recallKey: 'reply-1' };
+    const other = { ...messageHit(2), recallKey: 'reply-2' };
+    const openRecall = vi.fn(async () => false);
+    const requestClose = vi.fn();
+    setMessages({ status: 'done', items: [reply, other] });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      requestClose,
+      useRecall: (query) =>
+        query
+          ? {
+              items: [{ ...reply, id: 'history:reply-1', openRecall }],
+              notes: [],
+              actions: [],
+            }
+          : undefined,
+    });
+    await type(renderer, 'walrus');
+    expect(optionIds(renderer)).toEqual(['history:reply-1', other.id, 'search-page']);
+    await press(renderer, 'Enter');
+    expect(openRecall).toHaveBeenCalledOnce();
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(selectedId(renderer)).toBe('history:reply-1');
+    await press(renderer, 'ArrowDown');
+    await press(renderer, 'Enter');
+    expect(other.onSelect).toHaveBeenCalledOnce();
+    expect(requestClose).toHaveBeenCalledOnce();
+  });
+
+  it('counts the matching reply, not history actions or a duplicate from the server', async () => {
+    const reply = { ...messageHit(1), threadName: 'Quarterly checklist', recallKey: 'reply-1' };
+    setMessages({ status: 'done', items: [reply] });
+    const renderer = renderPalette({
+      initialTab: 'messages',
+      useRecall: (query) =>
+        query
+          ? {
+              items: [{ ...reply, id: 'history:reply-1' }],
+              notes: [],
+              actions: [
+                { id: 'recall-settings', kind: 'action', title: 'History search settings' },
+              ],
+            }
+          : undefined,
+    });
+    await type(renderer, 'walrus');
+    expect(optionIds(renderer)).toEqual(['history:reply-1', 'recall-settings', 'search-page']);
+    expect(renderer.root.findByProps({ role: 'status' }).children).toEqual(['1 result']);
+    expect(renderer.root.findAllByProps({ 'data-note': 'none' })).toHaveLength(0);
+    const row = getOptions(renderer)[0]!;
+    expect(row.findAllByType('bdi').map(({ children }) => children)).toContainEqual([
+      'Quarterly checklist',
+    ]);
+  });
+
+  it.each([false, true])(
+    'prefers server hits unless a history action was selected (%s)',
+    async (explicit) => {
+      const settings = vi.fn();
+      const useRecall: React.ComponentProps<typeof CommandPalette>['useRecall'] = (query) =>
+        query
+          ? {
+              items: [],
+              notes: [],
+              actions: [
+                {
+                  id: 'recall-settings',
+                  kind: 'action',
+                  title: 'History search settings',
+                  onSelect: settings,
+                },
+              ],
+            }
+          : undefined;
+      setMessages({ status: 'loading' });
+      const props = { initialTab: 'messages' as const, useRecall };
+      const renderer = renderPalette(props);
+      await type(renderer, 'walrus');
+      expect(selectedId(renderer)).toBeUndefined();
+      await press(renderer, 'Enter');
+      expect(settings).not.toHaveBeenCalled();
+      if (explicit) await press(renderer, 'ArrowDown');
+
+      const hit = messageHit(1);
+      setMessages({ status: 'done', items: [hit] });
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(selectedId(renderer)).toBe(explicit ? 'recall-settings' : hit.id);
+      await press(renderer, 'Enter');
+      expect(settings).toHaveBeenCalledTimes(explicit ? 1 : 0);
+      expect(hit.onSelect).toHaveBeenCalledTimes(explicit ? 0 : 1);
+    }
+  );
+
+  it.each(['done', 'error'] as const)(
+    'opens full search on Enter when Messages settles %s without a hit',
+    async (status) => {
+      const settings = vi.fn();
+      const download = vi.fn();
+      const requestClose = vi.fn();
+      const props = {
+        initialTab: 'messages' as const,
+        requestClose,
+        useRecall: (query: string) =>
+          query
+            ? {
+                items: [],
+                notes: [],
+                actions: [
+                  {
+                    id: 'recall-settings',
+                    kind: 'action' as const,
+                    title: 'History search settings',
+                    onSelect: settings,
+                  },
+                  {
+                    id: 'recall-download-room',
+                    kind: 'action' as const,
+                    title: 'Download history',
+                    onSelect: download,
+                  },
+                ],
+              }
+            : undefined,
+      };
+      setMessages({ status: 'loading' });
+      const renderer = renderPalette(props);
+      await type(renderer, ' walrus ');
+      await press(renderer, 'Enter');
+      expect(requestClose).not.toHaveBeenCalled();
+      expect(settings).not.toHaveBeenCalled();
+
+      setMessages({ status });
+      await act(async () => renderer.update(paletteElement(props)));
+      await press(renderer, 'Enter');
+      expect(settings).not.toHaveBeenCalled();
+      expect(messageState.current.openSearchPage).toHaveBeenCalledExactlyOnceWith('walrus');
+      expect(requestClose).toHaveBeenCalledOnce();
+
+      await type(renderer, 'walrus');
+      await press(renderer, 'ArrowDown');
+      await press(renderer, 'Enter');
+      expect(settings).toHaveBeenCalledOnce();
+      await type(renderer, 'walrus');
+      await press(renderer, 'ArrowUp');
+      await press(renderer, 'Enter');
+      expect(download).toHaveBeenCalledOnce();
+      expect(messageState.current.openSearchPage).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('does not open full message search from an empty Threads query result', async () => {
+    setMessages({ status: 'done' });
+    const renderer = renderPalette({ initialTab: 'threads' });
+    await type(renderer, 'walrus');
+    await press(renderer, 'Enter');
+    expect(selectedId(renderer)).toBeUndefined();
+    expect(useMessages).toHaveBeenLastCalledWith('walrus', false);
+    expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   });
 
   it('ends the messages with See all results, which opens the search page', async () => {

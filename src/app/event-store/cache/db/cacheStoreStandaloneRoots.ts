@@ -6,7 +6,8 @@ import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
 import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor } from './cacheStoreEvents';
-import { enqueueCacheBackgroundWork, yieldMacrotask } from './cacheStorePages';
+import { yieldMacrotask } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
 import { readRoomOfflineProgress } from './cacheStoreMeta';
 import {
@@ -83,7 +84,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
   /* eslint-disable no-await-in-loop -- Release IndexedDB between bounded room-scope pages. */
   while (!signal?.aborted && events.length < maxRoots) {
     const upperBound = nextBefore;
-    const page = await enqueueCacheBackgroundWork(sessionId, () =>
+    const page = await enqueueCacheWork(sessionId, 'background', () =>
       signal?.aborted
         ? Promise.resolve(undefined)
         : runScopedCursor({
@@ -111,7 +112,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
   }
   /* eslint-enable no-await-in-loop */
   if (signal?.aborted) return undefined;
-  const offline = await enqueueCacheBackgroundWork(sessionId, () =>
+  const offline = await enqueueCacheWork(sessionId, 'background', () =>
     signal?.aborted ? Promise.resolve(undefined) : readRoomOfflineProgress(sessionId, roomId)
   );
   return !offline || signal?.aborted

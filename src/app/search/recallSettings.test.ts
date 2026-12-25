@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { expect, it } from 'vitest';
+import { getSessionScopedStorageKey } from '../matrix/session/sessions';
+import {
+  getRecallSettings,
+  setRecallSettings,
+  subscribeRecallSettings,
+  useRecallSettings,
+  type RecallSettingsValue,
+  type RecallApproval,
+} from './recallSettings';
+import { clearRecallSettings } from './recallSettingsStorage';
+
+it('isolates approval per account, validates reloaded destinations, and resets on logout', () => {
+  const destination = 'https://embeddings.example/v1/embeddings';
+  const approval: RecallApproval = {
+    kind: 'custom',
+    destination,
+    signature: 'fixture',
+    dimensions: 2,
+    model: 'fixture',
+    provider: 'OpenAI-compatible',
+    tags: [],
+    settings: {
+      endpoint: destination,
+      model: 'fixture',
+      queryPrefix: 'question:',
+      documentPrefix: 'passage:',
+      needsKey: true,
+    },
+  };
+  const session = 'recall-account-one';
+  const storageKey = getSessionScopedStorageKey(session, 'history-search-v1');
+  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+  setRecallSettings(session, { mode: 'meaning', approval });
+  expect(getRecallSettings(session)).toEqual({ mode: 'meaning', approval });
+  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'off' });
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      mode: 'meaning',
+      approval: { ...approval, destination: 'https://changed.example' },
+    })
+  );
+  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
+  setRecallSettings(session, { mode: 'keywords', review: true });
+  expect(getRecallSettings(session)).toEqual({ mode: 'keywords', review: true });
+  expect(localStorage.getItem(storageKey)).not.toContain('embeddings.example');
+  clearRecallSettings(session);
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+});
+
+it('notifies live subscribers on clear and never reuses consent after an identical cross-tab save', () => {
+  const session = 'recall-live-settings';
+  const otherSession = 'recall-live-other-settings';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const consent: RecallSettingsValue = {
+    mode: 'meaning',
+    approval: {
+      kind: 'mindroom',
+      signature: 'fixture',
+      dimensions: 2,
+      destination: 'https://chat.example',
+      model: 'fixture',
+      provider: 'fixture',
+      tags: [],
+    },
+  };
+  setRecallSettings(session, consent);
+  setRecallSettings(otherSession, consent);
+  const stored = localStorage.getItem(key)!;
+  const { result, unmount } = renderHook(() => useRecallSettings(session));
+  try {
+    expect(result.current).toBe(consent);
+    act(() => clearRecallSettings(session));
+    expect(result.current).toEqual({ mode: 'off' });
+    expect(getRecallSettings(otherSession)).toBe(consent);
+    act(() => {
+      localStorage.setItem(key, stored);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: stored }));
+    });
+    expect(result.current).toEqual(expect.objectContaining({ mode: 'meaning' }));
+    expect(result.current).not.toBe(consent);
+    expect(result.current.mode === 'meaning' && result.current.approval).not.toBe(consent.approval);
+    expect(result.current).toBe(getRecallSettings(session));
+  } finally {
+    unmount();
+    clearRecallSettings(session);
+    clearRecallSettings(otherSession);
+  }
+});
+
+it('retires a suspended tab’s approval even when another tab restores identical settings', () => {
+  const session = 'recall-suspended';
+  const other = 'recall-independent';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const consent: RecallSettingsValue = {
+    mode: 'meaning',
+    approval: {
+      kind: 'custom',
+      destination: 'https://embeddings.example/v1',
+      signature: 'fixture',
+      dimensions: 2,
+      model: 'fixture',
+      provider: 'fixture',
+      tags: [],
+      settings: {
+        endpoint: 'https://embeddings.example/v1',
+        model: 'fixture',
+        queryPrefix: '',
+        documentPrefix: '',
+        needsKey: true,
+      },
+    },
+  };
+  setRecallSettings(session, consent);
+  setRecallSettings(other, consent);
+  const raw = localStorage.getItem(key)!;
+  const { result, unmount } = renderHook(
+    () =>
+      [useRecallSettings(session), useRecallSettings(session), useRecallSettings(other)] as const
+  );
+  const reads: RecallSettingsValue[] = [];
+  const observe = () => reads.push(getRecallSettings(session));
+  const unsubscribe = [
+    subscribeRecallSettings(session, () => observe()),
+    subscribeRecallSettings(session, () => observe()),
+  ];
+  try {
+    expect(result.current.every((snapshot) => snapshot === consent)).toBe(true);
+    act(() => {
+      // The suspended tab reads only the final value when the first event is delivered.
+      localStorage.removeItem(key);
+      localStorage.setItem(key, raw);
+      window.dispatchEvent(
+        new StorageEvent('storage', { key, oldValue: raw, storageArea: localStorage })
+      );
+    });
+    const [first, second, independent] = result.current;
+    expect(first).toEqual(consent);
+    expect(first.mode === 'meaning' && first.approval).not.toBe(consent.approval);
+    expect(first).toBe(second);
+    expect(reads).toHaveLength(2);
+    expect(reads[0]).toBe(first);
+    expect(reads[1]).toBe(first);
+    expect(first).toBe(getRecallSettings(session));
+    expect(independent).toBe(consent);
+    expect(localStorage.getItem(key)).toBe(raw);
+
+    act(() => {
+      localStorage.removeItem(key);
+      // The other account was restored before this tab handled the clear.
+      const otherKey = getSessionScopedStorageKey(other, 'history-search-v1');
+      localStorage.removeItem(otherKey);
+      localStorage.setItem(otherKey, raw);
+      window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
+    });
+    expect(result.current.slice(0, 2)).toEqual([{ mode: 'off' }, { mode: 'off' }]);
+    expect(result.current[2]).toEqual(consent);
+    expect(result.current[2]).not.toBe(consent);
+  } finally {
+    unsubscribe.forEach((stop) => stop());
+    unmount();
+    clearRecallSettings(session);
+    clearRecallSettings(other);
+  }
+});

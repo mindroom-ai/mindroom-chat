@@ -18,6 +18,8 @@ import {
  * counts only from an agent (`AGENT_ONLY_CONTENT_KEYS`).
  */
 export const CALL_TRANSCRIPT_KEY = 'io.mindroom.call_transcript';
+export const EXTERNAL_CALL_TRANSCRIPT_HEADING =
+  'Transcript (Others are unidentified, not the recorder):';
 
 /**
  * Most turns the card shows; a longer transcript renders as the message's HTML, or for a call
@@ -58,11 +60,15 @@ export type CallTranscript = ExternalCallMetadata & {
   moreTurns?: number;
 };
 
+/** The notes accompanying a call between people, not its transcript or the call row's heading. */
+export const hasCallTranscriptNotes = (transcript: CallTranscript | undefined): boolean =>
+  transcript?.callId !== undefined && !transcript.summaryOnly;
+
 /** Without notes, only the heading is shown. External calls append turns to the plain body. */
 const isSummaryOnly = (body: unknown, external: boolean): boolean => {
   if (typeof body !== 'string') return false;
   if (!external) return /^Call · \d+ min$/.test(body.trim());
-  const [heading] = body.split('\n\nTranscript (Others are unidentified, not the recorder):\n', 1);
+  const [heading] = body.split(`\n\n${EXTERNAL_CALL_TRANSCRIPT_HEADING}\n`, 1);
   return /^(?:External call|Call in .+) · \d+ min$/.test(heading?.trim() ?? '');
 };
 

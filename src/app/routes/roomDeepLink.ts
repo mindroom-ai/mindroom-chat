@@ -118,11 +118,13 @@ export const isRoomEventThreadRedirectActive = ({
 export const fetchRoomEventThreadTarget = async (
   mx: Pick<MatrixClient, 'fetchRoomEvent'>,
   room: Pick<Room, 'roomId' | 'findEventById'>,
-  eventId: string
+  eventId: string,
+  onFetchError?: (error: unknown) => void
 ): Promise<{ threadId: string; eventId: string } | undefined> => {
   const relationOf = async (id: string) => {
     const loaded = room.findEventById(id);
-    const fetched = loaded ? undefined : (await to(mx.fetchRoomEvent(room.roomId, id)))[1];
+    const [error, fetched] = loaded ? [] : await to(mx.fetchRoomEvent(room.roomId, id));
+    if (error) onFetchError?.(error);
     const relation = loaded ? loaded.getRelation() : fetched?.content?.['m.relates_to'];
     const relatedId: unknown = relation?.event_id;
     return typeof relatedId === 'string' && relatedId !== id

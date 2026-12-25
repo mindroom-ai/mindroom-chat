@@ -1,3 +1,4 @@
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 /** Transaction helpers for shared cache metadata. */
 import {
   openCacheStore,
@@ -5,7 +6,8 @@ import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheWork } from './cacheScheduler';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
@@ -37,7 +39,7 @@ export const updateMetaRecord = <T>(
   update: (existing: CachedMetaRecord | undefined, store: IDBObjectStore) => T,
   writable = checkLease(captureCacheStoreWriteLease(sessionId, roomId))
 ): Promise<T> =>
-  enqueueCacheBackgroundWork(sessionId, async () => {
+  enqueueCacheWork(sessionId, 'background', async () => {
     if (!writable()) throw new CacheStoreMetaUnavailableError();
     const db = await openCacheStore(sessionId);
     if (!db || !writable()) throw new CacheStoreMetaUnavailableError();
@@ -138,13 +140,15 @@ export const updateRoomOfflineProgress = async (
   const writable = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
   if (!writable()) return false;
   try {
-    return await updateMetaRecord(
+    let coverageChanged = false;
+    const committed = await updateMetaRecord(
       sessionId,
       roomId,
       OFFLINE_SCOPE,
       (existing, store) => {
         const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
         if (!changed) return true;
+        coverageChanged = !!offline.exhausted !== !!existing?.offline?.exhausted;
         store.put({
           metaKey: buildMetaKey(roomId, OFFLINE_SCOPE),
           roomId,
@@ -156,6 +160,9 @@ export const updateRoomOfflineProgress = async (
       },
       writable
     );
+    if (committed && coverageChanged)
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged });
+    return committed;
   } catch (error) {
     if (writable()) reportCacheWriteError('offline.progress', error);
     return false;

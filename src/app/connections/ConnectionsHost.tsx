@@ -1,9 +1,11 @@
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
+import { recoveryDialogAtom } from '../navigation/recoveryDialog';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isRecord } from '../lib/isRecord';
 import { lazyPart } from '../lib/lazyPart';
 import { MindroomServerError } from '../lib/mindroomRequestError';
@@ -25,6 +27,7 @@ import { NativeSelect } from '../ui/kit/NativeSelect';
 import { Page } from '../ui/page/Page';
 import { PartUnavailable } from '../ui/PartUnavailable';
 import { SequenceCard } from '../ui/SequenceCard';
+import { createAgentDeviceHost } from './agentDevice';
 import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { ConnectionsBrowserFallback } from './ConnectionsSettings';
 import { openWorkspaceExternalLink } from './connectionsExternalBrowser';
@@ -227,6 +230,19 @@ type ScopedProps = Pick<
 
 function ScopedConnections({ transport, ...props }: ScopedProps) {
   const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const openRecovery = useSetAtom(recoveryDialogAtom);
+  const openSettings = useSetAtom(settingsModalAtom);
+  const agentDevice = useMemo(
+    () =>
+      createAgentDeviceHost(
+        mx,
+        () => openRecovery('unlock'),
+        t,
+        () => openSettings({ initialPage: SettingsPages.PrivacyPage })
+      ),
+    [mx, openRecovery, openSettings, t]
+  );
   const [state, setState] = useState<{ identity: ConnectionsIdentity } | { failure: Failure }>();
   const [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
@@ -288,6 +304,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
         {...props}
         backendOrigin={transport.origin}
         request={transport.request}
+        agentDevice={agentDevice}
         identity={state.identity}
         browserAction={browserFallback}
         onExternalLink={(event, url) => {

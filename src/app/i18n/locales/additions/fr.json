@@ -764,6 +764,7 @@
         "placeholder": "Rechercher dans les paramètres"
       },
       "scope": {
+        "accountDevice": "Votre compte sur cet appareil",
         "device": "Cet appareil",
         "account": "Votre compte (tous les appareils)",
         "roomPersonal": "Ce salon, pour vous",
@@ -2000,6 +2001,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Impossible de vérifier le chiffrement de cette session. Réessayez.",
+      "verifyFailed": "Impossible de vérifier l’appareil de l’agent. Réessayez.",
+      "mismatch": "Le serveur d’accueil indique une clé différente pour cet appareil.",
+      "exportFailed": "Impossible d’exporter les clés des salons. Réessayez."
+    },
     "connectionsHost": {
       "saveServer": "Choisissez et enregistrez un serveur MindRoom de confiance pour ce compte sur cet appareil avant de gérer les connexions.",
       "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",
@@ -4019,5 +4026,52 @@
     "previous": "Occurrence précédente",
     "next": "Occurrence suivante",
     "close": "Fermer la recherche"
+  },
+  "recall": {
+    "title": "Rechercher dans l’historique téléchargé",
+    "description": "Retrouvez d’anciens messages et titres de fils dans la recherche. Seul l’historique accessible à ce compte sur cet appareil est inclus.",
+    "off": "Désactivé",
+    "keywords": "Mots-clés",
+    "meaning": "Mots-clés + sens",
+    "section": "Dans votre historique",
+    "coverage": "Salons indexés : {{rooms}} · Titres de fils : {{titles}} · Messages : {{passages}}",
+    "semanticCoverage": "Segments pour la recherche par sens : {{count}}",
+    "warming": "Recherche dans l’historique téléchargé",
+    "partial": "Certains messages plus anciens n’apparaissent dans les résultats de recherche qu’après avoir téléchargé l’historique du salon.",
+    "missingKeys": "Certains messages attendent des clés de chiffrement.",
+    "offline": "Affichage de l’historique téléchargé",
+    "noMatches": "Aucun résultat dans l’historique indexé",
+    "limited": "La recherche dans l’historique est limitée sur cet appareil.",
+    "unavailable": "Recherche par sens indisponible. Affichage des résultats par mots-clés.",
+    "paused": "Recherche par sens suspendue. Affichage des résultats par mots-clés.",
+    "changed": "Le fournisseur de recherche a changé. Vérifiez les paramètres.",
+    "messageUnavailable": "Message indisponible.",
+    "related": "Associé",
+    "settings": "Paramètres de recherche dans l’historique",
+    "download": "Inclure davantage d’historique",
+    "admissionRoom": "Salon d’accès",
+    "admissionDescription": "Si un salon est nécessaire pour obtenir l’accès, choisissez un salon que vous avez rejoint et où un agent annonce ce serveur.",
+    "instanceAccess": "Accès à toute l’instance",
+    "admissionUnavailable": "Salon d’accès indisponible",
+    "verifyRoom": "Vérifier l’historique pour la recherche",
+    "verifyRoomDescription": "Vérifie sur le serveur les anciens messages de ce salon uniquement.",
+    "roomDownload": "Télécharger davantage d’historique pour ce salon",
+    "downloadDescription": "Choisissez « Tous les salons » pour étendre les téléchargements automatiques. Les paramètres hors connexion du salon permettent de télécharger des messages plus anciens. Messages et médias occupent de l’espace. Télécharger tous les médias consomme plus de données.",
+    "provider": "Fournisseur de vectorisation",
+    "custom": "Point d’accès personnalisé compatible avec OpenAI",
+    "endpoint": "URL de vectorisation",
+    "model": "Modèle",
+    "dimensions": "Dimensions (facultatif)",
+    "queryPrefix": "Préfixe de requête (littéral)",
+    "documentPrefix": "Préfixe de message (littéral)",
+    "key": "Clé d’accès (facultative, uniquement en mémoire)",
+    "keyExpired": "À la réouverture de l’application, saisissez de nouveau votre clé et autorisez le fournisseur.",
+    "looking": "Recherche de serveurs MindRoom…",
+    "test": "Tester avec un exemple",
+    "approve": "Autoriser la recherche par sens",
+    "approved": "Autorisé : {{destination}} · {{model}}",
+    "review": "Destination : {{destination}} · Modèle : {{model}} · Fournisseur : {{provider}} · Étiquettes : {{tags}}",
+    "noTags": "Aucune déclarée",
+    "disclosure": "Le test envoie seulement un exemple. Si vous acceptez, ce compte enverra les titres et messages téléchargés ou à venir qui sont admissibles (y compris les messages directs non chiffrés), ainsi que vos recherches, à la destination indiquée. Le contenu des salons chiffrés reste sur cet appareil. Les pratiques de confidentialité peuvent différer entre fournisseurs locaux et hébergés. Le fournisseur peut facturer ce service."
   }
 }

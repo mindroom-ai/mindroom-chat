@@ -748,6 +748,7 @@
         "placeholder": "Instellingen zoeken"
       },
       "scope": {
+        "accountDevice": "Je account op dit apparaat",
         "device": "Dit apparaat",
         "account": "Je account (alle apparaten)",
         "roomPersonal": "Deze kamer, voor jou",
@@ -1970,6 +1971,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "Kon de versleuteling van deze sessie niet controleren. Probeer het opnieuw.",
+      "verifyFailed": "Kon het apparaat van de agent niet verifiëren. Probeer het opnieuw.",
+      "mismatch": "De homeserver vermeldt een andere sleutel voor dit apparaat.",
+      "exportFailed": "Kon kamersleutels niet exporteren. Probeer het opnieuw."
+    },
     "connectionsHost": {
       "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
       "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",
@@ -3893,5 +3900,52 @@
     "previous": "Vorig resultaat",
     "next": "Volgend resultaat",
     "close": "Zoeken sluiten"
+  },
+  "recall": {
+    "title": "Doorzoek gedownloade geschiedenis",
+    "description": "Vind oude berichten en gesprekstitels in Zoeken. Alleen de geschiedenis die dit account op dit apparaat kan zien, telt mee.",
+    "off": "Uit",
+    "keywords": "Trefwoorden",
+    "meaning": "Trefwoorden + betekenis",
+    "section": "Uit je geschiedenis",
+    "coverage": "Geïndexeerde kamers: {{rooms}} · Gesprekstitels: {{titles}} · Berichten: {{passages}}",
+    "semanticCoverage": "Fragmenten voor zoeken op betekenis: {{count}}",
+    "warming": "Gedownloade geschiedenis doorzoeken",
+    "partial": "Sommige oudere berichten vind je pas via Zoeken nadat je de geschiedenis van de kamer hebt gedownload.",
+    "missingKeys": "Sommige berichten wachten nog op versleutelingssleutels.",
+    "offline": "Gedownloade geschiedenis tonen",
+    "noMatches": "Geen resultaten in de geïndexeerde geschiedenis",
+    "limited": "Geschiedenis zoeken is beperkt op dit apparaat.",
+    "unavailable": "Zoeken op betekenis niet beschikbaar. Trefwoordresultaten worden getoond.",
+    "paused": "Zoeken op betekenis gepauzeerd. Trefwoordresultaten worden getoond.",
+    "changed": "De zoekprovider is gewijzigd. Controleer de instellingen.",
+    "messageUnavailable": "Bericht niet beschikbaar.",
+    "related": "Gerelateerd",
+    "settings": "Instellingen voor geschiedenis zoeken",
+    "download": "Meer geschiedenis opnemen",
+    "admissionRoom": "Toegangskamer",
+    "admissionDescription": "Als je voor toegang een kamer nodig hebt, kies dan een kamer waar je lid van bent en waarin een agent deze server bekendmaakt.",
+    "instanceAccess": "Toegang tot de hele instantie",
+    "admissionUnavailable": "Toegangskamer niet beschikbaar",
+    "verifyRoom": "Geschiedenis verifiëren voor zoeken",
+    "verifyRoomDescription": "Controleert oudere berichten op de server, alleen voor deze kamer.",
+    "roomDownload": "Meer geschiedenis voor deze kamer downloaden",
+    "downloadDescription": "Kies Alle kamers om automatisch meer te downloaden. Download oudere geschiedenis via de offline-instellingen van een kamer. Berichten en media nemen opslagruimte in. Alle media downloaden kost meer data.",
+    "provider": "Provider voor embeddings",
+    "custom": "Eigen OpenAI-compatibel eindpunt",
+    "endpoint": "Embeddings-URL",
+    "model": "Model",
+    "dimensions": "Dimensies (optioneel)",
+    "queryPrefix": "Zoekvoorvoegsel (letterlijk)",
+    "documentPrefix": "Berichtvoorvoegsel (letterlijk)",
+    "key": "Toegangssleutel (optioneel, alleen in het geheugen)",
+    "keyExpired": "Voer je toegangssleutel opnieuw in en keur de provider goed nadat je de app opnieuw opent.",
+    "looking": "MindRoom-servers zoeken…",
+    "test": "Testen met voorbeeldtekst",
+    "approve": "Zoeken op betekenis toestaan",
+    "approved": "Goedgekeurd: {{destination}} · {{model}}",
+    "review": "Bestemming: {{destination}} · Model: {{model}} · Provider: {{provider}} · Labels: {{tags}}",
+    "noTags": "Geen opgegeven",
+    "disclosure": "De test verstuurt alleen voorbeeldtekst. Als je toestemming geeft, stuurt dit account geschikte gedownloade en toekomstige titels, berichten (ook onversleutelde privéberichten) en zoekopdrachten naar de getoonde bestemming. Inhoud van versleutelde kamers blijft op dit apparaat. Lokale en gehoste providers kunnen verschillende privacypraktijken hebben. Een provider kan kosten rekenen."
   }
 }

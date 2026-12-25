@@ -45,6 +45,7 @@ import { useRoomPaginationCommandController } from './roomPaginationCommandContr
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
 import { useRoomCachedBackState } from './useRoomCachedBackState';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
+import { useCachedRoomPermalinkRecovery } from './roomCachedPermalink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
 import { type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
@@ -169,6 +170,16 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     useThreadOverviewRefreshCounter(room, undefined, listenedOverview);
   const rederiveRoomRows = useCallback(() => setTimeline((c) => ({ ...c })), [setTimeline]);
   useRoomThreadDeleted(room, rederiveRoomRows);
+  useCachedRoomPermalinkRecovery(
+    room,
+    eventId,
+    timeline,
+    engine.subscribeRoomRecovery,
+    rederiveRoomRows,
+    buildInitialTimeline,
+    setTimeline,
+    setFocusItem
+  );
 
   const { renderableEventEntries, renderableEvents, windowTimeline } = useRoomRowEntries({
     ...filters,
@@ -396,6 +407,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ...filters,
     alive,
     effectiveViewMode: viewMode,
+    eventId,
     focusEventInRoom: props.focusEventInRoom,
     hasMindroomAgents,
     hasPendingThreadOrigin,
@@ -422,6 +434,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollToElement: viewportApi.scrollToElement,
     scrollToItem: viewportApi.scrollToItem,
     searchQuery: threadIndex.searchQuery,
+    sessionId,
     setFocusItem,
     setTimeline,
     threadFilteredEventsRef: roomRowsRef,

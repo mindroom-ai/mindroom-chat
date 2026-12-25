@@ -133,6 +133,7 @@ const startup = startupPrecache({
     'src/app/threads/ThreadActionsMenu.tsx',
     'matrix-js-sdk/lib/rust-crypto/index.js',
   ],
+  startupWorker: 'src/app/search/recall.worker.ts',
   // The thinking marks (1.37 MB raw) show only while an agent thinks, so the worker keeps them the
   // first time a page shows one instead of every first visit downloading them.
   onDemandAssets: [
@@ -221,7 +222,7 @@ export default defineConfig({
     conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
   },
   // Silero's module worker loads the external ONNX WASM glue via dynamic import.
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => [startup.browserWorkerPlugin] },
   define: {
     __MINDROOM_SPEECH_MODEL__: JSON.stringify(SPEECH_MODEL_DIR),
     __MINDROOM_CANVAS_LIBRARIES__: JSON.stringify(CANVAS_LIBRARY_DIR),

@@ -10,7 +10,11 @@ import { ResetVerificationDialog } from '../verification/ResetVerificationDialog
 import { SecurityDialog } from '../verification/SecurityDialog';
 import { SecurityOverlay } from '../verification/SecurityOverlay';
 import { ChangeRecoveryPassword } from './ChangeRecoveryPassword';
-import { recoveryDialogAtom, snoozeRecoveryPrompt, type RecoveryDialog } from './recoveryDialog';
+import {
+  recoveryDialogAtom,
+  snoozeRecoveryPrompt,
+  type RecoveryDialog,
+} from '../../navigation/recoveryDialog';
 import { RecoveryUnlockDialog } from './RecoveryUnlockDialog';
 import {
   useRecoveryState,

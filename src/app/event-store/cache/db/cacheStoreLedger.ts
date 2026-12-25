@@ -2,6 +2,7 @@ import {
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
   EVENTS_BY_SCOPE_TS_INDEX,
+  EVENTS_STORE,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   ROOM_LEDGER_STORE,
@@ -50,12 +51,13 @@ export type LedgerStoreLike = {
 
 type LedgerBaseline = Pick<
   CachedRoomLedgerRecord,
-  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned' | 'threadBytes'
+  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned' | 'threadBytes' | 'recallBytes'
 >;
 
 type LedgerAccumulator = {
   bytesDelta: number;
   threadDelta: number;
+  recallDelta: number;
   countDelta: number;
   latestActivityTsSeen: number;
 };
@@ -63,6 +65,7 @@ type LedgerAccumulator = {
 const createAccumulator = (): LedgerAccumulator => ({
   bytesDelta: 0,
   threadDelta: 0,
+  recallDelta: 0,
   countDelta: 0,
   latestActivityTsSeen: 0,
 });
@@ -87,7 +90,7 @@ const readOrBootstrapBaseline = (
       [roomId, '', 0, ''],
       [roomId, MAX_EVENT_ID, MAX_EVENT_TS, MAX_EVENT_ID]
     );
-    let approxBytes = currentLedger?.threadBytes ?? 0;
+    let approxBytes = (currentLedger?.threadBytes ?? 0) + (currentLedger?.recallBytes ?? 0);
     let eventCount = 0;
     let lastActivityTs = 0;
 
@@ -115,9 +118,14 @@ const writeUpdatedLedger = (
   baseline: LedgerBaseline,
   acc: LedgerAccumulator
 ): void => {
-  const previous = baseline.threadBytes ?? 0;
-  const threadBytes = Math.max(0, previous + acc.threadDelta);
-  const nextBytes = Math.max(0, baseline.approxBytes - previous + acc.bytesDelta) + threadBytes;
+  const previousThread = baseline.threadBytes ?? 0;
+  const previousRecall = baseline.recallBytes ?? 0;
+  const threadBytes = Math.max(0, previousThread + acc.threadDelta);
+  const recallBytes = Math.max(0, previousRecall + acc.recallDelta);
+  const nextBytes =
+    Math.max(0, baseline.approxBytes - previousThread - previousRecall + acc.bytesDelta) +
+    threadBytes +
+    recallBytes;
   const nextCount = Math.max(0, baseline.eventCount + acc.countDelta);
   const nextLastActivityTs = Math.max(baseline.lastActivityTs, acc.latestActivityTsSeen);
   const freedBytes = baseline.approxBytes - nextBytes;
@@ -138,6 +146,7 @@ const writeUpdatedLedger = (
     roomId,
     approxBytes: nextBytes,
     ...(threadBytes && { threadBytes }),
+    ...(recallBytes && { recallBytes }),
     eventCount: nextCount,
     lastActivityTs: nextLastActivityTs,
     ...(baseline.pinned !== undefined ? { pinned: baseline.pinned } : {}),
@@ -157,6 +166,24 @@ export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: nu
     if (threadDelta)
       writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), threadDelta });
   };
+};
+
+/** Recall vectors and receipts count toward eviction, not text download depth. */
+export const adjustRecallBytes = (txn: IDBTransaction, roomId: string, delta: number) => {
+  if (!delta) return;
+  const ledger = txn.objectStore(ROOM_LEDGER_STORE);
+  const apply = (baseline: LedgerBaseline) =>
+    writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), recallDelta: delta });
+  if (delta > 0) {
+    // An eligible source can be a root in META_STORE or belong to pre-ledger history.
+    readOrBootstrapBaseline(ledger, txn.objectStore(EVENTS_STORE), roomId, apply);
+  } else {
+    const request = ledger.get(roomId);
+    request.onsuccess = () => {
+      const current = request.result as CachedRoomLedgerRecord | undefined;
+      if (current?.recallBytes) apply(current);
+    };
+  }
 };
 
 /**
@@ -266,7 +293,8 @@ export const readRoomTextBytesInDb = (db: IDBDatabase, roomId: string): Promise<
         if (!row.mxcUri || !row.essential || row.status !== 'cached') continue;
         bytesByUri.set(row.mxcUri, Math.max(row.byteLength, bytesByUri.get(row.mxcUri) ?? 0));
       }
-      const textBytes = (ledger.result as CachedRoomLedgerRecord | undefined)?.approxBytes ?? 0;
+      const row = ledger.result as CachedRoomLedgerRecord | undefined;
+      const textBytes = (row?.approxBytes ?? 0) - (row?.recallBytes ?? 0);
       resolve([...bytesByUri.values()].reduce((total, bytes) => total + bytes, textBytes));
     };
     txn.onabort = txn.onerror = () => reject(txn.error);

@@ -13,7 +13,7 @@ import {
  * that view and starts over in the render that shows another one.
  */
 
-export type ViewScopedFlag = { viewKey: string; value: boolean };
+export type ViewScopedFlag = { viewKey: string; value: boolean; generation?: number };
 
 /**
  * A flag that belongs to one view: switching rooms or threads clears it in that render. Read and

@@ -8,6 +8,7 @@
 // through a dynamic import (calls, the emoji data, KaTeX, the remote computer, locale overlays),
 // sounds, and the images listed as on demand (large ones a start rarely shows) stay out: the worker
 // keeps each the first time a page loads it (src/sw/swRuntimeAssets.ts).
+// The local search worker and its static dependencies are also needed before its first offline use.
 //
 // The worker also gets the build's inventory (`self.__MINDROOM_BUILD_INVENTORY`): every file under
 // assets/, so a new worker keeps the files the previous build kept at runtime that it still has,
@@ -134,9 +135,17 @@ export const buildInventory = (bundle, assetsDir, localeOverlay) => {
  * `shellFiles` (paths in the output directory, such as `index.html`), the plugin for the
  * worker's own build that writes the build inventory into it, and the wrapper of vite-plugin-pwa's
  * plugins that builds the worker only after a written bundle.
- * @param {{ startupModules: readonly string[], onDemandAssets?: readonly string[], shellFiles: readonly string[], localeOverlay: RegExp }} options
+ * @param {{ startupModules: readonly string[], startupWorker?: string, onDemandAssets?: readonly string[], shellFiles: readonly string[], localeOverlay: RegExp }} options
  */
-export const startupPrecache = ({ startupModules, onDemandAssets, shellFiles, localeOverlay }) => {
+export const startupPrecache = ({
+  startupModules,
+  startupWorker,
+  onDemandAssets,
+  shellFiles,
+  localeOverlay,
+}) => {
+  /** @type {Set<string> | undefined} */
+  let workerFiles;
   /** @type {Set<string> | undefined} */
   let planned;
   /** @type {BuildInventory | undefined} */
@@ -153,9 +162,41 @@ export const startupPrecache = ({ startupModules, onDemandAssets, shellFiles, lo
     },
     writeBundle(_options, bundle) {
       // Vite can remove style-only chunks and move their CSS to their importers in generateBundle.
-      planned = new Set([...shellFiles, ...startupFiles(bundle, startupModules, onDemandAssets)]);
+      const files = new Set([
+        ...shellFiles,
+        ...startupFiles(bundle, startupModules, onDemandAssets),
+      ]);
+      if (startupWorker) {
+        if (!workerFiles) throw new Error(`precache plan: no bundle for worker ${startupWorker}`);
+        workerFiles.forEach((file) => {
+          if (!bundle[file]) throw new Error(`precache plan: worker file was not emitted: ${file}`);
+          files.add(file);
+        });
+      }
+      planned = files;
       inventory = buildInventory(bundle, assetsDir, localeOverlay);
       written = true;
+    },
+  };
+
+  /** @type {import('vite').Plugin} */
+  const browserWorkerPlugin = {
+    name: 'mindroom-startup-worker-precache',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      // Vite emits these chunks as opaque assets in the app bundle.
+      if (
+        startupWorker &&
+        Object.values(bundle).some(
+          (output) =>
+            output.type === 'chunk' &&
+            output.isEntry &&
+            output.facadeModuleId &&
+            slashed(output.facadeModuleId).endsWith(startupWorker)
+        )
+      ) {
+        workerFiles = startupFiles(bundle, [startupWorker]);
+      }
     },
   };
 
@@ -215,5 +256,5 @@ export const startupPrecache = ({ startupModules, onDemandAssets, shellFiles, lo
       };
     });
 
-  return { plugin, manifestTransform, workerPlugin, afterWrittenBundle };
+  return { plugin, manifestTransform, browserWorkerPlugin, workerPlugin, afterWrittenBundle };
 };

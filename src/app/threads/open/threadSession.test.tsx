@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { EventEmitter } from 'events';
 import { StrictMode } from 'react';
 import { render } from '@testing-library/react';
@@ -30,10 +31,16 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSessionTypes';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import {
+  loadCachedEventsAcrossRoomScopes,
+  loadRoomCacheGap,
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
+import {
+  captureRecallObservation,
+  recordRecallSync,
+} from '../../event-store/cache/db/cacheStoreRecallAccess';
 import { hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
@@ -44,12 +51,16 @@ const rendererCleanup = createRendererCleanup();
 
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
+  loadCachedEventsAcrossRoomScopes: vi.fn(),
+  loadRoomCacheGap: vi.fn(),
   loadThreadCachedSnapshot: vi.fn(),
 }));
 
 afterEach(rendererCleanup.unmountAll);
 
 beforeEach(() => {
+  vi.mocked(loadCachedEventsAcrossRoomScopes).mockReset().mockResolvedValue(new Map());
+  vi.mocked(loadRoomCacheGap).mockReset().mockResolvedValue(undefined);
   vi.mocked(loadThreadCachedSnapshot).mockReset();
 });
 
@@ -602,6 +613,184 @@ describe('thread session opening', () => {
       expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
       expect(view.session.snapshot.open.loadError).toBe(false);
+    }
+  );
+
+  it.each(['cache-first', 'network-first'] as const)(
+    'highlights the cached explicit reply when SDK context fails (%s)',
+    async (order) => {
+      const fixture = openFixture();
+      fixture.getThread.mockReturnValue(null);
+      vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
+      fixture.context.mockReturnValue(context.promise);
+      const view = renderOpen(fixture.runtime, {
+        roomId: fixture.runtime.room.roomId,
+        threadId: '$a',
+        eventId: '$reply',
+      });
+      expect(fixture.context).toHaveBeenCalled();
+      const settleCache = () => act(async () => cache.resolve(fixture.cache()));
+      const failContext = () => act(async () => context.reject(new Error('offline')));
+      if (order === 'network-first') await failContext();
+      await settleCache();
+      expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
+      const { targets } = view.session;
+      expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+      act(() => targets.complete(targets.getPending()!.requestId, true));
+      if (order === 'cache-first') await failContext();
+      expect(targets.getPending()).toBeUndefined();
+    }
+  );
+
+  it.each(['handled', 'new-jump', 'reader', 'route', 'wrong-thread', 'unmounted'] as const)(
+    'does not jump to a late cached reply after %s',
+    async (changed) => {
+      const fixture = openFixture();
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      fixture.getThread.mockReturnValue(null);
+      vi.mocked(fixture.runtime.room.findEventById).mockReturnValue(undefined);
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
+      fixture.context.mockReturnValueOnce(context.promise);
+      let gesture = 0;
+      let focus: { eventId: string } | undefined;
+      const runtime = {
+        ...fixture.runtime,
+        readGestureGeneration: () => gesture,
+        readFocusToken: () => focus,
+      };
+      const route = { roomId: runtime.room.roomId, threadId: '$a', eventId: '$reply' };
+      const view = renderOpen(runtime, route);
+      const { targets } = view.session;
+      if (changed === 'handled' || changed === 'new-jump' || changed === 'reader') {
+        act(() => {
+          targets.queue({ threadId: '$a', eventId: '$reply', highlight: true });
+          if (changed === 'new-jump')
+            targets.queue({ threadId: '$a', eventId: '$next', highlight: true });
+          if (changed === 'handled') focus = { eventId: '$reply' };
+          if (changed === 'reader') gesture += 1;
+          targets.complete(targets.getPending()!.requestId, changed !== 'reader');
+        });
+      }
+      if (changed === 'route') view.rerender({ ...route, eventId: undefined });
+      if (changed === 'unmounted') view.unmount();
+      const snapshot =
+        changed === 'wrong-thread'
+          ? cachedSnapshot(fixture.root, [
+              threadMessage(runtime.room.roomId, '$reply', 2, { threadId: '$other' }),
+            ])
+          : fixture.cache();
+      await act(async () => cache.resolve(snapshot));
+      await act(async () => context.reject(new Error('offline')));
+      expect(targets.getPending()).toBeUndefined();
+    }
+  );
+
+  it.each(['saved', 'cache-gesture', 'sdk-gesture', 'older-saved', 'new-jump'] as const)(
+    'retargets a mounted thread after a prior gesture (%s)',
+    async (mode) => {
+      const fixture = openFixture();
+      const { room } = fixture.runtime;
+      const olderSaved = mode === 'older-saved' || mode === 'new-jump';
+      vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+      const cache = deferred<ReturnType<typeof fixture.cache>>();
+      const context = deferred<EventTimeline>();
+      let gesture = 0;
+      const route = { roomId: room.roomId, threadId: '$a' };
+      const runtime = {
+        ...fixture.runtime,
+        readGestureGeneration: () => gesture,
+      };
+      const view = renderOpen(runtime, route);
+      await act(async () => undefined);
+      gesture += 1;
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
+      if (olderSaved) {
+        fixture.thread.events = [];
+        const timelines = new EventTimelineSet(room, { timelineSupport: true });
+        fixture.thread.getUnfilteredTimelineSet = () => timelines;
+        const contextTimeline = timelines.addTimeline();
+        timelines.addEventsToTimeline([fixture.reply], true, false, contextTimeline, null);
+        expect(timelines.findEventById('$reply')).toBe(fixture.reply);
+        expect(timelines.getLiveTimeline().getEvents()).toEqual([]);
+        expect(contextTimeline.getNeighbouringTimeline(Direction.Forward)).toBeNull();
+        const { mx, sessionId = 'session' } = runtime;
+        vi.spyOn(mx, 'getUserId').mockReturnValue(room.myUserId);
+        mx.store.storeRoom(room);
+        room.currentState.setStateEvents([
+          new MatrixEvent({
+            event_id: '$join',
+            room_id: room.roomId,
+            origin_server_ts: 1,
+            type: 'm.room.member',
+            sender: room.myUserId,
+            state_key: room.myUserId,
+            content: { membership: 'join' },
+          }),
+        ]);
+        const raw = { ...fixture.reply.event, event_id: '$reply', origin_server_ts: 2 };
+        const observation = await captureRecallObservation(sessionId, mx, room);
+        await recordRecallSync(sessionId, room.roomId, observation.forEvents([raw]));
+        vi.mocked(loadCachedEventsAcrossRoomScopes).mockResolvedValue(
+          new Map([[raw.event_id, raw]])
+        );
+      }
+      if (mode === 'saved') {
+        fixture.getThread.mockReturnValue(null);
+        vi.mocked(room.findEventById).mockReturnValue(undefined);
+      }
+      const offline = olderSaved
+        ? vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+        : undefined;
+      try {
+        fixture.context.mockClear().mockReturnValueOnce(context.promise);
+        view.rerender({ ...route, eventId: '$reply' });
+        await act(async () => undefined);
+        if (olderSaved) expect(fixture.context).not.toHaveBeenCalled();
+        else expect(fixture.context).toHaveBeenCalled();
+        const { targets } = view.session;
+        if (mode.endsWith('-gesture')) gesture += 1;
+        if (mode === 'sdk-gesture') {
+          fixture.rendered.set('$reply', fixture.reply);
+          await act(async () => context.resolve(fixture.timeline));
+        } else if (!olderSaved) {
+          await act(async () => context.reject(new Error('offline')));
+        }
+        expect(targets.getPending()).toBeUndefined();
+        if (olderSaved) {
+          // The route controller gets the already indexed context and queues before storage.
+          act(() => targets.queue({ threadId: '$a', eventId: '$reply', highlight: true }));
+          if (mode === 'new-jump')
+            act(() => targets.queue({ threadId: '$a', eventId: '$next', highlight: true }));
+        }
+        const pending = targets.getPending();
+        await act(async () =>
+          cache.resolve(olderSaved ? cachedSnapshot(fixture.root, []) : fixture.cache())
+        );
+        if (mode === 'new-jump') {
+          expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+          expect(loadCachedEventsAcrossRoomScopes).not.toHaveBeenCalled();
+          expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+          expect(targets.getPending()).toBe(pending);
+          expect(pending?.eventId).toBe('$next');
+        } else if (mode.endsWith('-gesture')) {
+          expect(targets.getPending()).toBeUndefined();
+        } else {
+          if (olderSaved) {
+            await vi.waitFor(async () => {
+              await act(async () => undefined);
+              expect(view.session.snapshot.open.detachedTarget).toBe(fixture.reply);
+            });
+            expect(fixture.rendered.has('$reply')).toBe(false);
+          }
+          expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+        }
+      } finally {
+        offline?.mockRestore();
+      }
     }
   );
 
@@ -1282,6 +1471,131 @@ describe('thread session opening', () => {
     }
   );
 
+  it.each(['completed', 'exhausted', 'gesture', 'newer jump'] as const)(
+    'reevaluates an early cached permalink jump after SDK settlement (%s)',
+    async (outcome) => {
+      const fixture = openFixture();
+      const sdk = deferred<boolean>();
+      fixture.bootstrap.mockReturnValue(sdk.promise);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
+      let gesture = 0;
+      let focus: { eventId: string } | undefined;
+      const view = renderOpen(
+        { ...fixture.runtime, readGestureGeneration: () => gesture, readFocusToken: () => focus },
+        { roomId: fixture.runtime.room.roomId, threadId: '$a', eventId: '$reply' }
+      );
+      await act(async () => undefined);
+      const { targets } = view.session;
+      const early = targets.getPending();
+      expect(early).toMatchObject({ eventId: '$reply', highlight: true });
+      act(() => {
+        // The viewport consumed the saved-row jump before the SDK window changed.
+        focus = { eventId: '$reply' };
+        targets.complete(early!.requestId, outcome !== 'exhausted');
+        if (outcome === 'gesture') gesture++;
+        if (outcome === 'newer jump') {
+          targets.queue({ threadId: '$a', eventId: '$other', highlight: true });
+          focus = { eventId: '$other' };
+          targets.complete(targets.getPending()!.requestId, true);
+        }
+      });
+      await act(async () => sdk.resolve(false));
+      expect(view.session.snapshot.open.settled).toBe(true);
+      if (outcome === 'gesture' || outcome === 'newer jump') {
+        expect(targets.getPending()).toBeUndefined();
+      } else {
+        expect(targets.getPending()).toMatchObject({
+          eventId: '$reply',
+          requestId: early!.requestId + 1,
+          attempts: 0,
+        });
+      }
+    }
+  );
+
+  it('queues a settled permalink jump for a cold /relations reply without an SDK thread', async () => {
+    const fixture = openFixture();
+    const { mx, room } = fixture.runtime;
+    fixture.root.setUnsigned({
+      'm.relations': { 'm.thread': { count: 1, latest_event: fixture.reply.event } },
+    });
+    fixture.getThread.mockReturnValue(null);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    vi.mocked(mx.fetchRelations).mockResolvedValue({ chunk: [fixture.reply.event as IEvent] });
+    const view = renderOpen(fixture.runtime, {
+      roomId: room.roomId,
+      threadId: '$a',
+      eventId: '$reply',
+    });
+
+    await act(async () => undefined);
+
+    expect(fixture.context).toHaveBeenCalledExactlyOnceWith(room.getUnfilteredTimelineSet(), '$a');
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
+    expect(room.getThread('$a')).toBeNull();
+    expect(fixture.rendered.get('$reply')?.getId()).toBe('$reply');
+    expect(view.session.snapshot.open.settled).toBe(true);
+    expect(view.session.targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+  });
+
+  it.each(['cold', 'saved'] as const)(
+    'queues a settled permalink jump when context links the reply before the root fails (%s)',
+    async (mode) => {
+      const fixture = openFixture();
+      const { mx, room } = fixture.runtime;
+      const threadTimelines = new EventTimelineSet(room, { timelineSupport: true });
+      const live = threadTimelines.getLiveTimeline();
+      const newest = threadReply(room.roomId, '$newest', 3);
+      threadTimelines.addEventsToTimeline([newest], true, false, live, null);
+      fixture.thread.events = live.getEvents();
+      fixture.thread.getUnfilteredTimelineSet = () => threadTimelines;
+      const context = deferred<EventTimeline>();
+      fixture.context.mockReturnValue(context.promise);
+      const fetchExact = vi.spyOn(mx, 'fetchRoomEvent');
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        mode === 'saved' ? fixture.cache(false) : undefined
+      );
+      let focus: { eventId: string } | undefined;
+      const view = renderOpen(
+        { ...fixture.runtime, readFocusToken: () => focus },
+        { roomId: room.roomId, threadId: '$a', eventId: '$reply' }
+      );
+      await act(async () => undefined);
+      expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
+      const { targets } = view.session;
+      const early = targets.getPending();
+      if (mode === 'saved') {
+        expect(early).toMatchObject({ eventId: '$reply', highlight: true });
+        act(() => {
+          focus = { eventId: '$reply' };
+          targets.complete(early!.requestId, true);
+        });
+      } else expect(early).toBeUndefined();
+
+      await act(async () => {
+        threadTimelines.addEventsToTimeline([fixture.reply], true, false, live, null);
+        fixture.rendered.set('$reply', fixture.reply);
+        context.reject(
+          new MatrixError(
+            { errcode: 'M_FORBIDDEN' },
+            403,
+            `https://example.org/_matrix/client/v3/rooms/${encodeURIComponent(room.roomId)}/event/%24a`
+          )
+        );
+      });
+
+      expect(live.getEvents()).toContain(fixture.reply);
+      expect(fetchExact).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.settled).toBe(true);
+      expect(targets.getPending()).toMatchObject({
+        eventId: '$reply',
+        highlight: true,
+        attempts: 0,
+      });
+      if (early) expect(targets.getPending()?.requestId).toBe(early.requestId + 1);
+    }
+  );
+
   it.each(['partial', 'error', 'complete'] as const)(
     'loads the target with %s cache hydration',
     async (mode) => {
@@ -1289,7 +1603,10 @@ describe('thread session opening', () => {
       const { room } = fixture.runtime;
       const threadTimelines = new EventTimelineSet(room, { timelineSupport: true });
       fixture.thread.getUnfilteredTimelineSet = () => threadTimelines;
-      fixture.context.mockResolvedValue(threadTimelines.getLiveTimeline());
+      fixture.context.mockImplementation(async () => {
+        fixture.rendered.set('$reply', fixture.reply);
+        return threadTimelines.getLiveTimeline();
+      });
       const pending = deferred<ReturnType<typeof fixture.cache>>();
       const sdk = deferred<boolean>();
       vi.mocked(loadThreadCachedSnapshot).mockReturnValue(pending.promise);
@@ -1312,8 +1629,12 @@ describe('thread session opening', () => {
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
         expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
       }
+      const cachedTarget = view.session.targets.getPending();
+      if (mode === 'error') expect(cachedTarget).toBeUndefined();
+      else expect(cachedTarget).toMatchObject({ eventId: '$reply', highlight: true });
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      if (cachedTarget) expect(view.session.targets.getPending()).toBe(cachedTarget);
       const live = threadTimelines.getLiveTimeline();
       if (mode === 'partial') expect(live.getPaginationToken(Direction.Backward)).toBe('older');
       expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
@@ -1321,6 +1642,27 @@ describe('thread session opening', () => {
       view.unmount();
     }
   );
+
+  it('does not repeat a completed SDK jump when the cache arrives later', async () => {
+    const fixture = openFixture();
+    const cache = deferred<ReturnType<typeof fixture.cache>>();
+    vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
+    fixture.context.mockImplementation(async () => {
+      fixture.rendered.set('$reply', fixture.reply);
+      return fixture.timeline;
+    });
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+      eventId: '$reply',
+    });
+    await act(async () => undefined);
+    const { targets } = view.session;
+    expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+    act(() => targets.complete(targets.getPending()!.requestId, true));
+    await act(async () => cache.resolve(fixture.cache()));
+    expect(targets.getPending()).toBeUndefined();
+  });
 
   it.each([false, true])(
     'shows only real older IDB pages after an open error (local pages: %s)',

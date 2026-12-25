@@ -732,6 +732,7 @@
         "placeholder": "설정 검색"
       },
       "scope": {
+        "accountDevice": "이 기기의 내 계정",
         "device": "이 기기",
         "account": "내 계정(모든 기기)",
         "roomPersonal": "이 방, 나에게만",
@@ -1940,6 +1941,12 @@
     }
   },
   "mindroomUi": {
+    "agentDevice": {
+      "checkFailed": "이 세션의 암호화를 확인할 수 없습니다. 다시 시도해 주세요.",
+      "verifyFailed": "에이전트의 기기를 인증할 수 없습니다. 다시 시도해 주세요.",
+      "mismatch": "홈 서버에 이 기기의 다른 키가 등록되어 있습니다.",
+      "exportFailed": "대화방 키를 내보낼 수 없습니다. 다시 시도해 주세요."
+    },
     "connectionsHost": {
       "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
       "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",
@@ -3767,5 +3774,52 @@
     "previous": "이전 검색 결과",
     "next": "다음 검색 결과",
     "close": "검색 닫기"
+  },
+  "recall": {
+    "title": "다운로드한 기록 검색",
+    "description": "검색에서 이전 메시지와 스레드 제목을 찾습니다. 이 기기에서 이 계정으로 볼 수 있는 기록만 포함됩니다.",
+    "off": "끔",
+    "keywords": "키워드",
+    "meaning": "키워드 + 의미",
+    "section": "내 기록에서",
+    "coverage": "색인된 방: {{rooms}} · 스레드 제목: {{titles}} · 메시지: {{passages}}",
+    "semanticCoverage": "의미 검색용 텍스트 조각: {{count}}",
+    "warming": "다운로드한 기록 검색 중",
+    "partial": "일부 오래된 메시지는 방의 기록을 다운로드한 후에만 검색할 수 있습니다.",
+    "missingKeys": "일부 메시지는 암호화 키를 기다리고 있습니다.",
+    "offline": "다운로드한 기록 표시 중",
+    "noMatches": "색인된 기록에 일치하는 항목이 없습니다",
+    "limited": "이 기기의 기록 검색에 제한이 있습니다.",
+    "unavailable": "의미 검색을 사용할 수 없습니다. 키워드 결과를 표시합니다.",
+    "paused": "의미 검색이 일시 중지되었습니다. 키워드 결과를 표시합니다.",
+    "changed": "검색 제공업체가 변경되었습니다. 설정을 확인하세요.",
+    "messageUnavailable": "메시지를 사용할 수 없습니다.",
+    "related": "관련",
+    "settings": "기록 검색 설정",
+    "download": "기록 더 포함하기",
+    "admissionRoom": "접근에 사용할 방",
+    "admissionDescription": "접근에 방이 필요하면 에이전트가 이 서버를 알리는 방 중 가입한 방을 선택하세요.",
+    "instanceAccess": "인스턴스 전체 접근",
+    "admissionUnavailable": "접근에 사용할 방이 없음",
+    "verifyRoom": "검색용 기록 확인",
+    "verifyRoomDescription": "서버에서 이 방의 이전 메시지만 확인합니다.",
+    "roomDownload": "이 방의 기록 더 다운로드하기",
+    "downloadDescription": "자동 다운로드 범위를 넓히려면 모든 방을 선택하세요. 방의 오프라인 설정에서 오래된 기록을 다운로드할 수 있습니다. 메시지와 미디어는 저장 공간을 차지하며 모든 미디어를 받으면 데이터 사용량이 늘어납니다.",
+    "provider": "임베딩 제공업체",
+    "custom": "사용자 지정 OpenAI 호환 엔드포인트",
+    "endpoint": "임베딩 URL",
+    "model": "모델",
+    "dimensions": "차원 수(선택)",
+    "queryPrefix": "검색 접두사(입력 그대로)",
+    "documentPrefix": "메시지 접두사(입력 그대로)",
+    "key": "접근 키(선택 사항, 메모리에만 보관)",
+    "keyExpired": "앱을 다시 열면 접근 키를 입력하고 제공업체를 다시 승인하세요.",
+    "looking": "MindRoom 서버 찾는 중…",
+    "test": "예제 텍스트로 테스트",
+    "approve": "의미 검색 허용",
+    "approved": "승인됨: {{destination}} · {{model}}",
+    "review": "대상: {{destination}} · 모델: {{model}} · 제공업체: {{provider}} · 태그: {{tags}}",
+    "noTags": "선언된 태그 없음",
+    "disclosure": "테스트에는 예제 텍스트만 전송합니다. 승인하면 이 계정에서 검색 가능한 다운로드된 제목과 메시지 및 앞으로 작성될 제목과 메시지(암호화되지 않은 개인 메시지 포함), 검색어를 표시된 대상으로 전송합니다. 암호화된 방의 내용은 기기에 남습니다. 로컬 및 호스팅 제공업체의 개인정보 처리 방식은 다를 수 있으며 비용이 청구될 수 있습니다."
   }
 }

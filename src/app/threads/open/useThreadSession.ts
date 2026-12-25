@@ -255,6 +255,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         }
       | undefined;
     let nextRequestId = 0;
+    let lastQueuedEventId: string | undefined;
     let editResetEpoch = 0;
     const readPending = () => (pending?.route === routeRef.current ? pending : undefined);
     const targets: ThreadTargetCommands = {
@@ -262,6 +263,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       queue: ({ onScroll, ...input }) => {
         const previous = readPending();
         if (previous?.target.restoreOffset !== undefined) previous.onScroll?.(false);
+        lastQueuedEventId = input.eventId;
         pending = {
           route: routeRef.current,
           target: { ...input, requestId: ++nextRequestId, attempts: 0 },
@@ -413,6 +415,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { room, mx, render } = runtime;
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
+        const initialFocus = runtime.readFocusToken?.();
+        const initialGesture = runtime.readGestureGeneration?.();
         const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
         logTimelineDebug(
           debugTraceId,
@@ -600,17 +604,40 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
 
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
         const targetSession = createThreadOpenTargetSession({
+          canQueueTarget: (settled) => {
+            const focus = runtime.readFocusToken?.();
+            // An early jump to this permalink can set focus without taking over the route.
+            return (
+              (nextRequestId === initialRequest || lastQueuedEventId === eventId) &&
+              (focus === initialFocus || (settled && focus?.eventId === eventId)) &&
+              runtime.readGestureGeneration?.() === initialGesture
+            );
+          },
           eventId,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: isCurrentTarget,
           mx,
           room,
           threadId,
+          sessionId: runtime.sessionId,
+          readRows,
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
-          showDetachedTarget: (event) =>
-            publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
+          subscribeRoomRecovery: runtime.subscribeRoomRecovery,
+          showDetachedTarget: (event, withdraw, clearFocus) => {
+            const id = event.getId();
+            if (withdraw && id && (clearFocus ?? !room.findTimelineEventById(id)))
+              runtime.onDetachedTargetWithdrawn?.(id);
+            publish((current) =>
+              withdraw && current.detachedTarget?.event !== event
+                ? current
+                : {
+                    ...current,
+                    detachedTarget: withdraw ? undefined : { route: openRoute, event },
+                  }
+            );
+          },
         });
         const restorePlace = async (cacheWork: Promise<unknown>) => {
           if (!initialPlace || !isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace)
@@ -706,7 +733,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
-            if (!shouldContinue) return;
+            if (!shouldContinue) {
+              await targetSession.load(true);
+              return;
+            }
             liveProgressed = true;
             // The cache can publish rows before it settles. Only the settled page can guide pagination.
             const cachedPage =
@@ -741,7 +771,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               tailLoaded: tailReady || current.tailLoaded,
               timelineRevision: current.timelineRevision + 1,
             }));
-            if (cacheOnly) return;
+            if (cacheOnly) {
+              await targetSession.load(true);
+              return;
+            }
             if (shouldScrollToLatestOnOpen) {
               await refreshLatest(threadId, {
                 ...runtime,
@@ -760,6 +793,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
+            // Bootstrap may leave the reply visible even when its online lookup fails.
             if (eventId) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
@@ -785,6 +819,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           const cacheWork = startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
+          void cacheWork
+            .then(() => targetSession.loadCached())
+            .catch(() => logTimelineDebug(debugTraceId, 'thread-cache-target-error'));
           void load(cacheWork).catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
         // React can start the open effect inside the native click, and Chromium
