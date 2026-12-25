@@ -1,5 +1,7 @@
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
@@ -10,6 +12,8 @@ import {
   type AllThreadsFact,
   PAGE_SIZE,
   saveAllThreadsLocation,
+  waitForQueuedEventSaves,
+  whenRoomCacheGapsSaved,
   yieldMacrotask,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
@@ -107,17 +111,20 @@ export const readCheckpointWindow = async (
     includeOffscreenSignals = true,
     searchRoomIds,
     signal,
+    catchUp = false,
   }: {
     includeOffscreenSignals?: boolean;
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
+    catchUp?: boolean;
   } = {}
 ) => {
   const restored = new Map<string, AllThreadsLocalEvents>();
-  const searched = new Set<string>();
+  let searched: Set<string> | undefined;
   const incomplete = new Set<string>();
   const visible = new Set(anchors.map(keyOf));
   const visibleRooms = new Set(anchors.map(({ roomId }) => roomId));
+  let onLaneWait: ((ms: number) => void) | undefined;
   const read = async (
     roomId: string,
     room: Room,
@@ -141,7 +148,10 @@ export const readCheckpointWindow = async (
             )
           : [fact.id]),
       ]),
-      lane
+      lane,
+      undefined,
+      false,
+      onLaneWait
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
       incomplete.add(roomId);
@@ -210,32 +220,68 @@ export const readCheckpointWindow = async (
         });
     }
   };
-  await Promise.all(
-    [...rooms].map(([roomId, room]) => {
-      const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
-      if (!includeOffscreenSignals && !visibleRooms.has(roomId)) return;
-      const rows = [...facts(roomId)].filter(
-        ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)
-      );
-      return read(roomId, room, rows, previews, 'interactive');
-    })
-  );
+  if (!catchUp)
+    await Promise.all(
+      [...rooms].map(([roomId, room]) => {
+        const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
+        if (!includeOffscreenSignals && !visibleRooms.has(roomId)) return;
+        const rows = [...facts(roomId)].filter(
+          ({ id, waitingIds }) => previews(id) || (includeOffscreenSignals && waitingIds?.length)
+        );
+        return read(roomId, room, rows, previews, 'interactive');
+      })
+    );
   // A committed encrypted search hydrates offscreen rows in idle batches.
   if (searchRoomIds?.size && signal && mx.getCrypto()) {
-    for (const roomId of searchRoomIds) {
+    searched = new Set();
+    const lane = includeOffscreenSignals || catchUp ? 'interactive' : 'background';
+    const finish = startDeepTracePhase(catchUp ? 'allThreads.searchCatchUp' : 'allThreads.search');
+    const timing = { rooms: 0, pages: 0, lane_wait_ms: 0, save_wait_ms: 0 };
+    if (finish)
+      onLaneWait = (ms) => {
+        timing.lane_wait_ms += ms;
+      };
+    const searchRoom = async (roomId: string) => {
       const room = rooms.get(roomId);
-      if (!room?.hasEncryptionStateEvent()) continue;
+      if (signal.aborted || !room?.hasEncryptionStateEvent()) return;
+      timing.rooms += 1;
       const rows = [...facts(roomId)].filter(
         ({ id }) => !visible.has(getCrossRoomThreadIndexKey(roomId, id))
       );
       for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
         // eslint-disable-next-line no-await-in-loop
         await yieldMacrotask().then(() => waitForInteractionIdle(signal));
-        if (signal.aborted) return { events: restored };
+        if (signal.aborted) return;
+        timing.pages += 1;
         // eslint-disable-next-line no-await-in-loop
-        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true, 'background');
+        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true, lane);
       }
-      if (!incomplete.has(roomId)) searched.add(roomId);
+      if (!incomplete.has(roomId)) searched?.add(roomId);
+    };
+    try {
+      if (catchUp) {
+        const start = performance.now();
+        const gaps = [...searchRoomIds].map(
+          (id) => rooms.get(id)?.hasEncryptionStateEvent() && whenRoomCacheGapsSaved(sessionId, id)
+        );
+        await waitForScheduledWork(signal, (run) => {
+          void Promise.all(gaps).then(run);
+          return () => {};
+        });
+        if (!signal.aborted) await waitForQueuedEventSaves(sessionId);
+        timing.save_wait_ms = performance.now() - start;
+        if (signal.aborted) return { events: restored };
+      }
+      if (lane === 'interactive' && !catchUp) await Promise.all([...searchRoomIds].map(searchRoom));
+      else {
+        for (const roomId of searchRoomIds) {
+          if (signal.aborted) break;
+          // eslint-disable-next-line no-await-in-loop
+          await searchRoom(roomId);
+        }
+      }
+    } finally {
+      finish?.(timing);
     }
   }
   return { events: restored, searched: signal?.aborted ? undefined : searched };

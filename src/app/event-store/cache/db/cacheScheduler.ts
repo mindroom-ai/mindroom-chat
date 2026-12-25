@@ -51,3 +51,7 @@ export const enqueueCacheWork = <T>(
   lane: CacheLane,
   run: () => Promise<T>
 ): Promise<T> => lanes[lane](sessionId, run);
+
+// Already queued event saves hold the write slot through their transaction, including its background turn.
+export const waitForQueuedEventSaves = (sessionId: string) =>
+  enqueueCacheWork(sessionId, 'write', () => Promise.resolve());

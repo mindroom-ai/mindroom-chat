@@ -114,6 +114,9 @@ export {
   type ThreadFactCursor,
 } from './db/cacheStoreAllThreads';
 
+export { waitForQueuedEventSaves } from './db/cacheScheduler';
+export { whenRoomCacheGapsSaved } from './db/cacheStoreGap';
+
 export {
   loadRoomCacheGap,
   deleteRoomEventsFromCache,

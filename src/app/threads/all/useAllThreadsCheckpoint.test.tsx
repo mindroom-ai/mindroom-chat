@@ -84,6 +84,8 @@ import {
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
+import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import * as cacheGap from '../../event-store/cache/db/cacheStoreGap';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { saveRoomEventsToCacheCommitted } from '../../event-store/cache/db/cacheStoreSaves';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
@@ -3067,61 +3069,311 @@ const encryptedParticipationVisit = async () => {
   return { ...visit, alice, mx, giveKey };
 };
 
-it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
-  'uses available keys for offscreen encrypted participation (%s)',
-  async (mode) => {
-    const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
-    const filter = {
-      ...createDefaultThreadFilterState(),
-      ...(mode === 'people' && { people: [alice] }),
-      ...((mode === 'from' || mode === 'negated from') && {
-        fromTerms: [
-          { state: mode === 'from' ? ('include' as const) : ('exclude' as const), value: 'alice' },
-        ],
-      }),
-      ...(mode === 'for me' && { forMe: true }),
-    };
-    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
-    store.set(filterAtom, filter);
-    const decrypt = vi
-      .spyOn(mx, 'decryptEventIfNeeded')
-      .mockImplementation(async (event) => giveKey(event));
-    const Results = () => {
-      const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
-      return (
-        <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
-          {result.orderedKeys.length}
-        </output>
-      );
-    };
-    const view = render(<Results />, { wrapper });
-    try {
-      const status = screen.getByRole('status');
-      await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
-      if (mode === 'unfiltered') {
-        expect(decrypt).not.toHaveBeenCalled();
-        act(() => store.set(filterAtom, { ...filter, people: [alice] }));
+it.each([
+  'people',
+  'from',
+  'negated from',
+  'for me',
+  'for me behind a scan',
+  'unfiltered',
+] as const)('uses available keys for offscreen encrypted participation (%s)', async (mode) => {
+  const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
+  const filter = {
+    ...createDefaultThreadFilterState(),
+    ...(mode === 'people' && { people: [alice] }),
+    ...((mode === 'from' || mode === 'negated from') && {
+      fromTerms: [
+        { state: mode === 'from' ? ('include' as const) : ('exclude' as const), value: 'alice' },
+      ],
+    }),
+    ...(mode.startsWith('for me') && { forMe: true }),
+  };
+  const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  store.set(filterAtom, filter);
+  const decrypt = vi
+    .spyOn(mx, 'decryptEventIfNeeded')
+    .mockImplementation(async (event) => giveKey(event));
+  const readyFrames: number[] = [];
+  const Results = () => {
+    const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
+    useLayoutEffect(() => {
+      if (checkpoint.ready) readyFrames.push(result.orderedKeys.length);
+    });
+    return (
+      <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
+        {result.orderedKeys.length}
+      </output>
+    );
+  };
+  const scan = deferred<void>();
+  const blocked =
+    mode === 'for me behind a scan'
+      ? enqueueCacheWork(SESSION, 'background', () => scan.promise)
+      : undefined;
+  const view = render(<Results />, { wrapper });
+  try {
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
+    if (mode === 'unfiltered') {
+      expect(decrypt).not.toHaveBeenCalled();
+      act(() => store.set(filterAtom, { ...filter, people: [alice] }));
+      await waitFor(() => expect(status.textContent).toBe('1'));
+      expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+    } else {
+      const expected = mode === 'negated from' ? '0' : '1';
+      await waitFor(() => expect(status.textContent).toBe(expected));
+      expect(readyFrames[0]).toBe(Number(expected));
+      if (mode === 'negated from') expect(readyFrames).not.toContain(1);
+      expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+      if (mode === 'people' || mode === 'from') {
+        act(() => store.set(filterAtom, { ...filter, scope: { include: [`room:${GARDEN}`] } }));
+        expect(status.textContent).toBe('0');
+        act(() => store.set(filterAtom, filter));
         await waitFor(() => expect(status.textContent).toBe('1'));
-        expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
-      } else {
-        const expected = mode === 'negated from' ? '0' : '1';
-        await waitFor(() => expect(status.textContent).toBe(expected));
-        expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
-        if (mode === 'people' || mode === 'from') {
-          act(() => store.set(filterAtom, { ...filter, scope: { include: [`room:${GARDEN}`] } }));
-          expect(status.textContent).toBe('0');
-          act(() => store.set(filterAtom, filter));
-          await waitFor(() => expect(status.textContent).toBe('1'));
-        }
       }
-      expect(room.getThread('$root')).toBeFalsy();
-      expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+    }
+    expect(room.getThread('$root')).toBeFalsy();
+    expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+  } finally {
+    view.unmount();
+    scan.resolve();
+    await blocked;
+    store.set(filterAtom, null);
+  }
+});
+
+const queuedEncryptedMention = (
+  { mx, giveKey }: Awaited<ReturnType<typeof encryptedParticipationVisit>>,
+  editReady?: Promise<void>
+) => {
+  const original = root();
+  const replacement = new MatrixEvent({
+    ...original.event,
+    event_id: '$queued-edit',
+    origin_server_ts: 400,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Mint for you',
+        'm.mentions': { user_ids: [ME] },
+      },
+    },
+  });
+  // Neither the existing root nor its cached reply mentions the viewer.
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === '$detail') {
+      event['setClearData']({
+        clearEvent: {
+          type: 'm.room.message',
+          content: reply('$detail', 300, 'Grow mint here').getContent(),
+        },
+      });
+    } else if (event.getId() === '$queued-edit') {
+      await editReady;
+      event['setClearData']({
+        clearEvent: { type: replacement.getType(), content: replacement.getContent() },
+      });
+    } else giveKey(event);
+  });
+  const revised = decrypted(original);
+  revised.setUnsigned({ 'm.relations': { 'm.replace': decrypted(replacement).event } });
+  return { revised, replacement, decrypt };
+};
+
+it.each(['publish', 'unmount', 'clear', 'redact'] as const)(
+  'catches up a queued encrypted edit of an already cached root after placement (%s)',
+  async (outcome) => {
+    const visit = await encryptedParticipationVisit();
+    const { store, multi } = visit;
+    const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+    store.set(filter, { ...createDefaultThreadFilterState(), forMe: true });
+    const editReady = deferred<void>();
+    if (outcome === 'publish') editReady.resolve();
+    const read = vi.spyOn(windowReader, 'readCheckpointWindow');
+    const { revised, replacement, decrypt } = queuedEncryptedMention(visit, editReady.promise);
+    const scan = deferred<void>();
+    const blocked = enqueueCacheWork(SESSION, 'background', () => scan.promise);
+    const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+    const view = multi('all');
+    try {
+      await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+      expect(view.result.current.displayKeys).toEqual([]);
+      expect((await savedRow())?.rootEdit).toBeUndefined();
+      await act(async () => {
+        scan.resolve();
+        await saved;
+      });
+      await waitFor(() =>
+        expect(decrypt.mock.calls.some(([event]) => event.getId() === '$queued-edit')).toBe(true)
+      );
+      const pending = read.mock.results[read.mock.calls.findIndex((args) => args[5]?.catchUp)]!
+        .value as ReturnType<typeof windowReader.readCheckpointWindow>;
+      const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+      if (outcome === 'unmount') view.unmount();
+      await act(async () => {
+        if (outcome === 'clear') await clearRoomCachedContent(SESSION, ORCHARD);
+        else if (outcome === 'redact')
+          await saveRoomEventsToCache(SESSION, ORCHARD, [redactedCopy(decrypted(replacement))]);
+        editReady.resolve();
+        await pending;
+      });
+      if (outcome !== 'unmount') {
+        expect(view.result.current.displayKeys).toEqual(outcome === 'publish' ? [key] : []);
+      } else {
+        // Check the retained visit without letting the next restore read the legitimate edit.
+        const { release } = holdNextCheckpointRead();
+        const back = multi('all');
+        expect(back.result.current.displayKeys).toEqual([]);
+        back.unmount();
+        release();
+      }
     } finally {
       view.unmount();
-      store.set(filterAtom, null);
+      editReady.resolve();
+      scan.resolve();
+      await blocked;
+      await saved;
     }
   }
 );
+
+it.each([false, true])(
+  'waits for a save held outside the write lane by a room gap until release or abort (abort: %s)',
+  async (abort) => {
+    const visit = await encryptedParticipationVisit();
+    const { multi, space, store } = visit;
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      forMe: true,
+    });
+    const { revised } = queuedEncryptedMention(visit);
+    const releaseGap = cacheGap.holdUnsavedRoomCacheGap(SESSION, ORCHARD);
+    const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+    const waitForSaves = vi.spyOn(eventRepository, 'waitForQueuedEventSaves');
+    const started = deferred<void>();
+    const readWindow = windowReader.readCheckpointWindow;
+    const read = vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
+      if (args[5]?.catchUp) {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        started.resolve();
+      }
+      return readWindow(...args);
+    });
+    const view = multi('space');
+    try {
+      await started.promise;
+      const catchUp = read.mock.results[read.mock.calls.findIndex((args) => args[5]?.catchUp)]!
+        .value as ReturnType<typeof windowReader.readCheckpointWindow>;
+      const finished = vi.fn();
+      void catchUp.then(finished);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      vi.useRealTimers();
+      expect(view.result.current.checkpoint.restored).toBe(true);
+      expect(view.result.current.displayKeys).toEqual([]);
+      expect(finished).not.toHaveBeenCalled();
+      expect(waitForSaves).not.toHaveBeenCalled();
+      if (abort) {
+        await act(async () => view.unmount());
+        expect(finished).toHaveBeenCalledOnce();
+        const nextRestore = holdNextCheckpointRead();
+        const back = multi('space');
+        try {
+          expect(back.result.current.checkpoint.ready).toBe(true);
+        } finally {
+          back.unmount();
+          nextRestore.release();
+        }
+      }
+      await act(async () => {
+        releaseGap();
+        await saved;
+      });
+      if (abort) expect(waitForSaves).not.toHaveBeenCalled();
+      else
+        await waitFor(() =>
+          expect(view.result.current.displayKeys).toEqual([
+            getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+          ])
+        );
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+      releaseGap();
+      await saved;
+    }
+  }
+);
+
+it('catches up a queued save after an immediate Rooms filter scan', async () => {
+  const visit = await encryptedParticipationVisit();
+  const { multi, store } = visit;
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  const forMe = { ...createDefaultThreadFilterState(), forMe: true };
+  store.set(filter, forMe);
+  const { revised } = queuedEncryptedMention(visit);
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  const saved = saveRoomEventsToCache(SESSION, ORCHARD, [revised.event]);
+  const read = vi.spyOn(windowReader, 'readCheckpointWindow');
+  const view = multi('all');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    act(() => store.set(filter, { ...forMe, scope: { include: [`room:${ORCHARD}`] } }));
+    const immediate = read.mock.results[
+      read.mock.calls.findIndex(
+        ([, , , , , options]) => options?.includeOffscreenSignals === false && !options.catchUp
+      )
+    ]!.value as ReturnType<typeof windowReader.readCheckpointWindow>;
+    await act(async () => {
+      await immediate;
+    });
+    expect(view.result.current.displayKeys).toEqual([]);
+    await act(async () => {
+      writes.resolve();
+      await saved;
+    });
+    await waitFor(() =>
+      expect(view.result.current.displayKeys).toEqual([
+        getCrossRoomThreadIndexKey(ORCHARD, '$root'),
+      ])
+    );
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+    await saved;
+  }
+});
+
+it('keeps completed encrypted coverage on a quick second Space Back while catch-up waits', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const waitForSaves = vi.spyOn(eventRepository, 'waitForQueuedEventSaves');
+  const writes = deferred<void>();
+  const blocked = enqueueCacheWork(SESSION, 'write', () => writes.promise);
+  let view = multi('space');
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() => expect(view.result.current.checkpoint.firstReadPending).toBe(false));
+      expect(view.result.current.displayKeys).toHaveLength(1);
+      expect(waitForSaves).toHaveBeenCalledTimes(i + 1);
+      view.unmount();
+      view = multi('space');
+      expect(view.result.current.checkpoint.ready).toBe(true);
+      expect(view.result.current.displayKeys).toHaveLength(1);
+    }
+  } finally {
+    view.unmount();
+    writes.resolve();
+    await blocked;
+  }
+});
 
 it('rejects interrupted or cleared Space search evidence but reuses completed coverage', async () => {
   const { room, space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
