@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { forceCloseDatabase } from 'fake-indexeddb';
 import { afterEach, expect, it } from 'vitest';
 import { deleteCacheStoreDb, openCacheStore } from '../cacheStoreDb';
-import { loadLatestCachedThreadEvents } from '../cacheStoreEvents';
+import { loadLatestCachedThreadEvents } from '../cacheStoreThreadReads';
 import { saveThreadEventsToCacheCommitted } from '../cacheStoreSaves';
 
 const sessionId = 'unexpected-close';
