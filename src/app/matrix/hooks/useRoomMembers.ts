@@ -41,7 +41,7 @@ export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): Ro
     const loadMembers = (room: Room | null, reconnecting = false) => {
       // RoomMember objects mutate in place, so the same list can contain a new membership.
       stop?.();
-      if (room) stop = watchMemberList(room, refresh);
+      if (room) stop = watchMemberList(room);
       refresh(reconnecting);
       room
         ?.loadMembersIfNeeded()

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { _createAndReEmitRoom } from 'matrix-js-sdk/lib/sync';
+import { useRoomMembers } from '../hooks/useRoomMembers';
+import { useMemberListSettled } from '../hooks/useMemberListSettled';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
 import { ClientEvent, createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,10 +30,15 @@ const member = (user: string, membership = 'join') => ({
   content: { membership, displayname: membership === 'join' ? 'Ari' : undefined },
 });
 const setup = async (store: MemoryStore = new MemoryStore()) => {
-  const mx = createClient({ baseUrl: 'https://example.org', userId: me, store });
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: me,
+    store,
+    timelineSupport: true,
+  });
   if (store instanceof IndexedDBStore) await store.startup();
   vi.spyOn(mx, 'startClient').mockResolvedValue();
-  const room = new Room(id, mx, me, { lazyLoadMembers: true, timelineSupport: true });
+  const room = _createAndReEmitRoom(mx, id, { lazyLoadMembers: true });
   room.currentState.setStateEvents([new MatrixEvent(member(me))]);
   room.updateMyMembership('join');
   mx.store.storeRoom(room);
@@ -79,7 +88,7 @@ describe('lazy member snapshots', () => {
       await Promise.resolve();
       expect(request).not.toHaveBeenCalled();
       if (use === 'watch') {
-        const stop = watchMemberList(room, () => undefined);
+        const stop = watchMemberList(room);
         await vi.waitFor(() => expect(request.mock.calls).toEqual([[id]]));
         stop();
       } else {
@@ -118,57 +127,95 @@ describe('lazy member snapshots', () => {
     }
   );
 
-  it.each(['abort', 'commit'])(
-    'preserves the sync and atomically saves member changes on %s',
-    async (outcome) => {
-      vi.stubGlobal('IDBKeyRange', IDBKeyRange);
-      const indexedDB = new IDBFactory();
+  it('repairs saved sync and out-of-band joins in memory after each restart', async () => {
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    const indexedDB = new IDBFactory();
+    const seed = new IndexedDBStore({ indexedDB });
+    await setup(seed);
+    const synced = '@synced:example.org';
+    const saved = {
+      summary: { 'm.heroes': [] },
+      ephemeral: { events: [] },
+      account_data: { events: [] },
+      unread_notifications: {},
+      state: { events: [member(synced)] },
+      timeline: { events: [], prev_batch: 'p' },
+    };
+    await seed.setSyncData({
+      next_batch: 'saved',
+      account_data: { events: [] },
+      rooms: { join: { [id]: saved }, invite: {}, leave: {}, knock: {} },
+    });
+    await seed.save(true);
+    await seed.setOutOfBandMembers(id, [member(old)]);
+    for (let launch = 0; launch < 2; launch += 1) {
       const store = new IndexedDBStore({ indexedDB });
       const { room, request } = await setup(store);
-      const kept = '@kept:example.org';
-      await store.setSyncData({ next_batch: 'saved' } as Parameters<
-        IndexedDBStore['setSyncData']
-      >[0]);
-      await store.save(true);
-      await store.setOutOfBandMembers(id, [member(old), member(kept)]);
-      await room.loadMembersIfNeeded();
-      const degraded = vi.fn();
-      store.on('degraded', degraded);
-      const clear = vi.spyOn(store, 'clearOutOfBandMembers');
-      const write = vi.spyOn(store, 'setOutOfBandMembers');
-      if (outcome === 'abort') {
-        const put = IDBObjectStore.prototype.put;
-        vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
-          this: IDBObjectStore,
-          ...args: Parameters<IDBObjectStore['put']>
-        ) {
-          const req = put.apply(this, args);
-          req.addEventListener('success', () => this.transaction.abort());
-          return req;
-        });
-      }
+      const sync = await store.getSavedSync();
+      const events = sync?.roomsData.join[id]?.state?.events ?? [];
+      room.currentState.setStateEvents(events.map((e) => new MatrixEvent({ ...e, room_id: id })));
+      await expect(room.loadMembersIfNeeded()).resolves.toBe(false);
+      expect(room.getMember(synced)?.isOutOfBand()).toBe(false);
+      expect(room.getMember(old)?.isOutOfBand()).toBe(true);
+      expect(room.getJoinedMembers().map((m) => m.userId)).toEqual([me, synced, old]);
       request.mockResolvedValue({
-        chunk: [member(me), member(old, 'leave'), member(kept), member(bot)],
+        chunk: [member(me), member(synced, 'leave'), member(old, 'leave'), member(bot)],
       });
       refreshStaleMembers(room);
-      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
-      await write.mock.results[0]?.value;
-      expect(degraded).not.toHaveBeenCalled();
-      expect(clear).not.toHaveBeenCalled();
-      const reopened = new IndexedDBStore({ indexedDB });
-      const { room: restored, request: retry } = await setup(reopened);
-      retry.mockRejectedValue(new Error('Unexpected cache miss'));
-      expect(await reopened.getSavedSyncToken()).toBe('saved');
-      await expect(restored.loadMembersIfNeeded()).resolves.toBe(false);
-      expect(restored.getMember(old)?.membership).toBe(outcome === 'abort' ? 'join' : 'leave');
-      expect(restored.getMember(kept)?.membership).toBe('join');
-      expect(restored.getMember(bot)?.membership).toBe(outcome === 'abort' ? undefined : 'join');
-      expect(restored.getJoinedMemberCount()).toBe(3);
-      expect((await restored.getEncryptionTargetMembers()).map((m) => m.userId)).not.toContain(
-        outcome === 'abort' ? bot : old
+      await vi.waitFor(() =>
+        expect(room.getJoinedMembers().map((m) => m.userId)).toEqual([me, bot])
       );
+      expect(request.mock.calls).toEqual([[id]]);
     }
-  );
+  });
+
+  it('refreshes the mounted member list from cache and again across a gap', async () => {
+    const { mx, room, request } = await setup();
+    await mx.store.setOutOfBandMembers(id, [member(old)]);
+    const first = pending();
+    request.mockReturnValueOnce(first.promise).mockResolvedValue({ chunk: [member(bot, 'leave')] });
+    const list = renderHook(() =>
+      useRoomMembers(mx, id)
+        .filter((m) => m.membership === 'join')
+        .map((m) => m.userId)
+    );
+    await waitFor(() => expect(list.result.current).toEqual([me, old]));
+    expect(request.mock.calls).toEqual([[id]]);
+    const settled = renderHook(() => useMemberListSettled(room));
+    expect(settled.result.current).toBe(true);
+    await act(async () => first.respond({ chunk: [member(old, 'leave'), member(bot)] }));
+    expect(list.result.current).toEqual([me, bot]);
+    await act(async () => room.resetLiveTimeline('before', 'after'));
+    expect(list.result.current).toEqual([me]);
+    expect(settled.result.current).toBe(true);
+    expect(request.mock.calls).toEqual([[id], [id]]);
+    list.unmount();
+    settled.unmount();
+  });
+
+  it('backs off even when a gap lands during a failed refresh', async () => {
+    const { mx, room, request } = await setup();
+    await mx.store.setOutOfBandMembers(id, []);
+    await room.loadMembersIfNeeded();
+    const first = pending();
+    request
+      .mockReturnValueOnce(
+        first.promise.then(() => {
+          throw new Error('offline');
+        })
+      )
+      .mockResolvedValue({ chunk: [] });
+    refreshStaleMembers(room);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    room.resetLiveTimeline('before', 'after');
+    first.respond({ chunk: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(request).toHaveBeenCalledOnce();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    refreshStaleMembers(room);
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 
   it('finishes an SDK load across a gap, then refreshes it', async () => {
     const { room, request } = await setup();
@@ -180,7 +227,7 @@ describe('lazy member snapshots', () => {
     respond({ chunk: [member(me)] });
     await expect(loading).resolves.toBe(true);
     expect(request).toHaveBeenCalledOnce();
-    const stop = watchMemberList(room, () => undefined);
+    const stop = watchMemberList(room);
     await vi.waitFor(() => expect(room.getMember(bot)?.membership).toBe('join'));
     expect(request).toHaveBeenCalledTimes(2);
     stop();
@@ -193,7 +240,7 @@ describe('lazy member snapshots', () => {
       .mockResolvedValueOnce({ chunk: [member(me), member(bot)] })
       .mockRejectedValue(new Error('429'));
     await room.loadMembersIfNeeded();
-    const stop = watchMemberList(room, () => undefined);
+    const stop = watchMemberList(room);
     room.resetLiveTimeline('before', 'after');
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     await expect(room.getEncryptionTargetMembers()).resolves.toHaveLength(2);
@@ -212,7 +259,7 @@ describe('lazy member snapshots', () => {
     const { mx, room, request } = await setup();
     await mx.store.setOutOfBandMembers(id, [member(old)]);
     request.mockRejectedValue(new Error('offline'));
-    const stop = watchMemberList(room, () => undefined);
+    const stop = watchMemberList(room);
     await expect(room.loadMembersIfNeeded()).resolves.toBe(false);
     expect(room.getMember(old)?.membership).toBe('join');
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
@@ -234,11 +281,13 @@ describe('lazy member snapshots', () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  it('adds a missing bot to the saved list without overriding sync or our own membership', async () => {
+  it('adds a missing bot without writing the store or overriding sync or our own membership', async () => {
     const { mx, room, request } = await setup();
     await mx.store.setOutOfBandMembers(id, [member(old)]);
     const { promise, respond } = pending();
     request.mockReturnValue(promise);
+    const write = vi.spyOn(mx.store, 'setOutOfBandMembers');
+    const clear = vi.spyOn(mx.store, 'clearOutOfBandMembers');
     await Promise.all([room.loadMembersIfNeeded(), room.loadMembersIfNeeded()]);
     refreshStaleMembers(room);
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
@@ -251,10 +300,9 @@ describe('lazy member snapshots', () => {
         member('@unknown:example.org', 'leave'),
       ],
     });
-    await vi.waitFor(async () =>
-      expect((await mx.store.getOutOfBandMembers(id))?.map((e) => e.state_key)).toEqual([bot])
-    );
-    expect(joinedModelCandidates(mx, room)).toEqual([bot]);
+    await vi.waitFor(() => expect(joinedModelCandidates(mx, room)).toEqual([bot]));
+    expect(write).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
     expect(room.getMember(old)?.membership).toBe('leave');
     expect(room.getMember('@unknown:example.org')).toBeNull();
     expect(request).toHaveBeenCalledOnce();

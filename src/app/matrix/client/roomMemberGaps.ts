@@ -1,26 +1,24 @@
 import { ClientEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import type { IStateEventWithRoomId, MatrixClient, Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import { isClientClosed } from './closeClient';
 
-const readers = new WeakMap<Room, Set<() => void>>();
+const readers = new WeakMap<Room, number>();
 const onUse = new WeakMap<Room, () => void>();
 
 export const refreshStaleMembers = (room: Room | null) => room && onUse.get(room)?.();
 
-export const watchMemberList = (room: Room, read: () => void) => {
-  const listeners = readers.get(room) ?? new Set<() => void>();
-  readers.set(room, listeners);
-  listeners.add(read);
+export const watchMemberList = (room: Room) => {
+  readers.set(room, (readers.get(room) ?? 0) + 1);
   refreshStaleMembers(room);
-  return () => listeners.delete(read);
+  return () => readers.set(room, (readers.get(room) ?? 1) - 1);
 };
 
 const joined = (room: Room) =>
   room.client.clientRunning && !isClientClosed(room.client) && room.getMyMembership() === 'join';
 
 // Unlike the SDK's initial request, include departures. Only map known leavers, so a long-lived
-// public room's former members don't all become RoomMembers or go into the saved snapshot.
+// public room's former members don't all become RoomMembers.
 const refreshMembers = async (room: Room) => {
   const { client, roomId } = room;
   const before = new Map(room.getMembers().map((m) => [m.userId, m.events.member]));
@@ -42,15 +40,9 @@ const refreshMembers = async (room: Room) => {
   });
   if (!changes.length) return;
   room.currentState.setStateEvents(changes.map(client.getEventMapper()));
+  // Let the SDK clear refresh-only members on leave, just like other lazy-loaded members.
   for (const e of changes) room.getMember(e.state_key)?.markOutOfBand();
   room.recalculate();
-  readers.get(room)?.forEach((read) => read());
-  // One transaction: known leaves overwrite saved joins. Memory replaces the whole list.
-  const snapshot = room.getMembers().filter((m) => m.isOutOfBand());
-  await client.store.setOutOfBandMembers(
-    roomId,
-    snapshot.map((m) => m.events.member?.event as IStateEventWithRoomId)
-  );
 };
 
 const install = (room: Room) => {
@@ -64,7 +56,7 @@ const install = (room: Room) => {
     running = true;
     void refreshMembers(room)
       .catch(() => {
-        if (!stale) retryAt = Date.now() + 30_000;
+        retryAt = Date.now() + 30_000;
         stale = true;
       })
       .finally(() => {
@@ -74,7 +66,7 @@ const install = (room: Room) => {
   };
   const markStale = () => {
     stale = true;
-    if (readers.get(room)?.size) refresh();
+    if (readers.get(room)) refresh();
   };
   onUse.set(room, refresh);
   // At Update the SDK has installed the list and memoized its fromServer promise.

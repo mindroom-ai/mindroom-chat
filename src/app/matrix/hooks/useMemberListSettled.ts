@@ -14,7 +14,7 @@ export const useMemberListSettled = (room: Room | null): boolean => {
     const settle = () => {
       if (!disposed) setSettledRoom(room);
     };
-    const stop = watchMemberList(room, settle);
+    const stop = watchMemberList(room);
     if (!room.membersLoaded()) room.loadMembersIfNeeded().then(settle, settle);
     return () => {
       disposed = true;
