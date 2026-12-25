@@ -21,10 +21,14 @@ import {
   readSessionCachedByteBreakdown,
   type CacheStoreWriteLease,
 } from '../cache/db';
-import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
+import {
+  readRoomHistoryCoverage,
+  readRoomOfflineProgress,
+  updateRoomOfflineProgress,
+} from '../cache/db/cacheStoreMeta';
 import { loadRoomOfflineEventBatch } from '../cache/db/cacheStoreEvents';
 import { readRoomMissingAttachmentEventIds } from '../cache/db/cacheStoreAttachments';
-import { readRoomHistoryCoverage, persistRoomChunkWithPreferLive } from '../cache/eventRepository';
+import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import { clearRoomThreadOpenSeedSnapshots } from '../cache/threadOpenSeedCache';
 import { enqueueRoomDeepHistoryJob } from './deepHistoryJob';
 import { createOfflineConnection, type OfflineConnection } from './offlineConnection';
