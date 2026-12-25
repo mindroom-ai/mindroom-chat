@@ -9,17 +9,21 @@ import {
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
+  holdUnsavedRoomCacheGap,
   loadCachedEventsAcrossRoomScopes,
   loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
+  loadCachedThreadSummaries,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
+  markRoomTailDiscontinuity,
   openCacheStore,
   readLedgerSnapshot,
   revokeRoomCacheStoreWrites,
   saveRoomChunkToCacheCommitted,
   saveRoomEventsToCacheCommitted,
+  saveCachedThreadSummary,
   saveThreadEventsToCache,
   saveThreadEventsToCacheCommitted,
   EVENTS_STORE,
@@ -27,7 +31,19 @@ import {
   ROOM_LEDGER_STORE,
 } from '../index';
 import { PAGE_SIZE } from '../cacheStoreEvents';
-import { OFFLINE_SCOPE, readRoomOfflineProgress } from '../cacheStoreMeta';
+import {
+  captureAllThreadsWriteLease,
+  loadAllThreadsCheckpoint,
+  saveAllThreadsFacts,
+} from '../cacheStoreAllThreads';
+import { loadCachedThreadSnapshot } from '../../eventRepository';
+import {
+  OFFLINE_SCOPE,
+  readRoomOfflineProgress,
+  updateMetaRecord,
+  updateRoomOfflineProgress,
+} from '../cacheStoreMeta';
+import { putLegacyRows } from './legacyRows';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 
 const SESSION_ID = 'cache-batch-session';
@@ -40,6 +56,20 @@ const rawEvent = (eventId: string, ts: number) => ({
   type: 'm.room.message',
   content: { body: eventId },
 });
+
+const startTailScan = async (threadId: string, limit: number) => {
+  const db = (await openCacheStore(SESSION_ID))!;
+  const transaction = db.transaction.bind(db);
+  const started = new Promise<IDBTransaction>((resolve) => {
+    vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
+      const tx = transaction(stores, mode, options);
+      resolve(tx);
+      return tx;
+    });
+  });
+  const scan = loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, [threadId], limit);
+  return { background: await started, scan };
+};
 
 describe('loadLatestCachedThreadEventsBatch', () => {
   afterEach(async () => {
@@ -86,6 +116,123 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     expect(requested).toEqual([{ rootEvent }]);
   });
 
+  it('lets an opened thread read before saves waiting behind a background scan', async () => {
+    const threadId = '$thread';
+    const replies = Array.from({ length: 205 }, (_, i) => rawEvent(`$reply-${i}`, i + 2));
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, threadId, replies, rawEvent(threadId, 1));
+    // Let the scan start its transaction before scheduling the saves.
+    const { background, scan } = await startTailScan(threadId, replies.length);
+    const order: string[] = [];
+    background.addEventListener('complete', () => order.push('scan'));
+    const record = (label: string) => (saved: boolean) => {
+      order.push(label);
+      return saved;
+    };
+    const saves = Promise.all([
+      updateRoomOfflineProgress(SESSION_ID, ROOM_ID, { opened: true }).then(record('meta 1')),
+      updateRoomOfflineProgress(SESSION_ID, ROOM_ID, { savedEvents: 1 }).then(record('meta 2')),
+      save('$other', '$saved', 1).then(record('message')),
+    ]);
+    const title = saveCachedThreadSummary(SESSION_ID, ROOM_ID, threadId, {
+      summaryText: 'A saved title',
+      eventId: '$notice',
+    }).then(() => {
+      order.push('title');
+    });
+    // Let the saves reach IDB admission before the scan finishes its requests.
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const snapshot = await loadCachedThreadSnapshot({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      threadId,
+    });
+    order.push('thread');
+    await scan;
+    expect(await saves).toEqual([true, true, true]);
+    await title;
+    expect((await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).get(threadId)?.summaryText).toBe(
+      'A saved title'
+    );
+    expect(snapshot?.events).toEqual(replies);
+    expect(order.slice(0, 2).sort()).toEqual(['scan', 'thread']);
+  });
+
+  it('restores All threads before unrelated saves waiting behind a background scan', async () => {
+    const fact = { id: '$root', indexed: true, activity: 1 };
+    const lease = captureAllThreadsWriteLease(SESSION_ID, ROOM_ID);
+    expect(await saveAllThreadsFacts(lease, new Map([[fact.id, { next: fact }]]))).toEqual(
+      new Map()
+    );
+    await save('$thread', '$reply', 2);
+    const { scan } = await startTailScan('$thread', 10);
+    const order: string[] = [];
+    const saves = [
+      updateRoomOfflineProgress(SESSION_ID, ROOM_ID, { opened: true }),
+      save('$other', '$saved', 3),
+    ].map((result) =>
+      result.then((saved) => {
+        order.push('save');
+        return saved;
+      })
+    );
+    // Give the unrelated writes a chance to queue while the scan is running.
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const { facts } = await loadAllThreadsCheckpoint(SESSION_ID, [ROOM_ID]);
+    order.push('restore');
+    await scan;
+    expect(await Promise.all(saves)).toEqual([true, true]);
+    expect(facts.get(ROOM_ID)).toEqual([expect.objectContaining(fact)]);
+    expect(order).toEqual(['restore', 'save', 'save']);
+  });
+
+  it('does not request event rows for an empty scope', async () => {
+    const rows = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const page = await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$missing', 10);
+    expect(page).toMatchObject({ events: [], hasMoreBefore: false });
+    expect(rows).not.toHaveBeenCalled();
+  });
+
+  it('fills a tail across skipped rows and only counts valid replies as older history', async () => {
+    const scope = '$thread';
+    const newest = rawEvent('$new', 4);
+    const older = rawEvent('$old', 2);
+    const otherRoom = '!other:example.org';
+    const foreign = (id: string, ts: number) => ({ ...rawEvent(id, ts), room_id: otherRoom });
+    await putLegacyRows(SESSION_ID, ROOM_ID, {
+      events: [
+        foreign('$first', 1),
+        older,
+        rawEvent('', 3),
+        newest,
+        rawEvent(scope, 5),
+        foreign('$foreign-1', 6),
+        foreign('$foreign-2', 7),
+        foreign('$foreign-3', 8),
+      ].map((rawEvent) => ({ scope, rawEvent })),
+    });
+    const snapshot = await loadCachedThreadSnapshot({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      threadId: scope,
+    });
+    expect(snapshot?.events).toEqual([older, newest]);
+    for (const [limit, events, hasMoreBefore] of [
+      [1, [newest], true],
+      [2, [older, newest], false],
+    ] as const) {
+      const single = loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, scope, limit);
+      const batch = loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, [scope], limit);
+      // eslint-disable-next-line no-await-in-loop
+      const [page, pages] = await Promise.all([single, batch]);
+      expect(page).toMatchObject({ events, hasMoreBefore });
+      expect(pages.get(scope)).toEqual(page);
+    }
+  });
+
   it.each([
     [32, [4, 1]],
     [40, [3, 2]],
@@ -106,21 +253,25 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     );
     const db = await openCacheStore(SESSION_ID);
     const transactionSpy = vi.spyOn(db!, 'transaction');
-    const cursors = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
 
-    const pages = await loadLatestCachedThreadEventsBatch(
-      SESSION_ID,
-      ROOM_ID,
-      ['$thread-a', '$thread-b', '$missing-1', '$missing-2', '$missing-3'],
-      limit
-    );
+    const threadIds = ['$thread-a', '$thread-b', '$missing-1', '$missing-2', '$missing-3'];
+    const keys = new Set(threadIds.map((id) => buildMetaKey(ROOM_ID, id)));
+    const pages = await loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, threadIds, limit);
 
     expect(
       transactionSpy.mock.results.map(
         ({ value: tx }) =>
-          cursors.mock.contexts.filter(
-            (index) => (index as IDBIndex).objectStore.transaction === tx
-          ).length
+          gets.mock.contexts.filter((context, i) => {
+            const store = context as IDBObjectStore;
+            const key = gets.mock.calls[i]?.[0];
+            return (
+              store.name === META_STORE &&
+              store.transaction === tx &&
+              typeof key === 'string' &&
+              keys.has(key)
+            );
+          }).length
       )
     ).toEqual(chunks);
     expect(pages.get('$thread-a')?.events.map((event) => event.event_id)).toEqual(['$a1', '$a2']);
@@ -573,6 +724,42 @@ describe('room chunk batching', () => {
       );
     }
   );
+
+  it('saves a new gap marker before a room batch that is still waiting to enter IDB', async () => {
+    const { scan } = await startTailScan('$thread', 40);
+    const order: string[] = [];
+    const saved = saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$reply', 2)]).then(
+      (result) => {
+        order.push('message');
+        return result;
+      }
+    );
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
+    const marker = await markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, {
+      markedAt: 1,
+      prevBatch: 'gap',
+    }).finally(releaseGap);
+    order.push('marker');
+    await scan;
+    expect(await saved).toBe(true);
+    expect(marker.prevBatch).toBe('gap');
+    expect(order).toEqual(['marker', 'message']);
+  });
+
+  it('releases the background queue after an explicitly committed meta write aborts', async () => {
+    const failed = updateMetaRecord(SESSION_ID, ROOM_ID, 'scope', (_, store) => {
+      const row = { metaKey: buildMetaKey(ROOM_ID, 'scope') };
+      store.add(row);
+      store.add(row); // A failed request aborts even after commit was requested.
+    });
+    const saved = updateRoomOfflineProgress(SESSION_ID, ROOM_ID, { opened: true });
+    await expect(failed).rejects.toMatchObject({ name: 'ConstraintError' });
+    expect(await saved).toBe(true);
+    expect(await readRoomOfflineProgress(SESSION_ID, ROOM_ID)).toEqual({ opened: true });
+  });
 
   it('lets a foreground read go between a room write and waiting chunk and thread writes', async () => {
     const trace = await traceWrites();

@@ -647,7 +647,7 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
     ...actual,
     getThreadCursorAnchor: () => undefined,
     loadCachedThreadEventsBefore: vi.fn(async () => ({ events: [], hasMoreBefore: false })),
-    loadLatestCachedThreadEvents: vi.fn(async () => ({ events: [], hasMoreBefore: false })),
+    readCachedThreadSnapshot: vi.fn(async () => ({ events: [], hasMoreBefore: false })),
     normalizeCachedThreadEvents: (events: unknown[]) => events,
     saveThreadEventsToCache: vi.fn(async () => undefined),
     getRoomCursorAnchor: () => undefined,

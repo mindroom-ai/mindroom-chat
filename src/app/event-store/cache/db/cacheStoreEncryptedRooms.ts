@@ -13,7 +13,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
-import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 import {
   ENCRYPTED_THREAD_SUMMARY_META_PREFIX,
@@ -147,10 +147,12 @@ export const saveCachedThreadSummaries = async (
   if (!isEncryptedRoom(sessionId, roomId)) return saveSummaries(sessionId, roomId, entries);
 
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const sessionLease = captureCacheStoreWriteLease(sessionId);
   const canWritePointers = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
   let db: IDBDatabase | undefined;
   let scrubbedKeys: IDBValidKey[] | undefined;
-  try {
+  const write = async () => {
+    if (!isCacheStoreWriteLeaseCurrent(sessionLease)) return;
     db = await openCacheStore(sessionId);
     if (!db) return;
     const pointers: Array<{ record: CachedMetaRecord; redactionKey: string }> = [];
@@ -198,6 +200,10 @@ export const saveCachedThreadSummaries = async (
       };
     });
     await transactionComplete(transaction);
+  };
+  try {
+    if (canWritePointers()) await enqueueCacheBackgroundWork(sessionId, write);
+    else await write();
   } catch (error) {
     if (!scrubbedKeys || isCacheStoreWriteLeaseCurrent(lease)) {
       reportCacheWriteError(

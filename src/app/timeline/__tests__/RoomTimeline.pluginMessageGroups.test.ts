@@ -194,7 +194,7 @@ it('reprojects a room wake and its group boundary on trust changes without a tim
 it.each(['clear', 'encrypted'] as const)(
   'preserves a cached %s thread wake as a group boundary when discovery grants trust',
   async (kind) => {
-    const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+    const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
     const renderState = await import('../useThreadRenderState');
     const actual = await vi.importActual<typeof renderState>('../useThreadRenderState');
     vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(actual.useThreadRenderState);
@@ -226,7 +226,7 @@ it.each(['clear', 'encrypted'] as const)(
     matrixClientMock.getEventMapper.mockReturnValue((raw: { event_id: string }) =>
       cachedEvents.find((event) => event.getId() === raw.event_id)
     );
-    vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+    vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
       events: replies.map((event) => event.event),
       rootEvent: root.event,
       hasMoreBefore: false,

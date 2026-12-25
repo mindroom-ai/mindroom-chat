@@ -1204,6 +1204,10 @@ vi.mock('../useThreadRenderState', () => ({
 // `./cacheStore` (the shim modules are gone), so the mock target is
 // the cacheStore barrel. `loadLatestCachedThreadSummaryInfo` was dead
 // code and is no longer exported.
+const readCachedThreadSnapshotMock = vi.hoisted(() =>
+  vi.fn(async () => ({ events: [], hasMoreBefore: false }))
+);
+
 vi.mock('../../event-store/cache/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../event-store/cache/db')>();
   const saveThreadEventsToCache = vi.fn(
@@ -1220,7 +1224,7 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
         : undefined
     ),
     loadCachedThreadEventsBefore: vi.fn(async () => ({ events: [], hasMoreBefore: false })),
-    loadLatestCachedThreadEvents: vi.fn(async () => ({ events: [], hasMoreBefore: false })),
+    readCachedThreadSnapshot: readCachedThreadSnapshotMock,
     loadLatestCachedThreadEventsBatch: vi.fn(
       async (_sessionId, _roomId, threadIds: string[]) =>
         new Map(threadIds.map((threadId) => [threadId, { events: [], hasMoreBefore: false }]))
@@ -1673,6 +1677,7 @@ const emitClientSync = (current = 'SYNCING', previous = 'SYNCING', data?: SyncSt
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readCachedThreadSnapshotMock.mockReset();
   clearThreadOpenSeedSnapshotsForTests();
   threadRenderStateMock.threadEventIndexMapRef.current = new Map();
   threadRenderStateMock.threadEvents = [];
