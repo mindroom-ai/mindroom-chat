@@ -18,11 +18,7 @@ import {
   useRecallRuntime,
 } from '../../search/RecallFeature';
 import { customRecallCandidate, type CustomRecallSettings } from '../../search/recallDirect';
-import {
-  inspectRecallServer,
-  recallRoomAdmission,
-  RecallServerDisabled,
-} from '../../search/recallServer';
+import { inspectRecallServer, recallRoomAdmission } from '../../search/recallServer';
 import {
   recallSessionId,
   setRecallSettings,
@@ -93,7 +89,7 @@ export function RecallSettings() {
       {setup && settings.mode !== 'meaning' && <Text size="T200">{t('recall.setupHint')}</Text>}
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
       {status && <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>}
-      {!setup && providerState && (
+      {providerState && (
         <Text size="T200" role="status">
           {t(`recall.${providerState}`)}
         </Text>
@@ -223,8 +219,7 @@ function ProviderSetup({
       if (!authorize()) return;
       let message: SetupFailure = 'recall.setupFailed';
       if (mindroom && error instanceof RecallProviderError) {
-        if (error instanceof RecallServerDisabled || error.httpStatus === 404)
-          message = 'recall.setupDisabled';
+        if (error.httpStatus === 404) message = 'recall.setupDisabled';
         else if (error.httpStatus === 403) message = 'recall.setupForbidden';
       }
       setProbeState({ status: 'failed', message });

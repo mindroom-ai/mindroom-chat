@@ -30,10 +30,6 @@ import {
 
 class RecallRequestTooLarge extends RecallProviderError {}
 
-export class RecallServerDisabled extends RecallProviderError {
-  override name = 'RecallServerDisabled';
-}
-
 /** Only a room where the viewer and an agent publishing this exact origin are joined. */
 export const recallRoomAdmission = (mx: MatrixClient, origin: string, roomId: string) => ({
   roomId,
@@ -115,7 +111,7 @@ export async function inspectRecallServer(
 
   const status = await send('status', { method: 'GET', signal }, authorize, 8192);
   if (!isRecord(status)) throw new RecallProviderError();
-  if (status.enabled !== true) throw new RecallServerDisabled();
+  if (status.enabled !== true) throw new RecallProviderError('unavailable', undefined, 404);
   const {
     model,
     provider,

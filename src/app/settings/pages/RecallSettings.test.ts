@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { responseTargetKeys } from '../../lib/mindroomHttp';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { rememberRecallProvider } from '../../search/RecallFeature';
+import { RecallFeature, rememberRecallProvider } from '../../search/RecallFeature';
 import {
   getRecallSettings,
   recallSessionId,
@@ -15,6 +15,7 @@ import {
 } from '../../search/recallSettings';
 import { KitButton } from '../../ui/kit/Button';
 import { Select, type SelectProps } from '../../ui/kit/Select';
+import { TextField } from '../../ui/kit/TextField';
 import { RecallSettings } from './RecallSettings';
 
 const origin = 'https://search.example.test';
@@ -27,10 +28,16 @@ vi.mock('../../matrix/openidAudience', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/openidAudience')>()),
   readOpenIdBinding: async () => true,
 }));
+vi.mock('../../search/recallWorkerClient', () => ({
+  createRecallWorker: () => ({ send: vi.fn(), stop: vi.fn() }),
+}));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
-const mountSettings = (accessRoom = false) => {
+const mountSettings = (accessRoom = false, approval?: RecallApproval) => {
   const userId = '@reader:example.test';
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
   const session = recallSessionId(mx)!;
@@ -57,10 +64,16 @@ const mountSettings = (accessRoom = false) => {
     ]);
     mx.store.storeRoom(room);
   }
+  if (approval) setRecallSettings(session, { mode: 'meaning', approval });
   let rendered!: ReturnType<typeof create>;
   act(() => {
     rendered = create(
-      createElement(MatrixClientProvider, { value: mx }, createElement(RecallSettings))
+      createElement(
+        MatrixClientProvider,
+        { value: mx },
+        approval ? createElement(RecallFeature) : null,
+        createElement(RecallSettings)
+      )
     );
   });
   const picker = (label: string) =>
@@ -81,6 +94,17 @@ const mountSettings = (accessRoom = false) => {
     chooseServer: async () => {
       await act(async () => picker('recall.provider')!.onChange(origin));
     },
+    enterText: (label: string, value: string) => {
+      const field = rendered.root
+        .findAllByType(TextField)
+        .find((node) => node.props.label === label);
+      expect(field).toBeDefined();
+      act(() => {
+        (field!.props.onChange as (event: { currentTarget: { value: string } }) => void)({
+          currentTarget: { value },
+        });
+      });
+    },
     shows: (key: string) => JSON.stringify(rendered.toJSON()).includes(`"${key}"`),
     close: () => {
       act(() => rendered.unmount());
@@ -94,7 +118,13 @@ const serverResponse = (response: Response) => {
   return response;
 };
 
-it.each([
+it.each<{
+  cause: string;
+  response: Response;
+  key: string;
+  accessRoom?: boolean;
+  custom?: boolean;
+}>([
   { cause: 'disabled status', response: Response.json({ enabled: false }), key: 'setupDisabled' },
   { cause: '404', response: new Response(null, { status: 404 }), key: 'setupDisabled' },
   {
@@ -108,17 +138,34 @@ it.each([
     key: 'setupForbiddenWithRoom',
     accessRoom: true,
   },
+  { cause: '401 from MindRoom', response: new Response(null, { status: 401 }), key: 'setupFailed' },
   { cause: '503', response: new Response(null, { status: 503 }), key: 'setupFailed' },
+  ...[403, 404].map((status) => ({
+    cause: `${status} from a custom endpoint`,
+    response: new Response(null, { status }),
+    key: 'setupFailed',
+    custom: true,
+  })),
 ])(
-  'explains a failed test from $cause without reporting keyword matches',
-  async ({ response, key, accessRoom }) => {
-    vi.spyOn(MindroomTransport.prototype, 'send').mockResolvedValueOnce(serverResponse(response));
+  'explains $cause without reporting keyword matches',
+  async ({ response, key, accessRoom, custom }) => {
+    const request = custom
+      ? vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response)
+      : vi
+          .spyOn(MindroomTransport.prototype, 'send')
+          .mockResolvedValueOnce(serverResponse(response));
     const view = mountSettings(accessRoom);
     try {
       await view.click('recall.meaning');
-      await view.chooseServer();
+      if (custom) {
+        view.enterText('recall.endpoint', 'https://embeddings.example.test/v1/embeddings');
+        view.enterText('recall.model', 'fixture');
+      } else {
+        await view.chooseServer();
+      }
       expect(!!view.picker('recall.admissionRoom')).toBe(accessRoom ?? false);
       await view.click('recall.test');
+      expect(request).toHaveBeenCalledTimes(1);
       expect(view.shows(`recall.${key}`)).toBe(true);
       expect(view.shows('recall.unavailable')).toBe(false);
       expect(view.shows('recall.paused')).toBe(false);
@@ -128,6 +175,33 @@ it.each([
     }
   }
 );
+
+it('keeps an approved provider’s unavailable status visible when setup reopens', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  vi.spyOn(MindroomTransport.prototype, 'send').mockResolvedValueOnce(
+    serverResponse(Response.json({ enabled: false }))
+  );
+  const view = mountSettings(false, {
+    kind: 'mindroom',
+    destination: origin,
+    model: 'fixture',
+    provider: 'compatible',
+    tags: [],
+    signature: 'v1',
+    dimensions: 2,
+  });
+  try {
+    await act(async () => {});
+    expect(view.shows('recall.approved')).toBe(true);
+    expect(view.shows('recall.unavailable')).toBe(true);
+    await view.click('recall.meaning');
+    expect(view.picker('recall.provider')).toBeDefined();
+    expect(view.shows('recall.unavailable')).toBe(true);
+  } finally {
+    view.close();
+  }
+});
 
 it('shows the setup hint until approval, not merely until a successful test', async () => {
   vi.spyOn(MindroomTransport.prototype, 'send')

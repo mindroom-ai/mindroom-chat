@@ -69,8 +69,8 @@ it.each([false, undefined, 'true'])('recognizes disabled status (enabled: %j)', 
   responseTargetKeys.set(disabled, origin);
   send.mockResolvedValueOnce(disabled);
   await expect(inspectRecallServer(route, origin, signal, () => true)).rejects.toMatchObject({
-    name: 'RecallServerDisabled',
     state: 'unavailable',
+    httpStatus: 404,
   });
   expect(send).toHaveBeenCalledTimes(1);
 });
