@@ -31,16 +31,22 @@ export type UseCommandPaletteRecall = (
 ) => CommandPaletteRecall | undefined;
 
 const SNIPPET_CHARS = 240;
+const CJK_LEAD = 8;
 const excerpt = (text: string, ranges: TextRange[]) => {
   const [first, last] = ranges[0] ?? [0, 0];
   if (!last) return { snippet: getSearchResultBodySnippet(text, [], SNIPPET_CHARS), ranges };
-  const lead = Math.max(0, first - 20);
-  const unspaced = (at: number) => startsWithUnspacedScript(text.slice(at, at + 2));
+  const safe = (at: number) => Math.max(0, at - Number(/[\uDC00-\uDFFF]/u.test(text.charAt(at))));
+  const unspaced = (at: number) =>
+    startsWithUnspacedScript(text.slice(at, at + 2)) ||
+    startsWithUnspacedScript(text.slice(safe(at - 1), at));
+  const cjkLead = [...text.slice(safe(first - CJK_LEAD), first)].some(startsWithUnspacedScript);
+  const lead = safe(first - (cjkLead ? CJK_LEAD : 20));
   const space = text.indexOf(' ', lead);
   const start = !lead || unspaced(lead) ? lead : Math.min(first, space < 0 ? first : space + 1);
   const shift = start ? 1 - start : 0;
   const limit = SNIPPET_CHARS - shift - 1;
-  const cut = unspaced(limit) ? limit : text.lastIndexOf(' ', limit);
+  const edge = safe(limit);
+  const cut = unspaced(edge) ? edge : text.lastIndexOf(' ', edge);
   const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
   return {
     snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
@@ -167,7 +173,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       const range = splitRecallText(entry.text).find((part) => part.start === start);
       const passage = entry.text.slice(start, range?.end);
       const matches = byMeaning ? [] : recallMatchRanges(passage, terms);
-      const titleWords = () => matches.map(([a, b]) => passage.slice(a, b));
       const select = async () => {
         const opened = await open(
           entry.roomId,
@@ -189,7 +194,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
               kind: 'thread',
               roomId: entry.roomId,
               threadId: entry.eventId,
-              summaryText: getSearchResultBodySnippet(passage, titleWords(), SNIPPET_CHARS),
+              summaryText:
+                entry.text.length <= SNIPPET_CHARS ? entry.text : excerpt(passage, matches).snippet,
             },
           ]
         : [
