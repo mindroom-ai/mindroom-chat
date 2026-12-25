@@ -191,6 +191,12 @@ describe('lazy member snapshots', () => {
     expect(request.mock.calls).toEqual([[id], [id]]);
     list.unmount();
     settled.unmount();
+    await act(async () => room.resetLiveTimeline('before', 'after'));
+    expect(request).toHaveBeenCalledTimes(2);
+
+    const onlySettled = renderHook(() => useMemberListSettled(room));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    onlySettled.unmount();
   });
 
   it('backs off even when a gap lands during a failed refresh', async () => {
