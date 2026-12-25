@@ -1,6 +1,6 @@
 import { countCacheProbe } from '../cacheProbe';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
-import { enqueueCacheWrite } from './cacheScheduler';
+import { enqueueCacheWork } from './cacheScheduler';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -26,14 +26,14 @@ type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
-// Queue one delete batch per session on enqueueCacheWrite, with one transaction per room.
+// Queue one delete batch per session in the background lane, with one transaction per room.
 const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
   let rooms = pendingRoomDeletes.get(sessionId);
   if (!rooms) {
     const pending = new Map<string, QueuedRoomDelete[]>();
     pendingRoomDeletes.set(sessionId, pending);
-    void enqueueCacheWrite(sessionId, async () => {
-      // Reserve the write slot now, but let same-turn deletes join before sealing the batch.
+    void enqueueCacheWork(sessionId, 'background', async () => {
+      // Reserve the turn now, but let same-turn deletes join before sealing the batch.
       await Promise.resolve();
       pendingRoomDeletes.delete(sessionId);
       await drainRoomDeletes(sessionId, pending);

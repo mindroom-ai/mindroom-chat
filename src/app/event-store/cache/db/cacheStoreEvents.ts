@@ -2,7 +2,7 @@ import type { IEvent } from 'matrix-js-sdk';
 import { mergeRawEventRevisions } from '../../../matrix/eventRevision';
 import { getCachedPaginationToken } from '../eventCacheTokenUtils';
 import { yieldMacrotask } from './cacheStorePages';
-import { enqueueCacheBackgroundWork, type CachePriority } from './cacheScheduler';
+import { enqueueCacheWork, type CachePriority } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
@@ -292,7 +292,8 @@ export const loadCachedRoomEvent = async (
 export const PAGE_SIZE = 32;
 
 /** Resolve events without knowing their thread. Duplicate scope copies use the
- * same revision/tombstone merge as normal persistence, never scope precedence. */
+ * same revision/tombstone merge as normal persistence, never scope precedence.
+ * A save can commit between two chunks, so the result is not one database snapshot. */
 export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
@@ -308,20 +309,22 @@ export const loadCachedEventsAcrossRoomScopes = async (
   const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
-    const read = () => readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
+    const read = enqueueCacheWork(sessionId, priority, () =>
+      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
+    );
     if (priority === 'interactive') {
-      // Open every bounded read up front so later chunks do not queue behind later writers.
-      reads.push(read());
+      // Take every turn up front, so chunks run together as far as the lane allows.
+      reads.push(read);
       continue;
     }
     // eslint-disable-next-line no-await-in-loop
-    await enqueueCacheBackgroundWork(sessionId, read);
+    await read;
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
     }
   }
-  if (reads.length) await Promise.all(reads);
+  await Promise.all(reads);
   return loaded;
 };
 

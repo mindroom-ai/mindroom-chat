@@ -8,7 +8,7 @@ import { collectRawRedactionTargets, mergeRawEventRevisions } from '../../../mat
 import { getCachedPaginationToken } from '../eventCacheTokenUtils';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import { transactionComplete, yieldMacrotask } from './cacheStorePages';
-import { enqueueCacheBackgroundWork } from './cacheScheduler';
+import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
@@ -149,7 +149,7 @@ const readRoomThreadRoots = async (
   for (;;) {
     let lastKey: string | undefined;
     // eslint-disable-next-line no-await-in-loop
-    await enqueueCacheBackgroundWork(sessionId, () =>
+    await enqueueCacheWork(sessionId, 'background', () =>
       readThreadRootPage(db, (metas, events) => {
         const page = metas.getAll(range, THREAD_ROOT_CURSOR_PAGE_SIZE);
         page.onsuccess = () => {
@@ -202,7 +202,7 @@ export const loadCachedThreadRootsByIds = async (
   for (let offset = 0; offset < ids.length; offset += THREAD_ROOT_CURSOR_PAGE_SIZE) {
     const chunk = ids.slice(offset, offset + THREAD_ROOT_CURSOR_PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueCacheBackgroundWork(sessionId, () =>
+    await enqueueCacheWork(sessionId, 'background', () =>
       readThreadRootPage(db, (metas, events) => {
         chunk.forEach((id) => {
           const meta = metas.get(buildMetaKey(roomId, id));
@@ -324,7 +324,7 @@ export const loadLatestCachedThreadEventsBatch = async (
   for (let offset = 0; offset < uniqueThreadIds.length; offset += chunkSize) {
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueCacheBackgroundWork(sessionId, () =>
+    await enqueueCacheWork(sessionId, 'background', () =>
       runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages, heldRootEdits)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {

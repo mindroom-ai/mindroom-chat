@@ -758,6 +758,26 @@ describe('room chunk batching', () => {
     expect(order).toEqual(['marker', 'message']);
   });
 
+  it('saves a gap marker that appears while a room batch prepares before that batch', async () => {
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction.bind(db);
+    const order: string[] = [];
+    const redaction = { ...rawEvent('$redaction', 2), type: 'm.room.redaction', redacts: '$gone' };
+    let marked: Promise<unknown> | undefined;
+    // The batch first looks up what it redacts, already in its turn of the background lane.
+    vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode, options) => {
+      const releaseGap = holdUnsavedRoomCacheGap(SESSION_ID, ROOM_ID);
+      marked = markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, { markedAt: 1, prevBatch: 'gap' })
+        .then(() => order.push('marker'))
+        .finally(releaseGap);
+      return transaction(stores, mode, options);
+    });
+    expect(await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [redaction])).toBe(true);
+    order.push('message');
+    await marked;
+    expect(order).toEqual(['marker', 'message']);
+  });
+
   it('releases the background queue after an explicitly committed meta write aborts', async () => {
     const failed = updateMetaRecord(SESSION_ID, ROOM_ID, 'scope', (_, store) => {
       const row = { metaKey: buildMetaKey(ROOM_ID, 'scope') };

@@ -6,7 +6,7 @@ import {
   type RelationSnapshotMode,
 } from '../../../matrix/eventRevision';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
-import { enqueueCacheBackgroundWork, enqueueCacheWrite } from './cacheScheduler';
+import { enqueueCacheWork } from './cacheScheduler';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -138,26 +138,21 @@ const saveCacheScopes = async (
       }
     }
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    const gapPending = () => chunk && hasUnsavedRoomCacheGap(sessionId, roomId);
-    let changed: string[] | null | undefined;
+    let changed: string[] | undefined;
     try {
-      changed = await enqueueCacheBackgroundWork(sessionId, () => {
+      if (!writable()) return false;
+      // Release the lane so the marker can commit before this room batch retries.
+      if (chunk && hasUnsavedRoomCacheGap(sessionId, roomId)) return undefined;
+      const owners = [
+        ...(room?.attachmentOwners ?? []),
+        ...writes.filter(hasCurrentLease).flatMap((save) => save.attachmentOwners ?? []),
+      ];
+      changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
         if (!writable()) return Promise.resolve(undefined);
-        // Release the slot so the marker can commit before this room batch retries.
-        if (gapPending()) return Promise.resolve(null);
-        const live = writes.filter(hasCurrentLease);
-        if (!room && !live.length && !chunk?.offlineProgressPatch) return Promise.resolve([]);
-        const owners = [
-          ...(room?.attachmentOwners ?? []),
-          ...live.flatMap((save) => save.attachmentOwners ?? []),
-        ];
-        return withAttachmentWriteScope(db, roomId, owners, (scope) => {
-          if (!writable()) return Promise.resolve(undefined);
-          const ready = live.filter(hasCurrentLease);
-          return room || ready.length || chunk?.offlineProgressPatch
-            ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
-            : Promise.resolve([]);
-        });
+        const ready = writes.filter(hasCurrentLease);
+        return room || ready.length || chunk?.offlineProgressPatch
+          ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+          : Promise.resolve([]);
       });
     } finally {
       // Let the batch settle before readers load its final state. An abort cannot undo the scrub.
@@ -165,7 +160,6 @@ const saveCacheScopes = async (
         if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
       }
     }
-    if (changed === null) return undefined;
     if (!changed) return false;
     for (const threadId of changed) {
       if (
@@ -199,9 +193,9 @@ export const saveRoomChunkToCacheCommitted = async ({
 }): Promise<boolean> => {
   const entries = threadSaves.map((entry) => ({ ...entry, writeLease }));
   while (isCacheWritable() && isCacheStoreWriteLeaseCurrent(writeLease)) {
-    // Do not hold the session's write slot while this room's gap marker is pending.
+    // Do not hold the background lane while this room's gap marker waits for it.
     await whenRoomCacheGapsSaved(sessionId, roomId);
-    const committed = await enqueueCacheWrite(sessionId, async () => {
+    const committed = await enqueueCacheWork(sessionId, 'background', async () => {
       if (hasUnsavedRoomCacheGap(sessionId, roomId)) return undefined;
       return saveCacheScopes(sessionId, roomId, roomSave, entries, {
         writeLease,
@@ -246,7 +240,7 @@ export const saveThreadEventsToCacheCommitted = async (
         // Seal the same-turn batch even while IDB is busy. Slow storage must not turn
         // several network pages into one long transaction that blocks the next reader.
         pendingThreadSaves.delete(sessionId);
-        void enqueueCacheWrite(sessionId, () => drainThreadSaves(sessionId, pending));
+        void enqueueCacheWork(sessionId, 'background', () => drainThreadSaves(sessionId, pending));
       });
       rooms = pending;
     }

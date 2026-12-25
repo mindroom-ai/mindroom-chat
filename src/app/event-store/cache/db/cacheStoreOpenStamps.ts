@@ -1,5 +1,5 @@
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
-import { enqueueCacheBackgroundWork, enqueueCacheWrite } from './cacheScheduler';
+import { enqueueCacheWork } from './cacheScheduler';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -41,7 +41,7 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
       };
     }
     transaction.oncomplete = () => resolve();
-    // Request errors abort the transaction. Keep the write slot until that abort ends.
+    // Request errors abort the transaction. Keep the turn until that abort ends.
     transaction.onabort = () => reject(transaction.error);
   });
 };
@@ -52,10 +52,10 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
   if (!pending) {
     const entries = new Map<string, OpenStamp>();
     const holds = new Map<string, () => void>();
-    const committed = enqueueCacheWrite(sessionId, async () => {
+    const committed = enqueueCacheWork(sessionId, 'background', async () => {
       pendingOpenStamps.delete(sessionId);
       try {
-        await enqueueCacheBackgroundWork(sessionId, () => drainOpenStamps(sessionId, entries));
+        await drainOpenStamps(sessionId, entries);
       } finally {
         holds.forEach((release) => release());
       }
