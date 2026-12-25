@@ -699,6 +699,7 @@ it.each([
               roomId,
               [original.event_id],
               undefined,
+              'background',
               true
             )
           );
@@ -787,6 +788,7 @@ it.each([
             roomId,
             [original.event_id],
             undefined,
+            'background',
             true
           );
           expect(history.coverage().warming).toBe(false);

@@ -32,6 +32,7 @@ import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSess
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import {
   loadCachedEventsAcrossRoomScopes,
+  loadRoomCacheGap,
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
@@ -51,6 +52,7 @@ const rendererCleanup = createRendererCleanup();
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadCachedEventsAcrossRoomScopes: vi.fn(),
+  loadRoomCacheGap: vi.fn(),
   loadThreadCachedSnapshot: vi.fn(),
 }));
 
@@ -58,6 +60,7 @@ afterEach(rendererCleanup.unmountAll);
 
 beforeEach(() => {
   vi.mocked(loadCachedEventsAcrossRoomScopes).mockReset().mockResolvedValue(new Map());
+  vi.mocked(loadRoomCacheGap).mockReset().mockResolvedValue(undefined);
   vi.mocked(loadThreadCachedSnapshot).mockReset();
 });
 

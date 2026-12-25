@@ -1247,7 +1247,7 @@ it.each([
         const { generation } = await captureRecallObservation(sessionId, mx, room);
         const ids = ['$older', edit.event_id, ...(survivingBundle ? [olderEdit.event_id] : [])];
         expect(await filterRecallObservations(sessionId, room.roomId, generation, ids)).toEqual(
-          new Set(ids)
+          new Set(ids.filter((id) => id !== edit.event_id))
         );
         expect(displayed.replacingEvent()).toBe(replacement);
         expect(displayed.getContent().body).toBe('Edited context reply');
@@ -1324,8 +1324,17 @@ it.each([
         expect(view.bodies()).toEqual(['Placeholder root', body, 'Live reply']);
         if (mode !== 'linked reopen') {
           const reads = vi.mocked(loadCachedEventsAcrossRoomScopes).mock.calls;
-          expect(reads[0]).toEqual([sessionId, room.roomId, ['$older'], undefined, true]);
-          const replacementRead = [[sessionId, room.roomId, [edit.event_id], undefined, true]];
+          expect(reads[0]).toEqual([
+            sessionId,
+            room.roomId,
+            ['$older'],
+            undefined,
+            'background',
+            true,
+          ]);
+          const replacementRead = [
+            [sessionId, room.roomId, [edit.event_id], undefined, 'background', true],
+          ];
           if (standalone || reads.length > 1) expect(reads.slice(1)).toEqual(replacementRead);
         }
       }
@@ -2001,7 +2010,7 @@ describe('the first paint of a thread', () => {
       events: [old],
       cachedPage: { events: [old.event], hasMoreBefore: false, tailLoaded: true },
     } as unknown as Awaited<ReturnType<typeof loadThreadCachedSnapshot>>);
-    const release = holdUnsavedRoomCacheGap('pending-storage', room.roomId);
+    const release = holdUnsavedRoomCacheGap(sessionFor(mx), room.roomId);
     try {
       const view = await mountThreadSession({ mx, room });
       finishSidecar();

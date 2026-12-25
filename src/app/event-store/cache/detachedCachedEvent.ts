@@ -52,7 +52,14 @@ export const loadCanonicalDetachedEvent = async (
 ) => {
   if (!roomId) return undefined;
   const roomScopeIds = roomScoped ? new Set<string>() : undefined;
-  const rows = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, [id], roomScopeIds, 'background', true);
+  const rows = await loadCachedEventsAcrossRoomScopes(
+    sessionId,
+    roomId,
+    [id],
+    roomScopeIds,
+    'background',
+    true
+  );
   return !roomScopeIds || roomScopeIds.has(id) ? rows.get(id) : undefined;
 };
 
