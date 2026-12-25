@@ -33,6 +33,7 @@ import {
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { deleteRoomEventsFromCache } from './cacheStoreDeletes';
 import { loadCachedThreadEvent } from './cacheStoreThreadReads';
+import { enqueueCacheWork } from './cacheScheduler';
 import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import {
@@ -46,6 +47,7 @@ import {
 } from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { loadCachedThreadSnapshot } from '../eventRepository';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 
 vi.mock('./cacheStoreLegacyWipe', () => ({ performLegacyDbWipe: vi.fn(async () => undefined) }));
 
@@ -539,6 +541,49 @@ it.each([6, 8])(
     }
   }
 );
+
+it('saves a discovery ahead of a waiting delete, which still removes its event from the facts', async () => {
+  const scan = deferred<void>();
+  const running = enqueueCacheWork(SESSION, 'background', () => scan.promise);
+  const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, ['$reaction']);
+  await new Promise((resolve) => setTimeout(resolve));
+  const owner = pointerFact('$gate', false);
+  const saved = save(ORCHARD, fact('$bench'), { ...owner, waitingIds: ['$reaction', '$question'] });
+  scan.resolve();
+  await Promise.all([running, deleted]);
+  expect(await saved).toEqual(new Map());
+  expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([
+    fact('$bench'),
+    { ...owner, waitingIds: ['$question'] },
+  ]);
+});
+
+it('restores the newest checkpoint before the thread saves queued ahead of it', async () => {
+  let committed = 0;
+  const backlog: Promise<void>[] = [];
+  for (let i = 0; i < 20; i++) {
+    const root = { event_id: `$bed${i}`, origin_server_ts: i };
+    backlog.push(
+      saveThreadEventsToCache(SESSION, GARDEN, root.event_id, [], root).then(() => {
+        committed += 1;
+      })
+    );
+    // eslint-disable-next-line no-await-in-loop
+    await Promise.resolve(); // Ends the batch, so each save queues on its own.
+  }
+  const lease = captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM);
+  const location = { scrollTop: 40, anchors: [] };
+  const checkpoint = [
+    save(ORCHARD, fact()),
+    saveAllThreadsLocation(lease, { ...location, scrollTop: 20 }),
+    saveAllThreadsLocation(lease, location),
+  ];
+  const restored = await load(ORCHARD);
+  expect(committed).toBeLessThan(backlog.length);
+  expect(restored).toMatchObject({ facts: new Map([[ORCHARD, [fact()]]]), location });
+  expect(await Promise.all(checkpoint)).toEqual([new Map(), true, true]);
+  await Promise.all(backlog);
+});
 
 it('retains unseen discoveries and accounts for summary-only rooms in the eviction budget', async () => {
   await save(ORCHARD, fact());
