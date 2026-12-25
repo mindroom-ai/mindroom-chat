@@ -843,6 +843,7 @@ export const recordDeepTraceEvent = (
 export const isDeepTraceRecording = (): boolean =>
   !!runtime && runtime.enabled && !runtime.disposed;
 
+/** Starts a possibly async phase; undefined when not recording. Finishing records passes >= 16 ms. */
 export const startDeepTracePhase = (phase: DeepTracePhaseName) => {
   if (!isDeepTraceRecording()) return undefined;
   const startedAt = nowMonotonic();

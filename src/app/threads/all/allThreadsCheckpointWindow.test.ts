@@ -30,7 +30,7 @@ const message = (
   type: 'm.room.message',
   content: { msgtype: 'm.text', body, 'm.relates_to': relation },
 });
-const open = (roomIds = [ROOM]) => {
+const open = (roomIds = [ROOM], waitingRows = 0) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   const rooms = new Map(roomIds.map((id) => [id, new Room(id, mx, ME)]));
   const read = () =>
@@ -39,7 +39,15 @@ const open = (roomIds = [ROOM]) => {
       SESSION,
       rooms,
       roomIds.map((roomId) => ({ roomId, rootId: '$bench', offset: -8 })),
-      () => [{ id: '$bench', indexed: false, activity: 100, replyId: '$reply' }]
+      () => [
+        { id: '$bench', indexed: false, activity: 100, replyId: '$reply' },
+        ...Array.from({ length: waitingRows }, (_, n) => ({
+          id: `$bed${n}`,
+          indexed: false,
+          activity: 50,
+          waitingIds: [`$question${n}`],
+        })),
+      ]
     );
   return { room: rooms.get(ROOM)!, read };
 };
@@ -102,9 +110,10 @@ it('restores the saved card before queued background reads drain', async () => {
   expect(finishedAtRestore).toBeLessThan(scans.length);
 });
 
-it('opens all room reads before an overlapping writer finishes', async () => {
+it('opens every chunk of every room before an overlapping writer finishes', async () => {
   const rooms = [ROOM, '!meadow:example.org'];
-  const { read } = open(rooms);
+  // 42 distinct IDs per room: two bounded chunks each.
+  const { read } = open(rooms, 20);
   await Promise.all(
     rooms.map((id) =>
       saveRoomEventsToCache(SESSION, id, [{ ...message('$bench', 'Check the bench'), room_id: id }])
@@ -121,5 +130,5 @@ it('opens all room reads before an overlapping writer finishes', async () => {
   await written;
   const readsAtWriteCompletion = transactions.mock.calls.filter(([, mode]) => mode === 'readonly');
   expect((await restored).events.size).toBe(rooms.length);
-  expect(readsAtWriteCompletion).toHaveLength(rooms.length);
+  expect(readsAtWriteCompletion).toHaveLength(rooms.length * 2);
 });
