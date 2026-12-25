@@ -58,10 +58,13 @@ const openRecallAccessStore = async (sessionId: string) => {
 };
 
 /** The authenticated own membership state, not the presence of a room cache or timeline. */
-export const recallMembership = (mx: MatrixClient, room: Room) =>
+const recallMembership = (mx: MatrixClient, room: Room) =>
   matchesEnum(room.getMyMembership?.(), KnownMembership.Join)
     ? room.getMember?.(mx.getUserId?.() ?? '')?.events.member
     : undefined;
+
+export const recallMembershipId = (mx: MatrixClient, room: Room) =>
+  recallMembership(mx, room)?.getId();
 
 const isRecallProfileUpdate = (member: MatrixEvent, previous: RecallAccessRecord) =>
   !!previous.memberId &&
@@ -76,7 +79,7 @@ export async function bindRecallAccess(sessionId: string, mx: MatrixClient, room
   const current = () =>
     !isClientDeactivated(mx) &&
     mx.getRoom(room.roomId) === room &&
-    recallMembership(mx, room) === member;
+    recallMembershipId(mx, room) === memberId;
   const access = await updateAccess(
     sessionId,
     room.roomId,
@@ -290,14 +293,16 @@ export async function recordRecallSync(
 
 /** Pin the membership before starting an authenticated request, not after it returns. */
 export async function captureRecallObservation(sessionId: string, mx: MatrixClient, room: Room) {
-  let member = recallMembership(mx, room);
+  let memberId = recallMembershipId(mx, room);
   const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
   // Ordinary Matrix history does not require recall access. A failed bind supplies no evidence.
-  const generation = member ? await bindRecallAccess(sessionId, mx, room).catch(() => null) : null;
+  const generation = memberId
+    ? await bindRecallAccess(sessionId, mx, room).catch(() => null)
+    : null;
   const leased = () => !isClientDeactivated(mx) && isCacheStoreWriteLeaseCurrent(lease);
   const current = () =>
     leased() &&
-    (!member || (mx.getRoom(room.roomId) === room && recallMembership(mx, room) === member));
+    (!memberId || (mx.getRoom(room.roomId) === room && recallMembershipId(mx, room) === memberId));
   return {
     current,
     generation,
@@ -309,14 +314,15 @@ export async function captureRecallObservation(sessionId: string, mx: MatrixClie
         () => undefined
       );
       const active = recallMembership(mx, room);
-      if (!access?.memberId || !active) return false;
+      const activeId = active?.getId();
+      if (!access?.memberId || !active || !activeId) return false;
       if (
-        active !== member &&
-        active.getId() !== access.memberId &&
+        activeId !== memberId &&
+        activeId !== access.memberId &&
         !isRecallProfileUpdate(active, access)
       )
         return false;
-      member = active;
+      memberId = activeId;
       return current();
     },
     forEvents: (

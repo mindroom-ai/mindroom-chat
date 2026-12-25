@@ -1,7 +1,7 @@
 import type { RecallObservation } from './db/cacheStoreRecallAccess';
 export {
   bindRecallAccess,
-  recallMembership,
+  recallMembershipId,
   readRecallVerification,
   readRoomHistoryCoverage,
 } from './db/cacheStoreRecallAccess';

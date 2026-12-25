@@ -14,7 +14,7 @@ import {
   bindRecallAccess,
   decryptDetachedEvents,
   loadCachedEventsAcrossRoomScopes,
-  recallMembership,
+  recallMembershipId,
   readRoomHistoryCoverage,
 } from '../event-store/cache/eventRepository';
 import { isUndecrypted } from '../matrix/protocol/threadSummary';
@@ -123,7 +123,7 @@ export const createRecallRoomSources = (
   onDecrypted: (id: string) => void
 ) => {
   const { roomId } = room;
-  const memberId = recallMembership(mx, room)?.getId();
+  const memberId = recallMembershipId(mx, room);
   const liveParent = (id: string) => {
     const live = room.findEventById(id);
     return live?.isEncrypted() && !live.status && !live.isRedacted() && !isUndecrypted(live)
@@ -141,7 +141,7 @@ export const createRecallRoomSources = (
   const bundleId = (event?: Partial<IEvent>) => event && getSameSenderBundledEdit(event)?.event_id;
   return {
     replacementOwner: (id: string) => replacementOwners.get(id),
-    membershipCurrent: () => memberId === recallMembership(mx, room)?.getId(),
+    membershipCurrent: () => memberId === recallMembershipId(mx, room),
     bind: async () => {
       if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
     },

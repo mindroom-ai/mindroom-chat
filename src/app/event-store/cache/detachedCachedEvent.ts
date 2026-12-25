@@ -23,7 +23,7 @@ import {
   bindRecallAccess,
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
-  recallMembership,
+  recallMembershipId,
   type CacheStoreWriteLease,
 } from './eventRepository';
 import { readExactRecallEvidence, readRecallReplacementPages } from './recallRepository';
@@ -141,12 +141,12 @@ export const readDetachedCachedEvent = async (
   read: () => Promise<Partial<IEvent> | undefined>,
   indexed?: MatrixEvent
 ) => {
-  const member = recallMembership(mx, room);
+  const memberId = recallMembershipId(mx, room);
   const current = () =>
-    !!member &&
+    !!memberId &&
     !isClientDeactivated(mx) &&
     mx.getRoom(room.roomId) === room &&
-    recallMembership(mx, room) === member &&
+    recallMembershipId(mx, room) === memberId &&
     lease.roomId === room.roomId &&
     isCacheStoreWriteLeaseCurrent(lease) &&
     routeCurrent();
