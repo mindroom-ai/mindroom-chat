@@ -18,6 +18,7 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from '../../event-store/cache/eventRepository';
+import { readExactRecallEvidence } from '../../event-store/cache/recallRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../../event-store/engine';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
@@ -188,6 +189,13 @@ export const createThreadOpenTargetSession = ({
   const showExact = async (id: string, indexed?: MatrixEvent, floor?: EditRevisionFloor) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
+    if (indexed && lease) {
+      // A retained context row may have been withdrawn while the thread was closed.
+      const proof = await readExactRecallEvidence(lease.sessionId, room.roomId, [id]).catch(
+        () => undefined
+      );
+      if (proof?.redacted.has(id) || !current()) return false;
+    }
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
     if (error instanceof ConnectionError) return !indexed && (await showSaved(id)) === true;
