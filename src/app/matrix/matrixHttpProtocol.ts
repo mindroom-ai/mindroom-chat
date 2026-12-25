@@ -47,6 +47,9 @@ export const ERROR_CODES = {
   internal_error: [500, true],
 } as const;
 type ErrorCode = keyof typeof ERROR_CODES;
+/** A remote 413 can describe the response, after the handler already ran. */
+export const handlerMayHaveRun = (code: ErrorCode) =>
+  ['timeout', 'body_too_large', 'mxc_upload_failed', 'internal_error'].includes(code);
 type HttpError = { code: ErrorCode; message: string; retryable: boolean; retry_after_ms?: number };
 type Correlation = { v: 1; request_id: string };
 type HttpCapabilities = {

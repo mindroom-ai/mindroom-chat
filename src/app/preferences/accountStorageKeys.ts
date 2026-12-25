@@ -67,6 +67,18 @@ export const commandCatalogStorageKey = (userId: string): string =>
 export const computerServiceStorageKey = (userId: string): string =>
   `mindroom.computerService:${userId}`;
 
+/** HTTPS-authorized public Matrix device pins, one record per origin. */
+export const matrixDevicePinsStoragePrefix = (userId: string): string =>
+  `mindroom.matrixDevicePins.v1:${encodeURIComponent(userId)}:`;
+export const matrixDevicePinsStorageKey = (userId: string, origin: string): string =>
+  matrixDevicePinsStoragePrefix(userId) + origin;
+
+/** Requests whose answer may already have reached the server. No answer data is stored. */
+const secretAnswerStoragePrefix = (userId: string): string =>
+  `mindroom.secretAnswerPending.v1:${encodeURIComponent(userId)}:`;
+export const secretAnswerStorageKey = (userId: string, path: string): string =>
+  secretAnswerStoragePrefix(userId) + path;
+
 /** Last known per-room streaming dictation availability (`{ [roomKey]: boolean }`). */
 export const dictationAvailabilityStorageKey = (userId: string): string =>
   `mindroom.dictation.availability:${userId}`;
@@ -148,4 +160,6 @@ export const accountStorageKeyPrefixes = (userId: string): string[] => [
   sidebarFoldsPendingStorageKeyPrefix(userId),
   ignoredThreadsPendingStorageKeyPrefix(userId),
   savedThreadViewsPendingStorageKeyPrefix(userId),
+  matrixDevicePinsStoragePrefix(userId),
+  secretAnswerStoragePrefix(userId),
 ];

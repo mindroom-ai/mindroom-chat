@@ -34,6 +34,14 @@ import {
   getPath,
 } from './matrixHttpTransport.testHarness';
 
+it('keeps secret answers out of the generic carrier even for an agent target', async () => {
+  const t = setup();
+  const path = `/api/rooms/${encodeURIComponent(roomId)}/secret-requests/answer-1`;
+  const response = await t.carrierFor(roomId, agent).send(path, { method: 'POST', body: '{}' });
+  expect(response.status).toBe(404);
+  expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
+});
+
 it('P2/P4: discovers without state and binds the response to its actual Matrix room and agent', async () => {
   const t = setup();
   await t.carrier.discover();
