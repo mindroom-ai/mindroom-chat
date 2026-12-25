@@ -337,6 +337,16 @@ const nativeNotes = {
 const project = (content: Record<string, unknown> & { body: string }, edits: MatrixEvent[] = []) =>
   projectRecallMessage(room, event('$reply', content.body, content), edits, new Set());
 
+it('separates adjacent header and data cells in searchable prose', () => {
+  const document = project({
+    body: 'Zelvok',
+    format,
+    formatted_body:
+      '<table><tr><th>Velnor</th><th>Trivak</th><td>Fenzil</td><td>Zorven</td></tr></table>',
+  });
+  expect(document?.text).toBe('Velnor Trivak Fenzil Zorven');
+});
+
 it('omits voice writebacks and uses only formatted call notes in keyword hits and snippets', () => {
   const index = new RecallIndex();
   const docs = [voice, externalNotes].flatMap((content) => project(content) ?? []);

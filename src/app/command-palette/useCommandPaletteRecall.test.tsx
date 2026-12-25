@@ -8,6 +8,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRecallRuntime } from '../search/RecallFeature';
 import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
+import { RecallIndex } from '../search/recallIndex';
 import { documentKey } from '../search/recallSources';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
@@ -44,13 +45,19 @@ const reply = makeEntry('message', '$reply', 'The walrus was spotted near the pi
 const root = makeEntry('message', ROOT, 'Notes from the harbor.');
 const title = makeEntry('title', ROOT, 'Harbor sightings');
 
-const renderRecall = (candidates: RecallEntry[], stale = new Set<RecallEntry>()) => {
+const renderRecall = (
+  candidates: RecallEntry[],
+  stale = new Set<RecallEntry>(),
+  { query = 'walrus', hit = reply } = {}
+) => {
   const mx = createClient({ baseUrl: 'https://example.test', userId: READER });
   const room = new Room(ROOM, mx, READER);
   room.name = 'Field notes';
   mx.store.storeRoom(room);
+  const index = new RecallIndex();
+  index.put(hit.key, [{ start: 0, text: hit.text }]);
   const history: RecallHistory = {
-    entries: new Map([reply, ...candidates].map((entry) => [entry.key, entry])),
+    entries: new Map([hit, ...candidates].map((entry) => [entry.key, entry])),
     current: (entry) => !stale.has(entry),
     coverage: () => ({
       rooms: 1,
@@ -62,7 +69,11 @@ const renderRecall = (candidates: RecallEntry[], stale = new Set<RecallEntry>())
       missingKeys: false,
     }),
     worker: {
-      send: vi.fn().mockResolvedValue({ id: 1, ranks: [{ key: reply.key, start: 0 }] }),
+      send: (work) =>
+        Promise.resolve({
+          id: 1,
+          ranks: work.action === 'search' ? index.search(work.query, work.titlesOnly) : [],
+        }),
       stop: vi.fn(),
     },
     evidence: vi.fn(),
@@ -75,25 +86,37 @@ const renderRecall = (candidates: RecallEntry[], stale = new Set<RecallEntry>())
     </MemoryRouter>
   );
   const { result, rerender } = renderHook(
-    () => ({
-      recall: useCommandPaletteRecall('walrus', true, false),
+    (text) => ({
+      recall: useCommandPaletteRecall(text, true, false),
       location: useLocation(),
     }),
-    { wrapper }
+    { wrapper, initialProps: query }
   );
   const expectLabel = (threadName: string) =>
     expect(result.current.recall?.items).toMatchObject([
-      { kind: 'message', snippet: reply.text, threadName },
+      { kind: 'message', snippet: hit.text, threadName },
     ]);
   const openReply = async () => {
     const item = result.current.recall?.items[0];
     expect(item?.openRecall).toBeDefined();
     await act(async () => expect(await item?.openRecall?.()).toBe(true));
-    expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, reply.eventId));
+    expect(result.current.location.pathname).toBe(getHomeRoomPath(ROOM, hit.eventId));
     expect(new URLSearchParams(result.current.location.search).get('threadId')).toBe(ROOT);
   };
-  return { expectLabel, rerender, openReply };
+  return { expectLabel, rerender: (text = query) => rerender(text), openReply, result };
 };
+
+it('centers the excerpt on the accented match and highlights it as written', async () => {
+  const hit = makeEntry('message', '$reply', `${'plonvek '.repeat(48)}Zévrulik`);
+  const { result, rerender } = renderRecall([], undefined, { query: 'zevrulik', hit });
+  const expectMatch = () =>
+    expect(result.current.recall?.items).toMatchObject([
+      { kind: 'message', snippet: expect.stringContaining('Zévrulik'), highlights: ['Zévrulik'] },
+    ]);
+  await waitFor(expectMatch);
+  rerender('zévrulik');
+  await waitFor(expectMatch);
+});
 
 it('labels a reply-only hit with the bounded start of the admitted root when there is no summary', async () => {
   const longRoot = makeEntry('message', ROOT, `${root.text} ${'x'.repeat(300)} walrus`);
