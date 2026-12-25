@@ -245,7 +245,15 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      void revokeRecallAccess(sessionId, room.roomId, 'membership-ended').catch(() => undefined);
+      // Sync has installed the membership event before emitting MyMembership.
+      const ended = room
+        .getMember(mx.getUserId() ?? '')
+        ?.events.member?.getUnsigned().replaces_state;
+      void revokeRecallAccess(
+        sessionId,
+        room.roomId,
+        typeof ended === 'string' ? ended : undefined
+      ).catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (liveMode && isJoined !== wasJoined) offline.recheck();
