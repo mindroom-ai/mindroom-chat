@@ -1,8 +1,12 @@
 import React from 'react';
 import { EventEmitter } from 'events';
 import {
+  ClientEvent,
+  createClient,
   EventStatus,
   EventTimelineSet,
+  EventType,
+  KnownMembership,
   type MatrixClient,
   MatrixEvent,
   Room,
@@ -180,6 +184,7 @@ const makeTimelineSet = (): EventTimelineSet =>
 
 const makeRoom = (rootEvent?: MatrixEvent, txnMap?: Map<string, MatrixEvent>): Room =>
   Object.assign(new EventEmitter(), {
+    client: new EventEmitter(),
     findEventById: vi.fn((eventId: string) =>
       rootEvent?.getId() === eventId ? rootEvent : undefined
     ),
@@ -234,6 +239,78 @@ const renderHookHarness = (
 };
 
 describe('useThreadRenderState', () => {
+  it('removes cached reply text only for an authorized live redaction', async () => {
+    const roomId = '!room:example.org';
+    const author = '@alice:example.org';
+    const visitor = '@visitor:elsewhere.org';
+    const threadId = '$root';
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: author,
+      fetchFn: () => Promise.resolve(Response.json({ chunk: [] })),
+    });
+    // Enable the SDK's thread placement without starting sync.
+    mx.supportsThreads = () => true;
+    const room = new Room(roomId, mx, author);
+    mx.store.storeRoom(room);
+    room.currentState.setStateEvents(
+      [
+        { type: EventType.RoomCreate, content: { room_version: '10' } },
+        { type: EventType.RoomPowerLevels, content: { redact: 50, users_default: 0 } },
+        ...[author, visitor].map((userId) => ({
+          sender: userId,
+          type: EventType.RoomMember,
+          state_key: userId,
+          content: { membership: KnownMembership.Join },
+        })),
+      ].map(
+        (state) => new MatrixEvent({ room_id: roomId, sender: author, state_key: '', ...state })
+      )
+    );
+    const redact = async (target: string, sender: string) => {
+      const id = `$redaction-${target}`;
+      const event = new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        type: EventType.RoomRedaction,
+        sender,
+        redacts: target,
+      });
+      await room.addLiveEvents([event], { addToState: false });
+      expect(room.findEventById(id)).toBeUndefined();
+      expect(event.getAssociatedId()).toBe(target);
+      act(() => void mx.emit(ClientEvent.Event, event));
+    };
+    const { getSnapshot, renderer } = renderHookHarness({
+      room,
+      roomTimelineSet: room.getUnfilteredTimelineSet(),
+      threadId,
+      thread: null,
+      threadInitialCacheHydrated: true,
+    });
+    const row = (id: string) => getSnapshot().threadEvents.find((event) => event.getId() === id);
+    const body = (id: string) => row(id)?.getContent<{ body?: string }>().body;
+    const remove = makeThreadReplyEvent('$remove', 1, threadId);
+    const keep = makeThreadReplyEvent('$keep', 2, threadId);
+    try {
+      act(() => getSnapshot().setSupplementalThreadEvents(threadId, [remove, keep]));
+      expect(room.findEventById('$remove')).toBeUndefined();
+      expect(room.findEventById('$keep')).toBeUndefined();
+      expect(room.currentState.maySendRedactionForEvent(remove, author)).toBe(true);
+      expect(room.currentState.maySendRedactionForEvent(keep, visitor)).toBe(false);
+      expect(body('$remove')).toBe('$remove');
+      await redact('$remove', author);
+      expect(body('$remove')).toBeUndefined();
+      expect(row('$remove')?.isRedacted() ?? true).toBe(true);
+      expect(body('$keep')).toBe('$keep');
+      await redact('$keep', visitor);
+      expect(body('$keep')).toBe('$keep');
+    } finally {
+      act(() => renderer.unmount());
+    }
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(0);
+  });
+
   it('does not render again for an unchanged SDK timeline on mount', () => {
     const root = makeMessageEvent('$root', 1);
     const reply = makeThreadReplyEvent('$reply', 2, '$root');
@@ -1447,11 +1524,12 @@ describe('useThreadRenderState in a fork', () => {
   const renderFork = (prefixEvents: MatrixEvent[], parentRoom?: Room) => {
     const rootEvent = makeMessageEvent('$fork', 10);
     const reply = makeThreadReplyEvent('$reply', 11, '$fork');
+    const room = makeRoom(rootEvent);
+    Object.assign(room.client, {
+      getRoom: (id: string) => (id === parentRoom?.roomId ? parentRoom : null),
+    });
     return renderHookHarness({
-      room: Object.assign(makeRoom(rootEvent), {
-        roomId: rootEvent.getRoomId(),
-        client: { getRoom: (id: string) => (id === parentRoom?.roomId ? parentRoom : null) },
-      }),
+      room: Object.assign(room, { roomId: rootEvent.getRoomId() }),
       roomTimelineSet: makeTimelineSet(),
       threadTimelineSet: undefined,
       threadId: '$fork',

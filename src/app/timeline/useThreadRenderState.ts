@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import {
+  ClientEvent,
   EventStatus,
   EventTimelineSet,
   MatrixEvent,
@@ -411,6 +412,26 @@ export const useThreadRenderState = ({
     room.on(RoomEvent.LocalEchoUpdated, handleLocalEcho);
     return () => {
       room.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEcho);
+    };
+  }, [room, setSupplementalThreadEvents, threadId]);
+
+  useEffect(() => {
+    // The SDK cannot authorize redactions for replies only the cache holds.
+    const handleRedaction = (mEvent: MatrixEvent) => {
+      if (!mEvent.isRedaction() || mEvent.getRoomId() !== room.roomId) return;
+      const targetId = mEvent.getAssociatedId();
+      const sender = mEvent.getSender();
+      const fallback = fallbackThreadEventsRef.current;
+      if (!targetId || !sender || fallback.threadId !== threadId || room.findEventById(targetId))
+        return;
+      const row = fallback.events.find((row) => row.getId() === targetId);
+      if (row && room.currentState.maySendRedactionForEvent(row, sender))
+        setSupplementalThreadEvents(threadId, [mEvent]);
+    };
+    const mx = room.client;
+    mx.on(ClientEvent.Event, handleRedaction);
+    return () => {
+      mx.removeListener(ClientEvent.Event, handleRedaction);
     };
   }, [room, setSupplementalThreadEvents, threadId]);
 

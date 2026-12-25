@@ -202,6 +202,7 @@ it.each(['clear', 'encrypted'] as const)(
     const sender = '@helper:example.org';
     const root = Object.assign(new EventEmitter(), makeEvent(rootId, { isThreadRoot: true }));
     const room = Object.assign(makeRoom({ liveEvents: [root] }), { myUserId: viewer });
+    Object.assign(room, { client: Object.assign(new EventEmitter(), room.client) });
     Object.assign(room.getUnfilteredTimelineSet(), {
       relations: { getChildEventsForEvent: () => undefined },
     });

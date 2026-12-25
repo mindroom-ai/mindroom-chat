@@ -362,7 +362,9 @@ it.each(['thread', 'cross-room fork prefix'])(
     const room = Object.assign(new EventEmitter(), {
       roomId: ROOM,
       myUserId: VIEWER,
-      client: { getRoom: (id: string) => (id === parentRoomId ? parentRoom : null) },
+      client: Object.assign(new EventEmitter(), {
+        getRoom: (id: string) => (id === parentRoomId ? parentRoom : null),
+      }),
     }) as unknown as Room;
     const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
     const relation = withRelation('m.thread');
