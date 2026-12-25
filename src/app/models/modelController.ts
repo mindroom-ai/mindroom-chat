@@ -13,6 +13,7 @@ import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
 import { isRecord } from '../lib/isRecord';
+import { refreshStaleMembers } from '../matrix/client/roomMemberGaps';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import {
@@ -652,6 +653,7 @@ export class ModelController {
         this.reseed(scope);
         if (!this.currentQuery(query)) return;
       }
+      refreshStaleMembers(scope.room);
       const candidates = joinedModelCandidates(this.mx, query.scope.room);
       if (!candidates.length) {
         this.invalidate(query.scope);

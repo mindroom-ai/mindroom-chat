@@ -115,7 +115,9 @@ const writePersistedDictationAvailability = (
  * - A failed OpenID binding check for an eligible server preserves the mic without probing native
  *   speech while discovery retries.
  * - After a transient 503/network status failure, keeps the mic button visible and disabled
- *   (`temporarilyUnavailable: true`) when this room previously had dictation persisted, and
+ *   for previously confirmed rooms. In Matrix-only rooms, an unanswered hello can also keep
+ *   the mic visible and disabled if the route was advertised, or allow native speech if server
+ *   dictation was never confirmed, even when the Settings server is offline. The hook
  *   automatically retries with bounded exponential backoff (30 s -> 60 s -> 120 s -> 240 s -> 5 min),
  *   paused while hidden and resuming on `visibilitychange`, `focus`, and `online`.
  */
@@ -308,13 +310,15 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       ? readPersistedDictationAvailability(userId, roomId) === true
       : false);
   const reason = sessions && (readCachedDictationReason(sessions, roomId) ?? matchedProbed?.reason);
+  // An offline Settings server says nothing about the room's unanswered Matrix hello.
+  const unansweredRoom = !!roomRoute && needsFallback && shouldRetryDictationProbe(reason);
   const canProbeNative =
     supported &&
     !discoveryPending &&
     !discoveryUnavailable &&
     (sessions === undefined ||
       (settled === false && reason === 'unconfigured') ||
-      (reason === 'no-peer' && !apiUrl && !isPersistedTrue())) &&
+      (unansweredRoom && !roomServer.unavailable && !isPersistedTrue())) &&
     isNativeIOSAudioAvailable();
   const [nativeSpeech, setNativeSpeech] = useState<NativeIOSSpeechAvailability>();
   useEffect(() => {
@@ -366,7 +370,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     supported &&
     ((discoveryUnavailable && (sessions === undefined || settled === undefined)) ||
       (sessions !== undefined && settled !== true && shouldRetryDictationProbe(reason))) &&
-    isPersistedTrue();
+    (isPersistedTrue() || (unansweredRoom && roomRoute.matrixAdvertised));
   const available = temporarilyUnavailable || (supported && (settled ?? isPersistedTrue()));
 
   return {

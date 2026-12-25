@@ -10,6 +10,7 @@ import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
 import { keepNewerEditsOnMappedCopies } from './mappedCopyEdits';
 import { keepRedactionsInSavedSync } from './savedSyncRedactions';
 import { keepThreadReplyCounts } from './threadReplyCounts';
+import { keepRoomMembersFresh } from './roomMemberGaps';
 import { relistThreadsAfterGaps } from './threadListGaps';
 import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
@@ -104,6 +105,7 @@ export const startClient = async (
   // Messages the last page left unsent come back as Not sent rows once the rooms are known.
   if (mx instanceof MatrixClient && !countedClients.has(mx)) {
     countedClients.add(mx);
+    keepRoomMembersFresh(mx);
     keepBundledEditsInTheirRoom(mx);
     keepNewerEditsOnMappedCopies(mx);
     onClientClose(mx, keepThreadReplyCounts(mx));
