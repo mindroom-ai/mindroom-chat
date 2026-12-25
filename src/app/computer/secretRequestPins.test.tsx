@@ -12,7 +12,10 @@ import {
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
-import { clientMindroomTransports, disposeMindroomTransports } from './mindroomTransportLifecycle';
+import {
+  disposeMindroomTransports,
+  notifyDirectOriginRecovered,
+} from './mindroomTransportLifecycle';
 import { readSecretRequestPins, SecretRequestPinsFeature } from './secretRequestPins';
 
 const VIEWER = '@viewer:example.org';
@@ -128,13 +131,8 @@ it.each(['choice', 'unmount', 'dispose', 'deactivate'] as const)(
   async (reason) => {
     const t = setup({});
     getDefaultStore().set(choice, ONE);
-    let finish!: (response: Response) => void;
-    t.read.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          finish = resolve;
-        })
-    );
+    const pending = deferred<Response>();
+    t.read.mockReturnValueOnce(pending.promise);
     const shell = t.mount();
     await waitFor(() => expect(t.read).toHaveBeenCalledWith(ONE));
     if (reason === 'choice') {
@@ -146,7 +144,7 @@ it.each(['choice', 'unmount', 'dispose', 'deactivate'] as const)(
     else if (reason === 'dispose') disposeMindroomTransports(t.mx);
     else markClientDeactivated(t.mx);
     await act(async () => {
-      finish(pins());
+      pending.resolve(pins());
     });
     expectPins(ONE, []);
   }
@@ -182,20 +180,15 @@ it('keeps pins for a removed preference that is independently trusted by the dep
 it('never accepts an old in-flight pin read after changing the choice away and back', async () => {
   const t = setup({});
   getDefaultStore().set(choice, ONE);
-  let finish!: (response: Response) => void;
-  t.read.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      })
-  );
+  const pending = deferred<Response>();
+  t.read.mockReturnValueOnce(pending.promise);
   t.read.mockRejectedValue(new TypeError('Offline'));
   t.mount();
   await waitFor(() => expect(t.read).toHaveBeenCalledWith(ONE));
   await act(async () => {
     getDefaultStore().set(choice, TWO);
     getDefaultStore().set(choice, ONE);
-    finish(pins());
+    pending.resolve(pins());
   });
   expectPins(ONE, []);
 });
@@ -253,7 +246,7 @@ it.each(['online', 'origin recovery'])(
     t.mount();
     await waitFor(() => expect(t.read).toHaveBeenCalledOnce());
     if (event === 'online') online();
-    else clientMindroomTransports(t.mx).recovered(ONE);
+    else notifyDirectOriginRecovered(t.mx, ONE);
     await waitFor(() => expectPins(ONE, [NEXT]));
     await act(async () => oldRead.resolve(pins()));
     expectPins(ONE, [NEXT]);

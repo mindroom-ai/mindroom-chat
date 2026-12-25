@@ -330,11 +330,12 @@ export class DirectOriginHealth {
   }
 }
 
+type RecoveryListener = (origin?: string) => void;
 type ClientTransports = {
   routes: Map<string, MindroomTransport>;
   origins: Map<string, DirectOriginHealth>;
   recovered: (origin?: string) => void;
-  recoveryListeners: Map<(origin?: string) => void, () => void>;
+  addRecoveryListener: (refresh: RecoveryListener, dispose: () => void) => () => void;
   stopWatching: () => void;
 };
 export const mindroomTransports = new WeakMap<MatrixClient, ClientTransports>();
@@ -344,9 +345,16 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   if (existing) return existing;
   const routes = new Map<string, MindroomTransport>();
   const origins = new Map<string, DirectOriginHealth>();
-  const recoveryListeners = new Map<(origin?: string) => void, () => void>();
-  const recovered = (origin?: string) =>
-    recoveryListeners.forEach((_stop, refresh) => refresh(origin));
+  const recoveryListeners = new Map<RecoveryListener, () => void>();
+  const recovered = (origin?: string) => {
+    recoveryListeners.forEach((_stop, refresh) => {
+      try {
+        refresh(origin);
+      } catch {
+        // Background warming must not turn an already successful request into a failure.
+      }
+    });
+  };
   let stopped = false;
   const changed = () => {
     if (stopped) return;
@@ -386,7 +394,10 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
     routes,
     origins,
     recovered,
-    recoveryListeners,
+    addRecoveryListener: (refresh: RecoveryListener, dispose: () => void) => {
+      recoveryListeners.set(refresh, dispose);
+      return () => recoveryListeners.delete(refresh);
+    },
     stopWatching: () => {
       stopped = true;
       recoveryListeners.forEach((stop) => stop());
@@ -402,6 +413,15 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   mindroomTransports.set(mx, state);
   return state;
 };
+
+export const onDirectOriginRecovery = (
+  mx: MatrixClient,
+  refresh: RecoveryListener,
+  dispose: () => void
+) => clientMindroomTransports(mx).addRecoveryListener(refresh, dispose);
+
+export const notifyDirectOriginRecovered = (mx: MatrixClient, origin: string) =>
+  mindroomTransports.get(mx)?.recovered(origin);
 
 export const disposeMindroomTransports = (mx: MatrixClient) => {
   const state = mindroomTransports.get(mx);

@@ -18,6 +18,9 @@ import {
 import { chosenServerComputers, trustedServerOrigins } from './agentServer';
 import { resolveComputerApiUrl } from './api';
 
+export const currentChosenServerComputers = () =>
+  chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig());
+
 /** Legacy device-wide key, migrated only to the sole stored account. */
 export const COMPUTER_SERVICE_STORAGE_KEY = 'mindroomComputerService.v1';
 
@@ -137,11 +140,7 @@ const createPreferenceStore = (userId: string) => {
         const previous = readCurrent(get(preferenceAtom)).value;
         if (!setStorageItemSafe(storage, key, JSON.stringify(next))) return false;
         if (previous?.startsWith('https:') && previous !== next) {
-          const computers = chosenServerComputers(
-            getClientConfig(),
-            getAuthoritativeClientConfig()
-          );
-          if (!trustedServerOrigins(computers)?.has(previous))
+          if (!trustedServerOrigins(currentChosenServerComputers())?.has(previous))
             removeStorageItemSafe(storage, matrixDevicePinsStorageKey(userId, previous));
         }
         checkedRaw = readStored();

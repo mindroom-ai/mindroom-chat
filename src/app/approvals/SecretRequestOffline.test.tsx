@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ConnectionError, MatrixError, MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../threads/open/test-utils/deferred';
-import { clientSessions } from '../computer/clientSessions';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
@@ -229,34 +228,36 @@ it.each([4097, 3800])(
   }
 );
 
-it('keeps the field and permits a manual retry after an explicit homeserver rate limit', async () => {
-  const net = network();
-  const t = setup();
-  const request = keyRequest();
-  render(view(t, request));
-  await warmed();
-  net.link.offline = true;
-  t.put
-    .mockImplementationOnce(t.matrix)
-    .mockResolvedValueOnce(
+it.each([1, 2])(
+  'permits a manual retry after an explicit homeserver rate limit on PUT %i',
+  async (put) => {
+    const net = network();
+    const t = setup();
+    const request = keyRequest();
+    render(view(t, request));
+    await warmed();
+    net.link.offline = true;
+    if (put === 2) t.put.mockImplementationOnce(t.matrix);
+    t.put.mockResolvedValueOnce(
       Response.json({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, { status: 429 })
     );
 
-  await answerCard('Save');
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    'Too many requests. Wait a moment and try again.'
-  );
-  expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
-  expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
-  expect(t.put).toHaveBeenCalledTimes(2);
-  expect(net.post).not.toHaveBeenCalled();
+    await answerCard('Save');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Too many requests. Wait a moment and try again.'
+    );
+    expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
+    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+    expect(t.put).toHaveBeenCalledTimes(put);
+    expect(net.post).not.toHaveBeenCalled();
 
-  // Once the homeserver accepts writes again, the next click is a fresh attempt.
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await screen.findByText('Saved, waiting for the agent');
-  expect(t.put).toHaveBeenCalledTimes(4);
-  expect(net.post).not.toHaveBeenCalled();
-});
+    // Once the homeserver accepts writes again, the next click is a fresh attempt.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved, waiting for the agent');
+    expect(t.put).toHaveBeenCalledTimes(put + 2);
+    expect(net.post).not.toHaveBeenCalled();
+  }
+);
 
 it.each([
   'direct refusal',
@@ -299,56 +300,6 @@ it.each([
   expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 2 : 0);
   expect(net.post).toHaveBeenCalledTimes(net.link.offline ? 0 : 1);
   expect(screen.queryByText('Saved, waiting for the agent')).toBeNull();
-});
-
-it.each([502, 503, 504, 'timeout'])(
-  'does not retry an attempted direct POST after %s',
-  async (result) => {
-    const net = network();
-    const t = setup();
-    render(view(t, keyRequest()));
-    await warmed();
-    const save = screen.getByRole('button', { name: 'Save' });
-    fireEvent.input(screen.getByRole('textbox'), { target: { value: SAMPLE } });
-    await waitFor(() => expect(save).toHaveProperty('disabled', false));
-    if (typeof result === 'number')
-      net.post.mockResolvedValue(new Response(null, { status: result }));
-    else {
-      net.post.mockImplementation(() => new Promise(() => undefined));
-      vi.useFakeTimers();
-    }
-    fireEvent.click(save);
-    if (result === 'timeout') {
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      expect(net.post).toHaveBeenCalledTimes(1);
-      await act(() => vi.advanceTimersByTimeAsync(30_000));
-      vi.useRealTimers();
-    }
-    expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
-    expect(screen.getByRole('textbox')).toHaveProperty('value', '');
-    fireEvent.click(save);
-    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-    expect(net.post).toHaveBeenCalledTimes(1);
-    expect(t.put).not.toHaveBeenCalled();
-  }
-);
-
-it('does not resend an unauthorized direct POST, but allows a manual retry', async () => {
-  const net = network();
-  const t = setup();
-  render(view(t, temporaryRequest()));
-  await warmed();
-  net.post.mockResolvedValueOnce(new Response(null, { status: 401 }));
-  await answerCard('Send');
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    "The server couldn't complete this request."
-  );
-  expect(net.post).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  await screen.findByText('Sent, waiting for the agent');
-  expect(net.post).toHaveBeenCalledTimes(2);
-  expect(t.put).not.toHaveBeenCalled();
 });
 
 it.each(['direct', 'matrix'] as const)(
@@ -398,60 +349,37 @@ it.each(['direct', 'matrix'] as const)(
   }
 );
 
-it.each([
-  'exchange gateway',
-  'exchange offline',
-  'exchange 401',
-  'exchange 403',
-  'exchange malformed',
-  'exchange cancelled',
-  'OpenID offline',
-  'OpenID 403',
-  'OpenID 429',
-])(
-  'uses pins after a healthy probe only for connectivity failures before the POST: %s',
-  async (failure) => {
+it.each(['probe', 'POST'])(
+  'observes the same attempt when remounted during the %s',
+  async (step) => {
     const net = network();
-    const first = render(view(setup()));
-    await warmed();
-    first.unmount();
     const t = setup();
-    if (failure === 'exchange gateway')
-      net.exchange.mockResolvedValue(new Response(null, { status: 503 }));
-    else if (failure === 'exchange offline')
-      net.exchange.mockRejectedValue(new TypeError('Network offline'));
-    else if (failure === 'exchange malformed') net.exchange.mockResolvedValue(Response.json({}));
-    else if (failure === 'exchange cancelled')
-      net.exchange.mockImplementation(() => new Promise(() => undefined));
-    else if (failure === 'OpenID offline')
-      vi.mocked(t.mx.http.authedRequest).mockRejectedValue(new ConnectionError('Network offline'));
-    else if (failure === 'OpenID 403' || failure === 'OpenID 429')
-      vi.mocked(t.mx.http.authedRequest).mockRejectedValue(
-        failure === 'OpenID 403'
-          ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
-          : new MatrixError({ errcode: 'M_LIMIT_EXCEEDED' }, 429)
-      );
-    else
-      net.exchange.mockResolvedValue(
-        new Response(null, { status: failure === 'exchange 401' ? 401 : 403 })
-      );
+    const request = keyRequest();
+    const card = render(view(t, request));
+    await warmed();
+    const resume = deferred<Response>();
+    if (step === 'probe') net.post.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const stalled = step === 'probe' ? net.health : net.post;
+    stalled.mockReturnValueOnce(resume.promise);
+    await answerCard('Decline');
+    await waitFor(() => expect(stalled).toHaveBeenCalledOnce());
+    card.rerender(view(t));
+    card.rerender(view(t, request));
 
-    render(view(t, keyRequest(), undefined, false));
-    await answerCard('Save');
-    if (failure === 'exchange cancelled') {
-      await waitFor(() => expect(net.exchange).toHaveBeenCalledTimes(2));
-      await act(async () => clientSessions(t.mx, ORIGIN).abortPendingSignIn());
-    }
-    if (['exchange gateway', 'exchange offline', 'OpenID offline'].includes(failure)) {
-      await screen.findByText('Saved, waiting for the agent');
-      expect(t.put).toHaveBeenCalledTimes(2);
-    } else {
-      await screen.findByRole('alert');
-      expect(t.put).not.toHaveBeenCalled();
-      expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
-    }
+    const decline = screen.getByRole('button', { name: 'Decline' });
+    expect(decline.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(decline);
+    await act(async () =>
+      resume.resolve(new Response(null, { status: step === 'probe' ? 200 : 401 }))
+    );
+    expect(net.post).toHaveBeenCalledOnce();
     expect(net.health).toHaveBeenCalledOnce();
-    expect(net.post).not.toHaveBeenCalled();
+    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+    expect(decline.hasAttribute('aria-disabled')).toBe(false);
+    fireEvent.click(decline);
+    await screen.findByText('Declined, waiting for the agent');
+    expect(net.post).toHaveBeenCalledTimes(2);
+    expect(t.put).not.toHaveBeenCalled();
   }
 );
 

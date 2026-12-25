@@ -2,8 +2,6 @@ import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
-  getAuthoritativeClientConfig,
-  getClientConfig,
   useAuthoritativeClientConfig,
   useClientConfig,
   type ClientConfig,
@@ -17,6 +15,7 @@ import {
   type AgentServer,
 } from './agentServer';
 import {
+  currentChosenServerComputers,
   getComputerServicePreferenceAtom,
   loadComputerServicePreference,
 } from './computerServiceSettings';
@@ -102,7 +101,7 @@ export const useAgentMindroomServer = (
         : undefined;
     return (
       agentOrigin(
-        chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig()),
+        currentChosenServerComputers(),
         loadComputerServicePreference(userId),
         published,
         'chosen'

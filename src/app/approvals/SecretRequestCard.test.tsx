@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getDefaultStore } from 'jotai';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
@@ -547,6 +548,32 @@ describe('SecretRequestCard', () => {
     });
   });
 
+  const expectAnswerPost = (body: object) =>
+    expect(env.send).toHaveBeenCalledExactlyOnceWith(
+      PATH,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: expect.any(AbortSignal),
+      },
+      undefined,
+      expect.any(Function),
+      { retryUnauthorized: false, beforeDispatch: expect.any(Function) }
+    );
+
+  const pauseAnswerPost = () => {
+    const response = deferred<Response>();
+    env.send.mockImplementation((...args: Parameters<ClientSessions['send']>) => {
+      args[4]?.beforeDispatch?.();
+      return response.promise;
+    });
+    return async (value: Response) => {
+      response.resolve(value);
+      await settle();
+    };
+  };
+
   it('saves the typed key with Enter', async () => {
     env.send.mockResolvedValue(answer(204));
     render();
@@ -554,20 +581,7 @@ describe('SecretRequestCard', () => {
 
     await pressEnter();
 
-    expect(env.send).toHaveBeenCalledTimes(1);
-    expect(env.send).toHaveBeenCalledWith(
-      PATH,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret: 'ghp_secret' }),
-        redirect: 'error',
-        signal: expect.any(AbortSignal),
-      },
-      expect.any(Function),
-      expect.any(Function),
-      expect.objectContaining({ awaitingResponse: expect.any(Function) })
-    );
+    expectAnswerPost({ secret: 'ghp_secret' });
   });
 
   it('declines without a key', async () => {
@@ -576,37 +590,19 @@ describe('SecretRequestCard', () => {
 
     await act(async () => button('Decline')?.click());
 
-    expect(env.send).toHaveBeenCalledWith(
-      PATH,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decline: true }),
-        redirect: 'error',
-        signal: expect.any(AbortSignal),
-      },
-      expect.any(Function),
-      expect.any(Function),
-      expect.objectContaining({ awaitingResponse: expect.any(Function) })
-    );
+    expectAnswerPost({ decline: true });
     await settle();
     expect(status()?.textContent).toBe('Declined, waiting for the agent');
   });
 
   it('sends once when Save is pressed twice before the answer', async () => {
-    let resolve!: (response: Response) => void;
-    env.send.mockReturnValue(
-      new Promise<Response>((done) => {
-        resolve = done;
-      })
-    );
+    const respond = pauseAnswerPost();
     render();
     type('ghp_secret');
 
     await pressEnter();
     await pressEnter();
-    resolve(answer(204));
-    await settle();
+    await respond(answer(204));
 
     expect(env.send).toHaveBeenCalledTimes(1);
   });
@@ -642,20 +638,6 @@ describe('SecretRequestCard', () => {
   });
 
   describe('focus', () => {
-    /** A response the test answers when it likes, as a slow server does. */
-    const deferred = () => {
-      let resolve!: (response: Response) => void;
-      env.send.mockReturnValue(
-        new Promise<Response>((done) => {
-          resolve = done;
-        })
-      );
-      return async (response: Response) => {
-        resolve(response);
-        await settle();
-      };
-    };
-
     /** A key press on a focused button: a click with no pointer (`detail` 0). */
     const pressKeyOn = async (label: string) => {
       const target = button(label);
@@ -672,7 +654,7 @@ describe('SecretRequestCard', () => {
     ] as const)(
       'keeps keyboard focus on %s while busy, then gives it to the folded row through the edit',
       async (label, waiting, final) => {
-        const respond = deferred();
+        const respond = pauseAnswerPost();
         const focus = vi.spyOn(HTMLElement.prototype, 'focus');
         const value = request();
         render(value);
@@ -695,7 +677,7 @@ describe('SecretRequestCard', () => {
     );
 
     it('ignores a click on a busy button', async () => {
-      deferred();
+      pauseAnswerPost();
       render();
       type('ghp_secret');
 
@@ -707,7 +689,7 @@ describe('SecretRequestCard', () => {
     });
 
     it('gives keyboard focus to the folded row when the agent edit comes before the response', async () => {
-      const respond = deferred();
+      const respond = pauseAnswerPost();
       const value = request();
       render(value);
       type('ghp_secret');
@@ -780,7 +762,7 @@ describe('SecretRequestCard', () => {
     });
 
     it('leaves keyboard focus on Save but locks a write the gateway did not confirm', async () => {
-      const respond = deferred();
+      const respond = pauseAnswerPost();
       render();
       type('ghp_secret');
 
@@ -794,7 +776,7 @@ describe('SecretRequestCard', () => {
     });
 
     it('leaves focus where the person moved it during the request', async () => {
-      const respond = deferred();
+      const respond = pauseAnswerPost();
       const composer = document.createElement('textarea');
       document.body.append(composer);
       render();

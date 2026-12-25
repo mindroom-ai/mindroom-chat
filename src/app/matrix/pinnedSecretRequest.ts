@@ -10,12 +10,14 @@ import {
   cannotReachPeer,
   dispatchHttpRequest,
   encryptHttpToDevice,
+  pinnedRateLimitError,
   waitForHttpReply,
   withinHelloWindow,
 } from './matrixHttpPeer';
 import {
   correlation,
   ERROR_CODES,
+  handlerMayHaveRun,
   HTTP_HELLO_REQUEST_TYPE,
   HTTP_HELLO_RESPONSE_TYPE,
   parseHelloRequest,
@@ -27,7 +29,7 @@ import { secretRequestPath } from './protocol/secretRequest';
 import {
   joinedModelCandidates,
   matchesLiveDevicePin,
-  runtimeIdentityId,
+  modelRuntime,
   type MatrixDevicePin,
 } from './runtimeDeviceTrust';
 import { sendEncryptedToDeviceOnce } from './runtimeToDeviceTransport';
@@ -74,13 +76,7 @@ export const sendPinnedSecretRequest = async (
     }
     if (!selected) throw cannotReachPeer();
     const pin = selected;
-    const { device_id: deviceId, curve25519: curveKey } = pin;
-    const runtime = {
-      id: runtimeIdentityId(agentUserId, deviceId, curveKey),
-      userId: agentUserId,
-      deviceId,
-      curveKey,
-    };
+    const runtime = modelRuntime(agentUserId, pin.device_id, pin.curve25519);
     const { response: hello } = await waitForHttpReply(
       mx,
       HTTP_HELLO_RESPONSE_TYPE,
@@ -98,7 +94,11 @@ export const sendPinnedSecretRequest = async (
           true
         );
         if (!(await check(signal, pin))) throw cannotReachPeer();
-        await sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal);
+        await sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal).catch(
+          (error: unknown) => {
+            throw pinnedRateLimitError(error) ?? error;
+          }
+        );
       }
     );
     return { runtime, hello, clockOffset: hello.server_time_ms - Date.now(), pin };
@@ -145,8 +145,7 @@ export const sendPinnedSecretRequest = async (
     if (response.media) throw cannotReachPeer();
     if (response.error) {
       const { code } = response.error;
-      if (!['timeout', 'body_too_large', 'mxc_upload_failed', 'internal_error'].includes(code))
-        dispatched = false;
+      if (!handlerMayHaveRun(code)) dispatched = false;
       throw new MindroomServerError(
         'The Matrix HTTP peer refused the answer.',
         ERROR_CODES[code][0]

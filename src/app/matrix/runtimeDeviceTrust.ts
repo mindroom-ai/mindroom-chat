@@ -32,6 +32,13 @@ export const parseOlmToDeviceResponse = <T>(
 export const runtimeIdentityId = (userId: string, deviceId: string, curveKey: string): string =>
   JSON.stringify([userId, deviceId, curveKey]);
 
+export const modelRuntime = (userId: string, deviceId: string, curveKey: string): ModelRuntime => ({
+  id: runtimeIdentityId(userId, deviceId, curveKey),
+  userId,
+  deviceId,
+  curveKey,
+});
+
 export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefined => {
   if (!isRecord(record)) return undefined;
   const { userId, deviceId, curveKey } = record;
@@ -39,7 +46,7 @@ export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefin
     return undefined;
   if (!userId.startsWith('@') || userId.length > 1024) return undefined;
   if (!deviceId || deviceId.length > 255 || !curveKey || curveKey.length > 1024) return undefined;
-  return { id: runtimeIdentityId(userId, deviceId, curveKey), userId, deviceId, curveKey };
+  return modelRuntime(userId, deviceId, curveKey);
 };
 
 export const joinedModelCandidates = (mx: MatrixClient, room: Room): string[] => {
@@ -79,12 +86,7 @@ export const signedModelDevices = async (
         !(await deviceSignedByOwner(crypto, userId, deviceId))
       )
         continue;
-      devices.push({
-        id: runtimeIdentityId(userId, deviceId, curveKey),
-        userId,
-        deviceId,
-        curveKey,
-      });
+      devices.push(modelRuntime(userId, deviceId, curveKey));
       if (devices.length > 256) {
         // Hiding the model button on this cap was silent; say why (stale agent devices pile up).
         const agents = users.join(', ');

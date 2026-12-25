@@ -16,7 +16,7 @@ import {
 } from '../matrix/protocol/secretRequest';
 import {
   clearSecretAnswerUnconfirmed,
-  isSecretAnswerUnconfirmed,
+  useSecretAnswerPendingState,
 } from '../computer/sendSecretRequestAnswer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
 import { IsolatedText, isolateInSentence, ownDirectionBlock } from '../ui/directional';
@@ -28,7 +28,6 @@ import * as sectionCss from './ThreadApprovals.css';
 import * as css from './SecretRequestCard.css';
 
 const MINUTE_MS = 60_000;
-type ConfirmedAnswer = Exclude<Answer, 'sending' | 'unconfirmed'>;
 
 type Chip = SecretRequestStatus | 'waitingForYou';
 
@@ -40,17 +39,11 @@ const CHIP_KEYS = {
   expired: 'mindroomUi.messages.secretRequestCard.status.expired',
 } as const satisfies Record<Chip, string>;
 
-const ANSWER_STATUSES = {
-  saved: 'saved',
-  declined: 'declined',
-  inactive: 'expired',
-} as const satisfies Record<ConfirmedAnswer, SecretRequestStatus>;
-
 const ANSWER_KEYS = {
   saved: 'mindroomUi.messages.secretRequestCard.savedWaiting',
   declined: 'mindroomUi.messages.secretRequestCard.declinedWaiting',
   inactive: 'mindroomUi.messages.secretRequestCard.noLongerActive',
-} as const satisfies Record<ConfirmedAnswer, string>;
+} as const satisfies Record<Answer, string>;
 
 const KEPT_KEYS = {
   memory: 'mindroomUi.messages.secretRequestCard.temporary.kept.memory',
@@ -264,7 +257,8 @@ export function SecretRequestCard({
   const summary = useRef<HTMLElement>(null);
   const detailsRevealRef = useDetailsRevealOnOpen();
   const glassRef = useGlassHighlight<HTMLDivElement>(card);
-  const viewerId = useMatrixClient().getUserId();
+  const mx = useMatrixClient();
+  const viewerId = mx.getUserId();
   const room = useApprovalRoom(roomId);
   const [clockTick, setClockTick] = useState(0);
   const keyboardAnswer = useRef(false);
@@ -273,27 +267,24 @@ export function SecretRequestCard({
   const isRequester = request.requesterId === viewerId && !readOnly;
   // The agent's edit decides; until it comes, an answer the server took holds whatever the clock says.
   const waitingForEdit = request.status === 'pending';
-  const [answer, setAnswer] = useState<Answer | undefined>(() =>
-    isRequester &&
-    viewerId &&
-    waitingForEdit &&
-    isSecretAnswerUnconfirmed(viewerId, roomId, request.requestId)
-      ? 'unconfirmed'
-      : undefined
+  const [confirmed, setConfirmed] = useState<Answer>();
+  const pendingState = useSecretAnswerPendingState(
+    mx,
+    isRequester && waitingForEdit ? viewerId : null,
+    roomId,
+    request.requestId
   );
   useEffect(() => {
     if (!waitingForEdit && isRequester && viewerId)
       clearSecretAnswerUnconfirmed(viewerId, roomId, request.requestId);
   }, [waitingForEdit, isRequester, viewerId, roomId, request.requestId]);
-  const uncertain = answer === 'unconfirmed';
-  const confirmed = answer === 'sending' || uncertain ? undefined : answer;
+  const sending = pendingState === 'sending';
+  const uncertain = pendingState === 'unconfirmed';
   const status: SecretRequestStatus = !waitingForEdit
     ? request.status
-    : confirmed
-      ? ANSWER_STATUSES[confirmed]
-      : answer
-        ? 'pending'
-        : effectiveSecretRequestStatus(request, now);
+    : confirmed === 'inactive'
+      ? 'expired'
+      : (confirmed ?? (pendingState ? 'pending' : effectiveSecretRequestStatus(request, now)));
   const open = status === 'pending';
   const chip: Chip = open && isRequester && !uncertain ? 'waitingForYou' : status;
   const timeLeft =
@@ -374,8 +365,7 @@ export function SecretRequestCard({
       <SecretRequestChip chip={chip} temporary={!!temporary} />
     </>
   );
-  // What `details` shows of a card that is done: its reason, a temporary secret's variable and
-  // keep, or a key's hosts. A card with none of them has nothing to fold.
+  // A done card with no reason, variable or hosts has nothing to fold.
   const foldable = Boolean(request.reason) || temporary !== undefined || hosts.length > 0;
   const details = (
     <>
@@ -407,10 +397,10 @@ export function SecretRequestCard({
           {timeLeft && t('mindroomUi.messages.threadApprovalControls.expires', { time: timeLeft })}
         </Text>
       )}
-      {open && request.kind === 'key' && request.replaces && (
+      {request.kind === 'key' && request.replaces && (
         <Text size="T200">{t('mindroomUi.messages.secretRequestCard.replaces')}</Text>
       )}
-      {open && !isRequester && (
+      {!isRequester && (
         <Text size="T200">
           <IsolatedText
             text={t('mindroomUi.messages.secretRequestCard.waitingFor', {
@@ -419,19 +409,20 @@ export function SecretRequestCard({
           />
         </Text>
       )}
-      {open && newService && <NewService service={newService} />}
-      {open && isRequester && newService === null && (
+      {newService && <NewService service={newService} />}
+      {isRequester && newService === null && (
         <Text size="T200">{t('mindroomUi.messages.secretRequestCard.newService.unreadable')}</Text>
       )}
-      {formShown && (
+      {isRequester && (
         <SecretRequestAnswer
           key={request.requestId}
           request={request}
           roomId={roomId}
           agentUserId={agentUserId}
           keyboardAnswer={keyboardAnswer}
-          answer={answer}
-          onAnswer={setAnswer}
+          sending={sending}
+          uncertain={uncertain}
+          onAnswer={setConfirmed}
         />
       )}
     </>

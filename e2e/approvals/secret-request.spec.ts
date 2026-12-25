@@ -206,13 +206,14 @@ const routeSignIn = async (
   context: BrowserContext,
   requester: DisposableUser,
   sessionToken: string,
-  signIns: unknown[] = []
+  observe?: (documentUrl: string, readBody: () => unknown) => void
 ) => {
   await context.route(`${MINDROOM_API}/api/client-sessions/health`, (route) =>
     route.fulfill({ status: 200, headers: CORS, json: { status: 'ok', service: 'mindroom' } })
   );
   await context.route(`${MINDROOM_API}/api/client-sessions`, async (route) => {
-    signIns.push(route.request().postDataJSON() as unknown);
+    const request = route.request();
+    observe?.(request.frame().url(), () => request.postDataJSON() as unknown);
     await route.fulfill({
       headers: CORS,
       json: {
@@ -249,10 +250,19 @@ test('the requester saves a key to the MindRoom server only, and another member 
   const { requester, other, agent, room, requestId, cardId, answerUrl } = await seedCard(true);
   if (!other) throw new Error('no other member');
 
-  // The page answers for the MindRoom server: one sign-in, then the request's route.
-  const signIns: unknown[] = [];
+  // Login lands on /home before openThread loads the thread in a fresh document.
+  const threadSignInChecks: boolean[] = [];
   const answers: { url: string; body: string | null; authorization?: string }[] = [];
-  await routeSignIn(context, requester, sessionToken, signIns);
+  await routeSignIn(context, requester, sessionToken, (documentUrl, readBody) => {
+    if (new URL(documentUrl).searchParams.get('threadId') !== room.rootId) return;
+    try {
+      const body = readBody() as { openid_token?: { access_token?: unknown } } | null;
+      const token = body?.openid_token?.access_token;
+      threadSignInChecks.push(typeof token === 'string' && token.length > 0);
+    } catch {
+      threadSignInChecks.push(false);
+    }
+  });
   await context.route(answerUrl, async (route) => {
     const request = route.request();
     answers.push({
@@ -302,8 +312,7 @@ test('the requester saves a key to the MindRoom server only, and another member 
   await expect(card.getByRole('status')).toHaveText('Saved, waiting for the agent');
   await expect(card.locator('input')).toHaveCount(0);
 
-  expect(signIns).toHaveLength(1);
-  expect(signIns[0]).toMatchObject({ openid_token: { access_token: expect.any(String) } });
+  expect(threadSignInChecks).toEqual([true]);
   expect(answers).toHaveLength(1);
   expect(answers[0]?.url).toBe(answerUrl);
   expect(JSON.parse(answers[0]?.body ?? 'null')).toEqual({ secret: key });

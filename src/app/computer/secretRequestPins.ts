@@ -2,8 +2,6 @@ import { useEffect } from 'react';
 import { useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
-  getAuthoritativeClientConfig,
-  getClientConfig,
   useAuthoritativeClientConfig,
   useClientConfig,
   type ClientConfig,
@@ -29,10 +27,11 @@ import {
 import { chosenServerComputers, trustedServerOrigins } from './agentServer';
 import { clientSessions } from './clientSessions';
 import {
+  currentChosenServerComputers,
   loadComputerServicePreference,
   getComputerServicePreferenceAtom,
 } from './computerServiceSettings';
-import { clientMindroomTransports } from './mindroomTransportLifecycle';
+import { onDirectOriginRecovery } from './mindroomTransportLifecycle';
 
 const PIN_PATH = '/api/client-sessions/matrix-devices';
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -107,18 +106,14 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
   const isCurrent = () =>
     !stop.aborted &&
     !isClientDeactivated(mx) &&
-    chosenHttpsOrigins(
-      chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig()),
-      loadComputerServicePreference(viewer)
-    ).has(origin);
+    chosenHttpsOrigins(currentChosenServerComputers(), loadComputerServicePreference(viewer)).has(
+      origin
+    );
   const allowed = () => !signal.aborted && isCurrent();
   const storage = getSafeLocalStorage();
   const key = matrixDevicePinsStorageKey(viewer, origin);
-  if (!allowed()) {
-    deadline.stop();
-    return;
-  }
   try {
+    if (!allowed()) return;
     const response = await clientSessions(mx, origin).send(
       PIN_PATH,
       { method: 'GET', redirect: 'error', signal },
@@ -191,16 +186,14 @@ export function SecretRequestPinsFeature() {
         });
       }
     };
-    const { recoveryListeners } = clientMindroomTransports(mx);
     const unregister = onClientDeactivate(mx, dispose);
-    const recover = (origin?: string) => refresh(origin, true);
-    recoveryListeners.set(recover, dispose);
+    const stopWatching = onDirectOriginRecovery(mx, (origin) => refresh(origin, true), dispose);
     // Revoke pending reads on the Settings write itself, not on the next React render.
     const unsubscribe = store.sub(getComputerServicePreferenceAtom(viewer), () => refresh());
     refresh();
     return () => {
       dispose();
-      recoveryListeners.delete(recover);
+      stopWatching();
       unregister();
       unsubscribe();
     };

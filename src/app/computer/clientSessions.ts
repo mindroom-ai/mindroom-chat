@@ -17,20 +17,12 @@ const SESSIONS_PATH = '/api/client-sessions';
 const SESSION_RENEW_MARGIN_MS = 60_000;
 /** Signing in (the token and the exchange) gives up after this long; the next request tries again. */
 const SIGN_IN_TIMEOUT_MS = 15_000;
-const SIGN_IN_TIMED_OUT = Symbol('client session deadline');
 /** Sign-out waits this long at most for what must reach the server before it ends the session. */
 const LAST_REQUESTS_WAIT_MS = 3_000;
 /** A websocket offers this subprotocol, and this one followed by `.<session token>`. */
 const SESSION_PROTOCOL = 'mindroom-session';
 /** A websocket closes with this code once its session ends. */
 const SESSION_ENDED = 4401;
-
-/** A transport failure or deadline, not merely a status-0 error. */
-export class ClientSessionConnectivityError extends MindroomServerError {
-  constructor(message: string) {
-    super(message, 0);
-  }
-}
 
 /**
  * A homeserver that could not be asked, or failed (also with a proxy's page that is not JSON), may
@@ -39,9 +31,8 @@ export class ClientSessionConnectivityError extends MindroomServerError {
  */
 export const tokenError = (error: unknown): MindroomServerError => {
   if (error instanceof MindroomServerError) return error;
-  if (error instanceof ConnectionError)
-    return new ClientSessionConnectivityError('The homeserver could not give a sign-in token.');
-  if (error instanceof HTTPError) return noAnswer('The homeserver could not give a sign-in token.');
+  if (error instanceof ConnectionError || error instanceof HTTPError)
+    return noAnswer('The homeserver could not give a sign-in token.');
   return new MindroomServerError('The homeserver will not sign in to MindRoom.', 403);
 };
 
@@ -123,7 +114,7 @@ export class ClientSessions {
       );
     } catch (error) {
       if (init.signal?.aborted || isMindroomAbort(error)) throw cancelled();
-      throw new ClientSessionConnectivityError('MindRoom could not be reached.');
+      throw noAnswer('MindRoom could not be reached.');
     }
   }
 
@@ -142,15 +133,12 @@ export class ClientSessions {
     onRefusal: (status: number) => void,
     authorize: DispatchAuthority
   ): Promise<ClientSession> {
-    const timer = setTimeout(() => stop.abort(SIGN_IN_TIMED_OUT), SIGN_IN_TIMEOUT_MS);
+    const timer = setTimeout(() => stop.abort(), SIGN_IN_TIMEOUT_MS);
     try {
       return await this.exchange(stop.signal, onRefusal, authorize);
     } catch (error) {
-      if (stop.signal.aborted && isMindroomAbort(error)) {
-        if (stop.signal.reason === SIGN_IN_TIMED_OUT)
-          throw new ClientSessionConnectivityError('MindRoom sign-in timed out.');
-        throw noAnswer('MindRoom sign-in cancelled.');
-      }
+      if (stop.signal.aborted && isMindroomAbort(error))
+        throw noAnswer('MindRoom sign-in timed out.');
       throw error;
     } finally {
       clearTimeout(timer);
@@ -250,7 +238,7 @@ export class ClientSessions {
 
   /**
    * Sends `path`, such as `/api/plugins`, with the session as bearer and resolves with the answer.
-   * A refused session signs in again and sends once more. Rejects with `MindroomServerError` when
+   * By default a refused session signs in again and sends once more. Rejects with `MindroomServerError` when
    * there is no answer or the sign-in fails, and with a `TypeError` before sending anything when
    * `path` leads to another origin.
    */
@@ -259,7 +247,7 @@ export class ClientSessions {
     init: RequestInit = {},
     onSignInFailure?: () => void,
     authorize?: DispatchAuthority,
-    policy?: { retryUnauthorized?: boolean; awaitingResponse?: (waiting: boolean) => void }
+    policy?: { retryUnauthorized?: boolean; beforeDispatch?: () => void }
   ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
@@ -274,9 +262,9 @@ export class ClientSessions {
       }
       if (init.signal?.aborted) throw cancelled();
       assertDispatchAuthorized(authorize);
+      policy?.beforeDispatch?.();
       let response: Response;
       try {
-        policy?.awaitingResponse?.(true);
         response = await this.fetch(url, {
           ...init,
           ...(authorize ? { redirect: 'error' } : {}),
@@ -286,7 +274,6 @@ export class ClientSessions {
         if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
         throw error;
       }
-      policy?.awaitingResponse?.(false);
       if (response.status !== 401 || attempt > 0) return response;
       this.forget(session);
       if (policy?.retryUnauthorized === false) return response;

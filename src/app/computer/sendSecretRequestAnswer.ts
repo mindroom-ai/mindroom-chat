@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import {
@@ -15,14 +16,11 @@ import {
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
-import {
-  ClientSessionConnectivityError,
-  clientSessions,
-  type ClientSessions,
-} from './clientSessions';
+import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   CLIENT_SESSION_HEALTH_PATH,
   isGatewayError,
+  notifyDirectOriginRecovered,
   PROBE_TIMEOUT_MS,
 } from './mindroomTransportLifecycle';
 import { readSecretRequestPins } from './secretRequestPins';
@@ -31,20 +29,22 @@ import { readSecretRequestPins } from './secretRequestPins';
 const directReachable = async (sessions: ClientSessions, stop: AbortSignal) => {
   const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
   try {
-    // An old deployment may not have the health route. A response still proves we can reach it.
-    // A redirect counts as reachable, but never follow it, either here or on the write.
+    // An old deployment may not have the health route, so the probe need not return 200.
     const response = await sessions.probe(CLIENT_SESSION_HEALTH_PATH, {
       method: 'GET',
       redirect: 'manual',
       signal: deadline.signal,
     });
     void response.body?.cancel().catch(() => undefined);
-    if (response.status === 401 || response.status === 403)
-      throw new MindroomServerError('MindRoom refused direct access.', response.status);
-    return !isGatewayError(response.status);
+    const { status } = response;
+    if (response.type === 'opaqueredirect' || (status >= 300 && status < 400))
+      throw new MindroomServerError('MindRoom redirected the reachability check.', 403);
+    if (status === 401 || status === 403)
+      throw new MindroomServerError('MindRoom refused direct access.', status);
+    return !isGatewayError(status);
   } catch (error) {
     stop.throwIfAborted();
-    if (deadline.expired() || error instanceof ClientSessionConnectivityError) return false;
+    if (error instanceof MindroomServerError && error.status === 0) return false;
     throw error;
   } finally {
     deadline.stop();
@@ -62,17 +62,51 @@ export class SecretRequestPinsMissingError extends MindroomServerError {
   }
 }
 
-export const isSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
-  getStorageItemSafe(
-    getSafeLocalStorage(),
-    secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId))
-  ) !== null;
+const pendingKey = (viewer: string, roomId: string, requestId: string) =>
+  secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId));
+const hasMarker = (key: string) => getStorageItemSafe(getSafeLocalStorage(), key) !== null;
+const changes = new EventTarget();
+const changed = (key: string) => changes.dispatchEvent(new Event(key));
+const inFlight = new WeakMap<MatrixClient, Set<string>>();
 
-export const clearSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
-  removeStorageItemSafe(
-    getSafeLocalStorage(),
-    secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId))
+export const isSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
+  hasMarker(pendingKey(viewer, roomId, requestId));
+
+export const clearSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) => {
+  const key = pendingKey(viewer, roomId, requestId);
+  if (hasMarker(key) && removeStorageItemSafe(getSafeLocalStorage(), key)) changed(key);
+};
+
+/** A live attempt owns the busy state; only a marker without one means an uncertain outcome. */
+export const useSecretAnswerPendingState = (
+  mx: MatrixClient,
+  viewer: string | null,
+  roomId: string,
+  requestId: string
+) => {
+  const key = viewer && pendingKey(viewer, roomId, requestId);
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (!key) return () => undefined;
+      const onStorage = ({ key: storedKey }: StorageEvent) => {
+        if (storedKey === null || storedKey === key) onChange();
+      };
+      changes.addEventListener(key, onChange);
+      window.addEventListener('storage', onStorage);
+      return () => {
+        changes.removeEventListener(key, onChange);
+        window.removeEventListener('storage', onStorage);
+      };
+    },
+    [key]
   );
+  const snapshot = () => {
+    if (!key) return undefined;
+    if (inFlight.get(mx)?.has(key)) return 'sending';
+    return hasMarker(key) ? 'unconfirmed' : undefined;
+  };
+  return useSyncExternalStore(subscribe, snapshot, () => undefined);
+};
 
 const sendDirect = async (
   sessions: ClientSessions,
@@ -83,8 +117,7 @@ const sendDirect = async (
   beforeDispatch: () => void
 ) => {
   const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
-  let awaitingResponse = false;
-  let signInFailed = false;
+  let dispatched = false;
   try {
     return await sessions.send(
       path,
@@ -92,32 +125,20 @@ const sendDirect = async (
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
-        redirect: 'error',
         signal: deadline.signal,
       },
-      () => {
-        signInFailed = true;
-      },
+      undefined,
       allowed,
       {
         retryUnauthorized: false,
-        awaitingResponse: (waiting) => {
-          if (waiting) beforeDispatch();
-          awaitingResponse = waiting;
+        beforeDispatch: () => {
+          beforeDispatch();
+          dispatched = true;
         },
       }
     );
   } catch (error) {
-    if (awaitingResponse) throw unknownAnswer();
-    // The session exchange is separate from the secret POST and can fail after a healthy probe.
-    if (
-      signInFailed &&
-      sessions.apiUrl.startsWith('https:') &&
-      !signal.aborted &&
-      (error instanceof ClientSessionConnectivityError ||
-        (error instanceof MindroomServerError && isGatewayError(error.status)))
-    )
-      return undefined;
+    if (dispatched) throw unknownAnswer();
     throw error;
   } finally {
     deadline.stop();
@@ -138,24 +159,27 @@ export const sendSecretRequestAnswer = async (
   const viewer = mx.getUserId();
   if (!viewer || viewer !== request.requesterId) throw noAnswer('Not the requester.');
   const storage = getSafeLocalStorage();
-  const key = secretAnswerStorageKey(viewer, path);
-  const checkUnconfirmed = () => {
-    if (getStorageItemSafe(storage, key) !== null) throw unknownAnswer();
-  };
-  checkUnconfirmed();
+  const key = pendingKey(viewer, roomId, request.requestId);
+  const attempts = inFlight.get(mx) ?? new Set<string>();
+  if (attempts.has(key)) throw noAnswer('An answer is already being sent.');
+  if (hasMarker(key)) throw unknownAnswer();
+  inFlight.set(mx, attempts);
+  attempts.add(key);
+  changed(key);
   const deactivate = new AbortController();
   const unregister = onClientDeactivate(mx, () => deactivate.abort());
   const { signal } = deactivate;
   const allowed = () =>
     !signal.aborted && !isClientDeactivated(mx) && request.expiresAt > Date.now() && authorize();
-  let release: (() => void) | undefined;
+  let clearMarker = false;
   const beforeDispatch = () => {
     assertDispatchAuthorized(allowed);
-    checkUnconfirmed();
+    if (hasMarker(key)) throw unknownAnswer();
     // A reload can interrupt the request before any response handler runs.
     if (!setStorageItemSafe(storage, key, '1'))
       throw noAnswer('Could not mark the answer pending.');
-    release = () => removeStorageItemSafe(storage, key);
+    clearMarker = true;
+    changed(key);
   };
   const sendOffline = async () => {
     assertDispatchAuthorized(allowed);
@@ -189,18 +213,20 @@ export const sendSecretRequestAnswer = async (
     const sessions = clientSessions(mx, origin);
     const reachable = await directReachable(sessions, signal);
     assertDispatchAuthorized(allowed);
-    const direct = reachable
+    const response = reachable
       ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
-      : undefined;
-    const response = direct ?? (await sendOffline());
-    if (isGatewayError(response.status) || (response.ok && response.status !== 204))
-      throw unknownAnswer();
+      : await sendOffline();
+    if (response.status >= 500 || (response.ok && response.status !== 204)) throw unknownAnswer();
+    if (reachable && response.status === 204 && origin.startsWith('https:'))
+      notifyDirectOriginRecovered(mx, origin);
     return response;
   } catch (error) {
-    if (error instanceof MindroomServerError && error.outcomeUnknown) release = undefined;
+    if (error instanceof MindroomServerError && error.outcomeUnknown) clearMarker = false;
     throw error;
   } finally {
-    release?.();
+    if (clearMarker) removeStorageItemSafe(storage, key);
     unregister();
+    attempts.delete(key);
+    changed(key);
   }
 };

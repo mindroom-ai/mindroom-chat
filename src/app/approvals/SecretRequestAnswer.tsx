@@ -31,7 +31,7 @@ import * as css from './SecretRequestCard.css';
 const MAX_DETAIL_LENGTH = 300;
 
 /** What the requester's answer did while the card still reads pending, until the agent edits it. */
-export type Answer = 'saved' | 'declined' | 'inactive' | 'sending' | 'unconfirmed';
+export type Answer = 'saved' | 'declined' | 'inactive';
 
 /** The keeps a temporary secret's card offers, the one that stores nothing first. */
 const KEEPS: readonly SecretKeep[] = ['memory', 'disk'];
@@ -61,7 +61,8 @@ export function SecretRequestAnswer({
   roomId,
   agentUserId,
   keyboardAnswer,
-  answer,
+  sending,
+  uncertain,
   onAnswer,
 }: {
   request: SecretRequest;
@@ -72,8 +73,9 @@ export function SecretRequestAnswer({
    * when the form goes away.
    */
   keyboardAnswer: MutableRefObject<boolean>;
-  answer?: Answer;
-  onAnswer: (answer?: Answer) => void;
+  sending: boolean;
+  uncertain: boolean;
+  onAnswer: (answer: Answer) => void;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
@@ -92,14 +94,10 @@ export function SecretRequestAnswer({
   const [hasKey, setHasKey] = useState(false);
   useReportUnsavedAnswer(!unavailable && !declineOnly && hasKey);
   const [visible, setVisible] = useState(false);
-  const sending = answer === 'sending';
-  const uncertain = answer === 'unconfirmed';
-  const [feedback, setError] = useState<string>();
+  const [feedback, setFeedback] = useState<string>();
   const error = uncertain ? t('mindroomUi.messages.secretRequestCard.outcomeUnknown') : feedback;
   const errorId = useId();
   const area = useRef<HTMLDivElement>(null);
-  // A second press before the first answer arrives sends nothing, on a busy button too.
-  const sendingRef = useRef(false);
   // Whether a pointer pressed Save or Decline for the answer about to start; where focus sits says
   // nothing, as Safari and iOS leave it in the field after a tap on Save. Enter in the field clicks
   // Save with no pointer (`detail` 0), as a key on a focused button does.
@@ -121,6 +119,14 @@ export function SecretRequestAnswer({
       }
     };
   }, [keyboardAnswer]);
+
+  // The attempt may have come from another copy of this card or another tab.
+  useLayoutEffect(() => {
+    if (!uncertain || !field.current) return;
+    field.current.value = '';
+    setHasKey(false);
+    setVisible(false);
+  }, [uncertain]);
 
   if (unavailable && uncertain) {
     return (
@@ -172,13 +178,11 @@ export function SecretRequestAnswer({
     const secret = field.current?.value ?? '';
     const byPointer = pointerPress.current;
     pointerPress.current = false;
-    if (pending || !apiUrl || sendingRef.current || uncertain) return;
+    if (!ready || sending || uncertain) return;
     if (!decline && secret.trim() === '') return;
-    sendingRef.current = true;
     keyboardAnswer.current = !byPointer;
-    let result: Answer | undefined;
-    onAnswer('sending');
-    setError(undefined);
+    let confirmed = false;
+    setFeedback(undefined);
     try {
       const response = await sendSecretRequestAnswer(
         mx,
@@ -195,38 +199,25 @@ export function SecretRequestAnswer({
         (await readDetail(response)) === 'This request is no longer active.';
       if (response.status === 204 || inactive) {
         if (field.current) field.current.value = '';
-        result = inactive ? 'inactive' : decline ? 'declined' : 'saved';
+        confirmed = true;
+        onAnswer(inactive ? 'inactive' : decline ? 'declined' : 'saved');
         return;
       }
       const detail =
         response.status === 403 || response.status === 422 ? await readDetail(response) : undefined;
-      setError(
-        detail ?? t(response.status >= 500 ? 'errors.serverProblem' : 'errors.serverRefused')
-      );
+      setFeedback(detail ?? t('errors.serverRefused'));
     } catch (caught) {
-      if (caught instanceof MindroomServerError && caught.outcomeUnknown) {
-        if (field.current) field.current.value = '';
-        setHasKey(false);
-        setVisible(false);
-        result = 'unconfirmed';
-      } else if (caught instanceof SecretRequestPinsMissingError) {
-        setError(t('mindroomUi.messages.secretRequestCard.connectOnce'));
-      } else if (caught instanceof MindroomServerError && caught.status === 429) {
-        setError(t('errors.rateLimited'));
-      } else {
-        setError(
-          caught instanceof MindroomServerError && caught.status === 413
-            ? t('mindroomUi.messages.secretRequestCard.tooLargeOffline')
-            : caught instanceof MindroomServerError && caught.status === 0
-              ? t('errors.noConnection')
-              : t('mindroomUi.messages.secretRequestCard.unavailable')
-        );
-      }
+      const serverError = caught instanceof MindroomServerError ? caught : undefined;
+      if (serverError?.outcomeUnknown) return;
+      if (caught instanceof SecretRequestPinsMissingError)
+        setFeedback(t('mindroomUi.messages.secretRequestCard.connectOnce'));
+      else if (serverError?.status === 429) setFeedback(t('errors.rateLimited'));
+      else if (serverError?.status === 413)
+        setFeedback(t('mindroomUi.messages.secretRequestCard.tooLargeOffline'));
+      else if (serverError?.status === 0) setFeedback(t('errors.noConnection'));
+      else setFeedback(t('mindroomUi.messages.secretRequestCard.unavailable'));
     } finally {
-      sendingRef.current = false;
-      // A confirmed answer can move the focus when its form goes away.
-      if (!result || result === 'unconfirmed') keyboardAnswer.current = false;
-      onAnswer(result);
+      if (!confirmed) keyboardAnswer.current = false;
     }
   };
 

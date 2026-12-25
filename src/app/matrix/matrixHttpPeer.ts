@@ -266,6 +266,14 @@ export const encryptHttpToDevice = async (
   return chunk;
 };
 
+/** Only a definitive homeserver refusal leaves a pinned secret answer safe to retry. */
+export const pinnedRateLimitError = (error: unknown) =>
+  error instanceof MatrixError &&
+  error.httpStatus === 429 &&
+  error.errcode === ErrorCode.M_LIMIT_EXCEEDED
+    ? new MindroomServerError('The homeserver rate limited delivery.', 429)
+    : undefined;
+
 /** Encrypt once; only generic requests may retransmit on an explicit homeserver rate limit. */
 export const dispatchHttpRequest = async (
   mx: MatrixClient,
@@ -297,16 +305,9 @@ export const dispatchHttpRequest = async (
           return;
         } catch (error) {
           if (once) {
-            if (
-              error instanceof MatrixError &&
-              error.httpStatus === 429 &&
-              error.errcode === ErrorCode.M_LIMIT_EXCEEDED
-            ) {
-              // The homeserver refused delivery, so keep the answer available for a manual retry.
-              markAmbiguous(false);
-              throw new MindroomServerError('The homeserver rate limited delivery.', 429);
-            }
-            throw error;
+            const limited = pinnedRateLimitError(error);
+            if (limited) markAmbiguous(false);
+            throw limited ?? error;
           }
           const delay = toDeviceRateLimitDelay(error, attempt);
           if (delay === undefined) throw error;
