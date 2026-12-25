@@ -2363,7 +2363,7 @@
         "stopping": "Wird gestoppt…"
       },
       "midTurn": {
-        "steeredSeam": "Fortsetzung unten",
+        "steeredSeam": "Umgeleitet · Fortsetzung unten",
         "queuedChip": "In der Warteschlange · wartet auf Antwort",
         "steeringChip": "Kurswechsel nach dem aktuellen Schritt…"
       },

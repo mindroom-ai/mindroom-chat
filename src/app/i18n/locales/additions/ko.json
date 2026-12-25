@@ -2310,7 +2310,7 @@
         "stopping": "중지하는 중…"
       },
       "midTurn": {
-        "steeredSeam": "아래에서 계속",
+        "steeredSeam": "방향 전환됨 · 아래에서 계속",
         "queuedChip": "대기열에 추가됨 · 답변 대기 중",
         "steeringChip": "현재 단계가 끝나면 방향을 전환합니다…"
       },

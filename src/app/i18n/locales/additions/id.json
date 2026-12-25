@@ -2310,7 +2310,7 @@
         "stopping": "Menghentikan…"
       },
       "midTurn": {
-        "steeredSeam": "Berlanjut di bawah",
+        "steeredSeam": "Diarahkan ulang · berlanjut di bawah",
         "queuedChip": "Dalam antrean · menunggu balasan",
         "steeringChip": "Mengubah arah setelah langkah saat ini…"
       },

@@ -2416,7 +2416,7 @@
         "stopping": "Parando…"
       },
       "midTurn": {
-        "steeredSeam": "Continua abaixo",
+        "steeredSeam": "Redirecionado · continua abaixo",
         "queuedChip": "Na fila · aguardando resposta",
         "steeringChip": "Mudando de rumo após a etapa atual…"
       },

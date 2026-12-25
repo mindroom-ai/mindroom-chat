@@ -7,19 +7,20 @@ const muted = `color-mix(in srgb, ${color.Surface.OnContainer} 66%, transparent)
 export const Seam = style({
   display: 'flex',
   alignItems: 'center',
-  gap: config.space.S100,
+  gap: config.space.S200,
   marginBlock: toRem(6),
-  color: muted,
+  color: color.Surface.OnContainer,
   fontSize: toRem(12),
   lineHeight: toRem(20),
+  fontWeight: 500,
 });
 
-export const Icon = style({ flex: 'none' });
+export const Icon = style({ color: color.Primary.Main, flex: 'none' });
 export const Rule = style({
   flex: 1,
-  minInlineSize: toRem(16),
+  minWidth: toRem(16),
   blockSize: toRem(1),
-  background: `color-mix(in srgb, ${color.Surface.ContainerLine} 72%, transparent)`,
+  background: color.Surface.ContainerLine,
 });
 
 export const Pencil = style([

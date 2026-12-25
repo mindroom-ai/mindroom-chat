@@ -2363,7 +2363,7 @@
         "stopping": "Durduruluyor…"
       },
       "midTurn": {
-        "steeredSeam": "Devamı aşağıda",
+        "steeredSeam": "Yön değiştirildi · devamı aşağıda",
         "queuedChip": "Sırada · yanıt bekleniyor",
         "steeringChip": "Mevcut adımdan sonra yön değiştiriliyor…"
       },
