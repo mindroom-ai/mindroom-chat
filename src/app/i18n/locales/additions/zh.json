@@ -1136,7 +1136,6 @@
     "accountMenu": {
       "open": "打开 {{name}} 的账户菜单",
       "otherAccounts": "其他账户",
-      "manage": "管理",
       "logOut": "退出登录"
     },
     "personalStatus": {

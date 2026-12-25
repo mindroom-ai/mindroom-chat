@@ -377,7 +377,9 @@ test.describe.serial('keyboard and accessibility', () => {
     const account = accountButton(page);
     await account.focus();
     await page.keyboard.press('Enter');
-    // The account button opens its menu, whose first entry takes focus.
+    // With one account and no status support, Add account takes focus first.
+    await expect(page.getByRole('menuitem', { name: 'Add account', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
     const settings = page.getByRole('menuitem', { name: 'Settings', exact: true });
     await expect(settings).toBeFocused();
     await page.keyboard.press('Enter');

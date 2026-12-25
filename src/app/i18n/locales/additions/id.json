@@ -1136,7 +1136,6 @@
     "accountMenu": {
       "open": "Buka menu akun untuk {{name}}",
       "otherAccounts": "Akun lain",
-      "manage": "Kelola",
       "logOut": "Keluar"
     },
     "personalStatus": {
