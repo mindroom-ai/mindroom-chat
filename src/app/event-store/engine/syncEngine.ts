@@ -245,10 +245,12 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      // Sync has installed the membership event before emitting MyMembership.
-      const ended = room
-        .getMember(mx.getUserId() ?? '')
-        ?.events.member?.getUnsigned().replaces_state;
+      // Sync has installed the event. Only a transition from join can end a Recall grant.
+      const membership = room.getMember(mx.getUserId() ?? '')?.events.member;
+      const ended =
+        membership && matchesEnum(membership.getPrevContent().membership, KnownMembership.Join)
+          ? membership.getUnsigned().replaces_state
+          : undefined;
       void revokeRecallAccess(
         sessionId,
         room.roomId,
