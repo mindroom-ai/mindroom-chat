@@ -975,7 +975,8 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
         expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
         if (outcome === 'backgrounded') vi.spyOn(document, 'hasFocus').mockReturnValue(false);
         if (outcome === 'switched rooms') {
-          rerender({ ...options, room: { ...roomWithTimelines, roomId: '!next:example.org' } });
+          const next = { ...roomWithTimelines, roomId: '!next:example.org' } as Room;
+          rerender({ ...options, room: next });
         }
         if (outcome !== 'declined') {
           runFrames();
