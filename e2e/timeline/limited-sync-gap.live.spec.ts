@@ -10,6 +10,7 @@ import {
   matrixFetch,
   seedRoomOverviewState,
 } from '../helpers/matrix';
+import { readJoinedRoomFromSavedSync, readRoomEventCacheEventIds } from '../helpers/storage';
 import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 
@@ -19,7 +20,8 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
  * only the newest events; the client must page back from there to fill the gap. Here the reader
  * misses more than that while the room is open, while the page is in the background, while the
  * room is open and then reloads at once, while another room is open (three times, so the room
- * has three gaps), and while the client is closed; each gap holds replies to an older thread and
+ * has three gaps), while the client is closed, and between leaving the room and joining it again
+ * without an invite; each gap holds replies to an older thread and
  * five new threads. The reader then scrolls to the room's start; every message the server holds
  * must show on the way, in the server's order, in the Classic, Threads and Compact views (the
  * older thread's replies in its thread, every thread as a Compact card), in Chromium and, when
@@ -258,6 +260,26 @@ const waitForLimitedSync = (page: Page, roomId: string) =>
     },
     { timeout: 120_000 }
   );
+
+const waitForSync = (page: Page) =>
+  page.waitForResponse(
+    (response) => response.url().includes('/sync?') && response.status() === 200,
+    { timeout: 60_000 }
+  );
+
+const leaveRoom = (token: string, roomId: string) =>
+  matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/leave`, {
+    method: 'POST',
+    accessToken: token,
+    body: '{}',
+  });
+
+const openRoomToAll = (token: string, roomId: string) =>
+  matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/state/m.room.join_rules/`, {
+    method: 'PUT',
+    accessToken: token,
+    body: JSON.stringify({ join_rule: 'public' }),
+  });
 
 /** The reader misses a gap while the client is offline, then comes back online. */
 const missGapOffline = async (
@@ -500,7 +522,7 @@ const checkRoom = async (
   await checkShown(page, 'threaded', replies, `${label}-thread`);
 };
 
-type Scenario = 'open' | 'background' | 'reload' | 'elsewhere' | 'closed';
+type Scenario = 'open' | 'background' | 'reload' | 'elsewhere' | 'closed' | 'rejoined';
 
 /** Signs in with the gap room open and waits until its newest message shows. */
 const openGapRoom = async (page: Page, fixture: Fixture, room: GapRoom, viewMode: ViewMode) => {
@@ -560,6 +582,39 @@ const runScenario = async (
     await page.goto('about:blank');
     await sendGap(fixture, room, 1);
     await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
+  } else if (scenario === 'rejoined') {
+    // The reader leaves the room, starts the client again without it, and joins again later.
+    await openGapRoom(page, fixture, room, viewMode);
+    const savedRoom = () => readJoinedRoomFromSavedSync(page, room.roomId);
+    await expect.poll(savedRoom, { timeout: 75_000 }).toBeDefined();
+    const newestBeforeLeave = (await listRoomMessages(fixture.sender.accessToken, room.roomId)).at(
+      -1
+    );
+    expect(newestBeforeLeave).toBeDefined();
+    await expect
+      .poll(() => readRoomEventCacheEventIds(page, room.roomId), { timeout: 75_000 })
+      .toContain(newestBeforeLeave);
+    await leaveRoom(fixture.reader.accessToken, room.roomId);
+
+    const restartOutsideGapRoom = async () => {
+      // Close the old client before listening for the new client's sync.
+      await page.goto('about:blank');
+      await Promise.all([
+        waitForSync(page),
+        page.goto(`/home/${encodeURIComponent(fixture.otherRoomId)}`),
+      ]);
+    };
+    // The first start hears of the leave and saves it; the second starts without the room.
+    await restartOutsideGapRoom();
+    await expect.poll(savedRoom, { timeout: 75_000 }).toBeUndefined();
+    await restartOutsideGapRoom();
+    await sendGap(fixture, room, 1);
+    const limited = waitForLimitedSync(page, room.roomId);
+    // Without an invite, the SDK first hears of the room from the join itself.
+    await openRoomToAll(fixture.sender.accessToken, room.roomId);
+    await joinRoom(homeserver, fixture.reader.accessToken, room.roomId);
+    await limited;
+    await showRoom(page, room.roomId);
   } else {
     // The room is open on screen while the reader misses the gap: in front, behind another tab or
     // app, or just before the page reloads.
@@ -595,22 +650,27 @@ test.describe('messages missed in a gappy sync show', () => {
   });
 
   (['chromium', 'webkit'] as const).forEach((engine) => {
-    (['open', 'background', 'reload', 'elsewhere', 'closed'] as const).forEach((scenario) => {
-      (['classic', 'threaded', 'compact'] as const).forEach((viewMode) => {
-        const label = `${scenario}-${viewMode}-${engine}`;
-        test(`${scenario}, ${viewMode} view, ${engine}`, async ({ browser, baseURL }) => {
-          test.skip(engine === 'webkit' && !WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE');
-          test.setTimeout(300_000);
-          const host = engine === 'webkit' ? await launchWebKit() : undefined;
-          const context = await (host ?? browser).newContext({ ...DESKTOP, baseURL });
-          try {
-            await runScenario(context, fixture, scenario, viewMode, label);
-          } finally {
-            await context.close();
-            await host?.close();
-          }
+    (['open', 'background', 'reload', 'elsewhere', 'closed', 'rejoined'] as const).forEach(
+      (scenario) => {
+        (['classic', 'threaded', 'compact'] as const).forEach((viewMode) => {
+          const label = `${scenario}-${viewMode}-${engine}`;
+          test(`${scenario}, ${viewMode} view, ${engine}`, async ({ browser, baseURL }) => {
+            test.skip(
+              engine === 'webkit' && !WEBKIT_EXECUTABLE,
+              'Set PLAYWRIGHT_WEBKIT_EXECUTABLE'
+            );
+            test.setTimeout(300_000);
+            const host = engine === 'webkit' ? await launchWebKit() : undefined;
+            const context = await (host ?? browser).newContext({ ...DESKTOP, baseURL });
+            try {
+              await runScenario(context, fixture, scenario, viewMode, label);
+            } finally {
+              await context.close();
+              await host?.close();
+            }
+          });
         });
-      });
-    });
+      }
+    );
   });
 });

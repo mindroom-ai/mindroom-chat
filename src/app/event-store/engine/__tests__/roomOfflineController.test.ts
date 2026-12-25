@@ -127,6 +127,8 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
         ? undefined
         : {
             stop: () => undefined,
+            handleNewJoinedRoom: () => undefined,
+            handleRoomStored: () => undefined,
             handleSyncPrepared: async () => undefined,
             handleTimelineReset: () => undefined,
           },
@@ -2266,6 +2268,8 @@ it('resumes space-paused saving on budget raise and evicts cold rooms on lowerin
     subscribePrefetchConfig: (listener) => store.sub(prefetchSettingsAtom, listener),
     gapTracker: {
       stop: () => undefined,
+      handleNewJoinedRoom: () => undefined,
+      handleRoomStored: () => undefined,
       handleSyncPrepared: async () => undefined,
       handleTimelineReset: () => undefined,
     },

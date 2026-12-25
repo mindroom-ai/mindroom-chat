@@ -329,6 +329,8 @@ describe('SyncEngine (ISSUE-207 P3.1)', () => {
     const mx = createMockClient();
     const gapTracker: EngineGapTracker = {
       handleTimelineReset: vi.fn(),
+      handleNewJoinedRoom: () => undefined,
+      handleRoomStored: () => undefined,
       handleSyncPrepared: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn(),
     };
@@ -349,6 +351,8 @@ describe('SyncEngine (ISSUE-207 P3.1)', () => {
     const mx = createMockClient();
     const gapTracker: EngineGapTracker = {
       handleTimelineReset: vi.fn(),
+      handleNewJoinedRoom: () => undefined,
+      handleRoomStored: () => undefined,
       handleSyncPrepared: vi.fn().mockRejectedValue(new Error('blocked cache')),
       stop: vi.fn(),
     };
