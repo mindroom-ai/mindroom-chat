@@ -85,6 +85,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
+import { saveRoomEventsToCacheCommitted } from '../../event-store/cache/db/cacheStoreSaves';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import {
   resetCacheStoreForTesting,
@@ -179,6 +180,7 @@ const setup = (
   let projected: readonly CrossRoomThreadIndexEntry[] = noEntries;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot, departing?: boolean) => void) | undefined;
   const frames: string[] = [];
+  const localRoots: number[] = [];
   const List = ({
     live,
     memberVersion,
@@ -234,6 +236,7 @@ const setup = (
     const contents = ready || entries.length > 0 ? summaries || 'empty' : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
+      localRoots.push(roots?.size ?? 0);
     });
     const waiting = entries.flatMap((entry) => {
       const { pendingQuestion } = signalsOf(entry);
@@ -274,6 +277,7 @@ const setup = (
     store,
     page,
     frames,
+    localRoots,
     roomById,
     scrollMemory,
     entries: () => projected,
@@ -2282,6 +2286,35 @@ it('shows existing live cards on the first frame of a warm remount', async () =>
   frames.length = 0;
   render(page(false, [liveBench(roomById.get(ORCHARD)!)]));
   expect(frames[0]).toBe('Orchard bench');
+});
+
+it('publishes an opening larger than the read limit once, around a save it reads', async () => {
+  const roomIds = Array.from({ length: 40 }, (_, n) => `!bed${n}:example.org`);
+  const saveRoot = (roomId: string, body: string) =>
+    saveRoomEventsToCacheCommitted(SESSION, roomId, [
+      { ...root().event, room_id: roomId, content: { msgtype: 'm.text', body } },
+    ]);
+  await Promise.all(
+    roomIds.flatMap((id) => [save(id, 'Water the bed'), saveRoot(id, 'Water the bed')])
+  );
+  await saveLocation({
+    scrollTop: 0,
+    anchors: roomIds.map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
+  });
+  const { page, localRoots } = setup(false, '', false, false, roomIds);
+  const load = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+  const saved = new Promise<boolean>((resolve) => {
+    load.mockImplementationOnce((...args) => {
+      resolve(saveRoot(roomIds.at(-1)!, 'Weed the bed'));
+      return loadCachedEventsAcrossRoomScopes(...args);
+    });
+  });
+
+  render(page(false));
+  expect(await saved).toBe(true);
+  expect(new Set(localRoots)).toEqual(new Set([0]));
+  await waitFor(() => expect(localRoots.at(-1)).toBe(roomIds.length));
+  expect(new Set(localRoots)).toEqual(new Set([0, roomIds.length]));
 });
 
 it('restores the saved position on a fresh client whose background listing has finished', async () => {

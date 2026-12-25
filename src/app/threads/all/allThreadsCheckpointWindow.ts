@@ -96,7 +96,10 @@ export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: A
   );
 };
 
-/** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
+/**
+ * Cache-only: visible cards and the few events that may change workflow grouping offscreen.
+ * They come back in one piece, but saves can commit between the reads that collect them.
+ */
 export const readCheckpointWindow = async (
   mx: MatrixClient,
   sessionId: string,

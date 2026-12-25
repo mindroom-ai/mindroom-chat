@@ -27,7 +27,7 @@ import {
   type CachedThreadEvent,
   type CursorAnchor,
 } from './cacheStoreNormalize';
-import { enqueueBackgroundMetaRead } from './cacheScheduler';
+import { enqueueCacheRead } from './cacheScheduler';
 import { NO_EVENT_IDS } from './cacheStoreEventRows';
 import { toRawEventInternal, runScopedCursor } from './cacheStoreEvents';
 
@@ -149,7 +149,7 @@ const readRoomThreadRoots = async (
   for (;;) {
     let lastKey: string | undefined;
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheRead(sessionId, 'background', () =>
       readThreadRootPage(db, (metas, events) => {
         const page = metas.getAll(range, THREAD_ROOT_CURSOR_PAGE_SIZE);
         page.onsuccess = () => {
@@ -202,7 +202,7 @@ export const loadCachedThreadRootsByIds = async (
   for (let offset = 0; offset < ids.length; offset += THREAD_ROOT_CURSOR_PAGE_SIZE) {
     const chunk = ids.slice(offset, offset + THREAD_ROOT_CURSOR_PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheRead(sessionId, 'background', () =>
       readThreadRootPage(db, (metas, events) => {
         chunk.forEach((id) => {
           const meta = metas.get(buildMetaKey(roomId, id));
@@ -294,7 +294,7 @@ export const loadLatestCachedThreadEventsBatch = async (
   for (let offset = 0; offset < uniqueThreadIds.length; offset += chunkSize) {
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
+    await enqueueCacheRead(sessionId, 'background', () =>
       runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages, heldRootEdits)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
