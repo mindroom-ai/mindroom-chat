@@ -2087,6 +2087,7 @@
         "noLongerActive": "Bu istek artık etkin değil. Ajandan yeniden isteyin.",
         "outcomeUnknown": "Sunucu yanıtınızı onaylamadı. Yeniden denemeden önce aracının bu kartı güncellemesini bekleyin.",
         "tooLargeOffline": "Bu yanıt Matrix üzerinden gönderilemeyecek kadar büyük. MindRoom sunucunuza yeniden bağlanıp tekrar deneyin.",
+        "connectOnce": "Matrix üzerinden yanıt verebilmek için seçili MindRoom sunucusuna bir kez HTTPS ile bağlanın.",
         "unavailable": "Bu sunucuda anahtar girilemez.",
         "unavailableHint": "Burada anahtar girmek için MindRoom sunucunuzu Ayarlar → {{page}} bölümünde kaydedin.",
         "replaces": "Şu an kayıtlı anahtarın yerini alır.",

@@ -1,12 +1,20 @@
 import { useEffect } from 'react';
+import { useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { getClientConfig, useClientConfig, type ClientConfig } from '../config/useClientConfig';
+import {
+  getAuthoritativeClientConfig,
+  getClientConfig,
+  useAuthoritativeClientConfig,
+  useClientConfig,
+  type ClientConfig,
+} from '../config/useClientConfig';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
+  getStorageKeysSafe,
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
@@ -14,20 +22,21 @@ import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeC
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { decodeUnpaddedBase64, hasControls, onlyKeys } from '../matrix/matrixHttpEncoding';
 import type { MatrixDevicePin } from '../matrix/runtimeDeviceTrust';
-import { matrixDevicePinsStoragePrefix } from '../preferences/accountStorageKeys';
-import { trustedServerOrigins } from './agentServer';
+import {
+  matrixDevicePinsStorageKey,
+  matrixDevicePinsStoragePrefix,
+} from '../preferences/accountStorageKeys';
+import { chosenServerComputers, trustedServerOrigins } from './agentServer';
 import { clientSessions } from './clientSessions';
 import {
   loadComputerServicePreference,
-  useComputerServicePreference,
+  getComputerServicePreferenceAtom,
 } from './computerServiceSettings';
 import { clientMindroomTransports } from './mindroomTransportLifecycle';
 
 const PIN_PATH = '/api/client-sessions/matrix-devices';
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const REFRESH_TIMEOUT_MS = 8_000;
-const storageKey = (viewer: string, origin: string) =>
-  matrixDevicePinsStoragePrefix(viewer) + origin;
 
 const parsePins = (value: unknown): MatrixDevicePin[] | undefined => {
   if (!isRecord(value) || value.v !== 1 || !Array.isArray(value.devices)) return undefined;
@@ -60,16 +69,19 @@ const parsePins = (value: unknown): MatrixDevicePin[] | undefined => {
   return pins;
 };
 
-const chosenHttpsOrigins = (config: ClientConfig | undefined, preference: string | null) => {
-  const origins = trustedServerOrigins(config?.mindroom?.computers) ?? new Set<string>();
+const chosenHttpsOrigins = (
+  computers: NonNullable<ClientConfig['mindroom']>['computers'],
+  preference: string | null
+) => {
+  const origins = trustedServerOrigins(computers) ?? new Set<string>();
   if (preference) origins.add(preference);
-  return [...origins].filter((origin) => origin.startsWith('https:'));
+  return new Set([...origins].filter((origin) => origin.startsWith('https:')));
 };
 
 export const readSecretRequestPins = (viewer: string, origin: string): MatrixDevicePin[] => {
   if (!viewer || !origin.startsWith('https:')) return [];
   const storage = getSafeLocalStorage();
-  const key = storageKey(viewer, origin);
+  const key = matrixDevicePinsStorageKey(viewer, origin);
   const raw = getStorageItemSafe(storage, key);
   if (raw === null) return [];
   try {
@@ -95,9 +107,12 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
   const allowed = () =>
     !signal.aborted &&
     !isClientDeactivated(mx) &&
-    chosenHttpsOrigins(getClientConfig(), loadComputerServicePreference(viewer)).includes(origin);
+    chosenHttpsOrigins(
+      chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig()),
+      loadComputerServicePreference(viewer)
+    ).has(origin);
   const storage = getSafeLocalStorage();
-  const key = storageKey(viewer, origin);
+  const key = matrixDevicePinsStorageKey(viewer, origin);
   if (!allowed()) {
     deadline.stop();
     return;
@@ -136,30 +151,55 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
 /** One warmer for the signed-in account, independent of which rooms or cards are open. */
 export function SecretRequestPinsFeature() {
   const mx = useMatrixClient();
-  const config = useClientConfig();
-  const [preference] = useComputerServicePreference();
+  const store = useStore();
+  const computers = chosenServerComputers(useClientConfig(), useAuthoritativeClientConfig());
   useEffect(() => {
     const viewer = mx.getUserId();
-    const origins = chosenHttpsOrigins(config, preference);
-    if (!viewer || !origins.length || isClientDeactivated(mx)) return undefined;
-    const stop = new AbortController();
-    const pending = new Set<string>();
+    if (!viewer || isClientDeactivated(mx)) return undefined;
+    const pending = new Map<string, AbortController>();
+    let disposed = false;
+    const dispose = () => {
+      disposed = true;
+      for (const stop of pending.values()) stop.abort();
+      pending.clear();
+    };
     const refresh = (recovered?: string) => {
+      if (disposed) return;
+      const origins = chosenHttpsOrigins(computers, loadComputerServicePreference(viewer));
+      for (const [origin, stop] of pending) {
+        if (origins.has(origin)) continue;
+        stop.abort();
+        pending.delete(origin);
+      }
+      if (!recovered) {
+        const prefix = matrixDevicePinsStoragePrefix(viewer);
+        const storage = getSafeLocalStorage();
+        for (const key of getStorageKeysSafe(storage)) {
+          if (key.startsWith(prefix) && !origins.has(key.slice(prefix.length)))
+            removeStorageItemSafe(storage, key);
+        }
+      }
       for (const origin of origins) {
         if ((recovered && origin !== recovered) || pending.has(origin)) continue;
-        pending.add(origin);
-        void refreshPins(mx, viewer, origin, stop.signal).finally(() => pending.delete(origin));
+        const stop = new AbortController();
+        pending.set(origin, stop);
+        void refreshPins(mx, viewer, origin, stop.signal).finally(() => {
+          if (pending.get(origin) === stop) pending.delete(origin);
+        });
       }
     };
     const { recoveryListeners } = clientMindroomTransports(mx);
-    const unregister = onClientDeactivate(mx, () => stop.abort());
-    recoveryListeners.set(refresh, () => stop.abort());
+    const unregister = onClientDeactivate(mx, dispose);
+    recoveryListeners.set(refresh, dispose);
+    // Revoke pending reads on the Settings write itself, not on the next React render.
+    const unsubscribe = store.sub(getComputerServicePreferenceAtom(viewer), () => refresh());
     refresh();
     return () => {
-      stop.abort();
+      dispose();
       recoveryListeners.delete(refresh);
       unregister();
+      unsubscribe();
     };
-  }, [mx, config, preference]);
+  }, [mx, computers, store]);
   return null;
 }

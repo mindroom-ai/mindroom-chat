@@ -2117,6 +2117,7 @@
         "noLongerActive": "Cette demande n’est plus active. Redemandez à l’agent.",
         "outcomeUnknown": "Le serveur n’a pas confirmé votre réponse. Attendez que l’agent mette cette carte à jour avant de réessayer.",
         "tooLargeOffline": "Cette réponse est trop volumineuse pour être envoyée via Matrix. Reconnectez-vous à votre serveur MindRoom et réessayez.",
+        "connectOnce": "Connectez-vous une fois en HTTPS au serveur MindRoom choisi pour pouvoir répondre via Matrix.",
         "unavailable": "La saisie de clés n’est pas disponible sur ce serveur.",
         "unavailableHint": "Pour saisir des clés ici, enregistrez votre serveur MindRoom dans Paramètres → {{page}}.",
         "replaces": "Remplace la clé enregistrée actuellement.",

@@ -30,7 +30,7 @@ import {
 // field, and saves; the server gets exactly the key with the session as bearer, and the key reaches
 // no other request and stays nowhere in the page. The agent then edits the card to saved. Another
 // member of the room sees the card without a field. A redirect from that server, which would replay
-// the key to another origin, fails the answer instead, and the key stays in the field for a retry.
+// the key to another origin, clears the field and waits for the agent instead.
 // Once answered, the card folds to its header, which opens it again and folds it back.
 // An answer from the keyboard leaves the keyboard focus on the folded card's row through the agent's
 // edit, also when the edit comes before the server's answer, and on Save after an error.
@@ -379,7 +379,7 @@ test('a redirect sends the key nowhere else and the card waits for the agent', a
   await expect(card.getByRole('alert')).toHaveText(
     "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
   );
-  await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'waitingForYou');
+  await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'pending');
   await expect(card.getByRole('status')).toHaveText('');
   await expect(field).toHaveValue('');
   await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
@@ -509,17 +509,18 @@ test("the folded card's row takes the keyboard focus when the agent's edit comes
   await expect(seeded.card.locator('summary')).toBeFocused();
 });
 
-test('an error after Save from the keyboard leaves the focus on Save to retry', async ({
+test('a gateway error keeps keyboard focus on Save but blocks retry across reload', async ({
   context,
   page,
 }) => {
   test.slow();
+  let posts = 0;
   const seeded = await openForKeyboard(context, page, async (route) => {
+    posts += 1;
     await new Promise((resolve) => setTimeout(resolve, 300));
     await route.fulfill({ status: 503, headers: CORS });
   });
   const save = await tabTo(page, seeded.card, seeded.field, 'Save');
-  const key = await seeded.field.inputValue();
   const fieldAndSave = async () => {
     const fieldBox = await seeded.field.boundingBox();
     const saveBox = await save.boundingBox();
@@ -535,14 +536,23 @@ test('an error after Save from the keyboard leaves the focus on Save to retry', 
   await page.keyboard.press('Enter');
 
   await expect(seeded.card.getByRole('alert')).toHaveText(
-    'The server ran into a problem. Try again later.'
+    "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
   );
   await expect(save).toBeFocused();
-  await expect(save).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(seeded.field).toHaveValue(key);
+  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await expect(seeded.field).toHaveValue('');
 
   const { fieldBox, saveBox } = await fieldAndSave();
   expect(Math.abs(saveBox.y - fieldBox.y), 'Save stays aligned with the key field').toBeLessThan(1);
+
+  await page.reload();
+  await expect(seeded.card.getByRole('alert')).toContainText('Wait for the agent', {
+    timeout: 30_000,
+  });
+  await expect(seeded.card.getByRole('button', { name: 'Decline', exact: true })).toBeDisabled();
+  await editCard(seeded, 'saved');
+  await expectSaved(page);
+  expect(posts).toBe(1);
 });
 
 test('the requester sends a temporary secret and chooses to keep it for 24 hours', async ({

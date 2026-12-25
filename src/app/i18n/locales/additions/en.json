@@ -2087,6 +2087,7 @@
         "noLongerActive": "This request is no longer active. Ask the agent again.",
         "outcomeUnknown": "The server didn't confirm your answer. Wait for the agent to update this card before trying again.",
         "tooLargeOffline": "This answer is too large to send over Matrix. Reconnect to your MindRoom server and try again.",
+        "connectOnce": "Connect to the chosen MindRoom server over HTTPS once to enable answering over Matrix.",
         "unavailable": "Entering keys is not available on this server.",
         "unavailableHint": "To enter keys here, save your MindRoom server in Settings → {{page}}.",
         "replaces": "Replaces the key saved now.",

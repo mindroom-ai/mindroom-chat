@@ -135,6 +135,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.useRealTimers();
+  localStorage.clear();
   vi.unstubAllGlobals();
   setPersonalServer(null, ALICE);
   setPersonalServer(null, BOB);
@@ -778,7 +779,7 @@ describe('SecretRequestCard', () => {
       expect(document.activeElement).toBe(document.body);
     });
 
-    it('leaves keyboard focus on Save after an error to retry from', async () => {
+    it('leaves keyboard focus on Save but locks a write the gateway did not confirm', async () => {
       const respond = deferred();
       render();
       type('ghp_secret');
@@ -786,11 +787,10 @@ describe('SecretRequestCard', () => {
       await pressKeyOn('Save');
       await respond(answer(503));
 
-      expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-        'The server ran into a problem. Try again later.'
-      );
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Wait for the agent');
       expect(document.activeElement).toBe(button('Save'));
-      expect(button('Save')?.hasAttribute('aria-disabled')).toBe(false);
+      expect(button('Save')?.getAttribute('aria-disabled')).toBe('true');
+      expect(input()?.value).toBe('');
     });
 
     it('leaves focus where the person moved it during the request', async () => {
@@ -842,7 +842,7 @@ describe('SecretRequestCard', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
       "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
     );
-    expect(chip()).toBe('Waiting for you');
+    expect(chip()).toBe('Pending');
     expect(input()?.value).toBe('');
     await act(async () => button('Decline')?.click());
     expect(fetchStub.mock.calls.filter(([url]) => String(url).endsWith(PATH))).toHaveLength(1);

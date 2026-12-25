@@ -388,14 +388,17 @@ An agent's profile card (`members/profile/useAgentProfile.ts`) reads from that a
 
 The signed-in account warms public Matrix device pins with a direct-only, authenticated, no-store `GET /api/client-sessions/matrix-devices` to its chosen HTTPS origins, without following redirects or scanning rooms.
 A successful read replaces that viewer and origin's device set for at most 30 days, an authoritative refusal or invalid response clears it, and a transient outage leaves fresh pins alone.
+Removing a Settings choice clears its pins unless the deployment still trusts the origin, and a fresh deployment config overrides cached trust even if the current page must keep its old routing.
 Signing out clears the pins, and HTTP origins, even loopback, never authorize the Matrix route.
 
-After a bounded safe reachability check, the card sends the same direct POST for key answers, temporary secrets, and declines, with no fallback on authorization failures or after attempting a direct write.
+After a bounded safe reachability check, the card sends the same direct POST for key answers, temporary secrets, and declines, with no automatic retry on a 401 and no fallback on authorization failures or after attempting a direct write.
 Only when direct HTTPS is unreachable before the POST can the card send that JSON once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
 The version 1 hello goes to that same device, not to a room election, and room state and hello never grant authority.
 Before encrypting and again before dispatch, the client rechecks the selected origin, pin expiry, room membership and live device, and only sends an encrypted singleton with ciphertext for that Curve25519 key alone.
 The answer route is excluded from generic HTTP-over-Matrix, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.
-Without a confirmed outcome the card clears the field and waits for the agent's edit instead of retrying or assuming the secret was saved.
+Missing or expired pins require a direct connection to the chosen HTTPS server before the card can answer over Matrix.
+Before dispatch, the client records only an account-scoped pending marker for the request, so a reload during the write cannot offer a second submission.
+If the write times out, gets a gateway error, or otherwise has no confirmed outcome, the card clears the field and waits for the agent's edit even past the local deadline, without assuming the secret was saved.
 
 Room-aware agent trust (`matrix/protocol/roomAgentTrust.ts`, `matrix/protocol/agentTrustStore.ts`) recognizes accounts on the viewer's homeserver by the `mindroom_` localpart prefix, by a room roster anchored by such an account through `io.mindroom.router` and `io.mindroom.accounts`, or by viewer-authenticated discovery through `/api/client/agents` (`computer/useDiscoverableMindroomAgents.ts`). Server-origin claims (`io.mindroom.server`), device trust, and desktop-access delegation remain restricted to same-homeserver `mindroom_` accounts. Voice-echo and model-acknowledgement folding require the room binding directly, as described below.
 

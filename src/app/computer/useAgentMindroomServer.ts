@@ -1,9 +1,16 @@
 import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { getClientConfig, useClientConfig, type ClientConfig } from '../config/useClientConfig';
+import {
+  getAuthoritativeClientConfig,
+  getClientConfig,
+  useAuthoritativeClientConfig,
+  useClientConfig,
+  type ClientConfig,
+} from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 import {
+  chosenServerComputers,
   isLoopbackOrigin,
   trustedServerOrigins,
   trustedServers,
@@ -71,7 +78,10 @@ export const useAgentMindroomServer = (
 ) => {
   const trust = options?.trust ?? 'chosen';
   const binding = useOpenIdBinding();
-  const { computers } = useClientConfig().mindroom ?? {};
+  const shown = useClientConfig();
+  const authority = useAuthoritativeClientConfig();
+  const computers =
+    trust === 'chosen' ? chosenServerComputers(shown, authority) : shown.mindroom?.computers;
   const userId = mx.getUserId() ?? '';
   const preference = useAtomValue(
     useMemo(() => getComputerServicePreferenceAtom(userId), [userId])
@@ -92,7 +102,7 @@ export const useAgentMindroomServer = (
         : undefined;
     return (
       agentOrigin(
-        getClientConfig()?.mindroom?.computers,
+        chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig()),
         loadComputerServicePreference(userId),
         published,
         'chosen'

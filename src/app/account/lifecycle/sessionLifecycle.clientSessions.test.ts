@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { matrixDevicePinsStoragePrefix } from '../../preferences/accountStorageKeys';
+import {
+  matrixDevicePinsStoragePrefix,
+  secretAnswerStorageKey,
+} from '../../preferences/accountStorageKeys';
 import { clientSessions } from '../../computer/clientSessions';
 import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
@@ -83,12 +86,18 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
   });
   const pins = `${matrixDevicePinsStoragePrefix(ALICE)}https://one.example.org`;
   const otherPins = `${matrixDevicePinsStoragePrefix('@bob:example.org')}https://one.example.org`;
+  const pendingAnswer = secretAnswerStorageKey(ALICE, '/sample');
+  const otherPending = secretAnswerStorageKey('@bob:example.org', '/sample');
+  localStorage.setItem(pendingAnswer, '1');
+  localStorage.setItem(otherPending, '1');
   localStorage.setItem(pins, '{}');
   localStorage.setItem(otherPins, '{}');
   await removeCurrentClientSessionAndReload(mx, alice);
 
   expect(localStorage.getItem(pins)).toBeNull();
   expect(localStorage.getItem(otherPins)).toBe('{}');
+  expect(localStorage.getItem(pendingAnswer)).toBeNull();
+  expect(localStorage.getItem(otherPending)).toBe('1');
   expect(steps).toEqual([
     'release-meeting-capture',
     'DELETE https://two.example.org/api/client-sessions Bearer session-2',

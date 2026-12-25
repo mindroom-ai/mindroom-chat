@@ -26,7 +26,10 @@ vi.mock('../matrix/openidAudience', () => ({
   requestAudienceOpenIdToken: vi.fn(async () => TOKEN),
 }));
 const config = vi.hoisted(() => ({ current: undefined as ClientConfig | undefined }));
-vi.mock('../config/useClientConfig', () => ({ getClientConfig: () => config.current }));
+vi.mock('../config/useClientConfig', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config/useClientConfig')>()),
+  getClientConfig: () => config.current,
+}));
 type Sent = { url: string; init: RequestInit };
 
 const json = (body: unknown, status = 200) =>

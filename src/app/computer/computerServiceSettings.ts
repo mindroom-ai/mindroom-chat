@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { atom, useAtom } from 'jotai';
-import { getClientConfig } from '../config/useClientConfig';
+import { getAuthoritativeClientConfig, getClientConfig } from '../config/useClientConfig';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
@@ -11,7 +11,11 @@ import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { createUserScopedAtomRegistry } from '../lib/state/userScopedAtomRegistry';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { listSessions } from '../matrix/session/sessions';
-import { computerServiceStorageKey } from '../preferences/accountStorageKeys';
+import {
+  computerServiceStorageKey,
+  matrixDevicePinsStorageKey,
+} from '../preferences/accountStorageKeys';
+import { chosenServerComputers, trustedServerOrigins } from './agentServer';
 import { resolveComputerApiUrl } from './api';
 
 /** Legacy device-wide key, migrated only to the sole stored account. */
@@ -123,13 +127,23 @@ const createPreferenceStore = (userId: string) => {
   const makeAtom = () =>
     atom(
       (get) => readCurrent(get(preferenceAtom)).value,
-      (_get, set, nextValue: ComputerServicePreference): boolean => {
+      (get, set, nextValue: ComputerServicePreference): boolean => {
         if (!key) return false;
         let next: ComputerServicePreference | undefined = nextValue;
         if (nextValue !== null)
           next = nextValue.trim() === '' ? '' : resolveComputerApiUrl(nextValue);
         if (next === undefined) return false;
-        if (!setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(next))) return false;
+        const storage = getSafeLocalStorage();
+        const previous = readCurrent(get(preferenceAtom)).value;
+        if (!setStorageItemSafe(storage, key, JSON.stringify(next))) return false;
+        if (previous?.startsWith('https:') && previous !== next) {
+          const computers = chosenServerComputers(
+            getClientConfig(),
+            getAuthoritativeClientConfig()
+          );
+          if (!trustedServerOrigins(computers)?.has(previous))
+            removeStorageItemSafe(storage, matrixDevicePinsStorageKey(userId, previous));
+        }
         checkedRaw = readStored();
         set(preferenceAtom, { raw: checkedRaw, value: next });
         return true;

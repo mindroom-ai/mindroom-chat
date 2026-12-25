@@ -1,278 +1,41 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { getDefaultStore } from 'jotai';
-import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
-import { disposeMindroomTransports } from '../computer/mindroomTransportLifecycle';
-import { readSecretRequestPins, SecretRequestPinsFeature } from '../computer/secretRequestPins';
-import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
-import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
+import { HTTP_HELLO_REQUEST_TYPE, HTTP_REQUEST_TYPE } from '../matrix/matrixHttpProtocol';
 import {
-  HTTP_HELLO_REQUEST_TYPE,
-  HTTP_HELLO_RESPONSE_TYPE,
-  HTTP_REQUEST_TYPE,
-  HTTP_RESPONSE_TYPE,
-  type HelloResponse,
-} from '../matrix/matrixHttpProtocol';
-import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
-import { SecretRequestCard } from './SecretRequestCard';
-
-const VIEWER = '@alice:example.org';
-const AGENT = '@mindroom_helper:example.org';
-const ROOM = '!room:example.org';
-const ORIGIN = 'https://chosen.example.org';
-const ELSEWHERE = 'https://other.example.org';
-const HTTP = 'http://127.0.0.1:8765';
-const REQUEST_ID = 'answer-1';
-const PATH = secretRequestPath(ROOM, REQUEST_ID);
-const SAMPLE = 'example-value';
-const pin = {
-  user_id: AGENT,
-  device_id: 'PINNED',
-  ed25519: 'A'.repeat(43),
-  curve25519: `${'B'.repeat(42)}A`,
-};
-const other = { ...pin, device_id: 'OTHER', curve25519: `${'C'.repeat(42)}A` };
-const preference = (origin: string | null) =>
-  getDefaultStore().set(getComputerServicePreferenceAtom(VIEWER), origin);
-const clients: ReturnType<typeof createClient>[] = [];
+  VIEWER,
+  ORIGIN,
+  ELSEWHERE,
+  HTTP,
+  PATH,
+  SAMPLE,
+  AGENT,
+  ROOM,
+  pin,
+  other,
+  preference,
+  setup,
+  network,
+  keyRequest,
+  temporaryRequest,
+  view,
+  warmed,
+  answerCard,
+  disposeFixtures,
+} from './secretRequest.testFixtures';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   cleanup();
-  clients.splice(0).forEach(disposeMindroomTransports);
+  disposeFixtures();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-const setup = () => {
-  const mx = createClient({
-    baseUrl: 'https://example.org',
-    userId: VIEWER,
-    accessToken: 'matrix-fixture',
-  });
-  clients.push(mx);
-  const room = new Room(ROOM, mx, VIEWER);
-  room.currentState.setStateEvents(
-    [VIEWER, AGENT].map(
-      (userId) =>
-        new MatrixEvent({
-          type: 'm.room.member',
-          state_key: userId,
-          sender: userId,
-          room_id: ROOM,
-          content: { membership: 'join' },
-        })
-    )
-  );
-  mx.store.storeRoom(room);
-  const publish = (origin: string) =>
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        type: 'io.mindroom.server',
-        state_key: AGENT,
-        sender: AGENT,
-        room_id: ROOM,
-        // Both are untrusted hints. One is deliberately not the pinned device.
-        content: { api_origin: origin, matrix_http: { v: 1, device_id: other.device_id } },
-      }),
-    ]);
-  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({
-    access_token: 'openid-fixture',
-    matrix_server_name: 'example.org',
-    expires_in: 3600,
-  });
-  const devices = { records: [other, pin], signed: true };
-  const getUserDeviceInfo = vi.fn(
-    async () =>
-      new Map([
-        [
-          AGENT,
-          new Map(
-            devices.records.map((value) => [
-              value.device_id,
-              {
-                userId: value.user_id,
-                deviceId: value.device_id,
-                getFingerprint: () => value.ed25519,
-                getIdentityKey: () => value.curve25519,
-              },
-            ])
-          ),
-        ],
-      ])
-  );
-  const outbound: { type: string; envelope: Record<string, unknown> }[] = [];
-  const encrypt: CryptoApi['encryptToDeviceMessages'] = async (type, recipients, envelope) => {
-    const index = outbound.push({ type, envelope }) - 1;
-    expect(recipients.map(({ userId, deviceId }) => [userId, deviceId])).toEqual([
-      [AGENT, pin.device_id],
-    ]);
-    return {
-      eventType: 'm.room.encrypted',
-      batch: [
-        {
-          userId: AGENT,
-          deviceId: pin.device_id,
-          payload: {
-            algorithm: 'm.olm.v1.curve25519-aes-sha2',
-            ciphertext: { [pin.curve25519]: { type: 0, body: `opaque-${index}` } },
-          },
-        },
-      ],
-    };
-  };
-  const encryption = vi.fn(encrypt);
-  vi.spyOn(mx, 'getCrypto').mockReturnValue({
-    encryptToDeviceMessages: encryption,
-    getUserDeviceInfo,
-    getDeviceVerificationStatus: async () => ({ signedByOwner: devices.signed }),
-  } as unknown as CryptoApi);
-  const queue = vi.spyOn(mx, 'queueToDevice');
-  const sdkSend = vi.spyOn(mx, 'sendToDevice');
-  const upload = vi.spyOn(mx, 'uploadContent');
-  const put = vi.spyOn(mx.http, 'fetch');
-  const replies: { hello: HelloResponse; post: Record<string, unknown> } = {
-    hello: { ...P2_RESPONSE, v: 1 },
-    post: { status: 204, headers: {} },
-  };
-  const deliver = (type: string, content: Record<string, unknown>, senderDevice = pin.device_id) =>
-    mx.emit(ClientEvent.ReceivedToDeviceMessage, {
-      message: { sender: AGENT, type, content },
-      encryptionInfo: {
-        sender: AGENT,
-        senderDevice,
-        senderCurve25519KeyBase64: pin.curve25519,
-        senderVerified: false,
-      },
-    });
-  const matrix = async (url: RequestInfo | URL, init?: RequestInit) => {
-    expect(String(url)).toContain('/sendToDevice/m.room.encrypted/');
-    expect(init).toMatchObject({ method: 'PUT', redirect: 'error', cache: 'no-store' });
-    expect(String(init?.body)).not.toContain(SAMPLE);
-    const { messages } = JSON.parse(String(init?.body)) as {
-      messages: Record<string, Record<string, { ciphertext: Record<string, { body: string }> }>>;
-    };
-    expect(Object.keys(messages)).toEqual([AGENT]);
-    expect(Object.keys(messages[AGENT]!)).toEqual([pin.device_id]);
-    const ciphertext = messages[AGENT]![pin.device_id]!.ciphertext;
-    expect(Object.keys(ciphertext)).toEqual([pin.curve25519]);
-    const index = Number(ciphertext[pin.curve25519]!.body.split('-')[1]);
-    const { type, envelope } = outbound[index]!;
-    const hello = type === HTTP_HELLO_REQUEST_TYPE;
-    deliver(hello ? HTTP_HELLO_RESPONSE_TYPE : HTTP_RESPONSE_TYPE, {
-      v: 1,
-      epoch: P2_RESPONSE.epoch,
-      ...(hello ? { ...replies.hello, server_time_ms: Date.now() } : replies.post),
-      request_id: envelope.request_id,
-    });
-    return Response.json({});
-  };
-  put.mockImplementation(matrix);
-  return {
-    mx,
-    publish,
-    devices,
-    encryption,
-    encrypt,
-    outbound,
-    put,
-    matrix,
-    queue,
-    sdkSend,
-    upload,
-    replies,
-  };
-};
-
-const network = () => {
-  const link = { offline: false, stallHealth: false };
-  const readPins = vi.fn<(origin: string) => Promise<Response>>(async () =>
-    Response.json({ v: 1, devices: [pin] })
-  );
-  const post = vi.fn<() => Promise<Response>>(async () => new Response(null, { status: 204 }));
-  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input));
-    if (url.pathname.endsWith('/versions'))
-      return Response.json({
-        versions: ['v1.11'],
-        unstable_features: { 'io.mindroom.openid_audience': true },
-      });
-    if (url.pathname.endsWith('/health') && link.stallHealth)
-      return new Promise<Response>(() => undefined);
-    if (link.offline) throw new TypeError('Network offline');
-    if (url.pathname.endsWith('/health'))
-      return Response.json({ status: 'ok', service: 'mindroom' });
-    if (url.pathname.endsWith('/matrix-devices')) {
-      expect(init).toMatchObject({
-        method: 'GET',
-        redirect: 'error',
-        cache: 'no-store',
-        credentials: 'omit',
-      });
-      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer client-fixture');
-      return readPins(url.origin);
-    }
-    if (url.pathname === '/api/client-sessions')
-      return Response.json({
-        session_token: 'client-fixture',
-        expires_at: Date.now() / 1000 + 3600,
-      });
-    expect(url.pathname).toBe(PATH);
-    return post();
-  });
-  vi.stubGlobal('fetch', fetch);
-  return { fetch, link, readPins, post };
-};
-
-const requestBase = () => ({
-  requestId: REQUEST_ID,
-  requesterId: VIEWER,
-  status: 'pending' as const,
-  expiresAt: Date.now() + 15 * 60_000,
-  reason: 'To call the sample service.',
-});
-const keyRequest = (): SecretRequest => ({
-  ...requestBase(),
-  kind: 'key',
-  service: 'example',
-  displayName: 'Example',
-  hosts: ['api.example.org'],
-  replaces: false,
-});
-const temporaryRequest = (): SecretRequest => ({
-  ...requestBase(),
-  kind: 'temporary',
-  env: 'EXAMPLE',
-  keep: { memory: 900, disk: 86400 },
-  kept: null,
-});
-const view = (
-  t: ReturnType<typeof setup>,
-  request?: SecretRequest,
-  computers: NonNullable<ClientConfig['mindroom']>['computers'] = { apiUrl: ORIGIN }
-) => (
-  <MatrixClientProvider value={t.mx}>
-    <ClientConfigProvider value={{ mindroom: { computers } }}>
-      <SecretRequestPinsFeature />
-      {request && <SecretRequestCard request={request} roomId={ROOM} agentUserId={AGENT} />}
-    </ClientConfigProvider>
-  </MatrixClientProvider>
-);
-const warmed = (origin = ORIGIN) =>
-  waitFor(() => expect(readSecretRequestPins(VIEWER, origin)).toEqual([pin]));
-const answerCard = async (label: string, secret = SAMPLE) => {
-  if (label !== 'Decline')
-    fireEvent.input(screen.getByRole('textbox'), { target: { value: secret } });
-  const button = screen.getByRole('button', { name: label });
-  await waitFor(() => expect(button).toHaveProperty('disabled', false));
-  fireEvent.click(button);
-};
 
 it.each([
   [keyRequest, 'Save', { secret: SAMPLE }, 'Saved, waiting for the agent'],
@@ -404,7 +167,9 @@ it.each([
     await screen.findByText('Entering keys is not available on this server.');
   else {
     await answerCard('Save');
-    await screen.findByRole('alert');
+    const alert = await screen.findByRole('alert');
+    if (reason === 'missing' || reason === 'expired')
+      expect(alert.textContent).toContain('Connect to the chosen MindRoom server over HTTPS once');
   }
   expect(t.encryption).not.toHaveBeenCalled();
   expect(net.post).not.toHaveBeenCalled();
@@ -496,5 +261,102 @@ it.each(['direct refusal', 'direct loss', 'Matrix rate limit', 'Matrix MXC reply
     expect(t.put).toHaveBeenCalledTimes(net.link.offline ? 2 : 0);
     expect(net.post).toHaveBeenCalledTimes(net.link.offline ? 0 : 1);
     expect(screen.queryByText('Saved, waiting for the agent')).toBeNull();
+  }
+);
+
+it.each([502, 503, 504, 'timeout'])(
+  'does not retry an attempted direct POST after %s',
+  async (result) => {
+    const net = network();
+    const t = setup();
+    render(view(t, keyRequest()));
+    await warmed();
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.input(screen.getByRole('textbox'), { target: { value: SAMPLE } });
+    await waitFor(() => expect(save).toHaveProperty('disabled', false));
+    if (typeof result === 'number')
+      net.post.mockResolvedValue(new Response(null, { status: result }));
+    else {
+      net.post.mockImplementation(() => new Promise(() => undefined));
+      vi.useFakeTimers();
+    }
+    fireEvent.click(save);
+    if (result === 'timeout') {
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(net.post).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      vi.useRealTimers();
+    }
+    expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
+    expect(screen.getByRole('textbox')).toHaveProperty('value', '');
+    fireEvent.click(save);
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(net.post).toHaveBeenCalledTimes(1);
+    expect(t.put).not.toHaveBeenCalled();
+  }
+);
+
+it('does not resend an unauthorized direct POST, but allows a manual retry', async () => {
+  const net = network();
+  const t = setup();
+  render(view(t, temporaryRequest()));
+  await warmed();
+  net.post.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await answerCard('Send');
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    "The server couldn't complete this request."
+  );
+  expect(net.post).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText('Sent, waiting for the agent');
+  expect(net.post).toHaveBeenCalledTimes(2);
+  expect(t.put).not.toHaveBeenCalled();
+});
+
+it.each(['direct', 'matrix'] as const)(
+  'holds an in-flight %s write across reload until the agent edit',
+  async (carrier) => {
+    const net = network();
+    const first = setup();
+    const request = keyRequest();
+    const initial = render(view(first, request));
+    await warmed();
+    if (carrier === 'direct') net.post.mockImplementation(() => new Promise(() => undefined));
+    else {
+      net.link.offline = true;
+      first.put
+        .mockImplementationOnce(first.matrix)
+        .mockImplementationOnce(() => new Promise(() => undefined));
+    }
+    await answerCard('Save');
+    await waitFor(() => {
+      expect(net.post).toHaveBeenCalledTimes(carrier === 'direct' ? 1 : 0);
+      expect(first.put).toHaveBeenCalledTimes(carrier === 'matrix' ? 2 : 0);
+    });
+    expect(JSON.stringify(localStorage)).not.toContain(SAMPLE);
+    expect(isSecretAnswerUnconfirmed('@another:example.org', ROOM, request.requestId)).toBe(false);
+    initial.unmount();
+
+    const reloaded = setup();
+    const card = render(view(reloaded, request));
+    expect((await screen.findByRole('alert')).textContent).toContain('Wait for the agent');
+    expect(screen.getByRole('textbox')).toHaveProperty('value', '');
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(net.post).toHaveBeenCalledTimes(carrier === 'direct' ? 1 : 0);
+    expect(reloaded.put).not.toHaveBeenCalled();
+
+    vi.spyOn(Date, 'now').mockReturnValue(request.expiresAt + 1);
+    card.rerender(view(reloaded, { ...request }));
+    expect(screen.queryByText('Expired')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('Wait for the agent');
+    card.rerender(view(reloaded, { ...request, status: 'saved' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+    card.unmount();
+    render(view(setup(), { ...request, status: 'saved' }));
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
   }
 );

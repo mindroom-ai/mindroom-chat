@@ -46,7 +46,8 @@ export const sendPinnedSecretRequest = async (
   body: string,
   pins: readonly MatrixDevicePin[],
   isCurrent: (pin: MatrixDevicePin) => boolean,
-  stop: AbortSignal
+  stop: AbortSignal,
+  beforeDispatch: () => void
 ) => {
   const path = secretRequestPath(roomId, requestId);
   if (!isPinnedSecretRequestRoute(path, 'POST')) throw cannotReachPeer();
@@ -107,8 +108,9 @@ export const sendPinnedSecretRequest = async (
   const timeout = Math.min(caps.max_timeout_ms, DEFAULT_TIMEOUT_MS);
   const deadline = abortDeadline(timeout, stop);
   const { signal } = deadline;
-  const checkPeer = async () => {
+  const checkPeer = async (beforeSend?: () => void) => {
     if (!(await check(signal, pin))) throw cannotReachPeer();
+    beforeSend?.();
   };
   let dispatched = false;
   try {
@@ -133,7 +135,7 @@ export const sendPinnedSecretRequest = async (
       peer,
       envelope,
       signal,
-      checkPeer,
+      () => checkPeer(beforeDispatch),
       (sent) => {
         dispatched = sent;
       },

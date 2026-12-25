@@ -3,7 +3,11 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import {
+  ClientConfigProvider,
+  type ClientConfig,
+  type ClientConfigAuthority,
+} from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
@@ -57,15 +61,14 @@ const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = {
     expect(url.pathname).toBe('/api/client-sessions/matrix-devices');
     return read(url.origin);
   });
-  const mount = () =>
-    render(
-      <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={{ mindroom: { computers } }}>
-          <SecretRequestPinsFeature />
-        </ClientConfigProvider>
-      </MatrixClientProvider>
-    );
-  return { mx, mount, read };
+  const view = (authority?: ClientConfigAuthority) => (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{ mindroom: { computers } }} authority={authority}>
+        <SecretRequestPinsFeature />
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+  return { mx, mount: () => render(view()), view, read };
 };
 const expectPins = (origin: string, expected = [PIN]) =>
   expect(readSecretRequestPins(VIEWER, origin)).toEqual(expected);
@@ -144,3 +147,63 @@ it.each(['choice', 'unmount', 'dispose', 'deactivate'] as const)(
     expectPins(ONE, []);
   }
 );
+
+it.each([null, '', TWO])('revokes personal pins when changing the choice to %j', async (next) => {
+  const t = setup({});
+  getDefaultStore().set(choice, ONE);
+  const shell = t.mount();
+  await waitFor(() => expectPins(ONE));
+  shell.unmount();
+  // The Settings owner must revoke pins even if the warmer isn't mounted.
+  getDefaultStore().set(choice, next);
+  getDefaultStore().set(choice, ONE);
+  t.read.mockRejectedValue(new TypeError('Offline'));
+  t.mount();
+  await waitFor(() => expect(t.read).toHaveBeenCalledTimes(2));
+  expectPins(ONE, []);
+});
+
+it('keeps pins for a removed preference that is independently trusted by the deployment', async () => {
+  const t = setup({ trustedApiUrls: [ONE] });
+  getDefaultStore().set(choice, ONE);
+  t.mount();
+  await waitFor(() => expectPins(ONE));
+  t.read.mockRejectedValue(new TypeError('Offline'));
+  await act(async () => {
+    getDefaultStore().set(choice, null);
+  });
+  expectPins(ONE);
+});
+
+it('never accepts an old in-flight pin read after changing the choice away and back', async () => {
+  const t = setup({});
+  getDefaultStore().set(choice, ONE);
+  let finish!: (response: Response) => void;
+  t.read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  t.read.mockRejectedValue(new TypeError('Offline'));
+  t.mount();
+  await waitFor(() => expect(t.read).toHaveBeenCalledWith(ONE));
+  await act(async () => {
+    getDefaultStore().set(choice, TWO);
+    getDefaultStore().set(choice, ONE);
+    finish(pins());
+  });
+  expectPins(ONE, []);
+});
+
+it('prunes a pin when fresh config removes the origin but the router still displays it', async () => {
+  const t = setup({ apiUrl: ONE });
+  const shell = render(t.view('pending'));
+  shell.rerender(t.view({ mindroom: { computers: { apiUrl: ONE } } }));
+  await waitFor(() => expectPins(ONE));
+  const reads = t.read.mock.calls.length;
+  shell.rerender(t.view({ hashRouter: { enabled: true } }));
+  expectPins(ONE, []);
+  await act(async () => online());
+  expect(t.read).toHaveBeenCalledTimes(reads);
+});

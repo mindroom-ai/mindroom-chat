@@ -2057,6 +2057,7 @@
         "noLongerActive": "このリクエストは有効ではなくなりました。もう一度エージェントに依頼してください。",
         "outcomeUnknown": "サーバーが回答を確認できませんでした。エージェントがこのカードを更新するまで、再試行せずにお待ちください。",
         "tooLargeOffline": "この回答は Matrix で送信するには大きすぎます。MindRoom サーバーに再接続して、もう一度お試しください。",
+        "connectOnce": "Matrix 経由で回答できるようにするには、選択した MindRoom サーバーに HTTPS で一度接続してください。",
         "unavailable": "このサーバーではキーを入力できません。",
         "unavailableHint": "ここでキーを入力するには、設定 → {{page}} で MindRoom サーバーを保存してください。",
         "replaces": "現在保存されているキーを置き換えます。",

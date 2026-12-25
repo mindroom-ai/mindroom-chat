@@ -6,8 +6,15 @@ import {
   type DispatchAuthority,
 } from '../lib/mindroomHttp';
 import { MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
+import {
+  getSafeLocalStorage,
+  getStorageItemSafe,
+  removeStorageItemSafe,
+  setStorageItemSafe,
+} from '../lib/safeLocalStorage';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
+import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   CLIENT_SESSION_HEALTH_PATH,
@@ -41,19 +48,66 @@ const directReachable = async (sessions: ClientSessions, stop: AbortSignal) => {
   }
 };
 
-// Carry an uncertain outcome across card mounts on this client, never across reload or sign-out.
-const unconfirmed = new WeakMap<MatrixClient, Map<string, number>>();
 const unknownAnswer = () =>
   new MindroomServerError('The server did not confirm the answer.', 0, undefined, {
     outcomeUnknown: true,
   });
-const expectAnswerStatus = (response: Response) => {
-  if (response.ok && response.status !== 204) throw unknownAnswer();
-  return response;
-};
 
-export const isSecretAnswerUnconfirmed = (mx: MatrixClient, roomId: string, requestId: string) =>
-  (unconfirmed.get(mx)?.get(secretRequestPath(roomId, requestId)) ?? 0) > Date.now();
+export class SecretRequestPinsMissingError extends MindroomServerError {
+  constructor() {
+    super('No current HTTPS pins for this agent.', 0);
+  }
+}
+
+export const isSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
+  getStorageItemSafe(
+    getSafeLocalStorage(),
+    secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId))
+  ) !== null;
+
+export const clearSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
+  removeStorageItemSafe(
+    getSafeLocalStorage(),
+    secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId))
+  );
+
+const sendDirect = async (
+  sessions: ClientSessions,
+  path: string,
+  body: string,
+  allowed: DispatchAuthority,
+  signal: AbortSignal,
+  beforeDispatch: () => void
+) => {
+  const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
+  let awaitingResponse = false;
+  try {
+    return await sessions.send(
+      path,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        redirect: 'error',
+        signal: deadline.signal,
+      },
+      undefined,
+      allowed,
+      {
+        retryUnauthorized: false,
+        awaitingResponse: (waiting) => {
+          if (waiting) beforeDispatch();
+          awaitingResponse = waiting;
+        },
+      }
+    );
+  } catch (error) {
+    if (awaitingResponse) throw unknownAnswer();
+    throw error;
+  } finally {
+    deadline.stop();
+  }
+};
 
 /** Only unreachability before attempting the POST permits crossing to Matrix. */
 export const sendSecretRequestAnswer = async (
@@ -67,86 +121,70 @@ export const sendSecretRequestAnswer = async (
   caller: AbortSignal
 ) => {
   const path = secretRequestPath(roomId, request.requestId);
-  if (isSecretAnswerUnconfirmed(mx, roomId, request.requestId)) throw unknownAnswer();
   const viewer = mx.getUserId();
+  if (!viewer || viewer !== request.requesterId) throw noAnswer('Not the requester.');
+  const storage = getSafeLocalStorage();
+  const key = secretAnswerStorageKey(viewer, path);
+  const checkUnconfirmed = () => {
+    if (getStorageItemSafe(storage, key) !== null) throw unknownAnswer();
+  };
+  checkUnconfirmed();
   const deactivate = new AbortController();
   const unregister = onClientDeactivate(mx, () => deactivate.abort());
   const { signal, cleanup } = combineAbortSignals(caller, deactivate.signal);
   const allowed = () =>
-    !signal.aborted &&
-    !isClientDeactivated(mx) &&
-    !!viewer &&
-    viewer === request.requesterId &&
-    request.expiresAt > Date.now() &&
-    authorize();
+    !signal.aborted && !isClientDeactivated(mx) && request.expiresAt > Date.now() && authorize();
+  let release: (() => void) | undefined;
+  const beforeDispatch = () => {
+    assertDispatchAuthorized(allowed);
+    checkUnconfirmed();
+    // A reload can interrupt the request before any response handler runs.
+    if (!setStorageItemSafe(storage, key, '1'))
+      throw noAnswer('Could not mark the answer pending.');
+    release = () => removeStorageItemSafe(storage, key);
+  };
+  const sendOffline = async () => {
+    if (!origin.startsWith('https:')) throw noAnswer('Direct MindRoom server is unreachable.');
+    const currentPins = () => readSecretRequestPins(viewer, origin);
+    const pins = currentPins().filter((pin) => pin.user_id === agentUserId);
+    if (!pins.length) throw new SecretRequestPinsMissingError();
+    const { sendPinnedSecretRequest } = await import('../matrix/pinnedSecretRequest');
+    return sendPinnedSecretRequest(
+      mx,
+      roomId,
+      agentUserId,
+      request.requestId,
+      body,
+      pins,
+      (pin) =>
+        allowed() &&
+        currentPins().some(
+          (current) =>
+            current.user_id === pin.user_id &&
+            current.device_id === pin.device_id &&
+            current.ed25519 === pin.ed25519 &&
+            current.curve25519 === pin.curve25519
+        ),
+      signal,
+      beforeDispatch
+    );
+  };
   try {
     assertDispatchAuthorized(allowed);
     const sessions = clientSessions(mx, origin);
     const reachable = await directReachable(sessions, signal);
     assertDispatchAuthorized(allowed);
-    if (!reachable) {
-      const currentPins = () => readSecretRequestPins(viewer ?? '', origin);
-      const pins = currentPins().filter((pin) => pin.user_id === agentUserId);
-      if (!pins.length) throw noAnswer('No current HTTPS pins for this agent.');
-      const { sendPinnedSecretRequest } = await import('../matrix/pinnedSecretRequest');
-      return expectAnswerStatus(
-        await sendPinnedSecretRequest(
-          mx,
-          roomId,
-          agentUserId,
-          request.requestId,
-          body,
-          pins,
-          (pin) =>
-            allowed() &&
-            currentPins().some(
-              (current) =>
-                current.user_id === pin.user_id &&
-                current.device_id === pin.device_id &&
-                current.ed25519 === pin.ed25519 &&
-                current.curve25519 === pin.curve25519
-            ),
-          signal
-        )
-      );
-    }
-    const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
-    let dispatched = false;
-    try {
-      return expectAnswerStatus(
-        await sessions.send(
-          path,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body,
-            redirect: 'error',
-            signal: deadline.signal,
-          },
-          undefined,
-          allowed,
-          {
-            awaitingResponse: (waiting) => {
-              dispatched = waiting;
-            },
-          }
-        )
-      );
-    } catch (error) {
-      if (dispatched) throw unknownAnswer();
-      throw error;
-    } finally {
-      deadline.stop();
-    }
+    const response = reachable
+      ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
+      : await sendOffline();
+    if (isGatewayError(response.status) || (response.ok && response.status !== 204))
+      throw unknownAnswer();
+    return response;
   } catch (error) {
-    if (error instanceof MindroomServerError && error.outcomeUnknown) {
-      const pending = unconfirmed.get(mx) ?? new Map<string, number>();
-      for (const [id, expiry] of pending) if (expiry <= Date.now()) pending.delete(id);
-      pending.set(path, request.expiresAt);
-      unconfirmed.set(mx, pending);
-    }
+    if (error instanceof MindroomServerError && error.outcomeUnknown) release = undefined;
     throw error;
   } finally {
+    release?.();
     cleanup();
     unregister();
   }

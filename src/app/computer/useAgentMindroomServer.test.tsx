@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClientConfigProvider } from '../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { AgentServer } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
@@ -35,6 +35,7 @@ vi.mock('./useAgentServers', () => ({
     state.bindsTokens === undefined ? 'pending' : state.bindsTokens ? 'bound' : 'unbound',
   useOpenIdBinding: () => state.bindsTokens,
   useRoomAgentServers: (room: unknown) => (room === ROOM ? state.servers : []),
+  roomAgentServers: (room: unknown) => (room === ROOM ? state.servers : []),
 }));
 
 const publishedServer = (agentUserId: string, apiUrl: string, ts = 1): AgentServer => ({
@@ -59,13 +60,16 @@ afterEach(() => clients.splice(0).forEach(disposeMindroomTransports));
 const resolve = (
   computers?: ComputersConfig,
   preference: string | null = null,
-  trust?: 'chosen' | 'room'
+  trust?: 'chosen' | 'room',
+  authority?: ClientConfig
 ) => {
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
-      <ClientConfigProvider value={{ mindroom: { computers } }}>{children}</ClientConfigProvider>
+      <ClientConfigProvider value={{ mindroom: { computers } }} authority={authority}>
+        {children}
+      </ClientConfigProvider>
     </Provider>
   );
   const mx = {
@@ -242,4 +246,16 @@ describe('useAgentMindroomServer', () => {
       });
     });
   });
+});
+
+it('honours a fresh revocation even when a routing change keeps displaying the cached config', () => {
+  state.servers = [advertisedServer(PUBLISHED)];
+  const shown = { apiUrl: PUBLISHED };
+  expect(resolve(shown).isCurrentOrigin(PUBLISHED)).toBe(true);
+  const fresh = { hashRouter: { enabled: true } };
+  const chosen = resolve(shown, null, 'chosen', fresh);
+  expect(chosen.apiUrl).toBeUndefined();
+  expect(chosen.isCurrentOrigin(PUBLISHED)).toBe(false);
+  expect(resolve(shown, PUBLISHED, 'chosen', fresh).isCurrentOrigin(PUBLISHED)).toBe(true);
+  expect(resolve(shown, null, 'room', fresh).apiUrl).toBe(PUBLISHED);
 });

@@ -8,7 +8,7 @@ type MatrixHttpRoutesContract = {
   version: 1;
   client_api_routes: RouteEntry[];
   direct_only_routes: RouteEntry[];
-  pinned_device_routes: RouteEntry[];
+  pinned_device_routes?: RouteEntry[];
   client_api_mounts: string[];
 };
 
@@ -89,16 +89,13 @@ describe.skipIf(!contractPath)('MindRoom backend Matrix HTTP routes contract', (
   });
 
   it('reserves the secret answer POST for device-pinned dispatch only', () => {
-    expect(contract.pinned_device_routes).toEqual([
-      { path: '/api/rooms/{room_id}/secret-requests/{request_id}', methods: ['POST'] },
-    ]);
-    for (const { path, methods } of contract.pinned_device_routes) {
-      for (const method of methods) {
-        expect(isMatrixHttpRoute(samplePath(path), method)).toBe(false);
-        expect(isPinnedSecretRequestRoute(samplePath(path), method)).toBe(true);
-      }
-      expect(isPinnedSecretRequestRoute(samplePath(path), 'GET')).toBe(false);
-    }
+    const route = { path: '/api/rooms/{room_id}/secret-requests/{request_id}', methods: ['POST'] };
+    // Version 1 exporters predating the pin endpoint omit this field entirely.
+    if ('pinned_device_routes' in contract) expect(contract.pinned_device_routes).toEqual([route]);
+    const path = samplePath(route.path);
+    expect(isMatrixHttpRoute(path, 'POST')).toBe(false);
+    expect(isPinnedSecretRequestRoute(path, 'POST')).toBe(true);
+    expect(isPinnedSecretRequestRoute(path, 'GET')).toBe(false);
     for (const { path, methods } of contract.client_api_routes) {
       for (const method of methods) {
         expect(isPinnedSecretRequestRoute(samplePath(path), method)).toBe(false);
