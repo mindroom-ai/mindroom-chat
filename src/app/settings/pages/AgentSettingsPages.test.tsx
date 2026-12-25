@@ -54,13 +54,6 @@ vi.mock('../../ui/SettingTile', () => ({
 vi.mock('../../ui/settings/SettingSwitchTile', () => ({
   SettingSwitchTile: ({ focusId }: { focusId?: string }) => <div data-focus-id={focusId} />,
 }));
-vi.mock('../../composer/ComposerSendButton', () => ({
-  MID_TURN_CHOICES: [
-    { mode: 'steer', label: 'composer.midTurn.steer' },
-    { mode: 'queue', label: 'composer.midTurn.queue' },
-    { mode: 'auto', label: 'composer.midTurn.auto' },
-  ],
-}));
 vi.mock('../../ui/settings/ChoiceButton', () => ({
   ChoiceButton: ({ value }: { value: string }) => <div data-choice-value={value} />,
 }));

@@ -17,9 +17,8 @@ import {
 } from '../helpers/matrix';
 
 // While an agent replies in a thread, holding Send, or resting a mouse on it, opens Steer, Queue
-// and Auto; the message goes
-// out with the mode picked as `io.mindroom.mid_turn` (mindroom#4074), and a tap sends the Chats
-// setting's default, Auto, which the backend also takes for a message without the key. Against the disposable homeserver of a slot (scripts/e2e-slot.sh):
+// and Auto; the message goes out with the mode picked as `io.mindroom.mid_turn` (mindroom#4074).
+// A tap sends the setting's default, Steer. Against the disposable homeserver of a slot:
 //   scripts/e2e-slot.sh <slot> npx playwright test e2e/composer/send-mid-turn-mode.spec.ts
 
 const PASSWORD = 'send-mid-turn-mode-password';
@@ -150,7 +149,7 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   await composer(page).fill('And the south breakwater.');
   await sendButton(page).click();
   const tapped = await sentContent(reader.accessToken, roomId, 'And the south breakwater.');
-  expect(tapped['io.mindroom.mid_turn']).toBe('auto');
+  expect(tapped['io.mindroom.mid_turn']).toBe('steer');
 
   // A mouse resting on Send opens the menu; it stays as the mouse crosses to it, and a pick sends.
   await composer(page).click();
@@ -163,7 +162,7 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   // Typing goes on in the text box under it.
   await page.keyboard.type(' Soon.');
   await expect(composer(page)).toContainText('Then the lighthouse lamp. Soon.');
-  const steer = menu.getByRole('menuitem', { name: 'Steer' });
+  const steer = menu.getByRole('menuitem', { name: 'Steer (default)' });
   const row = await steer.boundingBox();
   if (!row) throw new Error('Steer is not on the page');
   await page.mouse.move(box.x + box.width / 2, row.y + row.height / 2, { steps: 8 });
@@ -186,7 +185,7 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   await page.mouse.up();
   await expect(menu).toBeHidden();
   const clicked = await sentContent(reader.accessToken, roomId, 'Last, the fog horn.');
-  expect(clicked['io.mindroom.mid_turn']).toBe('auto');
+  expect(clicked['io.mindroom.mid_turn']).toBe('steer');
 
   // A staged file alone also opens the Send menu while an agent replies and carries the picked mode.
   await setComposerFiles(
@@ -201,7 +200,7 @@ test('holding Send while an agent replies sends the mode picked', async ({ page 
   await expect(page.getByText('harbour-checklist.txt').last()).toBeVisible({ timeout: 20_000 });
   await holdSend(page);
   await expect(menu).toBeVisible();
-  await menu.getByRole('menuitem', { name: 'Steer' }).click();
+  await menu.getByRole('menuitem', { name: 'Steer (default)' }).click();
   await expect(menu).toBeHidden();
   const steeredFile = await sentContent(reader.accessToken, roomId, 'harbour-checklist.txt');
   expect(steeredFile.msgtype).toBe('m.file');

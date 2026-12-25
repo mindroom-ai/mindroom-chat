@@ -3,6 +3,8 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTranslation } from 'react-i18next';
 import { MatrixEvent, type IEventWithRoomId, type Room } from 'matrix-js-sdk';
 import { Box, Text } from 'folds';
+import { SteeredSeam } from '../messages/agent-run/SteeredSeam';
+import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { RenderBody } from '../messages/content/RenderBody';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -219,6 +221,7 @@ export function SearchResultBody({
   return (
     <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
       {body}
+      {shouldShowSteeredSeam(content) && <SteeredSeam readOnly />}
       {quotesAnotherMessage(content) && (
         <Text size="T200" priority="300">
           {t(

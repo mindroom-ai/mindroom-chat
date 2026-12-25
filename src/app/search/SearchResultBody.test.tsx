@@ -174,7 +174,7 @@ describe('SearchResultBody', () => {
     expect(container.textContent).toContain(fallbackErrorText);
   });
 
-  it('highlights a steered reply in search without the timeline seam', () => {
+  it('highlights a steered reply and shows its seam without a settings button', () => {
     renderHit(
       {
         type: EventType.RoomMessage,
@@ -196,6 +196,8 @@ describe('SearchResultBody', () => {
     );
 
     expect(container.querySelector('strong > span')?.textContent).toBe('answer');
-    expect(container.querySelector('[data-steered-seam]')).toBeNull();
+    const seam = container.querySelector('[data-steered-seam]');
+    expect(seam?.textContent).toBe('Continued below');
+    expect(seam?.querySelector('button')).toBeNull();
   });
 });

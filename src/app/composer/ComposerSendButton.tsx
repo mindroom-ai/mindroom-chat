@@ -3,10 +3,11 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
-import { Icons, toRem, type IconSrc, type RectCords } from 'folds';
+import { Icons, toRem, type RectCords } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
+import { MID_TURN_CHOICES } from '../ui/midTurnChoices';
 import { glassSurface } from '../ui/styles/Glass.css';
 import { useConversationHidden } from '../navigation/conversationView';
 import { usePointerLongPress } from '../lib/hooks/usePointerLongPress';
@@ -34,33 +35,6 @@ type ComposerSendButtonProps = {
   restoreFocusAfterMenuSend?: (clickCount: number) => void;
   disabled?: boolean;
 };
-
-/** The modes the menu offers, in its order, as the Chats settings name them. */
-export const MID_TURN_CHOICES = [
-  {
-    mode: 'steer',
-    icon: Icons.ArrowGoRight,
-    label: 'composer.midTurn.steer',
-    hint: 'composer.midTurn.steerHint',
-  },
-  {
-    mode: 'queue',
-    icon: Icons.RecentClock,
-    label: 'composer.midTurn.queue',
-    hint: 'composer.midTurn.queueHint',
-  },
-  {
-    mode: 'auto',
-    icon: Icons.Bulb,
-    label: 'composer.midTurn.auto',
-    hint: 'composer.midTurn.autoHint',
-  },
-] as const satisfies ReadonlyArray<{
-  mode: MidTurnMode;
-  icon: IconSrc;
-  label: string;
-  hint: string;
-}>;
 
 // A mouse resting on Send this long opens the menu, so a quick move on to click it opens nothing.
 const HOVER_OPEN_MS = 300;

@@ -2356,7 +2356,7 @@
         "stopping": "Wordt gestopt…"
       },
       "midTurn": {
-        "steeredSeam": "Bijgestuurd · vervolg hieronder",
+        "steeredSeam": "Vervolg hieronder",
         "queuedChip": "In de wachtrij · wacht op antwoord",
         "steeringChip": "Bijsturen na de huidige stap…"
       },

@@ -2356,7 +2356,7 @@
         "stopping": "Stopping…"
       },
       "midTurn": {
-        "steeredSeam": "Steered · continued below",
+        "steeredSeam": "Continued below",
         "queuedChip": "Queued · waiting for reply",
         "steeringChip": "Steering after current step…"
       },

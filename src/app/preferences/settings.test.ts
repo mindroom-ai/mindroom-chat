@@ -120,7 +120,7 @@ describe('getSettings', () => {
     expect(getSettings().hideThreadFilterBar).toBe(hidden);
   });
 
-  it('sends with Auto while an agent replies, as a message without a mode does, unless a known mode is stored', async () => {
+  it('defaults to Steer and treats the old device default of Auto as unset', async () => {
     const { getSettings } = await import('./settings');
     const stored = (midTurnSend: unknown) => {
       storageValue = JSON.stringify({ midTurnSend });
@@ -128,11 +128,12 @@ describe('getSettings', () => {
     };
 
     storageValue = null;
-    expect(getSettings().midTurnSend).toBe('auto');
+    expect(getSettings().midTurnSend).toBe('steer');
+    expect(stored('auto')).toBe('steer');
     expect(stored('queue')).toBe('queue');
     expect(stored('steer')).toBe('steer');
-    expect(stored('Queue')).toBe('auto');
-    expect(stored(1)).toBe('auto');
+    expect(stored('Queue')).toBe('steer');
+    expect(stored(1)).toBe('steer');
 
     storageValue = null;
   });

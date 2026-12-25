@@ -153,7 +153,7 @@ export const DEFAULT_SETTINGS: Settings = {
   messageLayout: MessageLayout.Modern,
   messageSpacing: '400',
   dateFormatString: 'D MMM YYYY',
-  midTurnSend: 'auto',
+  midTurnSend: 'steer',
   mediaCompression: DEFAULT_MEDIA_COMPRESSION,
   iosMicrophonePriority: DEFAULT_IOS_MICROPHONE_PRIORITY,
 };
@@ -225,9 +225,8 @@ const sanitizeSettings = (value: unknown): Settings => {
 };
 
 /**
- * The stored settings. Until the clock followed the language, every device stored the 24-hour
- * clock as off by default, so a stored off is no choice; a choice made while signed in is the
- * account's (roamingSettings.ts), where off stays off.
+ * The stored settings. A device's old defaults (24-hour clock off and mid-turn Send on Auto)
+ * are not choices. An explicit choice made while signed in lives in account data or pending edits.
  */
 const readStoredSettings = (stored: unknown): Settings => {
   const settings = sanitizeSettings(stored);
@@ -240,7 +239,9 @@ const readStoredSettings = (stored: unknown): Settings => {
   ) {
     settings.applyThemeToConversations = true;
   }
-  return settings.hour24Clock === false ? { ...settings, hour24Clock: undefined } : settings;
+  if (settings.hour24Clock === false) settings.hour24Clock = undefined;
+  if (settings.midTurnSend === 'auto') settings.midTurnSend = DEFAULT_SETTINGS.midTurnSend;
+  return settings;
 };
 
 /** Reads the stored settings; never throws. */

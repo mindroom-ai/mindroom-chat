@@ -2409,7 +2409,7 @@
         "stopping": "Deteniendo…"
       },
       "midTurn": {
-        "steeredSeam": "Redirigido · continúa abajo",
+        "steeredSeam": "Continúa abajo",
         "queuedChip": "En cola · esperando respuesta",
         "steeringChip": "Cambiando de rumbo tras el paso actual…"
       },

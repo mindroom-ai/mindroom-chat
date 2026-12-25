@@ -7,11 +7,11 @@ import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/Set
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SettingSwitchTile } from '../../ui/settings/SettingSwitchTile';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
+import { MID_TURN_CHOICES } from '../../ui/midTurnChoices';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
 import { SequenceCardStyle } from '../../ui/settings/styles.css';
 import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
-import { MID_TURN_CHOICES } from '../../composer/ComposerSendButton';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { ComputerSettings } from '../../computer/ComputerSettings';
 import { useComputerServicePreference } from '../../computer/computerServiceSettings';

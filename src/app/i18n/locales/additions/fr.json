@@ -2409,7 +2409,7 @@
         "stopping": "Arrêt…"
       },
       "midTurn": {
-        "steeredSeam": "Réorienté · suite ci-dessous",
+        "steeredSeam": "Suite ci-dessous",
         "queuedChip": "En file d’attente · en attente d’une réponse",
         "steeringChip": "Réorientation après l’étape en cours…"
       },

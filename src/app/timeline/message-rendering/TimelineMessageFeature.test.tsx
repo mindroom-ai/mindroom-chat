@@ -647,9 +647,7 @@ describe('steered reply seam', () => {
     const [seam] = seams(renderer);
     expect(seams(renderer)).toHaveLength(1);
     expect(
-      seam!
-        .findAllByType('span')
-        .some((node) => node.children.includes('Steered · continued below'))
+      seam!.findAllByType('span').some((node) => node.children.includes('Continued below'))
     ).toBe(true);
     expect(fold.parent?.children[0]).toBe(fold);
     expect(fold.parent?.children[1]).toBe(seam!.parent);
@@ -725,6 +723,7 @@ describe('steered reply seam', () => {
       }
     );
     expect(renderedContent(renderer)[0]?.props.readOnly).toBe(readOnly);
+    expect(seams(renderer)[0]!.findAllByType('button')).toHaveLength(readOnly ? 0 : 1);
     const tail = renderer.root.findAll(
       (node) =>
         typeof node.type === 'string' &&
