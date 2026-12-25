@@ -218,7 +218,7 @@ describe('active thread sync gaps', () => {
     const changed = vi.fn();
     const stop = observeActiveThreadSyncGaps(room, thread, changed);
     await settle();
-    thread.deferLiveTimelineReset('later-back', 'later-forward');
+    expect(thread.deferLiveTimelineReset('later-back', 'later-forward')).toBeUndefined();
     thread.once(RoomEvent.TimelineReset, () => {
       throw new Error('reset listener failed');
     });
