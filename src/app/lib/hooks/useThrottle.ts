@@ -24,6 +24,7 @@ export function useThrottle<A extends unknown[]>(
   useEffect(
     () => () => {
       if (timeoutRef.current !== undefined) clearTimeout(timeoutRef.current);
+      timeoutRef.current = undefined;
     },
     []
   );

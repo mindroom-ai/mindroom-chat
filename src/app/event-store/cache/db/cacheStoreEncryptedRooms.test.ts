@@ -1,7 +1,14 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import type { IEvent, MatrixEvent } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, Room, type IEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { createElement } from 'react';
+import { act, create } from 'react-test-renderer';
+import * as repository from '../eventRepository';
+import { deferred } from '../../../threads/open/test-utils/deferred';
+import { createSyncEngine, scheduleReconcile, SyncEngineProvider } from '../../engine';
+import { useEncryptedThreadTitles } from '../../../threads/overview/useEncryptedThreadTitles';
+import { hydrateThreadFromCache } from '../../../threads/open/threadOpenCacheController';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import * as cache from './index';
@@ -15,6 +22,7 @@ import {
 import {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
+  forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
   storeThreadSummaryInState,
 } from '../../threads/threadSummaryState';
@@ -34,6 +42,7 @@ import {
 // Regression (P2-e2ee-F011): the offline cache keeps an encrypted room's events as ciphertext, but
 // it kept the room's AI thread titles, read out of decrypted notices, in the clear.
 
+vi.mock('../../../lib/hooks/usePageResume', () => ({ usePageResume: () => {} }));
 vi.mock('./cacheStoreLegacyWipe', () => ({
   performLegacyDbWipe: vi.fn(async () => undefined),
 }));
@@ -192,6 +201,197 @@ describe('thread titles in the offline cache', () => {
     expect(getAll.mock.calls).toEqual([[PLAIN]]);
     expect(getAll.mock.contexts[0]).toMatchObject({ name: THREAD_SUMMARIES_BY_ROOM_INDEX });
     expect(openCursor).not.toHaveBeenCalled();
+  });
+
+  const titleList = (ids = ['$root'], canReadEdit = () => true) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    const room = new Room(SECURE, mx, mx.getSafeUserId());
+    mx.store.storeRoom(room);
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const root = '$root';
+    const edit = encEvent('$edit', 2000);
+    edit.content!['m.relates_to'] = { rel_type: 'm.replace', event_id: '$notice' };
+    const notice = encEvent('$notice', 1000, root, {
+      unsigned: { 'm.relations': { 'm.replace': edit } },
+    });
+    const decryptKnown = makeDecryptor(
+      new Map([
+        ['$notice', summaryClear('Original title')],
+        ['$first-notice', summaryClear('First title')],
+        ['$last-notice', summaryClear('Last title')],
+        [
+          '$edit',
+          summaryClear('* Edited title', 2000, {
+            'm.new_content': summaryClear('Edited title').content,
+          }),
+        ],
+      ])
+    );
+    const decrypt = async (event: MatrixEvent) => {
+      if (event.getId() !== '$edit' || canReadEdit()) await decryptKnown(event);
+    };
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(decrypt);
+    register((id) => id === SECURE, decrypt);
+    const chunk = [
+      encEvent('$later', 3000, root),
+      notice,
+      encEvent('$older', 500, root),
+    ] as IEvent[];
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_, id) => ({
+      chunk: id === root ? chunk : [encEvent(`${id}-notice`, 1000, id) as IEvent],
+    }));
+    const sessionId = SESSION_ID;
+    const engine = { ...createSyncEngine({ mx }), sessionId };
+    function List() {
+      useEncryptedThreadTitles(room, ids);
+      return null;
+    }
+    onTestFinished(() => engine.scheduler.abortAll());
+    const titles = () => getThreadSummaryStateSnapshot(sessionId, SECURE);
+    const enter = async (expected = 'Edited title') => {
+      let view!: ReturnType<typeof create>;
+      await act(async () => {
+        const props = { engine, children: createElement(List) };
+        view = create(createElement(SyncEngineProvider, props));
+      });
+      try {
+        await vi.waitFor(() => {
+          expect(titles().get(root)?.summaryText).toBe(expected);
+          expect(titles().size).toBe(ids.length);
+          expect(engine.scheduler.pendingJobs()).toHaveLength(0);
+        });
+      } finally {
+        act(() => view.unmount());
+      }
+    };
+    return { mx, room, sessionId, root, engine, enter, fetch, titles };
+  };
+
+  it('restores an edit whose key was unavailable when the notice was saved', async () => {
+    let keyReady = false;
+    const { enter, fetch, sessionId, engine } = titleList(['$root'], () => keyReady);
+    await enter('Original title');
+    await vi.waitFor(async () => expect(await readAll(EVENTS_STORE)).toHaveLength(1));
+    engine.scheduler.abortAll();
+    clearThreadSummarySharedState(sessionId);
+    keyReady = true;
+    await enter();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-reads a title on reload between the pointer and the encrypted notice', async () => {
+    const { enter, fetch, engine } = titleList();
+    const gate = deferred<void>();
+    const persist = repository.persistRoomChunkWithPreferLive;
+    const save = vi
+      .spyOn(repository, 'persistRoomChunkWithPreferLive')
+      .mockImplementationOnce(async (args) => {
+        await gate.promise;
+        return persist(args);
+      });
+    try {
+      await enter();
+      await vi.waitFor(async () =>
+        expect((await storedMeta()).some((row) => row.summaryEventId === '$notice')).toBe(true)
+      );
+      expect(await readAll(EVENTS_STORE)).toEqual([]);
+      engine.scheduler.abortAll();
+      clearThreadSummarySharedState(SESSION_ID);
+      expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).size).toBe(0);
+      expect((await storedMeta()).some((row) => row.summaryEventId === '$notice')).toBe(true);
+      await enter();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      gate.resolve();
+      await Promise.allSettled(save.mock.results.map((r) => r.value));
+    }
+    expect(
+      (await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).get('$root')?.summaryText
+    ).toBe('Edited title');
+  });
+
+  it.each(['$notice', '$edit', 'stop'])(
+    'publishes ahead of a failed save and respects %s before the next save',
+    async (target) => {
+      const { enter, titles, engine } = titleList(['$first', '$root', '$last']);
+      const gate = deferred<void>();
+      const save = vi
+        .spyOn(repository, 'persistRoomChunkWithPreferLive')
+        .mockImplementationOnce(async () => {
+          await gate.promise;
+          throw new Error('disk full');
+        });
+      try {
+        await enter();
+        expect(save).toHaveBeenCalledTimes(1);
+        if (target === 'stop') engine.scheduler.abortAll();
+        else {
+          forgetRedactedThreadSummaries(SESSION_ID, SECURE, new Set([target]));
+          await redactSummary(target);
+          expect(titles().has('$root')).toBe(false);
+        }
+      } finally {
+        gate.resolve();
+      }
+      if (target === 'stop') {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(save).toHaveBeenCalledTimes(1);
+      } else {
+        await vi.waitFor(async () =>
+          expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).has('$last')).toBe(
+            true
+          )
+        );
+        expect(titles().has('$root')).toBe(false);
+        expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).has('$root')).toBe(
+          false
+        );
+      }
+      expect(titles().get('$first')?.summaryText).toBe('First title');
+    }
+  );
+
+  it('caches just the winning ciphertext, restores it on entry, and still opens the whole thread', async () => {
+    const { mx, room, sessionId, root, engine, enter, fetch } = titleList();
+    await enter();
+    await vi.waitFor(async () => expect(await readAll(EVENTS_STORE)).toHaveLength(1));
+    const events = await readAll<{ eventId: string }>(EVENTS_STORE);
+    expect(events.map(({ eventId }) => eventId)).toEqual(['$notice']);
+    expect(JSON.stringify(events)).toContain('cipher:$notice');
+    expect(JSON.stringify(events)).toContain('cipher:$edit');
+    expect(JSON.stringify([events, await storedMeta(), await storedTitles()])).not.toMatch(
+      /Edited title|Original title/
+    );
+    clearThreadSummarySharedState(sessionId);
+    await enter();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const cachedPage = await hydrateThreadFromCache(
+      { mx, room, sessionId, isCurrentThread: () => true },
+      root
+    );
+    expect(cachedPage?.cacheCoverage).toMatchObject({
+      tailLoaded: false,
+      snapshotComplete: false,
+      relationSnapshotComplete: false,
+    });
+    const result = await scheduleReconcile({
+      mx,
+      room,
+      sessionId,
+      scheduler: engine.scheduler,
+      roomId: SECURE,
+      threadId: root,
+      cachedPage,
+    });
+    expect(result.repairedEvents?.map((row) => row.getId())).toEqual(
+      expect.arrayContaining(['$later', '$older'])
+    );
+    await redactSummary('$edit');
+    expect((await cache.loadCachedThreadSummaries(sessionId, SECURE)).get(root)?.summaryText).toBe(
+      'Original title'
+    );
+    await redactSummary('$notice');
+    expect((await cache.loadCachedThreadSummaries(sessionId, SECURE)).size).toBe(0);
   });
 
   it('keep the titles of an encrypted room off disk and delete what an older version kept', async () => {
