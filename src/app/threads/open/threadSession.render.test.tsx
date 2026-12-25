@@ -1349,7 +1349,10 @@ it.each([
       }
       expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
       expect(timelineRequest).toHaveBeenCalledTimes(attempts + Number(onlineReopen));
-      if (exactReopen) expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
+      // A committed original redaction rules out the retained target without an exact fetch.
+      if (scrubbedOriginal) expect(room.redactedBundledEdits.has(older.event_id)).toBe(true);
+      if (exactReopen && !scrubbedOriginal)
+        expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
       else expect(fetch).not.toHaveBeenCalled();
       expect(room.getKnownEvent('$older')).toBeUndefined();
       expect(room.findTimelineEventById('$older')).toBe(displayed);

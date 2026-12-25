@@ -1168,7 +1168,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!other:mindroom.chat';
     const mx = createMockClient(() => ({
       end: 'older-token',
-      chunk: [rawEvent('$original-tail', 1)],
+      chunk: [{ ...rawEvent('$original-tail', 1), room_id: roomId }],
     }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
     await markRoomTailDiscontinuity(SESSION_ID, roomId, {
