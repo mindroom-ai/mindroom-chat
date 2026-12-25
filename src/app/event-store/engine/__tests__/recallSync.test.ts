@@ -113,6 +113,26 @@ const joinedRoom = (mx: MatrixClient, eventId = '$join', ts = 1) => {
   return room;
 };
 
+const endMembership = (
+  room: Room,
+  membership: KnownMembership.Leave | KnownMembership.Ban = KnownMembership.Leave,
+  sender = reader
+) => {
+  const { event } = room.getMember(reader)!.events.member!;
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...event,
+      event_id: '$leave',
+      origin_server_ts: 2,
+      sender,
+      content: { membership },
+      unsigned: { replaces_state: event.event_id, prev_content: { membership: 'join' } },
+    }),
+  ]);
+  room.recalculate();
+  expect(room.getMyMembership()).toBe(membership);
+};
+
 it('rejects a stale tab with the same join after another tab leaves', async () => {
   const options = { baseUrl: 'https://recall-leave.example.test', userId: reader };
   const mx = createClient({ ...options });
@@ -134,18 +154,7 @@ it('rejects a stale tab with the same join after another tab leaves', async () =
     await recordRecallSync(sessionId, roomId, observed.forEvents([original]));
     expect(await receipts(observed.generation)).toEqual(new Set([original.event_id]));
 
-    const { event } = room.getMember(reader)!.events.member!;
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        ...event,
-        event_id: '$leave',
-        origin_server_ts: 2,
-        content: { membership: 'leave' },
-        unsigned: { replaces_state: '$join', prev_content: { membership: 'join' } },
-      }),
-    ]);
-    room.recalculate();
-    expect(room.getMyMembership()).toBe(KnownMembership.Leave);
+    endMembership(room);
     await vi.waitFor(async () => expect(await access()).toMatchObject({ memberId: null }));
     const revoked = await access();
     expect(revoked?.generation).not.toBe(observed.generation);
@@ -188,6 +197,76 @@ it('allows the same membership to bind after the SDK replaces its Room', async (
     const rebound = await bindRecallAccess(sessionId, mx, replacement);
     expect(typeof rebound).toBe('string');
     expect(rebound).not.toBe(initial);
+  } finally {
+    engine.stop();
+  }
+});
+
+it.each([
+  ['kick', KnownMembership.Leave],
+  ['ban', KnownMembership.Ban],
+] as const)('ends only the old join on a late %s after a rejoin', async (kind, membership) => {
+  const options = { baseUrl: `https://recall-late-${kind}.example.test`, userId: reader };
+  const fast = createClient({ ...options });
+  const slow = createClient({ ...options });
+  const originalRoom = joinedRoom(fast);
+  const slowRoom = joinedRoom(slow);
+  slow.reEmitter.reEmit(slowRoom, [RoomEvent.MyMembership]);
+  const engine = createSyncEngine({ mx: slow });
+  const { sessionId } = engine;
+  const access = async () =>
+    (await readMetaRecord(sessionId, roomId, RECALL_ACCESS_SCOPE))?.recallAccess;
+  engine.start();
+  try {
+    const initial = await bindRecallAccess(sessionId, fast, originalRoom);
+    expect(typeof initial).toBe('string');
+    expect(await bindRecallAccess(sessionId, slow, slowRoom)).toBe(initial);
+    const fasterRejoin = joinedRoom(fast, '$rejoin', 3);
+    const rejoined = await bindRecallAccess(sessionId, fast, fasterRejoin);
+    expect(typeof rejoined).toBe('string');
+    expect(rejoined).not.toBe(initial);
+
+    endMembership(slowRoom, membership, '@moderator:example.test');
+    await vi.waitFor(async () => expect(await access()).toMatchObject({ memberId: null }));
+    const revoked = await access();
+    const newest = await bindRecallAccess(sessionId, fast, fasterRejoin);
+    expect(typeof newest).toBe('string');
+    expect(revoked?.endedMemberId).toBe('$join');
+    expect(await bindRecallAccess(sessionId, slow, joinedRoom(slow))).toBeNull();
+  } finally {
+    engine.stop();
+  }
+});
+
+it('records the ended join when a Room replacement already revoked the grant', async () => {
+  const options = { baseUrl: 'https://recall-replaced-then-left.example.test', userId: reader };
+  const mx = createClient({ ...options });
+  const stale = createClient({ ...options });
+  const room = joinedRoom(mx);
+  const staleRoom = joinedRoom(stale);
+  const engine = createSyncEngine({ mx });
+  const { sessionId } = engine;
+  const access = async () =>
+    (await readMetaRecord(sessionId, roomId, RECALL_ACCESS_SCOPE))?.recallAccess;
+  engine.start();
+  try {
+    const initial = await bindRecallAccess(sessionId, mx, room);
+    expect(typeof initial).toBe('string');
+    const replacement = joinedRoom(mx);
+    mx.reEmitter.reEmit(replacement, [RoomEvent.MyMembership]);
+    mx.emit(ClientEvent.Room, replacement);
+    await vi.waitFor(async () => expect(await access()).toMatchObject({ memberId: null }));
+    const revoked = await access();
+    expect(revoked?.generation).not.toBe(initial);
+    expect(revoked?.endedMemberId).toBeUndefined();
+
+    endMembership(replacement);
+    expect(await bindRecallAccess(sessionId, stale, staleRoom)).toBeNull();
+    expect(await access()).toMatchObject({
+      memberId: null,
+      generation: revoked?.generation,
+      endedMemberId: '$join',
+    });
   } finally {
     engine.stop();
   }
