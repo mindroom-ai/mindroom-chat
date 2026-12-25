@@ -13,7 +13,7 @@ import {
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/recallRepository';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
-import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
+import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { purgeRecallVectors } from '../event-store/cache/db/cacheStoreRecall';
 import type { RecallEntry } from './recallHistory';

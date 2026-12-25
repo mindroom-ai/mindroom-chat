@@ -6,7 +6,8 @@ import {
   readRoomTextBytes,
   readSessionTotalCachedBytes,
 } from './cacheStoreDb';
-import { loadCachedRoomEvent, saveRoomEventsToCacheCommitted } from './cacheStoreEvents';
+import { loadCachedRoomEvent } from './cacheStoreEvents';
+import { saveRoomEventsToCacheCommitted } from './cacheStoreSaves';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { clearRoomCachedContent } from './cacheEviction';
 import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';

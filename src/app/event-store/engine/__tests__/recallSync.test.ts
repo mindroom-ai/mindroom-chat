@@ -12,7 +12,7 @@ import { expect, it, vi } from 'vitest';
 import { bindRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
 import { putLegacyRows } from '../../cache/db/__tests__/legacyRows';
 import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
-import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreEvents';
+import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreSaves';
 import {
   readRecallReplacementPages,
   readRecallVectorBlock,

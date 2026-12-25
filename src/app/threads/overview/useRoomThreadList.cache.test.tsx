@@ -15,6 +15,8 @@ import {
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
+import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
+import { deferred } from '../open/test-utils/deferred';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
@@ -592,6 +594,29 @@ it.each(['completion', 'error'])(
     }
   }
 );
+
+it('shows a thread whose save still waited behind a background read when the list opened', async () => {
+  const { mx, room, engine } = setUpRoom();
+  vi.spyOn(room, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  const turns = async () => {
+    for (let turn = 0; turn < 20; turn++) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  const scan = deferred<void>();
+  void enqueueCacheWork(sessionId, 'background', () => scan.promise);
+  void saveThreadEventsToCache(sessionId, roomId, '$saved', [], listedRoot('$saved').event);
+  await turns();
+
+  const list = showList(mx, engine, room);
+  await act(turns);
+  scan.resolve();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(list.current?.threads.map((thread) => thread.id)).toEqual(['$saved']);
+  });
+});
 
 it('shows SDK threads in a cold peek without fetching or restoring the list, but allows retry', async () => {
   const { mx, room, engine } = setUpRoom();

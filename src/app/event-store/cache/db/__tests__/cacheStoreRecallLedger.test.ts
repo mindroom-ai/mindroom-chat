@@ -6,7 +6,7 @@ import {
   readRoomTextBytes,
   readSessionTotalCachedBytes,
 } from '../cacheStoreDb';
-import { saveRoomEventsToCacheCommitted } from '../cacheStoreEvents';
+import { saveRoomEventsToCacheCommitted } from '../cacheStoreSaves';
 import {
   readRecallVectorBlock,
   recallRawEvidence,

@@ -1,3 +1,4 @@
+import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult } from './cacheStorePages';
@@ -31,7 +32,19 @@ export const openRecallVectorStore = async (sessionId: string) => {
 export const recallVectorRoomRange = (roomId: string, after?: string) =>
   IDBKeyRange.bound([roomId, after ?? ''], [roomId, []], after !== undefined);
 
-export const pendingRecallVectorPurge = (sessionId: string) => purges.get(sessionId);
+export async function enqueueRecallVectorWork<T>(sessionId: string, run: () => Promise<T>) {
+  // A history commit can queue a purge while this work is waiting for its turn.
+  // Release the turn if that happens: the purge needs the same lane.
+  /* eslint-disable no-await-in-loop */
+  for (;;) {
+    await purges.get(sessionId);
+    const result = await enqueueCacheWork(sessionId, 'background', async () =>
+      purges.has(sessionId) ? undefined : { value: await run() }
+    );
+    if (result) return result.value;
+  }
+  /* eslint-enable no-await-in-loop */
+}
 
 /** The history transaction has already committed. Optional cleanup cannot fail that write. */
 async function purge(sessionId: string, roomId?: string, ids?: readonly string[]) {
@@ -78,7 +91,7 @@ async function purge(sessionId: string, roomId?: string, ids?: readonly string[]
 
 // Publish the barrier before opening IDB so a reprojection cannot reuse rows about to be deleted.
 export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
-  const task = purge(sessionId, roomId, ids);
+  const task = enqueueCacheWork(sessionId, 'background', () => purge(sessionId, roomId, ids));
   const pending = Promise.allSettled([purges.get(sessionId), task]).then(() => {
     if (purges.get(sessionId) === pending) purges.delete(sessionId);
   });

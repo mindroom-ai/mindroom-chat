@@ -29,11 +29,11 @@ import {
   loadCachedEventsAcrossRoomScopes,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
+import { loadCachedThreadEvent as readCachedThreadEvent } from '../../event-store/cache/db/cacheStoreThreadReads';
 import {
-  loadCachedThreadEvent as readCachedThreadEvent,
   saveRoomEventsToCache,
   saveThreadEventsToCache,
-} from '../../event-store/cache/db/cacheStoreEvents';
+} from '../../event-store/cache/db/cacheStoreSaves';
 import { openCacheStore } from '../../event-store/cache/db/cacheStoreDb';
 import { requestResult } from '../../event-store/cache/db/cacheStorePages';
 import {
@@ -1328,12 +1328,12 @@ it.each([
             sessionId,
             room.roomId,
             ['$older'],
-            undefined,
             'background',
+            undefined,
             true,
           ]);
           const replacementRead = [
-            [sessionId, room.roomId, [edit.event_id], undefined, 'background', true],
+            [sessionId, room.roomId, [edit.event_id], 'background', undefined, true],
           ];
           if (standalone || reads.length > 1) expect(reads.slice(1)).toEqual(replacementRead);
         }

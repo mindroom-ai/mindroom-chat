@@ -17,6 +17,7 @@ import {
 } from './cacheStoreDb';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { isCacheWritable } from '../cacheHealth';
+import { enqueueCacheWork } from './cacheScheduler';
 import { OFFLINE_SCOPE } from './cacheStoreMeta';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { purgeRecallVectors } from './cacheStoreRecall';
@@ -275,18 +276,20 @@ export async function recordRecallSync(
 ) {
   if (!isCacheWritable() || !observation?.ids.length || !observation.current()) return;
   const db = await openRecallAccessStore(sessionId);
-  if (!isCacheWritable()) return;
-  const stores = [META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE];
-  if (observation.replacementKeys.length) stores.push(EMBEDDED_EVENTS_STORE);
-  const txn = db.transaction(stores, 'readwrite');
-  const done = transactionComplete(txn);
   let admitted: string[] | undefined;
   let bytes = 0;
-  scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids, added = 0) => {
-    admitted = ids;
-    bytes = added;
+  await enqueueCacheWork(sessionId, 'background', async () => {
+    if (!isCacheWritable() || !observation.current()) return;
+    const stores = [META_STORE, ROOM_LEDGER_STORE, EVENTS_STORE];
+    if (observation.replacementKeys.length) stores.push(EMBEDDED_EVENTS_STORE);
+    const txn = db.transaction(stores, 'readwrite');
+    const done = transactionComplete(txn);
+    scheduleRecallReceipts(txn.objectStore(META_STORE), roomId, observation, (ids, added = 0) => {
+      admitted = ids;
+      bytes = added;
+    });
+    await done;
   });
-  await done;
   if (bytes) maybeScheduleEvictionCheck(sessionId);
   if (admitted?.length) notifyHistoryCacheChange(sessionId, { roomId, ids: admitted });
 }

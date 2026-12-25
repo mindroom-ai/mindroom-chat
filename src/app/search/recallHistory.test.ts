@@ -22,7 +22,7 @@ import {
   markRoomTailDiscontinuity,
   clearRoomTailDiscontinuity,
 } from '../event-store/cache/db';
-import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
+import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import {
@@ -735,8 +735,8 @@ it.each([
               session,
               roomId,
               [original.event_id],
-              undefined,
               'background',
+              undefined,
               true
             )
           );
@@ -824,8 +824,8 @@ it.each([
             'fixture',
             roomId,
             [original.event_id],
-            undefined,
             'background',
+            undefined,
             true
           );
           expect(history.coverage().warming).toBe(false);

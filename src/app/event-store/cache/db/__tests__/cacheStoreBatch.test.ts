@@ -161,6 +161,26 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     expect(order.slice(0, 2).sort()).toEqual(['scan', 'thread']);
   });
 
+  it('opens a thread without a reply that was redacted during a background scan', async () => {
+    const threadId = '$thread';
+    const replies = Array.from({ length: 205 }, (_, i) => rawEvent(`$reply-${i}`, i + 2));
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, threadId, replies, rawEvent(threadId, 1));
+    const { scan } = await startTailScan(threadId, replies.length);
+    // The engine knows no thread for this event, because nobody opened it yet.
+    const deleted = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$reply-7');
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const snapshot = await loadCachedThreadSnapshot({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      threadId,
+    });
+    expect(snapshot?.events).toEqual(replies.filter(({ event_id: id }) => id !== '$reply-7'));
+    expect(await deleted).toEqual([threadId]);
+    await scan;
+  });
+
   it('restores All threads before unrelated saves waiting behind a background scan', async () => {
     const fact = { id: '$root', indexed: true, activity: 1 };
     const lease = captureAllThreadsWriteLease(SESSION_ID, ROOM_ID);
@@ -518,9 +538,9 @@ describe('room delete batching', () => {
     expect(otherScopes).toEqual(scopes);
     expect(otherScopes).not.toBe(scopes);
     expect(await readLedgerSnapshot(db)).toMatchObject([{ eventCount: 1 }]);
-    expect(await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, ['$shared'])).toEqual(
-      new Map()
-    );
+    expect(
+      await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, ['$shared'], 'background')
+    ).toEqual(new Map());
   });
 
   it('queues deletes ahead of a following room save', async () => {
@@ -552,7 +572,9 @@ describe('room chunk batching', () => {
 
   it('deduplicates cross-scope lookups and merges revisions while hiding foreign roots', async () => {
     const open = vi.spyOn(indexedDB, 'open');
-    expect(await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [])).toEqual(new Map());
+    expect(await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [], 'background')).toEqual(
+      new Map()
+    );
     expect(open).not.toHaveBeenCalled();
     const root = rawEvent('$root', 1);
     const edit = {
@@ -580,7 +602,12 @@ describe('room chunk batching', () => {
     const gets = vi.spyOn(IDBIndex.prototype, 'getAll');
     const ids = ['$reply', '$root', '$meta-only', '$hidden', '$missing'];
 
-    const loaded = await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [...ids, '$root']);
+    const loaded = await loadCachedEventsAcrossRoomScopes(
+      SESSION_ID,
+      ROOM_ID,
+      [...ids, '$root'],
+      'background'
+    );
 
     expect(transactions.mock.calls).toEqual([[[EVENTS_STORE, META_STORE], 'readonly']]);
     expect(gets.mock.calls).toEqual(ids.map((id) => [[ROOM_ID, id]]));
@@ -592,10 +619,12 @@ describe('room chunk batching', () => {
       ])
     );
     transactions.mockClear();
-    const paged = await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [
-      ...roomEvents.map(({ event_id }) => event_id),
-      ...ids,
-    ]);
+    const paged = await loadCachedEventsAcrossRoomScopes(
+      SESSION_ID,
+      ROOM_ID,
+      [...roomEvents.map(({ event_id }) => event_id), ...ids],
+      'background'
+    );
     expect(transactions.mock.calls).toEqual(
       Array.from({ length: 2 }, () => [[EVENTS_STORE, META_STORE], 'readonly'])
     );

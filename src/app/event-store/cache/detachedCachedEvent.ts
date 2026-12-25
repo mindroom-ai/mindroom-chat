@@ -56,8 +56,8 @@ export const loadCanonicalDetachedEvent = async (
     sessionId,
     roomId,
     [id],
-    roomScopeIds,
     'background',
+    roomScopeIds,
     true
   );
   return !roomScopeIds || roomScopeIds.has(id) ? rows.get(id) : undefined;
@@ -89,7 +89,7 @@ const readCanonicalReplacement = async (
     if (!current()) return;
     const ids = page.map((key) => key[4]).filter(isEventId);
     const [rows, evidence] = await Promise.all([
-      loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, undefined, 'background', true),
+      loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, 'background', undefined, true),
       readExactRecallEvidence(sessionId, roomId, ids),
     ]);
     if (!evidence) throw new Error('History cache unavailable');

@@ -12,6 +12,7 @@ import {
   RECALL_ACCESS_SCOPE,
   recallReceiptScope,
 } from './db/cacheStoreRecallAccess';
+import { enqueueCacheWork } from './db/cacheScheduler';
 import { requestResult } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
@@ -33,7 +34,7 @@ import {
 
 import {
   openRecallVectorStore,
-  pendingRecallVectorPurge,
+  enqueueRecallVectorWork,
   recallVectorCost,
   recallVectorRoomRange,
   type CachedRecallVector,
@@ -161,20 +162,27 @@ export async function* readRecallReplacementPages(sessionId: string, roomId: str
   let before: IDBValidKey = [...prefix, []];
   while (true) {
     const page: [string, string, number, number, string][] = [];
-    const request = db
-      .transaction(EMBEDDED_EVENTS_STORE)
-      .objectStore(EMBEDDED_EVENTS_STORE)
-      .openKeyCursor(IDBKeyRange.bound(prefix, before, true, true), 'prev');
     // eslint-disable-next-line no-await-in-loop
-    await new Promise<void>((resolve, reject) => {
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor || page.length === 32) return resolve();
-        page.push(cursor.key as (typeof page)[number]);
-        cursor.continue();
-      };
-    });
+    await enqueueCacheWork(
+      sessionId,
+      'background',
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction(EMBEDDED_EVENTS_STORE);
+          const request = transaction
+            .objectStore(EMBEDDED_EVENTS_STORE)
+            .openKeyCursor(IDBKeyRange.bound(prefix, before, true, true), 'prev');
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor || page.length === 32) return;
+            page.push(cursor.key as (typeof page)[number]);
+            cursor.continue();
+          };
+          transaction.oncomplete = () => resolve();
+          transaction.onabort = () =>
+            reject(transaction.error ?? new Error('History read aborted'));
+        })
+    );
     if (page.length) yield page;
     if (page.length < 32) return;
     before = page[page.length - 1]!;
@@ -203,8 +211,15 @@ export async function readRecallVectorBlock(
   after?: string
 ) {
   const db = await openRecallVectorStore(sessionId);
-  await pendingRecallVectorPurge(sessionId);
-  return new Promise<{ rows: CachedRecallVector[]; next?: string }>((resolve, reject) => {
+  return enqueueRecallVectorWork(sessionId, () => readRecallVectorBlockTxn(db, requested, after));
+}
+
+const readRecallVectorBlockTxn = (
+  db: IDBDatabase,
+  requested: string | readonly (readonly [roomId: string, key: string])[],
+  after?: string
+) =>
+  new Promise<{ rows: CachedRecallVector[]; next?: string }>((resolve, reject) => {
     const transaction = db.transaction(RECALL_VECTORS_STORE);
     const store = transaction.objectStore(RECALL_VECTORS_STORE);
     const rows: CachedRecallVector[] = [];
@@ -239,7 +254,6 @@ export async function readRecallVectorBlock(
       cursor.continue();
     };
   });
-}
 
 export async function writeRecallVectors(
   sessionId: string,
@@ -264,9 +278,21 @@ export async function writeRecallVectors(
   )
     return false;
   const db = await openRecallVectorStore(sessionId);
-  await pendingRecallVectorPurge(sessionId);
-  if (!current()) return false;
-  const changed = await new Promise<boolean>((resolve, reject) => {
+  const changed = await enqueueRecallVectorWork(sessionId, () =>
+    current() ? writeRecallVectorsTxn(db, roomId, evidence, rows, current) : Promise.resolve(false)
+  );
+  if (changed) maybeScheduleEvictionCheck(sessionId);
+  return changed;
+}
+
+const writeRecallVectorsTxn = (
+  db: IDBDatabase,
+  roomId: string,
+  evidence: ReadonlyMap<string, string>,
+  rows: CachedRecallVector[],
+  current: () => boolean
+) =>
+  new Promise<boolean>((resolve, reject) => {
     const transaction = db.transaction(
       [RECALL_VECTORS_STORE, EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE],
       'readwrite'
@@ -334,6 +360,3 @@ export async function writeRecallVectors(
       else resolve(false);
     };
   });
-  if (changed) maybeScheduleEvictionCheck(sessionId);
-  return changed;
-}

@@ -149,7 +149,7 @@ export const createRecallRoomSources = (
     complete: async () =>
       (await readRoomHistoryCoverage(sessionId, roomId, generation)).recallComplete,
     read: (ids: string[]) =>
-      loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, undefined, 'background', true),
+      loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, 'background', undefined, true),
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,

@@ -320,7 +320,7 @@ export const createRoomOfflineController = ({
     },
     readMissingEventIds: (id, tier) =>
       readRoomMissingAttachmentEventIds(sessionId, id, tier === 'essential'),
-    readEvents: (id, ids) => loadCachedEventsAcrossRoomScopes(sessionId, id, ids),
+    readEvents: (id, ids) => loadCachedEventsAcrossRoomScopes(sessionId, id, ids, 'background'),
     attachmentWriter: (roomId) => {
       const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
       return async (events, options) => {
@@ -336,7 +336,13 @@ export const createRoomOfflineController = ({
   ) => {
     const next = ids.filter((id) => !after || id > after).slice(0, 200);
     const roomScopeIds = new Set<string>();
-    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next, roomScopeIds);
+    const loaded = await loadCachedEventsAcrossRoomScopes(
+      sessionId,
+      roomId,
+      next,
+      'background',
+      roomScopeIds
+    );
     return {
       events: next.map((id) => loaded.get(id)).filter((event) => event !== undefined),
       roomScopeIds,

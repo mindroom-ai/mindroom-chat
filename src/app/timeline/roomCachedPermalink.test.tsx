@@ -23,7 +23,7 @@ import {
   saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import { captureCacheStoreWriteLease, openCacheStore } from '../event-store/cache/db/cacheStoreDb';
-import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreEvents';
+import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { requestResult, transactionComplete } from '../event-store/cache/db/cacheStorePages';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
 import {
@@ -113,7 +113,7 @@ describe('opening a saved room permalink', () => {
   };
   beforeEach(async () => {
     vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
-      async (session, room, [id], roomScopeIds) => {
+      async (session, room, [id], _lane, roomScopeIds) => {
         const row = id && (await loadCachedRoomEvent(session, room, id));
         if (!id || !row) return new Map();
         roomScopeIds?.add(id);

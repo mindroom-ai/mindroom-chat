@@ -221,7 +221,8 @@ export type RoomOfflineProgress = {
 
 // ISSUE-207 P2.2: per-room byte + activity ledger used by the eviction
 // job (decision D9). Maintained transactionally with event puts/deletes in
-// `cacheStoreEvents`; whole-DB deletes drop the store implicitly.
+// `cacheStoreSaveTransaction`, `cacheStoreRedactionScrub` and
+// `cacheStoreDeletes`; whole-DB deletes drop the store implicitly.
 //
 // `approxBytes` and `eventCount` are the sum across ALL scopes for the
 // room (room-timeline + every thread scope), because eviction is
