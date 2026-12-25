@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventStatus, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   createLegacyMediaClient,
@@ -262,6 +262,7 @@ it('retries failed capability lookup on a later explicit download', async () => 
   const mx = createClient({ baseUrl, userId, accessToken: 'test-token' });
   const room = {
     roomId,
+    getMyMembership: () => KnownMembership.Join,
     findEventById: () => undefined,
     getThread: () => undefined,
     getLiveTimeline: () => ({ getEvents: () => [], getPaginationToken: () => null }),

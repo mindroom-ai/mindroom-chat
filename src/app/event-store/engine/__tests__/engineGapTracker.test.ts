@@ -919,10 +919,7 @@ describe('limited leaves from SDK sync', () => {
     const pendingHistory = deferred<{ chunk: (typeof before)[] }>();
     const messages = vi
       .spyOn(mx, 'createMessagesRequest')
-      .mockImplementation(async (_room, from) => {
-        if (from === 'before-leave') throw new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
-        return pendingHistory.promise;
-      });
+      .mockImplementation(() => pendingHistory.promise);
     const scheduler = createBackfillScheduler({ mx });
     const executor = createGapFillExecutor({
       mx,
@@ -959,16 +956,15 @@ describe('limited leaves from SDK sync', () => {
         (event) => event.event_id
       );
     await vi.waitFor(async () => expect(await cachedIds()).toContain('$left-tail'));
-    expect(messages.mock.calls.map((call) => call[1])).toEqual(['before-leave']);
-    const leaveMarker = await loadRoomTailDiscontinuity(sessionId, roomId);
-    expect(leaveMarker).toMatchObject({
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
       prevBatch: 'before-leave',
       overlapEventIds: ['$first', '$before'],
     });
 
     await apply('join', 'before-rejoin', rejoined);
+    // The fill waits while out of the room, so the first request follows the rejoin.
     await vi.waitFor(() =>
-      expect(messages.mock.calls.map((call) => call[1])).toEqual(['before-leave', 'before-rejoin'])
+      expect(messages.mock.calls.map((call) => call[1])).toEqual(['before-rejoin'])
     );
     expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
       prevBatch: 'before-rejoin',

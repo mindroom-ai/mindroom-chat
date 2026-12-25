@@ -7,26 +7,18 @@ import {
 } from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
-import {
-  getSerializedReplacementEvent,
-  isEventOrderedAfter,
-  isEventOrderedAfterKey,
-} from '../../matrix/editEvent';
-import {
-  isKnownRedactedEventId,
-  mergeSameIdEventRevision,
-  withRawReplacement,
-} from '../../matrix/eventRevision';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
+import { getSerializedReplacementEvent } from '../../matrix/editEvent';
+import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
-import { isReadableEdit } from '../../matrix/room';
+import { isJoined } from '../../matrix/state/roomList';
+import { getLatestEdit, isReadableEdit } from '../../matrix/room';
 import {
-  bindRecallAccess,
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
-  recallMembershipId,
   type CacheStoreWriteLease,
 } from './eventRepository';
-import { readExactRecallEvidence, readRecallReplacementPages } from './recallRepository';
+import { readCachedRedactedEventIds, readRecallReplacementPages } from './recallRepository';
 import { decryptLoadedEvent } from './useRoomEvent';
 
 const isReplacementFor = (raw: Partial<IEvent>, roomId: string, edit: MatrixEvent) =>
@@ -64,6 +56,7 @@ export const loadCanonicalDetachedEvent = async (
 };
 
 const readCanonicalReplacement = async (
+  mx: MatrixClient,
   sessionId: string,
   room: Room,
   id: string,
@@ -71,44 +64,28 @@ const readCanonicalReplacement = async (
   current: () => boolean
 ) => {
   const { roomId } = room;
-  const bundled = getSerializedReplacementEvent(new MatrixEvent(raw));
-  const eligible = (edit: MatrixEvent, redacted: ReadonlySet<string>) => {
-    const editId = edit.getId();
-    return (
-      !!editId &&
-      !redacted.has(editId) &&
-      !isKnownRedactedEventId(room, editId) &&
-      isReplacementFor(raw, roomId, edit)
-    );
-  };
-  const bundleId = bundled?.getId();
-  const evidence = bundleId && (await readExactRecallEvidence(sessionId, roomId, [bundleId]));
-  if (bundleId && !evidence) throw new Error('History cache unavailable');
-  const bundle = bundled && evidence && eligible(bundled, evidence.redacted) ? bundled : undefined;
   for await (const page of readRecallReplacementPages(sessionId, roomId, id)) {
     if (!current()) return;
     const ids = page.map((key) => key[4]).filter(isEventId);
     const [rows, evidence] = await Promise.all([
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, 'interactive', undefined, true),
-      readExactRecallEvidence(sessionId, roomId, ids),
+      readCachedRedactedEventIds(sessionId, roomId, ids),
     ]);
-    if (!evidence) throw new Error('History cache unavailable');
     if (!current()) return;
     for (const [, , , ts, editId] of page) {
+      if (evidence.has(editId)) continue;
       const wire = rows.get(editId);
       if (!wire || wire.event_id !== editId || wire.origin_server_ts !== ts) continue;
       const edit = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
-      if (eligible(edit, evidence.redacted))
-        return bundle && !isEventOrderedAfter(edit, bundle) ? bundle : edit;
+      if (!isReplacementFor(raw, roomId, edit) || isKnownRedactedEventId(room, editId)) continue;
+      // eslint-disable-next-line no-await-in-loop -- Stop at the first readable edit.
+      if (edit.isEncrypted()) await decryptLoadedEvent(mx, edit);
+      if (isReadableEdit(edit)) return current() ? edit : undefined;
+      releaseDetachedDecryptionsOnAbort(mx, [edit], AbortSignal.abort());
+      if (!current()) return;
     }
   }
-  return bundle;
-};
-
-const permitsAppliedEdit = (event: MatrixEvent, permits: (id: string) => boolean) => {
-  const edit = getAppliedEdit(event);
-  const id = edit?.getId();
-  return !edit || (!!id && permits(id) && isReadableEdit(edit));
+  return undefined;
 };
 
 // Both sources resolve onto the SDK's existing original so live redaction can still withdraw it.
@@ -127,11 +104,10 @@ const applyIndexedRevision = (
     acceptsReplacement,
     preparedReplacement: replacement,
   });
+  // The SDK content guard can hide the applied edit from replacingEvent().
+  if (!replacement && getAppliedEdit(event)) event.makeReplaced(undefined);
 };
 
-export type EditRevisionFloor = { readonly ts: number; readonly id: string };
-
-/** Disk alone is not evidence that an explicit detached permalink is still readable. */
 export const readDetachedCachedEvent = async (
   mx: MatrixClient,
   room: Room,
@@ -141,20 +117,15 @@ export const readDetachedCachedEvent = async (
   read: () => Promise<Partial<IEvent> | undefined>,
   indexed?: MatrixEvent
 ) => {
-  const memberId = recallMembershipId(mx, room);
   const current = () =>
-    !!memberId &&
     !isClientDeactivated(mx) &&
     mx.getRoom(room.roomId) === room &&
-    recallMembershipId(mx, room) === memberId &&
+    isJoined(room) &&
     lease.roomId === room.roomId &&
     isCacheStoreWriteLeaseCurrent(lease) &&
     routeCurrent();
   try {
     if (!isEventId(id) || !current()) return;
-    const { sessionId } = lease;
-    const generation = await bindRecallAccess(sessionId, mx, room);
-    if (!generation || !current()) return;
     const raw = await read();
     if (
       !raw ||
@@ -168,136 +139,87 @@ export const readDetachedCachedEvent = async (
       return;
     if (
       indexed &&
-      (indexed.status ||
-        indexed.getId() !== id ||
-        indexed.getRoomId() !== room.roomId ||
-        indexed.getSender() !== raw.sender ||
-        indexed.getWireType() !== raw.type)
+      (indexed.status || indexed.getId() !== id || indexed.getRoomId() !== room.roomId)
     )
       return;
-    const savedRaw = { ...raw, room_id: room.roomId };
-    const replacement = await readCanonicalReplacement(sessionId, room, id, savedRaw, current);
-    if (!current()) return;
-    const saved = new MatrixEvent(withRawReplacement(savedRaw, replacement?.event));
-    const editId = replacement?.getId();
-    const initial = editId ? [id, editId] : [id];
-    const observe = (ids: string[]) =>
-      readExactRecallEvidence(sessionId, room.roomId, ids, generation).catch(() => undefined);
-    if (!indexed) {
-      const evidence = await observe(initial);
-      if (
-        !evidence ||
-        evidence.admitted.size !== initial.length ||
-        evidence.redacted.size ||
-        !current()
-      )
-        return;
-      // Do not map a private row onto an SDK instance, including a placed edit.
-      if (replacement) saved.makeReplaced(replacement);
-      await Promise.all([
-        decryptLoadedEvent(mx, saved),
-        replacement && decryptLoadedEvent(mx, replacement),
-      ]);
-    }
-    const event = indexed ?? saved;
-    const previous = indexed && getAppliedEdit(indexed);
-    const previousId = previous?.getId();
-    const newer =
-      !!indexed &&
-      replacement &&
-      (!previous ||
-        isEventOrderedAfter(replacement, previous) ||
-        (editId === previousId && !isReadableEdit(previous)));
-    // Withhold the saved text, but let the existing exact read verify this revision or a later one.
-    const withheld =
-      indexed && replacement && editId
-        ? { floor: { ts: replacement.getTs(), id: editId } }
-        : undefined;
-    const known = room.getKnownEvent(id);
-    const edits = [previousId, known && getAppliedEdit(known)?.getId()];
-    const sources = [...initial, ...edits.flatMap((edit) => edit ?? [])];
-    let evidence = await observe(sources);
-    if (!evidence) return withheld;
-    const permitsSource = (source: string) =>
-      !!evidence?.admitted.has(source) &&
-      !evidence.redacted.has(source) &&
-      !isKnownRedactedEventId(room, source);
-    const replace = !!indexed && (newer || (!!previousId && evidence.redacted.has(previousId)));
-    const winnerId = indexed && !replace ? previousId : editId;
-    const permitsSaved = () =>
-      current() && permitsSource(id) && (!winnerId || permitsSource(winnerId));
-    const permits = (candidate: MatrixEvent) =>
-      permitsSaved() &&
-      permitsAppliedEdit(candidate, permitsSource) &&
-      (!(indexed || editId) || getAppliedEdit(candidate)?.getId() === winnerId);
-    if (indexed) {
-      if (!permitsSaved()) return withheld;
-      if (replace && replacement?.isEncrypted()) {
-        await decryptLoadedEvent(mx, replacement);
-        evidence = await observe(sources);
-      }
-      if (!permitsSaved() || getAppliedEdit(indexed) !== previous) return withheld;
-      if (replace && (!replacement || isReadableEdit(replacement))) {
-        const accepts = (edit: MatrixEvent) =>
-          !!editId && edit.getId() === editId && isReadableEdit(edit);
-        applyIndexedRevision(room, indexed, savedRaw, replacement, accepts);
-      }
-    }
-    return permits(event) ? { event, permits } : withheld;
+    return reconcileDetachedRevision(mx, room, { ...raw, room_id: room.roomId }, current, {
+      lease,
+      source: 'saved',
+      indexed,
+    });
   } catch {
     return undefined;
   }
 };
 
-/** An exact server response authorizes only its own original and bundled revision, never disk. */
-export const resolveIndexedServerRevision = async (
+/** Keep the SDK instance so its timeline position and redaction handling don't change. */
+export const reconcileDetachedRevision = async (
   mx: MatrixClient,
   room: Room,
-  lease: CacheStoreWriteLease | undefined,
-  event: MatrixEvent,
   raw: Partial<IEvent>,
   current: () => boolean,
-  floor?: EditRevisionFloor
+  options: { lease?: CacheStoreWriteLease; source: 'saved' | 'exact'; indexed?: MatrixEvent }
 ) => {
   try {
+    const { lease, source, indexed } = options;
+    const sessionId = lease?.sessionId;
     const id = raw.event_id;
-    if (!id || raw.sender !== event.getSender() || raw.type !== event.getWireType()) return;
+    if (!current() || !id) return;
+    const event = indexed ?? new MatrixEvent(raw);
+    if (raw.sender !== event.getSender() || raw.type !== event.getWireType()) return;
+    if (!indexed) await decryptLoadedEvent(mx, event);
+    const cacheError = (error: unknown) => {
+      if (source === 'saved') throw error;
+      return undefined;
+    };
+    const readRedactions = async (ids: string[]) =>
+      sessionId
+        ? readCachedRedactedEventIds(sessionId, room.roomId, ids).catch(cacheError)
+        : undefined;
+    const savedEdit = sessionId
+      ? await readCanonicalReplacement(mx, sessionId, room, id, raw, current).catch(cacheError)
+      : undefined;
+    const saved =
+      source === 'exact' && indexed && lease && current()
+        ? await loadCanonicalDetachedEvent(lease, id).catch(cacheError)
+        : undefined;
+    if (!current()) return;
+    const savedBundle =
+      saved?.event_id === id &&
+      (!saved.room_id || saved.room_id === room.roomId) &&
+      !saved.unsigned?.redacted_because
+        ? getSerializedReplacementEvent(new MatrixEvent({ ...saved, room_id: room.roomId }))
+        : undefined;
     const previous = getAppliedEdit(event);
-    const replacement = getSerializedReplacementEvent(new MatrixEvent(raw));
-    const editId = replacement?.getId();
-    const ids = [id, editId, floor?.id].flatMap((source) => source ?? []);
-    const observe = () => lease && readExactRecallEvidence(lease.sessionId, room.roomId, ids);
-    let evidence = await observe();
-    const isReadable = (source: string) =>
-      !evidence?.redacted.has(source) && !isKnownRedactedEventId(room, source);
-    const valid = (edit: MatrixEvent) => isReplacementFor(raw, room.roomId, edit);
-    const selected =
-      editId && replacement && valid(replacement) && isReadable(editId) ? editId : undefined;
-    const minimum = floor && isReadable(floor.id) ? floor : undefined;
-    if (minimum) {
-      if (!selected || !replacement) return;
-      const { id: floorId, ts } = minimum;
-      const same = selected === floorId && replacement.getTs() === ts;
-      if (!same && !isEventOrderedAfterKey(replacement, ts, floorId)) return;
+    const responseBundle = getSerializedReplacementEvent(new MatrixEvent(raw));
+    const edits = [previous, responseBundle, savedEdit, savedBundle];
+    const ids = [id, ...edits.flatMap((edit) => edit?.getId() ?? [])];
+    const evidence = new Set(await readRedactions(ids));
+    const isUnredacted = (source: string) =>
+      !evidence.has(source) && !isKnownRedactedEventId(room, source);
+    const valid = (edit: MatrixEvent) =>
+      isReplacementFor(raw, room.roomId, edit) && isUnredacted(edit.getId()!);
+    const candidates = edits.filter((edit): edit is MatrixEvent => !!edit && valid(edit));
+    if (candidates.some((edit) => edit.isEncrypted())) {
+      await Promise.all(candidates.map((edit) => decryptLoadedEvent(mx, edit)));
+      (await readRedactions(ids))?.forEach((source) => evidence.add(source));
     }
+    if (!current() || !isUnredacted(id) || getAppliedEdit(event) !== previous) return;
+    const readableEdits = candidates.filter((edit) => valid(edit) && isReadableEdit(edit));
+    const replacement = getLatestEdit(event, readableEdits);
+    const selected = replacement?.getId();
     const accepts = (edit: MatrixEvent) => {
       if (!selected || edit.getId() !== selected || edit.getTs() !== replacement?.getTs())
         return false;
-      return valid(edit) && isReadable(selected) && isReadableEdit(edit);
+      return valid(edit) && isReadableEdit(edit);
     };
-    const permits = () => {
-      if (!current() || !isReadable(id)) return false;
-      const edit = getAppliedEdit(event);
-      return edit ? accepts(edit) && isReadableEdit(edit) : !selected;
+    const permits = (candidate = event) => {
+      if (!current() || !isUnredacted(id) || candidate.isRedacted()) return false;
+      const edit = getAppliedEdit(candidate);
+      return edit ? accepts(edit) : !replacement;
     };
-    if (selected && replacement?.isEncrypted()) {
-      await decryptLoadedEvent(mx, replacement);
-      evidence = await observe();
-    }
-    if (!current() || !isReadable(id) || getAppliedEdit(event) !== previous) return;
-    if (selected && replacement && (!isReadable(selected) || !isReadableEdit(replacement))) return;
-    applyIndexedRevision(room, event, raw, selected ? replacement : undefined, accepts);
-    return permits;
+    applyIndexedRevision(room, event, raw, replacement, accepts);
+    return permits() ? { event, permits } : undefined;
   } catch {
     return undefined;
   }

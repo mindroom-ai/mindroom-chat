@@ -48,6 +48,20 @@ const fixture = () => {
   return { mx, roomId, room, sessionId, message, notice };
 };
 
+it('does not stamp and store a foreign event from a room chunk', async () => {
+  const { mx, room, roomId, sessionId, message } = fixture();
+  const local = message('$local', { msgtype: 'm.text', body: 'Local' });
+  const foreign = { ...local, event_id: '$foreign', room_id: '!foreign:example.org' };
+  await persistRoomChunkWithPreferLive({ mx, sessionId, room, chunk: [local, foreign] });
+  const rows = await cacheDb.loadCachedEventsAcrossRoomScopes(
+    sessionId,
+    roomId,
+    ['$local', '$foreign'],
+    'interactive'
+  );
+  expect([...rows.keys()]).toEqual(['$local']);
+});
+
 it('verifies and publishes the committed summary notices of multiple threads in one batch', async () => {
   const { mx, roomId, room, sessionId, message, notice } = fixture();
   const notify = vi.fn();
@@ -148,7 +162,7 @@ it('does not verify or publish a title when the chunk transaction rolls back', a
       sessionId,
       room,
       chunk: [title],
-      offlineProgressPatch: { opened: true },
+      offlineProgressPatch: () => ({ opened: true }),
     })
   ).rejects.toThrow('cache chunk did not commit');
   expect(getThreadSummaryStateSnapshot(sessionId, roomId).size).toBe(0);

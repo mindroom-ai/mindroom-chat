@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { cleanup, waitFor as waitForTestingLibrary } from '@testing-library/react';
 import {
   createClient,
+  KnownMembership,
   Room,
   RoomEvent,
   SyncState,
@@ -69,6 +70,7 @@ export const setup = () => {
     timelineSupport: true,
   });
   const room = new Room(roomId, mx, userId, { timelineSupport: true });
+  room.updateMyMembership(KnownMembership.Join);
   mx.getRoom = (id) => (id === roomId ? room : null);
   const request = vi.spyOn(mx, 'createMessagesRequest');
   const readers = new Set<Parameters<SyncEngine['subscribeRoomRecovery']>[1]>();

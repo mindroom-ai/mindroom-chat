@@ -11,7 +11,6 @@ import {
   Room,
   RoomEvent,
   SyncState,
-  type IEvent,
 } from 'matrix-js-sdk';
 import { createElement, useCallback, useRef, useState, type SetStateAction } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -27,23 +26,15 @@ import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStor
 import { requestResult, transactionComplete } from '../event-store/cache/db/cacheStorePages';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
 import {
-  buildEventCacheKey,
   EMBEDDED_EVENTS_STORE,
   EMBED_REPLACEMENT,
-  EVENTS_STORE,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  PRE_V10_ROWS_KEY,
   ROOM_SCOPE,
-  type CachedEventRecord,
 } from '../event-store/cache/db/cacheStoreSchema';
-import {
-  bindRecallAccess,
-  captureRecallObservation,
-  recordRecallSync,
-} from '../event-store/cache/db/cacheStoreRecallAccess';
-import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import * as repository from '../event-store/cache/eventRepository';
-import { filterRecallObservations } from '../event-store/cache/db/__tests__/recallObservations';
-import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
-import { enqueueRoomDeepHistoryJob } from '../event-store/engine/deepHistoryJob';
+import { readRecallReplacementPages } from '../event-store/cache/recallRepository';
+import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { receiptReadTs } from '../matrix/receiptReadTs';
@@ -103,14 +94,6 @@ describe('opening a saved room permalink', () => {
     ]);
     room.updateMyMembership(KnownMembership.Join);
   };
-  const receipt = async (
-    session: string,
-    { mx, room }: ReturnType<typeof clientRoom>,
-    events: readonly Partial<IEvent>[] = [raw]
-  ) => {
-    const observed = await captureRecallObservation(session, mx, room);
-    await recordRecallSync(session, roomId, observed.forEvents(events));
-  };
   beforeEach(async () => {
     vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
       async (session, room, [id], _lane, roomScopeIds) => {
@@ -120,10 +103,8 @@ describe('opening a saved room permalink', () => {
         return new Map([[id, row]]);
       }
     );
-    const initial = clientRoom();
     for (const session of [sessionId, createSessionId('https://example.org', reader)]) {
       await clearRoomCachedContent(session, roomId);
-      await receipt(session, initial);
     }
   });
   afterEach(() => {
@@ -273,8 +254,6 @@ describe('opening a saved room permalink', () => {
     const bundled = { ...raw, unsigned: { 'm.relations': { 'm.replace': older } } };
     vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
     await putLegacyRows(sessionId, roomId, { events: [{ scope: '$thread', rawEvent: edit }] });
-    const { mx, room } = clientRoom();
-    const observed = await captureRecallObservation(sessionId, mx, room);
     expect(
       await saveRoomChunkToCacheCommitted({
         sessionId,
@@ -282,7 +261,6 @@ describe('opening a saved room permalink', () => {
         writeLease: captureCacheStoreWriteLease(sessionId, roomId),
         roomSave: { rawEvents: [bundled] },
         threadSaves: [{ threadId: '$thread', rawEvents: [edit] }],
-        recallObservation: observed.forEvents([bundled, edit]),
       })
     ).toBe(true);
     // More than one key page of newer edits cannot replace another sender's message.
@@ -334,8 +312,8 @@ describe('opening a saved room permalink', () => {
     ).toBeUndefined();
   });
 
-  it('cold-opens a legacy standalone edit verified by a page after the winner is redacted', async () => {
-    const cacheSession = 'verified-legacy-permalink';
+  it('cold-opens a legacy standalone edit without verification after the winner is redacted', async () => {
+    const cacheSession = 'legacy-permalink';
     const older = {
       ...raw,
       event_id: '$legacy-edit',
@@ -343,7 +321,7 @@ describe('opening a saved room permalink', () => {
       content: {
         ...raw.content,
         'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
-        'm.new_content': { ...raw.content, body: 'Earlier verified edit.' },
+        'm.new_content': { ...raw.content, body: 'Earlier saved edit.' },
       },
     };
     const winner = {
@@ -354,44 +332,13 @@ describe('opening a saved room permalink', () => {
     };
     vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
     await putLegacyRows(cacheSession, roomId, { events: [{ scope: ROOM_SCOPE, rawEvent: older }] });
-    await updateRoomOfflineProgress(cacheSession, roomId, { exhausted: true, savedEvents: 1 });
-    const { mx, room } = clientRoom();
-    const generation = await bindRecallAccess(cacheSession, mx, room);
-    const ids = [eventId, older.event_id, winner.event_id];
-    expect(await filterRecallObservations(cacheSession, roomId, generation, ids)).toEqual(
-      new Set()
-    );
-    expect(await readSavedEvent(cacheSession, roomId, eventId)).toBeUndefined();
-    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
-      start: 'verification',
-      chunk: [winner, older, raw],
-    });
-    const page = await enqueueRoomDeepHistoryJob({
-      mx,
-      sessionId: cacheSession,
-      scheduler: createBackfillScheduler({ mx }),
-      roomId,
-      writeLease: captureCacheStoreWriteLease(cacheSession, roomId),
-      canRun: () => true,
-      reservePage: () => ({ limit: 200, settle: () => undefined }),
-      verificationGeneration: generation!,
-    });
-    expect(page?.exhausted).toBe(true);
-    expect(await filterRecallObservations(cacheSession, roomId, generation, ids)).toEqual(
-      new Set(ids)
-    );
-    const cached = await readSavedEvent(cacheSession, roomId, eventId);
-    expect(cached?.unsigned?.['m.relations']?.['m.replace']).toMatchObject(winner);
-    expect(await readSavedEvent(cacheSession, roomId, winner.event_id)).toBeUndefined();
-    const db = await openCacheStore(cacheSession);
-    const events = db!.transaction(EVENTS_STORE).objectStore(EVENTS_STORE);
-    // The serializer left the legacy standalone row untouched.
-    expect(
-      await requestResult<CachedEventRecord>(
-        events.get(buildEventCacheKey(roomId, ROOM_SCOPE, older.event_id))
-      )
-    ).toMatchObject({ rawEvent: older, approxBytes: 0 });
-
+    const db = (await openCacheStore(cacheSession))!;
+    const txn = db.transaction(EMBEDDED_EVENTS_STORE, 'readwrite');
+    txn.objectStore(EMBEDDED_EVENTS_STORE).put(1, ['__pre-v10']);
+    await transactionComplete(txn);
+    await saveRoomEventsToCache(cacheSession, roomId, [
+      { ...raw, unsigned: { 'm.relations': { 'm.replace': winner } } },
+    ]);
     await saveRoomEventsToCache(cacheSession, roomId, [
       {
         event_id: '$winning-edit-redacted',
@@ -405,44 +352,155 @@ describe('opening a saved room permalink', () => {
     ]);
     const view = mount(false, false, cacheSession);
     await view.openSaved();
-    expect(view.shownBodies()).toEqual(['Earlier verified edit.']);
+    expect(view.shownBodies()).toEqual(['Earlier saved edit.']);
   });
 
-  it('requires renewed receipts for the saved message and its edit after rejoining', async () => {
+  const legacyFillFixture = async (cacheSession: string) => {
+    const threadId = '$thread';
+    const reply = {
+      ...raw,
+      content: {
+        ...raw.content,
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      },
+    };
+    const body = 'The standalone legacy edit.';
     const edit = {
       ...raw,
-      event_id: '$edited',
-      origin_server_ts: 2,
+      event_id: '$z-edit',
+      origin_server_ts: 3,
       content: {
         ...raw.content,
         'm.relates_to': { rel_type: 'm.replace', event_id: eventId },
-        'm.new_content': { ...raw.content, body: 'Revised saved message.' },
+        'm.new_content': { ...raw.content, body },
       },
     };
+    const duplicate = { ...edit, event_id: '$filler-0255', origin_server_ts: 1 };
     vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
-    await saveRoomEventsToCache(sessionId, roomId, [raw, edit]);
-    await receipt(sessionId, clientRoom(), [edit]);
-    const view = mount();
-    join(view.room, '$next-join', 3);
-    await view.openSaved();
-    expect(view.shownBodies()).toEqual([]);
-    await receipt(sessionId, view);
-    await view.openSaved();
-    expect(view.shownBodies()).toEqual([]);
-    // Simulate a pre-lookup cache row. Authenticated sync can reverify it without rewriting it.
-    const db = await openCacheStore(sessionId);
-    const txn = db!.transaction(EMBEDDED_EVENTS_STORE, 'readwrite');
-    txn
-      .objectStore(EMBEDDED_EVENTS_STORE)
-      .delete([roomId, eventId, EMBED_REPLACEMENT, 2, edit.event_id]);
+    await putLegacyRows(cacheSession, roomId, {
+      events: [
+        ...Array.from({ length: 800 }, (_, i) => i)
+          .filter((i) => i !== 255)
+          .map((i) => ({
+            scope: ROOM_SCOPE,
+            rawEvent: { ...raw, event_id: `$filler-${String(i).padStart(4, '0')}` },
+          })),
+        // The scan boundary splits two copies with the same room/event index key.
+        { scope: threadId, rawEvent: duplicate },
+        { scope: ROOM_SCOPE, rawEvent: { ...duplicate, origin_server_ts: 2 } },
+        { scope: threadId, rawEvent: reply },
+        { scope: threadId, rawEvent: edit },
+      ],
+    });
+    const db = (await openCacheStore(cacheSession))!;
+    const txn = db.transaction(EMBEDDED_EVENTS_STORE, 'readwrite');
+    txn.objectStore(EMBEDDED_EVENTS_STORE).put(1, PRE_V10_ROWS_KEY);
     await transactionComplete(txn);
-    await receipt(sessionId, view, [edit]);
-    await view.openSaved();
-    expect(view.shownBodies()).toEqual(['Revised saved message.']);
+    return {
+      body,
+      duplicateId: duplicate.event_id,
+      threadId,
+      listed: () =>
+        requestResult(
+          db
+            .transaction(EMBEDDED_EVENTS_STORE)
+            .objectStore(EMBEDDED_EVENTS_STORE)
+            .getKey([roomId, '__replacements'])
+        ),
+      candidates: () => readRecallReplacementPages(cacheSession, roomId, eventId).next(),
+    };
+  };
+
+  const watchLegacyFill = (scan: (txn: IDBTransaction) => void) => {
+    const open = IDBIndex.prototype.openCursor;
+    vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementation(function (
+      this: IDBIndex,
+      ...args
+    ) {
+      const req = open.apply(this, args);
+      if (
+        this.name === EVENTS_BY_ROOM_EVENT_INDEX &&
+        this.objectStore.transaction.mode === 'readwrite'
+      )
+        scan(this.objectStore.transaction);
+      return req;
+    });
+  };
+
+  it('lets a normal save finish before the legacy replacement fill', async () => {
+    const cacheSession = 'legacy-fill-save';
+    const { candidates, listed } = await legacyFillFixture(cacheSession);
+    let save: Promise<IDBValidKey | undefined> | undefined;
+    watchLegacyFill(() => {
+      save ??= saveRoomEventsToCache(cacheSession, roomId, [{ ...raw, event_id: '$new' }]).then(
+        listed
+      );
+    });
+    await candidates();
+    expect(save).toBeDefined();
+    await expect(save).resolves.toBeUndefined();
+    await expect(readSavedEvent(cacheSession, roomId, '$new')).resolves.toMatchObject({
+      event_id: '$new',
+    });
+  });
+
+  it('shows the edited offline reply after a shared multi-batch legacy replacement fill', async () => {
+    const cacheSession = 'legacy-fill-reply';
+    const { body, duplicateId, threadId, candidates } = await legacyFillFixture(cacheSession);
+    const scans = vi.fn();
+    watchLegacyFill(scans);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { mx, room } = clientRoom();
+    const shown = vi.fn();
+    const queue = vi.fn();
+    const target = createThreadOpenTargetSession({
+      mx,
+      room,
+      sessionId: cacheSession,
+      threadId,
+      eventId,
+      isCurrentThreadOpen: () => true,
+      notifyEventsChanged: vi.fn(),
+      readRows: () => [],
+      showDetachedTarget: (event) => shown(event.getContent().body),
+      targets: {
+        queue,
+        getPending: () => undefined,
+        complete: vi.fn(),
+        discard: vi.fn(),
+        advanceAttempt: vi.fn(),
+        wakeRetry: vi.fn(),
+      },
+    });
+    try {
+      const [lookup] = await Promise.all([candidates(), target.loadCached()]);
+      expect(lookup.value).toEqual([
+        [roomId, eventId, EMBED_REPLACEMENT, 3, '$z-edit'],
+        [roomId, eventId, EMBED_REPLACEMENT, 2, duplicateId],
+        [roomId, eventId, EMBED_REPLACEMENT, 1, duplicateId],
+      ]);
+      expect(shown).toHaveBeenCalledWith(body);
+      expect(queue).toHaveBeenCalledWith({ threadId, eventId, highlight: true });
+      expect(scans).toHaveBeenCalledTimes(4);
+    } finally {
+      target.cleanup();
+    }
+  });
+
+  it('does not mark an interrupted legacy replacement fill as listed', async () => {
+    const { candidates, listed } = await legacyFillFixture('legacy-fill-interrupted');
+    let batches = 0;
+    watchLegacyFill((txn) => {
+      if (++batches === 2) txn.abort();
+    });
+    await expect(candidates()).rejects.toBeDefined();
+    await expect(listed()).resolves.toBeUndefined();
+    await expect(candidates()).resolves.toMatchObject({ done: false });
+    await expect(listed()).resolves.toEqual([roomId, '__replacements']);
   });
 
   it.each([true, false])(
-    'cold-opens an encrypted standalone edit only with a readable private copy (key: %s)',
+    'opens the readable saved revision of an encrypted message (edit key: %s)',
     async (unlocked) => {
       const original = {
         ...raw,
@@ -460,7 +518,6 @@ describe('opening a saved room permalink', () => {
       };
       vi.mocked(repository.loadCachedEventsAcrossRoomScopes).mockRestore();
       await saveRoomEventsToCache(sessionId, roomId, [original, edit]);
-      await receipt(sessionId, clientRoom(), [original, edit]);
       const view = mount();
       const decryptEvent = vi.fn(async (event: MatrixEvent) => {
         if (event.getId() === eventId)
@@ -477,7 +534,9 @@ describe('opening a saved room permalink', () => {
         typeof view.mx.getCrypto
       >);
       await view.openSaved();
-      expect(view.shownBodies()).toEqual(unlocked ? ['Revised encrypted message.'] : []);
+      expect(view.shownBodies()).toEqual(
+        unlocked ? ['Revised encrypted message.'] : [raw.content.body]
+      );
       expect(decryptEvent.mock.calls.map(([event]) => event.getId())).toEqual([
         eventId,
         edit.event_id,
@@ -611,7 +670,6 @@ describe('opening a saved room permalink', () => {
       vi.mocked(loadCachedRoomEvent).mockImplementation(readSavedEvent);
       const cached = hasEdit ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } } : raw;
       await saveRoomEventsToCache(cacheSessionId, roomId, [cached]);
-      if (hasEdit) await receipt(cacheSessionId, view, [edit]);
       try {
         await view.openSaved();
         const displayed = room.getKnownEvent(eventId);
