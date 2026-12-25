@@ -17,7 +17,7 @@ import {
   type CachedMetaRecord,
 } from './cacheStoreSchema';
 import { isOtherRoomEvent, type CachedRoomEvent, type CursorAnchor } from './cacheStoreNormalize';
-import { enqueueBackgroundMetaRead } from './cacheScheduler';
+import { enqueueBackgroundMetaRead, type CacheReadPriority } from './cacheScheduler';
 
 // ISSUE-207 P2.1: single-DB event storage. One scoped-cursor core drives
 // both room-timeline and thread reads/writes; scope='' addresses the
@@ -265,8 +265,8 @@ export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
   eventIds: readonly string[],
-  roomScopeIds?: Set<string>,
-  mode: 'background' | 'interactive' = 'background'
+  priority: CacheReadPriority,
+  roomScopeIds?: Set<string>
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
@@ -277,7 +277,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
     const read = () => readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
-    if (mode === 'interactive') {
+    if (priority === 'interactive') {
       // Open every bounded read up front so later chunks do not queue behind later writers.
       reads.push(read());
       continue;
@@ -332,7 +332,9 @@ export const loadCachedEventAcrossRoomScopes = (
   roomId: string,
   eventId: string
 ): Promise<Partial<IEvent> | undefined> =>
-  loadCachedEventsAcrossRoomScopes(sessionId, roomId, [eventId]).then((map) => map.get(eventId));
+  loadCachedEventsAcrossRoomScopes(sessionId, roomId, [eventId], 'background').then((map) =>
+    map.get(eventId)
+  );
 
 /** Bounded durable retry scan, independent of the server history cursor. */
 export const loadRoomOfflineEventBatch = async (

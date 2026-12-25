@@ -1,3 +1,6 @@
+/** `interactive`: something on screen waits for this read. `background`: it can wait its turn. */
+export type CacheReadPriority = 'interactive' | 'background';
+
 // Don't let room-wide scans queue multiple events/meta transactions ahead of interactive work.
 const backgroundMetaReads = new Map<string, Promise<void>>();
 
