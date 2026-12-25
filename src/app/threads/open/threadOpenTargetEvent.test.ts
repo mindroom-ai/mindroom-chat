@@ -41,7 +41,7 @@ describe('createThreadOpenTargetSession', () => {
       mx: mx as never,
       readRows: () => rows,
       room: room as never,
-      targets: { queue: pending } as never,
+      targets: { queue: pending, getPending: () => undefined } as never,
       showDetachedTarget: vi.fn(),
       threadId: '$root',
     }).load();

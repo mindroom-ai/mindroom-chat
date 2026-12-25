@@ -69,8 +69,10 @@ export const createThreadOpenTargetSession = ({
   const lease = sessionId ? captureCacheStoreWriteLease(sessionId, room.roomId) : undefined;
   const leased = () => !lease || isCacheStoreWriteLeaseCurrent(lease);
   const canQueue = (settled = false) => isCurrentThreadOpen() && canQueueTarget(settled);
+  let settledJump = false;
   const queue = (id: string, settled = false) => {
-    if (!canQueue(settled)) return;
+    if (settledJump || !canQueue(settled)) return;
+    settledJump = settled;
     const pending = targets.getPending();
     // Reuse a jump that has not tried the layout yet, not one that used the early window.
     if (pending?.eventId === id && !pending.attempts) return;
@@ -247,7 +249,7 @@ export const createThreadOpenTargetSession = ({
       const [error] = await to(mx.getEventTimeline(timelineSet, id));
       if (!isCurrentThreadOpen()) return false;
       if (!error) notifyEventsChanged();
-      if (readRows().some(isVisibleTarget)) return true;
+      if (!error && readRows().some(isVisibleTarget)) return true;
       if (
         !error &&
         room.getThread(threadId) === thread &&
@@ -268,8 +270,8 @@ export const createThreadOpenTargetSession = ({
         }
       }
       if (error && !(error instanceof ConnectionError) && !isRootHistoryError(error)) return false;
-    } else if (readRows().some(isVisibleTarget)) return true;
-    return (await showExact(id)) || readRows().some(isVisibleTarget);
+    } else if (readRows().some(isVisibleTarget)) return false;
+    return showExact(id);
   };
   let online: Promise<boolean> | undefined;
   const resolveOnline = () =>
@@ -326,7 +328,7 @@ export const createThreadOpenTargetSession = ({
 
   return {
     loadCached: async () => {
-      if (!targetId || !canQueue()) return;
+      if (!targetId || settledJump || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
       if (
         navigator.onLine === false &&
@@ -336,7 +338,8 @@ export const createThreadOpenTargetSession = ({
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = await resolveOnline();
-      if (!shown && reportMissing && isCurrentThreadOpen()) onThreadLoadError?.(threadId);
+      if (!shown && reportMissing && isCurrentThreadOpen() && !readRows().some(isVisibleTarget))
+        onThreadLoadError?.(threadId);
     },
     load,
     cleanup: () => {
