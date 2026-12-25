@@ -8,6 +8,7 @@ import {
   RoomMemberEvent,
 } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
+import { watchMemberList } from '../client/roomMemberGaps';
 
 const EMPTY_MEMBERS: RoomMember[] = [];
 
@@ -36,8 +37,11 @@ export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): Ro
         !live && prev.roomId === roomId && sameMemberList(prev.list, list) ? prev : { roomId, list }
       );
     };
+    let stop: (() => void) | undefined;
     const loadMembers = (room: Room | null, reconnecting = false) => {
       // RoomMember objects mutate in place, so the same list can contain a new membership.
+      stop?.();
+      if (room) stop = watchMemberList(room);
       refresh(reconnecting);
       room
         ?.loadMembersIfNeeded()
@@ -65,6 +69,7 @@ export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): Ro
     mx.on(RoomMemberEvent.PowerLevel, handleMemberEvent);
     return () => {
       disposed = true;
+      stop?.();
       mx.removeListener(ClientEvent.Room, handleRoom);
       mx.removeListener(RoomMemberEvent.Membership, handleMemberEvent);
       mx.removeListener(RoomMemberEvent.Name, handleMemberEvent);

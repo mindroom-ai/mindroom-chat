@@ -12,6 +12,7 @@ import {
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { randomUuid } from '../../lib/randomUuid';
+import { refreshStaleMembers } from '../../matrix/client/roomMemberGaps';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import {
@@ -197,6 +198,7 @@ class CommandCatalogController {
       if (!this.active() || state.query !== query) return;
       this.publish(state);
     }
+    refreshStaleMembers(room);
     const devices = await signedModelDevices(this.mx, joinedModelCandidates(this.mx, room));
     if (!this.active() || state.query !== query) return;
     const candidates = joinedModelCandidates(this.mx, room);

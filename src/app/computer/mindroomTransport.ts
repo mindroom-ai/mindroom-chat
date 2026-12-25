@@ -95,6 +95,10 @@ export class MindroomTransport {
     return this.matrix !== undefined;
   }
 
+  get matrixAdvertised() {
+    return this.matrix?.advertised === true;
+  }
+
   /** A peer authenticated by Matrix HTTP discovery, not just a routable room. */
   get hasMatrixPeer() {
     return this.matrix?.hasPeer === true;

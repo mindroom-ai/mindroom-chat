@@ -9,6 +9,7 @@ import {
 import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
+import { refreshStaleMembers } from './client/roomMemberGaps';
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
@@ -147,6 +148,7 @@ export const discoverHttpPeer = async (
   backgroundPeer?: () => HttpPeer | undefined
 ): Promise<HttpPeer> => {
   const devicesForRoom = async (signal: AbortSignal) => {
+    refreshStaleMembers(mx.getRoom(target.roomId));
     const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
     const active = devices.filter((device) => eligible.includes(device.userId));
