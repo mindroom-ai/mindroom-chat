@@ -58,6 +58,7 @@ const LOOP_STALL_THRESHOLD_MS = 250;
 const SLOW_PHASE_THRESHOLD_MS = 16;
 
 const DEEP_TRACE_PHASE_EVENTS = {
+  'allThreads.restore': 'performance.phase.all_threads_restore',
   'spaceThreads.collect': 'performance.phase.space_threads_collect',
   'spaceThreads.filterSort': 'performance.phase.space_threads_filter_sort',
   'roomOverview.threadIndex': 'performance.phase.room_overview_thread_index',
@@ -842,17 +843,10 @@ export const recordDeepTraceEvent = (
 export const isDeepTraceRecording = (): boolean =>
   !!runtime && runtime.enabled && !runtime.disposed;
 
-/** Measures a synchronous hot path when deep trace is active, recording passes >= 16 ms. */
-export const measureDeepTracePhase = <T>(
-  phase: DeepTracePhaseName,
-  fn: () => T,
-  details?: Readonly<Record<string, number>>
-): T => {
-  if (!isDeepTraceRecording()) return fn();
+export const startDeepTracePhase = (phase: DeepTracePhaseName) => {
+  if (!isDeepTraceRecording()) return undefined;
   const startedAt = nowMonotonic();
-  try {
-    return fn();
-  } finally {
+  return (details?: Readonly<Record<string, number>>) => {
     const durationMs = nowMonotonic() - startedAt;
     if (durationMs >= SLOW_PHASE_THRESHOLD_MS) {
       const receiptMs = details?.receipt_ms;
@@ -864,6 +858,21 @@ export const measureDeepTracePhase = <T>(
         duration_ms: roundMetric(durationMs),
       });
     }
+  };
+};
+
+/** Measures a synchronous hot path when deep trace is active, recording passes >= 16 ms. */
+export const measureDeepTracePhase = <T>(
+  phase: DeepTracePhaseName,
+  fn: () => T,
+  details?: Readonly<Record<string, number>>
+): T => {
+  const finish = startDeepTracePhase(phase);
+  if (!finish) return fn();
+  try {
+    return fn();
+  } finally {
+    finish(details);
   }
 };
 

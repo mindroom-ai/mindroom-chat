@@ -818,24 +818,31 @@ export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
   eventIds: readonly string[],
-  roomScopeIds?: Set<string>
+  roomScopeIds?: Set<string>,
+  mode: 'background' | 'interactive' = 'background'
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
   if (!uniqueIds.length) return loaded;
   const db = await openCacheStore(sessionId);
   if (!db) return loaded;
+  const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
+    const read = () => readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds);
+    if (mode === 'interactive') {
+      // Open every bounded read up front so later chunks do not queue behind later writers.
+      reads.push(read());
+      continue;
+    }
     // eslint-disable-next-line no-await-in-loop
-    await enqueueBackgroundMetaRead(sessionId, () =>
-      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
-    );
+    await enqueueBackgroundMetaRead(sessionId, read);
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
     }
   }
+  if (reads.length) await Promise.all(reads);
   return loaded;
 };
 

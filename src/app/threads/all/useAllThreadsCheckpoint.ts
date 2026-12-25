@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
   ALL_THREADS_LOCATION_ROOM,
   captureAllThreadsWriteLease,
@@ -179,6 +180,8 @@ export function useAllThreadsCheckpoint({
       const leases = [...roomById.keys()].map((id) => captureAllThreadsWriteLease(sessionId, id));
       const saved = scrollMemory.get(scopeKey);
       const memory = saved?.anchors.length ? checkpointLocation(saved) : undefined;
+      const finishRestore = global ? startDeepTracePhase('allThreads.restore') : undefined;
+      const catalogueStartedAt = finishRestore ? performance.now() : 0;
       const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {
         global,
         after,
@@ -191,6 +194,7 @@ export function useAllThreadsCheckpoint({
       if (!current() || (!page && visit.placement)) return;
       const location = page?.location;
       const window = !after ? (location?.columns ? location : (memory ?? location)) : undefined;
+      const windowStartedAt = finishRestore ? performance.now() : 0;
       // Retry only the pending event window, not the catalogue or its paging cursor.
       let hydrated, signal;
       do {
@@ -199,6 +203,10 @@ export function useAllThreadsCheckpoint({
         hydrated = page && (await read(page.facts, window?.anchors));
         if (!current()) return;
       } while (signal.aborted);
+      finishRestore?.({
+        catalogue_ms: Math.round(windowStartedAt - catalogueStartedAt),
+        window_ms: Math.round(performance.now() - windowStartedAt),
+      });
       const first = !visit.placement;
       const mode = after ? 'append' : retainsSpaceVisit(mx, visit) ? 'replace' : 'refresh';
       let complete = !!hydrated;
