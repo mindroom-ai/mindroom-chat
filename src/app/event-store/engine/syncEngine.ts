@@ -1,3 +1,4 @@
+/** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
   RoomEvent,
@@ -231,7 +232,8 @@ export const createSyncEngine = ({
     current,
     previous
   ) => {
-    if (mx.getRoom(room.roomId) !== room) return;
+    const stored = mx.getRoom(room.roomId);
+    if (stored && stored !== room) return;
     const wasJoined = matchesEnum(previous, KnownMembership.Join);
     const isJoined = matchesEnum(current, KnownMembership.Join);
     if (

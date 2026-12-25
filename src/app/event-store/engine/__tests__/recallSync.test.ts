@@ -28,19 +28,24 @@ const original = {
   origin_server_ts: 2,
   content: { msgtype: 'm.text', body: 'Original prose' },
 };
-const joinedRoom = (mx: MatrixClient, eventId = '$join', ts = 1) => {
+const roomWithMembership = (mx: MatrixClient, membership: KnownMembership) => {
   const room = new Room(roomId, mx, reader);
   room.currentState.setStateEvents([
     new MatrixEvent({
-      event_id: eventId,
-      origin_server_ts: ts,
+      event_id: `$${membership}`,
+      origin_server_ts: 1,
       room_id: roomId,
       type: 'm.room.member',
       state_key: reader,
       sender: reader,
-      content: { membership: 'join' },
+      content: { membership },
     }),
   ]);
+  return room;
+};
+
+const joinedRoom = (mx: MatrixClient) => {
+  const room = roomWithMembership(mx, KnownMembership.Join);
   room.recalculate();
   mx.store.storeRoom(room);
   return room;
@@ -94,11 +99,14 @@ const seedVector = (session: string) => {
   );
 };
 
-it.each(['leave', 'ban', 'delete', 'replace'] as const)(
+it.each(['leave', 'leave-before-store', 'ban', 'delete', 'replace'] as const)(
   'purges durable vectors without mounting search on room %s',
   async (change) => {
     const mx = createClient({ baseUrl: `https://loss-${change}.example.test`, userId: reader });
-    const room = joinedRoom(mx);
+    const room =
+      change === 'leave-before-store'
+        ? roomWithMembership(mx, KnownMembership.Leave)
+        : joinedRoom(mx);
     mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
     const engine = createSyncEngine({ mx });
     const session = engine.sessionId;
@@ -106,7 +114,13 @@ it.each(['leave', 'ban', 'delete', 'replace'] as const)(
     expect(await seedVector(session)).toBe(true);
     engine.start();
     try {
-      if (change === 'leave') moveMembership(room);
+      if (change === 'leave-before-store') {
+        expect(mx.getRoom(roomId)).toBeNull();
+        room.recalculate();
+        expect(room.getMyMembership()).toBe(KnownMembership.Leave);
+        mx.store.storeRoom(room);
+        mx.emit(ClientEvent.Room, room);
+      } else if (change === 'leave') moveMembership(room);
       else if (change === 'ban') moveMembership(room, KnownMembership.Ban);
       else if (change === 'replace') mx.emit(ClientEvent.Room, joinedRoom(mx));
       else {
