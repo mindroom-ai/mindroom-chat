@@ -979,9 +979,14 @@ describe('limited leaves from SDK sync', () => {
     });
   });
 
-  it.each(['before-rejoin', null])(
-    'reopens a thread after its leave conversions were refused (rejoin cursor %s)',
-    async (beforeRejoin) => {
+  it.each([
+    ['before-rejoin', false],
+    ['before-rejoin', true],
+    [null, false],
+    [null, true],
+  ] as const)(
+    'reopens a thread after refused conversions (rejoin cursor %s, flushed while left: %s)',
+    async (beforeRejoin, flushWhileLeft) => {
       const { mx, room, apply } = await prepare();
       const root = room.findEventById(first.event_id)!;
       const thread = room.createThread(first.event_id, root, [], false);
@@ -997,20 +1002,36 @@ describe('limited leaves from SDK sync', () => {
         ['batch-join-initial', Direction.Backward],
       ]);
 
+      if (flushWhileLeft) {
+        await expect(thread.flushPendingTimelineReset()).rejects.toMatchObject({ httpStatus: 403 });
+      }
+      const leaveLive = thread.liveTimeline;
+
       messages.mockImplementation(async (_room, token) => ({
         chunk: [],
         start: `start:${token ?? ''}`,
         end: `end:${token ?? ''}`,
       }));
       await apply('join', beforeRejoin, rejoined);
-      expect(thread.liveTimeline).toBe(old);
+      expect(thread.liveTimeline).toBe(leaveLive);
       await expect(thread.flushPendingTimelineReset()).resolves.toBeUndefined();
-      expect(thread.timelineSet.getTimelines()).toEqual([old, thread.liveTimeline]);
+      const middle = flushWhileLeft && beforeRejoin ? [leaveLive] : [];
+      expect(thread.timelineSet.getTimelines()).toEqual([old, ...middle, thread.liveTimeline]);
+      if (middle.length) {
+        expect(leaveLive.getPaginationToken(Direction.Backward)).toBe('end:before-leave');
+        expect(leaveLive.getPaginationToken(Direction.Forward)).toBe(
+          'start:batch-leave-before-leave'
+        );
+      }
       expect(old.getPaginationToken(Direction.Forward)).toBe('start:batch-join-initial');
       expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
         `end:${beforeRejoin ?? 'before-leave'}`
       );
-      expect(messages).toHaveBeenCalledTimes(4);
+      const http = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+      await mx.paginateEventTimeline(old, { backwards: false });
+      expect(new URL(http.mock.calls[0]![1], baseUrl).searchParams.get('from')).toBe(
+        'start:batch-join-initial'
+      );
     }
   );
 

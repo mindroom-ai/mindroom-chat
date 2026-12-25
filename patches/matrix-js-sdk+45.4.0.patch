@@ -3702,7 +3702,7 @@ index 0a4c443..30ae98b 100644
  
    /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.d.ts b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
-index 0701a60..b094abe 100644
+index 0701a60..7110109 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 @@ -1,5 +1,5 @@
@@ -3729,16 +3729,17 @@ index 0701a60..b094abe 100644
  }
  export declare enum FeatureSupport {
      None = 0,
-@@ -36,6 +37,8 @@ export declare function determineFeatureSupport(stable: boolean, unstable: boole
+@@ -36,6 +37,9 @@ export declare function determineFeatureSupport(stable: boolean, unstable: boole
  export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerMap> {
      readonly id: string;
      rootEvent: MatrixEvent | undefined;
 +    private pendingTimelineReset?;
 +    private timelineResetPromises;
++    private failedTimelineResets;
      static hasServerSideSupport: FeatureSupport;
      static hasServerSideListSupport: FeatureSupport;
      static hasServerSideFwdPaginationSupport: FeatureSupport;
-@@ -85,33 +88,68 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -85,33 +89,68 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
      readonly client: MatrixClient;
      private readonly pendingEventOrdering;
      private processRootEventPromise?;
@@ -3810,7 +3811,7 @@ index 0701a60..b094abe 100644
      private addEventToTimeline;
      /**
       * TEMPORARY. Only call this when MSC3981 is not available, and we have some
-@@ -131,7 +169,7 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -131,7 +170,7 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       * @internal
       */
      insertEventIntoTimeline(event: MatrixEvent, liveEvent?: boolean): void;
@@ -3819,7 +3820,7 @@ index 0701a60..b094abe 100644
      /**
       * Add an event to the thread and updates
       * the tail/root references if needed
-@@ -140,10 +178,10 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -140,10 +179,10 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       * @param toStartOfTimeline - whether the event is being added
       * to the start (and not the end) of the timeline.
       * @param emit - whether to emit the Update event if the thread was updated or not.
@@ -3832,7 +3833,7 @@ index 0701a60..b094abe 100644
      processEvent(event: MatrixEvent | null | undefined): Promise<void>;
      /**
       * Processes the receipts that were caught during initial sync
-@@ -153,8 +191,15 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -153,8 +192,15 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       */
      private processReceipts;
      private getRootEventBundledRelationship;
@@ -3848,7 +3849,7 @@ index 0701a60..b094abe 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -170,8 +215,45 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -170,8 +216,45 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
      resetLiveTimeline(backPaginationToken?: string | null, forwardPaginationToken?: string | null): Promise<void>;
@@ -3895,10 +3896,10 @@ index 0701a60..b094abe 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526..7dc1b4a 100644
+index 8b8e526..8ac16ee 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
-@@ -51,32 +51,60 @@ export function determineFeatureSupport(stable, unstable) {
+@@ -51,32 +51,61 @@ export function determineFeatureSupport(stable, unstable) {
      return FeatureSupport.None;
    }
  }
@@ -3973,10 +3974,11 @@ index 8b8e526..7dc1b4a 100644
      // each Event in the thread adds a reemitter, so we could hit the listener limit.
 +    _defineProperty(this, "pendingTimelineReset", void 0);
 +    _defineProperty(this, "timelineResetPromises", new Set());
++    _defineProperty(this, "failedTimelineResets", []);
      /**
       * A reference to all the events ID at the bottom of the threads
       */
-@@ -123,23 +151,48 @@ export class Thread extends ReadReceipt {
+@@ -123,23 +152,48 @@ export class Thread extends ReadReceipt {
      _defineProperty(this, "client", void 0);
      _defineProperty(this, "pendingEventOrdering", void 0);
      _defineProperty(this, "processRootEventPromise", void 0);
@@ -4031,7 +4033,7 @@ index 8b8e526..7dc1b4a 100644
        // We hit a gappy sync, ask the server for an update
        await this.processRootEventPromise;
        this.processRootEventPromise = undefined;
-@@ -172,31 +225,39 @@ export class Thread extends ReadReceipt {
+@@ -172,31 +226,39 @@ export class Thread extends ReadReceipt {
          await this.updateThreadMetadata();
        }
      });
@@ -4077,7 +4079,7 @@ index 8b8e526..7dc1b4a 100644
      });
      this.id = id;
      this.rootEvent = rootEvent;
-@@ -208,6 +269,8 @@ export class Thread extends ReadReceipt {
+@@ -208,6 +270,8 @@ export class Thread extends ReadReceipt {
      }
      this.room = opts.room;
      this.client = opts.client;
@@ -4086,7 +4088,7 @@ index 8b8e526..7dc1b4a 100644
      this.pendingEventOrdering = opts.pendingEventOrdering ?? PendingEventOrdering.Chronological;
      this.timelineSet = new EventTimelineSet(this.room, {
        timelineSupport: true,
-@@ -215,9 +278,6 @@ export class Thread extends ReadReceipt {
+@@ -215,9 +279,6 @@ export class Thread extends ReadReceipt {
      }, this.client, this);
      this.reEmitter = new TypedReEmitter(this);
      this.reEmitter.reEmit(this.timelineSet, [RoomEvent.Timeline, RoomEvent.TimelineReset]);
@@ -4096,7 +4098,7 @@ index 8b8e526..7dc1b4a 100644
      this.room.on(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
      this.room.on(RoomEvent.Redaction, this.onRedaction);
      this.room.on(RoomEvent.LocalEchoUpdated, this.onLocalEcho);
-@@ -230,17 +290,63 @@ export class Thread extends ReadReceipt {
+@@ -230,17 +291,63 @@ export class Thread extends ReadReceipt {
      this.updateThreadMetadata();
      this.setEventMetadata(this.rootEvent);
    }
@@ -4167,7 +4169,7 @@ index 8b8e526..7dc1b4a 100644
    }
    static setServerSideSupport(status) {
      Thread.hasServerSideSupport = status;
-@@ -257,6 +363,11 @@ export class Thread extends ReadReceipt {
+@@ -257,6 +364,11 @@ export class Thread extends ReadReceipt {
    static setServerSideFwdPaginationSupport(status) {
      Thread.hasServerSideFwdPaginationSupport = status;
    }
@@ -4179,7 +4181,7 @@ index 8b8e526..7dc1b4a 100644
    shouldSendLocalEchoReceipt(sender, event) {
      const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
      if (recursionSupport === ServerSupport.Unsupported) {
-@@ -276,11 +387,17 @@ export class Thread extends ReadReceipt {
+@@ -276,11 +388,17 @@ export class Thread extends ReadReceipt {
    get roomState() {
      return this.room.getLiveTimeline().getState(EventTimeline.FORWARDS);
    }
@@ -4200,7 +4202,7 @@ index 8b8e526..7dc1b4a 100644
          roomState: this.roomState,
          addToState: false
        });
-@@ -309,14 +426,23 @@ export class Thread extends ReadReceipt {
+@@ -309,14 +427,23 @@ export class Thread extends ReadReceipt {
      if (!eventId) {
        return;
      }
@@ -4229,7 +4231,7 @@ index 8b8e526..7dc1b4a 100644
      this.updateThreadMetadata();
    }
  
-@@ -328,8 +454,9 @@ export class Thread extends ReadReceipt {
+@@ -328,8 +455,9 @@ export class Thread extends ReadReceipt {
     * @param toStartOfTimeline - whether the event is being added
     * to the start (and not the end) of the timeline.
     * @param emit - whether to emit the Update event if the thread was updated or not.
@@ -4240,7 +4242,7 @@ index 8b8e526..7dc1b4a 100644
      // Modify this event to point at our room's state, and mark its thread
      // as this.
      this.setEventMetadata(event);
-@@ -341,25 +468,21 @@ export class Thread extends ReadReceipt {
+@@ -341,25 +469,21 @@ export class Thread extends ReadReceipt {
      if (event.getSender() === this.client.getUserId() && event.isRelation(THREAD_RELATION_TYPE.name)) {
        this._currentUserParticipated = true;
      }
@@ -4269,7 +4271,7 @@ index 8b8e526..7dc1b4a 100644
        this.fetchEditsWhereNeeded(event);
      } else {
        // Otherwise, we should add it, but we suspect it is out of order.
-@@ -370,13 +493,13 @@ export class Thread extends ReadReceipt {
+@@ -370,13 +494,13 @@ export class Thread extends ReadReceipt {
        if (toStartOfTimeline) {
          // If we're adding at the start of the timeline, it doesn't
          // matter that it's out of order.
@@ -4285,7 +4287,7 @@ index 8b8e526..7dc1b4a 100644
        }
      }
      if (event.getId() !== this.id && event.isRelation(THREAD_RELATION_TYPE.name) && !toStartOfTimeline && isNewestReply) {
-@@ -388,7 +511,7 @@ export class Thread extends ReadReceipt {
+@@ -388,7 +512,7 @@ export class Thread extends ReadReceipt {
        this.updateThreadMetadata();
      }
    }
@@ -4294,7 +4296,7 @@ index 8b8e526..7dc1b4a 100644
      // If this event is not a direct member of the thread, but is a
      // reference to something that is, then we have two cases:
  
-@@ -408,6 +531,11 @@ export class Thread extends ReadReceipt {
+@@ -408,6 +532,11 @@ export class Thread extends ReadReceipt {
         * This fix keeps a reference to those events and replay them once the thread
         * has been initialised properly.
         */
@@ -4306,7 +4308,7 @@ index 8b8e526..7dc1b4a 100644
        this.replayEvents?.push(event);
  
        // Aggregate annotations immediately to keep reaction counts visible.
-@@ -415,25 +543,10 @@ export class Thread extends ReadReceipt {
+@@ -415,25 +544,10 @@ export class Thread extends ReadReceipt {
          this.timelineSet.relations?.aggregateChildEvent(event, this.timelineSet);
        }
  
@@ -4336,7 +4338,7 @@ index 8b8e526..7dc1b4a 100644
      } else {
        // Case 2: this is happening later, and we have a timeline. In
        // this case, these events might be out-of order.
-@@ -454,16 +567,13 @@ export class Thread extends ReadReceipt {
+@@ -454,16 +568,13 @@ export class Thread extends ReadReceipt {
  
        const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
        if (recursionSupport === ServerSupport.Unsupported) {
@@ -4355,7 +4357,7 @@ index 8b8e526..7dc1b4a 100644
    async processEvent(event) {
      if (event) {
        this.setEventMetadata(event);
-@@ -491,27 +601,106 @@ export class Thread extends ReadReceipt {
+@@ -491,27 +602,104 @@ export class Thread extends ReadReceipt {
    getRootEventBundledRelationship(rootEvent = this.rootEvent) {
      return rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name);
    }
@@ -4446,14 +4448,12 @@ index 8b8e526..7dc1b4a 100644
 +
 +  /** Fork synchronously, and keep conversion work visible until pagination can safely use its tokens. */
 +  flushPendingTimelineReset() {
++    // The initial page does not use these tokens and only discards them if it arrives.
++    if (this.firstPage?.timeline === this.liveTimeline) return undefined;
++    this.failedTimelineResets.splice(0).forEach(retry => retry());
 +    const pending = this.pendingTimelineReset;
 +    this.pendingTimelineReset = undefined;
-+    if (pending) {
-+      // Retry refused conversions when the deferred gap is materialized, not while it is dormant.
-+      pending.backwardConversion = pending.backwardConversion.catch(() => this.convertResetToken(pending.back, Direction.Forward));
-+      pending.forwardConversion = pending.forwardConversion.catch(() => this.convertResetToken(pending.forward, Direction.Backward));
-+      this.applyTimelineReset(pending);
-+    }
++    if (pending) this.applyTimelineReset(pending, true);
 +    if (!this.timelineResetPromises.size) return undefined;
 +    const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +    void waiting.catch(() => undefined);
@@ -4473,7 +4473,7 @@ index 8b8e526..7dc1b4a 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,123 +715,299 @@ export class Thread extends ReadReceipt {
+@@ -526,123 +714,313 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -4487,7 +4487,7 @@ index 8b8e526..7dc1b4a 100644
 +      forwardConversion: this.convertResetToken(forwardPaginationToken, Direction.Backward)
 +    });
 +  }
-+  applyTimelineReset(pending) {
++  applyTimelineReset(pending, retryRejected = false) {
      const oldLive = this.liveTimeline;
 -    this.timelineSet.resetLiveTimeline(backPaginationToken ?? undefined, forwardPaginationToken ?? undefined);
 -    const newLive = this.liveTimeline;
@@ -4521,19 +4521,33 @@ index 8b8e526..7dc1b4a 100644
 -      newLive.setPaginationToken(newBackward ?? null, Direction.Backward);
 -    }
 +    let newLive = oldLive;
-+    const conversion = Promise.all([pending.backwardConversion, pending.forwardConversion]).then(([back, forward]) => {
-+      if (pending.forward && oldLive.getPaginationToken(Direction.Forward) === pending.forward) {
-+        oldLive.setPaginationToken(forward ?? null, Direction.Forward);
-+      }
-+      if (pending.back && newLive.getPaginationToken(Direction.Backward) === pending.back) {
-+        newLive.setPaginationToken(back ?? null, Direction.Backward);
-+      }
-+    });
-+    this.timelineResetPromises.add(conversion);
-+    const cleanup = () => {
-+      this.timelineResetPromises.delete(conversion);
++    const apply = (timeline, direction, raw, original) => {
++      const needed = () => !!raw && timeline().getPaginationToken(direction) === raw && this.timelineSet.getTimelines().includes(timeline());
++      const request = () => needed() ? this.convertResetToken(raw, direction === Direction.Backward ? Direction.Forward : Direction.Backward) : undefined;
++      const retry = () => {
++        if (needed()) void convert(Promise.resolve().then(request));
++      };
++      const convert = response => {
++        const conversion = response.then(token => {
++          this.timelineResetPromises.delete(conversion);
++          if (needed()) timeline().setPaginationToken(token ?? null, direction);
++        }, error => {
++          this.timelineResetPromises.delete(conversion);
++          if (!needed()) return;
++          this.failedTimelineResets.push(retry);
++          throw error;
++        });
++        this.timelineResetPromises.add(conversion);
++        void conversion.catch(() => undefined);
++        return conversion;
++      };
++      return convert(retryRejected ? original.catch(request) : original);
 +    };
-+    void conversion.then(cleanup, cleanup);
++    const conversion = Promise.all([
++      apply(() => newLive, Direction.Backward, pending.back, pending.backwardConversion),
++      apply(() => oldLive, Direction.Forward, pending.forward, pending.forwardConversion)
++    ]).then(() => undefined);
++    void conversion.catch(() => undefined);
 +    this.timelineSet.resetLiveTimeline(pending.back ?? undefined, pending.forward ?? undefined);
 +    newLive = this.liveTimeline;
 +    return conversion;
@@ -4849,7 +4863,7 @@ index 8b8e526..7dc1b4a 100644
          }
        }));
      }
-@@ -656,7 +1021,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +1034,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -10006,7 +10020,7 @@ index 1e288a5..bb1f642 100644
  
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081e..c1882ac 100644
+index 664081e..c0c2ce8 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
 @@ -17,7 +17,7 @@ limitations under the License.
@@ -10035,7 +10049,7 @@ index 664081e..c1882ac 100644
  }
  
  export enum FeatureSupport {
-@@ -68,29 +69,78 @@ export function determineFeatureSupport(stable: boolean, unstable: boolean): Fea
+@@ -68,29 +69,79 @@ export function determineFeatureSupport(stable: boolean, unstable: boolean): Fea
      }
  }
  
@@ -10126,10 +10140,11 @@ index 664081e..c1882ac 100644
  export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerMap> {
 +    private pendingTimelineReset?: PendingThreadTimelineReset;
 +    private timelineResetPromises = new Set<Promise<void>>();
++    private failedTimelineResets: (() => void)[] = [];
      public static hasServerSideSupport = FeatureSupport.None;
      public static hasServerSideListSupport = FeatureSupport.None;
      public static hasServerSideFwdPaginationSupport = FeatureSupport.None;
-@@ -146,6 +196,7 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -146,6 +197,7 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public readonly client: MatrixClient;
      private readonly pendingEventOrdering: PendingEventOrdering;
      private processRootEventPromise?: Promise<void>;
@@ -10137,7 +10152,7 @@ index 664081e..c1882ac 100644
  
      /**
       * Whether or not we need to fetch the initial set of events for the thread. We can
-@@ -153,15 +204,39 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -153,15 +205,39 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * that we've already fetched them.
       */
      public initialEventsFetched = !Thread.hasServerSideSupport;
@@ -10180,7 +10195,7 @@ index 664081e..c1882ac 100644
  
      public constructor(
          public readonly id: string,
-@@ -181,6 +256,8 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -181,6 +257,8 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
  
          this.room = opts.room;
          this.client = opts.client;
@@ -10189,7 +10204,7 @@ index 664081e..c1882ac 100644
          this.pendingEventOrdering = opts.pendingEventOrdering ?? PendingEventOrdering.Chronological;
          this.timelineSet = new EventTimelineSet(
              this.room,
-@@ -194,9 +271,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -194,9 +272,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.reEmitter = new TypedReEmitter(this);
  
          this.reEmitter.reEmit(this.timelineSet, [RoomEvent.Timeline, RoomEvent.TimelineReset]);
@@ -10199,7 +10214,7 @@ index 664081e..c1882ac 100644
  
          this.room.on(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
          this.room.on(RoomEvent.Redaction, this.onRedaction);
-@@ -212,23 +286,80 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -212,23 +287,80 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.setEventMetadata(this.rootEvent);
      }
  
@@ -10288,7 +10303,7 @@ index 664081e..c1882ac 100644
      }
  
      public static setServerSideSupport(status: FeatureSupport): void {
-@@ -281,24 +412,43 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -281,24 +413,43 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          }
      };
  
@@ -10339,7 +10354,7 @@ index 664081e..c1882ac 100644
      private shouldSendLocalEchoReceipt(sender: string, event: MatrixEvent): boolean {
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
  
-@@ -322,26 +472,41 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -322,26 +473,41 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.onEcho(event, false);
      };
  
@@ -10386,7 +10401,7 @@ index 664081e..c1882ac 100644
                  roomState: this.roomState,
                  addToState: false,
              });
-@@ -370,15 +535,35 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -370,15 +536,35 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          if (!eventId) {
              return;
          }
@@ -10427,7 +10442,7 @@ index 664081e..c1882ac 100644
          this.updateThreadMetadata();
      }
  
-@@ -390,8 +575,9 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -390,8 +576,9 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * @param toStartOfTimeline - whether the event is being added
       * to the start (and not the end) of the timeline.
       * @param emit - whether to emit the Update event if the thread was updated or not.
@@ -10438,7 +10453,7 @@ index 664081e..c1882ac 100644
          // Modify this event to point at our room's state, and mark its thread
          // as this.
          this.setEventMetadata(event);
-@@ -404,31 +590,21 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -404,31 +591,21 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
              this._currentUserParticipated = true;
          }
  
@@ -10473,7 +10488,7 @@ index 664081e..c1882ac 100644
              this.fetchEditsWhereNeeded(event);
          } else {
              // Otherwise, we should add it, but we suspect it is out of order.
-@@ -439,13 +615,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -439,13 +616,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
              if (toStartOfTimeline) {
                  // If we're adding at the start of the timeline, it doesn't
                  // matter that it's out of order.
@@ -10489,7 +10504,7 @@ index 664081e..c1882ac 100644
              }
          }
  
-@@ -465,7 +641,7 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -465,7 +642,7 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          }
      }
  
@@ -10498,7 +10513,7 @@ index 664081e..c1882ac 100644
          // If this event is not a direct member of the thread, but is a
          // reference to something that is, then we have two cases:
  
-@@ -485,6 +661,18 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -485,6 +662,18 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
               * This fix keeps a reference to those events and replay them once the thread
               * has been initialised properly.
               */
@@ -10517,7 +10532,7 @@ index 664081e..c1882ac 100644
              this.replayEvents?.push(event);
  
              // Aggregate annotations immediately to keep reaction counts visible.
-@@ -492,28 +680,10 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -492,28 +681,10 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                  this.timelineSet.relations?.aggregateChildEvent(event, this.timelineSet);
              }
  
@@ -10550,7 +10565,7 @@ index 664081e..c1882ac 100644
          } else {
              // Case 2: this is happening later, and we have a timeline. In
              // this case, these events might be out-of order.
-@@ -536,23 +706,14 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -536,23 +707,14 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                  this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
  
              if (recursionSupport === ServerSupport.Unsupported) {
@@ -10576,7 +10591,7 @@ index 664081e..c1882ac 100644
      public async processEvent(event: MatrixEvent | null | undefined): Promise<void> {
          if (event) {
              this.setEventMetadata(event);
-@@ -576,37 +737,156 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -576,37 +738,150 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          return rootEvent?.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name);
      }
  
@@ -10710,18 +10725,12 @@ index 664081e..c1882ac 100644
 +
 +    /** Fork synchronously, and keep conversion work visible until pagination can safely use its tokens. */
 +    public flushPendingTimelineReset(): Promise<void> | undefined {
++        // The initial page does not use these tokens and only discards them if it arrives.
++        if (this.firstPage?.timeline === this.liveTimeline) return undefined;
++        this.failedTimelineResets.splice(0).forEach((retry) => retry());
 +        const pending = this.pendingTimelineReset;
 +        this.pendingTimelineReset = undefined;
-+        if (pending) {
-+            // Retry refused conversions when the deferred gap is materialized, not while it is dormant.
-+            pending.backwardConversion = pending.backwardConversion.catch(() =>
-+                this.convertResetToken(pending.back, Direction.Forward),
-+            );
-+            pending.forwardConversion = pending.forwardConversion.catch(() =>
-+                this.convertResetToken(pending.forward, Direction.Backward),
-+            );
-+            this.applyTimelineReset(pending);
-+        }
++        if (pending) this.applyTimelineReset(pending, true);
 +        if (!this.timelineResetPromises.size) return undefined;
 +        const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +        void waiting.catch(() => undefined);
@@ -10746,7 +10755,7 @@ index 664081e..c1882ac 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,122 +901,292 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,122 +896,316 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -10800,24 +10809,48 @@ index 664081e..c1882ac 100644
 -        if (backPaginationToken && newLive.getPaginationToken(Direction.Backward) === backPaginationToken) {
 -            newLive.setPaginationToken(newBackward ?? null, Direction.Backward);
 -        }
-+    private applyTimelineReset(pending: PendingThreadTimelineReset): Promise<void> {
++    private applyTimelineReset(pending: PendingThreadTimelineReset, retryRejected = false): Promise<void> {
 +        const oldLive = this.liveTimeline;
 +        let newLive = oldLive;
-+        const conversion = Promise.all([pending.backwardConversion, pending.forwardConversion]).then(
-+            ([back, forward]) => {
-+                if (pending.forward && oldLive.getPaginationToken(Direction.Forward) === pending.forward) {
-+                    oldLive.setPaginationToken(forward ?? null, Direction.Forward);
-+                }
-+                if (pending.back && newLive.getPaginationToken(Direction.Backward) === pending.back) {
-+                    newLive.setPaginationToken(back ?? null, Direction.Backward);
-+                }
-+            },
-+        );
-+        this.timelineResetPromises.add(conversion);
-+        const cleanup = (): void => {
-+            this.timelineResetPromises.delete(conversion);
++        const apply = (
++            timeline: () => EventTimeline,
++            direction: Direction,
++            raw: string | null | undefined,
++            original: Promise<string | undefined>,
++        ): Promise<void> => {
++            const needed = () =>
++                !!raw && timeline().getPaginationToken(direction) === raw &&
++                this.timelineSet.getTimelines().includes(timeline());
++            const request = () => needed()
++                ? this.convertResetToken(raw, direction === Direction.Backward ? Direction.Forward : Direction.Backward)
++                : undefined;
++            const retry = (): void => {
++                if (needed()) void convert(Promise.resolve().then(request));
++            };
++            const convert = (response: Promise<string | undefined>): Promise<void> => {
++                const conversion = response.then(
++                    (token) => {
++                        this.timelineResetPromises.delete(conversion);
++                        if (needed()) timeline().setPaginationToken(token ?? null, direction);
++                    },
++                    (error: unknown) => {
++                        this.timelineResetPromises.delete(conversion);
++                        if (!needed()) return;
++                        this.failedTimelineResets.push(retry);
++                        throw error;
++                    },
++                );
++                this.timelineResetPromises.add(conversion);
++                void conversion.catch(() => undefined);
++                return conversion;
++            };
++            return convert(retryRejected ? original.catch(request) : original);
 +        };
-+        void conversion.then(cleanup, cleanup);
++        const conversion = Promise.all([
++            apply(() => newLive, Direction.Backward, pending.back, pending.backwardConversion),
++            apply(() => oldLive, Direction.Forward, pending.forward, pending.forwardConversion),
++        ]).then(() => undefined);
++        void conversion.catch(() => undefined);
 +        this.timelineSet.resetLiveTimeline(pending.back ?? undefined, pending.forward ?? undefined);
 +        newLive = this.liveTimeline;
 +        return conversion;
@@ -11118,7 +11151,7 @@ index 664081e..c1882ac 100644
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
          if (recursionSupport === ServerSupport.Unsupported) {
              return Promise.all(
-@@ -749,15 +1199,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -749,15 +1218,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                              event.getType(),
                              {
                                  limit: 1,
@@ -11137,7 +11170,7 @@ index 664081e..c1882ac 100644
                      }
                  }),
              );
-@@ -774,7 +1225,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -774,7 +1244,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public clearEventMetadata(event: MatrixEvent | null | undefined): void {
          if (event) {
              event.setThread(undefined);

@@ -171,23 +171,48 @@ describe('deferred thread sync gaps', () => {
     expect(http).not.toHaveBeenCalled();
   });
 
-  it('keeps conversions visible after insertion and cleans up a rejected conversion', async () => {
+  it('keeps conversions visible after insertion and retries only the failed direction', async () => {
     const { room, threads, messages, client, event } = fixture();
-    const conversion = deferred<any>();
-    messages.mockReturnValue(conversion.promise);
+    const thread = threads[0]!;
+    const old = thread.liveTimeline;
+    const conversion = deferred<Awaited<ReturnType<typeof client.createMessagesRequest>>>();
+    messages.mockImplementation(async (_room, _token, _limit, direction) =>
+      direction === Direction.Forward
+        ? conversion.promise
+        : { chunk: [], start: 'converted-forward' }
+    );
     const http = vi
       .spyOn(client.http, 'authedRequest')
       .mockResolvedValue({ chunk: [], next_batch: 'more' });
     room.resetLiveTimeline('back', 'forward');
-    threads[0]!.addEvent(event('$new'), false);
-    const request = client.paginateEventTimeline(threads[0]!.liveTimeline, { backwards: true });
+    thread.addEvent(event('$new'), false);
+    const request = client.paginateEventTimeline(thread.liveTimeline, { backwards: true });
     expect(http).not.toHaveBeenCalled();
     conversion.reject(new Error('conversion failed'));
     await expect(request).rejects.toThrow('conversion failed');
-    expect(threads[0]!.flushPendingTimelineReset()).toBeUndefined();
+    expect(old.getPaginationToken(Direction.Forward)).toBe('converted-forward');
+
+    messages.mockReset().mockResolvedValue({ chunk: [], end: 'converted-back' });
     await expect(
-      client.paginateEventTimeline(threads[0]!.liveTimeline, { backwards: true })
+      client.paginateEventTimeline(thread.liveTimeline, { backwards: true })
     ).resolves.toBe(true);
+    expect(messages.mock.calls).toEqual([[room.roomId, 'back', 1, Direction.Forward]]);
+    expect(new URL(http.mock.calls[0]![1], 'https://example.org').searchParams.get('from')).toBe(
+      'converted-back'
+    );
+  });
+
+  it('does not retry conversions for discarded timelines', async () => {
+    const { room, threads, messages } = fixture();
+    const thread = threads[0]!;
+    messages.mockRejectedValue(new Error('conversion failed'));
+    room.resetLiveTimeline('back', 'forward');
+    await expect(thread.flushPendingTimelineReset()).rejects.toThrow('conversion failed');
+
+    thread.timelineSet.resetLiveTimeline();
+    messages.mockClear();
+    expect(thread.flushPendingTimelineReset()).toBeUndefined();
+    expect(messages).not.toHaveBeenCalled();
   });
 
   it('forks immediately while HTTP pagination is in flight and keeps its target registered', async () => {
