@@ -40,6 +40,7 @@ import {
   META_STORE,
 } from '../../event-store/cache/db/cacheStoreSchema';
 import * as detachedCache from '../../event-store/cache/detachedCachedEvent';
+import * as recallCache from '../../event-store/cache/recallRepository';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
@@ -959,6 +960,8 @@ it.each([
   'redacted edit with exact stale bundle online reopen',
   'redacted edit with exact earlier bundle online reopen',
   'redacted original with exact response online reopen',
+  'unavailable cache online reopen',
+  'redacted edit with unavailable cache online reopen',
   'redacted edit with saved bundle stays mounted',
   'redacted original scoped known stays mounted',
   'withdrawn with exact denial online reopen',
@@ -1114,6 +1117,7 @@ it.each([
       expect(live.getEvents()).not.toContain(displayed);
       expect(room.getKnownEvent('$older')).toBeUndefined();
     }
+    if (scopedKnown) await waitForView(() => expect(view?.highlight()).toBe('$older'));
     if (mode === 'current' || reopen || staysMounted) {
       expect(view.bodies()).toEqual([
         'Placeholder root',
@@ -1193,6 +1197,12 @@ it.each([
         await recovery.commit();
         recovery.stop();
         expect(displayed.isRedacted()).toBe(false);
+      }
+      if (mode.includes('unavailable cache')) {
+        vi.spyOn(recallCache, 'readCachedRedactedEventIds').mockRejectedValue(
+          new Error('Cache unavailable')
+        );
+        if (scrubbedEdit) room.redactedBundledEdits.add(edit.event_id);
       }
       connectivity.onLine = onlineReopen;
       expect(room.findTimelineEventById('$older')).toBe(displayed);

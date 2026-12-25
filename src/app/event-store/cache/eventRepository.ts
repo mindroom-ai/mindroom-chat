@@ -1269,9 +1269,7 @@ export const persistRoomChunkWithPreferLive = async ({
   roomScopeEventIds?: ReadonlySet<string>;
   skipEvictionCheck?: boolean;
   offlineProgressPatch?: (current: RoomOfflineProgress, pageSize: number) => RoomOfflineProgress;
-}): Promise<
-  (RoomEventCacheSnapshotWrite & { events: MatrixEvent[]; pageEvents: MatrixEvent[] }) | undefined
-> => {
+}) => {
   const local = (raw: Partial<IEvent>) => !isOtherRoomEvent(raw, room.roomId);
   const mapper = mx.getEventMapper({ decrypt: false });
   const preferLive = createPreferLiveEventMapper(room, mapper);
@@ -1445,8 +1443,6 @@ export const persistRoomChunkWithPreferLive = async ({
     )
       undecrypted.add(id);
   });
-  const checkpoint = (current: RoomOfflineProgress) =>
-    offlineProgressPatch?.(current, mapped.length) ?? {};
   const write = saveRoomChunkToCacheCommitted({
     sessionId,
     roomId: room.roomId,
@@ -1454,45 +1450,26 @@ export const persistRoomChunkWithPreferLive = async ({
     roomSave,
     threadSaves,
     skipEvictionCheck,
-    offlineProgressPatch:
-      mapped.length === 0
-        ? checkpoint
-        : (current) => {
-            const patch = checkpoint(current);
-            const latest = { ...current, ...patch };
-            // Apply only this pass's observations to current metadata. An unresolved
-            // ID seen in the starting snapshot must not re-add another pass's repair.
-            const merge = (
-              latest: string[] | undefined,
-              pending: Set<string>,
-              before: string[] | undefined
-            ) => {
-              const result = new Set(latest);
-              processed.forEach((id) => {
-                if (!pending.has(id)) result.delete(id);
-              });
-              pending.forEach((id) => {
-                if (!before?.includes(id)) result.add(id);
-              });
-              return [...result];
-            };
-            const relations = { ...latest.unresolvedRelations };
-            processed.forEach((id) => {
-              if (!unresolved[id]) delete relations[id];
-            });
-            Object.entries(unresolved).forEach(([id, target]) => {
-              if (!progress.unresolvedRelations?.[id]) relations[id] = target;
-            });
-            return {
-              ...patch,
-              unresolvedRelations: relations,
-              undecryptedEventIds: merge(
-                latest.undecryptedEventIds,
-                undecrypted,
-                progress.undecryptedEventIds
-              ),
-            };
-          },
+    offlineProgressPatch: (current) => {
+      const patch = offlineProgressPatch?.(current, mapped.length) ?? {};
+      if (!mapped.length) return patch;
+      const latest = { ...current, ...patch };
+      // Apply only this pass's observations to current metadata. An unresolved
+      // ID seen in the starting snapshot must not re-add another pass's repair.
+      const pending = new Set(latest.undecryptedEventIds);
+      const relations = { ...latest.unresolvedRelations };
+      processed.forEach((id) => {
+        if (!undecrypted.has(id)) pending.delete(id);
+        if (!unresolved[id]) delete relations[id];
+      });
+      undecrypted.forEach((id) => {
+        if (!progress.undecryptedEventIds?.includes(id)) pending.add(id);
+      });
+      Object.entries(unresolved).forEach(([id, target]) => {
+        if (!progress.unresolvedRelations?.[id]) relations[id] = target;
+      });
+      return { ...patch, unresolvedRelations: relations, undecryptedEventIds: [...pending] };
+    },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(

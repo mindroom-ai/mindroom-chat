@@ -103,17 +103,15 @@ const removeLegacyRecallReceipts = (transaction: IDBTransaction) => {
     const { roomId, scope, recallAccess } = cursor.value as CachedMetaRecord & {
       recallAccess?: { receiptBytes?: number };
     };
+    let next: string | undefined;
     if (scope === '__recall_access') {
-      adjustRecallBytes(transaction, roomId, -(recallAccess?.receiptBytes ?? 0));
+      adjustRecallBytes(transaction, roomId, -Math.max(0, recallAccess?.receiptBytes ?? 0));
       const key = String(cursor.primaryKey);
-      const end = `${key}}`;
-      meta.delete(IDBKeyRange.bound(`${key}|`, end, false, true));
-      cursor.delete();
-      cursor.continue(end);
-    } else {
-      if (scope?.startsWith('__recall_access|')) cursor.delete();
-      cursor.continue();
+      next = `${key}}`;
+      meta.delete(IDBKeyRange.bound(`${key}|`, next, false, true));
     }
+    if (scope === '__recall_access' || scope?.startsWith('__recall_access|')) cursor.delete();
+    cursor.continue(next);
   };
 };
 
@@ -130,9 +128,7 @@ const applyUpgrade = (
     const embedded = db.createObjectStore(EMBEDDED_EVENTS_STORE);
     if (oldVersion > 0) embedded.put(1, PRE_V7_ROWS_KEY);
   }
-  // A v10 database may still contain earlier event rows without replacement keys.
-  if (oldVersion > 0 && oldVersion <= 10)
-    transaction.objectStore(EMBEDDED_EVENTS_STORE).put(1, PRE_V10_ROWS_KEY);
+  if (oldVersion) transaction.objectStore(EMBEDDED_EVENTS_STORE).put(1, PRE_V10_ROWS_KEY);
   if (!db.objectStoreNames.contains(ATTACHMENTS_STORE)) {
     db.createObjectStore(ATTACHMENTS_STORE, { keyPath: 'mxcUri' });
   }

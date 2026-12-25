@@ -11,7 +11,6 @@ import {
   type RecallDocument,
   type RecallSidecarReader,
 } from './recallSources';
-import type { RecallBatchEditSources } from './recallRoomSources';
 
 export const editTarget = (event: MatrixEvent) => {
   const relation = event.getRelation();
@@ -41,7 +40,7 @@ export async function projectRecallBatch(
   mx: MatrixClient | undefined,
   load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
   readSidecar?: RecallSidecarReader,
-  editSources?: RecallBatchEditSources
+  bundledEdits?: ReadonlyMap<string, MatrixEvent>
 ) {
   const dirty = new Set(ids);
   for (const id of ids) {
@@ -92,7 +91,7 @@ export async function projectRecallBatch(
     ];
   });
   await collect(needed);
-  editSources?.bundledEdits.forEach((edit, owner) => {
+  bundledEdits?.forEach((edit, owner) => {
     const id = edit.getId();
     if (id) projection.editOwners.set(id, owner);
   });
@@ -101,7 +100,7 @@ export async function projectRecallBatch(
     const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
       (editId) => events.get(editId) ?? []
     );
-    const bundled = editSources?.bundledEdits.get(id);
+    const bundled = bundledEdits?.get(id);
     return bundled ? [...standalone, bundled] : standalone;
   };
   for (const id of dirty) {

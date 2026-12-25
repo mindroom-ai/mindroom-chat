@@ -40,7 +40,7 @@ import {
 } from './recallSources';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
 import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
-import { createRecallRoomSources, type RecallBatchEditSources } from './recallRoomSources';
+import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
@@ -146,7 +146,8 @@ export function startRecallHistory(
   const refreshRooms = () => {
     if (signal.aborted) return;
     rooms.forEach((scan) => {
-      if (!roomCurrent(scan)) dropRoom(scan);
+      if (roomCurrent(scan)) return;
+      dropRoom(scan);
     });
     for (const room of mx.getRooms()) {
       if (rooms.has(room.roomId) || !recallRoomVisible(mx, room)) continue;
@@ -203,11 +204,9 @@ export function startRecallHistory(
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
-    const editSources: RecallBatchEditSources = {
-      bundledEdits: new Map(),
-    };
+    const bundledEdits = new Map<string, MatrixEvent>();
     const load = async (needed: string[]) =>
-      scan.sources.adapt(needed, await scan.sources.read(needed), editSources, batchCurrent);
+      scan.sources.adapt(needed, await scan.sources.read(needed), bundledEdits, batchCurrent);
     const initial = await load(ids);
     if (!roomCurrent(scan) || !batchCurrent()) return false;
     const { dirty, candidates } = await projectRecallBatch(
@@ -220,7 +219,7 @@ export function startRecallHistory(
       mx,
       load,
       (source) => readDownloadedLongText(sessionId, source),
-      editSources
+      bundledEdits
     );
     const requeue = () => {
       if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));

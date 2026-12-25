@@ -90,6 +90,7 @@ const cachedSnapshot = (root: MatrixEvent, replies: MatrixEvent[], complete = tr
 const openFixture = () => {
   const mx = createClient({ baseUrl: 'https://example.org' });
   const room = new Room('!room:example.org', mx, '@user:example.org');
+  mx.store.storeRoom(room);
   const root = threadMessage(room.roomId, '$a', 1, { body: 'Root' });
   const reply = threadMessage(room.roomId, '$reply', 2, { body: 'Reply', threadId: '$a' });
   const timeline = room.getLiveTimeline();

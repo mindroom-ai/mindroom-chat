@@ -74,7 +74,6 @@ const readCanonicalReplacement = async (
   };
   const bundleId = bundled?.getId();
   const evidence = bundleId && (await readCachedRedactedEventIds(sessionId, roomId, [bundleId]));
-  if (bundleId && !evidence) throw new Error('History cache unavailable');
   const bundle = bundled && evidence && eligible(bundled, evidence) ? bundled : undefined;
   for await (const page of readRecallReplacementPages(sessionId, roomId, id)) {
     if (!current()) return;
@@ -83,7 +82,6 @@ const readCanonicalReplacement = async (
       loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids, 'interactive', undefined, true),
       readCachedRedactedEventIds(sessionId, roomId, ids),
     ]);
-    if (!evidence) throw new Error('History cache unavailable');
     if (!current()) return;
     for (const [, , , ts, editId] of page) {
       const wire = rows.get(editId);
@@ -94,24 +92,6 @@ const readCanonicalReplacement = async (
     }
   }
   return bundle;
-};
-
-// Both sources resolve onto the SDK's existing original so live redaction can still withdraw it.
-const applyIndexedRevision = (
-  room: Room,
-  event: MatrixEvent,
-  raw: Partial<IEvent>,
-  replacement: MatrixEvent | undefined,
-  acceptsReplacement: (edit: MatrixEvent) => boolean
-) => {
-  mergeSameIdEventRevision({
-    liveEvent: event,
-    rawEvent: raw,
-    mapEvent: (wire) => new MatrixEvent(wire),
-    room,
-    acceptsReplacement,
-    preparedReplacement: replacement,
-  });
 };
 
 export const readDetachedCachedEvent = async (
@@ -132,7 +112,6 @@ export const readDetachedCachedEvent = async (
     routeCurrent();
   try {
     if (!isEventId(id) || !current()) return;
-    const { sessionId } = lease;
     const raw = await read();
     if (
       !raw ||
@@ -146,47 +125,47 @@ export const readDetachedCachedEvent = async (
       return;
     if (
       indexed &&
-      (indexed.status ||
-        indexed.getId() !== id ||
-        indexed.getRoomId() !== room.roomId ||
-        indexed.getSender() !== raw.sender ||
-        indexed.getWireType() !== raw.type)
+      (indexed.status || indexed.getId() !== id || indexed.getRoomId() !== room.roomId)
     )
       return;
     const savedRaw = { ...raw, room_id: room.roomId };
     const event = indexed ?? new MatrixEvent(savedRaw);
     if (!indexed) await decryptLoadedEvent(mx, event);
-    const permits = await resolveIndexedRevision(mx, room, lease, event, savedRaw, current, true);
+    const edit = await readCanonicalReplacement(lease.sessionId, room, id, savedRaw, current);
+    const permits = await reconcileDetachedRevision(
+      mx,
+      room,
+      event,
+      savedRaw,
+      current,
+      (ids) => readCachedRedactedEventIds(lease.sessionId, room.roomId, ids),
+      [edit, getAppliedEdit(event) ?? undefined]
+    );
     return permits?.() ? { event, permits } : undefined;
   } catch {
     return undefined;
   }
 };
 
-/** Reconcile a detached revision onto an SDK context row without moving it. */
-export const resolveIndexedRevision = async (
+/** Keep the SDK instance so its timeline position and redaction handling don't change. */
+export const reconcileDetachedRevision = async (
   mx: MatrixClient,
   room: Room,
-  lease: CacheStoreWriteLease | undefined,
   event: MatrixEvent,
   raw: Partial<IEvent>,
   current: () => boolean,
-  cached = false
+  readRedactions: (ids: string[]) => Promise<ReadonlySet<string> | undefined>,
+  edits = [getSerializedReplacementEvent(new MatrixEvent(raw))]
 ) => {
   try {
     const id = raw.event_id;
-    if (!id || raw.sender !== event.getSender() || raw.type !== event.getWireType()) return;
+    if (!current() || !id || raw.sender !== event.getSender() || raw.type !== event.getWireType())
+      return;
     const previous = getAppliedEdit(event);
-    const bundled =
-      cached && lease
-        ? await readCanonicalReplacement(lease.sessionId, room, id, raw, current)
-        : getSerializedReplacementEvent(new MatrixEvent(raw));
-    const edits = [bundled, cached ? previous : undefined];
     const ids = [id, ...edits.flatMap((edit) => edit?.getId() ?? [])];
-    const observe = () => lease && readCachedRedactedEventIds(lease.sessionId, room.roomId, ids);
-    let evidence = await observe();
+    const evidence = new Set(await readRedactions(ids));
     const isReadable = (source: string) =>
-      !evidence?.has(source) && !isKnownRedactedEventId(room, source);
+      !evidence.has(source) && !isKnownRedactedEventId(room, source);
     const valid = (edit: MatrixEvent) => isReplacementFor(raw, room.roomId, edit);
     const replacement = getLatestEdit(
       event,
@@ -205,13 +184,20 @@ export const resolveIndexedRevision = async (
       const edit = getAppliedEdit(candidate);
       return edit ? accepts(edit) : !selected;
     };
-    if (selected && replacement?.isEncrypted()) {
+    if (replacement?.isEncrypted()) {
       await decryptLoadedEvent(mx, replacement);
-      evidence = await observe();
+      (await readRedactions(ids))?.forEach((source) => evidence.add(source));
     }
     if (!current() || !isReadable(id) || getAppliedEdit(event) !== previous) return;
-    if (selected && replacement && (!isReadable(selected) || !isReadableEdit(replacement))) return;
-    applyIndexedRevision(room, event, raw, replacement, accepts);
+    if (replacement && (!selected || !isReadable(selected) || !isReadableEdit(replacement))) return;
+    mergeSameIdEventRevision({
+      liveEvent: event,
+      rawEvent: raw,
+      mapEvent: (wire) => new MatrixEvent(wire),
+      room,
+      acceptsReplacement: accepts,
+      preparedReplacement: replacement,
+    });
     return permits;
   } catch {
     return undefined;

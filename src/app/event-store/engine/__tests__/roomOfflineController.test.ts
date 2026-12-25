@@ -125,11 +125,10 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
       return () => listeners.delete(fn);
     },
   };
-  const make = (realGap = false, focusedOnly = false) => {
+  const make = (realGap = false) => {
     const engine = createSyncEngine({
       mx,
       connection,
-      getPrefetchConfig: focusedOnly ? () => ({ scope: 'current-room-only' }) : undefined,
       gapTracker: realGap
         ? undefined
         : {
@@ -178,7 +177,7 @@ it('new engine resumes committed history without fetching unopened rooms', async
 });
 
 it.each(['automatic', 'explicit', 'media-only'] as const)(
-  'ordinary %s work does not consume legacy search verification',
+  'ordinary %s work resumes at the committed history checkpoint',
   async (intent) => {
     const f = fixture(vi.fn().mockResolvedValue({ chunk: [raw('$older')] }));
     f.join();
@@ -773,7 +772,7 @@ it.each([10 * 1024 * 1024, undefined])(
     const f = fixture(vi.fn().mockResolvedValue({ chunk: [media] }));
     const fetch = vi.fn(async () => new Response('media bytes'));
     vi.stubGlobal('fetch', fetch);
-    const engine = f.make(false, true);
+    const engine = f.make();
     const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
     try {
       engine.noteRoomFocused(roomId);

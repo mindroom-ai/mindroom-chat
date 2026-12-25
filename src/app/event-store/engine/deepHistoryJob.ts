@@ -1,4 +1,5 @@
-import { Direction, KnownMembership, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { isJoined } from '../../matrix/state/roomList';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import {
   isCacheStoreWriteLeaseCurrent,
@@ -51,7 +52,7 @@ export const enqueueRoomDeepHistoryJob = ({
         isCacheStoreWriteLeaseCurrent(writeLease) &&
         canRun() &&
         mx.getRoom(roomId) === room &&
-        room.getMyMembership() === KnownMembership.Join;
+        isJoined(room);
       if (!current()) return;
       const progress = await readRoomOfflineProgress(sessionId, roomId);
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };

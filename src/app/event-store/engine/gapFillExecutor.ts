@@ -2,7 +2,7 @@
  * cursors survive policy pauses; only overlap or exhaustion clears the gap. */
 
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { Direction, KnownMembership } from 'matrix-js-sdk';
+import { Direction } from 'matrix-js-sdk';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -13,6 +13,7 @@ import {
   loadLatestCachedRoomEvents,
   loadRoomTailDiscontinuity,
 } from '../cache/db';
+import { isJoined } from '../../matrix/state/roomList';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
@@ -72,7 +73,6 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
 
   const runOnce = async (
     job: GapFillJob,
-    signal: AbortSignal,
     writeLease: CacheStoreWriteLease,
     background: boolean,
     onCommitted: (events?: readonly MatrixEvent[]) => void,
@@ -82,10 +82,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!room) return;
     const running = () =>
       !stopped &&
-      !signal.aborted &&
       isCacheStoreWriteLeaseCurrent(writeLease) &&
       mx.getRoom(job.roomId) === room &&
-      room.getMyMembership() === KnownMembership.Join;
+      isJoined(room);
     let durableMarker;
     try {
       durableMarker = await loadDiscontinuity(sessionId, job.roomId);
@@ -171,7 +170,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             room,
             chunk,
             beforeTokenForEarliest: response.end ?? null,
-            writeLease: { ...writeLease, signal },
+            writeLease,
             roomTailLoaded: true,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
@@ -237,8 +236,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
               execute: async (signal) => {
                 result = await runOnce(
                   job,
-                  signal,
-                  writeLease,
+                  { ...writeLease, signal },
                   background,
                   (events) => {
                     recovered = events ?? recovered ?? [];

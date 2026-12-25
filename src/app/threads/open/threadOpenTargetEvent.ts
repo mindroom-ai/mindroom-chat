@@ -12,7 +12,7 @@ import to from 'await-to-js';
 import {
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
-  resolveIndexedRevision,
+  reconcileDetachedRevision,
 } from '../../event-store/cache/detachedCachedEvent';
 import {
   captureCacheStoreWriteLease,
@@ -100,6 +100,7 @@ export const createThreadOpenTargetSession = ({
 
   const canShowTarget = () =>
     canQueue() &&
+    mx.getRoom(room.roomId) === room &&
     leased() &&
     !isForkDraft &&
     (findThreadRoom(mx.getRooms(), threadId)?.roomId ?? room.roomId) === room.roomId;
@@ -128,13 +129,7 @@ export const createThreadOpenTargetSession = ({
   // Context can be indexed on an SDK timeline disconnected from the rendered live chain.
   const findIndexedTarget = (id: string) => {
     const indexed = room.getThread(threadId)?.getUnfilteredTimelineSet().findEventById(id);
-    if (
-      indexed &&
-      mx.getRoom(room.roomId) === room &&
-      canShowTarget() &&
-      !isLinkedTarget(id) &&
-      isVisibleTarget(indexed)
-    )
+    if (indexed && canShowTarget() && !isLinkedTarget(id) && isVisibleTarget(indexed))
       return indexed;
     return undefined;
   };
@@ -193,12 +188,12 @@ export const createThreadOpenTargetSession = ({
   const showExact = async (id: string, indexed?: MatrixEvent) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
-    if (indexed && lease) {
-      // A retained context row may have been withdrawn while the thread was closed.
-      const proof = await readCachedRedactedEventIds(lease.sessionId, room.roomId, [id]).catch(
-        () => undefined
-      );
-      if (proof?.has(id) || !current()) return false;
+    const readRedactions = async (ids: string[]) =>
+      lease && readCachedRedactedEventIds(lease.sessionId, room.roomId, ids).catch(() => undefined);
+    if (indexed) {
+      // Do not refetch a retained reply already known to have been withdrawn.
+      const redacted = await readRedactions([id]);
+      if (redacted?.has(id) || !current()) return false;
     }
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
@@ -209,18 +204,19 @@ export const createThreadOpenTargetSession = ({
       raw.event_id !== id ||
       raw.room_id !== room.roomId ||
       raw.state_key !== undefined ||
-      raw.unsigned?.redacted_because
+      raw.unsigned?.redacted_because ||
+      !belongsToThread(raw)
     )
       return false;
-    if (!belongsToThread(raw)) return false;
-    if (indexed) {
-      const permits = await resolveIndexedRevision(mx, room, lease, indexed, raw, current);
-      if (!permits?.()) return false;
-      showTarget(indexed);
-      return true;
-    }
-    const [hydrateError, target] = await to(hydrateLoadedEvent(mx, raw));
-    return !hydrateError && showReply(id, target, current);
+    const [hydrateError, target] = indexed
+      ? [null, indexed]
+      : await to(hydrateLoadedEvent(mx, raw));
+    if (hydrateError || !target) return false;
+    const permits = await reconcileDetachedRevision(mx, room, target, raw, current, readRedactions);
+    if (!permits?.()) return false;
+    if (!indexed) return showReply(id, target, permits);
+    showTarget(indexed);
+    return true;
   };
   // SDK thread context also requests the root and its relations. A denial there
   // is not a denial of the explicit reply itself.
@@ -283,7 +279,7 @@ export const createThreadOpenTargetSession = ({
     const removed = collectExplicitRedactedEventIds(events.map((row) => row.event));
     const editId = getAppliedEdit(event)?.getId();
     const originalRedacted = removed.has(id);
-    // A later commit can remove the replacement while its authorization is being read.
+    // A later commit can remove the replacement while its revision is being read.
     if (!originalRedacted && !(editId && removed.has(editId)) && !(shown.hidden && removed.size))
       return;
     const placed = () => isLinkedTarget(id) || readRows().some(isVisibleTarget);
@@ -291,7 +287,7 @@ export const createThreadOpenTargetSession = ({
     withdrawTarget(id, event, linked);
     if (originalRedacted || linked) return releaseProjection();
 
-    // Keep ownership of the SDK instance, but hide the stale text while checking saved evidence.
+    // Keep ownership of the SDK instance, but hide the stale text while reading the saved revision.
     const revision = { event, hidden: true };
     projection = revision;
     const current = () =>

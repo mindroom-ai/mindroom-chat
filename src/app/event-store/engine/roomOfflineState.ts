@@ -62,7 +62,7 @@ export const initialSnapshot = () => ({
 export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot>;
 
 const initialRoomIntent = () => ({
-  snapshot: initialSnapshot() as OfflineRoomSnapshot,
+  snapshot: initialSnapshot(),
   used: 0,
   reserved: 0,
   visit: 0,

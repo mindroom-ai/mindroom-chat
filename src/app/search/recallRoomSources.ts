@@ -82,10 +82,6 @@ function watchDecryptions(
   };
 }
 
-export type RecallBatchEditSources = {
-  bundledEdits: Map<string, MatrixEvent>;
-};
-
 export const createRecallRoomSources = (
   mx: MatrixClient,
   sessionId: string,
@@ -112,7 +108,7 @@ export const createRecallRoomSources = (
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      { bundledEdits }: RecallBatchEditSources,
+      bundledEdits: Map<string, MatrixEvent>,
       batchCurrent: () => boolean
     ) => {
       const events = new Map<string, MatrixEvent>();
@@ -158,9 +154,8 @@ export const createRecallRoomSources = (
           const bundled = wire && getSameSenderBundledEdit(wire);
           const editId =
             bundled?.type === EventType.RoomMessageEncrypted ? bundled.event_id : undefined;
-          const available = (editId: string) =>
-            !removed.has(editId) && !isKnownRedactedEventId(room, editId);
-          const allowed = () => editId && available(editId);
+          const allowed = () =>
+            editId && !removed.has(editId) && !isKnownRedactedEventId(room, editId);
           const replaces = (edit: MatrixEvent) =>
             edit.getRoomId() === roomId &&
             !edit.isRedacted() &&
