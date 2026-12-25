@@ -564,7 +564,7 @@ describe('SecretRequestCard', () => {
         redirect: 'error',
         signal: expect.any(AbortSignal),
       },
-      undefined,
+      expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ awaitingResponse: expect.any(Function) })
     );
@@ -585,7 +585,7 @@ describe('SecretRequestCard', () => {
         redirect: 'error',
         signal: expect.any(AbortSignal),
       },
-      undefined,
+      expect.any(Function),
       expect.any(Function),
       expect.objectContaining({ awaitingResponse: expect.any(Function) })
     );

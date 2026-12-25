@@ -392,11 +392,12 @@ Removing a Settings choice clears its pins unless the deployment still trusts th
 Signing out clears the pins, and HTTP origins, even loopback, never authorize the Matrix route.
 
 After a bounded safe reachability check, the card sends the same direct POST for key answers, temporary secrets, and declines, with no automatic retry on a 401 and no fallback on authorization failures or after attempting a direct write.
-Only when direct HTTPS is unreachable before the POST can the card send that JSON once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
+Only when direct HTTPS is unreachable or the session exchange fails with a connection or gateway error before the POST can the card send that JSON once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
 The version 1 hello goes to that same device, not to a room election, and room state and hello never grant authority.
 Before encrypting and again before dispatch, the client rechecks the selected origin, pin expiry, room membership and live device, and only sends an encrypted singleton with ciphertext for that Curve25519 key alone.
 The answer route is excluded from generic HTTP-over-Matrix, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.
 Missing or expired pins require a direct connection to the chosen HTTPS server before the card can answer over Matrix.
+A submitted answer can finish after the card leaves view, but signing out stops the attempt and the sender still checks its authorization before dispatch.
 Before dispatch, the client records only an account-scoped pending marker for the request, so a reload during the write cannot offer a second submission.
 An explicit `M_LIMIT_EXCEEDED` (429) from the homeserver refuses delivery, so the client clears the marker and leaves the answer available for a manual retry without retrying on its own or switching carriers.
 If the write times out, gets a gateway error, or otherwise has no confirmed outcome, the card clears the field and waits for the agent's edit even past the local deadline, without assuming the secret was saved.

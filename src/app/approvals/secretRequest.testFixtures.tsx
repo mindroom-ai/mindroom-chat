@@ -185,6 +185,13 @@ export const network = () => {
   const readPins = vi.fn<(origin: string) => Promise<Response>>(async () =>
     Response.json({ v: 1, devices: [pin] })
   );
+  const health = vi.fn(async () => Response.json({ status: 'ok', service: 'mindroom' }));
+  const exchange = vi.fn(async () =>
+    Response.json({
+      session_token: 'client-fixture',
+      expires_at: Date.now() / 1000 + 3600,
+    })
+  );
   const post = vi.fn<() => Promise<Response>>(async () => new Response(null, { status: 204 }));
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -196,8 +203,7 @@ export const network = () => {
     if (url.pathname.endsWith('/health') && link.stallHealth)
       return new Promise<Response>(() => undefined);
     if (link.offline) throw new TypeError('Network offline');
-    if (url.pathname.endsWith('/health'))
-      return Response.json({ status: 'ok', service: 'mindroom' });
+    if (url.pathname.endsWith('/health')) return health();
     if (url.pathname.endsWith('/matrix-devices')) {
       expect(init).toMatchObject({
         method: 'GET',
@@ -208,16 +214,12 @@ export const network = () => {
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer client-fixture');
       return readPins(url.origin);
     }
-    if (url.pathname === '/api/client-sessions')
-      return Response.json({
-        session_token: 'client-fixture',
-        expires_at: Date.now() / 1000 + 3600,
-      });
+    if (url.pathname === '/api/client-sessions') return exchange();
     expect(url.pathname).toBe(PATH);
     return post();
   });
   vi.stubGlobal('fetch', fetch);
-  return { fetch, link, readPins, post };
+  return { fetch, link, readPins, post, health, exchange };
 };
 
 const requestBase = () => ({
@@ -245,11 +247,12 @@ export const temporaryRequest = (): SecretRequest => ({
 export const view = (
   t: ReturnType<typeof setup>,
   request?: SecretRequest,
-  computers: NonNullable<ClientConfig['mindroom']>['computers'] = { apiUrl: ORIGIN }
+  computers: NonNullable<ClientConfig['mindroom']>['computers'] = { apiUrl: ORIGIN },
+  warmPins = true
 ) => (
   <MatrixClientProvider value={t.mx}>
     <ClientConfigProvider value={{ mindroom: { computers } }}>
-      <SecretRequestPinsFeature />
+      {warmPins && <SecretRequestPinsFeature />}
       {request && <SecretRequestCard request={request} roomId={ROOM} agentUserId={AGENT} />}
     </ClientConfigProvider>
   </MatrixClientProvider>

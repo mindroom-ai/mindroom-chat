@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixError, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
@@ -393,5 +394,79 @@ it.each(['direct', 'matrix'] as const)(
     render(view(setup(), { ...request, status: 'saved' }));
     expect(screen.getByText('Saved')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
+  }
+);
+
+it.each(['exchange gateway', 'exchange offline', 'exchange 401', 'exchange 403', 'OpenID 403'])(
+  'uses pins after a healthy probe only for connectivity failures before the POST: %s',
+  async (failure) => {
+    const net = network();
+    const first = render(view(setup()));
+    await warmed();
+    first.unmount();
+    const t = setup();
+    if (failure === 'exchange gateway')
+      net.exchange.mockResolvedValue(new Response(null, { status: 503 }));
+    else if (failure === 'exchange offline')
+      net.exchange.mockRejectedValue(new TypeError('Network offline'));
+    else if (failure === 'OpenID 403')
+      vi.mocked(t.mx.http.authedRequest).mockRejectedValue(
+        new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
+      );
+    else
+      net.exchange.mockResolvedValue(
+        new Response(null, { status: failure === 'exchange 401' ? 401 : 403 })
+      );
+
+    render(view(t, keyRequest(), undefined, false));
+    await answerCard('Save');
+    if (failure === 'exchange gateway' || failure === 'exchange offline') {
+      await screen.findByText('Saved, waiting for the agent');
+      expect(t.put).toHaveBeenCalledTimes(2);
+    } else {
+      await screen.findByRole('alert');
+      expect(t.put).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
+    }
+    expect(net.health).toHaveBeenCalledOnce();
+    expect(net.post).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['probe', false],
+  ['hello', false],
+  ['probe', true],
+  ['hello', true],
+] as const)(
+  'keeps a submitted answer independent of the card during %s (origin revoked: %s)',
+  async (step, revoked) => {
+    const net = network();
+    const t = setup();
+    const request = keyRequest();
+    const card = render(view(t, request));
+    await warmed();
+    const resume = deferred<void>();
+    if (step === 'probe')
+      net.health.mockImplementationOnce(async () => {
+        await resume.promise;
+        return Response.json({ status: 'ok', service: 'mindroom' });
+      });
+    else {
+      net.link.offline = true;
+      t.put.mockImplementationOnce(async (...args) => {
+        await resume.promise;
+        return t.matrix(...args);
+      });
+    }
+    await answerCard('Save');
+    await waitFor(() => expect(step === 'probe' ? net.health : t.put).toHaveBeenCalledOnce());
+    card.rerender(view(t, undefined, revoked ? { apiUrl: ELSEWHERE } : undefined));
+    await act(async () => resume.resolve());
+    await waitFor(() => {
+      expect(net.post).toHaveBeenCalledTimes(!revoked && step === 'probe' ? 1 : 0);
+      expect(t.put).toHaveBeenCalledTimes(step === 'probe' ? 0 : revoked ? 1 : 2);
+      expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+    });
   }
 );

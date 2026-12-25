@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../threads/open/test-utils/deferred';
 import {
   ClientConfigProvider,
   type ClientConfig,
@@ -11,7 +12,7 @@ import {
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
-import { disposeMindroomTransports } from './mindroomTransportLifecycle';
+import { clientMindroomTransports, disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { readSecretRequestPins, SecretRequestPinsFeature } from './secretRequestPins';
 
 const VIEWER = '@viewer:example.org';
@@ -34,6 +35,7 @@ afterEach(() => {
   cleanup();
   clients.splice(0).forEach(disposeMindroomTransports);
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = { apiUrl: ONE }) => {
@@ -49,6 +51,9 @@ const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = {
     matrix_server_name: 'example.org',
   });
   const read = vi.fn<(origin: string) => Promise<Response>>(async () => pins());
+  const exchange = vi.fn(async () =>
+    Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 })
+  );
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith('/versions'))
@@ -56,8 +61,7 @@ const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = {
         versions: ['v1.11'],
         unstable_features: { 'io.mindroom.openid_audience': true },
       });
-    if (url.pathname === '/api/client-sessions')
-      return Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 });
+    if (url.pathname === '/api/client-sessions') return exchange();
     expect(url.pathname).toBe('/api/client-sessions/matrix-devices');
     return read(url.origin);
   });
@@ -68,7 +72,7 @@ const setup = (computers: NonNullable<ClientConfig['mindroom']>['computers'] = {
       </ClientConfigProvider>
     </MatrixClientProvider>
   );
-  return { mx, mount: () => render(view()), view, read };
+  return { mx, mount: () => render(view()), view, read, exchange };
 };
 const expectPins = (origin: string, expected = [PIN]) =>
   expect(readSecretRequestPins(VIEWER, origin)).toEqual(expected);
@@ -207,3 +211,52 @@ it('prunes a pin when fresh config removes the origin but the router still displ
   await act(async () => online());
   expect(t.read).toHaveBeenCalledTimes(reads);
 });
+
+it('renews a stale client session before deciding whether to revoke pins', async () => {
+  const t = setup();
+  t.mount();
+  await waitFor(() => expectPins(ONE));
+  t.read.mockResolvedValueOnce(new Response(null, { status: 401 })).mockResolvedValue(pins([NEXT]));
+  online();
+  await waitFor(() => expectPins(ONE, [NEXT]));
+  expect(t.exchange).toHaveBeenCalledTimes(2);
+  expect(t.read).toHaveBeenCalledTimes(3);
+});
+
+it.each([401, 403])('revokes pins on a sign-in %i even if its body stalls', async (status) => {
+  const t = setup();
+  t.mount();
+  await waitFor(() => expectPins(ONE));
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 3600_000);
+  const refusal = new Response(null, { status });
+  const body = deferred<unknown>();
+  const readBody = vi.spyOn(refusal, 'json').mockReturnValue(body.promise);
+  t.exchange.mockResolvedValueOnce(refusal);
+  await act(async () => {
+    online();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(readBody).toHaveBeenCalledOnce();
+  expectPins(ONE);
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expectPins(ONE, []);
+  await act(async () => body.resolve({}));
+});
+
+it.each(['online', 'origin recovery'])(
+  'warms on %s despite a stalled earlier read',
+  async (event) => {
+    const t = setup();
+    const oldRead = deferred<Response>();
+    t.read.mockReturnValueOnce(oldRead.promise).mockResolvedValue(pins([NEXT]));
+    t.mount();
+    await waitFor(() => expect(t.read).toHaveBeenCalledOnce());
+    if (event === 'online') online();
+    else clientMindroomTransports(t.mx).recovered(ONE);
+    await waitFor(() => expectPins(ONE, [NEXT]));
+    await act(async () => oldRead.resolve(pins()));
+    expectPins(ONE, [NEXT]);
+    expect(t.read).toHaveBeenCalledTimes(2);
+  }
+);

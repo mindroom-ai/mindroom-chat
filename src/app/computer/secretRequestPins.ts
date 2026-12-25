@@ -104,13 +104,14 @@ const transient = (status: number) =>
 const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, stop: AbortSignal) => {
   const deadline = abortDeadline(REFRESH_TIMEOUT_MS, stop);
   const { signal } = deadline;
-  const allowed = () =>
-    !signal.aborted &&
+  const isCurrent = () =>
+    !stop.aborted &&
     !isClientDeactivated(mx) &&
     chosenHttpsOrigins(
       chosenServerComputers(getClientConfig(), getAuthoritativeClientConfig()),
       loadComputerServicePreference(viewer)
     ).has(origin);
+  const allowed = () => !signal.aborted && isCurrent();
   const storage = getSafeLocalStorage();
   const key = matrixDevicePinsStorageKey(viewer, origin);
   if (!allowed()) {
@@ -122,8 +123,7 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
       PIN_PATH,
       { method: 'GET', redirect: 'error', signal },
       undefined,
-      allowed,
-      { retryUnauthorized: false }
+      allowed
     );
     if (transient(response.status)) return;
     const value: unknown = response.ok
@@ -141,7 +141,7 @@ const refreshPins = async (mx: MatrixClient, viewer: string, origin: string, sto
       removeStorageItemSafe(storage, key);
   } catch (error) {
     // A definite sign-in refusal also revokes old pins; an unavailable host may return later.
-    if (allowed() && error instanceof MindroomServerError && !transient(error.status))
+    if (isCurrent() && error instanceof MindroomServerError && !transient(error.status))
       removeStorageItemSafe(storage, key);
   } finally {
     deadline.stop();
@@ -163,7 +163,7 @@ export function SecretRequestPinsFeature() {
       for (const stop of pending.values()) stop.abort();
       pending.clear();
     };
-    const refresh = (recovered?: string) => {
+    const refresh = (recovered?: string, restart = false) => {
       if (disposed) return;
       const origins = chosenHttpsOrigins(computers, loadComputerServicePreference(viewer));
       for (const [origin, stop] of pending) {
@@ -180,7 +180,10 @@ export function SecretRequestPinsFeature() {
         }
       }
       for (const origin of origins) {
-        if ((recovered && origin !== recovered) || pending.has(origin)) continue;
+        if (recovered && origin !== recovered) continue;
+        const previous = pending.get(origin);
+        if (previous && !restart) continue;
+        previous?.abort();
         const stop = new AbortController();
         pending.set(origin, stop);
         void refreshPins(mx, viewer, origin, stop.signal).finally(() => {
@@ -190,13 +193,14 @@ export function SecretRequestPinsFeature() {
     };
     const { recoveryListeners } = clientMindroomTransports(mx);
     const unregister = onClientDeactivate(mx, dispose);
-    recoveryListeners.set(refresh, dispose);
+    const recover = (origin?: string) => refresh(origin, true);
+    recoveryListeners.set(recover, dispose);
     // Revoke pending reads on the Settings write itself, not on the next React render.
     const unsubscribe = store.sub(getComputerServicePreferenceAtom(viewer), () => refresh());
     refresh();
     return () => {
       dispose();
-      recoveryListeners.delete(refresh);
+      recoveryListeners.delete(recover);
       unregister();
       unsubscribe();
     };

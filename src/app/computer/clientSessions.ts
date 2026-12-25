@@ -29,8 +29,13 @@ const SESSION_ENDED = 4401;
  * answer later. One that refused for good, such as one that does not bind tokens to their audience,
  * never lets MindRoom sign this person in.
  */
+/** Preserve the existing status reported by token acquisition while distinguishing auth refusal. */
+export class ClientSessionOpenIdRefusal extends MindroomServerError {}
+
 export const tokenError = (error: unknown): MindroomServerError => {
   if (error instanceof MindroomServerError) return error;
+  if (error instanceof HTTPError && (error.httpStatus === 401 || error.httpStatus === 403))
+    return new ClientSessionOpenIdRefusal('The homeserver could not give a sign-in token.', 0);
   if (error instanceof ConnectionError || error instanceof HTTPError)
     return noAnswer('The homeserver could not give a sign-in token.');
   return new MindroomServerError('The homeserver will not sign in to MindRoom.', 403);

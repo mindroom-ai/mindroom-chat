@@ -94,11 +94,6 @@ export function SecretRequestAnswer({
   const [visible, setVisible] = useState(false);
   const sending = answer === 'sending';
   const uncertain = answer === 'unconfirmed';
-  const attempt = useRef<AbortController | undefined>(undefined);
-  useLayoutEffect(
-    () => () => attempt.current?.abort(),
-    [mx, roomId, agentUserId, request.requestId, apiUrl]
-  );
   const [feedback, setError] = useState<string>();
   const error = uncertain ? t('mindroomUi.messages.secretRequestCard.outcomeUnknown') : feedback;
   const errorId = useId();
@@ -185,8 +180,6 @@ export function SecretRequestAnswer({
     onAnswer('sending');
     setError(undefined);
     try {
-      const stop = new AbortController();
-      attempt.current = stop;
       const response = await sendSecretRequestAnswer(
         mx,
         apiUrl,
@@ -195,8 +188,7 @@ export function SecretRequestAnswer({
         request,
         // Only a temporary secret has a keep to choose.
         JSON.stringify(decline ? { decline: true } : keep ? { secret, keep } : { secret }),
-        () => isCurrentOrigin(apiUrl),
-        stop.signal
+        () => isCurrentOrigin(apiUrl)
       );
       const inactive =
         response.status === 404 &&
@@ -231,7 +223,6 @@ export function SecretRequestAnswer({
         );
       }
     } finally {
-      attempt.current = undefined;
       sendingRef.current = false;
       // A confirmed answer can move the focus when its form goes away.
       if (!result || result === 'unconfirmed') keyboardAnswer.current = false;

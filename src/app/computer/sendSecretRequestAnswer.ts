@@ -1,11 +1,11 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import {
   assertDispatchAuthorized,
   DEFAULT_TIMEOUT_MS,
   type DispatchAuthority,
 } from '../lib/mindroomHttp';
-import { MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
+import { isMindroomAbort, MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
@@ -15,7 +15,7 @@ import {
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
-import { clientSessions, type ClientSessions } from './clientSessions';
+import { ClientSessionOpenIdRefusal, clientSessions, type ClientSessions } from './clientSessions';
 import {
   CLIENT_SESSION_HEALTH_PATH,
   isGatewayError,
@@ -81,6 +81,7 @@ const sendDirect = async (
 ) => {
   const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
   let awaitingResponse = false;
+  let signInFailed = false;
   try {
     return await sessions.send(
       path,
@@ -91,7 +92,9 @@ const sendDirect = async (
         redirect: 'error',
         signal: deadline.signal,
       },
-      undefined,
+      () => {
+        signInFailed = true;
+      },
       allowed,
       {
         retryUnauthorized: false,
@@ -103,6 +106,17 @@ const sendDirect = async (
     );
   } catch (error) {
     if (awaitingResponse) throw unknownAnswer();
+    // The session exchange is separate from the secret POST and can fail after a healthy probe.
+    if (
+      signInFailed &&
+      sessions.apiUrl.startsWith('https:') &&
+      !signal.aborted &&
+      error instanceof MindroomServerError &&
+      !(error instanceof ClientSessionOpenIdRefusal) &&
+      !isMindroomAbort(error) &&
+      (error.status === 0 || isGatewayError(error.status))
+    )
+      return undefined;
     throw error;
   } finally {
     deadline.stop();
@@ -117,8 +131,7 @@ export const sendSecretRequestAnswer = async (
   agentUserId: string,
   request: Pick<SecretRequest, 'requestId' | 'requesterId' | 'expiresAt'>,
   body: string,
-  authorize: DispatchAuthority,
-  caller: AbortSignal
+  authorize: DispatchAuthority
 ) => {
   const path = secretRequestPath(roomId, request.requestId);
   const viewer = mx.getUserId();
@@ -131,7 +144,7 @@ export const sendSecretRequestAnswer = async (
   checkUnconfirmed();
   const deactivate = new AbortController();
   const unregister = onClientDeactivate(mx, () => deactivate.abort());
-  const { signal, cleanup } = combineAbortSignals(caller, deactivate.signal);
+  const { signal } = deactivate;
   const allowed = () =>
     !signal.aborted && !isClientDeactivated(mx) && request.expiresAt > Date.now() && authorize();
   let release: (() => void) | undefined;
@@ -144,6 +157,7 @@ export const sendSecretRequestAnswer = async (
     release = () => removeStorageItemSafe(storage, key);
   };
   const sendOffline = async () => {
+    assertDispatchAuthorized(allowed);
     if (!origin.startsWith('https:')) throw noAnswer('Direct MindRoom server is unreachable.');
     const currentPins = () => readSecretRequestPins(viewer, origin);
     const pins = currentPins().filter((pin) => pin.user_id === agentUserId);
@@ -174,9 +188,10 @@ export const sendSecretRequestAnswer = async (
     const sessions = clientSessions(mx, origin);
     const reachable = await directReachable(sessions, signal);
     assertDispatchAuthorized(allowed);
-    const response = reachable
+    const direct = reachable
       ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
-      : await sendOffline();
+      : undefined;
+    const response = direct ?? (await sendOffline());
     if (isGatewayError(response.status) || (response.ok && response.status !== 204))
       throw unknownAnswer();
     return response;
@@ -185,7 +200,6 @@ export const sendSecretRequestAnswer = async (
     throw error;
   } finally {
     release?.();
-    cleanup();
     unregister();
   }
 };
