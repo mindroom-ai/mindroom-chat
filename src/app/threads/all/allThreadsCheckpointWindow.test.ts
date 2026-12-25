@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';

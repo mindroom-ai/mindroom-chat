@@ -121,7 +121,8 @@ export const createAllThreadsRoomSnapshot = (
   const removed = (id: string) => fence.removed.has(id);
   const waitingRevision = (id: string, event: MatrixEvent) => {
     const edit = event.replacingEvent();
-    return edit && threadEditRevision(room, id, event.getSender(), edit, event.getType());
+    if (!edit) return;
+    return threadEditRevision(room, id, event.getSender(), edit, event.getType());
   };
   const read = () => {
     if (!current()) rows.clear();
