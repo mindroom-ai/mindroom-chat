@@ -884,7 +884,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           };
         });
       };
-      // Initialization proves a first page, but cannot bless an unconverted sync cursor.
+      // Wait for pending sync resets before accepting the initialized page.
       const pending = flushThreadSyncGap(thread, isCurrent);
       if (pending) void pending.then(accept, () => undefined);
       else accept();
