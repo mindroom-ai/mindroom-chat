@@ -183,8 +183,6 @@ it('reads a thread whose replies share a millisecond once each', async () => {
     sessionId: 'session',
     roomId: ROOM,
     threadId: '$root',
-    limit: 2,
-    maxPages: 5,
   });
 
   expect(ids(snapshot?.events ?? [])).toEqual(['$r1', '$r2', '$r3', '$r4']);
@@ -266,20 +264,6 @@ describe('thread replies of one millisecond', () => {
       expect(snapshot.cachedPage.beforeToken).toBeUndefined();
     }
   );
-
-  // The thread's snapshot pages from its own earliest cached reply, so its pages run on in cache
-  // order and no reply of a millisecond falls between them, whatever the page size.
-  it.each([1, 2, 3])('reads every reply in the thread snapshot with pages of %i', async (limit) => {
-    const snapshot = await loadCachedThreadSnapshot({
-      sessionId: 'session',
-      roomId: ROOM,
-      threadId: '$root',
-      limit,
-      maxPages: 10,
-    });
-
-    expect(ids(snapshot?.events ?? [])).toEqual(['$older', '$aaa', '$zzz', '$newer']);
-  });
 
   // A span is exact in cache order: two spans that meet at a room event split a millisecond's
   // replies between them, and a span whose start lies after its end (a room page of only events of

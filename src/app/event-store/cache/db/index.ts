@@ -90,6 +90,7 @@ export {
   type CachedThreadRoot,
   loadCachedThreadEventsBefore,
   loadLatestCachedRoomEvents,
+  readCachedThreadSnapshot,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
   noteRoomOpened,

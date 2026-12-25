@@ -14,13 +14,11 @@ import {
   createPreferLiveEventMapper,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
-import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { fetchRoomEventFor } from '../../event-store/cache/useRoomEvent';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
   enqueueThreadBackfillJob,
-  MAX_THREAD_FETCH_ITERATIONS,
   useSyncEngine,
   type BackfillScheduler,
 } from '../../event-store/engine';
@@ -74,8 +72,6 @@ const cachedThreadEvents = async (
     sessionId,
     roomId: room.roomId,
     threadId,
-    limit: THREAD_BATCH_SIZE,
-    maxPages: MAX_THREAD_FETCH_ITERATIONS,
     mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
     shouldContinue: isCurrent,
   }).catch(() => undefined);

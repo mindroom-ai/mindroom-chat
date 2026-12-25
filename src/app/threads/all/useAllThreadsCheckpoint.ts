@@ -396,9 +396,10 @@ export function useAllThreadsCheckpoint({
         }
         const row = rows.get(id);
         let fact = row?.fact;
-        if (canDiscover && !fact?.indexed) {
+        const thread = canDiscover && !fact?.indexed ? room.getThread(id) : null;
+        // Once known, only a listing with replies can promote a standalone message.
+        if (canDiscover && !fact?.indexed && (!fact || thread?.serverThreadSummary?.count)) {
           discover ??= createThreadDiscoveryReader(room);
-          const thread = room.getThread(id);
           const root = thread?.rootEvent ?? room.getUnfilteredTimelineSet().findEventById(id);
           const candidate = discover(root, thread);
           const next = candidate && promoteDiscovery(fact, candidate);

@@ -6,7 +6,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
-import { requestResult, transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
@@ -24,42 +24,39 @@ export class CacheStoreMetaUnavailableError extends Error {
   }
 }
 
+const checkLease = (lease: CacheStoreWriteLease) => () => isCacheStoreWriteLeaseCurrent(lease);
+
 /**
  * Run a mutating read-modify-write cycle over the meta row for (roomId,
  * scope). Throws `CacheStoreMetaUnavailableError` when IndexedDB is
  * unavailable and rejects on transaction failure.
  */
-export const updateMetaRecord = async <T>(
+export const updateMetaRecord = <T>(
   sessionId: string,
   roomId: string,
   scope: string,
   update: (existing: CachedMetaRecord | undefined, store: IDBObjectStore) => T,
-  lease: CacheStoreWriteLease = captureCacheStoreWriteLease(sessionId, roomId)
-): Promise<T> => {
-  const db = await openCacheStore(sessionId);
-  if (!db) throw new CacheStoreMetaUnavailableError();
-  const metaKey = buildMetaKey(roomId, scope);
-  let result: T;
-
-  await new Promise<void>((resolve, reject) => {
+  writable = checkLease(captureCacheStoreWriteLease(sessionId, roomId))
+): Promise<T> =>
+  enqueueCacheBackgroundWork(sessionId, async () => {
+    if (!writable()) throw new CacheStoreMetaUnavailableError();
+    const db = await openCacheStore(sessionId);
+    if (!db || !writable()) throw new CacheStoreMetaUnavailableError();
     const transaction = db.transaction(META_STORE, 'readwrite');
     const store = transaction.objectStore(META_STORE);
-    const request = store.get(metaKey);
+    const request = store.get(buildMetaKey(roomId, scope));
+    let result: T;
     request.onsuccess = () => {
-      if (!isCacheStoreWriteLeaseCurrent(lease)) {
+      if (!writable()) {
         transaction.abort();
         return;
       }
       result = update(request.result as CachedMetaRecord | undefined, store);
+      transaction.commit();
     };
-    request.onerror = () => reject(request.error);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
+    await transactionComplete(transaction);
+    return result!;
   });
-
-  return result!;
-};
 
 /**
  * Read the meta row for (roomId, scope). Throws
@@ -73,10 +70,12 @@ export const readMetaRecord = async (
 ): Promise<CachedMetaRecord | undefined> => {
   const db = await openCacheStore(sessionId);
   if (!db) throw new CacheStoreMetaUnavailableError();
-  const metaKey = buildMetaKey(roomId, scope);
-
-  const store = db.transaction(META_STORE, 'readonly').objectStore(META_STORE);
-  return requestResult<CachedMetaRecord | undefined>(store.get(metaKey));
+  const transaction = db.transaction(META_STORE, 'readonly');
+  const request = transaction.objectStore(META_STORE).get(buildMetaKey(roomId, scope));
+  const done = transactionComplete(transaction);
+  transaction.commit();
+  await done;
+  return request.result as CachedMetaRecord | undefined;
 };
 
 /**
@@ -104,7 +103,9 @@ export const readMetaRecords = async (
       if (record) records.set(roomId, record);
     };
   }
-  await transactionComplete(transaction);
+  const done = transactionComplete(transaction);
+  transaction.commit();
+  await done;
   return records;
 };
 
@@ -135,7 +136,8 @@ export const updateRoomOfflineProgress = async (
   patch: RoomOfflineProgressPatch,
   lease: CacheStoreWriteLease = captureCacheStoreWriteLease(sessionId, roomId)
 ): Promise<boolean> => {
-  if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(lease)) return false;
+  const writable = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
+  if (!writable()) return false;
   try {
     let coverageChanged = false;
     const committed = await updateMetaRecord(
@@ -155,13 +157,13 @@ export const updateRoomOfflineProgress = async (
         } satisfies CachedMetaRecord);
         return true;
       },
-      lease
+      writable
     );
     if (committed && coverageChanged)
       notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged });
     return committed;
   } catch (error) {
-    if (isCacheStoreWriteLeaseCurrent(lease)) reportCacheWriteError('offline.progress', error);
+    if (writable()) reportCacheWriteError('offline.progress', error);
     return false;
   }
 };

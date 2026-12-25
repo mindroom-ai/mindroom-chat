@@ -67,7 +67,6 @@ function Harness({
     room,
     mx,
     sessionId,
-    prefetchDepthRef: { current: 10_000 },
     priorityTargets: (extraThreadId ? [THREAD_ID, extraThreadId] : [THREAD_ID]).map((threadId) => ({
       threadId,
     })),

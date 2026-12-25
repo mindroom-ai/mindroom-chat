@@ -11,7 +11,7 @@ import {
 import { isEncryptedRoom } from './cacheStoreEncryption';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import { CacheStoreMetaUnavailableError, updateMetaRecord } from './cacheStoreMeta';
-import { requestResult, transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, requestResult, transactionComplete } from './cacheStorePages';
 import { adjustThreadBytes, type LedgerTracker } from './cacheStoreLedger';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
@@ -223,6 +223,17 @@ const checked = (
   });
 };
 
+const pendingCheckpointSaves = new Map<string, Promise<void>>();
+const trackCheckpointSave = <T>(sessionId: string, save: Promise<T>): Promise<T> => {
+  const release = () => {
+    if (pendingCheckpointSaves.get(sessionId) === tail) pendingCheckpointSaves.delete(sessionId);
+  };
+  const tail = save.then(release, release);
+  // Both saves enter the same FIFO, so the newest pending save covers earlier ones.
+  pendingCheckpointSaves.set(sessionId, tail);
+  return save;
+};
+
 export type ThreadFactChange = { before?: AllThreadsFact; next?: AllThreadsFact };
 /** Only changed keys participate. A successful transaction returns the stored evidence
  * wherever it differs from the proposal, including a removed root (undefined). */
@@ -241,49 +252,53 @@ export const saveAllThreadsFacts = async (
   const conflicts = new Map<string, AllThreadsFact | undefined>();
   if (!changes.size) return conflicts;
   try {
-    const db = await openCacheStore(sessionId);
-    if (!db || !writable()) return false;
-    const txn = db.transaction(stores, 'readwrite');
-    const meta = txn.objectStore(META_STORE);
     let applied = false;
-    const pending = Array.from(changes, ([id, { before, next }]) => ({
-      id,
-      before,
-      next,
-      read: meta.get(factKey(roomId, id)),
-    }));
-    pending.at(-1)!.read.onsuccess = () => {
+    const save = enqueueCacheBackgroundWork(sessionId, async () => {
       if (!writable()) return;
-      const rows = pending.map(({ read, id, before, next }) => {
-        const row = read.result as CachedMetaRecord | undefined;
-        return { row, id, before, next, previous: stored(roomId, row) };
-      });
-      checked(
-        meta,
-        lease,
-        rows.flatMap(({ previous, next }) => [previous, next]),
-        (valid) => {
-          if (!writable()) return;
-          let delta = 0;
-          for (const { row, id, before, next, previous } of rows) {
-            const existing = valid(previous);
-            const proposal = valid(next);
-            const accepted =
-              isEventId(id) &&
-              (!before || before.id === id) &&
-              (!next || proposal?.id === id) &&
-              arePlainValuesEqual(existing, before);
-            const winner = accepted ? proposal : existing;
-            if (!arePlainValuesEqual(winner, next)) conflicts.set(id, winner);
-            if (!arePlainValuesEqual(winner, previous))
-              delta += replaceFact(meta, roomId, row, winner);
+      const db = await openCacheStore(sessionId);
+      if (!db || !writable()) return;
+      const txn = db.transaction(stores, 'readwrite');
+      const meta = txn.objectStore(META_STORE);
+      const pending = Array.from(changes, ([id, { before, next }]) => ({
+        id,
+        before,
+        next,
+        read: meta.get(factKey(roomId, id)),
+      }));
+      pending.at(-1)!.read.onsuccess = () => {
+        if (!writable()) return;
+        const rows = pending.map(({ read, id, before, next }) => {
+          const row = read.result as CachedMetaRecord | undefined;
+          return { row, id, before, next, previous: stored(roomId, row) };
+        });
+        checked(
+          meta,
+          lease,
+          rows.flatMap(({ previous, next }) => [previous, next]),
+          (valid) => {
+            if (!writable()) return;
+            let delta = 0;
+            for (const { row, id, before, next, previous } of rows) {
+              const existing = valid(previous);
+              const proposal = valid(next);
+              const accepted =
+                isEventId(id) &&
+                (!before || before.id === id) &&
+                (!next || proposal?.id === id) &&
+                arePlainValuesEqual(existing, before);
+              const winner = accepted ? proposal : existing;
+              if (!arePlainValuesEqual(winner, next)) conflicts.set(id, winner);
+              if (!arePlainValuesEqual(winner, previous))
+                delta += replaceFact(meta, roomId, row, winner);
+            }
+            adjustThreadBytes(txn, roomId, delta);
+            applied = true;
           }
-          adjustThreadBytes(txn, roomId, delta);
-          applied = true;
-        }
-      );
-    };
-    await transactionComplete(txn);
+        );
+      };
+      await transactionComplete(txn);
+    });
+    await trackCheckpointSave(sessionId, save);
     if (!applied || !writable()) return false;
     maybeScheduleEvictionCheck(sessionId);
     return conflicts;
@@ -299,15 +314,10 @@ export const saveAllThreadsLocation = async (
 ) => {
   const { sessionId, roomId } = lease;
   const location = normalizeLocation(value);
-  if (
-    !location ||
-    roomId !== ALL_THREADS_LOCATION_ROOM ||
-    !isCacheWritable() ||
-    !isCacheStoreWriteLeaseCurrent(lease)
-  )
-    return false;
+  const writable = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
+  if (!location || roomId !== ALL_THREADS_LOCATION_ROOM || !writable()) return false;
   try {
-    return await updateMetaRecord(
+    const save = updateMetaRecord(
       sessionId,
       roomId,
       SCOPE,
@@ -321,11 +331,11 @@ export const saveAllThreadsLocation = async (
         } satisfies CachedMetaRecord);
         return true;
       },
-      lease
+      writable
     );
+    return await trackCheckpointSave(sessionId, save);
   } catch (error) {
-    if (isCacheStoreWriteLeaseCurrent(lease))
-      reportCacheWriteError('allThreadsCheckpoint.location', error);
+    if (writable()) reportCacheWriteError('allThreadsCheckpoint.location', error);
     return false;
   }
 };
@@ -351,6 +361,9 @@ export const loadAllThreadsCheckpoint = async (
   roomIds: readonly string[],
   query: Query = { global: true }
 ) => {
+  // A cold restore must see checkpoint saves started on departure, not unrelated work.
+  const pending = query.after ? undefined : pendingCheckpointSaves.get(sessionId);
+  if (pending) await pending;
   const leases = new Map(
     roomIds.filter(isRoomId).map((id) => [id, captureAllThreadsWriteLease(sessionId, id)])
   );

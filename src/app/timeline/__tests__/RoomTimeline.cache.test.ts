@@ -2312,7 +2312,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
     it('seeds thread fallback immediately from room-loaded replies for targeted opens before thread cache hydration resolves', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const { hydrateCachedEvents } = await import('../../event-store/cache/eventCacheEditUtils');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -2344,7 +2344,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       });
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
       let resolveCacheLoad: ((value: CachedThreadEventPage) => void) | undefined;
-      vi.mocked(loadLatestCachedThreadEvents).mockImplementation(
+      vi.mocked(readCachedThreadSnapshot).mockImplementation(
         () =>
           new Promise((resolve) => {
             resolveCacheLoad = resolve;
@@ -2555,7 +2555,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
     it('seeds untargeted first open from the richer in-memory thread snapshot when room and model seeds are thinner', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const { hydrateCachedEvents } = await import('../../event-store/cache/eventCacheEditUtils');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -2624,7 +2624,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         thirdReply,
       ] as never);
       let resolveCacheLoad: ((value: CachedThreadEventPage) => void) | undefined;
-      vi.mocked(loadLatestCachedThreadEvents).mockImplementation(
+      vi.mocked(readCachedThreadSnapshot).mockImplementation(
         () =>
           new Promise((resolve) => {
             resolveCacheLoad = resolve;
@@ -2677,7 +2677,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('seeds untargeted thread reopen immediately from an existing local thread model before cache hydration resolves', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -2716,7 +2716,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
 
       let resolveCacheLoad: ((value: CachedThreadEventPage) => void) | undefined;
-      vi.mocked(loadLatestCachedThreadEvents).mockImplementation(
+      vi.mocked(readCachedThreadSnapshot).mockImplementation(
         () =>
           new Promise((resolve) => {
             resolveCacheLoad = resolve;
@@ -2757,7 +2757,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('seeds untargeted zero-reply thread opens from the locally available root before cache hydration resolves', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '~pending-root';
       const rootEvent = makeEvent(threadId, {
         content: { body: 'YOLO' },
@@ -2773,7 +2773,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
 
       let resolveCacheLoad: ((value: CachedThreadEventPage) => void) | undefined;
-      vi.mocked(loadLatestCachedThreadEvents).mockImplementation(
+      vi.mocked(readCachedThreadSnapshot).mockImplementation(
         () =>
           new Promise((resolve) => {
             resolveCacheLoad = resolve;
@@ -2819,7 +2819,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('opens confirmed zero-reply roots without warning when no sdk thread model exists yet', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
       const threadId = '$zero-reply-root';
       const rootEvent = makeEvent(threadId, {
@@ -2833,7 +2833,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
       const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValue({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValue({
         events: [],
         hasMoreBefore: false,
       });
@@ -2877,7 +2877,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('reuses the in-memory thread snapshot on untargeted reopen before cache hydration resolves', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -2926,7 +2926,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       ).toEqual(['$thread-reply-1', '$thread-reply-2']);
 
       let resolveCacheLoad: ((value: CachedThreadEventPage) => void) | undefined;
-      vi.mocked(loadLatestCachedThreadEvents).mockImplementation(
+      vi.mocked(readCachedThreadSnapshot).mockImplementation(
         () =>
           new Promise((resolve) => {
             resolveCacheLoad = resolve;
@@ -2967,54 +2967,20 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       }
     });
 
-    it('hydrates every cached thread page before falling back to network bootstrap', async () => {
+    it('hydrates all cached replies from one snapshot read', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadCachedThreadEventsBefore, loadLatestCachedThreadEvents } =
-        await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom();
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
-        beforeToken: undefined,
-        events: [
-          {
-            content: {
-              body: 'reply-3',
-              msgtype: 'm.text',
-            },
-            event_id: '$thread-reply-3',
-            origin_server_ts: 3,
-          },
-        ],
-        hasMoreBefore: true,
-        rootEvent: undefined,
-        snapshotComplete: false,
-        tailLoaded: false,
-      });
-      vi.mocked(loadCachedThreadEventsBefore).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
-        events: [
-          {
-            content: {
-              body: 'reply-1',
-              msgtype: 'm.text',
-            },
-            event_id: '$thread-reply-1',
-            origin_server_ts: 1,
-          },
-          {
-            content: {
-              body: 'reply-2',
-              msgtype: 'm.text',
-            },
-            event_id: '$thread-reply-2',
-            origin_server_ts: 2,
-          },
-        ],
+        events: [1, 2, 3].map((index) => ({
+          content: { body: `reply-${index}`, msgtype: 'm.text' },
+          event_id: `$thread-reply-${index}`,
+          origin_server_ts: index,
+        })),
         hasMoreBefore: false,
-        rootEvent: undefined,
-        snapshotComplete: false,
-        tailLoaded: false,
       });
 
       let renderer: ReturnType<typeof create> | undefined;
@@ -3038,7 +3004,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           50
         );
 
-        expect(loadCachedThreadEventsBefore).toHaveBeenCalledTimes(1);
+        expect(readCachedThreadSnapshot).toHaveBeenCalledTimes(1);
         expect(threadRenderStateMock.setSupplementalThreadEvents).toHaveBeenCalledWith(threadId, [
           expect.objectContaining({ getId: expect.any(Function) }),
           expect.objectContaining({ getId: expect.any(Function) }),
@@ -3060,7 +3026,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('paints complete cache while bootstrap and tail reconciliation start independently', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom();
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -3074,7 +3040,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           ts: 2,
         }),
       ];
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3137,7 +3103,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('prefers cached thread hydrate over a tiny room seed on untargeted open', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -3157,7 +3123,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
               : undefined,
       });
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3287,7 +3253,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
     // prewarm band (threadSeedPrewarmController), not from the open.
     it('reconciles a complete-but-relation-unproven snapshot at open without a full relations drain', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents, saveThreadEventsToCache } =
+      const { readCachedThreadSnapshot, saveThreadEventsToCache } =
         await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
@@ -3327,7 +3293,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3457,7 +3423,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('infers a complete cached thread snapshot from the persisted expected reply count when root counts are sparse', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom({
         findEventById: (eventId: string) =>
@@ -3487,7 +3453,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3599,7 +3565,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('does not trust stale complete cache flags when the persisted expected reply count is larger than the cached reply set', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom({
         findEventById: (eventId: string) =>
@@ -3627,7 +3593,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3688,7 +3654,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('prefers fresher room root counts over stale cached root counts when checking complete cached thread snapshots', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents, saveThreadEventsToCache } =
+      const { readCachedThreadSnapshot, saveThreadEventsToCache } =
         await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom({
@@ -3726,7 +3692,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3839,7 +3805,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('falls back to the cached root count when the fresher room root is sparse', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom({
         findEventById: (eventId: string) =>
@@ -3869,7 +3835,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -3944,7 +3910,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('paints a partial cached snapshot and drains through SDK bootstrap + refreshLatestThreadSlice (no open-time relations backfill)', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents, saveThreadEventsToCache } =
+      const { readCachedThreadSnapshot, saveThreadEventsToCache } =
         await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
@@ -4023,7 +3989,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -4204,7 +4170,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('does not treat an empty relations response as complete when the known reply count is still unmet', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents, saveThreadEventsToCache } =
+      const { readCachedThreadSnapshot, saveThreadEventsToCache } =
         await import('../../event-store/cache/db');
       const threadId = '$thread-root-empty-backfill';
       const firstReplyId = '$thread-reply-1-empty-backfill';
@@ -4264,7 +4230,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 })
               : rawEvent
       );
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -4366,7 +4332,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         finishBootstrap = resolve;
       });
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, {
         isThreadRoot: true,
@@ -4405,7 +4371,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           rootEvent,
         }) as never;
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {
@@ -4444,10 +4410,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           await flushAsyncWork(10);
         });
 
-        await waitForCondition(
-          () => vi.mocked(loadLatestCachedThreadEvents).mock.calls.length > 0,
-          50
-        );
+        await waitForCondition(() => vi.mocked(readCachedThreadSnapshot).mock.calls.length > 0, 50);
         await act(async () => {
           await flushAsyncWork(30);
           finishBootstrap();
@@ -4470,11 +4433,11 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
 
     it('does not treat a sparse cached thread page as complete without a loaded tail marker', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
-      const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const threadId = '$thread-root';
       const room = makeRoom();
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      vi.mocked(readCachedThreadSnapshot).mockResolvedValueOnce({
         beforeToken: null,
         events: [
           {

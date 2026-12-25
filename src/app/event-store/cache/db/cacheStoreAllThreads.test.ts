@@ -301,8 +301,6 @@ describe('All threads checkpoint', () => {
       sessionId: SESSION,
       roomId: ORCHARD,
       threadId: row.id,
-      limit: 20,
-      maxPages: 1,
     });
     expect(snapshot?.events.map((event) => event.event_id)).toEqual(['$reply', '$edit']);
     await vi.waitFor(async () => {

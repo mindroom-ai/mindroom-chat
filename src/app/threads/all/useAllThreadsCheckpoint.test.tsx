@@ -1395,17 +1395,17 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   act(() => warm.reportViewport(position(0), true));
   act(() => warm.reportViewport(position(), true));
   view.unmount();
+  const cold = setup();
+  render(cold.page(false));
+  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
+  expect(cold.scrollMemory.get('all')).toEqual(position(0));
+  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
   const globalKeys = new Set(await savedIds(ORCHARD));
   expect(globalKeys.size).toBe(5000);
   expect.soft(globalKeys.has('$item0')).toBe(true);
   expect.soft(globalKeys.has('$item1')).toBe(false);
   const older = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 5000 });
   expect(older.facts.get(ORCHARD)?.some((f) => f.id === '$item1')).toBe(true);
-  const cold = setup();
-  render(cold.page(false));
-  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
-  expect(cold.scrollMemory.get('all')).toEqual(position(0));
-  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
 it.each([false, true])(
@@ -5420,6 +5420,31 @@ it.each(['remount', 'Outside'] as const)(
     expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
   }
 );
+
+it('discovers a standalone Space message once, then promotes it when it is listed with replies', async () => {
+  const { room, store, multi } = coldVisit();
+  const live = liveBench(room, '$root');
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  const discover = vi.spyOn(checkpointModel, 'createThreadDiscoveryReader');
+  const view = multi('space');
+  await waitFor(async () => expect(await savedRow()).toMatchObject({ indexed: false }));
+  expect(discover).toHaveBeenCalled();
+  discover.mockClear();
+  const { checkpoint } = view.result.current;
+  act(() => checkpoint.refresh?.());
+  act(() => checkpoint.refresh?.());
+  expect(discover).not.toHaveBeenCalled();
+
+  const answer = reply('$answer', 200, 'Use cedar');
+  listRoot(room, room.findEventById('$root')!, answer);
+  act(() => checkpoint.refresh?.());
+  await waitFor(async () =>
+    expect(await savedRow()).toMatchObject({ indexed: true, replyId: '$answer' })
+  );
+});
 
 const stubResizeObserver = () =>
   vi.stubGlobal(

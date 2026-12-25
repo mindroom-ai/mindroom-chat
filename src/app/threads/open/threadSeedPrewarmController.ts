@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
@@ -10,21 +10,18 @@ import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
-import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
 import { useSyncEngine } from '../../event-store/engine';
 
 export const useThreadSeedPrewarmController = ({
   room,
   mx,
   sessionId,
-  prefetchDepthRef,
   priorityTargets,
   debugTraceId,
 }: {
   room: Room;
   mx: MatrixClient;
   sessionId: string;
-  prefetchDepthRef: MutableRefObject<number>;
   priorityTargets: { threadId: string }[];
   debugTraceId: string;
 }): void => {
@@ -75,8 +72,6 @@ export const useThreadSeedPrewarmController = ({
                   sessionId,
                   roomId: room.roomId,
                   threadId,
-                  limit: prefetchDepthRef.current,
-                  maxPages: MAX_THREAD_FETCH_ITERATIONS,
                   mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
                 });
                 if (signal.aborted || !isCurrent()) return;
@@ -114,5 +109,5 @@ export const useThreadSeedPrewarmController = ({
     };
 
     void drain().catch(() => undefined);
-  }, [debugTraceId, mx, prefetchDepthRef, priorityTargets, room, sessionId, syncEngine]);
+  }, [debugTraceId, mx, priorityTargets, room, sessionId, syncEngine]);
 };
