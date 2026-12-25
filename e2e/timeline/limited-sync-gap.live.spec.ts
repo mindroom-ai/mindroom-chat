@@ -686,6 +686,55 @@ test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
 });
 
+test('limited sync tokens page thread relations', async () => {
+  const [{ accessToken }, writer] = await Promise.all([register('reader'), register('writer')]);
+  const roomId = await createPrivateRoom(homeserver, writer.accessToken, { preset: 'public_chat' });
+  await joinRoom(homeserver, accessToken, roomId);
+  const root = await send(writer.accessToken, roomId, note('Thread root'));
+  const sendReply = (body: string) => send(writer.accessToken, roomId, reply(root, body));
+  type SyncTimeline = { limited: boolean; prev_batch: string; events: RawEvent[] };
+  const sync = (limit: number, since = '') => {
+    const filter = JSON.stringify({ room: { timeline: { limit } } });
+    const query = new URLSearchParams(since ? { filter, since } : { filter });
+    return matrixFetch<{
+      next_batch: string;
+      rooms: Record<'join' | 'leave', Record<string, { timeline: SyncTimeline }>>;
+    }>(homeserver, `/sync?${query}`, { accessToken });
+  };
+  const seen = await sendReply('Seen');
+  const { next_batch: since } = await sync(10);
+  const missed = await sendReply('Missed');
+  const boundary = await send(writer.accessToken, roomId, note('Boundary'));
+  const newest = await sendReply('Newest');
+  const path = `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(root)}`;
+  const check = async (timeline: SyncTimeline) => {
+    expect(timeline.limited).toBe(true);
+    expect(timeline.events[0]?.event_id).toBe(boundary);
+    for (const [from, dir, expected] of [
+      [timeline.prev_batch, 'b', [missed, seen]],
+      [timeline.prev_batch, 'f', [newest]],
+      [since, 'b', [seen]],
+      [since, 'f', [missed, newest]],
+    ] as const) {
+      const query = new URLSearchParams({ from, dir });
+      // eslint-disable-next-line no-await-in-loop
+      const { chunk } = await matrixFetch<{ chunk: RawEvent[] }>(homeserver, `${path}?${query}`, {
+        accessToken,
+        apiVersion: 'v1',
+      });
+      expect(
+        chunk.map((event) => event.event_id),
+        `from ${from}, dir ${dir}`
+      ).toEqual(expected);
+    }
+  };
+  await check((await sync(2, since)).rooms.join[roomId]!.timeline);
+  await leaveRoom(accessToken, roomId);
+  const left = (await sync(3, since)).rooms.leave[roomId]!.timeline;
+  await joinRoom(homeserver, accessToken, roomId);
+  await check(left);
+});
+
 test.describe('messages missed in a gappy sync show', () => {
   test.beforeAll(async () => {
     test.setTimeout(300_000);

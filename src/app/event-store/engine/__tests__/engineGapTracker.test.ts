@@ -29,6 +29,7 @@ import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { createEngineGapTracker, type GapFillJob } from '../engineGapTracker';
 import { createSessionId } from '../../../matrix/session/sessions';
 import { deferred } from '../../../threads/open/test-utils/deferred';
+import { runThreadOpenSdkBootstrap } from '../../../threads/open/threadOpenSdkBootstrap';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor } from '../gapFillExecutor';
 import { createSyncEngine } from '../syncEngine';
@@ -979,14 +980,9 @@ describe('limited leaves from SDK sync', () => {
     });
   });
 
-  it.each([
-    ['before-rejoin', false],
-    ['before-rejoin', true],
-    [null, false],
-    [null, true],
-  ] as const)(
-    'reopens a thread after refused conversions (rejoin cursor %s, flushed while left: %s)',
-    async (beforeRejoin, flushWhileLeft) => {
+  it.each([true, false])(
+    'opens and pages back after refused leave conversions (flushed while left: %s)',
+    async (flushWhileLeft) => {
       const { mx, room, apply } = await prepare();
       const root = room.findEventById(first.event_id)!;
       const thread = room.createThread(first.event_id, root, [], false);
@@ -1001,37 +997,40 @@ describe('limited leaves from SDK sync', () => {
         ['before-leave', Direction.Forward],
         ['batch-join-initial', Direction.Backward],
       ]);
+      if (flushWhileLeft) await expect(thread.flushPendingTimelineReset()).resolves.toBeUndefined();
+      expect(thread.liveTimeline === old).toBe(!flushWhileLeft);
 
-      if (flushWhileLeft) {
-        await expect(thread.flushPendingTimelineReset()).rejects.toMatchObject({ httpStatus: 403 });
-      }
-      const leaveLive = thread.liveTimeline;
-
-      messages.mockImplementation(async (_room, token) => ({
-        chunk: [],
-        start: `start:${token ?? ''}`,
-        end: `end:${token ?? ''}`,
-      }));
-      await apply('join', beforeRejoin, rejoined);
-      expect(thread.liveTimeline).toBe(leaveLive);
-      await expect(thread.flushPendingTimelineReset()).resolves.toBeUndefined();
-      const middle = flushWhileLeft && beforeRejoin ? [leaveLive] : [];
-      expect(thread.timelineSet.getTimelines()).toEqual([old, ...middle, thread.liveTimeline]);
-      if (middle.length) {
-        expect(leaveLive.getPaginationToken(Direction.Backward)).toBe('end:before-leave');
-        expect(leaveLive.getPaginationToken(Direction.Forward)).toBe(
-          'start:batch-leave-before-leave'
-        );
-      }
-      expect(old.getPaginationToken(Direction.Forward)).toBe('start:batch-join-initial');
-      expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
-        `end:${beforeRejoin ?? 'before-leave'}`
-      );
-      const http = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-      await mx.paginateEventTimeline(old, { backwards: false });
-      expect(new URL(http.mock.calls[0]![1], baseUrl).searchParams.get('from')).toBe(
-        'start:batch-join-initial'
-      );
+      await apply('join', null, rejoined);
+      const reply = {
+        ...missed,
+        content: {
+          ...missed.content,
+          'm.relates_to': { rel_type: 'm.thread', event_id: first.event_id },
+        },
+      };
+      const http = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [reply] });
+      const onBootstrap = vi.fn();
+      await expect(
+        runThreadOpenSdkBootstrap({
+          mx,
+          room,
+          threadId: thread.id,
+          isMounted: () => true,
+          onBootstrap,
+          debugTraceId: undefined,
+          shouldScrollToLatestOnOpen: true,
+          persistThreadEventCache: vi.fn(),
+          setSupplementalThreadEvents: vi.fn(),
+        })
+      ).resolves.toBe(true);
+      expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
+      expect(http).toHaveBeenCalledOnce();
+      const request = new URL(http.mock.calls[0]![1], baseUrl);
+      expect(request.pathname).toContain('/relations/');
+      expect(request.searchParams.get('from')).toBe('before-leave');
+      expect(thread.liveTimeline.getEvents().map((event) => event.getId())).toContain('$missed');
+      expect(old.getPaginationToken(Direction.Forward)).toBe('batch-join-initial');
+      expect(messages).toHaveBeenCalledTimes(2);
     }
   );
 

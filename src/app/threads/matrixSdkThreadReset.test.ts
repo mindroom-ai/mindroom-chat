@@ -82,19 +82,19 @@ describe('matrix-js-sdk thread timeline reset', () => {
     expect(createMessagesRequest).toHaveBeenCalledTimes(4);
   });
 
-  it('evicts a rejected conversion so the same token can be retried', async () => {
+  it('shares the fallback token without caching it for a later reset', async () => {
     const createMessagesRequest = vi
       .fn()
       .mockRejectedValueOnce(new Error('conversion failed'))
       .mockResolvedValue({ chunk: [], end: 'messages:sync-back' });
     const { threads } = makeRoomThreads('!room:example.org', makeClient(createMessagesRequest));
 
-    const failedResults = await Promise.allSettled(
-      threads.map((thread) => thread.resetLiveTimeline('sync-back', null))
-    );
+    await Promise.all(threads.map((thread) => thread.resetLiveTimeline('sync-back', null)));
 
     expect(createMessagesRequest).toHaveBeenCalledOnce();
-    expect(failedResults.every((result) => result.status === 'rejected')).toBe(true);
+    threads.forEach((thread) => {
+      expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('sync-back');
+    });
 
     await Promise.all(threads.map((thread) => thread.resetLiveTimeline('sync-back', null)));
 

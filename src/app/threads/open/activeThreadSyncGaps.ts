@@ -6,22 +6,11 @@ export const flushThreadSyncGap = (
   thread: Thread | null | undefined,
   isCurrent: () => boolean = () => true
 ): Promise<void> | undefined => {
-  const flush = (retryFailed: boolean): Promise<void> | undefined => {
-    if (!isCurrent()) return undefined;
-    const pending = thread?.flushPendingTimelineReset?.(retryFailed);
-    // Drain newly queued resets, but a refused retry must wait for a new operation.
-    return pending?.then(
-      () => flush(false),
-      (error: unknown) => {
-        if (isCurrent()) {
-          // eslint-disable-next-line no-console
-          console.warn('[thread-sync-gap] token conversion failed', error);
-        }
-        throw error;
-      }
-    );
-  };
-  return flush(true);
+  if (!isCurrent()) return undefined;
+  const pending = thread?.flushPendingTimelineReset?.();
+  // Retain synchronous cache hydration when there is no gap. Recheck after waiting,
+  // since another room sync may have queued a newer boundary during conversion.
+  return pending?.then(() => flushThreadSyncGap(thread, isCurrent));
 };
 
 /** Subscribe only for the selected thread; room reset events precede the SDK's thread loop. */
