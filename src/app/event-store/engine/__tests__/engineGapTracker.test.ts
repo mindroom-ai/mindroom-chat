@@ -23,6 +23,7 @@ import {
 } from 'matrix-js-sdk';
 import { createEngineGapTracker, type GapFillJob } from '../engineGapTracker';
 import { createSessionId } from '../../../matrix/session/sessions';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { createGapFillExecutor } from '../gapFillExecutor';
 import { createSyncEngine } from '../syncEngine';
@@ -610,7 +611,7 @@ describe('new joined rooms from SDK sync', () => {
   const missed = message('$missed', 3);
   const live = message('$live', 4);
   const joined = (...events: (typeof live)[]) => ({
-    summary: {},
+    summary: { 'm.heroes': [] },
     ephemeral: { events: [] },
     account_data: { events: [] },
     unread_notifications: {},
@@ -647,8 +648,8 @@ describe('new joined rooms from SDK sync', () => {
       });
     }
     const requests: URL[] = [];
-    const sync = Promise.withResolvers<Response>();
-    const messages = Promise.withResolvers<Response>();
+    const sync = deferred<Response>();
+    const messages = deferred<Response>();
     const mx = createClient({
       baseUrl,
       userId: reader,
@@ -776,7 +777,7 @@ describe('new joined rooms from SDK sync', () => {
 
   it('holds the room before any timeline event and writes no live event until the marker commits', async () => {
     const fixture = setup('without-room');
-    const tail = Promise.withResolvers<CachedRoomEventPage>();
+    const tail = deferred<CachedRoomEventPage>();
     fixture.loadCachedTail.mockReturnValueOnce(tail.promise);
     expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [before])).toBe(true);
     await fixture.mx.startClient();

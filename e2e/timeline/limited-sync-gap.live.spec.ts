@@ -10,7 +10,7 @@ import {
   matrixFetch,
   seedRoomOverviewState,
 } from '../helpers/matrix';
-import { readJoinedRoomFromSavedSync } from '../helpers/storage';
+import { readJoinedRoomFromSavedSync, readRoomEventCacheEventIds } from '../helpers/storage';
 import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 
@@ -587,6 +587,13 @@ const runScenario = async (
     await openGapRoom(page, fixture, room, viewMode);
     const savedRoom = () => readJoinedRoomFromSavedSync(page, room.roomId);
     await expect.poll(savedRoom, { timeout: 75_000 }).toBeDefined();
+    const newestBeforeLeave = (await listRoomMessages(fixture.sender.accessToken, room.roomId)).at(
+      -1
+    );
+    expect(newestBeforeLeave).toBeDefined();
+    await expect
+      .poll(() => readRoomEventCacheEventIds(page, room.roomId), { timeout: 75_000 })
+      .toContain(newestBeforeLeave);
     await leaveRoom(fixture.reader.accessToken, room.roomId);
 
     const restartOutsideGapRoom = async () => {
