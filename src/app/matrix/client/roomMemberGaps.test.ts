@@ -1,4 +1,4 @@
-import { createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { joinedModelCandidates } from '../runtimeDeviceTrust';
 import { startClient } from './clientSyncPolicy';
@@ -45,6 +45,32 @@ const pending = () => {
 };
 
 describe('lazy member snapshots', () => {
+  it('hydrates cached rooms without a request until one is watched', async () => {
+    const { mx, room, request } = await setup();
+    request.mockResolvedValue({ chunk: [] });
+    const rooms = [
+      room,
+      ...['!two:example.org', '!three:example.org'].map((roomId) => {
+        const other = new Room(roomId, mx, me, { lazyLoadMembers: true });
+        other.updateMyMembership('join');
+        mx.store.storeRoom(other);
+        mx.emit(ClientEvent.Room, other);
+        return other;
+      }),
+    ];
+    await Promise.all(
+      rooms.map(async (r) => {
+        await mx.store.setOutOfBandMembers(r.roomId, []);
+        await r.loadMembersIfNeeded();
+        joinedModelCandidates(mx, r, 'cached');
+      })
+    );
+    expect(request).not.toHaveBeenCalled();
+    const stop = watchMemberList(room, () => undefined);
+    await vi.waitFor(() => expect(request.mock.calls).toEqual([[id]]));
+    stop();
+  });
+
   it('finishes an SDK load across a gap, then refreshes it', async () => {
     const { room, request } = await setup();
     const { promise, respond } = pending();
@@ -82,9 +108,11 @@ describe('lazy member snapshots', () => {
     const { mx, room, request } = await setup();
     await mx.store.setOutOfBandMembers(id, [member(old)]);
     request.mockRejectedValue(new Error('offline'));
+    const stop = watchMemberList(room, () => undefined);
     await expect(room.loadMembersIfNeeded()).resolves.toBe(false);
     expect(room.getMember(old)?.membership).toBe('join');
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    stop();
   });
 
   it('does not settle encrypted members from the saved list', async () => {
@@ -108,6 +136,7 @@ describe('lazy member snapshots', () => {
     const { promise, respond } = pending();
     request.mockReturnValue(promise);
     await Promise.all([room.loadMembersIfNeeded(), room.loadMembersIfNeeded()]);
+    joinedModelCandidates(mx, room);
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
     room.currentState.setStateEvents([new MatrixEvent(member(old, 'leave'))]);
     respond({
@@ -155,6 +184,7 @@ describe('lazy member snapshots', () => {
       const next = pending();
       request.mockReturnValueOnce(promise).mockReturnValue(next.promise);
       await room.loadMembersIfNeeded();
+      joinedModelCandidates(mx, room);
       await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
       room.resetLiveTimeline('before', 'after');
       expect(request).toHaveBeenCalledOnce();

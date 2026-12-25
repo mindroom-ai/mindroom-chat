@@ -1,11 +1,5 @@
-import {
-  ClientEvent,
-  RoomEvent,
-  RoomStateEvent,
-  type IStateEventWithRoomId,
-  type MatrixClient,
-  type Room,
-} from 'matrix-js-sdk';
+import { ClientEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import type { IStateEventWithRoomId, MatrixClient, Room } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import { isClientClosed } from './closeClient';
 
@@ -83,6 +77,10 @@ const install = (room: Room) => {
         if (stale) refresh();
       });
   };
+  const markStale = () => {
+    stale = true;
+    if (readers.get(room)?.size) refresh();
+  };
   onUse.set(room, refresh);
   // The SDK emits Update after installing the whole list. Its memoized promise resolves to
   // fromServer, so observing it here neither starts a load nor changes what callers await.
@@ -90,23 +88,23 @@ const install = (room: Room) => {
     if (!room.currentState.outOfBandMembersReady()) return;
     room.off(RoomStateEvent.Update, loaded);
     const gap = stale;
-    void room.loadMembersIfNeeded().then(
+    const ready = room.loadMembersIfNeeded().then(
       (fromServer) => {
-        if ((!fromServer || gap) && !running) {
-          stale = true;
-          refresh();
-        }
+        onUse.set(room, refresh);
+        if (!fromServer && !running) markStale();
+        else if (gap) refresh();
       },
       () => undefined
     );
+    // A caller already awaiting the SDK load can look up candidates before our callback runs.
+    onUse.set(room, () => void ready.then(refresh));
   };
   room.on(RoomStateEvent.Update, loaded);
   loaded();
   room.on(RoomEvent.TimelineReset, (_, timeline) => {
     if (timeline !== room.getUnfilteredTimelineSet() || room.currentState.needsOutOfBandMembers())
       return;
-    stale = true;
-    if (readers.get(room)?.size) refresh();
+    markStale();
   });
 };
 
