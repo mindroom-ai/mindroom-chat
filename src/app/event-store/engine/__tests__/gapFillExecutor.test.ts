@@ -18,10 +18,7 @@ import {
   type CachedRoomEventPage,
 } from '../../cache/db';
 import { bindRecallAccess, revokeRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
-import {
-  captureCacheStoreWriteLease,
-  revokeRoomCacheStoreWrites,
-} from '../../cache/db/cacheStoreDb';
+import { revokeRoomCacheStoreWrites } from '../../cache/db/cacheStoreDb';
 import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
