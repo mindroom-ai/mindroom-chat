@@ -12,7 +12,6 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
 import {
   exactThreadReceiptState,
@@ -25,7 +24,7 @@ import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
-import { getFinishingEdit } from './syncedEdits';
+import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 import { recoverThreadMentions } from './threadMentionRecovery';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -87,17 +86,6 @@ const relationOf = (event: MatrixEvent): Record<string, unknown> | undefined => 
   // Relations stay unencrypted, so the wire content has them before decryption too.
   const relation: unknown = event.getWireContent()['m.relates_to'];
   return isRecord(relation) ? relation : undefined;
-};
-
-/** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
-const isStreamedReply = (event: MatrixEvent): boolean => {
-  const wire = getStreamStatusFromContent(event.getWireContent());
-  const status =
-    wire ??
-    (event.isDecryptionFailure()
-      ? undefined
-      : getStreamStatusFromContent(event.getOriginalContent()));
-  return !!status && !TERMINAL_STREAM_STATUSES.has(status);
 };
 
 /** Whether the server counts `event` as a message of its own. */
@@ -251,8 +239,10 @@ const mentionRecovery = (mx: MatrixClient, schedule: (id: string) => void) => {
   return recoverThreadMentions(
     mx,
     (room, thread, evidence, fetched) => {
-      const knownTargets = evidence.targets;
-      const state = exactThreadReceiptState(room, userId, thread.id, { thread, knownTargets });
+      const state = exactThreadReceiptState(room, userId, thread.id, {
+        thread,
+        knownTargets: evidence.targets,
+      });
       const ownTs = Math.max(
         evidence.ownTs,
         ownJoinTsOf(room, userId),

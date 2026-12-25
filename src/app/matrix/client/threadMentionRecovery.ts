@@ -12,12 +12,13 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
+import { isUnreadableYet } from '../decryptionWaits';
 import { getSameSenderBundledEdit } from '../editEvent';
 import { collectRawRedactionTargets, isKnownRedactedEventId } from '../eventRevision';
 import { isRoomMuted } from '../hooks/useRoomsNotificationPreferences';
 import { isClientDeactivated, onClientDeactivate } from './closeClient';
 import { releaseDetachedDecryptionsOnAbort } from './detachedEventDecryption';
-import { getFinishingEdit } from './syncedEdits';
+import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 import { threadListRetryDelay } from './threadListRetryDelay';
 
 type Reply = { event: MatrixEvent; bundle: MatrixEvent | undefined };
@@ -26,7 +27,7 @@ type Work = Evidence & {
   room: Room;
   thread: Thread;
   lifetime: AbortController;
-  tried: boolean;
+  retries?: number; // Absent once the current attempt starts, until a retry is queued.
   redactions: Set<string>;
   hit?: Reply;
   pending: Set<Reply>;
@@ -56,7 +57,7 @@ const finishOf = (reply: Reply) => getFinishingEdit(reply.event, reply.bundle);
 /** Retain enough to prove a receipt on a reply or its edit, not its text or ciphertext. */
 const rememberTarget = (work: Work, event: MatrixEvent | undefined) => {
   const id = event?.getId();
-  if (!event || !id || redacted(work, event)) return;
+  if (!event || !id || work.targets.has(id) || redacted(work, event)) return;
   work.targets.set(
     id,
     new MatrixEvent({
@@ -82,6 +83,7 @@ export const recoverThreadMentions = (
     work.lifetime.abort();
     work.pending.clear();
     work.targets.clear();
+    work.ownTs = -Infinity;
     delete work.hit;
   };
   const drop = (work: Work) => {
@@ -94,16 +96,29 @@ export const recoverThreadMentions = (
   const check = (work: Work, replies: Iterable<Reply>, fetched?: MatrixEvent[]) => {
     const point = assess(work.room, work.thread, work, fetched);
     work.ownTs = point.ownTs;
+    let newest = -Infinity;
     for (const reply of replies) {
-      const finish = finishOf(reply);
-      if (redacted(work, reply.event) || redacted(work, finish)) continue;
-      if (point.highlights(reply.event, finish)) {
-        // Keep the selected edit even if a redaction later erases its terminal metadata.
-        work.hit = { event: reply.event, bundle: finish };
-        return { readTs: point.readTs, matched: true };
+      const { event, bundle } = reply;
+      const streamed = isStreamedReply(event);
+      const finish = streamed ? finishOf(reply) : undefined;
+      if (redacted(work, event) || redacted(work, finish)) {
+        work.pending.delete(reply);
+        continue;
       }
+      if (bundle && !streamed) event.makeReplaced(redacted(work, bundle) ? undefined : bundle);
+      if (
+        event.isDecryptionFailure() ||
+        (streamed ? !finish || isUnreadableYet(finish) : bundle?.isDecryptionFailure())
+      )
+        work.pending.add(reply);
+      else work.pending.delete(reply);
+      const ts = (finish ?? event).getTs();
+      if (ts <= newest || !point.highlights(event, finish)) continue;
+      newest = ts;
+      // Keep the selected edit even if a redaction later erases its terminal metadata.
+      work.hit = finish ? { event, bundle: finish } : reply;
     }
-    return { readTs: point.readTs, matched: false };
+    return { readTs: point.readTs, matched: newest > -Infinity };
   };
   const readPages = async (work: Work) => {
     const roomId = work.room.roomId;
@@ -136,22 +151,16 @@ export const recoverThreadMentions = (
         rememberTarget(work, reply.event);
         rememberTarget(work, reply.bundle);
         rememberTarget(work, finishOf(reply));
-        const missing = [reply.event, reply.bundle].filter(
-          (copy): copy is MatrixEvent => !!copy?.isDecryptionFailure()
-        );
-        if (missing.length && !redacted(work, reply.event)) {
-          work.pending.add(reply);
-          for (const copy of missing)
-            copy.on(MatrixEventEvent.Decrypted, () => {
-              const index = copies.indexOf(copy);
-              if (index >= 0 && !copy.isDecryptionFailure()) copies.splice(index, 1);
-              schedule(roomId);
-            });
-        }
       }
       // The abort listener only needs to retain copies that can still be retried by crypto.
       const missing = copies.filter((copy) => copy.isDecryptionFailure());
       copies.splice(0, copies.length, ...missing);
+      for (const copy of missing)
+        copy.on(MatrixEventEvent.Decrypted, () => {
+          const index = copies.indexOf(copy);
+          if (index >= 0 && !copy.isDecryptionFailure()) copies.splice(index, 1);
+          schedule(roomId);
+        });
       const { readTs, matched } = check(
         work,
         replies,
@@ -164,20 +173,23 @@ export const recoverThreadMentions = (
   const pump = async () => {
     if (!live || retry || reading) return;
     const work = [...entries.values()]
-      .filter((w) => !w.tried)
+      .filter((w) => w.retries !== undefined)
       .sort(
         (a, b) => (b.thread.replyToEvent?.getTs() ?? 0) - (a.thread.replyToEvent?.getTs() ?? 0)
       )[0];
-    if (!work) return;
+    if (work?.retries === undefined) return;
+    const retries = work.retries;
+    delete work.retries;
     reading = work;
-    work.tried = true;
     try {
       await readPages(work);
     } catch (error) {
       if (!work.lifetime.signal.aborted) {
-        const delay = threadListRetryDelay(error, 1);
-        if (delay !== undefined) {
-          work.tried = false;
+        const delay = retries < 3 ? threadListRetryDelay(error, retries) : undefined;
+        if (delay !== undefined && delay >= 0) {
+          discard(work);
+          work.lifetime = new AbortController();
+          work.retries = retries + 1;
           if (error instanceof ConnectionError) live = false;
           else
             retry = setTimeout(() => {
@@ -249,13 +261,13 @@ export const recoverThreadMentions = (
       const candidate = eligible && !muted;
       let work = entries.get(thread);
       if (work && !hasServerUnread(room, thread.id)) {
-        if (work.tried) discard(work);
+        if (work.retries === undefined) discard(work);
         else drop(work);
         return 0;
       }
       if (
         work &&
-        ((!work.tried && !candidate) ||
+        ((work.retries !== undefined && !candidate) ||
           (work.hit && (redacted(work, work.hit.event) || redacted(work, work.hit.bundle))))
       ) {
         drop(work);
@@ -267,7 +279,7 @@ export const recoverThreadMentions = (
           room,
           thread,
           lifetime: new AbortController(),
-          tried: false,
+          retries: 0,
           ownTs: -Infinity,
           targets: new Map(),
           redactions: new Set(),
@@ -275,16 +287,10 @@ export const recoverThreadMentions = (
         };
         entries.set(thread, work);
       }
-      if (!work.tried) wake();
+      if (work.retries !== undefined) wake();
       if (muted || (!work.hit && !work.pending.size)) return 0;
+      for (const reply of work.pending) rememberTarget(work, finishOf(reply));
       const { matched } = check(work, work.hit ? [work.hit, ...work.pending] : work.pending);
-      for (const reply of work.pending) {
-        if (
-          redacted(work, reply.event) ||
-          (!reply.event.isDecryptionFailure() && !reply.bundle?.isDecryptionFailure())
-        )
-          work.pending.delete(reply);
-      }
       // Presence only: the recovered reply can floor a highlight at 1, never change totals.
       return matched ? 1 : 0;
     },

@@ -133,6 +133,17 @@ const readSynced = <T>(
     ? read(event.getWireContent())
     : undefined);
 
+/** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
+export const isStreamedReply = (event: MatrixEvent): boolean => {
+  const wire = getStreamStatusFromContent(event.getWireContent());
+  const status =
+    wire ??
+    (event.isDecryptionFailure()
+      ? undefined
+      : getStreamStatusFromContent(event.getOriginalContent()));
+  return !!status && !TERMINAL_STREAM_STATUSES.has(status);
+};
+
 /** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
 const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const wire = edit.getWireContent?.() ?? {};
