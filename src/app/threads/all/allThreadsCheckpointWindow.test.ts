@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { enqueueCacheRead } from '../../event-store/cache/db/cacheScheduler';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/db/cacheStoreThreadReads';
 import { saveRoomEventsToCache } from '../../event-store/cache/db/cacheStoreSaves';
@@ -31,7 +32,7 @@ const message = (
 const open = (roomIds = [ROOM], waitingRows = 0) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   const rooms = new Map(roomIds.map((id) => [id, new Room(id, mx, ME)]));
-  const read = () =>
+  const read = (options?: Parameters<typeof readCheckpointWindow>[5]) =>
     readCheckpointWindow(
       mx,
       SESSION,
@@ -45,10 +46,23 @@ const open = (roomIds = [ROOM], waitingRows = 0) => {
           activity: 50,
           waitingIds: [`$question${n}`],
         })),
-      ]
+      ],
+      options
     );
-  return { room: rooms.get(ROOM)!, read };
+  return { mx, room: rooms.get(ROOM)!, read };
 };
+const enableEncryption = (room: Room) =>
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ROOM,
+      event_id: '$encryption',
+      sender: ME,
+      origin_server_ts: 200,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
@@ -76,17 +90,7 @@ it('reads only viewport roots and related previews, without changing the SDK roo
 it('never uses an old plaintext event for an encrypted viewport', async () => {
   const { room, read } = open();
   await saveRoomEventsToCache(SESSION, ROOM, [message('$bench', 'Old potting bench note')]);
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      room_id: ROOM,
-      event_id: '$encryption',
-      sender: ME,
-      origin_server_ts: 200,
-      type: 'm.room.encryption',
-      state_key: '',
-      content: { algorithm: 'm.megolm.v1.aes-sha2' },
-    }),
-  ]);
+  enableEncryption(room);
   expect((await read()).events.size).toBe(0);
 });
 
@@ -106,6 +110,43 @@ it('restores the saved card before queued background reads drain', async () => {
     'Check the potting bench'
   );
   expect(finishedAtRestore).toBeLessThan(scans.length);
+});
+
+it('lets only the search of an opening go ahead of background reads', async () => {
+  const { mx, room, read } = open([ROOM], 1);
+  enableEncryption(room);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const { type, content } = message(event.getId()!, 'Weed the bed') as IEvent;
+    event['setClearData']({ clearEvent: { type, content } });
+  });
+  await saveRoomEventsToCache(
+    SESSION,
+    ROOM,
+    ['$bench', '$bed0'].map((id) => ({ ...message(id, ''), type: 'm.room.encrypted', content: {} }))
+  );
+  let finishScan!: () => void;
+  const scan = enqueueCacheRead(
+    SESSION,
+    'background',
+    () => new Promise<void>((resolve) => (finishScan = resolve))
+  );
+  onTestFinished(() => finishScan());
+  const search = { searchRoomIds: new Set([ROOM]), signal: new AbortController().signal };
+  let changedDone = false;
+  const changed = read({ ...search, includeOffscreenSignals: false }).then((result) => {
+    changedDone = true;
+    return result;
+  });
+
+  const opening = await read(search);
+  const offscreen = getCrossRoomThreadIndexKey(ROOM, '$bed0');
+  expect(opening.searched).toEqual(new Set([ROOM]));
+  expect(opening.events.get(offscreen)?.root?.getContent().body).toBe('Weed the bed');
+  expect(changedDone).toBe(false);
+  finishScan();
+  await scan;
+  expect((await changed).events.has(offscreen)).toBe(true);
 });
 
 it('opens every chunk of every room before an overlapping writer finishes', async () => {

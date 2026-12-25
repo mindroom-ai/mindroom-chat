@@ -224,6 +224,7 @@ export const readCheckpointWindow = async (
     })
   );
   // A committed encrypted search hydrates offscreen rows in idle batches.
+  // Only an opening's cards wait for it. After a filter change they are already on screen.
   if (searchRoomIds?.size && signal && mx.getCrypto()) {
     for (const roomId of searchRoomIds) {
       const room = rooms.get(roomId);
@@ -236,7 +237,13 @@ export const readCheckpointWindow = async (
         await yieldMacrotask().then(() => waitForInteractionIdle(signal));
         if (signal.aborted) return { events: restored };
         // eslint-disable-next-line no-await-in-loop
-        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true, 'background');
+        await read(
+          roomId,
+          room,
+          rows.slice(offset, offset + PAGE_SIZE),
+          () => true,
+          includeOffscreenSignals ? 'interactive' : 'background'
+        );
       }
       if (!incomplete.has(roomId)) searched.add(roomId);
     }
