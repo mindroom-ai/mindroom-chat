@@ -1,19 +1,55 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Label } from '../../ui/MenuEntry.css';
 import { ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
 
+// A phone or a touch screen gets finger-sized rows; a mouse gets a compact menu.
+const touch = '(max-width: 480px), (pointer: coarse)';
+const iconColumn = createVar();
+const headerAvatar = createVar();
+const rowBlockSize = createVar();
+const rowGap = createVar();
+const rowPadding = createVar();
+const rowInset = createVar();
+const menuPadding = createVar();
+const sectionPadding = createVar();
+
 export const MenuSurface = style({
-  inlineSize: toRem(296),
+  vars: {
+    [iconColumn]: toRem(28),
+    [headerAvatar]: toRem(40),
+    [rowBlockSize]: toRem(34),
+    [rowGap]: config.space.S200,
+    [rowPadding]: toRem(4),
+    [rowInset]: toRem(8),
+    [menuPadding]: toRem(6),
+    [sectionPadding]: toRem(6),
+  },
+  inlineSize: toRem(272),
   maxInlineSize: 'calc(100vw - 5rem)',
   display: 'flex',
   flexDirection: 'column',
+  '@media': {
+    [touch]: {
+      vars: {
+        [iconColumn]: toRem(32),
+        [headerAvatar]: toRem(48),
+        [rowBlockSize]: toRem(44),
+        [rowGap]: config.space.S300,
+        [rowPadding]: toRem(6),
+        [rowInset]: toRem(10),
+        [menuPadding]: config.space.S200,
+        [sectionPadding]: toRem(10),
+      },
+      inlineSize: toRem(296),
+    },
+  },
 });
 
 export const MenuBody = style([
   ScrollableMenuRows,
   {
-    padding: config.space.S200,
+    padding: menuPadding,
     // An item scrolled into view keeps room for its focus ring.
     scrollPaddingBlock: toRem(6),
   },
@@ -22,8 +58,9 @@ export const MenuBody = style([
 export const Identity = style({
   display: 'flex',
   alignItems: 'center',
-  gap: config.space.S300,
-  padding: toRem(10),
+  gap: rowGap,
+  paddingBlock: sectionPadding,
+  paddingInline: rowInset,
   marginBlockEnd: config.space.S100,
 });
 
@@ -33,22 +70,21 @@ export const HeaderName = style({
   },
 });
 
-const iconColumn = toRem(32);
 export const Avatar = style({
   selectors: { '&&': { inlineSize: iconColumn, blockSize: iconColumn } },
 });
 export const HeaderAvatar = style({
-  selectors: { '&&': { inlineSize: toRem(48), blockSize: toRem(48) } },
+  selectors: { '&&': { inlineSize: headerAvatar, blockSize: headerAvatar } },
 });
 
 export const Row = style({
   selectors: {
     '&&&': {
       blockSize: 'auto',
-      minBlockSize: toRem(44),
-      gap: config.space.S300,
-      paddingBlock: toRem(6),
-      paddingInline: toRem(10),
+      minBlockSize: rowBlockSize,
+      gap: rowGap,
+      paddingBlock: rowPadding,
+      paddingInline: rowInset,
     },
   },
 });
@@ -74,8 +110,8 @@ export const TextColumn = style({
   overflowWrap: 'anywhere',
 });
 
-export const StatusRow = style([Row, { selectors: { '&&&': { paddingBlock: toRem(10) } } }]);
-export const Divider = style({ marginBlock: toRem(6), opacity: config.opacity.P300 });
+export const StatusRow = style([Row, { selectors: { '&&&': { paddingBlock: sectionPadding } } }]);
+export const Divider = style({ marginBlock: rowPadding, opacity: config.opacity.P300 });
 
 export const SignOutRow = style([
   Row,
@@ -83,7 +119,7 @@ export const SignOutRow = style([
 ]);
 globalStyle(`${SignOutRow} .${LeadingIcon}`, { opacity: 1 });
 
-// A phone or a touch screen has no keyboard for the shortcut's keys.
+// Touch has no keyboard for the shortcut's keys.
 globalStyle(`${Row} kbd[data-keys]`, {
-  '@media': { '(max-width: 480px), (pointer: coarse)': { display: 'none' } },
+  '@media': { [touch]: { display: 'none' } },
 });
