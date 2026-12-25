@@ -203,7 +203,7 @@ describe('thread titles in the offline cache', () => {
     expect(openCursor).not.toHaveBeenCalled();
   });
 
-  const titleList = (ids = ['$root']) => {
+  const titleList = (ids = ['$root'], canReadEdit = () => true) => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
     const room = new Room(SECURE, mx, mx.getSafeUserId());
     mx.store.storeRoom(room);
@@ -214,7 +214,7 @@ describe('thread titles in the offline cache', () => {
     const notice = encEvent('$notice', 1000, root, {
       unsigned: { 'm.relations': { 'm.replace': edit } },
     });
-    const decrypt = makeDecryptor(
+    const decryptKnown = makeDecryptor(
       new Map([
         ['$notice', summaryClear('Original title')],
         ['$first-notice', summaryClear('First title')],
@@ -227,6 +227,9 @@ describe('thread titles in the offline cache', () => {
         ],
       ])
     );
+    const decrypt = async (event: MatrixEvent) => {
+      if (event.getId() !== '$edit' || canReadEdit()) await decryptKnown(event);
+    };
     vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(decrypt);
     register((id) => id === SECURE, decrypt);
     const chunk = [
@@ -245,7 +248,7 @@ describe('thread titles in the offline cache', () => {
     }
     onTestFinished(() => engine.scheduler.abortAll());
     const titles = () => getThreadSummaryStateSnapshot(sessionId, SECURE);
-    const enter = async () => {
+    const enter = async (expected = 'Edited title') => {
       let view!: ReturnType<typeof create>;
       await act(async () => {
         const props = { engine, children: createElement(List) };
@@ -253,7 +256,7 @@ describe('thread titles in the offline cache', () => {
       });
       try {
         await vi.waitFor(() => {
-          expect(titles().get(root)?.summaryText).toBe('Edited title');
+          expect(titles().get(root)?.summaryText).toBe(expected);
           expect(titles().size).toBe(ids.length);
           expect(engine.scheduler.pendingJobs()).toHaveLength(0);
         });
@@ -263,6 +266,18 @@ describe('thread titles in the offline cache', () => {
     };
     return { mx, room, sessionId, root, engine, enter, fetch, titles };
   };
+
+  it('restores an edit whose key was unavailable when the notice was saved', async () => {
+    let keyReady = false;
+    const { enter, fetch, sessionId, engine } = titleList(['$root'], () => keyReady);
+    await enter('Original title');
+    await vi.waitFor(async () => expect(await readAll(EVENTS_STORE)).toHaveLength(1));
+    engine.scheduler.abortAll();
+    clearThreadSummarySharedState(sessionId);
+    keyReady = true;
+    await enter();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   it('re-reads a title on reload between the pointer and the encrypted notice', async () => {
     const { enter, fetch, engine } = titleList();

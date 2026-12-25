@@ -119,7 +119,6 @@ function createDrain({ mx, scheduler, sessionId }: SyncEngine, room: Room) {
               room,
               sessionId,
               chunk: [raw],
-              mappedEvents: [event],
               roomTailLoaded: false,
               roomScopeEventIds: new Set(),
             });
