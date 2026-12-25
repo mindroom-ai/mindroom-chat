@@ -988,7 +988,13 @@ describe('limited leaves from SDK sync', () => {
     const { mx, apply } = await prepare();
     const engine = createSyncEngine({ mx });
     const restarted = makeSyncClient();
-    const restartedEngine = createSyncEngine({ mx: restarted.mx });
+    const restartedEngine = createSyncEngine({
+      mx: restarted.mx,
+      connection: {
+        getSnapshot: () => ({ connected: true, unmetered: true }),
+        subscribe: () => () => undefined,
+      },
+    });
     onTestFinished(async () => {
       engine.stop();
       restartedEngine.stop();
