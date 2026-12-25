@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { isMatrixHttpRoute } from './isMatrixHttpRoute';
+import { isPinnedSecretRequestRoute } from './pinnedSecretRequest';
 
 type RouteEntry = { path: string; methods: string[] };
 type MatrixHttpRoutesContract = {
   version: 1;
   client_api_routes: RouteEntry[];
   direct_only_routes: RouteEntry[];
+  pinned_device_routes?: RouteEntry[];
   client_api_mounts: string[];
 };
 
@@ -84,6 +86,24 @@ describe.skipIf(!contractPath)('MindRoom backend Matrix HTTP routes contract', (
         expect(isMatrixHttpRoute(samplePath(path), method), message).toBe(allowed);
       }
     }
+  });
+
+  it('reserves the secret answer POST for device-pinned dispatch only', () => {
+    const route = { path: '/api/rooms/{room_id}/secret-requests/{request_id}', methods: ['POST'] };
+    // Version 1 exporters predating the pin endpoint omit this field entirely.
+    if ('pinned_device_routes' in contract) expect(contract.pinned_device_routes).toEqual([route]);
+    const path = samplePath(route.path);
+    expect(isMatrixHttpRoute(path, 'POST')).toBe(false);
+    expect(isPinnedSecretRequestRoute(path, 'POST')).toBe(true);
+    expect(isPinnedSecretRequestRoute(path, 'GET')).toBe(false);
+    for (const { path, methods } of contract.client_api_routes) {
+      for (const method of methods) {
+        expect(isPinnedSecretRequestRoute(samplePath(path), method)).toBe(false);
+      }
+    }
+    // The exporter also excludes the pinned POST for older clients using only direct_only_routes.
+    expect(isPinnedSecretRequestRoute('/api/github/token', 'PUT')).toBe(false);
+    expect(isPinnedSecretRequestRoute('/api/client-sessions/matrix-devices', 'GET')).toBe(false);
   });
 
   it('allows the plugin mount and supported methods on child paths', () => {

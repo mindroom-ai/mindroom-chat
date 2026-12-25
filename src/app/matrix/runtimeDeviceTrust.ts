@@ -32,6 +32,13 @@ export const parseOlmToDeviceResponse = <T>(
 export const runtimeIdentityId = (userId: string, deviceId: string, curveKey: string): string =>
   JSON.stringify([userId, deviceId, curveKey]);
 
+export const modelRuntime = (userId: string, deviceId: string, curveKey: string): ModelRuntime => ({
+  id: runtimeIdentityId(userId, deviceId, curveKey),
+  userId,
+  deviceId,
+  curveKey,
+});
+
 export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefined => {
   if (!isRecord(record)) return undefined;
   const { userId, deviceId, curveKey } = record;
@@ -39,7 +46,7 @@ export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefin
     return undefined;
   if (!userId.startsWith('@') || userId.length > 1024) return undefined;
   if (!deviceId || deviceId.length > 255 || !curveKey || curveKey.length > 1024) return undefined;
-  return { id: runtimeIdentityId(userId, deviceId, curveKey), userId, deviceId, curveKey };
+  return modelRuntime(userId, deviceId, curveKey);
 };
 
 export const joinedModelCandidates = (mx: MatrixClient, room: Room): string[] => {
@@ -79,12 +86,7 @@ export const signedModelDevices = async (
         !(await deviceSignedByOwner(crypto, userId, deviceId))
       )
         continue;
-      devices.push({
-        id: runtimeIdentityId(userId, deviceId, curveKey),
-        userId,
-        deviceId,
-        curveKey,
-      });
+      devices.push(modelRuntime(userId, deviceId, curveKey));
       if (devices.length > 256) {
         // Hiding the model button on this cap was silent; say why (stale agent devices pile up).
         const agents = users.join(', ');
@@ -94,6 +96,28 @@ export const signedModelDevices = async (
     }
   }
   return devices;
+};
+
+export type MatrixDevicePin = {
+  user_id: string;
+  device_id: string;
+  ed25519: string;
+  curve25519: string;
+};
+
+/** Only consider HTTPS-pinned devices, not a user's other signed devices. */
+export const matchesLiveDevicePin = async (mx: MatrixClient, pin: MatrixDevicePin) => {
+  const crypto = mx.getCrypto();
+  if (!crypto) return false;
+  const { user_id: userId, device_id: deviceId, ed25519, curve25519 } = pin;
+  const device = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
+  return (
+    device?.userId === userId &&
+    device.deviceId === deviceId &&
+    device.getFingerprint() === ed25519 &&
+    device.getIdentityKey() === curve25519 &&
+    (await deviceSignedByOwner(crypto, userId, deviceId)) === true
+  );
 };
 
 export const isCurrentModelRuntime = async (

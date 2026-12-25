@@ -238,7 +238,7 @@ export class ClientSessions {
 
   /**
    * Sends `path`, such as `/api/plugins`, with the session as bearer and resolves with the answer.
-   * A refused session signs in again and sends once more. Rejects with `MindroomServerError` when
+   * By default a refused session signs in again and sends once more. Rejects with `MindroomServerError` when
    * there is no answer or the sign-in fails, and with a `TypeError` before sending anything when
    * `path` leads to another origin.
    */
@@ -246,7 +246,8 @@ export class ClientSessions {
     path: string,
     init: RequestInit = {},
     onSignInFailure?: () => void,
-    authorize?: DispatchAuthority
+    authorize?: DispatchAuthority,
+    policy?: { retryUnauthorized?: boolean; beforeDispatch?: () => void }
   ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
@@ -261,6 +262,7 @@ export class ClientSessions {
       }
       if (init.signal?.aborted) throw cancelled();
       assertDispatchAuthorized(authorize);
+      policy?.beforeDispatch?.();
       let response: Response;
       try {
         response = await this.fetch(url, {
@@ -274,6 +276,7 @@ export class ClientSessions {
       }
       if (response.status !== 401 || attempt > 0) return response;
       this.forget(session);
+      if (policy?.retryUnauthorized === false) return response;
     }
   }
 
