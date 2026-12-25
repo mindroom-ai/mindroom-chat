@@ -6,6 +6,7 @@ import {
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  RelationType,
   Room,
   RoomEvent,
   SyncState,
@@ -74,7 +75,7 @@ const redaction = (id: string, target: string, sender: string, ts: number) =>
 const rootBodies = (room: Room) =>
   getRoomStandaloneRoots(room).map((root) => root.getContent<{ body?: string }>().body);
 
-it('keeps a cached reaction until its pending redaction is confirmed', async () => {
+it('hides a pending reaction withdrawal immediately but only removes the cached reaction on confirmation', async () => {
   const { mx, room } = makeRoom();
   const engine = makeEngine(mx);
   const { sessionId } = engine;
@@ -93,12 +94,18 @@ it('keeps a cached reaction until its pending redaction is confirmed', async () 
   engine.start();
   mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
   try {
-    expect(room.findEventById('$reaction')?.getType()).toBe('m.reaction');
+    const reactions = room
+      .getUnfilteredTimelineSet()
+      .relations.getChildEventsForEvent('$parent', RelationType.Annotation, 'm.reaction');
+    const reactionIds = () => reactions?.getRelations().map((event) => event.getId());
+    expect(reactionIds()).toEqual(['$reaction']);
     const cached = await load('$reaction');
     expect(cached?.content).toEqual(reaction.content);
     const pending = redaction('~withdraw', '$reaction', author, 102);
+    pending.setTxnId('withdraw');
     pending.setStatus(EventStatus.SENDING);
     room.addPendingEvent(pending, 'withdraw');
+    expect.soft(reactionIds()).toEqual([]);
     expect(room.getLiveTimeline().getEvents()).toContain(pending);
     room.updatePendingEvent(pending, EventStatus.NOT_SENT);
     await room.addLiveEvents([new MatrixEvent(text('$barrier', 'Write barrier', 103))], {
@@ -108,9 +115,11 @@ it('keeps a cached reaction until its pending redaction is confirmed', async () 
     await enqueueCacheWork(sessionId, 'write', async () => {});
     expect.soft(isAllThreadsEventRemoved(sessionId, roomId, '$reaction')).toBe(false);
     expect.soft(await load('$reaction')).toEqual(cached);
-    const confirmed = redaction('$confirmed', '$reaction', '@peer:example.org', 104);
+    const confirmed = redaction('$confirmed', '$reaction', author, 104);
+    confirmed.setUnsigned({ transaction_id: 'withdraw' });
     await room.addLiveEvents([confirmed], { addToState: false });
     mx.emit(ClientEvent.Event, confirmed);
+    expect(pending.status).toBeNull();
     await vi.waitFor(async () => {
       expect(await load('$confirmed')).toBeDefined();
       expect((await load('$reaction'))?.content?.['m.relates_to']).toBeUndefined();

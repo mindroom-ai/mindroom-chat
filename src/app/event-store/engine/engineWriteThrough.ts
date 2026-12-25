@@ -187,8 +187,6 @@ export const createEngineWriteThrough = (
   };
 
   const handleRedactionLive = (event: MatrixEvent, room: Room, meta: EngineLiveEventMeta) => {
-    if (event.status) return; // A pending redaction can fail without a cancellation.
-    const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const sdkThreadIdHint = meta.kind === 'redaction' ? meta.sdkThreadId : undefined;
     const cleanupPlan = planRedactionCacheCleanup({
       room,
@@ -199,6 +197,17 @@ export const createEngineWriteThrough = (
       sdkThreadIdHint,
     });
     if (!cleanupPlan) return;
+    // Use the plan's thread scope when available, and always scan the room's
+    // unfiltered timelineSet.
+    const candidateParentIds = collectRoomEventIds(room);
+    removeAggregatedReactionByEventId({
+      timelineSets: collectRedactionTimelineSets(room, cleanupPlan.threadCacheTargetId),
+      candidateParentIds,
+      redactedEventId: cleanupPlan.redactedEventId,
+    });
+
+    if (event.status) return; // Pending redactions only affect in-memory reactions.
+    const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const removed = new Set([cleanupPlan.redactedEventId]);
     recordAllThreadsRemovals(lease, removed);
     forgetRedactedThreadSummaries(sessionId, room.roomId, removed);
@@ -213,7 +222,7 @@ export const createEngineWriteThrough = (
       );
     }
 
-    // Reaction record + aggregation scrub. Two dispatch paths:
+    // Reaction cache cleanup has two paths:
     //   (a) Plan already gave us the thread scope → keyed thread delete,
     //       then persist the redaction tombstone to that scope.
     //   (b) Plan could not attribute → walk the cache by event id,
@@ -221,15 +230,6 @@ export const createEngineWriteThrough = (
     //       cache-derived attribution, layer 1), and persist the
     //       redaction tombstone to each. If the walker returned no
     //       scopes, fall through to room-scope persist.
-    // Aggregation scrub uses the plan's thread scope (undefined ok —
-    // the room's unfiltered timelineSet is still scanned).
-    const candidateParentIds = collectRoomEventIds(room);
-    removeAggregatedReactionByEventId({
-      timelineSets: collectRedactionTimelineSets(room, cleanupPlan.threadCacheTargetId),
-      candidateParentIds,
-      redactedEventId: cleanupPlan.redactedEventId,
-    });
-
     if (cleanupPlan.deleteRecords && !cleanupPlan.threadCacheTargetId) {
       // Layer 1: cache-derived attribution.
       void deleteThreadEventFromCacheByEventId(sessionId, room.roomId, cleanupPlan.redactedEventId)
