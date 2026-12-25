@@ -20,6 +20,13 @@ const me = '@reader:example.org';
 const bot = '@mindroom_helper:example.org';
 const old = '@old:example.org';
 const id = '!room:example.org';
+const refreshCall = [
+  'GET',
+  `/rooms/${encodeURIComponent(id)}/members`,
+  {},
+  undefined,
+  { localTimeoutMs: 30_000 },
+];
 const member = (user: string, membership = 'join') => ({
   room_id: id,
   event_id: `$${user}${membership}`,
@@ -29,10 +36,11 @@ const member = (user: string, membership = 'join') => ({
   origin_server_ts: 1,
   content: { membership, displayname: membership === 'join' ? 'Ari' : undefined },
 });
-const setup = async (store: MemoryStore = new MemoryStore()) => {
+const setup = async (store: MemoryStore = new MemoryStore(), fetchFn?: typeof fetch) => {
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: me,
+    fetchFn,
     store,
     timelineSupport: true,
   });
@@ -45,7 +53,7 @@ const setup = async (store: MemoryStore = new MemoryStore()) => {
   await startClient(mx);
   mx.clientRunning = true;
   clients.push(mx);
-  return { mx, room, request: vi.spyOn(mx, 'members') };
+  return { mx, room, request: vi.spyOn(mx.http, 'authedRequest') };
 };
 
 const clients: ReturnType<typeof createClient>[] = [];
@@ -89,13 +97,13 @@ describe('lazy member snapshots', () => {
       expect(request).not.toHaveBeenCalled();
       if (use === 'watch') {
         const stop = watchMemberList(room);
-        await vi.waitFor(() => expect(request.mock.calls).toEqual([[id]]));
+        await vi.waitFor(() => expect(request.mock.calls).toEqual([refreshCall]));
         stop();
       } else {
         await expect(
           discoverHttpPeer(mx, { scope: 'room', roomId: id }, new AbortController().signal)
         ).rejects.toThrow('No trusted MindRoom Matrix HTTP peer');
-        expect(request.mock.calls).toEqual([[id]]);
+        expect(request.mock.calls).toEqual([refreshCall]);
       }
     }
   );
@@ -119,7 +127,7 @@ describe('lazy member snapshots', () => {
           ? getModelController(mx).subscribe(room, undefined, () => undefined)
           : getCommandCatalogController(mx).subscribe(room, () => undefined);
       try {
-        await vi.waitFor(() => expect(request.mock.calls).toEqual([[id]]));
+        await vi.waitFor(() => expect(request.mock.calls).toEqual([refreshCall]));
       } finally {
         stop();
         disposeModelController(mx);
@@ -165,7 +173,7 @@ describe('lazy member snapshots', () => {
       await vi.waitFor(() =>
         expect(room.getJoinedMembers().map((m) => m.userId)).toEqual([me, bot])
       );
-      expect(request.mock.calls).toEqual([[id]]);
+      expect(request.mock.calls).toEqual([refreshCall]);
     }
   });
 
@@ -180,7 +188,7 @@ describe('lazy member snapshots', () => {
         .map((m) => m.userId)
     );
     await waitFor(() => expect(list.result.current).toEqual([me, old]));
-    expect(request.mock.calls).toEqual([[id]]);
+    expect(request.mock.calls).toEqual([refreshCall]);
     const settled = renderHook(() => useMemberListSettled(room));
     expect(settled.result.current).toBe(true);
     await act(async () => first.respond({ chunk: [member(old, 'leave'), member(bot)] }));
@@ -188,7 +196,7 @@ describe('lazy member snapshots', () => {
     await act(async () => room.resetLiveTimeline('before', 'after'));
     expect(list.result.current).toEqual([me]);
     expect(settled.result.current).toBe(true);
-    expect(request.mock.calls).toEqual([[id], [id]]);
+    expect(request.mock.calls).toEqual([refreshCall, refreshCall]);
     list.unmount();
     settled.unmount();
     await act(async () => room.resetLiveTimeline('before', 'after'));
@@ -197,6 +205,38 @@ describe('lazy member snapshots', () => {
     const onlySettled = renderHook(() => useMemberListSettled(room));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     onlySettled.unmount();
+  });
+
+  it('aborts a hung refresh at 30 seconds and repairs the list after backoff', async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      .mockResolvedValue(Response.json({ chunk: [member(bot)] }));
+    const { mx, room, request } = await setup(undefined, fetchFn);
+    request.mockRestore();
+    await mx.store.setOutOfBandMembers(id, []);
+    await room.loadMembersIfNeeded();
+    vi.useFakeTimers();
+    try {
+      refreshStaleMembers(room);
+      await vi.advanceTimersByTimeAsync(29_999);
+      const [url, init] = fetchFn.mock.calls[0]!;
+      expect(init?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(init?.signal?.aborted).toBe(true);
+      expect(String(url)).toBe(
+        `https://example.org/_matrix/client/v3/rooms/${encodeURIComponent(id)}/members`
+      );
+      refreshStaleMembers(room);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetchFn).toHaveBeenCalledOnce();
+      refreshStaleMembers(room);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(room.getMember(bot)?.membership).toBe('join');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('backs off even when a gap lands during a failed refresh', async () => {
@@ -331,7 +371,7 @@ describe('lazy member snapshots', () => {
     await vi.waitFor(() => expect(room.getJoinedMemberCount()).toBe(1));
     expect(room.getMember(old)?.membership).toBe('leave');
     expect(room.getMember(me)?.name).toBe('Ari');
-    expect(request).toHaveBeenLastCalledWith(id);
+    expect(request).toHaveBeenLastCalledWith(...refreshCall);
   });
 
   it.each(['leave', 'stop'])(

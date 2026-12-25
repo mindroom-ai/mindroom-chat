@@ -1,8 +1,10 @@
-import { ClientEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { ClientEvent, Method, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import type { IStateEventWithRoomId, MatrixClient, Room } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import { isClientClosed } from './closeClient';
 
+const REFRESH_TIMEOUT_MS = 30_000;
+type Members = { chunk: IStateEventWithRoomId[] };
 const readers = new WeakMap<Room, number>();
 const onUse = new WeakMap<Room, () => void>();
 
@@ -22,7 +24,9 @@ const joined = (room: Room) =>
 const refreshMembers = async (room: Room) => {
   const { client, roomId } = room;
   const before = new Map(room.getMembers().map((m) => [m.userId, m.events.member]));
-  const { chunk } = await client.members(roomId);
+  const path = `/rooms/${encodeURIComponent(roomId)}/members`;
+  const opts = { localTimeoutMs: REFRESH_TIMEOUT_MS };
+  const { chunk } = await client.http.authedRequest<Members>(Method.Get, path, {}, undefined, opts);
   if (!joined(room) || !room.membersLoaded()) return;
   if (!chunk) throw new Error('Missing members');
   const changes = chunk.filter((e) => {
@@ -56,7 +60,7 @@ const install = (room: Room) => {
     running = true;
     void refreshMembers(room)
       .catch(() => {
-        retryAt = Date.now() + 30_000;
+        retryAt = Date.now() + REFRESH_TIMEOUT_MS;
         stale = true;
       })
       .finally(() => {
