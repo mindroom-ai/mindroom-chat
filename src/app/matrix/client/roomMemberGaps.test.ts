@@ -5,7 +5,14 @@ import { useRoomMembers } from '../hooks/useRoomMembers';
 import { useMemberListSettled } from '../hooks/useMemberListSettled';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
-import { ClientEvent, createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getCommandCatalogController } from '../../composer/commands/commandCatalogController';
 import { matrixInstallation } from '../../computer/useRoomMindroomServer';
@@ -259,8 +266,23 @@ describe('lazy member snapshots', () => {
     expect(request).toHaveBeenCalledOnce();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     refreshStaleMembers(room);
-    await Promise.resolve();
-    expect(request).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  });
+
+  it('waits for later cached members when the first member triggers a gap refresh', async () => {
+    const { mx, room, request } = await setup();
+    const saved = pending();
+    vi.spyOn(mx.store, 'getOutOfBandMembers').mockReturnValueOnce(
+      saved.promise.then(({ chunk }) => chunk ?? null)
+    );
+    request.mockResolvedValue({ chunk: [member(bot), member(old, 'leave')] });
+    const loading = room.loadMembersIfNeeded();
+    room.resetLiveTimeline('before', 'after');
+    room.once(RoomStateEvent.Members, () => refreshStaleMembers(room));
+    saved.respond({ chunk: [member(bot), member(old)] });
+    await expect(loading).resolves.toBe(false);
+    await vi.waitFor(() => expect(room.getMember(old)?.membership).toBe('leave'));
+    expect(request.mock.calls).toEqual([refreshCall]);
   });
 
   it('finishes an SDK load across a gap, then refreshes it', async () => {
@@ -296,8 +318,7 @@ describe('lazy member snapshots', () => {
     expect(request).toHaveBeenCalledTimes(2);
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     refreshStaleMembers(room);
-    await Promise.resolve();
-    expect(request).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     stop();
   });
 

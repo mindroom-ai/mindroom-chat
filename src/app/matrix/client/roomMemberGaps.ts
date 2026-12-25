@@ -23,6 +23,9 @@ const joined = (room: Room) =>
 // public room's former members don't all become RoomMembers.
 const refreshMembers = async (room: Room) => {
   const { client, roomId } = room;
+  // The SDK reports loaded before emitting the first cached member, not after the last.
+  await room.loadMembersIfNeeded();
+  if (!joined(room) || !room.membersLoaded()) return;
   const before = new Map(room.getMembers().map((m) => [m.userId, m.events.member]));
   const path = `/rooms/${encodeURIComponent(roomId)}/members`;
   const opts = { localTimeoutMs: REFRESH_TIMEOUT_MS };
