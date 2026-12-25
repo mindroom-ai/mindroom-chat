@@ -112,15 +112,7 @@ export async function projectRecallBatch(
     const event = contentEvent(id);
     const message =
       event &&
-      projectRecallMessage(
-        room,
-        event,
-        editsFor(id),
-        ignored,
-        mx,
-        readSidecar,
-        editSources?.admitted
-      );
+      projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar, editSources);
     // A page can contain many large downloaded sidecars. Read them one at a time.
     // eslint-disable-next-line no-await-in-loop
     const document = message instanceof Promise ? await message : message;
@@ -132,15 +124,7 @@ export async function projectRecallBatch(
       const winnerEdit = winners.get(id)?.replacingEventId;
       const edits = editsFor(noticeId);
       if (winnerEdit && events.has(winnerEdit)) edits.push(events.get(winnerEdit)!);
-      const title = projectRecallTitle(
-        room,
-        event,
-        notice,
-        edits,
-        ignored,
-        mx,
-        editSources?.admitted
-      );
+      const title = projectRecallTitle(room, event, notice, edits, ignored, mx, editSources);
       return title ? [title] : [];
     });
     // The title owner can know about a revision whose notice is not downloaded. A cache

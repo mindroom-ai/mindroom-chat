@@ -200,7 +200,11 @@ export function startRecallHistory(
   };
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
-    const editSources: RecallBatchEditSources = { admitted: new Set(), bundledEdits: new Map() };
+    const editSources: RecallBatchEditSources = {
+      admitted: new Set(),
+      redacted: new Set(),
+      bundledEdits: new Map(),
+    };
     const load = async (needed: string[]) =>
       scan.sources.adapt(needed, await scan.sources.read(needed), editSources);
     const initial = await load(ids);

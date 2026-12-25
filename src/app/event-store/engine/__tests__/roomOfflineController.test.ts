@@ -1,4 +1,4 @@
-import { filterRecallObservations } from '../../cache/recallRepository';
+import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { EventEmitter } from 'node:events';

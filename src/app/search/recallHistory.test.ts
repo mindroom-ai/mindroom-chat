@@ -74,8 +74,8 @@ const setup = (...roomIds: string[]) => {
   );
   vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
   vi.spyOn(repository, 'bindRecallAccess').mockResolvedValue('fixture-grant');
-  vi.spyOn(recallRepository, 'filterRecallObservations').mockImplementation(
-    async (_session, _room, _generation, ids) => new Set(ids)
+  vi.spyOn(recallRepository, 'readExactRecallEvidence').mockImplementation(
+    async (_session, _room, ids) => ({ admitted: new Set(ids), redacted: new Set() })
   );
   return { mx, rooms };
 };
@@ -86,7 +86,7 @@ const coldRoom = (roomId: string) => {
     rooms: [room],
   } = setup(roomId);
   vi.mocked(repository.bindRecallAccess).mockRestore();
-  vi.mocked(recallRepository.filterRecallObservations).mockRestore();
+  vi.mocked(recallRepository.readExactRecallEvidence).mockRestore();
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   room!.currentState.setStateEvents([
@@ -603,9 +603,11 @@ it.each([
     const standalone = scenario === 'standalone' || scenario === 'unreceipted standalone';
     let editReceipted = scenario !== 'unreceipted standalone';
     if (!missingBundle) {
-      vi.mocked(recallRepository.filterRecallObservations).mockImplementation(
-        async (_session, _room, _generation, ids) =>
-          new Set(ids.filter((id) => id !== wire.event_id || editReceipted))
+      vi.mocked(recallRepository.readExactRecallEvidence).mockImplementation(
+        async (_session, _room, ids) => ({
+          admitted: new Set(ids.filter((id) => id !== wire.event_id || editReceipted)),
+          redacted: new Set(),
+        })
       );
     }
     await room.addLiveEvents(standalone ? [liveParent, liveEdit] : [liveParent], {

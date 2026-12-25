@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { filterRecallObservations } from './__tests__/recallObservations';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
@@ -15,12 +16,7 @@ import {
   readRoomOfflineProgress,
   updateRoomOfflineProgress,
 } from './cacheStoreMeta';
-import {
-  filterRecallObservations,
-  readRecallVectorBlock,
-  recallRawEvidence,
-  writeRecallVectors,
-} from '../recallRepository';
+import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';
 import { purgeRecallVectors } from './cacheStoreRecall';
 import { __setCacheStoreByteBudgetForTests } from './cacheStoreSchema';
 import {

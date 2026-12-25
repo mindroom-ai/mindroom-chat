@@ -1,3 +1,4 @@
+import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import {
   createClient,
@@ -13,7 +14,6 @@ import { putLegacyRows } from '../../cache/db/__tests__/legacyRows';
 import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreEvents';
 import {
-  filterRecallObservations,
   readRecallReplacementPages,
   readRecallVectorBlock,
   recallRawEvidence,

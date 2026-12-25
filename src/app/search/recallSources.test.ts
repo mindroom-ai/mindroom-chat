@@ -494,15 +494,10 @@ it('keeps the fully downloaded current revision of an ordinary edited sidecar', 
     return { msgtype: 'm.text', body: 'The fully downloaded edit' };
   });
   expect(
-    projectRecallMessage(
-      room,
-      original,
-      [replacement],
-      new Set(),
-      client,
-      read,
-      new Set(['$reply'])
-    )
+    projectRecallMessage(room, original, [replacement], new Set(), client, read, {
+      admitted: new Set(['$reply']),
+      redacted: new Set(),
+    })
   ).toBeUndefined();
   expect(read).not.toHaveBeenCalled();
   const result = await projectRecallMessage(
@@ -512,7 +507,7 @@ it('keeps the fully downloaded current revision of an ordinary edited sidecar', 
     new Set(),
     client,
     read,
-    new Set(['$reply', '$edit'])
+    { admitted: new Set(['$reply', '$edit']), redacted: new Set() }
   );
   expect(result).toMatchObject({ text: 'The fully downloaded edit', revision: '$edit' });
 });

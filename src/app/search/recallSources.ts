@@ -200,13 +200,16 @@ const mediaCaption = (content: Record<string, unknown>) =>
     ? getMediaCaption(content)
     : undefined;
 
+type RecallEditEvidence = { admitted: ReadonlySet<string>; redacted: ReadonlySet<string> };
+
 const resolveRecallEdits = (
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
   mx?: MatrixClient,
-  admitted?: ReadonlySet<string>
+  evidence?: RecallEditEvidence
 ) => {
+  const admitted = evidence?.admitted;
   const candidates = [
     ...edits,
     event.replacingEvent(),
@@ -218,6 +221,7 @@ const resolveRecallEdits = (
       !!edit &&
       !!id &&
       !edit.status &&
+      !evidence?.redacted.has(id) &&
       !isKnownRedactedEventId(room, id) &&
       edit.getRoomId() === room.roomId
     );
@@ -261,7 +265,7 @@ export function projectRecallMessage(
   ignored: Set<string>,
   mx: MatrixClient | undefined,
   readSidecar?: RecallSidecarReader,
-  admitted?: ReadonlySet<string>
+  evidence?: RecallEditEvidence
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined;
 export function projectRecallMessage(
   room: Room,
@@ -270,7 +274,7 @@ export function projectRecallMessage(
   ignored: Set<string>,
   mx?: MatrixClient,
   readSidecar?: RecallSidecarReader,
-  admitted?: ReadonlySet<string>
+  evidence?: RecallEditEvidence
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined {
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
@@ -283,7 +287,7 @@ export function projectRecallMessage(
     readAgentNotice(original, event.getTs())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, event, edits, mx, admitted);
+  const resolved = resolveRecallEdits(room, event, edits, mx, evidence);
   if (!resolved) return undefined;
   const { shown, content: effective } = resolved;
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
@@ -342,7 +346,7 @@ export function projectRecallTitle(
   edits: MatrixEvent[],
   ignored: Set<string>,
   mx?: MatrixClient,
-  admitted?: ReadonlySet<string>
+  evidence?: RecallEditEvidence
 ) {
   if (
     !readable(root, room, ignored) ||
@@ -352,7 +356,7 @@ export function projectRecallTitle(
     !isThreadSummaryContent(notice.getOriginalContent())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, notice, edits, mx, admitted);
+  const resolved = resolveRecallEdits(room, notice, edits, mx, evidence);
   if (!resolved) return undefined;
   const { shown, content } = resolved;
   if (proseMode(content) !== 'ordinary' || !isThreadSummaryContent(content)) return undefined;

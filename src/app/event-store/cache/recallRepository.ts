@@ -9,7 +9,6 @@ import {
 } from './db/cacheStoreDb';
 import {
   accessForGeneration,
-  openRecallAccessStore,
   RECALL_ACCESS_SCOPE,
   recallReceiptScope,
 } from './db/cacheStoreRecallAccess';
@@ -108,20 +107,6 @@ setHistoryCacheChangePublisher((message) => {
 
 export type { CachedRecallVector };
 
-/** Admit only IDs verified for the current generation, including across tabs. */
-export async function filterRecallObservations(
-  sessionId: string,
-  roomId: string,
-  generation: string | null,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  if (!generation || !ids.length) return new Set();
-  const meta = (await openRecallAccessStore(sessionId))
-    .transaction(META_STORE)
-    .objectStore(META_STORE);
-  return readRecallReceipts(meta, roomId, generation, ids);
-}
-
 async function readRecallReceipts(
   meta: IDBObjectStore,
   roomId: string,
@@ -150,8 +135,9 @@ export async function readExactRecallEvidence(
   sessionId: string,
   roomId: string,
   ids: readonly string[],
-  generation?: string
+  generation?: string | null
 ) {
+  if (!ids.length) return { admitted: new Set<string>(), redacted: new Set<string>() };
   const db = await openCacheStore(sessionId, false);
   if (!db) return;
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
@@ -161,7 +147,10 @@ export async function readExactRecallEvidence(
       loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
     ),
   ]);
-  return { admitted, redacted };
+  return {
+    admitted: redacted.size ? new Set([...admitted].filter((id) => !redacted.has(id))) : admitted,
+    redacted,
+  };
 }
 
 /** Only this target's candidate keys, newest first. The rows still need validation. */

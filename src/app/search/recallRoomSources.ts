@@ -1,4 +1,4 @@
-import { filterRecallObservations } from '../event-store/cache/recallRepository';
+import { readExactRecallEvidence } from '../event-store/cache/recallRepository';
 import {
   EventType,
   MatrixEvent,
@@ -87,6 +87,7 @@ function watchDecryptions(
 
 export type RecallBatchEditSources = {
   admitted: Set<string>;
+  redacted: Set<string>;
   bundledEdits: Map<string, MatrixEvent>;
 };
 
@@ -131,15 +132,18 @@ export const createRecallRoomSources = (
   };
   const decryptions = watchDecryptions(mx, current, onDecrypted, liveParent);
   let generation: string | null | undefined;
-  const admit = (ids: readonly string[]) =>
-    filterRecallObservations(sessionId, roomId, generation ?? null, ids);
+  const evidence = async (ids: readonly string[]) => {
+    const proof = await readExactRecallEvidence(sessionId, roomId, ids, generation);
+    if (!proof) throw new Error('History cache unavailable');
+    return proof;
+  };
   const bundleId = (event?: Partial<IEvent>) => event && getSameSenderBundledEdit(event)?.event_id;
   return {
     membershipCurrent: () => memberId === recallMembership(mx, room)?.getId(),
     bind: async () => {
       if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
     },
-    admit,
+    admit: async (ids: readonly string[]) => (await evidence(ids)).admitted,
     complete: async () =>
       (await readRoomHistoryCoverage(sessionId, roomId, generation)).recallComplete,
     read: (ids: string[]) =>
@@ -147,7 +151,7 @@ export const createRecallRoomSources = (
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      { admitted, bundledEdits }: RecallBatchEditSources
+      { admitted, redacted, bundledEdits }: RecallBatchEditSources
     ) => {
       const rows = ids.map((id) => {
         const durable = raw.get(id);
@@ -158,7 +162,7 @@ export const createRecallRoomSources = (
           locked && durable?.type !== EventType.RoomMessageEncrypted ? live.event : durable;
         return { id, durable, live, locked, wire };
       });
-      const receipts = await admit(
+      const { admitted: receipts, redacted: tombstones } = await evidence(
         rows.flatMap(({ id, wire, live }) =>
           [
             id,
@@ -170,10 +174,12 @@ export const createRecallRoomSources = (
         )
       );
       receipts.forEach((id) => admitted.add(id));
+      tombstones.forEach((id) => redacted.add(id));
       const events = new Map<string, MatrixEvent>();
       await Promise.all(
         rows.map(async ({ id, durable, live, locked, wire }) => {
           if (
+            redacted.has(id) ||
             removed.has(id) ||
             isKnownRedactedEventId(room, id) ||
             durable?.unsigned?.redacted_because ||
@@ -194,7 +200,7 @@ export const createRecallRoomSources = (
           const editId =
             bundled?.type === EventType.RoomMessageEncrypted ? bundled.event_id : undefined;
           const available = (editId: string) =>
-            !removed.has(editId) && !isKnownRedactedEventId(room, editId);
+            !redacted.has(editId) && !removed.has(editId) && !isKnownRedactedEventId(room, editId);
           const allowed = () => editId && receipts.has(editId) && available(editId);
           const replaces = (edit: MatrixEvent) =>
             edit.getRoomId() === roomId &&
