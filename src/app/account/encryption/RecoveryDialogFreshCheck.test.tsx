@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hasServerEncryptionSetup } from '../devices/serverEncryptionSetup';
-import { recoveryDialogAtom } from './recoveryDialog';
+import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { RecoveryDialogRenderer } from './RecoveryDialogRenderer';
 import { setUpRecovery } from './recoveryPassword';
 
@@ -14,7 +14,9 @@ vi.mock('./recoveryState', () => ({ useRecoveryState: () => ({ kind: 'none' }) }
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock('../devices/serverEncryptionSetup', () => ({ hasServerEncryptionSetup: vi.fn() }));
+vi.mock('../devices/serverEncryptionSetup', () => ({
+  hasServerEncryptionSetup: vi.fn(),
+}));
 vi.mock('./recoveryPassword', async (importActual) => ({
   ...(await importActual<typeof import('./recoveryPassword')>()),
   setUpRecovery: vi.fn(),

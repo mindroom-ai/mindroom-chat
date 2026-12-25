@@ -4,7 +4,7 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
-import { recoveryDialogAtom } from '../encryption/recoveryDialog';
+import { recoveryDialogAtom } from '../../navigation/recoveryDialog';
 import { useRecoveryState, type RecoveryState } from '../encryption/recoveryState';
 import { useOwnDeviceTrust } from './useOwnDeviceTrust';
 import { UnverifiedDeviceCard } from './UnverifiedDeviceCard';
