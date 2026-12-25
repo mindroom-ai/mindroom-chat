@@ -665,14 +665,16 @@ describe('thread session opening', () => {
       const route = { roomId: runtime.room.roomId, threadId: '$a', eventId: '$reply' };
       const view = renderOpen(runtime, route);
       const { targets } = view.session;
-      if (changed === 'handled') focus = { eventId: '$reply' };
-      if (changed === 'new-jump') {
+      if (changed === 'handled' || changed === 'new-jump' || changed === 'reader') {
         act(() => {
-          targets.queue({ threadId: '$a', eventId: '$next', highlight: true });
-          targets.complete(targets.getPending()!.requestId, true);
+          targets.queue({ threadId: '$a', eventId: '$reply', highlight: true });
+          if (changed === 'new-jump')
+            targets.queue({ threadId: '$a', eventId: '$next', highlight: true });
+          if (changed === 'handled') focus = { eventId: '$reply' };
+          if (changed === 'reader') gesture += 1;
+          targets.complete(targets.getPending()!.requestId, changed !== 'reader');
         });
       }
-      if (changed === 'reader') gesture += 1;
       if (changed === 'route') view.rerender({ ...route, eventId: undefined });
       if (changed === 'unmounted') view.unmount();
       const snapshot =
@@ -687,11 +689,12 @@ describe('thread session opening', () => {
     }
   );
 
-  it.each(['saved', 'later-cache-gesture', 'later-sdk-gesture', 'older-saved'] as const)(
+  it.each(['saved', 'cache-gesture', 'sdk-gesture', 'older-saved', 'new-jump'] as const)(
     'retargets a mounted thread after a prior gesture (%s)',
     async (mode) => {
       const fixture = openFixture();
       const { room } = fixture.runtime;
+      const olderSaved = mode === 'older-saved' || mode === 'new-jump';
       vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
       const cache = deferred<ReturnType<typeof fixture.cache>>();
       const context = deferred<EventTimeline>();
@@ -705,8 +708,15 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       gesture += 1;
       vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
-      if (mode === 'older-saved') {
+      if (olderSaved) {
         fixture.thread.events = [];
+        const timelines = new EventTimelineSet(room, { timelineSupport: true });
+        fixture.thread.getUnfilteredTimelineSet = () => timelines;
+        const contextTimeline = timelines.addTimeline();
+        timelines.addEventsToTimeline([fixture.reply], true, false, contextTimeline, null);
+        expect(timelines.findEventById('$reply')).toBe(fixture.reply);
+        expect(timelines.getLiveTimeline().getEvents()).toEqual([]);
+        expect(contextTimeline.getNeighbouringTimeline(Direction.Forward)).toBeNull();
         const { mx, sessionId = 'session' } = runtime;
         vi.spyOn(mx, 'getUserId').mockReturnValue(room.myUserId);
         mx.store.storeRoom(room);
@@ -732,43 +742,51 @@ describe('thread session opening', () => {
         fixture.getThread.mockReturnValue(null);
         vi.mocked(room.findEventById).mockReturnValue(undefined);
       }
-      const offline =
-        mode === 'older-saved'
-          ? vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-          : undefined;
+      const offline = olderSaved
+        ? vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+        : undefined;
       try {
         fixture.context.mockClear().mockReturnValueOnce(context.promise);
         view.rerender({ ...route, eventId: '$reply' });
         await act(async () => undefined);
-        if (mode === 'older-saved') expect(fixture.context).not.toHaveBeenCalled();
+        if (olderSaved) expect(fixture.context).not.toHaveBeenCalled();
         else expect(fixture.context).toHaveBeenCalled();
         const { targets } = view.session;
-        if (mode.startsWith('later-')) gesture += 1;
-        if (mode === 'later-sdk-gesture') {
+        if (mode.endsWith('-gesture')) gesture += 1;
+        if (mode === 'sdk-gesture') {
           fixture.rendered.set('$reply', fixture.reply);
           await act(async () => context.resolve(fixture.timeline));
-        } else if (mode !== 'older-saved') {
+        } else if (!olderSaved) {
           await act(async () => context.reject(new Error('offline')));
         }
-        // An SDK lookup that had no row must not burn the single jump before storage arrives.
         expect(targets.getPending()).toBeUndefined();
-        await act(async () =>
-          cache.resolve(mode === 'older-saved' ? cachedSnapshot(fixture.root, []) : fixture.cache())
-        );
-        if (mode === 'older-saved') {
-          await vi.waitFor(async () => {
-            await act(async () => undefined);
-            expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
-          });
+        if (olderSaved) {
+          // The route controller gets the already indexed context and queues before storage.
+          act(() => targets.queue({ threadId: '$a', eventId: '$reply', highlight: true }));
+          if (mode === 'new-jump')
+            act(() => targets.queue({ threadId: '$a', eventId: '$next', highlight: true }));
         }
-        if (mode.startsWith('later-')) {
+        const pending = targets.getPending();
+        await act(async () =>
+          cache.resolve(olderSaved ? cachedSnapshot(fixture.root, []) : fixture.cache())
+        );
+        if (mode === 'new-jump') {
+          expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+          expect(loadCachedEventsAcrossRoomScopes).not.toHaveBeenCalled();
+          expect(view.session.snapshot.open.detachedTarget).toBeUndefined();
+          expect(targets.getPending()).toBe(pending);
+          expect(pending?.eventId).toBe('$next');
+        } else if (mode.endsWith('-gesture')) {
           expect(targets.getPending()).toBeUndefined();
         } else {
-          expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
-          if (mode === 'older-saved') {
-            expect(view.session.snapshot.open.detachedTarget?.getId()).toBe('$reply');
+          if (olderSaved) {
+            await vi.waitFor(async () => {
+              await act(async () => undefined);
+              expect(view.session.snapshot.open.detachedTarget).toBe(fixture.reply);
+            });
             expect(fixture.rendered.has('$reply')).toBe(false);
           }
+          expect(targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
         }
       } finally {
         offline?.mockRestore();

@@ -255,6 +255,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         }
       | undefined;
     let nextRequestId = 0;
+    let lastQueuedEventId: string | undefined;
     let editResetEpoch = 0;
     const readPending = () => (pending?.route === routeRef.current ? pending : undefined);
     const targets: ThreadTargetCommands = {
@@ -262,6 +263,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       queue: ({ onScroll, ...input }) => {
         const previous = readPending();
         if (previous?.target.restoreOffset !== undefined) previous.onScroll?.(false);
+        lastQueuedEventId = input.eventId;
         pending = {
           route: routeRef.current,
           target: { ...input, requestId: ++nextRequestId, attempts: 0 },
@@ -603,7 +605,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const isCurrentTarget = () => isCurrentThreadOpen() && routeRef.current === openRoute;
         const targetSession = createThreadOpenTargetSession({
           canQueueTarget: () =>
-            nextRequestId === initialRequest &&
+            // Route lookup can queue this reply before it has a row in the linked window.
+            (nextRequestId === initialRequest || lastQueuedEventId === eventId) &&
             runtime.readFocusToken?.() === initialFocus &&
             runtime.readGestureGeneration?.() === initialGesture,
           eventId,

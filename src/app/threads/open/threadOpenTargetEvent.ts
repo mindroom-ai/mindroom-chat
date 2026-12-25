@@ -68,8 +68,12 @@ export const createThreadOpenTargetSession = ({
   const lease = sessionId ? captureCacheStoreWriteLease(sessionId, room.roomId) : undefined;
   const leased = () => !lease || isCacheStoreWriteLeaseCurrent(lease);
   const canQueue = () => isCurrentThreadOpen() && canQueueTarget();
+  let queued = false;
   const queue = (id: string) => {
-    if (canQueue()) targets.queue({ threadId, eventId: id, highlight: true });
+    // Cache and SDK settlement can both request the jump before focus changes.
+    if (queued || !canQueue()) return;
+    queued = true;
+    targets.queue({ threadId, eventId: id, highlight: true });
   };
   let releaseTarget: (() => void) | undefined;
   let unwatch: (() => void) | undefined;
