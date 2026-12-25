@@ -60,9 +60,9 @@ describe('createThreadOpenTargetSession', () => {
     const pending = vi.fn();
     const mx = { getEventTimeline: vi.fn() };
 
-    await expect(
-      createThreadOpenTargetSession({
-        eventId: undefined,
+    for (const eventId of [undefined, '$root']) {
+      await createThreadOpenTargetSession({
+        eventId,
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
@@ -71,22 +71,8 @@ describe('createThreadOpenTargetSession', () => {
         targets: { queue: pending } as never,
         showDetachedTarget: vi.fn(),
         threadId: '$root',
-      }).load()
-    ).resolves.toBe(false);
-
-    await expect(
-      createThreadOpenTargetSession({
-        eventId: '$root',
-        notifyEventsChanged: vi.fn(),
-        isCurrentThreadOpen: () => true,
-        mx: mx as never,
-        readRows: () => [],
-        room: room as never,
-        targets: { queue: pending } as never,
-        showDetachedTarget: vi.fn(),
-        threadId: '$root',
-      }).load()
-    ).resolves.toBe(false);
+      }).load();
+    }
 
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(pending).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import {
   ConnectionError,
+  EventStatus,
   MatrixError,
   RelationType,
   type IEvent,
@@ -111,12 +112,16 @@ export const createThreadOpenTargetSession = ({
     canShowTarget() && !room.findTimelineEventById(id) && !isLinkedTarget(id);
 
   const isVisibleTarget = (event: MatrixEvent) => {
+    const id = event.getId();
     const sender = event.getSender();
     return (
-      event.getId() === targetId &&
+      !!id &&
+      id === targetId &&
       event.getRoomId() === room.roomId &&
       event.getStateKey?.() === undefined &&
       event.threadRootId === threadId &&
+      event.status !== EventStatus.CANCELLED &&
+      !isKnownRedactedEventId(room, id) &&
       isVisibleThreadReplyEvent(event, room) &&
       (!sender || !mx.isUserIgnored(sender))
     );
@@ -129,7 +134,6 @@ export const createThreadOpenTargetSession = ({
       mx.getRoom(room.roomId) === room &&
       canShowTarget() &&
       !isLinkedTarget(id) &&
-      !isKnownRedactedEventId(room, id) &&
       isVisibleTarget(indexed)
     )
       return indexed;
@@ -278,16 +282,15 @@ export const createThreadOpenTargetSession = ({
     targetId && isCurrentThreadOpen() && navigator.onLine !== false
       ? (online ??= loadOnline(targetId))
       : false;
-  const load = async () => {
+  const load = async (requireOnlineLookup = false) => {
     const shown = await resolveOnline();
     if (
-      shown &&
       targetId &&
+      (!requireOnlineLookup || shown) &&
       (readRows().some(isVisibleTarget) ||
         (projection && !projection.hidden && isVisibleTarget(projection.event)))
     )
       queue(targetId, true);
-    return shown;
   };
 
   const recoverTarget = async (id: string, events: readonly MatrixEvent[]) => {

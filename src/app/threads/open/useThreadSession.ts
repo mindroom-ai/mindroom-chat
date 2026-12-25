@@ -734,7 +734,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) {
-              await targetSession.load();
+              await targetSession.load(true);
               return;
             }
             liveProgressed = true;
@@ -772,7 +772,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               timelineRevision: current.timelineRevision + 1,
             }));
             if (cacheOnly) {
-              await targetSession.load();
+              await targetSession.load(true);
               return;
             }
             if (shouldScrollToLatestOnOpen) {
@@ -793,6 +793,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
+            // Bootstrap may leave the reply visible even when its online lookup fails.
             if (eventId) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {

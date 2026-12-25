@@ -1513,6 +1513,89 @@ describe('thread session opening', () => {
     }
   );
 
+  it('queues a settled permalink jump for a cold /relations reply without an SDK thread', async () => {
+    const fixture = openFixture();
+    const { mx, room } = fixture.runtime;
+    fixture.root.setUnsigned({
+      'm.relations': { 'm.thread': { count: 1, latest_event: fixture.reply.event } },
+    });
+    fixture.getThread.mockReturnValue(null);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    vi.mocked(mx.fetchRelations).mockResolvedValue({ chunk: [fixture.reply.event as IEvent] });
+    const view = renderOpen(fixture.runtime, {
+      roomId: room.roomId,
+      threadId: '$a',
+      eventId: '$reply',
+    });
+
+    await act(async () => undefined);
+
+    expect(fixture.context).toHaveBeenCalledExactlyOnceWith(room.getUnfilteredTimelineSet(), '$a');
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
+    expect(room.getThread('$a')).toBeNull();
+    expect(fixture.rendered.get('$reply')?.getId()).toBe('$reply');
+    expect(view.session.snapshot.open.settled).toBe(true);
+    expect(view.session.targets.getPending()).toMatchObject({ eventId: '$reply', highlight: true });
+  });
+
+  it.each(['cold', 'saved'] as const)(
+    'queues a settled permalink jump when context links the reply before the root fails (%s)',
+    async (mode) => {
+      const fixture = openFixture();
+      const { mx, room } = fixture.runtime;
+      const threadTimelines = new EventTimelineSet(room, { timelineSupport: true });
+      const live = threadTimelines.getLiveTimeline();
+      const newest = threadReply(room.roomId, '$newest', 3);
+      threadTimelines.addEventsToTimeline([newest], true, false, live, null);
+      fixture.thread.events = live.getEvents();
+      fixture.thread.getUnfilteredTimelineSet = () => threadTimelines;
+      const context = deferred<EventTimeline>();
+      fixture.context.mockReturnValue(context.promise);
+      const fetchExact = vi.spyOn(mx, 'fetchRoomEvent');
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        mode === 'saved' ? fixture.cache(false) : undefined
+      );
+      let focus: { eventId: string } | undefined;
+      const view = renderOpen(
+        { ...fixture.runtime, readFocusToken: () => focus },
+        { roomId: room.roomId, threadId: '$a', eventId: '$reply' }
+      );
+      await act(async () => undefined);
+      expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
+      const { targets } = view.session;
+      const early = targets.getPending();
+      if (mode === 'saved') {
+        expect(early).toMatchObject({ eventId: '$reply', highlight: true });
+        act(() => {
+          focus = { eventId: '$reply' };
+          targets.complete(early!.requestId, true);
+        });
+      } else expect(early).toBeUndefined();
+
+      await act(async () => {
+        threadTimelines.addEventsToTimeline([fixture.reply], true, false, live, null);
+        fixture.rendered.set('$reply', fixture.reply);
+        context.reject(
+          new MatrixError(
+            { errcode: 'M_FORBIDDEN' },
+            403,
+            `https://example.org/_matrix/client/v3/rooms/${encodeURIComponent(room.roomId)}/event/%24a`
+          )
+        );
+      });
+
+      expect(live.getEvents()).toContain(fixture.reply);
+      expect(fetchExact).not.toHaveBeenCalled();
+      expect(view.session.snapshot.open.settled).toBe(true);
+      expect(targets.getPending()).toMatchObject({
+        eventId: '$reply',
+        highlight: true,
+        attempts: 0,
+      });
+      if (early) expect(targets.getPending()?.requestId).toBe(early.requestId + 1);
+    }
+  );
+
   it.each(['partial', 'error', 'complete'] as const)(
     'loads the target with %s cache hydration',
     async (mode) => {
