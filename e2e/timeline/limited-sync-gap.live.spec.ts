@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
 import {
   createDefaultThreadFilterState,
   createPrivateRoom,
@@ -21,8 +22,9 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
  * misses more than that while the room is open, while the page is in the background, while the
  * room is open and then reloads at once, while another room is open (three times, so the room
  * has three gaps), while the client is closed, and between leaving the room and joining it again
- * without an invite; each gap holds replies to an older thread and
- * five new threads. The reader then scrolls to the room's start; every message the server holds
+ * without an invite. One gap arrives in the same sync as the leave, before the reader rejoins.
+ * Each gap holds replies to an older thread and five new threads.
+ * The reader then scrolls to the room's start; every message the server holds
  * must show on the way, in the server's order, in the Classic, Threads and Compact views (the
  * older thread's replies in its thread, every thread as a Compact card), in Chromium and, when
  * the runner names it, in WebKit. Set LIMITED_SYNC_GAP_SHOTS=<directory> to save each view at its end.
@@ -250,13 +252,18 @@ const sendGap = async (fixture: Fixture, room: GapRoom, round: number) => {
 };
 
 /** Resolves once a /sync response marks the room's timeline as limited (a gap). */
-const waitForLimitedSync = (page: Page, roomId: string) =>
+const waitForLimitedSync = (page: Page, roomId: string, section: 'join' | 'leave' = 'join') =>
   page.waitForResponse(
     async (response) => {
       if (!response.url().includes('/sync?') || response.status() !== 200) return false;
       const data = (await response.json().catch(() => undefined)) as
-        { rooms?: { join?: Record<string, { timeline?: { limited?: boolean } }> } } | undefined;
-      return data?.rooms?.join?.[roomId]?.timeline?.limited === true;
+        | {
+            rooms?: Partial<
+              Record<typeof section, Record<string, { timeline?: { limited?: boolean } }>>
+            >;
+          }
+        | undefined;
+      return data?.rooms?.[section]?.[roomId]?.timeline?.limited === true;
     },
     { timeout: 120_000 }
   );
@@ -470,6 +477,22 @@ const checkShown = async (page: Page, viewMode: ViewMode, expected: string[], la
   // follow each thread's latest activity instead.
   if (viewMode === 'compact') return;
   const position = new Map(expected.map((id, index) => [id, index]));
+  // A small scroll correction can shift the visible rows without reordering them.
+  let oldestSeen = Infinity;
+  let glanceEnd = Infinity;
+  const reversals = orders.flatMap((order) => {
+    const positions = order.flatMap((id) => position.get(id) ?? []);
+    if (!positions.length) return [];
+    const first = Math.min(...positions);
+    if (first < oldestSeen) [oldestSeen, glanceEnd] = [first, Math.max(...positions)];
+    return first > glanceEnd &&
+      sentAt.get(expected[first] ?? '') !== sentAt.get(expected[glanceEnd] ?? '')
+      ? [[glanceEnd, first]]
+      : [];
+  });
+  expect(reversals, `${label}: scrolling back moved from an older message to a newer one`).toEqual(
+    []
+  );
   // Two messages sent in the same millisecond may show either way: the cache orders them by ID.
   const sorted = (ids: string[]) => {
     const known = ids.filter((id) => position.has(id));
@@ -514,15 +537,21 @@ const checkRoom = async (
   if (viewMode !== 'threaded') return;
   // The thread's replies the gap held show in the thread too.
   const replies = await listThreadReplies(fixture.sender.accessToken, room.roomId, room.rootId);
-  // The reader has scrolled to the room's start, where the thread's root shows its replies.
+  // Seeing every ID does not mean the virtual list is still at the room's start.
   const repliesButton = page.locator(`[data-thread-root-id="${room.rootId}"]`).first();
-  await repliesButton.scrollIntoViewIfNeeded();
+  const scroller = await findScroller(page, viewMode);
+  await expect(async () => {
+    await scroller.evaluate((view) => view.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(repliesButton, 'The thread root should show its replies at the top').toBeVisible({
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 60_000 });
   await repliesButton.click();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 60_000 });
   await checkShown(page, 'threaded', replies, `${label}-thread`);
 };
 
-type Scenario = 'open' | 'background' | 'reload' | 'elsewhere' | 'closed' | 'rejoined';
+type Scenario = 'open' | 'background' | 'reload' | 'elsewhere' | 'closed' | 'rejoined' | 'left';
 
 /** Signs in with the gap room open and waits until its newest message shows. */
 const openGapRoom = async (page: Page, fixture: Fixture, room: GapRoom, viewMode: ViewMode) => {
@@ -615,6 +644,34 @@ const runScenario = async (
     await joinRoom(homeserver, fixture.reader.accessToken, room.roomId);
     await limited;
     await showRoom(page, room.roomId);
+  } else if (scenario === 'left') {
+    // The same sync brings both the missed messages and the leave from another device.
+    await openClient(page, fixture, room.roomId, viewMode);
+    const newestBeforeGap = (await listRoomMessages(fixture.sender.accessToken, room.roomId)).at(
+      -1
+    );
+    expect(newestBeforeGap).toBeDefined();
+    await expect
+      .poll(() => readRoomEventCacheEventIds(page, room.roomId), { timeout: 75_000 })
+      .toContain(newestBeforeGap);
+    const roomRow = page
+      .getByRole('navigation', { name: 'Home', exact: true })
+      .locator(`[data-room-id="${room.roomId}"]`);
+    await expect(roomRow).toBeVisible({ timeout: 60_000 });
+    await context.setOffline(true);
+    await sendGap(fixture, room, 1);
+    await leaveRoom(fixture.reader.accessToken, room.roomId);
+    const left = waitForLimitedSync(page, room.roomId, 'leave');
+    await context.setOffline(false);
+    await left;
+    await expect(roomRow).toHaveCount(0, { timeout: 60_000 });
+
+    const rejoined = waitForLimitedSync(page, room.roomId);
+    await openRoomToAll(fixture.sender.accessToken, room.roomId);
+    await joinRoom(homeserver, fixture.reader.accessToken, room.roomId);
+    await rejoined;
+    await expect(roomRow).toBeVisible({ timeout: 60_000 });
+    await showRoom(page, room.roomId);
   } else {
     // The room is open on screen while the reader misses the gap: in front, behind another tab or
     // app, or just before the page reloads.
@@ -636,6 +693,53 @@ test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
 });
 
+test('limited sync tokens page thread relations', async () => {
+  const [{ accessToken }, writer] = await Promise.all([register('reader'), register('writer')]);
+  const roomId = await createRoom(homeserver, writer.accessToken, {
+    name: 'Thread cursor room',
+    preset: 'public_chat',
+  });
+  await joinRoom(homeserver, accessToken, roomId);
+  const root = await send(writer.accessToken, roomId, note('Thread root'));
+  const sendReply = (body: string) => send(writer.accessToken, roomId, reply(root, body));
+  type SyncTimeline = { limited: boolean; prev_batch: string; events: RawEvent[] };
+  const sync = (limit: number, since = '') => {
+    const filter = JSON.stringify({ room: { timeline: { limit } } });
+    const query = new URLSearchParams(since ? { filter, since } : { filter });
+    return matrixFetch<{
+      next_batch: string;
+      rooms: Record<'join' | 'leave', Record<string, { timeline: SyncTimeline }>>;
+    }>(homeserver, `/sync?${query}`, { accessToken });
+  };
+  const seen = await sendReply('Seen');
+  const { next_batch: since } = await sync(10);
+  const missed = await sendReply('Missed');
+  const boundary = await send(writer.accessToken, roomId, note('Boundary'));
+  const newest = await sendReply('Newest');
+  const path = `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(root)}`;
+  const page = async (from: string, dir: 'b' | 'f') => {
+    const query = new URLSearchParams({ from, dir });
+    const { chunk } = await matrixFetch<{ chunk: RawEvent[] }>(homeserver, `${path}?${query}`, {
+      accessToken,
+      apiVersion: 'v1',
+    });
+    return chunk.map((event) => event.event_id);
+  };
+  const check = async (timeline: SyncTimeline) => {
+    expect(timeline.limited).toBe(true);
+    expect(timeline.events[0]?.event_id).toBe(boundary);
+    expect(await page(timeline.prev_batch, 'b')).toEqual([missed, seen]);
+    expect(await page(timeline.prev_batch, 'f')).toEqual([newest]);
+    expect(await page(since, 'b')).toEqual([seen]);
+    expect(await page(since, 'f')).toEqual([missed, newest]);
+  };
+  await check((await sync(2, since)).rooms.join[roomId]!.timeline);
+  await leaveRoom(accessToken, roomId);
+  const left = (await sync(3, since)).rooms.leave[roomId]!.timeline;
+  await joinRoom(homeserver, accessToken, roomId);
+  await check(left);
+});
+
 test.describe('messages missed in a gappy sync show', () => {
   test.beforeAll(async () => {
     test.setTimeout(300_000);
@@ -650,7 +754,7 @@ test.describe('messages missed in a gappy sync show', () => {
   });
 
   (['chromium', 'webkit'] as const).forEach((engine) => {
-    (['open', 'background', 'reload', 'elsewhere', 'closed', 'rejoined'] as const).forEach(
+    (['open', 'background', 'reload', 'elsewhere', 'closed', 'rejoined', 'left'] as const).forEach(
       (scenario) => {
         (['classic', 'threaded', 'compact'] as const).forEach((viewMode) => {
           const label = `${scenario}-${viewMode}-${engine}`;

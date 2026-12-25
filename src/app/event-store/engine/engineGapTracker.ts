@@ -194,6 +194,14 @@ export const createEngineGapTracker = (options: EngineGapTrackerOptions): Engine
           (overlapEventIds.length === 0 || overlapEventIds.some((id) => liveEventIds.has(id)))
         ) {
           dropPendingMark(roomId, pending);
+          // Overlap rules out a new gap, but an older one may still need filling.
+          const markers = await loadRoomDiscontinuities(options.sessionId, [roomId]).catch(
+            () => undefined
+          );
+          const marker = markers?.get(roomId);
+          if (!marker || stopped || pendingMarks.has(roomId)) continue;
+          if (!isCacheStoreWriteLeaseCurrent(pending.writeLease)) continue;
+          enqueueGapFill(roomId, 'limited-sync', marker);
           continue;
         }
 

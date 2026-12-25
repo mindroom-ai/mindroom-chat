@@ -1,4 +1,4 @@
-import { createClient, Direction, Room } from 'matrix-js-sdk';
+import { createClient, Direction, Room, RoomEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushThreadSyncGap, observeActiveThreadSyncGaps } from './activeThreadSyncGaps';
@@ -192,31 +192,39 @@ describe('active thread sync gaps', () => {
     }
   );
 
-  it.each([true, false])(
-    'reports a failed selected-thread conversion only while its owner is current (current=%s)',
-    async (current) => {
-      const { room, threads, client } = fixture();
-      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      let reject!: (error: Error) => void;
-      const conversion = new Promise<any>((_resolve, no) => {
-        reject = no;
-      });
-      vi.mocked(client.createMessagesRequest).mockReturnValue(conversion);
-      room.resetLiveTimeline('back', 'forward');
-      const changed = vi.fn();
-      const stop = observeActiveThreadSyncGaps(room, threads[0], changed);
-      await settle();
-      if (!current) stop();
-      const error = new Error('token conversion unavailable');
-      reject(error);
-      await settle();
-      expect(changed).toHaveBeenCalledTimes(current ? 1 : 0);
-      if (current) {
-        expect(warning).toHaveBeenCalledWith('[thread-sync-gap] token conversion failed', error);
-      } else {
-        expect(warning).not.toHaveBeenCalled();
-      }
-      stop();
-    }
-  );
+  it('refreshes the selected thread with the sync cursor when conversion is refused', async () => {
+    const { room, threads, client } = fixture();
+    const thread = threads[0];
+    vi.mocked(client.createMessagesRequest).mockRejectedValue(new Error('conversion refused'));
+    room.resetLiveTimeline('sync-back', 'sync-forward');
+    const changed = vi.fn();
+    const stop = observeActiveThreadSyncGaps(room, thread, changed);
+    await settle();
+    expect(changed).toHaveBeenCalledExactlyOnceWith(true);
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('sync-back');
+    stop();
+  });
+
+  it('reports a listener exception when draining a later reset', async () => {
+    const { room, threads, client } = fixture();
+    const thread = threads[0];
+    let finish!: (value: Awaited<ReturnType<typeof client.createMessagesRequest>>) => void;
+    vi.mocked(client.createMessagesRequest).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    room.resetLiveTimeline('first-back', 'first-forward');
+    const changed = vi.fn();
+    const stop = observeActiveThreadSyncGaps(room, thread, changed);
+    await settle();
+    expect(thread.deferLiveTimelineReset('later-back', 'later-forward')).toBeUndefined();
+    thread.once(RoomEvent.TimelineReset, () => {
+      throw new Error('reset listener failed');
+    });
+    finish({ chunk: [], start: 'converted', end: 'converted' });
+    await settle();
+    expect(changed).toHaveBeenCalledExactlyOnceWith(false);
+    stop();
+  });
 });
