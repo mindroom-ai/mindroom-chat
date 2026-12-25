@@ -209,12 +209,11 @@ export const saveRoomChunkToCacheCommitted = async ({
   return false;
 };
 
-const drainThreadSaves = async (sessionId: string, rooms: Map<string, QueuedThreadSave[]>) => {
-  for (const [roomId, entries] of rooms) {
+const enqueueThreadSaves = (sessionId: string, roomId: string, entries: QueuedThreadSave[]) =>
+  enqueueCacheWork(sessionId, 'background', async () => {
     const committed = await saveCacheScopes(sessionId, roomId, undefined, entries);
     entries.forEach((entry) => entry.settle(committed === true && hasCurrentLease(entry)));
-  }
-};
+  });
 
 export const saveThreadEventsToCacheCommitted = async (
   sessionId: string,
@@ -241,7 +240,7 @@ export const saveThreadEventsToCacheCommitted = async (
         // Seal the same-turn batch even while IDB is busy. Slow storage must not turn
         // several network pages into one long transaction that blocks the next reader.
         pendingThreadSaves.delete(sessionId);
-        void enqueueCacheWork(sessionId, 'background', () => drainThreadSaves(sessionId, pending));
+        for (const [room, saves] of pending) void enqueueThreadSaves(sessionId, room, saves);
       });
       rooms = pending;
     }

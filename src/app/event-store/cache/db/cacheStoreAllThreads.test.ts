@@ -558,19 +558,25 @@ it('saves a discovery ahead of a waiting delete, which still removes its event f
   ]);
 });
 
-it('restores the newest checkpoint before the thread saves queued ahead of it', async () => {
+it.each([
+  ['batches of thread saves', false],
+  ['rooms of one batch of thread saves', true],
+])('restores the newest checkpoint before the %s queued ahead of it', async (_, oneBatch) => {
   let committed = 0;
   const backlog: Promise<void>[] = [];
   for (let i = 0; i < 20; i++) {
+    const roomId = oneBatch ? `!garden${i}:example.org` : GARDEN;
     const root = { event_id: `$bed${i}`, origin_server_ts: i };
     backlog.push(
-      saveThreadEventsToCache(SESSION, GARDEN, root.event_id, [], root).then(() => {
+      saveThreadEventsToCache(SESSION, roomId, root.event_id, [], root).then(() => {
         committed += 1;
       })
     );
+    // A batch ends in the microtask after its first save.
     // eslint-disable-next-line no-await-in-loop
-    await Promise.resolve(); // Ends the batch, so each save queues on its own.
+    if (!oneBatch) await Promise.resolve();
   }
+  await Promise.resolve();
   const lease = captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM);
   const location = { scrollTop: 40, anchors: [] };
   const checkpoint = [
