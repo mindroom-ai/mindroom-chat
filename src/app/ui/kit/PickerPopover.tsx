@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type KeyboardEventHandler,
   type ReactNode,
   type RefObject,
@@ -11,6 +12,7 @@ import {
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import classNames from 'classnames';
+import type { Position } from 'folds';
 import { stopPropagation } from '../../lib/keyboard';
 import { PopOut } from '../directional';
 import { Menu, Surface } from '../glass/GlassPrimitives';
@@ -80,13 +82,16 @@ function TrappedPicker({
     close();
     return true;
   };
+  const dismissOnEscape = (event: KeyboardEvent | ReactKeyboardEvent) =>
+    stopPropagation(event) && dismiss();
   return (
     <FocusTrap
       focusTrapOptions={{
         initialFocus: false,
+        preventScroll: true,
         setReturnFocus: () => triggerRef.current ?? false,
         fallbackFocus: () => contentRef.current ?? document.body,
-        escapeDeactivates: (event) => stopPropagation(event) && dismiss(),
+        escapeDeactivates: dismissOnEscape,
         clickOutsideDeactivates: (event) => {
           if (isOpener(event)) return false;
           // The transparent PopOut backdrop is not a focus destination. Keep its press from
@@ -117,6 +122,8 @@ function TrappedPicker({
           // Focus-trap handles wrapping in capture. Don't give the same Tab to FocusScope.
           if (event.key === 'Tab') event.stopPropagation();
           onKeyDown?.(event);
+          // A portal bubbles through its React parents before the native trap hears the key.
+          if (event.key === 'Escape') dismissOnEscape(event);
         }}
       >
         {children}
@@ -129,11 +136,13 @@ export function PickerPopover({
   trigger,
   open,
   popoutClassName,
+  position = 'Bottom',
   ...props
 }: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef' | 'triggerWidth'> & {
   trigger: ReactNode;
   open: boolean;
   popoutClassName?: string;
+  position?: Position;
 }) {
   const { triggerRef, close } = props;
   const contentRef = useRef<HTMLDivElement>(null);
@@ -142,7 +151,7 @@ export function PickerPopover({
   useRowInteraction(open && !!anchor);
   return (
     <PopOut
-      position="Bottom"
+      position={position}
       align="Start"
       offset={4}
       anchor={anchor}

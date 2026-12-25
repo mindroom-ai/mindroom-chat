@@ -1,109 +1,85 @@
-import { useRef, useState } from 'react';
-import { FocusTrap } from 'focus-trap-react';
-import { Icon, Icons, type RectCords } from 'folds';
+import { Icon, Icons } from 'folds';
+import { mergeRefs } from 'react-aria/mergeRefs';
 import { useTranslation } from 'react-i18next';
-import { stopPropagation } from '../../lib/keyboard';
 import { settingsAtom } from '../../preferences/settings';
 import { useSetting } from '../../preferences/useSetting';
-import { PopOut } from '../../ui/directional';
-import { IconButton, Menu } from '../../ui/glass/GlassPrimitives';
+import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
+import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { MID_TURN_CHOICES } from '../../ui/midTurnChoices';
 import { ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
 import * as css from './SteeredSeam.css';
 
+const focusFirstMode = (panel: HTMLDivElement): boolean => {
+  const first = panel.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+  first?.focus({ preventScroll: true });
+  return !!first;
+};
+
 function SteeredSeamSettings() {
   const { t } = useTranslation();
   const [mode, setMode] = useSetting(settingsAtom, 'midTurnSend');
-  const [anchor, setAnchor] = useState<RectCords>();
-  const opener = useRef<HTMLButtonElement>(null);
+  const { triggerProps, popoverProps, toggle } = usePicker('menu');
+  const { open, close } = popoverProps;
   const label = t('composer.midTurn.settingTitle');
-  const close = () => setAnchor(undefined);
 
   return (
-    <PopOut
-      anchor={anchor}
+    <PickerPopover
+      {...popoverProps}
       position="Top"
-      align="Start"
-      offset={4}
-      content={
-        <FocusTrap
-          focusTrapOptions={{
-            onDeactivate: close,
-            escapeDeactivates: stopPropagation,
-            clickOutsideDeactivates: true,
-            setReturnFocus: () => opener.current ?? false,
-          }}
-        >
-          <Menu
-            role="menu"
-            aria-label={label}
-            className={css.ModeMenu}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                if (!stopPropagation(event)) return;
+      label={label}
+      panelClassName={css.ModeMenu}
+      focusOnOpen={focusFirstMode}
+      trigger={
+        <IconTooltip label={label} hidden={open}>
+          {(tooltipRef) => (
+            <IconButton
+              {...triggerProps}
+              ref={mergeRefs<HTMLButtonElement>(tooltipRef, triggerProps.ref)}
+              className={css.Pencil}
+              size="300"
+              radii="300"
+              aria-label={label}
+              data-message-hold-ignore=""
+              onContextMenu={(event) => {
                 event.preventDefault();
-                close();
-              } else {
                 event.stopPropagation();
-              }
-            }}
-            onClick={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <div className={ScrollableMenuRows}>
-              <MenuGroup label={label}>
-                {MID_TURN_CHOICES.map((choice) => (
-                  <MenuEntry
-                    key={choice.mode}
-                    role="menuitemradio"
-                    aria-checked={mode === choice.mode}
-                    fill={mode === choice.mode ? 'Soft' : 'None'}
-                    label={t(choice.label)}
-                    description={t(choice.hint)}
-                    after={
-                      mode === choice.mode ? (
-                        <Icon size="50" src={Icons.Check} aria-hidden />
-                      ) : undefined
-                    }
-                    onSelect={() => {
-                      setMode(choice.mode);
-                      close();
-                    }}
-                  />
-                ))}
-              </MenuGroup>
-            </div>
-          </Menu>
-        </FocusTrap>
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggle();
+              }}
+            >
+              <Icon size="50" src={Icons.Pencil} aria-hidden />
+            </IconButton>
+          )}
+        </IconTooltip>
       }
     >
-      <IconTooltip label={label} hidden={anchor !== undefined}>
-        {(triggerRef) => (
-          <IconButton
-            ref={triggerRef}
-            type="button"
-            className={css.Pencil}
-            size="300"
-            radii="300"
-            aria-label={label}
-            aria-haspopup="menu"
-            aria-expanded={anchor !== undefined}
-            onPointerDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onContextMenu={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              opener.current = event.currentTarget;
-              setAnchor(anchor ? undefined : event.currentTarget.getBoundingClientRect());
-            }}
-          >
-            <Icon size="50" src={Icons.Pencil} aria-hidden />
-          </IconButton>
-        )}
-      </IconTooltip>
-    </PopOut>
+      <div className={ScrollableMenuRows}>
+        <MenuGroup label={label}>
+          {MID_TURN_CHOICES.map((choice) => (
+            <MenuEntry
+              key={choice.mode}
+              role="menuitemradio"
+              aria-checked={mode === choice.mode}
+              fill={mode === choice.mode ? 'Soft' : 'None'}
+              label={t(choice.label)}
+              description={t(choice.hint)}
+              after={
+                mode === choice.mode ? <Icon size="50" src={Icons.Check} aria-hidden /> : undefined
+              }
+              onSelect={(event) => {
+                event.stopPropagation();
+                setMode(choice.mode);
+                close();
+              }}
+            />
+          ))}
+        </MenuGroup>
+      </div>
+    </PickerPopover>
   );
 }
 

@@ -1142,8 +1142,9 @@ export function Message({
   };
   // A long press opens it where the finger rests, on touch screens whose browser fires no
   // contextmenu for one (iOS Safari). Touches inside the row's own pop-outs, which React passes
-  // up through their portals, are not the row's. Reaction chips and photos handle their own holds. A long
-  // press on text belongs to the platform, which selects the word and shows handles and Copy.
+  // up through their portals, are not the row's. Reaction chips and photos handle their own holds,
+  // and a control can opt out of the row's menu. A long press on text belongs to the platform,
+  // which selects the word and shows handles and Copy.
   // A tap shows the toolbar, whose More Options opens the menu too. Text selected before does
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
@@ -1153,7 +1154,9 @@ export function Message({
     (evt) =>
       !draft &&
       evt.currentTarget.contains(evt.target as Node) &&
-      !(evt.target as Element).closest('[data-reaction-chip], [data-photo-preview]') &&
+      !(evt.target as Element).closest(
+        '[data-reaction-chip], [data-photo-preview], [data-message-hold-ignore]'
+      ) &&
       !wantsBrowserMenu(evt.target, false),
     (target, x, y, element) =>
       !draft &&

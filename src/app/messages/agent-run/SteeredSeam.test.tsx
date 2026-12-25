@@ -40,6 +40,8 @@ it('edits the default from the seam without handling the click or Escape in the 
       </Provider>
     );
     const pencil = screen.getByRole('button', { name: 'When an agent is replying, Send' });
+    // jsdom does not give the rendered trigger a layout box.
+    vi.spyOn(pencil, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
     fireEvent.click(pencil);
     let menu = screen.getByRole('menu', { name: 'When an agent is replying, Send' });
     const steer = within(menu).getByRole('menuitemradio', { name: 'Steer', checked: true });

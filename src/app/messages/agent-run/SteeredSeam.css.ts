@@ -1,6 +1,5 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ScrollableMenu } from '../../ui/ScrollableMenu.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
 const muted = `color-mix(in srgb, ${color.Surface.OnContainer} 66%, transparent)`;
@@ -35,7 +34,6 @@ export const Pencil = style([
   },
 ]);
 
-export const ModeMenu = style([
-  ScrollableMenu,
-  { inlineSize: `min(${toRem(288)}, calc(100vi - 2rem))` },
-]);
+export const ModeMenu = style({
+  selectors: { '&&': { inlineSize: `min(${toRem(288)}, calc(100vi - 2rem))`, padding: 0 } },
+});
