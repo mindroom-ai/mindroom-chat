@@ -449,7 +449,10 @@ describe('room chunk batching', () => {
       Array.from({ length: 2 }, () => [[EVENTS_STORE, META_STORE], 'readonly'])
     );
     expect(paged).toEqual(
-      new Map([...roomEvents.map((event) => [event.event_id, event] as const), ...loaded])
+      new Map<string, Partial<IEvent>>([
+        ...roomEvents.map((event): [string, Partial<IEvent>] => [event.event_id, event]),
+        ...loaded,
+      ])
     );
   });
 

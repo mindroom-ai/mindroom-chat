@@ -143,6 +143,7 @@ it('finds an independent reply before the root arrives and only titles readable 
         undefined,
         {
           admitted: new Set([...durable.keys()].filter((id) => !hidden.has(id))),
+          redacted: new Set(),
           bundledEdits: new Map(),
         }
       )

@@ -41,7 +41,7 @@ import {
 } from '../event-store/cache/db/cacheStoreRecallAccess';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import * as repository from '../event-store/cache/eventRepository';
-import { filterRecallObservations } from '../event-store/cache/recallRepository';
+import { filterRecallObservations } from '../event-store/cache/db/__tests__/recallObservations';
 import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
 import { enqueueRoomDeepHistoryJob } from '../event-store/engine/deepHistoryJob';
 import { createSyncEngine } from '../event-store/engine/syncEngine';

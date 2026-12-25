@@ -1,4 +1,4 @@
-import { filterRecallObservations } from '../../event-store/cache/recallRepository';
+import { filterRecallObservations } from '../../event-store/cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import { useLayoutEffect, useMemo } from 'react';
 import {
