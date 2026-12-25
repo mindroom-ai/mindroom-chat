@@ -1,8 +1,8 @@
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const isHttpMethod = (method: string) => METHODS.includes(method);
 
-// Only routes served by MindRoom's Matrix client HTTP API are admitted. Raw secret submissions
-// and admin or other direct-only routes stay direct.
+// Only generic Matrix client HTTP API routes are admitted. Secret cards have a separate
+// HTTPS-pinned sender; admin and other direct-only routes are never admitted here.
 export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   const verb = method.toUpperCase();
   if (!isHttpMethod(verb)) return false;

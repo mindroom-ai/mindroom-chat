@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markerParserOptions } from '../../../test/utils/markerParserOptions';
-import type { SecretRequest } from '../../matrix/protocol/secretRequest';
+import { secretRequestPath, type SecretRequest } from '../../matrix/protocol/secretRequest';
+import { secretAnswerStorageKey } from '../../preferences/accountStorageKeys';
 import {
   InlineSecretRequestsContext,
   createDrawnSecretRequests,
@@ -17,6 +18,9 @@ import { ToolCallMessageContext, ToolCallsCogContext } from '../agent-run/toolCa
 // The line itself is SecretRequestLine.test.tsx's; here only where the reply draws it, and how
 // often it mounts.
 const env = vi.hoisted(() => ({ mounts: 0 }));
+vi.mock('../../matrix/hooks/useMatrixClient', () => ({
+  useOptionalMatrixClient: () => ({ getUserId: () => savedRequest().requesterId }),
+}));
 vi.mock('../../approvals/SecretRequestLine', () => ({
   SecretRequestLine: ({ request }: { request: SecretRequest }) => {
     useEffect(() => {
@@ -162,6 +166,7 @@ describe('a secret request in its reply', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     showToolCalls(true);
+    vi.unstubAllGlobals();
   });
 
   it('takes the place of the call that asked, splitting its run', () => {
@@ -198,7 +203,15 @@ describe('a secret request in its reply', () => {
       });
     showToolCalls(false);
     const plan = secrets();
+    const { requesterId, requestId } = savedRequest();
+    const marker = secretAnswerStorageKey(requesterId, secretRequestPath('!room:x', requestId));
+    const storage = new Map([[marker, 'unknown']]);
+    vi.stubGlobal('localStorage', {
+      getItem: storage.get.bind(storage),
+      removeItem: storage.delete.bind(storage),
+    });
     render(plan);
+    expect(storage.has(marker)).toBe(false);
 
     // Shown once, on the cog: the done card asks nothing, so its row stays hidden.
     expect(lines()).toEqual([]);

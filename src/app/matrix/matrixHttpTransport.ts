@@ -43,6 +43,7 @@ import {
 import {
   correlation,
   ERROR_CODES,
+  handlerMayHaveRun,
   isHttpMethod,
   MIN_TIMEOUT_MS,
   requestError,
@@ -319,10 +320,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           if (code === 'epoch_mismatch') this.forget(peer);
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
-            outcomeUnknown:
-              mutation &&
-              // A remote 413 can describe the response, after the handler already ran.
-              ['timeout', 'body_too_large', 'mxc_upload_failed', 'internal_error'].includes(code),
+            outcomeUnknown: mutation && handlerMayHaveRun(code),
           });
         }
         const body = response.media

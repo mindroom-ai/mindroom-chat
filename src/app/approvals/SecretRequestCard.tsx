@@ -1,55 +1,33 @@
-import { IconButton } from '../ui/glass/GlassPrimitives';
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MutableRefObject,
-  type ReactNode,
-} from 'react';
-import { useSetAtom } from 'jotai';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
-import { IconCircle, IconCircleDot } from '@tabler/icons-react';
-import { isRecord } from '../lib/isRecord';
-import { isComposingKey } from '../lib/keyboard';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useDetailsRevealOnOpen } from '../ui/disclosureReveal';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { formatLifetime } from '../lib/time';
 import {
   effectiveSecretRequestStatus,
-  secretRequestPath,
   type ProposedService,
   type ProposedServiceAuth,
   type SecretKeep,
   type SecretRequest,
   type SecretRequestStatus,
 } from '../matrix/protocol/secretRequest';
-import { settingsModalAtom } from '../navigation/settingsModal';
-import { SettingsPages } from '../navigation/settingsPages';
-import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
-import { clientSessions, MindroomServerError } from '../computer/clientSessions';
-import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
+import {
+  useClearSecretAnswerOnReceipt,
+  useSecretAnswerPendingState,
+} from '../computer/sendSecretRequestAnswer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
-import { KitButton } from '../ui/kit/Button';
-import { Button as kitButton } from '../ui/kit/Button.css';
-import { TextField } from '../ui/kit/TextField';
 import { IsolatedText, isolateInSentence, ownDirectionBlock } from '../ui/directional';
 import { useApprovalRoom, userDisplayName } from './approvalPeople';
 import { formatTimeUntil } from './approvalScheduleText';
+import { SecretRequestAnswer } from './SecretRequestAnswer';
 import * as cardCss from './ToolApprovalCard.css';
 import * as sectionCss from './ThreadApprovals.css';
 import * as css from './SecretRequestCard.css';
 
 const MINUTE_MS = 60_000;
-/** A refusal's detail is shown up to this many characters. */
-const MAX_DETAIL_LENGTH = 300;
-
-/** What the requester's answer did while the card still reads pending, until the agent edits it. */
-type Answer = 'saved' | 'declined' | 'inactive';
 
 type Chip = SecretRequestStatus | 'waitingForYou';
 
@@ -61,25 +39,11 @@ const CHIP_KEYS = {
   expired: 'mindroomUi.messages.secretRequestCard.status.expired',
 } as const satisfies Record<Chip, string>;
 
-const ANSWER_STATUSES = {
-  saved: 'saved',
-  declined: 'declined',
-  inactive: 'expired',
-} as const satisfies Record<Answer, SecretRequestStatus>;
-
 const ANSWER_KEYS = {
   saved: 'mindroomUi.messages.secretRequestCard.savedWaiting',
   declined: 'mindroomUi.messages.secretRequestCard.declinedWaiting',
   inactive: 'mindroomUi.messages.secretRequestCard.noLongerActive',
-} as const satisfies Record<Answer, string>;
-
-/** The keeps a temporary secret's card offers, the one that stores nothing first. */
-const KEEPS: readonly SecretKeep[] = ['memory', 'disk'];
-
-const KEEP_KEYS = {
-  memory: 'mindroomUi.messages.secretRequestCard.temporary.keep.memory',
-  disk: 'mindroomUi.messages.secretRequestCard.temporary.keep.disk',
-} as const satisfies Record<SecretKeep, string>;
+} as const;
 
 const KEPT_KEYS = {
   memory: 'mindroomUi.messages.secretRequestCard.temporary.kept.memory',
@@ -92,355 +56,6 @@ const AUTH_KEYS = {
   header: 'mindroomUi.messages.secretRequestCard.newService.auth.header',
   query: 'mindroomUi.messages.secretRequestCard.newService.auth.query',
 } as const satisfies Record<ProposedServiceAuth['type'], string>;
-
-/** The `detail` of a refusal, cut to a readable length; undefined when it carries none. */
-const readDetail = async (response: Response): Promise<string | undefined> => {
-  const body: unknown = await response.json().catch(() => undefined);
-  const detail = isRecord(body) ? body.detail : undefined;
-  return typeof detail === 'string' && detail.trim()
-    ? detail.trim().slice(0, MAX_DETAIL_LENGTH)
-    : undefined;
-};
-
-/**
- * The requester's masked field with Save and Decline, and for a temporary secret the choice of how
- * long MindRoom keeps it. The key stays in the field, uncontrolled, so that neither React's state
- * nor the field's `value` attribute holds it, until it goes to the origin `useAgentMindroomServer`
- * allows for the asking agent; it is cleared once the server took it or the request is gone.
- */
-function SecretRequestAnswer({
-  request,
-  roomId,
-  agentUserId,
-  keyboardAnswer,
-  onAnswer,
-}: {
-  request: SecretRequest;
-  roomId: string;
-  agentUserId: string;
-  /**
-   * Whether an answer from the keyboard is on its way or was taken; the card then takes the focus
-   * when the form goes away.
-   */
-  keyboardAnswer: MutableRefObject<boolean>;
-  onAnswer: (answer: Answer) => void;
-}) {
-  const { t } = useTranslation();
-  const language = useAppLanguageCode();
-  const mx = useMatrixClient();
-  const openSettings = useSetAtom(settingsModalAtom);
-  const { apiUrl, pending } = useAgentMindroomServer(mx, roomId, agentUserId);
-  const unavailable = !pending && !apiUrl;
-  const temporary = request.kind === 'temporary' ? request : undefined;
-  // A new service this client cannot show is never saved here, but the person can still decline.
-  const declineOnly = request.kind === 'key' && request.newService === null;
-  const keeps = temporary ? KEEPS.filter((name) => temporary.keep[name] !== undefined) : [];
-  // Memory unless the person chooses the file, or the card offers only the file.
-  const [keep, setKeep] = useState(keeps[0]);
-  const keepLabelId = useId();
-  const field = useRef<HTMLInputElement>(null);
-  const [hasKey, setHasKey] = useState(false);
-  useReportUnsavedAnswer(!unavailable && !declineOnly && hasKey);
-  const [visible, setVisible] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
-  const errorId = useId();
-  const area = useRef<HTMLDivElement>(null);
-  // A second press before the first answer arrives sends nothing, on a busy button too.
-  const sendingRef = useRef(false);
-  // Whether a pointer pressed Save or Decline for the answer about to start; where focus sits says
-  // nothing, as Safari and iOS leave it in the field after a tap on Save. Enter in the field clicks
-  // Save with no pointer (`detail` 0), as a key on a focused button does.
-  const pointerPress = useRef(false);
-  const notePress = (event: { detail: number }) => {
-    pointerPress.current = event.detail > 0;
-  };
-
-  // Gone without an answer from the keyboard (after a pointer answer, at the deadline, or with the
-  // agent's edit): focus left in the form or the choice above it goes before they do, since
-  // removing the focused element fires no blur. Left there, it would keep the row's toolbar and a
-  // phone's keyboard up.
-  useLayoutEffect(() => {
-    const element = area.current;
-    return () => {
-      const focused = document.activeElement;
-      if (!keyboardAnswer.current && focused instanceof HTMLElement && element?.contains(focused)) {
-        focused.blur();
-      }
-    };
-  }, [keyboardAnswer]);
-
-  if (unavailable) {
-    // Never the published host: a person who trusts their own MindRoom server names it in Settings.
-    return (
-      <>
-        <Text size="T200">{t('mindroomUi.messages.secretRequestCard.unavailable')}</Text>
-        <Text size="T200" className={sectionCss.SectionMeta}>
-          {t('mindroomUi.messages.secretRequestCard.unavailableHint', {
-            page: t('featureUi.settings.menu.pages.agentsServers'),
-          })}
-        </Text>
-        <div className={sectionCss.Actions}>
-          <KitButton
-            onClick={() =>
-              openSettings({
-                initialPage: SettingsPages.MindroomPage,
-                initialSetting: 'computerServerInUse',
-              })
-            }
-          >
-            {t('commandPalette.actions.openSettings')}
-          </KitButton>
-        </div>
-      </>
-    );
-  }
-
-  const ready = !pending && !!apiUrl;
-  let saveLabel = t('mindroomUi.messages.secretRequestCard.save');
-  if (temporary) saveLabel = t('mindroomUi.messages.secretRequestCard.temporary.send');
-  else if (request.kind === 'key' && request.replaces) {
-    saveLabel = t('mindroomUi.messages.secretRequestCard.replaceKey');
-  }
-  const showLabel = temporary
-    ? t('mindroomUi.messages.secretRequestCard.temporary.show')
-    : t('mindroomUi.messages.secretRequestCard.showKey');
-  const hideLabel = temporary
-    ? t('mindroomUi.messages.secretRequestCard.temporary.hide')
-    : t('mindroomUi.messages.secretRequestCard.hideKey');
-
-  const send = async (decline: boolean) => {
-    const secret = field.current?.value ?? '';
-    const byPointer = pointerPress.current;
-    pointerPress.current = false;
-    if (pending || !apiUrl || sendingRef.current) return;
-    if (!decline && secret.trim() === '') return;
-    sendingRef.current = true;
-    keyboardAnswer.current = !byPointer;
-    let answered = false;
-    setSending(true);
-    setError(undefined);
-    try {
-      const response = await clientSessions(mx, apiUrl).send(
-        secretRequestPath(roomId, request.requestId),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            // Only a temporary secret has a keep to choose.
-            decline ? { decline: true } : keep ? { secret, keep } : { secret }
-          ),
-          // A redirect would replay the body, the key, to wherever it points; it fails instead,
-          // as a request with no answer does, and the key stays for a retry.
-          redirect: 'error',
-        }
-      );
-      if (response.ok || response.status === 404) {
-        answered = true;
-        if (field.current) field.current.value = '';
-        onAnswer(response.status === 404 ? 'inactive' : decline ? 'declined' : 'saved');
-        return;
-      }
-      const detail =
-        response.status === 403 || response.status === 422 ? await readDetail(response) : undefined;
-      setError(
-        detail ?? t(response.status >= 500 ? 'errors.serverProblem' : 'errors.serverRefused')
-      );
-    } catch (caught) {
-      // No answer may come next time; a refused sign-in (a homeserver that does not bind tokens
-      // to this server, or a server that does not take them) will not.
-      setError(
-        caught instanceof MindroomServerError && caught.status === 0
-          ? t('errors.noConnection')
-          : t('mindroomUi.messages.secretRequestCard.unavailable')
-      );
-    } finally {
-      sendingRef.current = false;
-      // The form stays for a retry; nothing is on its way any more.
-      if (!answered) keyboardAnswer.current = false;
-      setSending(false);
-    }
-  };
-
-  return (
-    <div ref={area} className={css.Answer}>
-      {request.url && !declineOnly && (
-        // The agent chose the page, so the button names its host as the browser reads it.
-        <a
-          href={request.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          className={classNames(css.Link, kitButton({ tone: 'neutral', size: 'md', fill: 'Soft' }))}
-        >
-          <Text size="B300" className={css.LinkText}>
-            <IsolatedText
-              text={t('mindroomUi.messages.secretRequestCard.openLink', {
-                host: isolateInSentence(new URL(request.url).host),
-              })}
-            />
-          </Text>
-          <Icon size="100" src={Icons.External} aria-hidden />
-        </a>
-      )}
-      {temporary && (
-        <div role="radiogroup" aria-labelledby={keepLabelId} className={css.Keep}>
-          <Text id={keepLabelId} size="T200" className={sectionCss.SectionMeta}>
-            {t('mindroomUi.messages.secretRequestCard.temporary.keepFor')}
-          </Text>
-          {keeps.map((name, index) => {
-            const selected = keep === name;
-            const Marker = selected ? IconCircleDot : IconCircle;
-            return (
-              // eslint-disable-next-line mindroom/no-raw-button -- Keep-for radios lay out their marker and wrapping label directly on the segment.
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-keep={name}
-                tabIndex={selected ? 0 : -1}
-                className={classNames(
-                  kitButton({
-                    tone: selected ? 'primary' : 'neutral',
-                    size: 'sm',
-                    fill: selected ? 'Soft' : 'None',
-                  }),
-                  css.KeepOption
-                )}
-                onClick={() => setKeep(name)}
-                onKeyDown={(event) => {
-                  if (
-                    event.defaultPrevented ||
-                    event.altKey ||
-                    event.ctrlKey ||
-                    event.metaKey ||
-                    event.shiftKey ||
-                    isComposingKey(event)
-                  ) {
-                    return;
-                  }
-                  const { key } = event;
-                  const step =
-                    key === 'ArrowDown' || key === 'ArrowRight'
-                      ? 1
-                      : key === 'ArrowUp' || key === 'ArrowLeft'
-                        ? -1
-                        : 0;
-                  if (!step) return;
-                  const next = keeps[(index + step + keeps.length) % keeps.length]!;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setKeep(next);
-                  event.currentTarget.parentElement
-                    ?.querySelector<HTMLButtonElement>(`[data-keep="${next}"]`)
-                    ?.focus();
-                }}
-              >
-                <Marker size={14} aria-hidden />
-                {t(KEEP_KEYS[name], {
-                  duration: formatLifetime(temporary.keep[name] ?? 0, language),
-                })}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <form
-        className={css.AnswerForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send(false);
-        }}
-      >
-        {!declineOnly && (
-          <div className={sectionCss.DenyField}>
-            <TextField
-              ref={field}
-              className={visible ? undefined : css.Masked}
-              type="text"
-              ariaLabel={
-                request.kind === 'temporary'
-                  ? t('mindroomUi.messages.secretRequestCard.temporary.field', {
-                      variable: request.env,
-                    })
-                  : t('mindroomUi.messages.secretRequestCard.title', { name: request.displayName })
-              }
-              error={error}
-              placeholder={
-                request.placeholder ??
-                (temporary
-                  ? t('mindroomUi.messages.secretRequestCard.temporary.placeholder')
-                  : t('mindroomUi.messages.secretRequestCard.placeholder'))
-              }
-              onChange={(event) => setHasKey(event.currentTarget.value.trim() !== '')}
-              // Not a sign-in field: browsers and password managers neither fill nor save it.
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-1p-ignore
-              data-lpignore="true"
-              data-bwignore
-              data-form-type="other"
-              after={
-                <IconButton
-                  type="button"
-                  variant="Background"
-                  size="300"
-                  radii="300"
-                  aria-label={visible ? hideLabel : showLabel}
-                  aria-pressed={visible}
-                  onClick={() => setVisible((current) => !current)}
-                >
-                  <Icon size="100" src={visible ? Icons.EyeBlind : Icons.Eye} />
-                </IconButton>
-              }
-            />
-          </div>
-        )}
-        <div className={classNames(sectionCss.Actions, error && css.ErrorActions)}>
-          <KitButton
-            tone="critical"
-            className={css.Busy}
-            disabled={!ready}
-            aria-disabled={sending || undefined}
-            aria-describedby={declineOnly && error ? errorId : undefined}
-            onClick={(event) => {
-              notePress(event);
-              void send(true);
-            }}
-          >
-            {t('mindroomUi.messages.secretRequestCard.decline')}
-          </KitButton>
-          {!declineOnly && (
-            <KitButton
-              type="submit"
-              tone="primary"
-              // Busy, not disabled, while the answer is on its way: a disabled button would drop its
-              // keyboard focus to the page.
-              className={css.Busy}
-              disabled={!ready || !hasKey}
-              aria-disabled={sending || undefined}
-              onClick={notePress}
-            >
-              {saveLabel}
-            </KitButton>
-          )}
-        </div>
-      </form>
-      {apiUrl && (
-        <Text size="T200" className={sectionCss.SectionMeta}>
-          {t('mindroomUi.messages.secretRequestCard.sentTo', { host: new URL(apiUrl).host })}
-        </Text>
-      )}
-      {declineOnly && error && (
-        <Text as="p" id={errorId} size="T200" role="alert">
-          {error}
-        </Text>
-      )}
-    </div>
-  );
-}
 
 /** The request's status as a chip, a temporary secret's saved one as Sent. */
 export function SecretRequestChip({ chip, temporary }: { chip: Chip; temporary: boolean }) {
@@ -642,9 +257,9 @@ export function SecretRequestCard({
   const summary = useRef<HTMLElement>(null);
   const detailsRevealRef = useDetailsRevealOnOpen();
   const glassRef = useGlassHighlight<HTMLDivElement>(card);
-  const viewerId = useMatrixClient().getUserId();
+  const mx = useMatrixClient();
+  const viewerId = mx.getUserId();
   const room = useApprovalRoom(roomId);
-  const [answer, setAnswer] = useState<Answer>();
   const [clockTick, setClockTick] = useState(0);
   const keyboardAnswer = useRef(false);
   const now = Date.now();
@@ -652,11 +267,27 @@ export function SecretRequestCard({
   const isRequester = request.requesterId === viewerId && !readOnly;
   // The agent's edit decides; until it comes, an answer the server took holds whatever the clock says.
   const waitingForEdit = request.status === 'pending';
-  const status: SecretRequestStatus =
-    waitingForEdit && answer ? ANSWER_STATUSES[answer] : effectiveSecretRequestStatus(request, now);
+  useClearSecretAnswerOnReceipt(viewerId, roomId, request);
+  const pendingState = useSecretAnswerPendingState(
+    mx,
+    isRequester && waitingForEdit ? viewerId : null,
+    roomId,
+    request.requestId
+  );
+  const sending = pendingState === 'sending';
+  const uncertain = pendingState === 'unknown';
+  const confirmed = sending || uncertain ? undefined : pendingState;
+  const status: SecretRequestStatus = !waitingForEdit
+    ? request.status
+    : confirmed === 'inactive'
+      ? 'expired'
+      : (confirmed ?? (pendingState ? 'pending' : effectiveSecretRequestStatus(request, now)));
   const open = status === 'pending';
-  const chip: Chip = open && isRequester ? 'waitingForYou' : status;
-  const timeLeft = open ? formatTimeUntil(request.expiresAt, now, language) : undefined;
+  const chip: Chip = open && isRequester && !uncertain ? 'waitingForYou' : status;
+  const timeLeft =
+    open && !uncertain && request.expiresAt > now
+      ? formatTimeUntil(request.expiresAt, now, language)
+      : undefined;
   const temporary = request.kind === 'temporary' ? request : undefined;
   const hosts = request.kind === 'key' ? request.hosts : [];
   // The new service saving would add, or null for one this client cannot read and so cannot save.
@@ -664,7 +295,7 @@ export function SecretRequestCard({
 
   // Each minute while open, for the time left, and at the deadline, when the card turns expired.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || uncertain) return undefined;
     const remaining = request.expiresAt - Date.now();
     if (remaining <= 0) return undefined;
     const timer = setTimeout(
@@ -672,7 +303,7 @@ export function SecretRequestCard({
       remaining % MINUTE_MS || MINUTE_MS
     );
     return () => clearTimeout(timer);
-  }, [open, request.expiresAt, clockTick]);
+  }, [open, uncertain, request.expiresAt, clockTick]);
 
   // The form went away, after the answer or with the agent's edit, whichever came first, while an
   // answer from the keyboard was on its way: the folded card's row, which stays through the edit
@@ -731,8 +362,7 @@ export function SecretRequestCard({
       <SecretRequestChip chip={chip} temporary={!!temporary} />
     </>
   );
-  // What `details` shows of a card that is done: its reason, a temporary secret's variable and
-  // keep, or a key's hosts. A card with none of them has nothing to fold.
+  // A done card with no reason, variable or hosts has nothing to fold.
   const foldable = Boolean(request.reason) || temporary !== undefined || hosts.length > 0;
   const details = (
     <>
@@ -764,10 +394,10 @@ export function SecretRequestCard({
           {timeLeft && t('mindroomUi.messages.threadApprovalControls.expires', { time: timeLeft })}
         </Text>
       )}
-      {open && request.kind === 'key' && request.replaces && (
+      {request.kind === 'key' && request.replaces && (
         <Text size="T200">{t('mindroomUi.messages.secretRequestCard.replaces')}</Text>
       )}
-      {open && !isRequester && (
+      {!isRequester && (
         <Text size="T200">
           <IsolatedText
             text={t('mindroomUi.messages.secretRequestCard.waitingFor', {
@@ -776,17 +406,19 @@ export function SecretRequestCard({
           />
         </Text>
       )}
-      {open && newService && <NewService service={newService} />}
-      {open && isRequester && newService === null && (
+      {newService && <NewService service={newService} />}
+      {isRequester && newService === null && (
         <Text size="T200">{t('mindroomUi.messages.secretRequestCard.newService.unreadable')}</Text>
       )}
-      {formShown && (
+      {isRequester && (
         <SecretRequestAnswer
+          key={request.requestId}
           request={request}
           roomId={roomId}
           agentUserId={agentUserId}
           keyboardAnswer={keyboardAnswer}
-          onAnswer={setAnswer}
+          sending={sending}
+          uncertain={uncertain}
         />
       )}
     </>
@@ -834,14 +466,14 @@ export function SecretRequestCard({
       )}
       {/* Outside the fold and in the same place open or done, so that it stays mounted through
       the answer and a screen reader announces the text it gets. */}
-      {isRequester && waitingForEdit && (open || answer) && (
+      {isRequester && waitingForEdit && (open || confirmed) && (
         <div role="status" className={classNames(sectionCss.SectionBody, css.Status)}>
-          {answer && (
+          {confirmed && (
             <Text size="T200">
               {t(
-                temporary && answer === 'saved'
+                temporary && confirmed === 'saved'
                   ? 'mindroomUi.messages.secretRequestCard.temporary.sentWaiting'
-                  : ANSWER_KEYS[answer]
+                  : ANSWER_KEYS[confirmed]
               )}
             </Text>
           )}
