@@ -168,27 +168,36 @@ it('does not resend an unauthorized direct POST, but allows a manual retry', asy
   expect(t.put).not.toHaveBeenCalled();
 });
 
-it.each(['visible', 'opaque'] as const)('rejects a %s health redirect', async (kind) => {
-  const net = network();
-  const t = setup();
-  const request = keyRequest();
-  render(view(t, request));
-  await warmed();
-  const redirect = Response.redirect(ELSEWHERE);
-  if (kind === 'opaque')
-    Object.defineProperties(redirect, { type: { value: 'opaqueredirect' }, status: { value: 0 } });
-  net.health.mockResolvedValueOnce(redirect);
-  await answerCard('Save');
-  await screen.findByRole('alert');
-  expect(net.fetch).toHaveBeenCalledWith(
-    `${ORIGIN}/api/client-sessions/health`,
-    expect.objectContaining({ method: 'GET', credentials: 'omit', redirect: 'manual' })
-  );
-  expect(net.exchange).toHaveBeenCalledOnce();
-  expect(net.post).not.toHaveBeenCalled();
-  expect(t.put).not.toHaveBeenCalled();
-  expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
-});
+it.each(['visible redirect', 'opaque redirect', 401, 403, 511] as const)(
+  'stops on health probe %s',
+  async (kind) => {
+    const net = network();
+    const t = setup();
+    const request = keyRequest();
+    render(view(t, request));
+    await warmed();
+    const response =
+      typeof kind === 'number'
+        ? new Response(null, { status: kind })
+        : Response.redirect(ELSEWHERE);
+    if (kind === 'opaque redirect')
+      Object.defineProperties(response, {
+        type: { value: 'opaqueredirect' },
+        status: { value: 0 },
+      });
+    net.health.mockResolvedValueOnce(response);
+    await answerCard('Save');
+    await screen.findByRole('alert');
+    expect(net.fetch).toHaveBeenCalledWith(
+      `${ORIGIN}/api/client-sessions/health`,
+      expect.objectContaining({ method: 'GET', credentials: 'omit', redirect: 'manual' })
+    );
+    expect(net.exchange).toHaveBeenCalledOnce();
+    expect(net.post).not.toHaveBeenCalled();
+    expect(t.put).not.toHaveBeenCalled();
+    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+  }
+);
 
 it.each([
   'exchange gateway',

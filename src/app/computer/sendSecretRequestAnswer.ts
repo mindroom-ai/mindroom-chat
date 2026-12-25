@@ -24,7 +24,6 @@ import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   CLIENT_SESSION_HEALTH_PATH,
-  isGatewayError,
   notifyDirectOriginRecovered,
   PROBE_TIMEOUT_MS,
 } from './mindroomTransportLifecycle';
@@ -44,9 +43,9 @@ const directReachable = async (sessions: ClientSessions, stop: AbortSignal) => {
     const { status } = response;
     if (response.type === 'opaqueredirect' || (status >= 300 && status < 400))
       throw new MindroomServerError('MindRoom redirected the reachability check.', 403);
-    if (status === 401 || status === 403)
+    if (status === 401 || status === 403 || status === 511)
       throw new MindroomServerError('MindRoom refused direct access.', status);
-    return !isGatewayError(status);
+    return status < 500;
   } catch (error) {
     stop.throwIfAborted();
     if (error instanceof MindroomServerError && error.status === 0) return false;

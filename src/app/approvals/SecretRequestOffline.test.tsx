@@ -127,31 +127,44 @@ it.each([{}, 'unavailable', () => undefined] as const)(
   }
 );
 
-it('uses the pin after a bounded safe probe even with a cached direct session', async () => {
-  const net = network();
-  const t = setup();
-  render(view(t, keyRequest()));
-  await warmed();
-  const decline = screen.getByRole('button', { name: 'Decline' });
-  await waitFor(() => expect(decline).toHaveProperty('disabled', false));
-  net.link.stallHealth = true;
-  vi.useFakeTimers();
-  fireEvent.click(decline);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1999);
-  });
-  expect(t.put).not.toHaveBeenCalled();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1);
-  });
-  vi.useRealTimers();
-  await screen.findByText('Declined, waiting for the agent');
-  expect(net.post).not.toHaveBeenCalled();
-  expect(t.put).toHaveBeenCalledTimes(2);
-});
+it.each(['timeout', 521] as const)(
+  'uses the pin when the safe probe fails with %s even with a cached session',
+  async (failure) => {
+    const net = network();
+    const t = setup();
+    render(view(t, keyRequest()));
+    await warmed();
+    if (failure === 'timeout') {
+      const decline = screen.getByRole('button', { name: 'Decline' });
+      await waitFor(() => expect(decline).toHaveProperty('disabled', false));
+      net.link.stallHealth = true;
+      vi.useFakeTimers();
+      fireEvent.click(decline);
+      await act(() => vi.advanceTimersByTimeAsync(1999));
+      expect(t.put).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      vi.useRealTimers();
+    } else {
+      net.health.mockResolvedValueOnce(new Response(null, { status: failure }));
+      await answerCard('Decline');
+    }
+    await screen.findByText('Declined, waiting for the agent');
+    expect(net.post).not.toHaveBeenCalled();
+    expect(t.outbound.map(({ type }) => type)).toEqual([
+      HTTP_HELLO_REQUEST_TYPE,
+      HTTP_REQUEST_TYPE,
+    ]);
+    expect(t.put).toHaveBeenCalledTimes(2);
+  }
+);
 
-it.each([ORIGIN, HTTP])('posts directly while %s is reachable', async (origin) => {
+it.each([
+  [ORIGIN, 200],
+  [HTTP, 200],
+  [ORIGIN, 404],
+] as const)('posts directly to %s after a %i health response', async (origin, status) => {
   const net = network();
+  net.health.mockResolvedValueOnce(new Response(null, { status }));
   const t = setup();
   render(view(t, keyRequest(), { apiUrl: origin }));
   await answerCard('Save');
