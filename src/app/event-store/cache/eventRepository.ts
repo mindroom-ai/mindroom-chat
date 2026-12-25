@@ -43,8 +43,6 @@ import {
   type CachedPaginationAnchor,
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
-import { readExactRecallEvidence } from './recallRepository';
-import { isOtherRoomEvent } from './db/cacheStoreNormalize';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
@@ -70,7 +68,6 @@ import {
 } from '../threads/threadSummaryState';
 import { countCacheProbe } from './cacheProbe';
 import {
-  collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
   collectKnownRedactedEventIds,
   compareEventRevisions,
@@ -1443,14 +1440,10 @@ export const persistRoomChunkWithPreferLive = async ({
       })
     );
   };
-  // A durable redaction can prevent a bundled edit from materializing, but
-  // the wire bundle still identifies the owner that resolves the pending relation.
-  const embeddedIds = collectEmbeddedRelationEventIds(chunk);
-  const hasRedactedBundle = (id: string) => embeddedIds.has(id) && isKnownRedactedEventId(room, id);
   // Retry only relations made relevant by this chunk; the controller owns the rest of the backlog.
   await resolve(
     Object.entries(progress.unresolvedRelations ?? {}).flatMap(([id, targetId]) =>
-      byId.has(targetId) || bundled.has(targetId) || hasRedactedBundle(targetId) ? [id] : []
+      byId.has(targetId) || bundled.has(targetId) ? [id] : []
     )
   );
   const observed = [...byId.values()].flatMap((event) => {
@@ -1463,12 +1456,7 @@ export const persistRoomChunkWithPreferLive = async ({
   // Only relations in the chunk or its pending retries add new durable retry work.
   const unresolved = Object.fromEntries(
     observed.flatMap(({ id, targetId }) => {
-      if (
-        !id ||
-        bundled.has(targetId) ||
-        (hasRedactedBundle(targetId) && byId.get(id)?.isRedaction())
-      )
-        return [];
+      if (!id || bundled.has(targetId)) return [];
       const target = byId.get(targetId);
       // A thread-only root can mend this view but cannot absorb the room's edit row yet.
       const canRepairInRoom = canWriteRoomEvent(targetId);
@@ -1583,17 +1571,6 @@ export const persistRoomChunkWithPreferLive = async ({
         },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
-  const candidates = collectExplicitRedactedEventIds(
-    chunk.filter((event) => !isOtherRoomEvent(event, room.roomId))
-  );
-  if (candidates.size) {
-    const evidence = await readExactRecallEvidence(sessionId, room.roomId, [...candidates]);
-    if (!evidence) throw new Error('History cache unavailable');
-    // Only durable markers authorize applying redactions to the current room.
-    if (isCacheStoreWriteLeaseCurrent(writeLease) && mx.getRoom(room.roomId) === room) {
-      evidence.redacted.forEach((id) => room.redactedBundledEdits.add(id));
-    }
-  }
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
     () => undefined
   );

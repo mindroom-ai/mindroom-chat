@@ -131,6 +131,7 @@ export const createRecallRoomSources = (
       : undefined;
   };
   const decryptions = watchDecryptions(mx, current, onDecrypted, liveParent);
+  const replacementOwners = new Map<string, string>();
   let generation: string | null | undefined;
   const evidence = async (ids: readonly string[]) => {
     const proof = await readExactRecallEvidence(sessionId, roomId, ids, generation);
@@ -139,6 +140,7 @@ export const createRecallRoomSources = (
   };
   const bundleId = (event?: Partial<IEvent>) => event && getSameSenderBundledEdit(event)?.event_id;
   return {
+    replacementOwner: (id: string) => replacementOwners.get(id),
     membershipCurrent: () => memberId === recallMembership(mx, room)?.getId(),
     bind: async () => {
       if (generation === undefined) generation = await bindRecallAccess(sessionId, mx, room);
@@ -151,8 +153,11 @@ export const createRecallRoomSources = (
     adapt: async (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
-      { admitted, redacted, bundledEdits }: RecallBatchEditSources
+      { admitted, redacted, bundledEdits }: RecallBatchEditSources,
+      batchCurrent: () => boolean
     ) => {
+      const events = new Map<string, MatrixEvent>();
+      if (!batchCurrent() || !current()) return events;
       const rows = ids.map((id) => {
         const durable = raw.get(id);
         const live = room.findEventById(id);
@@ -162,20 +167,24 @@ export const createRecallRoomSources = (
           locked && durable?.type !== EventType.RoomMessageEncrypted ? live.event : durable;
         return { id, durable, live, locked, wire };
       });
-      const { admitted: receipts, redacted: tombstones } = await evidence(
-        rows.flatMap(({ id, wire, live }) =>
-          [
-            id,
-            bundleId(wire),
-            bundleId(live?.event),
-            live?.replacingEvent()?.getId(),
-            getSyncedEdit(id, mx)?.getId(),
-          ].filter((source): source is string => !!source)
-        )
-      );
+      const sources = rows.flatMap(({ id, wire, live }) => {
+        const edits = [
+          bundleId(wire),
+          bundleId(live?.event),
+          live?.replacingEvent()?.getId(),
+          getSyncedEdit(id, mx)?.getId(),
+        ].filter((source): source is string => !!source);
+        // Cache notifications may name only an edit, even when it withheld the parent hit.
+        edits.forEach((edit) => replacementOwners.set(edit, id));
+        return [id, ...edits];
+      });
+      const { admitted: receipts, redacted: tombstones } = await evidence(sources);
+      if (!batchCurrent() || !current() || mx.getRoom(roomId) !== room) return events;
       receipts.forEach((id) => admitted.add(id));
-      tombstones.forEach((id) => redacted.add(id));
-      const events = new Map<string, MatrixEvent>();
+      tombstones.forEach((id) => {
+        redacted.add(id);
+        if (!isKnownRedactedEventId(room, id)) room.redactedBundledEdits.add(id);
+      });
       await Promise.all(
         rows.map(async ({ id, durable, live, locked, wire }) => {
           if (

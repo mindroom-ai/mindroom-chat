@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
+import { BroadcastChannel } from 'node:worker_threads';
 import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi, type MockInstance } from 'vitest';
 import { captureRecallObservation } from '../event-store/cache/db/cacheStoreRecallAccess';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
+import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { readExactRecallEvidence } from '../event-store/cache/recallRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { RecallIndex } from './recallIndex';
@@ -36,147 +39,202 @@ vi.mock('./recallWorkerClient', () => ({
   },
 }));
 
-it('does not revive an unopened reply’s redacted synced edit after Find anything is turned off and on', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('crypto', webcrypto);
-  vi.stubGlobal('matchMedia', () => ({ matches: false }));
-  const userId = '@reader:example.test';
-  const roomId = '!unopened:example.test';
-  const mx = createClient({ baseUrl: 'https://gap.example.test', userId });
-  const room = new Room(roomId, mx, userId);
-  mx.store.storeRoom(room);
-  room.updateMyMembership(KnownMembership.Join);
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      event_id: '$join',
-      room_id: roomId,
-      origin_server_ts: 1,
-      sender: userId,
-      state_key: userId,
-      type: 'm.room.member',
-      content: { membership: 'join' },
-    }),
-  ]);
-  const engine = createSyncEngine({
-    mx,
-    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-  });
-  const { sessionId } = engine;
-  const stopSyncedEdits = keepSyncedEdits(mx);
-  engine.start();
-  const threadId = '$root';
-  const message = (id: string, body: string, ts: number) => ({
-    event_id: id,
-    room_id: roomId,
-    sender: '@writer:example.test',
-    origin_server_ts: ts,
-    type: 'm.room.message',
-    content: { msgtype: 'm.text', body },
-  });
-  const reply = (id: string, body: string) => ({
-    ...message(id, body, 3),
-    content: {
-      msgtype: 'm.text',
-      body,
-      'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
-    },
-  });
-  const edit = (id: string, target: string, body: string) => ({
-    ...message(id, `* ${body}`, 4),
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: target },
-      'm.new_content': { msgtype: 'm.text', body },
-    },
-  });
-  const gone = edit('$gone', '$reply', 'Redacted narwhal');
-  const kept = edit('$kept', '$other', 'Ordinary puffin edit');
-  const persist = async (chunk: Parameters<typeof persistRoomChunkWithPreferLive>[0]['chunk']) => {
-    const observed = await captureRecallObservation(sessionId, mx, room);
-    return persistRoomChunkWithPreferLive({
-      mx,
-      sessionId,
-      room,
-      chunk,
-      recallObservation: observed.forEvents(chunk),
-    });
-  };
-  let runtime: RecallRuntime | undefined;
-  function ObserveRuntime() {
-    runtime = useRecallRuntime(mx).runtime;
-    return null;
-  }
-  const view = createRoot(document.createElement('div'));
-  const settle = async () =>
-    act(async () => {
-      await vi.waitFor(() => expect(runtime?.history.coverage().warming).toBe(false));
-    });
-  const hits = async (query: string) =>
-    (await runtime?.history.worker.send({ action: 'search', query, titlesOnly: false }))?.ranks;
-  try {
-    await persist([
-      message(threadId, 'A thread about birds', 2),
-      reply('$reply', 'Surviving walrus revision'),
-      reply('$other', 'Original gull revision'),
+it.each(['other tab', 'fresh scan', 'no prior hit', 'late sync edit'] as const)(
+  'renders and searches the surviving revision of a durably redacted synced edit (%s)',
+  async (scenario) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('crypto', webcrypto);
+    vi.stubGlobal('BroadcastChannel', BroadcastChannel);
+    const otherTab = new BroadcastChannel('mindroom-cache-history');
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const userId = '@reader:example.test';
+    const roomId = `!unopened-${scenario.replaceAll(' ', '-')}:example.test`;
+    const mx = createClient({ baseUrl: 'https://gap.example.test', userId });
+    const room = new Room(roomId, mx, userId);
+    mx.store.storeRoom(room);
+    room.updateMyMembership(KnownMembership.Join);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        event_id: '$create',
+        room_id: roomId,
+        origin_server_ts: 0,
+        sender: userId,
+        state_key: '',
+        type: 'm.room.create',
+        content: { creator: userId },
+      }),
+      new MatrixEvent({
+        event_id: '$join',
+        room_id: roomId,
+        origin_server_ts: 1,
+        sender: userId,
+        state_key: userId,
+        type: 'm.room.member',
+        content: { membership: 'join' },
+      }),
     ]);
-    await act(async () => {
-      setRecallSettings(sessionId, { mode: 'keywords' });
-      view.render(
-        <MatrixClientProvider value={mx}>
-          <RecallFeature />
-          <ObserveRuntime />
-        </MatrixClientProvider>
-      );
+    const engine = createSyncEngine({
+      mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
     });
-    // Deliver the same two SDK notifications as fresh sync, without opening a thread or placing a reply.
-    await act(async () => {
-      mx.emit(ClientEvent.SyncTimeline, room, [gone, kept]);
-      for (const wire of [gone, kept]) mx.emit(ClientEvent.Event, new MatrixEvent(wire));
-      const { generation } = await captureRecallObservation(sessionId, mx, room);
-      await vi.waitFor(async () => {
-        const proof = await readExactRecallEvidence(
-          sessionId,
-          roomId,
-          [gone.event_id],
-          generation ?? undefined
-        );
-        expect(proof?.admitted).toEqual(new Set([gone.event_id]));
+    const { sessionId } = engine;
+    const stopSyncedEdits = keepSyncedEdits(mx);
+    engine.start();
+    const threadId = '$root';
+    const message = (id: string, body: string, ts: number) => ({
+      event_id: id,
+      room_id: roomId,
+      sender: '@writer:example.test',
+      origin_server_ts: ts,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body },
+    });
+    const reply = (id: string, body: string) => ({
+      ...message(id, body, 3),
+      content: {
+        msgtype: 'm.text',
+        body,
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      },
+    });
+    const edit = (id: string, target: string, body: string) => ({
+      ...message(id, `* ${body}`, 4),
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: target },
+        'm.new_content': { msgtype: 'm.text', body },
+      },
+    });
+    const original = reply('$reply', 'Surviving walrus revision');
+    const gone = edit('$gone', '$reply', 'Redacted narwhal');
+    const kept = edit('$kept', '$other', 'Ordinary puffin edit');
+    const persist = async (
+      chunk: Parameters<typeof persistRoomChunkWithPreferLive>[0]['chunk']
+    ) => {
+      const observed = await captureRecallObservation(sessionId, mx, room);
+      return persistRoomChunkWithPreferLive({
+        mx,
+        sessionId,
+        room,
+        chunk,
+        recallObservation: observed.forEvents(chunk),
       });
-    });
-    await settle();
-    expect(await hits('narwhal')).toHaveLength(1);
-    expect(await hits('puffin')).toHaveLength(1);
-    expect(room.getThread(threadId)).toBeNull();
-    const before = runtime;
-
-    // History persistence takes the redaction without sending it through the live timeline.
-    await act(async () => {
+    };
+    let runtime: RecallRuntime | undefined;
+    function ObserveRuntime() {
+      runtime = useRecallRuntime(mx).runtime;
+      return null;
+    }
+    const view = createRoot(document.createElement('div'));
+    const settle = async () =>
+      act(async () => {
+        await vi.waitFor(() => expect(runtime?.history.coverage().warming).toBe(false));
+      });
+    const hits = async (query: string) =>
+      (await runtime?.history.worker.send({ action: 'search', query, titlesOnly: false }))?.ranks;
+    const entry = () =>
+      [...(runtime?.history.entries.values() ?? [])].find(
+        ({ eventId }) => eventId === original.event_id
+      );
+    const shownReply = new MatrixEvent(original);
+    const selected = () => getEditedEvent(original.event_id, shownReply, undefined);
+    const displayed = () => getLatestMessageContent(shownReply, selected()).body;
+    const late = scenario === 'late sync edit';
+    const noPriorHit = scenario === 'no prior hit';
+    let commit: MockInstance<typeof cacheChanges.notifyHistoryCacheChange> | undefined;
+    try {
       await persist([
-        {
-          ...message('$redaction', '', 5),
-          type: 'm.room.redaction',
-          redacts: gone.event_id,
-          content: { redacts: gone.event_id },
-        },
+        message(threadId, 'A thread about birds', 2),
+        original,
+        reply('$other', 'Original gull revision'),
       ]);
-    });
-    expect(getSyncedEdit('$reply', mx)).toBeUndefined();
-    expect((await readExactRecallEvidence(sessionId, roomId, [gone.event_id]))?.redacted).toEqual(
-      new Set([gone.event_id])
-    );
+      await act(async () => {
+        setRecallSettings(sessionId, { mode: 'keywords' });
+        view.render(
+          <MatrixClientProvider value={mx}>
+            <RecallFeature />
+            <ObserveRuntime />
+          </MatrixClientProvider>
+        );
+      });
+      // The SDK keeps edits without opening the thread or placing its replies.
+      await act(async () => {
+        const observed = late || noPriorHit ? [kept] : [gone, kept];
+        mx.emit(ClientEvent.SyncTimeline, room, observed);
+        const observedIds = observed.map(({ event_id }) => event_id);
+        const { generation } = await captureRecallObservation(sessionId, mx, room);
+        await vi.waitFor(async () => {
+          const proof = await readExactRecallEvidence(
+            sessionId,
+            roomId,
+            observedIds,
+            generation ?? undefined
+          );
+          expect(proof?.admitted).toEqual(new Set(observedIds));
+        });
+        for (const wire of late ? [kept] : [gone, kept])
+          mx.emit(ClientEvent.Event, new MatrixEvent(wire));
+      });
+      await settle();
+      expect(await hits('narwhal')).toHaveLength(late || noPriorHit ? 0 : 1);
+      expect(await hits('walrus')).toHaveLength(late ? 1 : 0);
+      expect(await hits('puffin')).toHaveLength(1);
+      expect(room.getThread(threadId)).toBeNull();
+      if (!late) expect(selected()?.getId()).toBe(gone.event_id);
 
-    await act(async () => setRecallSettings(sessionId, { mode: 'off' }));
-    expect(runtime).toBeUndefined();
-    await act(async () => setRecallSettings(sessionId, { mode: 'keywords' }));
-    await settle();
-    expect(runtime).not.toBe(before);
-    expect(await hits('narwhal')).toEqual([]);
-    expect(await hits('walrus')).toHaveLength(1);
-    expect(await hits('puffin')).toHaveLength(1);
-  } finally {
-    await act(async () => view.unmount());
-    setRecallSettings(sessionId, { mode: 'off' });
-    engine.stop();
-    stopSyncedEdits();
-    vi.unstubAllGlobals();
+      const before = runtime;
+      if (scenario === 'fresh scan') {
+        await act(async () => setRecallSettings(sessionId, { mode: 'off' }));
+        expect(runtime).toBeUndefined();
+      }
+      // Do not deliver the local notification or a live SDK redaction to this tab.
+      commit = vi.spyOn(cacheChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+      await act(async () => {
+        await persist([
+          {
+            ...message('$redaction', '', 5),
+            type: 'm.room.redaction',
+            redacts: gone.event_id,
+            content: { redacts: gone.event_id },
+          },
+        ]);
+      });
+      expect((await readExactRecallEvidence(sessionId, roomId, [gone.event_id]))?.redacted).toEqual(
+        new Set([gone.event_id])
+      );
+      if (!late) expect(getSyncedEdit(original.event_id, mx)?.getId()).toBe(gone.event_id);
+
+      await act(async () => {
+        if (scenario === 'fresh scan') {
+          setRecallSettings(sessionId, { mode: 'keywords' });
+        } else if (late) {
+          mx.emit(ClientEvent.Event, new MatrixEvent(gone));
+        } else {
+          for (const [id, change] of commit!.mock.calls)
+            otherTab.postMessage({ sessionId: id, ...change });
+        }
+      });
+      if (scenario === 'fresh scan') expect(runtime).not.toBe(before);
+      else expect(runtime).toBe(before);
+      if (late) {
+        // The original hit is invalidated once the SDK retains this late edit.
+        expect(entry()).toBeUndefined();
+      }
+      await act(async () => {
+        await vi.waitFor(async () => expect(await hits('walrus')).toHaveLength(1));
+      });
+      await settle();
+      expect(await hits('narwhal')).toEqual([]);
+      expect(await hits('puffin')).toHaveLength(1);
+      expect(entry()).toMatchObject({ text: original.content.body, revision: original.event_id });
+      expect(displayed()).toBe(original.content.body);
+    } finally {
+      commit?.mockRestore();
+      otherTab.close();
+      await act(async () => view.unmount());
+      setRecallSettings(sessionId, { mode: 'off' });
+      engine.stop();
+      stopSyncedEdits();
+      vi.unstubAllGlobals();
+    }
   }
-});
+);

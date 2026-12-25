@@ -2,18 +2,10 @@ import { filterRecallObservations } from '../../cache/db/__tests__/recallObserva
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBDatabase } from 'fake-indexeddb';
-import {
-  ClientEvent,
-  createClient,
-  Direction,
-  KnownMembership,
-  MatrixEvent,
-  Room,
-} from 'matrix-js-sdk';
+import { createClient, Direction, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { IEvent, IRoomEvent, MatrixClient } from 'matrix-js-sdk';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../../../matrix/client/clientSyncPolicy';
 import { createBackfillScheduler } from '../backfillScheduler';
-import { enqueueRoomDeepHistoryJob } from '../deepHistoryJob';
 import { createGapFillExecutor as createExecutor } from '../gapFillExecutor';
 import { GAP_FILL_OVERLAP_TAIL_LIMIT } from '../engineGapTracker';
 import {
@@ -25,26 +17,15 @@ import {
   resetCacheStoreForTesting,
   type CachedRoomEventPage,
 } from '../../cache/db';
-import {
-  bindRecallAccess,
-  captureRecallObservation,
-  readRecallVerification,
-  revokeRecallAccess,
-} from '../../cache/db/cacheStoreRecallAccess';
+import { bindRecallAccess, revokeRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
 import {
   captureCacheStoreWriteLease,
   revokeRoomCacheStoreWrites,
 } from '../../cache/db/cacheStoreDb';
-import { readMetaRecord, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
+import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { readExactRecallEvidence } from '../../cache/recallRepository';
-import {
-  loadCanonicalDetachedEvent,
-  readDetachedCachedEvent,
-} from '../../cache/detachedCachedEvent';
-import { getEditedEvent, getLatestMessageContent } from '../../../matrix/room';
-import { getSyncedEdit, keepSyncedEdits } from '../../../matrix/client/syncedEdits';
 
 const SESSION_ID = 'session-p42';
 type ExecutorOptions = Parameters<typeof createExecutor>[0];
@@ -90,7 +71,6 @@ const makeRoomStub = (roomId: string, encrypted = false): Room =>
   ({
     roomId,
     findEventById: () => null,
-    redactedBundledEdits: new Set<string>(),
     getThread: () => null,
     hasEncryptionStateEvent: () => encrypted,
     getLastActiveTimestamp: () => 0,
@@ -723,129 +703,42 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     expect(await loadRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat')).toBeUndefined();
   });
 
-  it.each(['redacted', 'untouched', 'other room', 'download', 'verify'] as const)(
-    'renders the surviving revision of an unopened cached reply after a committed history page (%s)',
-    async (scenario) => {
-      const roomId = '!room:mindroom.chat';
-      const mx = createClient({
-        baseUrl: 'https://gap.example.test',
-        userId: '@reader:example.test',
-      });
-      const reader = mx.getSafeUserId();
-      const room = new Room(roomId, mx, reader);
-      mx.store.storeRoom(room);
-      room.updateMyMembership(KnownMembership.Join);
-      room.currentState.setStateEvents([
-        new MatrixEvent({
-          ...rawEvent('$join', 1),
-          type: 'm.room.member',
-          sender: reader,
-          state_key: reader,
-          content: { membership: 'join' },
-        }),
-      ]);
-      const reply = {
-        ...rawEvent('$reply', 2),
-        content: {
-          msgtype: 'm.text',
-          body: 'Surviving revision',
-          'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+  it('ignores foreign events and redactions in a gap response', async () => {
+    const roomId = '!room:mindroom.chat';
+    const foreignRoom = '!other:example.test';
+    const mx = createMockClient(() => ({
+      chunk: [
+        rawEvent('$local', 2),
+        { ...rawEvent('$foreign', 3), room_id: foreignRoom },
+        {
+          ...rawEvent('$redaction', 4),
+          room_id: foreignRoom,
+          type: 'm.room.redaction',
+          content: { redacts: '$local' },
         },
-      };
-      const edit = {
-        ...rawEvent('$edit', 3),
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id },
-          'm.new_content': { msgtype: 'm.text', body: 'Synced revision' },
-        },
-      };
-      if (scenario === 'verify')
-        await updateRoomOfflineProgress(SESSION_ID, roomId, { savedEvents: 1, exhausted: true });
-      const observation = await captureRecallObservation(SESSION_ID, mx, room);
-      await persistRoomChunkWithPreferLive({
-        mx,
-        sessionId: SESSION_ID,
-        room,
-        chunk: [reply],
-        recallObservation: observation.forEvents([reply]),
-      });
-      const marker = { markedAt: 1, prevBatch: 'gap', overlapEventIds: [] };
-      await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
-      const redaction = {
-        ...rawEvent('$redaction', 4),
-        type: 'm.room.redaction',
-        redacts: edit.event_id,
-        content: { redacts: edit.event_id },
-      };
-      vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
-        start: 'gap',
-        chunk: [
-          scenario === 'untouched'
-            ? rawEvent('$other', 4)
-            : scenario === 'other room'
-              ? { ...redaction, room_id: '!other:example.test' }
-              : redaction,
-        ],
-      });
-      const scheduler = createBackfillScheduler({ mx });
-      const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
-      const stopEdits = keepSyncedEdits(mx);
-      try {
-        mx.emit(ClientEvent.Event, new MatrixEvent(edit));
-        expect(getSyncedEdit(reply.event_id, mx)?.getId()).toBe(edit.event_id);
-        expect(room.getThread('$thread')).toBeNull();
-        const downloaded = scenario === 'download' || scenario === 'verify';
-        if (downloaded) {
-          const generation = observation.generation;
-          if (!generation) throw new Error('Expected a recall grant');
-          expect(
-            await enqueueRoomDeepHistoryJob({
-              mx,
-              sessionId: SESSION_ID,
-              roomId,
-              scheduler,
-              writeLease: captureCacheStoreWriteLease(SESSION_ID, roomId),
-              canRun: () => true,
-              reservePage: () => ({ limit: 200, settle: () => undefined }),
-              verificationGeneration: scenario === 'verify' ? generation : undefined,
-            })
-          ).toMatchObject({ exhausted: true });
-          if (scenario === 'verify')
-            expect(await readRecallVerification(SESSION_ID, roomId, generation)).toMatchObject({
-              exhausted: true,
-            });
-          expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeDefined();
-        } else {
-          executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
-          await waitForCompleted();
-          expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
-        }
-        const redacted = downloaded || scenario === 'redacted';
-        const evidence = await readExactRecallEvidence(SESSION_ID, roomId, [edit.event_id]);
-        expect(evidence?.redacted.has(edit.event_id)).toBe(redacted);
-        const lease = captureCacheStoreWriteLease(SESSION_ID, roomId);
-        const hit = await readDetachedCachedEvent(
-          mx,
-          room,
-          lease,
-          reply.event_id,
-          () => true,
-          () => loadCanonicalDetachedEvent(lease, reply.event_id)
-        );
-        if (!hit || 'floor' in hit) throw new Error('Expected a readable cached reply');
-        const { event } = hit;
-        const displayed = getLatestMessageContent(
-          event,
-          getEditedEvent(reply.event_id, event, undefined)
-        );
-        expect(displayed.body).toBe(redacted ? 'Surviving revision' : 'Synced revision');
-      } finally {
-        stopEdits();
-        executor.stop();
-        scheduler.abortAll();
-      }
+      ],
+    }));
+    mx.__rooms.set(roomId, makeRoomStub(roomId));
+    const marker = { markedAt: 1, prevBatch: 'gap', overlapEventIds: [] };
+    await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
+    const scheduler = createBackfillScheduler({ mx });
+    const { callbacks, settled } = allowance();
+    const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler, ...callbacks });
+    try {
+      executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
+      await waitForCompleted();
+      expect(settled).toEqual([1]);
+      expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeUndefined();
+      expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$local')).toBeDefined();
+      expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$foreign')).toBeUndefined();
+      expect((await readExactRecallEvidence(SESSION_ID, roomId, ['$local']))?.redacted).toEqual(
+        new Set()
+      );
+    } finally {
+      executor.stop();
+      scheduler.abortAll();
     }
-  );
+  });
 
   it('publishes a committed page even when cancellation races its completion', async () => {
     const roomId = '!room:mindroom.chat';

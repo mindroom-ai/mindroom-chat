@@ -62,7 +62,6 @@ const makeRoom = (
   ({
     roomId,
     findEventById: () => null,
-    redactedBundledEdits: new Set<string>(),
     getThread: () => null,
     hasEncryptionStateEvent: () => encrypted,
     getLiveTimeline: () => ({

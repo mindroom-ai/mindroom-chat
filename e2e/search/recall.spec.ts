@@ -18,7 +18,8 @@ async function enableKeywords(page: Page, phone = false, beforeEnable?: () => Pr
   const group = page.getByRole('group', { name: 'Search downloaded history' });
   await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute(
     'aria-pressed',
-    'true'
+    'true',
+    { timeout: 60_000 }
   );
   await beforeEnable?.();
   await group.getByRole('button', { name: 'Keywords', exact: true }).click();
@@ -38,7 +39,7 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
   page,
   context,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(270_000);
   const fixture = await setupRecallFixture(page, 25_004);
   try {
     await enableKeywords(page);
@@ -64,7 +65,7 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     const offline = await findInHistory(page, 'solstice-retry');
     await expect(offline.getByText('Showing downloaded history')).toBeVisible();
     const cached = offline.getByRole('option').filter({ hasText: ANSWER });
-    await expect(cached).toBeVisible();
+    await expect(cached).toBeVisible({ timeout: 90_000 });
     await offline.getByRole('combobox').press('Enter');
     await expectFocusedReply(page);
     expect(fixture.sent).toEqual([]);

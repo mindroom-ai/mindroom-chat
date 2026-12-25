@@ -113,6 +113,8 @@ export function startRecallHistory(
   const invalidate = (scan: RoomScan, ids: Iterable<string>, coverageChanged = false) => {
     for (const id of ids) {
       scan.pending.add(id);
+      const owner = scan.sources.replacementOwner(id);
+      if (owner) scan.pending.add(owner);
       if (scan.removed.has(id)) scan.sources.forget(id);
       for (const key of scan.dependents.get(id) ?? []) {
         const entry = entries.get(key);
@@ -200,15 +202,16 @@ export function startRecallHistory(
   };
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
+    const batchCurrent = () => epoch === scan.epoch;
     const editSources: RecallBatchEditSources = {
       admitted: new Set(),
       redacted: new Set(),
       bundledEdits: new Map(),
     };
     const load = async (needed: string[]) =>
-      scan.sources.adapt(needed, await scan.sources.read(needed), editSources);
+      scan.sources.adapt(needed, await scan.sources.read(needed), editSources, batchCurrent);
     const initial = await load(ids);
-    if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
+    if (!roomCurrent(scan) || !batchCurrent()) return false;
     const { dirty, candidates } = await projectRecallBatch(
       scan.projection,
       scan.room,
@@ -225,7 +228,7 @@ export function startRecallHistory(
       if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
       return false;
     };
-    if (!roomCurrent(scan) || epoch !== scan.epoch) return requeue();
+    if (!roomCurrent(scan) || !batchCurrent()) return requeue();
     const sources = await scan.sources.admit(candidates.flatMap((doc) => doc.sourceIds));
     const projected = await Promise.all(
       candidates
@@ -244,7 +247,7 @@ export function startRecallHistory(
           };
         })
     );
-    if (!roomCurrent(scan) || epoch !== scan.epoch) return requeue();
+    if (!roomCurrent(scan) || !batchCurrent()) return requeue();
     dirty.forEach((id) => {
       remove(scan, recallTargetKey('title', scan.room.roomId, id));
       remove(scan, recallTargetKey('message', scan.room.roomId, id));
@@ -262,7 +265,7 @@ export function startRecallHistory(
       const result = await update;
       const admitted = new Set(result?.admitted);
       if (admitted.size !== projected.length || !result) limited = true;
-      if (!roomCurrent(scan) || epoch !== scan.epoch) {
+      if (!roomCurrent(scan) || !batchCurrent()) {
         admitted.forEach((key) => removes.add(key));
         flushRemoves();
         return requeue();

@@ -79,7 +79,6 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
   const room = {
     getUnfilteredTimelineSet: () => timelineSet,
     roomId,
-    redactedBundledEdits: new Set<string>(),
     findEventById: () => undefined,
     getThread: () => undefined,
     getLiveTimeline: () => ({

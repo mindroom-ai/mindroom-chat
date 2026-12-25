@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { webcrypto } from 'node:crypto';
 import {
+  ClientEvent,
   createClient,
   KnownMembership,
   MatrixEventEvent,
@@ -1163,6 +1164,71 @@ it('projects partial coverage until the durable gap closes even after ordinary e
     history.stop();
   }
 });
+
+it.each(['replaced room', 'invalidated batch'] as const)(
+  'does not publish durable tombstones from a stale Recall evidence read (%s)',
+  async (scenario) => {
+    const roomId = '!stale-proof:example.test';
+    const session = `recall-${scenario}`;
+    const {
+      mx,
+      rooms: [room],
+    } = setup(roomId);
+    const row = raw(roomId, '$redacted', 'Never publish this');
+    vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockResolvedValue({
+      events: [row],
+      roomScopeIds: new Set([row.event_id]),
+    });
+    vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockResolvedValue(
+      new Map([[row.event_id, row]])
+    );
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const proof = {
+      admitted: new Set<string>(),
+      redacted: new Set([row.event_id]),
+    };
+    const read = vi
+      .mocked(recallRepository.readExactRecallEvidence)
+      .mockImplementationOnce(async () => {
+        await first;
+        return proof;
+      })
+      .mockImplementationOnce(async () => {
+        await second;
+        return proof;
+      });
+    const published = vi.fn();
+    const history = startRecallHistory(mx, session, vi.fn(), published, vi.fn());
+    const active = scenario === 'replaced room' ? new Room(roomId, mx, viewer) : room!;
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      if (active !== room) {
+        active.updateMyMembership(KnownMembership.Join);
+        vi.mocked(mx.getRoom).mockReturnValue(active);
+        vi.mocked(mx.getRooms).mockReturnValue([active]);
+        mx.emit(ClientEvent.Room, active);
+      } else {
+        cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: [row.event_id] });
+      }
+      releaseFirst();
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(room!.redactedBundledEdits).toEqual(new Set());
+      expect(active.redactedBundledEdits).toEqual(new Set());
+      expect(published).not.toHaveBeenCalled();
+    } finally {
+      history.stop();
+      releaseFirst();
+      releaseSecond();
+    }
+  }
+);
 
 it('invalidates projections synchronously and strips tool markers when agent trust arrives', async () => {
   const id = '!trust:example.test';
