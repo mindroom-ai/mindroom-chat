@@ -76,3 +76,20 @@ for (const dark of [false, true]) {
     await expect(opener).toBeFocused();
   });
 }
+
+test('turns encrypted rooms on from the packaged agent row', async ({ page }) => {
+  await page.goto('/e2e/fixtures/connections-workspace.html?rooms=off');
+  await page.getByRole('button', { name: 'Expand Mind' }).click();
+  await page.getByRole('button', { name: 'Turn on', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Let Mind use your encrypted rooms?' });
+  await expect(dialog.getByText(/Other people see its messages as yours/)).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: 'Also read older messages' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Turn on' }).click();
+  await expect(
+    page.getByText(
+      'Mind can read your encrypted rooms and send there as you. Its device is verified.'
+    )
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add older messages' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Older messages added.' })).toBeVisible();
+});
