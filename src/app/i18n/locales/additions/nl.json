@@ -3905,7 +3905,7 @@
     "coverage": "Geïndexeerde kamers: {{rooms}} · Gesprekstitels: {{titles}} · Berichten: {{passages}}",
     "semanticCoverage": "Fragmenten voor zoeken op betekenis: {{count}}",
     "warming": "Gedownloade geschiedenis doorzoeken",
-    "partial": "Oudere berichten zijn mogelijk nog niet gedownload.",
+    "partial": "Sommige oudere berichten vind je pas via Zoeken nadat je de geschiedenis van de kamer hebt gedownload.",
     "missingKeys": "Sommige berichten wachten nog op versleutelingssleutels.",
     "offline": "Gedownloade geschiedenis tonen",
     "noMatches": "Geen resultaten in de geïndexeerde geschiedenis",

@@ -4031,7 +4031,7 @@
     "coverage": "Salas indexadas: {{rooms}} · Títulos de conversas: {{titles}} · Mensagens: {{passages}}",
     "semanticCoverage": "Trechos para a pesquisa por significado: {{count}}",
     "warming": "Pesquisando no histórico baixado",
-    "partial": "Talvez as mensagens mais antigas ainda não tenham sido baixadas.",
+    "partial": "Algumas mensagens mais antigas só aparecem nos resultados da busca depois que você baixa o histórico da sala.",
     "missingKeys": "Algumas mensagens aguardam chaves de criptografia.",
     "offline": "Mostrando o histórico baixado",
     "noMatches": "Nenhum resultado no histórico indexado",

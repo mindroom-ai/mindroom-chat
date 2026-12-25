@@ -4031,7 +4031,7 @@
     "coverage": "Stanze indicizzate: {{rooms}} · Titoli dei thread: {{titles}} · Messaggi: {{passages}}",
     "semanticCoverage": "Frammenti per la ricerca per significato: {{count}}",
     "warming": "Ricerca nella cronologia scaricata",
-    "partial": "I messaggi più vecchi potrebbero non essere ancora stati scaricati.",
+    "partial": "Alcuni messaggi meno recenti compaiono nei risultati di ricerca solo dopo aver scaricato la cronologia della stanza.",
     "missingKeys": "Per alcuni messaggi mancano le chiavi di cifratura.",
     "offline": "Visualizzazione della cronologia scaricata",
     "noMatches": "Nessun risultato nella cronologia indicizzata",

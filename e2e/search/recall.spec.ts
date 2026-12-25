@@ -44,7 +44,9 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     await enableKeywords(page);
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');
-    await expect(palette.getByText('Older messages may not be downloaded yet.')).toBeVisible();
+    await expect(
+      palette.getByText('Some older messages are searchable only after a room download.')
+    ).toBeVisible();
     await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
     await downloadRoom(page, fixture.allowDownload);
     const results = await findInHistory(page, 'solstice-retry');
@@ -81,7 +83,9 @@ test('only an explicit search verification scans a legacy offline copy @webkit',
     );
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');
-    await expect(palette.getByText('Older messages may not be downloaded yet.')).toBeVisible();
+    await expect(
+      palette.getByText('Some older messages are searchable only after a room download.')
+    ).toBeVisible();
     await expect(palette.getByRole('option').filter({ hasText: ANSWER })).toHaveCount(0);
     await page.getByRole('option', { name: 'Download more history for this room' }).click();
     const verify = page.getByRole('button', { name: 'Verify history for search' });

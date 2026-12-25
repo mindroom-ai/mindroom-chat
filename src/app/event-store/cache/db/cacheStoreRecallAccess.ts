@@ -51,7 +51,7 @@ export type RecallAccessRecord = {
   verification?: RecallVerification;
 };
 
-export const openRecallAccessStore = async (sessionId: string) => {
+const openRecallAccessStore = async (sessionId: string) => {
   const db = await openCacheStore(sessionId, false);
   if (!db) throw new Error('History cache unavailable');
   return db;

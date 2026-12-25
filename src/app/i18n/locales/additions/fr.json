@@ -4031,7 +4031,7 @@
     "coverage": "Salons indexés : {{rooms}} · Titres de fils : {{titles}} · Messages : {{passages}}",
     "semanticCoverage": "Segments pour la recherche par sens : {{count}}",
     "warming": "Recherche dans l’historique téléchargé",
-    "partial": "Les messages plus anciens ne sont peut-être pas encore téléchargés.",
+    "partial": "Certains messages plus anciens n’apparaissent dans les résultats de recherche qu’après avoir téléchargé l’historique du salon.",
     "missingKeys": "Certains messages attendent des clés de chiffrement.",
     "offline": "Affichage de l’historique téléchargé",
     "noMatches": "Aucun résultat dans l’historique indexé",

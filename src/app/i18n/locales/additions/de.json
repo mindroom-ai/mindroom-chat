@@ -3905,7 +3905,7 @@
     "coverage": "Indexierte Räume: {{rooms}} · Thread-Titel: {{titles}} · Nachrichten: {{passages}}",
     "semanticCoverage": "Abschnitte für die Bedeutungssuche: {{count}}",
     "warming": "Heruntergeladener Verlauf wird durchsucht",
-    "partial": "Ältere Nachrichten wurden möglicherweise noch nicht heruntergeladen.",
+    "partial": "Manche ältere Nachrichten findest du erst in der Suche, nachdem du den Raumverlauf heruntergeladen hast.",
     "missingKeys": "Für manche Nachrichten fehlen noch Schlüssel.",
     "offline": "Heruntergeladener Verlauf wird angezeigt",
     "noMatches": "Keine Treffer im indizierten Verlauf",
