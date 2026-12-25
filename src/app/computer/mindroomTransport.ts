@@ -491,10 +491,10 @@ export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): Mi
     routes.set(key, transport);
     return transport;
   }
-  const { routes, origins } = clientMindroomTransports(mx);
+  const { routes, origins, recovered } = clientMindroomTransports(mx);
   let health = directOrigin ? origins.get(directOrigin) : undefined;
   if (directOrigin && !health) {
-    health = new DirectOriginHealth();
+    health = new DirectOriginHealth(() => recovered(directOrigin));
     origins.set(directOrigin, health);
   }
   const transport =

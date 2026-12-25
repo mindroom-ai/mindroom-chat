@@ -49,6 +49,8 @@ it('builds the keys under the names the app has always used', () => {
     'sidebarFoldsPending:@alice:example.org:',
     'ignoredThreadsPending:@alice:example.org:',
     'savedThreadViewsPending:@alice:example.org:',
+    'mindroom.matrixDevicePins.v1:%40alice%3Aexample.org:',
+    'mindroom.secretAnswerPending.v1:%40alice%3Aexample.org:',
   ]);
   expect(ignoredThreadsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
     'ignoredThreadsPending:@alice:example.org:8448:DEVICE'

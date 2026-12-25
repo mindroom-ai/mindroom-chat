@@ -45,7 +45,7 @@ export type EncryptedHttpBody = {
   size: number;
 };
 
-const unpadded = (value: unknown, bytes: number, urlSafe = false) => {
+export const decodeUnpaddedBase64 = (value: unknown, bytes: number, urlSafe = false) => {
   if (
     typeof value !== 'string' ||
     value.length !== Math.ceil((bytes * 4) / 3) ||
@@ -87,12 +87,16 @@ export const parseEncryptedHttpBody = (
     key.key_ops.some((op) => typeof op !== 'string') ||
     !key.key_ops.includes('encrypt') ||
     !key.key_ops.includes('decrypt') ||
-    !unpadded(key.k, 32, true)
+    !decodeUnpaddedBase64(key.k, 32, true)
   )
     return undefined;
-  if (!isRecord(hashes) || !onlyKeys(hashes, ['sha256']) || !unpadded(hashes.sha256, 32))
+  if (
+    !isRecord(hashes) ||
+    !onlyKeys(hashes, ['sha256']) ||
+    !decodeUnpaddedBase64(hashes.sha256, 32)
+  )
     return undefined;
-  const counter = unpadded(iv, 16);
+  const counter = decodeUnpaddedBase64(iv, 16);
   if (!counter || counter.subarray(8).some(Boolean)) return undefined;
   return value as EncryptedHttpBody;
 };

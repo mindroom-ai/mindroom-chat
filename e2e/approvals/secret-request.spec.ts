@@ -30,7 +30,7 @@ import {
 // field, and saves; the server gets exactly the key with the session as bearer, and the key reaches
 // no other request and stays nowhere in the page. The agent then edits the card to saved. Another
 // member of the room sees the card without a field. A redirect from that server, which would replay
-// the key to another origin, fails the answer instead, and the key stays in the field for a retry.
+// the key to another origin, clears the field and waits for the agent instead.
 // Once answered, the card folds to its header, which opens it again and folds it back.
 // An answer from the keyboard leaves the keyboard focus on the folded card's row through the agent's
 // edit, also when the edit comes before the server's answer, and on Save after an error.
@@ -206,13 +206,14 @@ const routeSignIn = async (
   context: BrowserContext,
   requester: DisposableUser,
   sessionToken: string,
-  signIns: unknown[] = []
+  observe?: (documentUrl: string, readBody: () => unknown) => void
 ) => {
   await context.route(`${MINDROOM_API}/api/client-sessions/health`, (route) =>
     route.fulfill({ status: 200, headers: CORS, json: { status: 'ok', service: 'mindroom' } })
   );
   await context.route(`${MINDROOM_API}/api/client-sessions`, async (route) => {
-    signIns.push(route.request().postDataJSON() as unknown);
+    const request = route.request();
+    observe?.(request.frame().url(), () => request.postDataJSON() as unknown);
     await route.fulfill({
       headers: CORS,
       json: {
@@ -249,10 +250,19 @@ test('the requester saves a key to the MindRoom server only, and another member 
   const { requester, other, agent, room, requestId, cardId, answerUrl } = await seedCard(true);
   if (!other) throw new Error('no other member');
 
-  // The page answers for the MindRoom server: one sign-in, then the request's route.
-  const signIns: unknown[] = [];
+  // Login lands on /home before openThread loads the thread in a fresh document.
+  const threadSignInChecks: boolean[] = [];
   const answers: { url: string; body: string | null; authorization?: string }[] = [];
-  await routeSignIn(context, requester, sessionToken, signIns);
+  await routeSignIn(context, requester, sessionToken, (documentUrl, readBody) => {
+    if (new URL(documentUrl).searchParams.get('threadId') !== room.rootId) return;
+    try {
+      const body = readBody() as { openid_token?: { access_token?: unknown } } | null;
+      const token = body?.openid_token?.access_token;
+      threadSignInChecks.push(typeof token === 'string' && token.length > 0);
+    } catch {
+      threadSignInChecks.push(false);
+    }
+  });
   await context.route(answerUrl, async (route) => {
     const request = route.request();
     answers.push({
@@ -302,8 +312,7 @@ test('the requester saves a key to the MindRoom server only, and another member 
   await expect(card.getByRole('status')).toHaveText('Saved, waiting for the agent');
   await expect(card.locator('input')).toHaveCount(0);
 
-  expect(signIns).toHaveLength(1);
-  expect(signIns[0]).toMatchObject({ openid_token: { access_token: expect.any(String) } });
+  expect(threadSignInChecks).toEqual([true]);
   expect(answers).toHaveLength(1);
   expect(answers[0]?.url).toBe(answerUrl);
   expect(JSON.parse(answers[0]?.body ?? 'null')).toEqual({ secret: key });
@@ -343,7 +352,7 @@ test('the requester saves a key to the MindRoom server only, and another member 
   await otherContext.close();
 });
 
-test('a redirect from the MindRoom server sends the key nowhere else, and the key stays for a retry', async ({
+test('a redirect sends the key nowhere else and the card waits for the agent', async ({
   context,
   page,
 }) => {
@@ -377,11 +386,12 @@ test('a redirect from the MindRoom server sends the key nowhere else, and the ke
   await card.getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect(card.getByRole('alert')).toHaveText(
-    "Couldn't reach the server. Check your connection and try again."
+    "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
   );
-  await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'waitingForYou');
+  await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'pending');
   await expect(card.getByRole('status')).toHaveText('');
-  await expect(field).toHaveValue(key);
+  await expect(field).toHaveValue('');
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   expect(answers).toEqual([answerUrl]);
   expect(elsewhere).toEqual([]);
   expect(leaks).toEqual([]);
@@ -508,17 +518,18 @@ test("the folded card's row takes the keyboard focus when the agent's edit comes
   await expect(seeded.card.locator('summary')).toBeFocused();
 });
 
-test('an error after Save from the keyboard leaves the focus on Save to retry', async ({
+test('a gateway error keeps keyboard focus on Save but blocks retry across reload', async ({
   context,
   page,
 }) => {
   test.slow();
+  let posts = 0;
   const seeded = await openForKeyboard(context, page, async (route) => {
+    posts += 1;
     await new Promise((resolve) => setTimeout(resolve, 300));
     await route.fulfill({ status: 503, headers: CORS });
   });
   const save = await tabTo(page, seeded.card, seeded.field, 'Save');
-  const key = await seeded.field.inputValue();
   const fieldAndSave = async () => {
     const fieldBox = await seeded.field.boundingBox();
     const saveBox = await save.boundingBox();
@@ -534,14 +545,23 @@ test('an error after Save from the keyboard leaves the focus on Save to retry', 
   await page.keyboard.press('Enter');
 
   await expect(seeded.card.getByRole('alert')).toHaveText(
-    'The server ran into a problem. Try again later.'
+    "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
   );
   await expect(save).toBeFocused();
-  await expect(save).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(seeded.field).toHaveValue(key);
+  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await expect(seeded.field).toHaveValue('');
 
   const { fieldBox, saveBox } = await fieldAndSave();
   expect(Math.abs(saveBox.y - fieldBox.y), 'Save stays aligned with the key field').toBeLessThan(1);
+
+  await page.reload();
+  await expect(seeded.card.getByRole('alert')).toContainText('Wait for the agent', {
+    timeout: 30_000,
+  });
+  await expect(seeded.card.getByRole('button', { name: 'Decline', exact: true })).toBeDisabled();
+  await editCard(seeded, 'saved');
+  await expectSaved(page);
+  expect(posts).toBe(1);
 });
 
 test('the requester sends a temporary secret and chooses to keep it for 24 hours', async ({

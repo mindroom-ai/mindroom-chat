@@ -2,9 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getDefaultStore } from 'jotai';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import { ClientSessions, MindroomServerError } from '../computer/clientSessions';
@@ -44,10 +46,10 @@ const env = vi.hoisted(() => ({
   binding: true as boolean | undefined,
   // The servers the room's agents published, newest first.
   published: [] as AgentServer[],
-  send: vi.fn(),
+  send: vi.fn<ClientSessions['send']>(),
   clientSessions: vi.fn(),
 }));
-const mx = vi.hoisted(() => ({
+const matrixClientFixture = vi.hoisted(() => ({
   getUserId: () => env.viewer,
   getRoom: () => ({
     getMember: (userId: string) =>
@@ -59,12 +61,15 @@ const mx = vi.hoisted(() => ({
   }),
 }));
 
+let mx = matrixClientFixture;
+
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../computer/useAgentServers', () => ({
   useOpenIdBindingState: () =>
     env.binding === undefined ? 'pending' : env.binding ? 'bound' : 'unbound',
   useOpenIdBinding: () => env.binding,
   useRoomAgentServers: () => env.published,
+  roomAgentServers: () => env.published,
 }));
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
@@ -108,6 +113,7 @@ const setPersonalServer = (value: string | null, userId = env.viewer) =>
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mx = { ...matrixClientFixture };
   env.viewer = ALICE;
   env.binding = true;
   // By default the agent published nothing and the deployment names its server.
@@ -118,7 +124,11 @@ beforeEach(() => {
   env.send.mockReset();
   env.clientSessions.mockReset();
   env.clientSessions.mockImplementation(() => ({
-    send: env.send,
+    send: (...args: Parameters<ClientSessions['send']>) => {
+      args[4]?.beforeDispatch?.();
+      return env.send(...args);
+    },
+    probe: async () => answer(200),
     abortPendingSignIn: () => undefined,
   }));
   host = document.createElement('div');
@@ -130,6 +140,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.useRealTimers();
+  localStorage.clear();
   vi.unstubAllGlobals();
   setPersonalServer(null, ALICE);
   setPersonalServer(null, BOB);
@@ -541,6 +552,29 @@ describe('SecretRequestCard', () => {
     });
   });
 
+  const expectAnswerPost = (body: object) =>
+    expect(env.send).toHaveBeenCalledExactlyOnceWith(
+      PATH,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: expect.any(AbortSignal),
+      },
+      undefined,
+      expect.any(Function),
+      { retryUnauthorized: false, beforeDispatch: expect.any(Function) }
+    );
+
+  const pauseAnswerPost = () => {
+    const response = deferred<Response>();
+    env.send.mockReturnValue(response.promise);
+    return async (value: Response) => {
+      response.resolve(value);
+      await settle();
+    };
+  };
+
   it('saves the typed key with Enter', async () => {
     env.send.mockResolvedValue(answer(204));
     render();
@@ -548,13 +582,7 @@ describe('SecretRequestCard', () => {
 
     await pressEnter();
 
-    expect(env.send).toHaveBeenCalledTimes(1);
-    expect(env.send).toHaveBeenCalledWith(PATH, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret: 'ghp_secret' }),
-      redirect: 'error',
-    });
+    expectAnswerPost({ secret: 'ghp_secret' });
   });
 
   it('declines without a key', async () => {
@@ -563,30 +591,19 @@ describe('SecretRequestCard', () => {
 
     await act(async () => button('Decline')?.click());
 
-    expect(env.send).toHaveBeenCalledWith(PATH, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decline: true }),
-      redirect: 'error',
-    });
+    expectAnswerPost({ decline: true });
     await settle();
     expect(status()?.textContent).toBe('Declined, waiting for the agent');
   });
 
   it('sends once when Save is pressed twice before the answer', async () => {
-    let resolve!: (response: Response) => void;
-    env.send.mockReturnValue(
-      new Promise<Response>((done) => {
-        resolve = done;
-      })
-    );
+    const respond = pauseAnswerPost();
     render();
     type('ghp_secret');
 
     await pressEnter();
     await pressEnter();
-    resolve(answer(204));
-    await settle();
+    await respond(answer(204));
 
     expect(env.send).toHaveBeenCalledTimes(1);
   });
@@ -622,20 +639,6 @@ describe('SecretRequestCard', () => {
   });
 
   describe('focus', () => {
-    /** A response the test answers when it likes, as a slow server does. */
-    const deferred = () => {
-      let resolve!: (response: Response) => void;
-      env.send.mockReturnValue(
-        new Promise<Response>((done) => {
-          resolve = done;
-        })
-      );
-      return async (response: Response) => {
-        resolve(response);
-        await settle();
-      };
-    };
-
     /** A key press on a focused button: a click with no pointer (`detail` 0). */
     const pressKeyOn = async (label: string) => {
       const target = button(label);
@@ -652,7 +655,7 @@ describe('SecretRequestCard', () => {
     ] as const)(
       'keeps keyboard focus on %s while busy, then gives it to the folded row through the edit',
       async (label, waiting, final) => {
-        const respond = deferred();
+        const respond = pauseAnswerPost();
         const focus = vi.spyOn(HTMLElement.prototype, 'focus');
         const value = request();
         render(value);
@@ -675,7 +678,7 @@ describe('SecretRequestCard', () => {
     );
 
     it('ignores a click on a busy button', async () => {
-      deferred();
+      pauseAnswerPost();
       render();
       type('ghp_secret');
 
@@ -687,18 +690,22 @@ describe('SecretRequestCard', () => {
     });
 
     it('gives keyboard focus to the folded row when the agent edit comes before the response', async () => {
-      const respond = deferred();
+      const respond = pauseAnswerPost();
       const value = request();
       render(value);
       type('ghp_secret');
       act(() => input()?.focus());
       await pressEnter();
 
-      render({ ...value, status: 'saved' });
+      const key = secretAnswerStorageKey(ALICE, PATH);
+      expect(localStorage.getItem(key)).not.toBeNull();
+      render({ ...value, status: 'saved' }, true);
+      expect(localStorage.getItem(key)).toBeNull();
       expect(document.activeElement).toBe(row());
       await respond(answer(204));
 
       expect(chip()).toBe('Saved');
+      expect(localStorage.getItem(key)).toBeNull();
       expect(document.activeElement).toBe(row());
     });
 
@@ -759,23 +766,22 @@ describe('SecretRequestCard', () => {
       expect(document.activeElement).toBe(document.body);
     });
 
-    it('leaves keyboard focus on Save after an error to retry from', async () => {
-      const respond = deferred();
+    it('leaves keyboard focus on Save but locks a write the gateway did not confirm', async () => {
+      const respond = pauseAnswerPost();
       render();
       type('ghp_secret');
 
       await pressKeyOn('Save');
       await respond(answer(503));
 
-      expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-        'The server ran into a problem. Try again later.'
-      );
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Wait for the agent');
       expect(document.activeElement).toBe(button('Save'));
-      expect(button('Save')?.hasAttribute('aria-disabled')).toBe(false);
+      expect(button('Save')?.getAttribute('aria-disabled')).toBe('true');
+      expect(input()?.value).toBe('');
     });
 
     it('leaves focus where the person moved it during the request', async () => {
-      const respond = deferred();
+      const respond = pauseAnswerPost();
       const composer = document.createElement('textarea');
       document.body.append(composer);
       render();
@@ -791,13 +797,14 @@ describe('SecretRequestCard', () => {
     });
   });
 
-  it('refuses a redirect, which would replay the key to another origin, and keeps the key', async () => {
+  it('refuses a redirect and waits for the agent without offering a retry', async () => {
     // As a browser does: `redirect: 'error'` fails the request on the 307; following it would
     // send the body to the other origin, which answers 204.
     const elsewhere = vi.fn(() => answer(204));
     const fetchStub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).endsWith('/api/client-sessions'))
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      if (String(url).endsWith('/health')) return answer(200);
       if (init?.redirect === 'error') throw new TypeError('Failed to fetch');
       return elsewhere();
     });
@@ -820,10 +827,12 @@ describe('SecretRequestCard', () => {
 
     expect(elsewhere).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't reach the server. Check your connection and try again."
+      "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
     );
-    expect(chip()).toBe('Waiting for you');
-    expect(input()?.value).toBe('ghp_secret');
+    expect(chip()).toBe('Pending');
+    expect(input()?.value).toBe('');
+    await act(async () => button('Decline')?.click());
+    expect(fetchStub.mock.calls.filter(([url]) => String(url).endsWith(PATH))).toHaveLength(1);
   });
 
   it('keeps saying it waits for the agent after the deadline passes', async () => {
@@ -839,6 +848,17 @@ describe('SecretRequestCard', () => {
 
     expect(chip()).toBe('Saved');
     expect(status()?.textContent).toBe('Saved, waiting for the agent');
+  });
+
+  it('does not fold a pending card when the direct server does not have the route', async () => {
+    env.send.mockResolvedValue(answer(404, { detail: 'Not Found' }));
+    render();
+
+    await save();
+
+    expect(chip()).toBe('Waiting for you');
+    expect(input()?.value).toBe('ghp_secret');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('drops the key after a 404 and says the request is gone', async () => {
@@ -891,7 +911,12 @@ describe('SecretRequestCard', () => {
   });
 
   it('keeps the key for a retry when MindRoom cannot be reached', async () => {
-    env.send.mockRejectedValue(new MindroomServerError('MindRoom could not be reached.', 0));
+    env.clientSessions.mockReturnValueOnce({
+      probe: async () => answer(200),
+      send: async () => {
+        throw new MindroomServerError('MindRoom could not be reached.', 0);
+      },
+    });
     render();
 
     await save();
