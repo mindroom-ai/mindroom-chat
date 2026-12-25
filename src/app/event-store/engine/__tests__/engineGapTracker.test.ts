@@ -631,7 +631,7 @@ describe('new joined rooms from SDK sync', () => {
   const cachedIds = async () =>
     (await loadLatestCachedRoomEvents(sessionId, roomId, 10)).events.map((event) => event.event_id);
 
-  const setup = (saved: 'absent' | 'without-room' | 'with-room') => {
+  const setup = (saved: 'absent' | 'without-room' | 'with-room', { withPrevBatch = true } = {}) => {
     const store = new MemoryStore();
     if (saved !== 'absent') {
       vi.spyOn(store, 'getSavedSyncToken').mockResolvedValue('saved');
@@ -706,15 +706,19 @@ describe('new joined rooms from SDK sync', () => {
       loadCachedTail,
       firstTimeline,
       request: (name: string) => requests.find((url) => url.pathname.endsWith(name)),
-      deliver: (...events: (typeof live)[]) =>
+      deliver: (...events: (typeof live)[]) => {
+        const room = joined(...events);
+        const liveRoom = withPrevBatch ? room : { ...room, timeline: { events } };
         sync.resolve(
-          Response.json({
-            next_batch: 'live',
-            rooms: { join: { [roomId]: joined(...events) } },
-          })
-        ),
-      deliverHistory: () =>
-        messages.resolve(Response.json({ chunk: [missed, before], end: 'earlier' })),
+          Response.json({ next_batch: 'live', rooms: { join: { [roomId]: liveRoom } } })
+        );
+      },
+      deliverHistory: (
+        history: { chunk: (typeof live)[]; end?: string } = {
+          chunk: [missed, before],
+          end: 'earlier',
+        }
+      ) => messages.resolve(Response.json(history)),
     };
   };
 
@@ -748,6 +752,27 @@ describe('new joined rooms from SDK sync', () => {
       });
     }
   );
+
+  it('clears a new room gap at the start of history without overlap or prev_batch', async () => {
+    const fixture = setup('without-room', { withPrevBatch: false });
+    expect(await saveRoomEventsToCacheCommitted(sessionId, roomId, [before])).toBe(true);
+    await fixture.mx.startClient();
+    await vi.waitFor(() => expect(fixture.mx.getSyncState()).toBe(SyncState.Prepared));
+
+    fixture.deliver(live);
+    await vi.waitFor(() =>
+      expect(fixture.request('/messages')?.searchParams.has('from')).toBe(false)
+    );
+    expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toMatchObject({
+      overlapEventIds: ['$before'],
+    });
+
+    fixture.deliverHistory({ chunk: [missed] });
+    await vi.waitFor(async () => {
+      expect(await loadRoomTailDiscontinuity(sessionId, roomId)).toBeUndefined();
+      expect(await cachedIds()).toContain('$missed');
+    });
+  });
 
   it('holds the room before any timeline event and writes no live event until the marker commits', async () => {
     const fixture = setup('without-room');

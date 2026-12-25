@@ -1,9 +1,10 @@
 /**
  * ISSUE-207 P3.2: engine gap tracker.
  *
- * A limited sync can reset an existing room's unfiltered timeline or install the first
- * live timeline of a room not in the SDK store. Both can leave a gap against cached history.
- * The durable tail-discontinuity marker lets a later startup resume any unfinished fill.
+ * A limited sync can reset an existing room's unfiltered timeline.
+ * A live sync can also install the first timeline of a room not in the SDK store, limited or not.
+ * Both can leave a gap against cached history.
+ * On PREPARED, the tracker resumes durable tail-discontinuity markers only for joined rooms.
  *
  * The tracker only MARKS and ENQUEUES. Executing the fill is the
  * gap-fill executor's job; it supersedes stale work by the marker's

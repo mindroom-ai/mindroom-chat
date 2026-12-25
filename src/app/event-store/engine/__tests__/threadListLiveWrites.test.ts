@@ -131,13 +131,13 @@ describe('engine live writes and the SDK thread lists', () => {
     client: MatrixClient,
     writeThrough: EngineWriteThrough = { handleLiveEvent: vi.fn(), flush: vi.fn() }
   ) => {
-    const gapTracker = {
+    const gapTracker: EngineGapTracker = {
       handleTimelineReset: vi.fn(),
       handleNewJoinedRoom: () => undefined,
       handleRoomStored: () => undefined,
       handleSyncPrepared: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn(),
-    } as unknown as EngineGapTracker;
+    };
     const engine = createSyncEngine({ mx: client, writeThrough, gapTracker });
     engine.start();
     return { engine, writeThrough };

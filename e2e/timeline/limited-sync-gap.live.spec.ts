@@ -10,6 +10,7 @@ import {
   matrixFetch,
   seedRoomOverviewState,
 } from '../helpers/matrix';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 
@@ -584,27 +585,28 @@ const runScenario = async (
   } else if (scenario === 'rejoined') {
     // The reader leaves the room, starts the client again without it, and joins again later.
     await openGapRoom(page, fixture, room, viewMode);
+    const savedRoom = () => readJoinedRoomFromSavedSync(page, room.roomId);
+    await expect.poll(savedRoom, { timeout: 75_000 }).toBeDefined();
     await leaveRoom(fixture.reader.accessToken, room.roomId);
-    await page.waitForTimeout(1_000);
+
+    const restartOutsideGapRoom = async () => {
+      // Close the old client before listening for the new client's sync.
+      await page.goto('about:blank');
+      await Promise.all([
+        waitForSync(page),
+        page.goto(`/home/${encodeURIComponent(fixture.otherRoomId)}`),
+      ]);
+    };
     // The first start hears of the leave and saves it; the second starts without the room.
-    for (let start = 1; start <= 2; start += 1) {
-      const synced = waitForSync(page);
-      // eslint-disable-next-line no-await-in-loop
-      await page.goto(`/home/${encodeURIComponent(fixture.otherRoomId)}`);
-      // eslint-disable-next-line no-await-in-loop
-      await page.reload();
-      // eslint-disable-next-line no-await-in-loop
-      await synced;
-      // eslint-disable-next-line no-await-in-loop
-      await page.waitForTimeout(4_000);
-    }
+    await restartOutsideGapRoom();
+    await expect.poll(savedRoom, { timeout: 75_000 }).toBeUndefined();
+    await restartOutsideGapRoom();
     await sendGap(fixture, room, 1);
     const limited = waitForLimitedSync(page, room.roomId);
     // Without an invite, the SDK first hears of the room from the join itself.
     await openRoomToAll(fixture.sender.accessToken, room.roomId);
     await joinRoom(homeserver, fixture.reader.accessToken, room.roomId);
     await limited;
-    await page.waitForTimeout(1_000);
     await showRoom(page, room.roomId);
   } else {
     // The room is open on screen while the reader misses the gap: in front, behind another tab or

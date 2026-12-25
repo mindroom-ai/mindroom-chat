@@ -174,7 +174,6 @@ it('does not write an encrypted event twice when repository decryption emits thr
         );
       },
     }),
-    gapTracker: { stop: () => undefined } as never,
     connection: {
       getSnapshot: () => ({ connected: true, unmetered: true }),
       subscribe: () => () => undefined,
