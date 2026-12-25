@@ -5,7 +5,7 @@ import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
 const safeInline = 'max(env(safe-area-inset-left), env(safe-area-inset-right))';
 const safeBlock = 'max(env(safe-area-inset-top), env(safe-area-inset-bottom))';
-const cornerTop = 'max(5px, env(safe-area-inset-top), var(--app-inset-top, 0px))';
+const cornerTop = 'max(5px, var(--app-inset-top, env(safe-area-inset-top, 0px)))';
 const cornerInset = `max(6px, ${safeInline})`;
 const gutter = `max(54px, 5.8dvh, calc(${safeBlock} + 49px))`;
 

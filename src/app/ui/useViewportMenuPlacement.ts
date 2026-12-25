@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 const VIEWPORT_CAP =
-  'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))';
+  'calc(100dvh - 1rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))';
 
 /** Measure a rail or top-bar menu's anchor and cap its height to the space PopOut can use. */
 export function useViewportMenuPlacement(
