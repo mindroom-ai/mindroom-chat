@@ -11,7 +11,6 @@ import {
   deleteThreadEventsFromCache,
   loadCachedEventsAcrossRoomScopes,
   loadCachedThreadRootsByIds,
-  loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
@@ -47,7 +46,7 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     vi.restoreAllMocks();
   });
 
-  it('serializes tail chunks with root scans and lets a queued meta write through', async () => {
+  it('serializes tail chunks with root lookups and lets a queued meta write through', async () => {
     const db = (await openCacheStore(SESSION_ID))!;
     const transaction = db.transaction.bind(db);
     const reads: string[] = [];
@@ -73,17 +72,15 @@ describe('loadLatestCachedThreadEventsBatch', () => {
       }
       return tx;
     });
-    const [pages, roots, requested] = await Promise.all([
+    const [pages, roots] = await Promise.all([
       loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, ['$a', '$b', '$c', '$a'], 200),
-      loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID),
       loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, ['$c']),
     ]);
-    expect(spy).toHaveBeenCalledTimes(5); // Three tail chunks, one scan, one lookup.
-    expect(reads).toEqual(Array.from({ length: 5 }, () => ['open', 'complete']).flat());
+    expect(spy).toHaveBeenCalledTimes(4); // Three tail chunks, one lookup.
+    expect(reads).toEqual(Array.from({ length: 4 }, () => ['open', 'complete']).flat());
     expect([...pages.keys()]).toEqual(['$a', '$b', '$c']);
     expect(pages.get('$c')?.rootEvent).toEqual(rootEvent);
     expect(roots).toEqual([{ rootEvent }]);
-    expect(requested).toEqual([{ rootEvent }]);
   });
 
   it.each([

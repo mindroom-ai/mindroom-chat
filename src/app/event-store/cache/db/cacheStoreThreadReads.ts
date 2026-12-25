@@ -149,7 +149,7 @@ const readRoomThreadRoots = async (
   for (;;) {
     let lastKey: string | undefined;
     // eslint-disable-next-line no-await-in-loop
-    await enqueueCacheRead(sessionId, 'background', () =>
+    await enqueueCacheRead(sessionId, 'interactive', () =>
       readThreadRootPage(db, (metas, events) => {
         const page = metas.getAll(range, THREAD_ROOT_CURSOR_PAGE_SIZE);
         page.onsuccess = () => {
