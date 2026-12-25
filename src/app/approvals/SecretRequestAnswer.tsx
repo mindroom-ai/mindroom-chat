@@ -14,7 +14,6 @@ import { SettingsPages } from '../navigation/settingsPages';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import {
-  readSecretAnswerRefusal,
   SecretRequestPinsMissingError,
   sendSecretRequestAnswer,
 } from '../computer/sendSecretRequestAnswer';
@@ -181,7 +180,7 @@ export function SecretRequestAnswer({
         return;
       }
       keyboardAnswer.current = false;
-      setFeedback((await readSecretAnswerRefusal(refusal)) || t('errors.serverRefused'));
+      setFeedback(refusal || t('errors.serverRefused'));
       return;
     } catch (caught) {
       const serverError = caught instanceof MindroomServerError ? caught : undefined;

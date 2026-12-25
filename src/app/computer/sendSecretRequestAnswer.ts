@@ -126,6 +126,19 @@ export const useSecretAnswerPendingState = (
   return useSyncExternalStore(subscribe, snapshot, () => undefined);
 };
 
+const classifyAnswer = async (response: Response, signal: AbortSignal) => {
+  const { status } = response;
+  if (status >= 500 || (response.ok && status !== 204)) throw unknownAnswer();
+  const body: unknown =
+    status === 403 || status === 404 || status === 422
+      ? await untilAborted(response.json(), signal).catch(() => undefined)
+      : undefined;
+  return {
+    status,
+    detail: isRecord(body) && typeof body.detail === 'string' ? body.detail : undefined,
+  };
+};
+
 const sendDirect = async (
   sessions: ClientSessions,
   path: string,
@@ -137,7 +150,7 @@ const sendDirect = async (
   const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, signal);
   let dispatched = false;
   try {
-    return await sessions.send(
+    const response = await sessions.send(
       path,
       {
         method: 'POST',
@@ -155,6 +168,7 @@ const sendDirect = async (
         },
       }
     );
+    return await classifyAnswer(response, deadline.signal);
   } catch (error) {
     if (dispatched) throw unknownAnswer();
     throw error;
@@ -163,17 +177,7 @@ const sendDirect = async (
   }
 };
 
-const readDetail = async (response: Response) => {
-  const body: unknown = await response.json().catch(() => undefined);
-  return isRecord(body) && typeof body.detail === 'string' ? body.detail : undefined;
-};
-
-export const readSecretAnswerRefusal = async (response: Response) =>
-  response.status === 403 || response.status === 422
-    ? (await readDetail(response))?.trim().slice(0, 300)
-    : undefined;
-
-/** Only unreachability before the POST permits using Matrix. Returns a response only on refusal. */
+/** Only unreachability before the POST permits using Matrix. Returns text only for refusals. */
 export const sendSecretRequestAnswer = async (
   mx: MatrixClient,
   origin: string,
@@ -243,14 +247,10 @@ export const sendSecretRequestAnswer = async (
     const sessions = clientSessions(mx, origin);
     const reachable = await directReachable(sessions, signal);
     assertDispatchAuthorized(allowed);
-    const response = reachable
+    const { status, detail } = reachable
       ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
-      : await sendOffline();
-    if (response.status >= 500 || (response.ok && response.status !== 204)) throw unknownAnswer();
-    const { status } = response;
-    const inactive =
-      status === 404 &&
-      (await untilAborted(readDetail(response), signal)) === 'This request is no longer active.';
+      : await classifyAnswer(await sendOffline(), signal);
+    const inactive = status === 404 && detail === 'This request is no longer active.';
     const confirmed =
       status === 204
         ? 'decline' in answer
@@ -259,7 +259,8 @@ export const sendSecretRequestAnswer = async (
         : inactive
           ? 'inactive'
           : undefined;
-    if (!confirmed) return response;
+    if (!confirmed)
+      return status === 403 || status === 422 ? (detail?.trim().slice(0, 300) ?? '') : '';
     if (reachable && status === 204 && origin.startsWith('https:'))
       notifyDirectOriginRecovered(mx, origin);
     // An edit or sign-out may already have removed the lock while the write was in flight.

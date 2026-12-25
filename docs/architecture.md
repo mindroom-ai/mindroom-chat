@@ -392,6 +392,7 @@ Removing a Settings choice clears its pins unless the deployment still trusts th
 Signing out clears the pins, and HTTP origins, even loopback, never authorize the Matrix route.
 
 Each click to answer makes one bounded, credential-free health probe and rejects redirects without following them or sending an answer.
+A health response the browser cannot expose, including one blocked by cross-origin policy, is indistinguishable from an outage at this probe and does not replace the independent pin and authorization checks for Matrix.
 Only if that probe finds the chosen HTTPS server unreachable can the card send the answer once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
 If the probe finds the server reachable, the attempt stays direct through sign-in and the answer POST, with no automatic retry on a 401.
 If connectivity is lost during sign-in, the field stays available and only a new click probes again and may choose Matrix.

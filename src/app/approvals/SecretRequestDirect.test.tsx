@@ -74,6 +74,50 @@ it('does not recreate an answer marker removed by sign-out during a POST', async
   expect(localStorage.getItem(key)).toBeNull();
 });
 
+it.each([403, 404, 422])(
+  'unlocks after the POST deadline when a %i diagnostic stalls',
+  async (status) => {
+    const net = network();
+    const t = setup();
+    const request = keyRequest();
+    const card = render(view(t, request));
+    await warmed();
+    const decline = () => screen.getByRole('button', { name: 'Decline' });
+    await waitFor(() => expect(decline()).toHaveProperty('disabled', false));
+    const headers = deferred<Response>();
+    net.post.mockReturnValueOnce(headers.promise);
+    vi.useFakeTimers();
+    fireEvent.click(decline());
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(net.post).toHaveBeenCalledOnce();
+    const response = new Response(null, { status });
+    const read = vi.spyOn(response, 'json').mockReturnValue(new Promise(() => undefined));
+    await act(async () => headers.resolve(response));
+    expect(read).toHaveBeenCalledOnce();
+    if (status === 404) {
+      card.rerender(view(t));
+      card.rerender(view(t, request));
+    }
+
+    await act(() => vi.advanceTimersByTimeAsync(9_999));
+    expect(decline().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(decline());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(decline().hasAttribute('aria-disabled')).toBe(false);
+    expect(net.post).toHaveBeenCalledOnce();
+    expect(t.put).not.toHaveBeenCalled();
+    expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
+    if (status !== 404)
+      expect(screen.getByRole('alert').textContent).toBe(
+        "The server couldn't complete this request."
+      );
+    vi.useRealTimers();
+    fireEvent.click(decline());
+    await screen.findByText('Declined, waiting for the agent');
+    expect(net.post).toHaveBeenCalledTimes(2);
+  }
+);
+
 it.each([500, 502, 503, 504, 524, 'timeout'])(
   'does not retry an attempted direct POST after %s',
   async (result) => {
