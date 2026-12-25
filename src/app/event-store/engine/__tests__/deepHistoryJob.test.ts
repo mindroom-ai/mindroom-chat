@@ -17,7 +17,6 @@ import {
   loadLatestCachedThreadEvents,
   openCacheStore,
   resetCacheStoreForTesting,
-  revokeRoomCacheStoreWrites,
 } from '../../cache/db';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
@@ -500,7 +499,7 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
 });
 
 it.each(['download', 'rejoin', 'leave', 'replace', 'cancel', 'clear'] as const)(
-  'discards an in-flight page when its room or write lease changes (%s)',
+  'settles an in-flight page according to room and write lease state (%s)',
   async (scenario) => {
     const sessionId = `deep-profile-${scenario}`;
     const roomId = '!room:mindroom.chat';
@@ -532,7 +531,6 @@ it.each(['download', 'rejoin', 'leave', 'replace', 'cancel', 'clear'] as const)(
     const request = vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async () => {
       if (scenario === 'rejoin') {
         room.updateMyMembership(KnownMembership.Leave);
-        revokeRoomCacheStoreWrites(sessionId, roomId);
         join('$rejoin', 3);
       } else if (scenario === 'leave') room.updateMyMembership(KnownMembership.Leave);
       else if (scenario === 'replace')
@@ -555,7 +553,7 @@ it.each(['download', 'rejoin', 'leave', 'replace', 'cancel', 'clear'] as const)(
     expect(request).toHaveBeenCalledOnce();
     const cached = await loadCachedRoomEvent(sessionId, roomId, '$page');
     const after = await readRoomOfflineProgress(sessionId, roomId);
-    if (scenario === 'download') {
+    if (scenario === 'download' || scenario === 'rejoin') {
       expect(page).toMatchObject({ exhausted: false });
       expect(cached?.event_id).toBe('$page');
       expect(after).toMatchObject({ nextToken: 'next', savedEvents: 251 });

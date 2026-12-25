@@ -28,7 +28,6 @@ import {
   runCacheEvictionIfOverBudget,
   setEvictionProtectedRoomIds,
   revokeCacheStoreWrites,
-  revokeRoomCacheStoreWrites,
   subscribeCacheStoreRevocation,
   captureCacheStoreWriteLease,
 } from '../cache/db';
@@ -242,7 +241,7 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      loseRoomAccess(room.roomId);
+      purgeRoomVectors(room.roomId);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (liveMode && isJoined !== wasJoined) offline.recheck();
@@ -306,9 +305,12 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
+  const purgeRoomVectors = (roomId: string) => {
+    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
+  };
   const scrubEncryptedRoom = (roomId: string) => {
     void scrubAllThreadsPlaintext(sessionId, roomId);
-    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
+    purgeRoomVectors(roomId);
   };
 
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
@@ -376,16 +378,11 @@ export const createSyncEngine = ({
     effectiveGapTracker.handleTimelineReset(room, timelineSet, resetAllTimelines);
   };
 
-  const loseRoomAccess = (roomId: string) => {
-    revokeRoomCacheStoreWrites(sessionId, roomId);
-    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
-  };
-
   // DeleteRoom carries only an ID and the SDK has already removed the room from its store.
   const trackedRooms = new Map<string, Room>();
   const trackRoom = (room: Room) => {
     const before = trackedRooms.get(room.roomId);
-    if (before && before !== room) loseRoomAccess(room.roomId);
+    if (before && before !== room) purgeRoomVectors(room.roomId);
     trackedRooms.set(room.roomId, room);
     if (before !== room && room.hasEncryptionStateEvent?.()) scrubEncryptedRoom(room.roomId);
   };
@@ -398,8 +395,9 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    loseRoomAccess(roomId);
+    purgeRoomVectors(roomId);
     void discardAllThreadsRoom(sessionId, roomId);
+    clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
   };
   let unsubscribeRevocations: (() => void) | undefined;

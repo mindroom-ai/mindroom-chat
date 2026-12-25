@@ -1,6 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { notifyHistorySourceChange } from '../historyCacheChanges';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -506,7 +506,7 @@ export const runSaveRoomAndThreadBatchTxn = (
       attachmentScope.schedule(transaction, scheduleBatch);
     };
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
+      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
       resolve([...changed]);
     };
     transaction.onabort = () =>

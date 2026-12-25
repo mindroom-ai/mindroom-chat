@@ -1,5 +1,5 @@
-import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import type { IEvent } from 'matrix-js-sdk';
+import { notifyHistorySourceChange } from '../historyCacheChanges';
 import {
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -355,7 +355,7 @@ export const runScrubRedactedRelationsTxn = async (
     });
 
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, {
+      notifyHistorySourceChange(sessionId, {
         roomId,
         ids: [...historyChanges],
         removed: [...redactedEventIds],

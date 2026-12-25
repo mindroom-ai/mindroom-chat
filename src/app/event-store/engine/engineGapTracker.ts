@@ -84,7 +84,7 @@ export const GAP_FILL_OVERLAP_TAIL_LIMIT = 200;
 
 /**
  * Unique event ids of a cached-tail page, in page order. Both the tracker
- * (marker write) and the executor (for markers without a boundary) derive the
+ * (marker write) and the executor (marker-less fallback snapshot) derive the
  * pre-gap boundary through this one helper so the two can never diverge.
  */
 export const collectOverlapEventIds = (events: readonly { event_id?: unknown }[]): string[] => [

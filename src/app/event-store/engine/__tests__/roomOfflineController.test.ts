@@ -346,6 +346,7 @@ it('keeps failed body coverage separate and retries it after history exhaustion'
     );
   vi.stubGlobal('fetch', fetch);
   const f = fixture(vi.fn().mockResolvedValue({ chunk: [message] }));
+  f.setNetwork({ connected: true, unmetered: false });
   const first = f.make();
   first.noteRoomFocused(roomId);
   await vi.waitFor(() =>
@@ -578,6 +579,39 @@ it('publishes ready after stopping the history download even with an open gap', 
   }
 });
 
+it('finishes an explicit download when its held page settles after rejoining', async () => {
+  let release!: (page: { chunk: object[]; end?: string }) => void;
+  const page = new Promise<{ chunk: object[]; end?: string }>((resolve) => {
+    release = resolve;
+  });
+  const f = fixture(vi.fn().mockReturnValueOnce(page).mockResolvedValue({ chunk: [] }));
+  f.join();
+  const engine = f.make();
+  engine.offline.download(roomId);
+  try {
+    await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+    expect(engine.offline.getSnapshot(roomId).status).toBe('saving');
+    f.room.getMyMembership = () => KnownMembership.Leave;
+    f.mx.emit(RoomEvent.MyMembership, f.room, KnownMembership.Leave, KnownMembership.Join);
+    f.join();
+    f.mx.emit(RoomEvent.MyMembership, f.room, KnownMembership.Join, KnownMembership.Leave);
+    engine.noteRoomFocused(roomId);
+    release({ chunk: [raw('$download')], end: 'older' });
+    await vi.waitFor(() =>
+      expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+        status: 'ready',
+        historyExhausted: true,
+      })
+    );
+    expect(f.request.mock.calls[1]?.[1]).toBe('older');
+    expect(await loadCachedRoomEvent(engine.sessionId, roomId, '$download')).toMatchObject({
+      event_id: '$download',
+    });
+  } finally {
+    release({ chunk: [] });
+  }
+});
+
 it('clears the saving status when a pending history page loses its room lease', async () => {
   let resolve!: (page: { chunk: object[] }) => void;
   const pending = new Promise<{ chunk: object[] }>((finish) => {
@@ -772,6 +806,8 @@ it.each([10 * 1024 * 1024, undefined])(
     const f = fixture(vi.fn().mockResolvedValue({ chunk: [media] }));
     const fetch = vi.fn(async () => new Response('media bytes'));
     vi.stubGlobal('fetch', fetch);
+    // Exercise foreground scheduling without an idle background attachment scan.
+    f.setNetwork({ connected: true, unmetered: false });
     const engine = f.make();
     const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
     try {

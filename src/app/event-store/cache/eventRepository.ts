@@ -1322,7 +1322,7 @@ export const persistRoomChunkWithPreferLive = async ({
     })
   );
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
-  const progress = await readRoomOfflineProgress(sessionId, room.roomId);
+  const progress = mapped.length ? await readRoomOfflineProgress(sessionId, room.roomId) : {};
   const byId = new Map<string | undefined, MatrixEvent>();
   const bundled = new Map<string, MatrixEvent>();
   const remember = (event: MatrixEvent) => {
@@ -1449,7 +1449,7 @@ export const persistRoomChunkWithPreferLive = async ({
     writeLease,
     roomSave,
     threadSaves,
-    skipEvictionCheck,
+    skipEvictionCheck: mapped.length ? skipEvictionCheck : undefined,
     offlineProgressPatch: (current) => {
       const patch = offlineProgressPatch?.(current, mapped.length) ?? {};
       if (!mapped.length) return patch;

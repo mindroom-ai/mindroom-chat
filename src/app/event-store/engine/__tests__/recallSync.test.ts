@@ -10,7 +10,11 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../cache/db/cacheStoreDb';
+import { RECALL_VECTORS_STORE } from '../../cache/db/cacheStoreSchema';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreSaves';
 import {
   readRecallVectorBlock,
@@ -76,7 +80,7 @@ const moveMembership = (
   expect(room.getMyMembership()).toBe(membership);
 };
 
-const seedVector = (session: string) => {
+const seedVector = (session: string, authorize = () => true) => {
   const lease = captureCacheStoreWriteLease(session, roomId);
   const proof = new Map([[original.event_id, recallRawEvidence(original)!]]);
   return writeRecallVectors(
@@ -95,7 +99,7 @@ const seedVector = (session: string) => {
         vector: Int8Array.of(127, 0),
       },
     ],
-    () => true
+    authorize
   );
 };
 
@@ -135,6 +139,36 @@ it.each(['leave', 'leave-before-store', 'ban', 'delete', 'replace'] as const)(
     }
   }
 );
+
+it('rejects a vector write if the room is left during its transaction', async () => {
+  const mx = createClient({ baseUrl: 'https://vector-race.example.test', userId: reader });
+  const room = joinedRoom(mx);
+  mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+  const engine = createSyncEngine({ mx });
+  const session = engine.sessionId;
+  await saveRoomEventsToCacheCommitted(session, roomId, [original]);
+  const lease = captureCacheStoreWriteLease(session, roomId);
+  const get = IDBObjectStore.prototype.get;
+  const readVector = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+    this: IDBObjectStore,
+    key
+  ) {
+    if (this.name === RECALL_VECTORS_STORE) moveMembership(room);
+    return get.call(this, key);
+  });
+  engine.start();
+  try {
+    const authorized = () => mx.getRoom(roomId) === room && room.getMyMembership() === 'join';
+    expect(authorized()).toBe(true);
+    expect(await seedVector(session, authorized)).toBe(false);
+    expect(authorized()).toBe(false);
+    expect(isCacheStoreWriteLeaseCurrent(lease)).toBe(true);
+    expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([]);
+  } finally {
+    readVector.mockRestore();
+    engine.stop();
+  }
+});
 
 it.each([false, true])(
   'purges durable vectors without mounting search (already encrypted: %s)',

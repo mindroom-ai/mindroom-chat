@@ -1,5 +1,5 @@
-import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { countCacheProbe } from '../cacheProbe';
+import { notifyHistorySourceChange } from '../historyCacheChanges';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { enqueueCacheWork } from './cacheScheduler';
 import {
@@ -169,7 +169,7 @@ const runRoomDeleteBatchTxn = (
       });
     });
     transaction.oncomplete = () => {
-      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
+      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges] });
       resolve(scopesByEventId);
     };
     transaction.onerror = () => reject(transaction.error);

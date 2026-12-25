@@ -31,6 +31,7 @@ import {
 } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { registerScopedKnownEvent, watchScopedKnownEvent } from '../../matrix/scopedKnownEvent';
+import { isJoined } from '../../matrix/state/roomList';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
@@ -133,7 +134,7 @@ export const createThreadOpenTargetSession = ({
     return undefined;
   };
   const targetCurrent = (id: string, indexed?: MatrixEvent) => () =>
-    indexed ? findIndexedTarget(id) === indexed : canShowDetached(id);
+    indexed ? isJoined(room) && findIndexedTarget(id) === indexed : canShowDetached(id);
   const showReply = (id: string, target: MatrixEvent, permits: (event: MatrixEvent) => boolean) => {
     if (!leased() || !permits(target) || !isVisibleTarget(target)) return false;
     if (room.findTimelineEventById(id) === target) {
@@ -208,7 +209,7 @@ export const createThreadOpenTargetSession = ({
       return false;
     if (!belongsToThread(raw)) return false;
     const resolved = await reconcileDetachedRevision(mx, room, raw, current, {
-      sessionId: lease?.sessionId,
+      lease: indexed ? lease : undefined,
       source: 'exact',
       indexed,
     });

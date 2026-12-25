@@ -91,12 +91,23 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     } catch {
       return 'continuation-deferred';
     }
-    if (!durableMarker) return;
-    const generation = getTailDiscontinuityGeneration(durableMarker);
-    if (job.generation && generation !== job.generation) return;
+    if (
+      job.generation &&
+      (!durableMarker || getTailDiscontinuityGeneration(durableMarker) !== job.generation)
+    ) {
+      // Generation-bearing jobs are projections of a durable marker. If that
+      // marker is genuinely gone or superseded, the queued work is stale.
+      return;
+    }
+    const generation =
+      job.generation ??
+      getTailDiscontinuityGeneration(
+        durableMarker ?? { markedAt: job.markedAt, prevBatch: job.prevBatch }
+      );
 
-    const fromToken = durableMarker.nextToken ?? durableMarker.prevBatch ?? null;
-    let overlapEventIds = durableMarker.overlapEventIds;
+    const fromToken: string | null =
+      durableMarker?.nextToken ?? job.prevBatch ?? durableMarker?.prevBatch ?? null;
+    let overlapEventIds = durableMarker?.overlapEventIds;
     if (overlapEventIds === undefined) {
       let cachedTail;
       try {
@@ -107,15 +118,17 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         return 'continuation-deferred';
       }
       overlapEventIds = collectOverlapEventIds(cachedTail.events);
-      if (!running()) return 'policy-deferred';
-      const boundaryCheckpointed = await checkpointRoomTailDiscontinuity(
-        sessionId,
-        job.roomId,
-        generation,
-        fromToken,
-        overlapEventIds
-      );
-      if (!boundaryCheckpointed) return 'continuation-deferred';
+      if (durableMarker) {
+        if (!running()) return 'policy-deferred';
+        const boundaryCheckpointed = await checkpointRoomTailDiscontinuity(
+          sessionId,
+          job.roomId,
+          generation,
+          fromToken,
+          overlapEventIds
+        );
+        if (!boundaryCheckpointed) return 'continuation-deferred';
+      }
     }
 
     if (options.pageAllowance(job.roomId) === 0) return 'policy-deferred';
@@ -145,7 +158,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         return 'continuation-deferred';
       }
       if (!running()) return 'policy-deferred';
-      const chunk = response.chunk ?? [];
+      const chunk = Array.isArray(response?.chunk) ? response.chunk : [];
       let overlapsCachedTail = false;
       if (chunk.length > 0) {
         try {
@@ -192,8 +205,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         generation,
         response.end
       );
-      if (!checkpointed) return 'continuation-deferred';
-      onCommitted();
+      if (durableMarker && !checkpointed) return 'continuation-deferred';
+      if (checkpointed) onCommitted();
     } finally {
       reservation.settle(committedCount);
     }
@@ -235,9 +248,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             .catch(() => {
               result = 'policy-deferred';
             });
-          if (!isCacheStoreWriteLeaseCurrent(writeLease)) result = 'policy-deferred';
-          else if (recovered) options.onRoomRecovered?.(roomId, recovered);
-          if (result && !stopped && !latestJobs.has(roomId)) {
+          if (recovered && isCacheStoreWriteLeaseCurrent(writeLease))
+            options.onRoomRecovered?.(roomId, recovered);
+          if (result && !latestJobs.has(roomId) && isCacheStoreWriteLeaseCurrent(writeLease)) {
             if (result === 'page-committed' && options.pageAllowance(roomId) > 0)
               latestJobs.set(roomId, job);
             else deferredJobs.set(roomId, job);

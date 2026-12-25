@@ -13,7 +13,6 @@ import {
   clearRoomCachedContent,
   loadCachedRoomEvent,
   loadLatestCachedThreadEventsBatch,
-  markRoomTailDiscontinuity,
   saveThreadEventsToCache,
   saveRoomEventsToCache,
 } from '../../event-store/cache/db';
@@ -258,21 +257,21 @@ it('reconciles edits and redactions in committed gap pages for a remote-only roo
   });
   const roomRedaction = vi.fn();
   room.on(RoomEvent.Redaction, roomRedaction);
-  const recover = async (token: string, event: IEvent) => {
-    const marker = await markRoomTailDiscontinuity(sessionId, roomId, {
+  const recover = (token: string, event: IEvent) => {
+    request.mockResolvedValueOnce({ start: token, chunk: [event] });
+    executor.enqueue({
+      roomId,
+      reason: 'limited-sync',
       markedAt: event.origin_server_ts,
       prevBatch: token,
-      generation: token,
     });
-    request.mockResolvedValueOnce({ start: token, chunk: [event] });
-    executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
   };
   try {
-    await recover('edit-gap', edit('$detached', 'Recovered edit'));
+    recover('edit-gap', edit('$detached', 'Recovered edit'));
     await waitFor(() =>
       expect(room.getKnownEvent('$detached')?.getContent().body).toBe('Recovered edit')
     );
-    await recover('redaction-gap', redaction('$detached'));
+    recover('redaction-gap', redaction('$detached'));
     await waitFor(() => expect(getRoomStandaloneRoots(room)).toEqual([]));
     expect(room.findEventById('$detached')?.isRedacted()).toBe(true);
     expect(room.getTimelineForEvent('$detached')).toBeNull();

@@ -140,7 +140,7 @@ export const readDetachedCachedEvent = async (
     )
       return;
     return reconcileDetachedRevision(mx, room, { ...raw, room_id: room.roomId }, current, {
-      sessionId: lease.sessionId,
+      lease,
       source: 'saved',
       indexed,
     });
@@ -155,10 +155,11 @@ export const reconcileDetachedRevision = async (
   room: Room,
   raw: Partial<IEvent>,
   current: () => boolean,
-  options: { sessionId?: string; source: 'saved' | 'exact'; indexed?: MatrixEvent }
+  options: { lease?: CacheStoreWriteLease; source: 'saved' | 'exact'; indexed?: MatrixEvent }
 ) => {
   try {
-    const { sessionId, source, indexed } = options;
+    const { lease, source, indexed } = options;
+    const sessionId = lease?.sessionId;
     const id = raw.event_id;
     if (!current() || !id) return;
     const event = indexed ?? new MatrixEvent(raw);
@@ -173,12 +174,22 @@ export const reconcileDetachedRevision = async (
         ? readCachedRedactedEventIds(sessionId, room.roomId, ids).catch(cacheError)
         : undefined;
     const savedEdit =
-      sessionId && (indexed || source === 'saved')
-        ? await readCanonicalReplacement(sessionId, room, id, raw, current).catch(cacheError)
+      sessionId &&
+      (await readCanonicalReplacement(sessionId, room, id, raw, current).catch(cacheError));
+    const saved =
+      source === 'exact' && indexed && lease && current()
+        ? await loadCanonicalDetachedEvent(lease, id).catch(cacheError)
         : undefined;
     if (!current()) return;
+    const savedBundle =
+      saved?.event_id === id &&
+      (!saved.room_id || saved.room_id === room.roomId) &&
+      !saved.unsigned?.redacted_because
+        ? getSerializedReplacementEvent(new MatrixEvent({ ...saved, room_id: room.roomId }))
+        : undefined;
     const previous = getAppliedEdit(event);
-    const edits = [previous, getSerializedReplacementEvent(new MatrixEvent(raw)), savedEdit];
+    const responseBundle = getSerializedReplacementEvent(new MatrixEvent(raw));
+    const edits = [previous, responseBundle, savedEdit, savedBundle];
     const ids = [id, ...edits.flatMap((edit) => edit?.getId() ?? [])];
     const evidence = new Set(await readRedactions(ids));
     const isUnredacted = (source: string) =>

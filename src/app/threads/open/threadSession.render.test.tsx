@@ -29,6 +29,7 @@ import type { ThreadOpenRuntime } from './threadSessionTypes';
 import {
   loadCachedEventsAcrossRoomScopes,
   loadThreadCachedSnapshot,
+  persistRoomChunkWithPreferLive,
 } from '../../event-store/cache/eventRepository';
 import { loadCachedThreadEvent as readCachedThreadEvent } from '../../event-store/cache/db/cacheStoreThreadReads';
 import {
@@ -36,6 +37,7 @@ import {
   saveThreadEventsToCache,
 } from '../../event-store/cache/db/cacheStoreSaves';
 import { openCacheStore } from '../../event-store/cache/db/cacheStoreDb';
+import { loadCachedRoomEvent } from '../../event-store/cache/db';
 import { requestResult } from '../../event-store/cache/db/cacheStorePages';
 import {
   buildRedactedRelationMetaKey,
@@ -420,6 +422,7 @@ it.each(['exact', 'saved with an older edit'] as const)(
     vi.spyOn(mx, 'getCrypto').mockReturnValue({ decryptEvent } as never);
     const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(raw);
     const readReplacements = vi.spyOn(recallCache, 'readRecallReplacementPages');
+    const readRedactions = vi.spyOn(recallCache, 'readCachedRedactedEventIds');
     if (!online) await saveRoomEventsToCache(sessionFor(mx), room.roomId, [raw, older]);
     const view = await mountThreadSession({ mx, room, eventId: reply.event_id });
     await waitForView(() => expect(view.bodies()).toEqual([online ? 'Saved reply' : 'Older edit']));
@@ -428,6 +431,8 @@ it.each(['exact', 'saved with an older edit'] as const)(
     if (online) {
       expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, reply.event_id);
       expect(readReplacements).not.toHaveBeenCalled();
+      expect(readRedactions).not.toHaveBeenCalled();
+      expect(loadCachedEventsAcrossRoomScopes).not.toHaveBeenCalled();
     } else expect(fetch).not.toHaveBeenCalled();
   }
 );
@@ -1004,6 +1009,7 @@ it.each([
   'new standalone online reopen',
   'retained edit online reopen',
   'new bundle offline reopen',
+  'new compacted bundle online reopen',
   'redacted edit reopen',
   'redacted edit with saved bundle reopen',
   'redacted edit online reopen',
@@ -1016,6 +1022,7 @@ it.each([
   'redacted edit with saved bundle stays mounted',
   'redacted original scoped known stays mounted',
   'withdrawn with exact denial online reopen',
+  'leave during exact online reopen',
   'linked reopen',
 ] as const)('only highlights an authorized SDK context target (%s)', async (mode) => {
   const { mx, room } = makeReaderRoom(true, `!context-${mode.replaceAll(' ', '-')}:example.org`);
@@ -1026,13 +1033,14 @@ it.each([
   const scopedKnown = mode.includes('scoped known');
   const onlineReopen = mode.includes('online');
   const standalone = mode.includes('standalone');
-  const newSaved = standalone || mode.startsWith('new bundle');
+  const compacted = mode.startsWith('new compacted bundle');
+  const newSaved = standalone || compacted || mode.startsWith('new bundle');
   const edited = mode === 'edited reopen' || mode === 'retained edit online reopen';
   const survivingBundle = mode.includes('with saved bundle');
   const scrubbedEdit = mode.startsWith('redacted edit');
   const scrubbedOriginal = mode.startsWith('redacted original');
   const exactEarlierBundle = mode.includes('exact earlier bundle');
-  const hiddenReopen = mode.startsWith('withdrawn') || scrubbedOriginal;
+  const hiddenReopen = mode.startsWith('withdrawn') || mode.startsWith('leave') || scrubbedOriginal;
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
   Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -1221,6 +1229,16 @@ it.each([
           expect(
             await readCachedThreadEvent(sessionId, room.roomId, '$root', edit.event_id)
           ).toMatchObject(edit);
+        } else if (compacted) {
+          // A history page written by another client tab cannot update this SDK instance.
+          const writer = makeReaderRoom(true, room.roomId);
+          await persistRoomChunkWithPreferLive({ ...writer, sessionId, chunk: [older, edit] });
+          expect(await loadCachedRoomEvent(sessionId, room.roomId, edit.event_id)).toBeUndefined();
+          const saved = await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older');
+          expect(saved && getSameSenderBundledEdit(saved)?.event_id).toBe(edit.event_id);
+          expect(
+            await readCachedThreadEvent(sessionId, room.roomId, '$root', edit.event_id)
+          ).toBeUndefined();
         } else {
           await saveRoomEventsToCache(sessionId, room.roomId, [withEdit(edit)]);
         }
@@ -1251,6 +1269,9 @@ it.each([
         expect(displayed.isRedacted()).toBe(false);
       }
       if (mode.includes('unavailable cache')) {
+        vi.mocked(loadCachedEventsAcrossRoomScopes).mockRejectedValue(
+          new Error('Cache unavailable')
+        );
         vi.spyOn(recallCache, 'readCachedRedactedEventIds').mockRejectedValue(
           new Error('Cache unavailable')
         );
@@ -1260,6 +1281,11 @@ it.each([
       expect(room.findTimelineEventById('$older')).toBe(displayed);
       if (mode === 'withdrawn with exact denial online reopen') {
         fetch.mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      } else if (mode === 'leave during exact online reopen') {
+        fetch.mockImplementation(async () => {
+          room.updateMyMembership(KnownMembership.Leave);
+          return older;
+        });
       } else if (mode === 'redacted edit with saved bundle online reopen') {
         fetch.mockRejectedValue(new ConnectionError('Offline despite navigator.onLine'));
       } else if (onlineReopen) {

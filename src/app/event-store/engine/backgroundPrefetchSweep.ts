@@ -136,13 +136,6 @@ export const createBackgroundPrefetchSweep = ({
     isRoomAllowed: () => boolean
   ): Promise<AttachmentBatchResult> => {
     if (!events.length) return Promise.resolve('done');
-    if (
-      tier === 'media' &&
-      !collectEventAttachments(events).some(({ attachments }) =>
-        attachments.some(isBackgroundMediaAttachment)
-      )
-    )
-      return Promise.resolve('done');
     const prefetch = attachmentWriter(room.roomId);
     return scheduler.enqueue({
       roomId: room.roomId,

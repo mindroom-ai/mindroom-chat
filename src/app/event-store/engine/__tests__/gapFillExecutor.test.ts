@@ -379,10 +379,6 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     });
     mx.__rooms.set('!room:mindroom.chat', makeRoomStub('!room:mindroom.chat'));
 
-    await markRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat', {
-      markedAt: 1,
-      prevBatch: 'tok-0',
-    });
     const scheduler = createBackfillScheduler({ mx });
     const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
 
@@ -479,11 +475,10 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
   });
 
   it('a startup job for a room with no prevBatch still enters the scheduler and completes (AC13 mechanism)', async () => {
-    // On PREPARED, a persisted marker without a token still enters the scheduler.
+    // A startup job without a token or marker still enters the scheduler.
     const mx = createMockClient(() => ({ chunk: [] })); // end undefined → reached end
     mx.__rooms.set('!room:mindroom.chat', makeRoomStub('!room:mindroom.chat'));
 
-    await markRoomTailDiscontinuity(SESSION_ID, '!room:mindroom.chat', { markedAt: 1 });
     const scheduler = createBackfillScheduler({ mx });
     const executor = createGapFillExecutor({ mx, sessionId: SESSION_ID, scheduler });
 
@@ -543,8 +538,14 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     expect(snapshot.schedulerCompleted).toBe(1);
   });
 
-  it.each(['profile', 'profile-empty', 'rejoin', 'left-empty'] as const)(
-    'keeps a gap when the room is left during an in-flight page (%s)',
+  it.each([
+    'profile',
+    'profile-empty',
+    'rejoin-before-page',
+    'rejoin-after-page',
+    'left-empty',
+  ] as const)(
+    'settles an in-flight gap page according to current membership (%s)',
     async (change) => {
       const roomId = '!room:mindroom.chat';
       const mx = createClient({ baseUrl: 'https://example.test', userId: '@reader:example.test' });
@@ -589,9 +590,10 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
         executor.enqueue({ roomId, reason: 'limited-sync', ...marker });
         await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
         if (profile) join('$profile', 2, '$join');
-        else {
-          room.updateMyMembership(KnownMembership.Leave);
-          revokeRoomCacheStoreWrites(SESSION_ID, roomId);
+        else room.updateMyMembership(KnownMembership.Leave);
+        if (change === 'rejoin-before-page') {
+          join('$rejoin', 3);
+          executor.recheckDeferred(roomId);
         }
         releasePage(response);
         await waitForCompleted();
@@ -599,14 +601,14 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
         if (profile) expect(room.getMember(reader)?.events.member).not.toBe(originalMember);
         const gap = await loadRoomTailDiscontinuity(SESSION_ID, roomId);
         const event = await loadCachedRoomEvent(SESSION_ID, roomId, '$page');
-        if (profile) {
+        if (profile || change === 'rejoin-before-page') {
           expect(gap).toBeUndefined();
           expect(event?.event_id).toBe(empty ? undefined : '$page');
         } else {
           expect(gap).toEqual(marker);
           expect(event).toBeUndefined();
         }
-        if (change === 'rejoin') {
+        if (change === 'rejoin-after-page') {
           join('$rejoin', 3);
           executor.recheckDeferred(roomId);
           await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
@@ -623,11 +625,11 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     }
   );
 
-  it('does not resume a generationless job after clearing its gap', async () => {
+  it('does not resume a job whose durable generation was cleared', async () => {
     const roomId = '!room:mindroom.chat';
     const mx = createMockClient(() => ({ chunk: [rawEvent('$stale', 10)] }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
-    const marker = { markedAt: 1, prevBatch: 'before', overlapEventIds: [] };
+    const marker = { markedAt: 1, prevBatch: 'before', generation: 'cleared', overlapEventIds: [] };
     await markRoomTailDiscontinuity(SESSION_ID, roomId, marker);
     const scheduler = createBackfillScheduler({ mx });
     const { callbacks, grant } = allowance(0);
@@ -769,7 +771,6 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!room:mindroom.chat';
     const mx = createMockClient(() => ({ chunk: [rawEvent('$committed', 1)] }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
-    await markRoomTailDiscontinuity(SESSION_ID, roomId, { markedAt: 1, prevBatch: 'gap' });
     const scheduler = createBackfillScheduler({ mx });
     const onRoomRecovered = vi.fn();
     const executor = createGapFillExecutor({
@@ -1091,7 +1092,6 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     const roomId = '!room:mindroom.chat';
     const mx = createMockClient(() => ({ chunk: [rawEvent('$background', 10)] }));
     mx.__rooms.set(roomId, makeRoomStub(roomId));
-    await markRoomTailDiscontinuity(SESSION_ID, roomId, { markedAt: 1 });
     const scheduler = createBackfillScheduler({ mx });
     const enqueue = vi.spyOn(scheduler, 'enqueue');
     const persistChunk = vi.fn(persistRoomChunkWithPreferLive);
