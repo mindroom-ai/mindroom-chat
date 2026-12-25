@@ -297,18 +297,20 @@ function ProviderSetup({
         </>
       )}
       <Text size="T200">{t('recall.disclosure')}</Text>
-      <KitButton
-        size="sm"
-        style={{ alignSelf: 'flex-start' }}
-        disabled={
-          probeState?.status === 'testing' || (choice !== 'custom' && (!mindroom || !roomAvailable))
-        }
-        onClick={() => {
-          void test();
-        }}
-      >
-        {t('recall.test')}
-      </KitButton>
+      <Box alignItems="Start">
+        <KitButton
+          size="sm"
+          disabled={
+            probeState?.status === 'testing' ||
+            (choice !== 'custom' && (!mindroom || !roomAvailable))
+          }
+          onClick={() => {
+            void test();
+          }}
+        >
+          {t('recall.test')}
+        </KitButton>
+      </Box>
       {probeState?.status === 'failed' && (
         <Text role="status" size="T200">
           {t('recall.unavailable')}
@@ -324,14 +326,15 @@ function ProviderSetup({
               tags: checked.approval.tags.join(', ') || t('recall.noTags'),
             })}
           </Text>
-          <KitButton
-            size="sm"
-            style={{ alignSelf: 'flex-start' }}
-            tone="primary"
-            onClick={() => onApprove(checked.approval, checked.provider)}
-          >
-            {t('recall.approve')}
-          </KitButton>
+          <Box alignItems="Start">
+            <KitButton
+              size="sm"
+              tone="primary"
+              onClick={() => onApprove(checked.approval, checked.provider)}
+            >
+              {t('recall.approve')}
+            </KitButton>
+          </Box>
         </>
       )}
     </>
