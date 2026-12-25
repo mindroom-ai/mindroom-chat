@@ -200,24 +200,25 @@ const getDescriptionField = (
 };
 
 /**
- * `shown` with the parts that matched typed text marked. Text the row shows differently from the
- * field the search read, such as a name with its direction controls revealed, gets no marks:
- * the ranges are of the field.
+ * Mark the ranges only when `shown` is the text the search read. Titles revealed before this
+ * step may differ and get no marks. For Recall messages, reveal controls after taking slices
+ * at the original offsets, so the displayed expansion cannot displace the marks.
  */
-const markField = (shown: string, field: MarkedField | undefined): ReactNode => {
-  if (!field?.ranges?.length || field.text !== shown) return shown;
+const markField = (shown: string, field?: MarkedField, message = false): ReactNode => {
+  const display = message ? revealDirectionControls : (text: string) => text;
+  if (!field?.ranges?.length || field.text !== shown) return display(shown);
   const parts: ReactNode[] = [];
   let last = 0;
   field.ranges.forEach(([start, end]) => {
-    if (start > last) parts.push(shown.slice(last, start));
+    if (start > last) parts.push(display(shown.slice(last, start)));
     parts.push(
-      <mark key={start} className={css.TitleMatch} data-match="">
-        {shown.slice(start, end)}
+      <mark key={start} className={message ? css.Match : css.TitleMatch} data-match="">
+        {display(shown.slice(start, end))}
       </mark>
     );
     last = end;
   });
-  if (last < shown.length) parts.push(shown.slice(last));
+  if (last < shown.length) parts.push(display(shown.slice(last)));
   return parts;
 };
 
@@ -291,7 +292,9 @@ function MessageRowText({ item }: { item: CommandPaletteMessageItem }) {
         <MessageTime timestamp={item.timestamp} />
       </span>
       <span className={css.RowDescription} {...ownDirectionLine}>
-        {markMatches(revealDirectionControls(item.snippet), item.highlights)}
+        {item.ranges
+          ? markField(item.snippet, { text: item.snippet, ranges: item.ranges }, true)
+          : markMatches(revealDirectionControls(item.snippet), item.highlights)}
       </span>
       {namedThread && location}
     </span>

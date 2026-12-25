@@ -1,5 +1,6 @@
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
+import type { TextRange } from '../lib/fuzzyMatch';
 
 /** The palette's tabs, in the order of the tab row. */
 export const COMMAND_PALETTE_TABS = [
@@ -120,7 +121,7 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   recentVisitRank?: number;
 };
 
-/** One message the server found for the typed text. */
+/** One message found for the typed text. */
 export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   kind: 'message';
   senderName: string;
@@ -129,11 +130,9 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   threadName?: string;
   /** One line of the message around its first match. */
   snippet: string;
-  /** The words the server matched, to mark in the snippet. */
-  highlights: string[];
   timestamp: number;
   related?: boolean;
-};
+} & ({ highlights: string[]; ranges?: never } | { ranges: TextRange[]; highlights?: never });
 
 /** The last row of the messages: opens the full message search page for the typed text. */
 export type CommandPaletteSearchPageItem = CommandPaletteBaseItem & {

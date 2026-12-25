@@ -1,3 +1,5 @@
+import { mergeRanges, originalRanges, type TextRange } from '../lib/fuzzyMatch';
+
 export type RecallRank = { key: string; start: number; exact?: boolean };
 export type RecallRankedHit = RecallRank & { related: boolean };
 export type RecallIndexPart = { start: number; text: string };
@@ -11,25 +13,33 @@ const cjkWords =
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
 const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu;
-const segmentCjk = (term: string) =>
-  cjkWords && cjk.test(term)
-    ? Array.from(cjkWords.segment(term), ({ segment, isWordLike }) =>
-        isWordLike ? segment : ''
-      ).filter(Boolean)
-    : undefined;
-export const recallTerms = (text: string) =>
-  (text.normalize('NFKC').match(wordPattern) ?? []).flatMap(
-    (term) => segmentCjk(term)?.map((segment) => segment.toLowerCase()) ?? [fold(term)]
-  );
-export const recallHighlights = (passage: string, terms: ReadonlySet<string>) => [
-  ...new Set(
-    (passage.match(wordPattern) ?? []).flatMap(
-      (word) =>
-        segmentCjk(word)?.filter((segment) => terms.has(segment.normalize('NFKC').toLowerCase())) ??
-        (terms.has(fold(word)) ? [word] : [])
-    )
-  ),
-];
+const tokenize = (passage: string, wanted?: ReadonlySet<string>) => {
+  const text = passage.normalize('NFKC');
+  const terms: string[] = [];
+  const ranges: TextRange[] = [];
+  const emit = (term: string, start: number, end: number) => {
+    if (!wanted) terms.push(term);
+    else if (wanted.has(term)) ranges.push([start, end]);
+  };
+  for (const { 0: word, index } of text.matchAll(wordPattern)) {
+    if (cjkWords && cjk.test(word)) {
+      for (const { segment, index: i, isWordLike } of cjkWords.segment(word)) {
+        if (isWordLike) emit(segment.toLowerCase(), index + i, index + i + segment.length);
+      }
+    } else emit(fold(word), index, index + word.length);
+  }
+  if (!ranges.length || text === passage) return { terms, ranges: mergeRanges(ranges) };
+  // Decomposed lengths align even when compatibility normalization joins two characters.
+  const length = (value: string) => value.normalize('NFKD').length;
+  const offset = (at: number) => length(text.slice(0, at));
+  const spans = ranges.map(([a, b]): TextRange => [offset(a), offset(b)]);
+  return { terms, ranges: originalRanges(passage, spans, length) };
+};
+export const recallTerms = (text: string) => tokenize(text).terms;
+export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>) =>
+  tokenize(passage, terms).ranges;
+export const recallQueryTerms = (text: string) =>
+  [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
@@ -91,7 +101,7 @@ export class RecallIndex {
   }
 
   search(query: string, titlesOnly = false): RecallRank[] {
-    const terms = [...new Set(recallTerms(query.slice(0, 2000)))].slice(0, 40);
+    const terms = recallQueryTerms(query);
     const average = Math.max(1, this.length / Math.max(1, this.partCount));
     const scores = new Map<Part, number>();
     for (const term of terms) {

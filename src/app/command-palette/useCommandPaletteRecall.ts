@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSetAtom } from 'jotai';
+import { startsWithUnspacedScript, type TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -11,12 +12,8 @@ import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useRecallRuntime } from '../search/RecallFeature';
 import { recallSessionId, useRecallSettings } from '../search/recallSettings';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import {
-  fuseRecallRanks,
-  recallHighlights,
-  recallTerms,
-  type RecallRank,
-} from '../search/recallIndex';
+import { fuseRecallRanks, recallMatchRanges, recallQueryTerms } from '../search/recallIndex';
+import type { RecallRank } from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import type { CommandPaletteListNote } from './CommandPaletteList';
@@ -34,6 +31,22 @@ export type UseCommandPaletteRecall = (
 ) => CommandPaletteRecall | undefined;
 
 const SNIPPET_CHARS = 240;
+const excerpt = (text: string, ranges: TextRange[]) => {
+  const [first, last] = ranges[0] ?? [0, 0];
+  if (!last) return { snippet: getSearchResultBodySnippet(text, [], SNIPPET_CHARS), ranges };
+  const lead = Math.max(0, first - 20);
+  const unspaced = (at: number) => startsWithUnspacedScript(text.slice(at, at + 2));
+  const space = text.indexOf(' ', lead);
+  const start = !lead || unspaced(lead) ? lead : Math.min(first, space < 0 ? first : space + 1);
+  const shift = start ? 1 - start : 0;
+  const limit = SNIPPET_CHARS - shift - 1;
+  const cut = unspaced(limit) ? limit : text.lastIndexOf(' ', limit);
+  const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
+  return {
+    snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
+    ranges: ranges.filter(([, b]) => b <= end).map(([a, b]): TextRange => [a + shift, b + shift]),
+  };
+};
 
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled, titlesOnly) => {
@@ -128,7 +141,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
     if (providerState) notes.push({ id: 'provider', text: t(`recall.${providerState}`) });
     if (unavailable === key) notes.push({ id: 'stale', text: t('recall.messageUnavailable') });
   }
-  const terms = new Set(recallTerms(text));
+  const terms = new Set(recallQueryTerms(text));
   const items = fuseRecallRanks(words, related).flatMap(
     ({ key: id, start, related: byMeaning }): ExecutableCommandPaletteItem[] => {
       const entry = history.entries.get(id);
@@ -153,8 +166,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
       }
       const range = splitRecallText(entry.text).find((part) => part.start === start);
       const passage = entry.text.slice(start, range?.end);
-      const highlights = byMeaning ? [] : recallHighlights(passage, terms);
-      const snippet = getSearchResultBodySnippet(passage, highlights, SNIPPET_CHARS);
+      const matches = byMeaning ? [] : recallMatchRanges(passage, terms);
+      const titleWords = () => matches.map(([a, b]) => passage.slice(a, b));
       const select = async () => {
         const opened = await open(
           entry.roomId,
@@ -176,7 +189,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
               kind: 'thread',
               roomId: entry.roomId,
               threadId: entry.eventId,
-              summaryText: snippet,
+              summaryText: getSearchResultBodySnippet(passage, titleWords(), SNIPPET_CHARS),
             },
           ]
         : [
@@ -185,9 +198,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
               kind: 'message',
               threadName,
               senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
-              snippet,
+              ...excerpt(passage, matches),
               timestamp: entry.timestamp,
-              highlights,
               related: byMeaning,
             },
           ];

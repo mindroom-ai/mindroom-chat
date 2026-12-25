@@ -281,7 +281,7 @@ export const prepareText = (text: string): PreparedText => {
 };
 
 /** Ranges in order, with those that overlap or touch as one. */
-const mergeRanges = (ranges: readonly TextRange[]): TextRange[] => {
+export const mergeRanges = (ranges: readonly TextRange[]): TextRange[] => {
   const merged: [number, number][] = [];
   ranges.forEach(([start, end]) => {
     const last = merged[merged.length - 1];
@@ -296,14 +296,18 @@ const mergeRanges = (ranges: readonly TextRange[]): TextRange[] => {
  * a part of a character takes all of it: the accent with its letter, both halves of a letter that
  * folds to two. Ranges that overlap or touch come back as one, so no letter is marked twice.
  */
-export const originalRanges = (text: string, ranges: readonly TextRange[]): TextRange[] => {
+export const originalRanges = (
+  text: string,
+  ranges: readonly TextRange[],
+  unitLength = (unit: string) => unitOf(unit).folded.length
+): TextRange[] => {
   if (ASCII.test(text)) return mergeRanges(ranges);
   // Where the unit of each folded character starts and ends in the text as written.
   const starts: number[] = [];
   const ends: number[] = [];
   let at = 0;
   unitsOf(text).forEach((unit) => {
-    const { length } = unitOf(unit).folded;
+    const length = unitLength(unit);
     for (let index = 0; index < length; index += 1) {
       starts.push(at);
       ends.push(at + unit.length);
