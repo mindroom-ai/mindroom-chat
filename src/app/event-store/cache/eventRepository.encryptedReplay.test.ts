@@ -8,13 +8,14 @@ import { createEngineWriteThrough } from '../engine/engineWriteThrough';
 import { clearAttachmentRepositoryMemory, prefetchEventAttachments } from './attachmentRepository';
 import { resetCacheHealthForTesting } from './cacheHealth';
 import {
+  captureCacheStoreWriteLease,
   clearRoomCachedContent,
   loadCachedAttachment,
   loadCachedRoomEvent,
   resetCacheStoreForTesting,
 } from './db';
 import { readRoomOfflineProgress } from './db/cacheStoreMeta';
-import { persistRoomChunkWithPreferLive } from './eventRepository';
+import { canPersistDecryptedEvent, persistRoomChunkWithPreferLive } from './eventRepository';
 
 const roomId = '!encrypted-replay:test';
 const userId = '@alice:test';
@@ -154,6 +155,27 @@ it('rejects encrypted replay that finishes after room clear', async () => {
   await rejected;
   expect(await loadCachedRoomEvent(client.sessionId, roomId, '$root')).toBeUndefined();
   expect(await loadCachedAttachment(client.sessionId, bodyUri)).toBeUndefined();
+});
+
+it('keeps late decryption eligible after a page is cancelled but not after cache clear', async () => {
+  const client = account();
+  const root = new MatrixEvent(wire('$root', 1));
+  const controller = new AbortController();
+  const lease = captureCacheStoreWriteLease(client.sessionId, roomId);
+  client.mx.decryptEventIfNeeded = vi.fn(async () => controller.abort());
+  await expect(
+    persistRoomChunkWithPreferLive({
+      ...client,
+      chunk: [root.event],
+      mappedEvents: [root],
+      writeLease: { ...lease, signal: controller.signal },
+    })
+  ).rejects.toThrow('revoked');
+  expect(await loadCachedRoomEvent(client.sessionId, roomId, '$root')).toBeUndefined();
+  clear(root);
+  expect(canPersistDecryptedEvent(root, client.sessionId)).toBe(true);
+  await clearRoomCachedContent(client.sessionId, roomId);
+  expect(canPersistDecryptedEvent(root, client.sessionId)).toBe(false);
 });
 
 it('does not write an encrypted event twice when repository decryption emits through the SDK', async () => {

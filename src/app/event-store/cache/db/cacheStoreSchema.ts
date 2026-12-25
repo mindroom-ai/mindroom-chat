@@ -56,6 +56,7 @@ export const THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX = 'by_room_event';
 // - `[roomId]`: every row of the room is listed (`buildRoomEmbedsListedKey`).
 // - `PRE_V7_ROWS_KEY`: the database held rows before this store existed, so only the rooms with
 //   a `[roomId]` key are fully listed. A database created at v7 or later lists every row.
+// - `PRE_V10_ROWS_KEY` marks upgraded caches; `[roomId, '__replacements']` marks a completed room fill.
 export const EMBEDDED_EVENTS_STORE = 'embedded_events';
 export const EMBED_OWNER_EVENT = 0;
 export const EMBED_OWNER_META = 1;

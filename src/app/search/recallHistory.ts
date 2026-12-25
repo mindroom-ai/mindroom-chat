@@ -145,8 +145,10 @@ export function startRecallHistory(
   };
   const refreshRooms = () => {
     if (signal.aborted) return;
-    rooms.forEach((scan) => {
+    rooms.forEach((scan, id) => {
       if (roomCurrent(scan)) return;
+      if (!recallRoomVisible(mx, scan.room))
+        void purgeRecallVectors(sessionId, id).catch(() => undefined);
       dropRoom(scan);
     });
     for (const room of mx.getRooms()) {

@@ -55,6 +55,7 @@ export const loadCanonicalDetachedEvent = async (
 };
 
 const readCanonicalReplacement = async (
+  mx: MatrixClient,
   sessionId: string,
   room: Room,
   id: string,
@@ -71,15 +72,15 @@ const readCanonicalReplacement = async (
     ]);
     if (!current()) return;
     for (const [, , , ts, editId] of page) {
+      if (evidence.has(editId)) continue;
       const wire = rows.get(editId);
       if (!wire || wire.event_id !== editId || wire.origin_server_ts !== ts) continue;
       const edit = new MatrixEvent({ ...wire, room_id: wire.room_id ?? roomId });
-      if (
-        isReplacementFor(raw, roomId, edit) &&
-        !evidence.has(editId) &&
-        !isKnownRedactedEventId(room, editId)
-      )
-        return edit;
+      if (!isReplacementFor(raw, roomId, edit) || isKnownRedactedEventId(room, editId)) continue;
+      // eslint-disable-next-line no-await-in-loop -- Stop at the first readable edit.
+      if (edit.isEncrypted()) await decryptLoadedEvent(mx, edit);
+      if (!current()) return;
+      if (isReadableEdit(edit)) return edit;
     }
   }
   return undefined;
@@ -174,7 +175,7 @@ export const reconcileDetachedRevision = async (
         ? readCachedRedactedEventIds(sessionId, room.roomId, ids).catch(cacheError)
         : undefined;
     const savedEdit = sessionId
-      ? await readCanonicalReplacement(sessionId, room, id, raw, current).catch(cacheError)
+      ? await readCanonicalReplacement(mx, sessionId, room, id, raw, current).catch(cacheError)
       : undefined;
     const saved =
       source === 'exact' && indexed && lease && current()

@@ -386,56 +386,72 @@ it('cold-opens a saved standalone reply edit from another cache scope before Rec
   expect(room.findTimelineEventById(reply.event_id)).toBeUndefined();
 });
 
-it.each(['exact', 'saved with an older edit'] as const)(
-  'opens a readable encrypted reply when its newest edit key is missing (%s)',
-  async (source) => {
-    const online = source === 'exact';
-    vi.stubGlobal('navigator', { onLine: online });
-    const { mx, room, reply } = await savedReplyFixture('!encrypted-reply:example.org');
-    const relation = { rel_type: RelationType.Replace, event_id: reply.event_id };
-    const encrypted = {
-      ...reply,
-      type: 'm.room.encrypted',
-      content: { ciphertext: 'sealed', 'm.relates_to': reply.content?.['m.relates_to'] },
-    };
-    const newer = {
-      ...encrypted,
-      event_id: '$newest-edit',
-      origin_server_ts: 4,
-      content: { ciphertext: 'newest', 'm.relates_to': relation },
-    };
-    const older = { ...newer, event_id: '$older-edit', origin_server_ts: 3 };
-    const raw = { ...encrypted, unsigned: { 'm.relations': { 'm.replace': newer } } };
-    const decryptEvent = vi.fn(async (event: MatrixEvent) => {
-      if (event.getId() === newer.event_id) {
-        throw new DecryptionError(
-          DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
-          'No key'
-        );
-      }
-      const content =
-        event.getId() === older.event_id
-          ? { 'm.relates_to': relation, 'm.new_content': { msgtype: 'm.text', body: 'Older edit' } }
+it.each([
+  'exact',
+  'older standalone',
+  'two standalone with missing key',
+  'two readable standalone',
+] as const)('opens the newest readable encrypted reply revision (%s)', async (source) => {
+  const online = source === 'exact';
+  const twoStandalone = source.startsWith('two');
+  const newestReadable = source === 'two readable standalone';
+  vi.stubGlobal('navigator', { onLine: online });
+  const { mx, room, reply } = await savedReplyFixture('!encrypted-reply:example.org');
+  const relation = { rel_type: RelationType.Replace, event_id: reply.event_id };
+  const encrypted = {
+    ...reply,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sealed', 'm.relates_to': reply.content?.['m.relates_to'] },
+  };
+  const newer = {
+    ...encrypted,
+    event_id: '$newest-edit',
+    origin_server_ts: 4,
+    content: { ciphertext: 'newest', 'm.relates_to': relation },
+  };
+  const older = { ...newer, event_id: '$older-edit', origin_server_ts: 3 };
+  const raw = { ...encrypted, unsigned: { 'm.relations': { 'm.replace': newer } } };
+  const decryptEvent = vi.fn(async (event: MatrixEvent) => {
+    if (event.getId() === newer.event_id && !newestReadable) {
+      throw new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'No key');
+    }
+    const content =
+      event.getId() === older.event_id
+        ? { 'm.relates_to': relation, 'm.new_content': { msgtype: 'm.text', body: 'Older edit' } }
+        : event.getId() === newer.event_id
+          ? {
+              'm.relates_to': relation,
+              'm.new_content': { msgtype: 'm.text', body: 'Newest edit' },
+            }
           : reply.content;
-      return { clearEvent: { type: 'm.room.message', content } };
-    });
-    vi.spyOn(mx, 'getCrypto').mockReturnValue({ decryptEvent } as never);
-    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(raw);
-    const readReplacements = vi.spyOn(recallCache, 'readRecallReplacementPages');
-    const readRedactions = vi.spyOn(recallCache, 'readCachedRedactedEventIds');
-    if (!online) await saveRoomEventsToCache(sessionFor(mx), room.roomId, [raw, older]);
-    const view = await mountThreadSession({ mx, room, eventId: reply.event_id });
-    await waitForView(() => expect(view.bodies()).toEqual([online ? 'Saved reply' : 'Older edit']));
-    expect(view.highlight()).toBe(reply.event_id);
-    expect(decryptEvent.mock.calls.map(([event]) => event.getId())).toContain(newer.event_id);
-    if (online) {
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, reply.event_id);
-      expect(readReplacements).not.toHaveBeenCalled();
-      expect(readRedactions).not.toHaveBeenCalled();
-      expect(loadCachedEventsAcrossRoomScopes).not.toHaveBeenCalled();
-    } else expect(fetch).not.toHaveBeenCalled();
-  }
-);
+    return { clearEvent: { type: 'm.room.message', content } };
+  });
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({ decryptEvent } as never);
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(raw);
+  const readReplacements = vi.spyOn(recallCache, 'readRecallReplacementPages');
+  const readRedactions = vi.spyOn(recallCache, 'readCachedRedactedEventIds');
+  const sessionId = sessionFor(mx);
+  if (twoStandalone) {
+    await saveRoomEventsToCache(sessionId, room.roomId, [encrypted]);
+    await saveRoomEventsToCache(sessionId, room.roomId, [older, newer]);
+    expect(await loadCachedRoomEvent(sessionId, room.roomId, older.event_id)).toMatchObject(older);
+    expect(await loadCachedRoomEvent(sessionId, room.roomId, newer.event_id)).toMatchObject(newer);
+  } else if (!online) await saveRoomEventsToCache(sessionId, room.roomId, [raw, older]);
+  const view = await mountThreadSession({ mx, room, eventId: reply.event_id });
+  const body = online ? 'Saved reply' : newestReadable ? 'Newest edit' : 'Older edit';
+  await waitForView(() => expect(view.bodies()).toEqual([body]));
+  expect(view.highlight()).toBe(reply.event_id);
+  const decryptedIds = decryptEvent.mock.calls.map(([event]) => event.getId());
+  expect(decryptedIds).toContain(newer.event_id);
+  if (newestReadable) expect(decryptedIds).not.toContain(older.event_id);
+  else if (!online) expect(decryptedIds).toContain(older.event_id);
+  if (online) {
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, reply.event_id);
+    expect(readReplacements).not.toHaveBeenCalled();
+    expect(readRedactions).not.toHaveBeenCalled();
+    expect(loadCachedEventsAcrossRoomScopes).not.toHaveBeenCalled();
+  } else expect(fetch).not.toHaveBeenCalled();
+});
 
 it.each(['denied', 'missing', 'unreachable', 'server', 'unplaced'] as const)(
   'uses the explicit server target before disk (%s)',
@@ -1007,6 +1023,7 @@ it.each([
   'edited reopen',
   'new standalone offline reopen',
   'new standalone online reopen',
+  'new standalone with newer exact edit online reopen',
   'retained edit online reopen',
   'new bundle offline reopen',
   'new compacted bundle online reopen',
@@ -1040,6 +1057,7 @@ it.each([
   const scrubbedEdit = mode.startsWith('redacted edit');
   const scrubbedOriginal = mode.startsWith('redacted original');
   const exactEarlierBundle = mode.includes('exact earlier bundle');
+  const exactNewerBundle = mode.includes('newer exact edit');
   const hiddenReopen = mode.startsWith('withdrawn') || mode.startsWith('leave') || scrubbedOriginal;
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
@@ -1082,6 +1100,13 @@ it.each([
         ...edit.content,
         'm.new_content': { ...older.content, body: 'Earlier saved edit' },
       },
+    };
+    const serverText = 'Newer server edit';
+    const serverRevision: IEvent = {
+      ...edit,
+      event_id: '$server-edit',
+      origin_server_ts: 5,
+      content: { ...edit.content, 'm.new_content': { ...older.content, body: serverText } },
     };
     const withEdit = (revision: IEvent) => ({
       ...older,
@@ -1289,7 +1314,13 @@ it.each([
       } else if (mode === 'redacted edit with saved bundle online reopen') {
         fetch.mockRejectedValue(new ConnectionError('Offline despite navigator.onLine'));
       } else if (onlineReopen) {
-        const serverEdit = exactEarlierBundle ? olderEdit : scrubbedEdit ? edit : undefined;
+        const serverEdit = exactNewerBundle
+          ? serverRevision
+          : exactEarlierBundle
+            ? olderEdit
+            : scrubbedEdit
+              ? edit
+              : undefined;
         fetch.mockResolvedValue(serverEdit ? withEdit(serverEdit) : older);
       }
       if (edited) {
@@ -1306,8 +1337,9 @@ it.each([
         // Wait for the access check before asserting that an unauthorized row stayed hidden.
         await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
       }
-      const body =
-        survivingBundle || exactEarlierBundle
+      const body = exactNewerBundle
+        ? serverText
+        : survivingBundle || exactEarlierBundle
           ? 'Earlier saved edit'
           : edited || newSaved
             ? 'Edited context reply'

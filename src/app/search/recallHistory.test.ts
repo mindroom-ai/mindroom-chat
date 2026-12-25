@@ -10,6 +10,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -21,6 +22,8 @@ import {
   clearRoomCachedContent,
   markRoomTailDiscontinuity,
   clearRoomTailDiscontinuity,
+  captureCacheStoreWriteLease,
+  saveRoomEventsToCacheCommitted,
 } from '../event-store/cache/db';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
 import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
@@ -868,6 +871,61 @@ it.each(['leave', 'ban', 'delete'] as const)(
       __setCacheStoreByteBudgetForTests(undefined);
       history.stop();
       engine.stop();
+    }
+  }
+);
+
+it.each(['archived', 'upgraded'] as const)(
+  'purges vectors for a joined room when %s',
+  async (change) => {
+    const roomId = '!hidden:example.test';
+    const session = `recall-hidden-${change}`;
+    const { mx, room } = coldRoom(roomId);
+    const event = raw(roomId, '$saved', 'Previously searchable');
+    await saveRoomEventsToCacheCommitted(session, roomId, [event]);
+    const vectors = () => recallRepository.readRecallVectorBlock(session, roomId);
+    const vector = {
+      roomId,
+      key: 'saved',
+      sourceIds: [event.event_id],
+      signature: 'model',
+      revision: 'digest',
+      scale: 1 / 127,
+      vector: Int8Array.of(127, 0),
+    };
+    const lease = captureCacheStoreWriteLease(session, roomId);
+    const proof = new Map([[event.event_id, recallRepository.recallRawEvidence(event)!]]);
+    expect(
+      await recallRepository.writeRecallVectors(session, roomId, lease, proof, [vector], () => true)
+    ).toBe(true);
+    const history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn());
+    try {
+      await vi.waitFor(() => expect(history.entries.size).toBe(1));
+      expect((await vectors()).rows).toMatchObject([{ key: vector.key }]);
+      if (change === 'archived') {
+        const archived = new MatrixEvent({
+          type: 'io.mindroom.archived',
+          content: { archived: true },
+        });
+        room.addAccountData([archived]);
+        mx.emit(RoomEvent.AccountData, archived, room);
+      } else {
+        const upgrade = new MatrixEvent({
+          room_id: roomId,
+          type: 'm.room.tombstone',
+          state_key: '',
+          sender: viewer,
+          event_id: '$upgrade',
+          content: { replacement_room: '!replacement:example.test' },
+        });
+        room.currentState.setStateEvents([upgrade]);
+        mx.emit(RoomStateEvent.Events, upgrade, room.currentState, null);
+      }
+      expect(room.getMyMembership()).toBe(KnownMembership.Join);
+      expect(history.entries.size).toBe(0);
+      await vi.waitFor(async () => expect((await vectors()).rows).toEqual([]));
+    } finally {
+      history.stop();
     }
   }
 );

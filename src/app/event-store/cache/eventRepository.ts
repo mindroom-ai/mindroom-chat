@@ -1224,7 +1224,8 @@ export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
 ): void => {
-  if (!eventWriteLeases.has(event)) eventWriteLeases.set(event, lease);
+  if (!eventWriteLeases.has(event))
+    eventWriteLeases.set(event, lease.signal ? { ...lease, signal: undefined } : lease);
 };
 export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string): boolean => {
   const lease = eventWriteLeases.get(event);
