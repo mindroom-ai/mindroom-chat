@@ -4053,8 +4053,6 @@
     "admissionDescription": "Si un salon est nécessaire pour obtenir l’accès, choisissez un salon que vous avez rejoint et où un agent annonce ce serveur.",
     "instanceAccess": "Accès à toute l’instance",
     "admissionUnavailable": "Salon d’accès indisponible",
-    "verifyRoom": "Vérifier l’historique pour la recherche",
-    "verifyRoomDescription": "Vérifie sur le serveur les anciens messages de ce salon uniquement.",
     "roomDownload": "Télécharger davantage d’historique pour ce salon",
     "downloadDescription": "Choisissez « Tous les salons » pour étendre les téléchargements automatiques. Les paramètres hors connexion du salon permettent de télécharger des messages plus anciens. Messages et médias occupent de l’espace. Télécharger tous les médias consomme plus de données.",
     "provider": "Fournisseur de vectorisation",

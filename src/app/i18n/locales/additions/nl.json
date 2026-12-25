@@ -3927,8 +3927,6 @@
     "admissionDescription": "Als je voor toegang een kamer nodig hebt, kies dan een kamer waar je lid van bent en waarin een agent deze server bekendmaakt.",
     "instanceAccess": "Toegang tot de hele instantie",
     "admissionUnavailable": "Toegangskamer niet beschikbaar",
-    "verifyRoom": "Geschiedenis verifiëren voor zoeken",
-    "verifyRoomDescription": "Controleert oudere berichten op de server, alleen voor deze kamer.",
     "roomDownload": "Meer geschiedenis voor deze kamer downloaden",
     "downloadDescription": "Kies Alle kamers om automatisch meer te downloaden. Download oudere geschiedenis via de offline-instellingen van een kamer. Berichten en media nemen opslagruimte in. Alle media downloaden kost meer data.",
     "provider": "Provider voor embeddings",

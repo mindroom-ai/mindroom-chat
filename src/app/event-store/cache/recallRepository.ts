@@ -7,13 +7,8 @@ import {
   openCacheStore,
   type CacheStoreWriteLease,
 } from './db/cacheStoreDb';
-import {
-  accessForGeneration,
-  RECALL_ACCESS_SCOPE,
-  recallReceiptScope,
-} from './db/cacheStoreRecallAccess';
 import { enqueueCacheWork } from './db/cacheScheduler';
-import { requestResult } from './db/cacheStorePages';
+import { requestResult, transactionComplete } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
@@ -23,6 +18,8 @@ import {
   META_STORE,
   EMBEDDED_EVENTS_STORE,
   EMBED_REPLACEMENT,
+  PRE_V10_ROWS_KEY,
+  standaloneReplacementKey,
   EVENTS_STORE,
   EVENTS_BY_ROOM_EVENT_INDEX,
   ROOM_LEDGER_STORE,
@@ -84,7 +81,6 @@ export const subscribeHistoryCacheChanges = (
             roomId: data.roomId,
             ids: data.ids,
             removed: safeIds(data.removed),
-            accessChanged: data.accessChanged === true,
             coverageChanged: data.coverageChanged === true,
           });
       };
@@ -111,56 +107,55 @@ export type { CachedRecallVector };
 export const enqueueRecallHistoryScan = <T>(sessionId: string, read: () => Promise<T>) =>
   enqueueCacheWork(sessionId, 'background', read);
 
-async function readRecallReceipts(
-  meta: IDBObjectStore,
-  roomId: string,
-  generation: string,
-  ids: readonly string[]
-): Promise<ReadonlySet<string>> {
-  const [access, observed] = await Promise.all([
-    requestResult<CachedMetaRecord | undefined>(
-      meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE))
-    ),
-    Promise.all(
-      [...new Set(ids)].map(async (id) => {
-        const row = await requestResult<CachedMetaRecord | undefined>(
-          meta.get(buildMetaKey(roomId, recallReceiptScope(id)))
-        );
-        return row?.recallGeneration === generation ? id : undefined;
-      })
-    ),
-  ]);
-  if (!accessForGeneration(access, generation)) return new Set();
-  return new Set(observed.filter((id): id is string => id !== undefined));
-}
-
-/** Read independent tombstones and any required receipts in the same snapshot. */
-export async function readExactRecallEvidence(
+export async function readCachedRedactedEventIds(
   sessionId: string,
   roomId: string,
-  ids: readonly string[],
-  generation?: string | null
+  ids: readonly string[]
 ) {
-  if (!ids.length) return { admitted: new Set<string>(), redacted: new Set<string>() };
+  if (!ids.length) return new Set<string>();
   const db = await openCacheStore(sessionId, false);
-  if (!db) return;
+  if (!db) throw new Error('History cache unavailable');
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
-  const [admitted, redacted] = await Promise.all([
-    generation ? readRecallReceipts(meta, roomId, generation, ids) : new Set<string>(),
-    new Promise<ReadonlySet<string>>((resolve, reject) =>
-      loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
-    ),
+  return new Promise<ReadonlySet<string>>((resolve, reject) =>
+    loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
+  );
+}
+
+/** List older replacement rows once, without delaying the schema upgrade. */
+async function listLegacyReplacements(db: IDBDatabase, roomId: string) {
+  const listed = [roomId, '__replacements'];
+  const lookup = db.transaction(EMBEDDED_EVENTS_STORE).objectStore(EMBEDDED_EVENTS_STORE);
+  const [legacy, ready] = await Promise.all([
+    requestResult(lookup.getKey(PRE_V10_ROWS_KEY)),
+    requestResult(lookup.getKey(listed)),
   ]);
-  return {
-    admitted: redacted.size ? new Set([...admitted].filter((id) => !redacted.has(id))) : admitted,
-    redacted,
+  if (!legacy || ready) return;
+  const txn = db.transaction([EMBEDDED_EVENTS_STORE, EVENTS_STORE], 'readwrite');
+  const embedded = txn.objectStore(EMBEDDED_EVENTS_STORE);
+  const check = embedded.getKey(listed);
+  check.onsuccess = () => {
+    if (check.result) return;
+    const range = IDBKeyRange.bound([roomId], [roomId, []]);
+    const scan = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX).openCursor(range);
+    scan.onsuccess = () => {
+      const cursor = scan.result;
+      if (!cursor) {
+        embedded.put(1, listed);
+        return;
+      }
+      const key = standaloneReplacementKey(roomId, (cursor.value as CachedEventRecord).rawEvent);
+      if (key) embedded.put(1, key);
+      cursor.continue();
+    };
   };
+  await transactionComplete(txn);
 }
 
 /** Only this target's candidate keys, newest first. The rows still need validation. */
 export async function* readRecallReplacementPages(sessionId: string, roomId: string, id: string) {
   const db = await openCacheStore(sessionId, false);
   if (!db) throw new Error('History cache unavailable');
+  await enqueueCacheWork(sessionId, 'interactive', () => listLegacyReplacements(db, roomId));
   const prefix = [roomId, id, EMBED_REPLACEMENT];
   let before: IDBValidKey = [...prefix, []];
   while (true) {

@@ -557,8 +557,7 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
 This setting is off by default, and existing title and server search remain available independently.
 Use the room's offline download to include older events that are not on the device yet.
-Scrolling back or using **Load Older Messages** shows older messages but does not make them searchable; the room's offline download does.
-If the room already has a copy that predates verified search coverage, use **Verify history for search** in its Offline settings to check only that room again.
+Messages already saved in the device's cache are searchable while you are joined to the room.
 
 **Keywords + meaning** requires approval for a specific provider, destination and model for your account on this device.
 The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.

@@ -1,6 +1,5 @@
-import type { IEvent } from 'matrix-js-sdk';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
-import { purgeRecallVectors } from './cacheStoreRecall';
+import type { IEvent } from 'matrix-js-sdk';
 import {
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -361,7 +360,6 @@ export const runScrubRedactedRelationsTxn = async (
         ids: [...historyChanges],
         removed: [...redactedEventIds],
       });
-      void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
       resolve(changedRoots);
     };
     transaction.onabort = () =>

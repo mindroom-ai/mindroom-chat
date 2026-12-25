@@ -10,16 +10,15 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import {
-  type EditRevisionFloor,
   loadCanonicalDetachedEvent,
   readDetachedCachedEvent,
-  resolveIndexedServerRevision,
+  resolveIndexedRevision,
 } from '../../event-store/cache/detachedCachedEvent';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from '../../event-store/cache/eventRepository';
-import { readExactRecallEvidence } from '../../event-store/cache/recallRepository';
+import { readCachedRedactedEventIds } from '../../event-store/cache/recallRepository';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../../event-store/engine';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
@@ -186,25 +185,24 @@ export const createThreadOpenTargetSession = ({
   const showSaved = async (id: string, indexed?: MatrixEvent) => {
     const saved = await readSaved(id, targetCurrent(id, indexed), indexed);
     if (!saved) return false;
-    if ('floor' in saved) return saved.floor;
     if (!indexed) return showReply(id, saved.event, saved.permits);
     if (!saved.permits(indexed)) return false;
     showTarget(indexed);
     return true;
   };
-  const showExact = async (id: string, indexed?: MatrixEvent, floor?: EditRevisionFloor) => {
+  const showExact = async (id: string, indexed?: MatrixEvent) => {
     const current = targetCurrent(id, indexed);
     if (!current() || navigator.onLine === false) return false;
     if (indexed && lease) {
       // A retained context row may have been withdrawn while the thread was closed.
-      const proof = await readExactRecallEvidence(lease.sessionId, room.roomId, [id]).catch(
+      const proof = await readCachedRedactedEventIds(lease.sessionId, room.roomId, [id]).catch(
         () => undefined
       );
-      if (proof?.redacted.has(id) || !current()) return false;
+      if (proof?.has(id) || !current()) return false;
     }
     const [error, raw] = await to(mx.fetchRoomEvent(room.roomId, id));
     if (!current()) return false;
-    if (error instanceof ConnectionError) return !indexed && (await showSaved(id)) === true;
+    if (error instanceof ConnectionError) return showSaved(id, indexed);
     if (
       error ||
       !raw ||
@@ -216,15 +214,7 @@ export const createThreadOpenTargetSession = ({
       return false;
     if (!belongsToThread(raw)) return false;
     if (indexed) {
-      const permits = await resolveIndexedServerRevision(
-        mx,
-        room,
-        lease,
-        indexed,
-        raw,
-        current,
-        floor
-      );
+      const permits = await resolveIndexedRevision(mx, room, lease, indexed, raw, current);
       if (!permits?.()) return false;
       showTarget(indexed);
       return true;
@@ -261,14 +251,7 @@ export const createThreadOpenTargetSession = ({
       ) {
         const indexed = findIndexedTarget(id);
         if (indexed) {
-          if (retained) {
-            const saved = await showSaved(id, indexed);
-            if (saved === true) return true;
-            return (
-              (await showExact(id, indexed, saved || undefined)) ||
-              (!saved && readRows().some(isVisibleTarget))
-            );
-          }
+          if (retained) return (await showExact(id, indexed)) || readRows().some(isVisibleTarget);
           showTarget(indexed);
           return true;
         }
@@ -318,7 +301,7 @@ export const createThreadOpenTargetSession = ({
       (room.getKnownEvent(id) === event || room.findTimelineEventById(id) === event);
     const saved = await readSaved(id, current, event);
     if (projection !== revision || !isCurrentThreadOpen()) return;
-    if (saved && !('floor' in saved) && saved.permits(event) && isVisibleTarget(event)) {
+    if (saved?.permits(event) && isVisibleTarget(event)) {
       showTarget(event);
       notifyEventsChanged();
     } else releaseProjection();
@@ -333,10 +316,7 @@ export const createThreadOpenTargetSession = ({
     loadCached: async () => {
       if (!targetId || settledJump || !canQueue()) return;
       if (readRows().some(isVisibleTarget)) return queue(targetId);
-      if (
-        navigator.onLine === false &&
-        (await showSaved(targetId, findIndexedTarget(targetId))) === true
-      )
+      if (navigator.onLine === false && (await showSaved(targetId, findIndexedTarget(targetId))))
         queue(targetId);
     },
     onHistoryUnavailable: async (reportMissing: boolean) => {

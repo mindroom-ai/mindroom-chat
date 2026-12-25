@@ -75,41 +75,18 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
   }
 });
 
-test('only an explicit search verification scans a legacy offline copy @webkit', async ({
-  page,
-}) => {
+test('finds an older offline copy without downloading it again @webkit', async ({ page }) => {
   const fixture = await setupRecallFixture(page);
   try {
     await enableKeywords(page, false, () =>
       fixture.seedLegacyDownload('/src/app/event-store/cache/db/')
     );
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
-    const palette = await findInHistory(page, 'solstice-retry');
-    await expect(
-      palette.getByText('Some older messages are searchable only after a room download.')
-    ).toBeVisible();
-    await expect(palette.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toHaveCount(0);
-    await page.getByRole('option', { name: 'Download more history for this room' }).click();
-    const verify = page.getByRole('button', { name: 'Verify history for search' });
-    await expect(verify).toBeVisible();
-    await expect(
-      page.getByText('Checks older messages on the server for this room only.')
-    ).toBeVisible();
-    await page.getByRole('switch', { name: 'Include all media' }).click();
-    const download = page.getByRole('button', { name: 'Download entire room' });
     const freshScans = () => fixture.historyRequests.filter((from) => from === null).length;
     const scansBefore = freshScans();
-    await download.click();
-    await expect(download).toBeVisible();
+    const palette = await findInHistory(page, 'solstice-retry');
+    await expect(palette.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toBeVisible();
     expect(freshScans()).toBe(scansBefore);
-    fixture.allowDownload();
-    await verify.click();
-    await expect(verify).not.toBeVisible();
-    await closeSettings(page);
-    const results = await findInHistory(page, 'solstice-retry');
-    const hit = results.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
-    await expect(hit).toBeVisible();
-    expect(freshScans()).toBe(scansBefore + 1);
   } finally {
     await fixture.close();
   }

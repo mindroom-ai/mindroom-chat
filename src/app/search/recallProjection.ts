@@ -44,9 +44,6 @@ export async function projectRecallBatch(
   editSources?: RecallBatchEditSources
 ) {
   const dirty = new Set(ids);
-  // Unreceipted replacements can discover an owner, but cannot serve as prose evidence.
-  const contentEvent = (id: string) =>
-    !editSources || editSources.admitted.has(id) ? events.get(id) : undefined;
   for (const id of ids) {
     const event = events.get(id);
     const previousOwner = projection.editOwners.get(id);
@@ -70,7 +67,7 @@ export async function projectRecallBatch(
   await collect(dirty);
   // An edit or title can be the only new row. Resolve its owning root first.
   for (const id of dirty) {
-    const event = contentEvent(id);
+    const event = events.get(id);
     const root = recallThreadRootId(event);
     if (root && root !== id && event && isThreadSummaryContent(event.getOriginalContent())) {
       addTo(projection.notices, root, id);
@@ -95,7 +92,6 @@ export async function projectRecallBatch(
     ];
   });
   await collect(needed);
-  // An edit-only receipt has no standalone row, so route it to the discovered bundle owner.
   editSources?.bundledEdits.forEach((edit, owner) => {
     const id = edit.getId();
     if (id) projection.editOwners.set(id, owner);
@@ -109,22 +105,21 @@ export async function projectRecallBatch(
     return bundled ? [...standalone, bundled] : standalone;
   };
   for (const id of dirty) {
-    const event = contentEvent(id);
+    const event = events.get(id);
     const message =
-      event &&
-      projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar, editSources);
+      event && projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar);
     // A page can contain many large downloaded sidecars. Read them one at a time.
     // eslint-disable-next-line no-await-in-loop
     const document = message instanceof Promise ? await message : message;
     if (document) candidates.push(document);
     if (!event) continue;
     const titles = [...noticesFor(id)].flatMap((noticeId) => {
-      const notice = contentEvent(noticeId);
+      const notice = events.get(noticeId);
       if (!notice || recallThreadRootId(notice) !== id) return [];
       const winnerEdit = winners.get(id)?.replacingEventId;
       const edits = editsFor(noticeId);
       if (winnerEdit && events.has(winnerEdit)) edits.push(events.get(winnerEdit)!);
-      const title = projectRecallTitle(room, event, notice, edits, ignored, mx, editSources);
+      const title = projectRecallTitle(room, event, notice, edits, ignored, mx);
       return title ? [title] : [];
     });
     // The title owner can know about a revision whose notice is not downloaded. A cache

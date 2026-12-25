@@ -3801,8 +3801,6 @@
     "admissionDescription": "如果访问需要房间，请选择你已加入且有智能体公布此服务器的房间。",
     "instanceAccess": "实例级访问",
     "admissionUnavailable": "访问房间不可用",
-    "verifyRoom": "验证搜索所用的历史记录",
-    "verifyRoomDescription": "只检查服务器上此房间的较早消息。",
     "roomDownload": "下载此房间的更多历史记录",
     "downloadDescription": "选择「所有房间」以扩大自动下载范围。在房间的离线设置中可以下载更早的消息。消息和媒体会占用存储空间，下载全部媒体会消耗更多流量。",
     "provider": "向量嵌入提供方",

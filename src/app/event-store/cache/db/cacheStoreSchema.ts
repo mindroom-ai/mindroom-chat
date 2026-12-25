@@ -1,4 +1,3 @@
-import type { RecallAccessRecord } from './cacheStoreRecallAccess';
 import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreThreadFacts';
 import type { IEvent } from 'matrix-js-sdk';
 import { isEventId } from '../../../lib/matrixIds';
@@ -21,7 +20,8 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
 // Schema v10 adds optional history-search vectors without rewriting existing cache stores.
-export const CACHE_STORE_DB_VERSION = 10;
+// Schema v11 removes obsolete history-search receipts.
+export const CACHE_STORE_DB_VERSION = 11;
 export const META_THREAD_INDEX = 'by_thread';
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
@@ -62,6 +62,7 @@ export const EMBED_OWNER_META = 1;
 export const EMBED_OWNER_SUMMARY = 2;
 export const EMBED_REPLACEMENT = 3;
 export const PRE_V7_ROWS_KEY: IDBValidKey = ['__pre-v7'];
+export const PRE_V10_ROWS_KEY: IDBValidKey = ['__pre-v10'];
 export const ATTACHMENT_REFERENCES_BY_ROOM_INDEX = 'by_room';
 export const ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX = 'by_attachment';
 
@@ -155,8 +156,6 @@ export type CachedEventRecord = {
 
 export type CachedMetaRecord = {
   offline?: RoomOfflineProgress;
-  recallAccess?: RecallAccessRecord;
-  recallGeneration?: string;
   // `${roomId}|${scope}` — one meta row per (room, scope). Room-timeline
   // rows use scope=='' and thread rows use scope==threadId.
   metaKey: string;

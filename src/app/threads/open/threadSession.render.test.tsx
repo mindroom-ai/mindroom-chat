@@ -1,4 +1,3 @@
-import { filterRecallObservations } from '../../event-store/cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import { useLayoutEffect, useMemo } from 'react';
 import {
@@ -45,11 +44,6 @@ import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createSessionId } from '../../matrix/session/sessions';
-import {
-  captureRecallObservation,
-  recordRecallSync,
-  revokeRecallAccess,
-} from '../../event-store/cache/db/cacheStoreRecallAccess';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
@@ -351,8 +345,6 @@ const savedReplyFixture = async () => {
   joinReaderRoom(mx, room, '$first-join');
   const event = threadMessage(room.roomId, '$saved', 2, { threadId: '$root', body: 'Saved reply' });
   const reply = { ...event.event, event_id: '$saved', origin_server_ts: 2 };
-  const grant = await captureRecallObservation(sessionFor(mx), mx, room);
-  await recordRecallSync(sessionFor(mx), room.roomId, grant.forEvents([reply]));
   vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
   return { mx, room, reply };
 };
@@ -375,10 +367,8 @@ it('cold-opens a saved standalone reply edit from another cache scope before Rec
       'm.new_content': { ...reply.content, body: 'Revised reply' },
     },
   };
-  const grant = await captureRecallObservation(sessionId, writer.mx, writer.room);
   await saveThreadEventsToCache(sessionId, roomId, '$root', [reply]);
   await saveRoomEventsToCache(sessionId, roomId, [edit]);
-  await recordRecallSync(sessionId, roomId, grant.forEvents([reply, edit]));
   vi.stubGlobal('navigator', { onLine: false });
   const { mx, room } = makeReaderRoom(false, roomId);
   joinReaderRoom(mx, room, '$join');
@@ -962,26 +952,16 @@ it.each([
   'new standalone offline reopen',
   'new standalone online reopen',
   'new bundle offline reopen',
-  'unreceipted standalone offline reopen',
-  'unreceipted standalone with exact original online reopen',
-  'unreceipted bundle with exact same edit online reopen',
-  'unreceipted bundle with exact newer edit online reopen',
-  'unreceipted bundle with exact earlier edit online reopen',
-  'unobserved edit reopen',
   'redacted edit reopen',
   'redacted edit with saved bundle reopen',
   'redacted edit online reopen',
   'redacted edit with saved bundle online reopen',
-  'redacted edit without edit receipt reopen',
   'redacted edit with exact stale bundle online reopen',
   'redacted edit with exact earlier bundle online reopen',
   'redacted original with exact response online reopen',
   'redacted edit with saved bundle stays mounted',
-  'redacted edit without authority stays mounted',
   'redacted original scoped known stays mounted',
   'withdrawn with exact denial online reopen',
-  'withdrawn with exact connection error online reopen',
-  'withdrawn reopen',
   'linked reopen',
 ] as const)('only highlights an authorized SDK context target (%s)', async (mode) => {
   const { mx, room } = makeReaderRoom(true, `!context-${mode.replaceAll(' ', '-')}:example.org`);
@@ -992,20 +972,12 @@ it.each([
   const scopedKnown = mode.includes('scoped known');
   const onlineReopen = mode.includes('online');
   const standalone = mode.includes('standalone');
-  const missingReceipt = mode.startsWith('unreceipted') || mode.startsWith('withdrawn with exact');
-  const newSaved = standalone || missingReceipt || mode.startsWith('new bundle');
-  const exactSame = mode.includes('exact same edit');
-  const exactNewer = mode.includes('exact newer edit');
+  const newSaved = standalone || mode.startsWith('new bundle');
   const survivingBundle = mode.includes('with saved bundle');
   const scrubbedEdit = mode.startsWith('redacted edit');
   const scrubbedOriginal = mode.startsWith('redacted original');
-  const exactReopen = mode.includes(' with exact ');
   const exactEarlierBundle = mode.includes('exact earlier bundle');
-  const hiddenReopen =
-    mode.startsWith('withdrawn') ||
-    scrubbedOriginal ||
-    (missingReceipt && !exactSame && !exactNewer) ||
-    mode === 'unobserved edit reopen';
+  const hiddenReopen = mode.startsWith('withdrawn') || scrubbedOriginal;
   const support = Thread.hasServerSideSupport;
   const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
   Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -1048,15 +1020,6 @@ it.each([
         'm.new_content': { ...older.content, body: 'Earlier saved edit' },
       },
     };
-    const latestEdit: IEvent = {
-      ...edit,
-      event_id: '$latest-context-edit',
-      origin_server_ts: 5,
-      content: {
-        ...edit.content,
-        'm.new_content': { ...older.content, body: 'Latest exact edit' },
-      },
-    };
     const withEdit = (revision: IEvent) => ({
       ...older,
       unsigned: { 'm.relations': { 'm.replace': revision } },
@@ -1066,15 +1029,7 @@ it.each([
     const sessionId = sessionFor(mx);
     if (reopen || staysMounted) {
       joinReaderRoom(mx, room, `$join-${mode.replaceAll(' ', '-')}`);
-      const grant = await captureRecallObservation(sessionId, mx, room);
-      const observed =
-        mode === 'edited reopen' ? [older, edit] : survivingBundle ? [cached, edit] : [cached];
       await saveThreadEventsToCache(sessionId, room.roomId, '$root', [cached]);
-      await recordRecallSync(sessionId, room.roomId, grant.forEvents(observed));
-      const ids = observed.map((event) => event.event_id);
-      expect(await filterRecallObservations(sessionId, room.roomId, grant.generation, ids)).toEqual(
-        new Set(ids)
-      );
       expect(await readCachedThreadEvent(sessionId, room.roomId, '$root', '$older')).toMatchObject({
         event_id: '$older',
         content: { body: 'Context reply' },
@@ -1173,8 +1128,6 @@ it.each([
       expect(held?.getId()).toBe('$older');
       expect(history.split(' ')).not.toContain('$older');
       if (scopedKnown) expect(indexed).toBeFalsy();
-      if (mode === 'redacted edit without authority stays mounted')
-        await revokeRecallAccess(sessionId, room.roomId);
       const cacheReads = vi.mocked(loadThreadCachedSnapshot).mock.calls.length;
       const timelineRequests = timelineRequest.mock.calls.length;
       const exactRequests = fetch.mock.calls.length;
@@ -1215,18 +1168,6 @@ it.each([
         } else {
           await saveRoomEventsToCache(sessionId, room.roomId, [withEdit(edit)]);
         }
-        if (!missingReceipt) {
-          const grant = await captureRecallObservation(sessionId, mx, room);
-          await recordRecallSync(sessionId, room.roomId, grant.forEvents([edit]));
-        } else {
-          const { generation } = await captureRecallObservation(sessionId, mx, room);
-          expect(
-            await filterRecallObservations(sessionId, room.roomId, generation, [
-              '$older',
-              edit.event_id,
-            ])
-          ).toEqual(new Set(['$older']));
-        }
         expect(displayed.getContent().body).toBe('Context reply');
         expect(timelines.findEventById(edit.event_id)).toBeUndefined();
       }
@@ -1244,11 +1185,6 @@ it.each([
         expect(after && getSameSenderBundledEdit(after)?.event_id).toBe(
           survivingBundle ? olderEdit.event_id : undefined
         );
-        const { generation } = await captureRecallObservation(sessionId, mx, room);
-        const ids = ['$older', edit.event_id, ...(survivingBundle ? [olderEdit.event_id] : [])];
-        expect(await filterRecallObservations(sessionId, room.roomId, generation, ids)).toEqual(
-          new Set(ids.filter((id) => id !== edit.event_id))
-        );
         expect(displayed.replacingEvent()).toBe(replacement);
         expect(displayed.getContent().body).toBe('Edited context reply');
         expect(timelines.getTimelineForEvent('$older') === indexed).toBe(true);
@@ -1260,41 +1196,19 @@ it.each([
       }
       connectivity.onLine = onlineReopen;
       expect(room.findTimelineEventById('$older')).toBe(displayed);
-      if (
-        (exactReopen && !missingReceipt) ||
-        mode.startsWith('withdrawn') ||
-        mode === 'linked reopen'
-      ) {
-        await revokeRecallAccess(sessionId, room.roomId);
-      }
-      if (mode === 'redacted edit without edit receipt reopen') {
-        await revokeRecallAccess(sessionId, room.roomId);
-        const grant = await captureRecallObservation(sessionId, mx, room);
-        await recordRecallSync(sessionId, room.roomId, grant.forEvents([older]));
-        expect(
-          await filterRecallObservations(sessionId, room.roomId, grant.generation, [
-            '$older',
-            edit.event_id,
-          ])
-        ).toEqual(new Set(['$older']));
-      }
       if (mode === 'withdrawn with exact denial online reopen') {
         fetch.mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
-      } else if (mode === 'withdrawn with exact connection error online reopen') {
+      } else if (mode === 'redacted edit with saved bundle online reopen') {
         fetch.mockRejectedValue(new ConnectionError('Offline despite navigator.onLine'));
-      } else if (exactReopen) {
-        const serverEdit = exactNewer
-          ? latestEdit
-          : exactSame
+      } else if (onlineReopen) {
+        const serverEdit = exactEarlierBundle
+          ? olderEdit
+          : scrubbedEdit || newSaved
             ? edit
-            : exactEarlierBundle || mode.includes('exact earlier edit')
-              ? olderEdit
-              : scrubbedEdit
-                ? edit
-                : undefined;
+            : undefined;
         fetch.mockResolvedValue(serverEdit ? withEdit(serverEdit) : older);
       }
-      if (mode === 'edited reopen' || mode === 'unobserved edit reopen') {
+      if (mode === 'edited reopen') {
         displayed.makeReplaced(new MatrixEvent(edit));
       }
       if (mode === 'linked reopen') {
@@ -1308,9 +1222,8 @@ it.each([
         // Wait for the access check before asserting that an unauthorized row stayed hidden.
         await waitForView(() => expect(savedRead.mock.settledResults[0]?.type).toBe('fulfilled'));
       }
-      const body = exactNewer
-        ? 'Latest exact edit'
-        : survivingBundle || exactEarlierBundle
+      const body =
+        survivingBundle || exactEarlierBundle
           ? 'Earlier saved edit'
           : mode === 'edited reopen' || newSaved
             ? 'Edited context reply'
@@ -1318,11 +1231,10 @@ it.each([
       if (hiddenReopen) {
         expect(view.bodies()).toEqual(['Placeholder root', 'Live reply']);
         expect(view.highlight()).toBeFalsy();
-        if (missingReceipt) expect(displayed.replacingEvent()).toBeNull();
       } else {
         await waitForView(() => expect(view?.highlight()).toBe('$older'));
         expect(view.bodies()).toEqual(['Placeholder root', body, 'Live reply']);
-        if (mode !== 'linked reopen') {
+        if (mode !== 'linked reopen' && (!onlineReopen || survivingBundle)) {
           const reads = vi.mocked(loadCachedEventsAcrossRoomScopes).mock.calls;
           expect(reads[0]).toEqual([
             sessionId,
@@ -1350,16 +1262,12 @@ it.each([
       expect(request).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
       expect(timelineRequest).toHaveBeenCalledTimes(attempts + Number(onlineReopen));
       // A committed original redaction rules out the retained target without an exact fetch.
-      if (exactReopen && !scrubbedOriginal)
+      if (onlineReopen && !scrubbedOriginal)
         expect(fetch).toHaveBeenCalledExactlyOnceWith(room.roomId, '$older');
       else expect(fetch).not.toHaveBeenCalled();
       expect(room.getKnownEvent('$older')).toBeUndefined();
       expect(room.findTimelineEventById('$older')).toBe(displayed);
       if (scrubbedEdit || (newSaved && !hiddenReopen)) {
-        if (exactSame || exactNewer)
-          expect(displayed.replacingEvent()?.getId()).toBe(
-            exactNewer ? latestEdit.event_id : edit.event_id
-          );
         expect(
           getLatestMessageContent(displayed, getEditedEvent('$older', displayed, timelines)).body
         ).toBe(body);

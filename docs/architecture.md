@@ -114,11 +114,10 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
 A bounded worker indexes text in memory, including readable encrypted messages, and the client verifies the original target under the current room lease before opening it.
 Cache pages and committed changes can fill gaps without fetching history on a keystroke.
-When room access changes or a legacy download lacks a recorded grant, the cache retains its history but recall requires fresh evidence from authenticated sync or a downloaded server page for each source.
-Sync receipts come from the wire timeline, not from replayed or merged SDK events.
-An explicit download can verify legacy rows from the server without resetting offline download status.
-History pages commit receipts with their checkpoint so storage failures can be retried.
-A local cache rewrite cannot grant that access.
+Search reads the account's message cache for currently joined rooms, using the same redactions and edits as the timelines.
+Leaving or losing a room removes its results and deletes its search vectors without clearing the downloaded messages.
+Downloaded messages are searchable again after rejoining.
+Search and Offline settings both count history as complete only when the download reaches the start and there is no sync gap.
 
 The v10 cache adds one optional vector store for meaning search, keyed by room, canonical result and passage offset.
 Its rows carry the provider signature, a source revision digest and a quantized vector, not passage text or vectors from encrypted rooms.

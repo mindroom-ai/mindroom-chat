@@ -12,6 +12,7 @@ import {
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
   ATTACHMENTS_STORE,
+  type CachedMetaRecord,
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENT_REFERENCES_BY_OWNER_INDEX,
   CACHE_STORE_DB_VERSION,
@@ -24,6 +25,7 @@ import {
   META_STORE,
   MINDROOM_CACHE_DB_BASE_NAME,
   PRE_V7_ROWS_KEY,
+  PRE_V10_ROWS_KEY,
   ROOM_LEDGER_STORE,
   RECALL_VECTORS_STORE,
   THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX,
@@ -36,7 +38,7 @@ import {
   writeAttachmentBytesStamp,
   type CachedByteBreakdown,
 } from './cacheStoreAttachmentBytes';
-import { readRoomTextBytesInDb } from './cacheStoreLedger';
+import { adjustRecallBytes, readRoomTextBytesInDb } from './cacheStoreLedger';
 import { migrateThreadFacts } from './cacheStoreThreadFacts';
 import { performLegacyDbWipe } from './cacheStoreLegacyWipe';
 import {
@@ -92,6 +94,29 @@ const deleteIndexedDb = async (dbName: string): Promise<void> => {
   });
 };
 
+const removeLegacyRecallReceipts = (transaction: IDBTransaction) => {
+  const meta = transaction.objectStore(META_STORE);
+  const request = meta.openCursor();
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    const { roomId, scope, recallAccess } = cursor.value as CachedMetaRecord & {
+      recallAccess?: { receiptBytes?: number };
+    };
+    if (scope === '__recall_access') {
+      adjustRecallBytes(transaction, roomId, -(recallAccess?.receiptBytes ?? 0));
+      const key = String(cursor.primaryKey);
+      const end = `${key}}`;
+      meta.delete(IDBKeyRange.bound(`${key}|`, end, false, true));
+      cursor.delete();
+      cursor.continue(end);
+    } else {
+      if (scope?.startsWith('__recall_access|')) cursor.delete();
+      cursor.continue();
+    }
+  };
+};
+
 const applyUpgrade = (
   db: IDBDatabase,
   transaction: IDBTransaction,
@@ -105,6 +130,9 @@ const applyUpgrade = (
     const embedded = db.createObjectStore(EMBEDDED_EVENTS_STORE);
     if (oldVersion > 0) embedded.put(1, PRE_V7_ROWS_KEY);
   }
+  // A v10 database may still contain earlier event rows without replacement keys.
+  if (oldVersion > 0 && oldVersion <= 10)
+    transaction.objectStore(EMBEDDED_EVENTS_STORE).put(1, PRE_V10_ROWS_KEY);
   if (!db.objectStoreNames.contains(ATTACHMENTS_STORE)) {
     db.createObjectStore(ATTACHMENTS_STORE, { keyPath: 'mxcUri' });
   }
@@ -155,6 +183,7 @@ const applyUpgrade = (
     // eviction ledger in the next step. Room id is the natural primary key.
     db.createObjectStore(ROOM_LEDGER_STORE, { keyPath: 'roomId' });
   }
+  if (oldVersion === 10) removeLegacyRecallReceipts(transaction);
   if (!db.objectStoreNames.contains(THREAD_SUMMARIES_STORE)) {
     const summariesStore = db.createObjectStore(THREAD_SUMMARIES_STORE, {
       keyPath: 'cacheKey',
@@ -333,6 +362,7 @@ export type CacheStoreWriteLease = {
   readonly generation: number;
   readonly roomId?: string;
   readonly roomGeneration?: number;
+  readonly signal?: AbortSignal;
 };
 
 const writeGenerationByRoom = new Map<string, number>();
@@ -377,6 +407,7 @@ export const captureCacheStoreWriteLease = (
 };
 
 export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): boolean =>
+  !lease.signal?.aborted &&
   (writeGenerationBySession.get(lease.sessionId) ?? 0) === lease.generation &&
   (!lease.roomId ||
     (writeGenerationByRoom.get(roomLeaseKey(lease.sessionId, lease.roomId)) ?? 0) ===

@@ -37,10 +37,6 @@ import {
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
-import {
-  captureRecallObservation,
-  recordRecallSync,
-} from '../../event-store/cache/db/cacheStoreRecallAccess';
 import { hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
@@ -717,7 +713,7 @@ describe('thread session opening', () => {
         expect(timelines.findEventById('$reply')).toBe(fixture.reply);
         expect(timelines.getLiveTimeline().getEvents()).toEqual([]);
         expect(contextTimeline.getNeighbouringTimeline(Direction.Forward)).toBeNull();
-        const { mx, sessionId = 'session' } = runtime;
+        const { mx } = runtime;
         vi.spyOn(mx, 'getUserId').mockReturnValue(room.myUserId);
         mx.store.storeRoom(room);
         room.currentState.setStateEvents([
@@ -732,8 +728,6 @@ describe('thread session opening', () => {
           }),
         ]);
         const raw = { ...fixture.reply.event, event_id: '$reply', origin_server_ts: 2 };
-        const observation = await captureRecallObservation(sessionId, mx, room);
-        await recordRecallSync(sessionId, room.roomId, observation.forEvents([raw]));
         vi.mocked(loadCachedEventsAcrossRoomScopes).mockResolvedValue(
           new Map([[raw.event_id, raw]])
         );
@@ -1168,7 +1162,7 @@ describe('thread session opening', () => {
   });
 
   it.each(['target', 'thread', 'local echo', 'room'] as const)(
-    'hides a verified fallback and its scroll request immediately on a %s switch',
+    'hides a saved fallback and its scroll request immediately on a %s switch',
     async (switchKind) => {
       const { runtime, route, reply, fetchTarget, onThreadLoadError } = missingContextFixture();
       fetchTarget.mockResolvedValue(reply.event);

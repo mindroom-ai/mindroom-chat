@@ -4053,8 +4053,6 @@
     "admissionDescription": "Se per accedere serve una stanza, scegline una a cui ti sei unito e in cui un agente annuncia questo server.",
     "instanceAccess": "Accesso all’intera istanza",
     "admissionUnavailable": "Stanza di accesso non disponibile",
-    "verifyRoom": "Verifica la cronologia per la ricerca",
-    "verifyRoomDescription": "Controlla sul server i messaggi precedenti solo di questa stanza.",
     "roomDownload": "Scarica più cronologia per questa stanza",
     "downloadDescription": "Scegli Tutte le stanze per estendere i download automatici. Usa le impostazioni offline di una stanza per scaricare messaggi più vecchi. I messaggi e i media occupano spazio. Scaricare tutti i media consuma più dati.",
     "provider": "Fornitore di embedding",

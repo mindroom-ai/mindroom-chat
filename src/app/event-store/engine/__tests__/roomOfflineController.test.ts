@@ -1,4 +1,3 @@
-import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { EventEmitter } from 'node:events';
@@ -48,7 +47,6 @@ import {
   persistThreadEventCacheSnapshotCommitted,
 } from '../../cache/eventRepository';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
-import { bindRecallAccess, readRecallVerification } from '../../cache/db/cacheStoreRecallAccess';
 
 const roomId = '!opened:test';
 const raw = (id: string) => ({
@@ -77,6 +75,7 @@ afterEach(() => {
 const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
   const timelineSet = { findEventById: (id: string) => room.findEventById(id) };
   const room = {
+    getMyMembership: () => KnownMembership.Join,
     getUnfilteredTimelineSet: () => timelineSet,
     roomId,
     findEventById: () => undefined,
@@ -95,11 +94,18 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
       getMyMembership: () => KnownMembership.Join,
       getMember: () => ({ events: { member: membership } }),
     });
+  const otherRooms = new Map<string, Room>();
   const mx = Object.assign(emitter, {
     getHomeserverUrl: () => 'https://test',
     getSafeUserId: () => '@alice:test',
     getUserId: () => '@alice:test',
-    getRoom: (id: string) => (id === roomId ? room : { ...room, roomId: id }),
+    getRoom: (id: string) => {
+      if (id === roomId) return room;
+      const other =
+        otherRooms.get(id) ?? Object.assign(Object.create(room) as Room, { roomId: id });
+      otherRooms.set(id, other);
+      return other;
+    },
     getRooms: () => [room, { ...room, roomId: '!unopened:test' }],
     getSyncState: () => 'SYNCING',
     getEventMapper: () => (event: object) => new MatrixEvent(event),
@@ -119,10 +125,11 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
       return () => listeners.delete(fn);
     },
   };
-  const make = (realGap = false) => {
+  const make = (realGap = false, focusedOnly = false) => {
     const engine = createSyncEngine({
       mx,
       connection,
+      getPrefetchConfig: focusedOnly ? () => ({ scope: 'current-room-only' }) : undefined,
       gapTracker: realGap
         ? undefined
         : {
@@ -183,8 +190,6 @@ it.each(['automatic', 'explicit', 'media-only'] as const)(
       exhausted: mediaOnly,
       nextToken: mediaOnly ? null : 'ordinary-older',
     });
-    // The grant exists even when search is Off; its presence is not an intent to verify.
-    const generation = await bindRecallAccess(sessionId, f.mx, f.room);
     if (intent === 'automatic') engine.noteRoomFocused(roomId);
     else offline.download(roomId, { includeAllMedia: mediaOnly });
     await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('ready'));
@@ -196,54 +201,8 @@ it.each(['automatic', 'explicit', 'media-only'] as const)(
       exhausted: true,
       nextToken: null,
     });
-    expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({});
   }
 );
-
-it('verifies only the selected legacy room and retries from its own committed cursor', async () => {
-  const f = fixture(
-    vi
-      .fn()
-      .mockResolvedValueOnce({ chunk: [raw('$head')], end: 'verify-older' })
-      .mockRejectedValueOnce(new Error('retry later'))
-      .mockResolvedValue({ chunk: [raw('$old')] })
-  );
-  f.join();
-  const { offline, sessionId } = f.make();
-  const checkpoint = { opened: true, savedEvents: 250, nextToken: 'ordinary-older' };
-  await updateRoomOfflineProgress(sessionId, roomId, checkpoint);
-  const stop = offline.subscribe(roomId, () => undefined);
-  try {
-    await vi.waitFor(() => expect(offline.getSnapshot(roomId).verificationGeneration).toBeTruthy());
-    expect(f.request).not.toHaveBeenCalled();
-    offline.verifyHistory(roomId);
-    await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('error'));
-    const generation = await bindRecallAccess(sessionId, f.mx, f.room);
-    expect(
-      await filterRecallObservations(sessionId, roomId, generation, ['$head', '$old'])
-    ).toEqual(new Set(['$head']));
-    expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(checkpoint);
-    offline.verifyHistory(roomId);
-    await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('ready'));
-    expect(f.request.mock.calls.map(([room, from]) => [room, from])).toEqual([
-      [roomId, null],
-      [roomId, 'verify-older'],
-      [roomId, 'verify-older'],
-    ]);
-    expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(checkpoint);
-    expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({
-      exhausted: true,
-    });
-    expect(
-      await filterRecallObservations(sessionId, roomId, generation, ['$head', '$old'])
-    ).toEqual(new Set(['$head', '$old']));
-    expect(offline.getSnapshot(roomId).verificationGeneration).toBeUndefined();
-    offline.verifyHistory(roomId);
-    expect(f.request).toHaveBeenCalledTimes(3);
-  } finally {
-    stop();
-  }
-});
 
 it('clear rejects pending event and cursor writes', async () => {
   let resolve!: (value: unknown) => void;
@@ -814,7 +773,7 @@ it.each([10 * 1024 * 1024, undefined])(
     const f = fixture(vi.fn().mockResolvedValue({ chunk: [media] }));
     const fetch = vi.fn(async () => new Response('media bytes'));
     vi.stubGlobal('fetch', fetch);
-    const engine = f.make();
+    const engine = f.make(false, true);
     const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
     try {
       engine.noteRoomFocused(roomId);
@@ -1967,6 +1926,7 @@ it('compacted redaction lookup leaves live unsigned and later SDK re-emission un
   const { createClient, Room } = await import('matrix-js-sdk');
   const mx = createClient({ baseUrl: 'https://test', userId: '@alice:test' });
   const room = new Room(roomId, mx, '@alice:test');
+  room.updateMyMembership(KnownMembership.Join);
   const live = new MatrixEvent({ ...raw('$a-live'), unsigned: { age: 7 } });
   room.findEventById = (id) => (id === '$a-live' ? live : undefined);
   mx.getRoom = () => room;

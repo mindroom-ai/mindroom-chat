@@ -1,10 +1,5 @@
-import type { RecallObservation } from './db/cacheStoreRecallAccess';
-export {
-  bindRecallAccess,
-  recallMembershipId,
-  readRecallVerification,
-  readRoomHistoryCoverage,
-} from './db/cacheStoreRecallAccess';
+import { isOtherRoomEvent } from './db/cacheStoreNormalize';
+import type { RoomOfflineProgress } from './db/cacheStoreSchema';
 export { purgeRecallVectors } from './db/cacheStoreRecall';
 import {
   RelationType,
@@ -44,7 +39,7 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
-import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
+import { readRoomOfflineProgress } from './db/cacheStoreMeta';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
@@ -84,7 +79,7 @@ import {
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { PAGE_SIZE, loadRoomOfflineEventBatch } from './db/cacheStoreEvents';
-export { readRoomOfflineProgress } from './db/cacheStoreMeta';
+export { readRoomHistoryCoverage, readRoomOfflineProgress } from './db/cacheStoreMeta';
 export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export {
@@ -1258,7 +1253,6 @@ export const persistRoomChunkWithPreferLive = async ({
   mappedEvents,
   roomScopeEventIds,
   offlineProgressPatch,
-  recallObservation,
   skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
@@ -1274,14 +1268,17 @@ export const persistRoomChunkWithPreferLive = async ({
   /** Cache retries mix scopes; unlike server pages, only their room-scope inputs can extend a room write. */
   roomScopeEventIds?: ReadonlySet<string>;
   skipEvictionCheck?: boolean;
-  offlineProgressPatch?: RoomOfflineProgressPatch;
-  /** Only a transport owner may supply this, never a local replay. */
-  recallObservation?: RecallObservation | null;
-}): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
-  if (chunk.length === 0) return undefined;
+  offlineProgressPatch?: (current: RoomOfflineProgress, pageSize: number) => RoomOfflineProgress;
+}): Promise<
+  (RoomEventCacheSnapshotWrite & { events: MatrixEvent[]; pageEvents: MatrixEvent[] }) | undefined
+> => {
+  const local = (raw: Partial<IEvent>) => !isOtherRoomEvent(raw, room.roomId);
   const mapper = mx.getEventMapper({ decrypt: false });
   const preferLive = createPreferLiveEventMapper(room, mapper);
-  const mapped = mappedEvents ?? chunk.map((raw) => preferLive({ ...raw, room_id: room.roomId }));
+  const mapped =
+    mappedEvents?.filter((event) => local(event.event)) ??
+    chunk.filter(local).map((raw) => preferLive({ ...raw, room_id: room.roomId }));
+  if (!mapped.length && !offlineProgressPatch) return;
   const roomScopeIds = new Set(
     roomScopeEventIds ??
       mapped.flatMap((event) => {
@@ -1448,6 +1445,8 @@ export const persistRoomChunkWithPreferLive = async ({
     )
       undecrypted.add(id);
   });
+  const checkpoint = (current: RoomOfflineProgress) =>
+    offlineProgressPatch?.(current, mapped.length) ?? {};
   const write = saveRoomChunkToCacheCommitted({
     sessionId,
     roomId: room.roomId,
@@ -1455,48 +1454,45 @@ export const persistRoomChunkWithPreferLive = async ({
     roomSave,
     threadSaves,
     skipEvictionCheck,
-    recallObservation,
-    offlineProgressPatch: recallObservation?.verification
-      ? undefined
-      : (current) => {
-          const patch =
-            typeof offlineProgressPatch === 'function'
-              ? offlineProgressPatch(current)
-              : offlineProgressPatch;
-          const latest = { ...current, ...patch };
-          // Apply only this pass's observations to current metadata. An unresolved
-          // ID seen in the starting snapshot must not re-add another pass's repair.
-          const merge = (
-            latest: string[] | undefined,
-            pending: Set<string>,
-            before: string[] | undefined
-          ) => {
-            const result = new Set(latest);
+    offlineProgressPatch:
+      mapped.length === 0
+        ? checkpoint
+        : (current) => {
+            const patch = checkpoint(current);
+            const latest = { ...current, ...patch };
+            // Apply only this pass's observations to current metadata. An unresolved
+            // ID seen in the starting snapshot must not re-add another pass's repair.
+            const merge = (
+              latest: string[] | undefined,
+              pending: Set<string>,
+              before: string[] | undefined
+            ) => {
+              const result = new Set(latest);
+              processed.forEach((id) => {
+                if (!pending.has(id)) result.delete(id);
+              });
+              pending.forEach((id) => {
+                if (!before?.includes(id)) result.add(id);
+              });
+              return [...result];
+            };
+            const relations = { ...latest.unresolvedRelations };
             processed.forEach((id) => {
-              if (!pending.has(id)) result.delete(id);
+              if (!unresolved[id]) delete relations[id];
             });
-            pending.forEach((id) => {
-              if (!before?.includes(id)) result.add(id);
+            Object.entries(unresolved).forEach(([id, target]) => {
+              if (!progress.unresolvedRelations?.[id]) relations[id] = target;
             });
-            return [...result];
-          };
-          const relations = { ...latest.unresolvedRelations };
-          processed.forEach((id) => {
-            if (!unresolved[id]) delete relations[id];
-          });
-          Object.entries(unresolved).forEach(([id, target]) => {
-            if (!progress.unresolvedRelations?.[id]) relations[id] = target;
-          });
-          return {
-            ...patch,
-            unresolvedRelations: relations,
-            undecryptedEventIds: merge(
-              latest.undecryptedEventIds,
-              undecrypted,
-              progress.undecryptedEventIds
-            ),
-          };
-        },
+            return {
+              ...patch,
+              unresolvedRelations: relations,
+              undecryptedEventIds: merge(
+                latest.undecryptedEventIds,
+                undecrypted,
+                progress.undecryptedEventIds
+              ),
+            };
+          },
   });
   if (!(await write)) throw new Error('cache chunk did not commit');
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
@@ -1508,6 +1504,7 @@ export const persistRoomChunkWithPreferLive = async ({
     beforeTokenForEarliest: roomSave.beforeTokenForEarliest,
     write,
     events: resolvedEvents,
+    pageEvents: mapped,
   };
 };
 

@@ -18,6 +18,7 @@ import {
 } from '../event-store/cache/eventRepository';
 import {
   enqueueRecallHistoryScan,
+  readCachedRedactedEventIds,
   subscribeHistoryCacheChanges,
 } from '../event-store/cache/recallRepository';
 import {
@@ -96,7 +97,6 @@ export function startRecallHistory(
     rooms.get(scan.room.roomId) === scan &&
     recallRoomVisible(mx, scan.room) &&
     scan.encrypted === scan.room.hasEncryptionStateEvent() &&
-    scan.sources.membershipCurrent() &&
     isCacheStoreWriteLeaseCurrent(scan.lease);
 
   const remove = (scan: RoomScan, key: string) => {
@@ -145,11 +145,8 @@ export function startRecallHistory(
   };
   const refreshRooms = () => {
     if (signal.aborted) return;
-    rooms.forEach((scan, id) => {
-      if (roomCurrent(scan)) return;
-      if (!recallRoomVisible(mx, scan.room))
-        void purgeRecallVectors(sessionId, id).catch(() => undefined);
-      dropRoom(scan);
+    rooms.forEach((scan) => {
+      if (!roomCurrent(scan)) dropRoom(scan);
     });
     for (const room of mx.getRooms()) {
       if (rooms.has(room.roomId) || !recallRoomVisible(mx, room)) continue;
@@ -207,8 +204,6 @@ export function startRecallHistory(
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
     const editSources: RecallBatchEditSources = {
-      admitted: new Set(),
-      redacted: new Set(),
       bundledEdits: new Map(),
     };
     const load = async (needed: string[]) =>
@@ -232,10 +227,9 @@ export function startRecallHistory(
       return false;
     };
     if (!roomCurrent(scan) || !batchCurrent()) return requeue();
-    const sources = await scan.sources.admit(candidates.flatMap((doc) => doc.sourceIds));
     const projected = await Promise.all(
       candidates
-        .filter((doc) => doc.sourceIds.every((id) => sources.has(id)))
+        .filter((doc) => doc.sourceIds.every((id) => !scan.removed.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
           const proof = !doc.encrypted && recallRevisionProof(doc, (id) => initial.get(id)?.event);
           const [textStamp, evidenceStamp] = await Promise.all([
@@ -310,8 +304,6 @@ export function startRecallHistory(
           if (rooms.get(scan.room.roomId) === scan) refreshRooms();
           return;
         }
-        await scan.sources.bind();
-        if (!roomCurrent(scan)) return;
         if (ids.length) {
           ids.forEach((id) => scan.pending.delete(id));
           if (!(await process(scan, ids)) && roomCurrent(scan))
@@ -375,9 +367,9 @@ export function startRecallHistory(
   };
   const unregisterChanges = subscribeHistoryCacheChanges(
     sessionId,
-    ({ roomId, ids, removed, accessChanged, coverageChanged }) => {
+    ({ roomId, ids, removed, coverageChanged }) => {
       const scan = rooms.get(roomId);
-      if (!scan || accessChanged || ids === null) {
+      if (!scan || ids === null) {
         if (scan) dropRoom(scan);
         refreshRooms();
         return;
@@ -486,11 +478,11 @@ export function startRecallHistory(
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
       if (!scan || !current(entry) || entry.encrypted || !entry.evidenceStamp) return undefined;
-      const [raw, sources] = await Promise.all([
+      const [raw, redacted] = await Promise.all([
         scan.sources.read(entry.sourceIds),
-        scan.sources.admit(entry.sourceIds),
+        readCachedRedactedEventIds(sessionId, entry.roomId, entry.sourceIds),
       ]);
-      if (!current(entry) || entry.sourceIds.some((id) => !sources.has(id))) return undefined;
+      if (!current(entry) || entry.sourceIds.some((id) => redacted.has(id))) return undefined;
       const proof = recallRevisionProof(entry, (id) => raw.get(id));
       // The post-write guard compares this read to the eventual commit; compare it
       // to the displayed sources first, before any document can leave the device.
