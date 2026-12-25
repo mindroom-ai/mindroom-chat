@@ -110,7 +110,8 @@ export async function inspectRecallServer(
   };
 
   const status = await send('status', { method: 'GET', signal }, authorize, 8192);
-  if (!isRecord(status) || status.enabled !== true) throw new RecallProviderError();
+  if (!isRecord(status)) throw new RecallProviderError();
+  if (status.enabled !== true) throw new RecallProviderError('unavailable', undefined, 404);
   const {
     model,
     provider,
