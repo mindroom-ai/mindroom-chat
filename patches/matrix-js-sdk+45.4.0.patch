@@ -3895,7 +3895,7 @@ index 0701a60..b094abe 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526..3d73c44 100644
+index 8b8e526..7dc1b4a 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
 @@ -51,32 +51,60 @@ export function determineFeatureSupport(stable, unstable) {
@@ -4355,7 +4355,7 @@ index 8b8e526..3d73c44 100644
    async processEvent(event) {
      if (event) {
        this.setEventMetadata(event);
-@@ -491,27 +601,101 @@ export class Thread extends ReadReceipt {
+@@ -491,27 +601,106 @@ export class Thread extends ReadReceipt {
    getRootEventBundledRelationship(rootEvent = this.rootEvent) {
      return rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name);
    }
@@ -4448,7 +4448,12 @@ index 8b8e526..3d73c44 100644
 +  flushPendingTimelineReset() {
 +    const pending = this.pendingTimelineReset;
 +    this.pendingTimelineReset = undefined;
-+    if (pending) this.applyTimelineReset(pending);
++    if (pending) {
++      // Retry refused conversions when the deferred gap is materialized, not while it is dormant.
++      pending.backwardConversion = pending.backwardConversion.catch(() => this.convertResetToken(pending.back, Direction.Forward));
++      pending.forwardConversion = pending.forwardConversion.catch(() => this.convertResetToken(pending.forward, Direction.Backward));
++      this.applyTimelineReset(pending);
++    }
 +    if (!this.timelineResetPromises.size) return undefined;
 +    const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +    void waiting.catch(() => undefined);
@@ -4468,7 +4473,7 @@ index 8b8e526..3d73c44 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,123 +710,299 @@ export class Thread extends ReadReceipt {
+@@ -526,123 +715,299 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -4844,7 +4849,7 @@ index 8b8e526..3d73c44 100644
          }
        }));
      }
-@@ -656,7 +1016,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +1021,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -10001,7 +10006,7 @@ index 1e288a5..bb1f642 100644
  
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081e..4ac4c8f 100644
+index 664081e..c1882ac 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
 @@ -17,7 +17,7 @@ limitations under the License.
@@ -10571,7 +10576,7 @@ index 664081e..4ac4c8f 100644
      public async processEvent(event: MatrixEvent | null | undefined): Promise<void> {
          if (event) {
              this.setEventMetadata(event);
-@@ -576,37 +737,147 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -576,37 +737,156 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          return rootEvent?.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name);
      }
  
@@ -10707,7 +10712,16 @@ index 664081e..4ac4c8f 100644
 +    public flushPendingTimelineReset(): Promise<void> | undefined {
 +        const pending = this.pendingTimelineReset;
 +        this.pendingTimelineReset = undefined;
-+        if (pending) this.applyTimelineReset(pending);
++        if (pending) {
++            // Retry refused conversions when the deferred gap is materialized, not while it is dormant.
++            pending.backwardConversion = pending.backwardConversion.catch(() =>
++                this.convertResetToken(pending.back, Direction.Forward),
++            );
++            pending.forwardConversion = pending.forwardConversion.catch(() =>
++                this.convertResetToken(pending.forward, Direction.Backward),
++            );
++            this.applyTimelineReset(pending);
++        }
 +        if (!this.timelineResetPromises.size) return undefined;
 +        const waiting = Promise.all([...this.timelineResetPromises]).then(() => undefined);
 +        void waiting.catch(() => undefined);
@@ -10732,7 +10746,7 @@ index 664081e..4ac4c8f 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,122 +892,292 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,122 +901,292 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -11104,7 +11118,7 @@ index 664081e..4ac4c8f 100644
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
          if (recursionSupport === ServerSupport.Unsupported) {
              return Promise.all(
-@@ -749,15 +1190,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -749,15 +1199,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                              event.getType(),
                              {
                                  limit: 1,
@@ -11123,7 +11137,7 @@ index 664081e..4ac4c8f 100644
                      }
                  }),
              );
-@@ -774,7 +1216,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -774,7 +1225,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public clearEventMetadata(event: MatrixEvent | null | undefined): void {
          if (event) {
              event.setThread(undefined);

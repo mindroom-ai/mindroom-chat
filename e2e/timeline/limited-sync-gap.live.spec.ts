@@ -476,16 +476,19 @@ const checkShown = async (page: Page, viewMode: ViewMode, expected: string[], la
   // follow each thread's latest activity instead.
   if (viewMode === 'compact') return;
   const position = new Map(expected.map((id, index) => [id, index]));
-  let oldest = expected.length;
-  const reversals: [number, number][] = [];
-  for (const order of orders) {
-    const current = Math.min(...order.map((id) => position.get(id) ?? Infinity));
-    if (!Number.isFinite(current)) continue;
-    if (current < oldest) oldest = current;
-    else if (current > oldest && sentAt.get(expected[current]!) !== sentAt.get(expected[oldest]!)) {
-      reversals.push([oldest, current]);
-    }
-  }
+  // A small scroll correction can shift the visible rows without reordering them.
+  let oldestSeen = Infinity;
+  let glanceEnd = Infinity;
+  const reversals = orders.flatMap((order) => {
+    const positions = order.flatMap((id) => position.get(id) ?? []);
+    if (!positions.length) return [];
+    const first = Math.min(...positions);
+    if (first < oldestSeen) [oldestSeen, glanceEnd] = [first, Math.max(...positions)];
+    return first > glanceEnd &&
+      sentAt.get(expected[first] ?? '') !== sentAt.get(expected[glanceEnd] ?? '')
+      ? [[glanceEnd, first]]
+      : [];
+  });
   expect(reversals, `${label}: scrolling back moved from an older message to a newer one`).toEqual(
     []
   );

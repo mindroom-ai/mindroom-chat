@@ -979,6 +979,41 @@ describe('limited leaves from SDK sync', () => {
     });
   });
 
+  it.each(['before-rejoin', null])(
+    'reopens a thread after its leave conversions were refused (rejoin cursor %s)',
+    async (beforeRejoin) => {
+      const { mx, room, apply } = await prepare();
+      const root = room.findEventById(first.event_id)!;
+      const thread = room.createThread(first.event_id, root, [], false);
+      await thread.initialize();
+      const old = thread.liveTimeline;
+      const messages = vi
+        .spyOn(mx, 'createMessagesRequest')
+        .mockRejectedValue(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+
+      await apply('leave', 'before-leave', leftTail);
+      expect(messages.mock.calls.map(([, from, , direction]) => [from, direction])).toEqual([
+        ['before-leave', Direction.Forward],
+        ['batch-join-initial', Direction.Backward],
+      ]);
+
+      messages.mockImplementation(async (_room, token) => ({
+        chunk: [],
+        start: `start:${token ?? ''}`,
+        end: `end:${token ?? ''}`,
+      }));
+      await apply('join', beforeRejoin, rejoined);
+      expect(thread.liveTimeline).toBe(old);
+      await expect(thread.flushPendingTimelineReset()).resolves.toBeUndefined();
+      expect(thread.timelineSet.getTimelines()).toEqual([old, thread.liveTimeline]);
+      expect(old.getPaginationToken(Direction.Forward)).toBe('start:batch-join-initial');
+      expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
+        `end:${beforeRejoin ?? 'before-leave'}`
+      );
+      expect(messages).toHaveBeenCalledTimes(4);
+    }
+  );
+
   it('appends only new events after the newest live overlap on a limited leave', async () => {
     const { room, apply, original, resets, notifications, liveIds } = await prepare();
     await apply('leave', 'before-leave', first, missed, before, leftTail);
