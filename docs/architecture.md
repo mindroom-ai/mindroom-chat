@@ -402,7 +402,9 @@ The answer route is excluded from generic HTTP-over-Matrix, and the card never q
 Missing or expired pins require a direct connection to the chosen HTTPS server before the card can answer over Matrix.
 A submitted answer can finish after the card leaves view, and a remounted card follows the same in-flight attempt without starting another.
 Signing out stops the attempt, and the sender still checks its authorization before dispatch.
-Before dispatch, the client records only an account-scoped pending marker for the request, so a reload during the write cannot offer a second submission.
+Before dispatch, the client records only an account-scoped outcome marker for the request, initially unknown, so a reload during the write cannot offer a second submission.
+A confirmed answer updates that marker to saved, declined, or inactive so a remounted card shows the result until the agent edits the request.
+A standalone card or inline receipt clears the marker when it sees that edit, even when collapsed, but the local deadline alone cannot clear it.
 An explicit `M_LIMIT_EXCEEDED` (429) from the homeserver refuses delivery, so the client clears the marker and leaves the answer available for a manual retry without retrying on its own or switching carriers.
 If the write times out, gets a server 5xx response, or otherwise has no confirmed outcome, the card clears the field and waits for the agent's edit even past the local deadline, without assuming the secret was saved.
 

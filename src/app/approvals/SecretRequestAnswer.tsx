@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import { IconCircle, IconCircleDot } from '@tabler/icons-react';
-import { isRecord } from '../lib/isRecord';
 import { isComposingKey } from '../lib/keyboard';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -15,6 +14,7 @@ import { SettingsPages } from '../navigation/settingsPages';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import {
+  readSecretAnswerRefusal,
   SecretRequestPinsMissingError,
   sendSecretRequestAnswer,
 } from '../computer/sendSecretRequestAnswer';
@@ -27,12 +27,6 @@ import { IconButton } from '../ui/glass/GlassPrimitives';
 import * as sectionCss from './ThreadApprovals.css';
 import * as css from './SecretRequestCard.css';
 
-/** A refusal's detail is shown up to this many characters. */
-const MAX_DETAIL_LENGTH = 300;
-
-/** What the requester's answer did while the card still reads pending, until the agent edits it. */
-export type Answer = 'saved' | 'declined' | 'inactive';
-
 /** The keeps a temporary secret's card offers, the one that stores nothing first. */
 const KEEPS: readonly SecretKeep[] = ['memory', 'disk'];
 
@@ -40,15 +34,6 @@ const KEEP_KEYS = {
   memory: 'mindroomUi.messages.secretRequestCard.temporary.keep.memory',
   disk: 'mindroomUi.messages.secretRequestCard.temporary.keep.disk',
 } as const satisfies Record<SecretKeep, string>;
-
-/** The `detail` of a refusal, cut to a readable length; undefined when it carries none. */
-const readDetail = async (response: Response): Promise<string | undefined> => {
-  const body: unknown = await response.json().catch(() => undefined);
-  const detail = isRecord(body) ? body.detail : undefined;
-  return typeof detail === 'string' && detail.trim()
-    ? detail.trim().slice(0, MAX_DETAIL_LENGTH)
-    : undefined;
-};
 
 /**
  * The requester's masked field with Save and Decline, and for a temporary secret the choice of how
@@ -63,7 +48,6 @@ export function SecretRequestAnswer({
   keyboardAnswer,
   sending,
   uncertain,
-  onAnswer,
 }: {
   request: SecretRequest;
   roomId: string;
@@ -75,7 +59,6 @@ export function SecretRequestAnswer({
   keyboardAnswer: MutableRefObject<boolean>;
   sending: boolean;
   uncertain: boolean;
-  onAnswer: (answer: Answer) => void;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
@@ -181,44 +164,38 @@ export function SecretRequestAnswer({
     if (!ready || sending || uncertain) return;
     if (!decline && secret.trim() === '') return;
     keyboardAnswer.current = !byPointer;
-    let confirmed = false;
     setFeedback(undefined);
     try {
-      const response = await sendSecretRequestAnswer(
+      const refusal = await sendSecretRequestAnswer(
         mx,
         apiUrl,
         roomId,
         agentUserId,
         request,
         // Only a temporary secret has a keep to choose.
-        JSON.stringify(decline ? { decline: true } : keep ? { secret, keep } : { secret }),
+        decline ? { decline: true } : keep ? { secret, keep } : { secret },
         () => isCurrentOrigin(apiUrl)
       );
-      const inactive =
-        response.status === 404 &&
-        (await readDetail(response)) === 'This request is no longer active.';
-      if (response.status === 204 || inactive) {
+      if (refusal === undefined) {
         if (field.current) field.current.value = '';
-        confirmed = true;
-        onAnswer(inactive ? 'inactive' : decline ? 'declined' : 'saved');
         return;
       }
-      const detail =
-        response.status === 403 || response.status === 422 ? await readDetail(response) : undefined;
-      setFeedback(detail ?? t('errors.serverRefused'));
+      keyboardAnswer.current = false;
+      setFeedback((await readSecretAnswerRefusal(refusal)) || t('errors.serverRefused'));
+      return;
     } catch (caught) {
       const serverError = caught instanceof MindroomServerError ? caught : undefined;
-      if (serverError?.outcomeUnknown) return;
-      if (caught instanceof SecretRequestPinsMissingError)
-        setFeedback(t('mindroomUi.messages.secretRequestCard.connectOnce'));
-      else if (serverError?.status === 429) setFeedback(t('errors.rateLimited'));
-      else if (serverError?.status === 413)
-        setFeedback(t('mindroomUi.messages.secretRequestCard.tooLargeOffline'));
-      else if (serverError?.status === 0) setFeedback(t('errors.noConnection'));
-      else setFeedback(t('mindroomUi.messages.secretRequestCard.unavailable'));
-    } finally {
-      if (!confirmed) keyboardAnswer.current = false;
+      if (!serverError?.outcomeUnknown) {
+        if (caught instanceof SecretRequestPinsMissingError)
+          setFeedback(t('mindroomUi.messages.secretRequestCard.connectOnce'));
+        else if (serverError?.status === 429) setFeedback(t('errors.rateLimited'));
+        else if (serverError?.status === 413)
+          setFeedback(t('mindroomUi.messages.secretRequestCard.tooLargeOffline'));
+        else if (serverError?.status === 0) setFeedback(t('errors.noConnection'));
+        else setFeedback(t('mindroomUi.messages.secretRequestCard.unavailable'));
+      }
     }
+    keyboardAnswer.current = false;
   };
 
   return (

@@ -15,14 +15,14 @@ import {
   type SecretRequestStatus,
 } from '../matrix/protocol/secretRequest';
 import {
-  clearSecretAnswerUnconfirmed,
+  useClearSecretAnswerOnReceipt,
   useSecretAnswerPendingState,
 } from '../computer/sendSecretRequestAnswer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
 import { IsolatedText, isolateInSentence, ownDirectionBlock } from '../ui/directional';
 import { useApprovalRoom, userDisplayName } from './approvalPeople';
 import { formatTimeUntil } from './approvalScheduleText';
-import { SecretRequestAnswer, type Answer } from './SecretRequestAnswer';
+import { SecretRequestAnswer } from './SecretRequestAnswer';
 import * as cardCss from './ToolApprovalCard.css';
 import * as sectionCss from './ThreadApprovals.css';
 import * as css from './SecretRequestCard.css';
@@ -43,7 +43,7 @@ const ANSWER_KEYS = {
   saved: 'mindroomUi.messages.secretRequestCard.savedWaiting',
   declined: 'mindroomUi.messages.secretRequestCard.declinedWaiting',
   inactive: 'mindroomUi.messages.secretRequestCard.noLongerActive',
-} as const satisfies Record<Answer, string>;
+} as const;
 
 const KEPT_KEYS = {
   memory: 'mindroomUi.messages.secretRequestCard.temporary.kept.memory',
@@ -267,19 +267,16 @@ export function SecretRequestCard({
   const isRequester = request.requesterId === viewerId && !readOnly;
   // The agent's edit decides; until it comes, an answer the server took holds whatever the clock says.
   const waitingForEdit = request.status === 'pending';
-  const [confirmed, setConfirmed] = useState<Answer>();
+  useClearSecretAnswerOnReceipt(viewerId, roomId, request);
   const pendingState = useSecretAnswerPendingState(
     mx,
     isRequester && waitingForEdit ? viewerId : null,
     roomId,
     request.requestId
   );
-  useEffect(() => {
-    if (!waitingForEdit && isRequester && viewerId)
-      clearSecretAnswerUnconfirmed(viewerId, roomId, request.requestId);
-  }, [waitingForEdit, isRequester, viewerId, roomId, request.requestId]);
   const sending = pendingState === 'sending';
-  const uncertain = pendingState === 'unconfirmed';
+  const uncertain = pendingState === 'unknown';
+  const confirmed = sending || uncertain ? undefined : pendingState;
   const status: SecretRequestStatus = !waitingForEdit
     ? request.status
     : confirmed === 'inactive'
@@ -422,7 +419,6 @@ export function SecretRequestCard({
           keyboardAnswer={keyboardAnswer}
           sending={sending}
           uncertain={uncertain}
-          onAnswer={setConfirmed}
         />
       )}
     </>

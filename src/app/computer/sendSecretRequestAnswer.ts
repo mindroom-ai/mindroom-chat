@@ -1,12 +1,13 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
+import { isRecord } from '../lib/isRecord';
 import {
   assertDispatchAuthorized,
   DEFAULT_TIMEOUT_MS,
   type DispatchAuthority,
 } from '../lib/mindroomHttp';
-import { MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
+import { MindroomServerError, noAnswer, untilAborted } from '../lib/mindroomRequestError';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
@@ -14,7 +15,11 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
-import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
+import {
+  secretRequestPath,
+  type SecretKeep,
+  type SecretRequest,
+} from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { clientSessions, type ClientSessions } from './clientSessions';
 import {
@@ -64,20 +69,33 @@ export class SecretRequestPinsMissingError extends MindroomServerError {
 
 const pendingKey = (viewer: string, roomId: string, requestId: string) =>
   secretAnswerStorageKey(viewer, secretRequestPath(roomId, requestId));
-const hasMarker = (key: string) => getStorageItemSafe(getSafeLocalStorage(), key) !== null;
+const readMarker = (key: string) => {
+  const value = getStorageItemSafe(getSafeLocalStorage(), key);
+  if (value === 'saved' || value === 'declined' || value === 'inactive') return value;
+  // A legacy or unrecognized marker is still a lock.
+  return value === null ? undefined : 'unknown';
+};
 const changes = new EventTarget();
 const changed = (key: string) => changes.dispatchEvent(new Event(key));
 const inFlight = new WeakMap<MatrixClient, Set<string>>();
 
 export const isSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) =>
-  hasMarker(pendingKey(viewer, roomId, requestId));
+  readMarker(pendingKey(viewer, roomId, requestId)) === 'unknown';
 
-export const clearSecretAnswerUnconfirmed = (viewer: string, roomId: string, requestId: string) => {
-  const key = pendingKey(viewer, roomId, requestId);
-  if (hasMarker(key) && removeStorageItemSafe(getSafeLocalStorage(), key)) changed(key);
+/** Only an agent edit (not the locally elapsed deadline) clears a receipt's marker. */
+export const useClearSecretAnswerOnReceipt = (
+  viewer: string | null | undefined,
+  roomId: string | undefined,
+  { requestId, requesterId, status }: SecretRequest
+) => {
+  useEffect(() => {
+    if (!roomId || viewer !== requesterId || status === 'pending') return;
+    const key = pendingKey(viewer, roomId, requestId);
+    if (readMarker(key) && removeStorageItemSafe(getSafeLocalStorage(), key)) changed(key);
+  }, [viewer, roomId, requestId, requesterId, status]);
 };
 
-/** A live attempt owns the busy state; only a marker without one means an uncertain outcome. */
+/** A live attempt owns the busy state, then the account's marker owns the provisional receipt. */
 export const useSecretAnswerPendingState = (
   mx: MatrixClient,
   viewer: string | null,
@@ -103,7 +121,7 @@ export const useSecretAnswerPendingState = (
   const snapshot = () => {
     if (!key) return undefined;
     if (inFlight.get(mx)?.has(key)) return 'sending';
-    return hasMarker(key) ? 'unconfirmed' : undefined;
+    return readMarker(key);
   };
   return useSyncExternalStore(subscribe, snapshot, () => undefined);
 };
@@ -145,24 +163,36 @@ const sendDirect = async (
   }
 };
 
-/** Only unreachability before attempting the POST permits crossing to Matrix. */
+const readDetail = async (response: Response) => {
+  const body: unknown = await response.json().catch(() => undefined);
+  return isRecord(body) && typeof body.detail === 'string' ? body.detail : undefined;
+};
+
+export const readSecretAnswerRefusal = async (response: Response) =>
+  response.status === 403 || response.status === 422
+    ? (await readDetail(response))?.trim().slice(0, 300)
+    : undefined;
+
+/** Only unreachability before the POST permits using Matrix. Returns a response only on refusal. */
 export const sendSecretRequestAnswer = async (
   mx: MatrixClient,
   origin: string,
   roomId: string,
   agentUserId: string,
   request: Pick<SecretRequest, 'requestId' | 'requesterId' | 'expiresAt'>,
-  body: string,
+  answer: { decline: true } | { secret: string; keep?: SecretKeep },
   authorize: DispatchAuthority
 ) => {
   const path = secretRequestPath(roomId, request.requestId);
+  const body = JSON.stringify(answer);
   const viewer = mx.getUserId();
   if (!viewer || viewer !== request.requesterId) throw noAnswer('Not the requester.');
   const storage = getSafeLocalStorage();
   const key = pendingKey(viewer, roomId, request.requestId);
+  const read = () => getStorageItemSafe(storage, key);
   const attempts = inFlight.get(mx) ?? new Set<string>();
   if (attempts.has(key)) throw noAnswer('An answer is already being sent.');
-  if (hasMarker(key)) throw unknownAnswer();
+  if (read() !== null) throw unknownAnswer();
   inFlight.set(mx, attempts);
   attempts.add(key);
   changed(key);
@@ -174,9 +204,9 @@ export const sendSecretRequestAnswer = async (
   let clearMarker = false;
   const beforeDispatch = () => {
     assertDispatchAuthorized(allowed);
-    if (hasMarker(key)) throw unknownAnswer();
+    if (read() !== null) throw unknownAnswer();
     // A reload can interrupt the request before any response handler runs.
-    if (!setStorageItemSafe(storage, key, '1'))
+    if (!setStorageItemSafe(storage, key, 'unknown'))
       throw noAnswer('Could not mark the answer pending.');
     clearMarker = true;
     changed(key);
@@ -217,14 +247,33 @@ export const sendSecretRequestAnswer = async (
       ? await sendDirect(sessions, path, body, allowed, signal, beforeDispatch)
       : await sendOffline();
     if (response.status >= 500 || (response.ok && response.status !== 204)) throw unknownAnswer();
-    if (reachable && response.status === 204 && origin.startsWith('https:'))
+    const { status } = response;
+    const inactive =
+      status === 404 &&
+      (await untilAborted(readDetail(response), signal)) === 'This request is no longer active.';
+    const confirmed =
+      status === 204
+        ? 'decline' in answer
+          ? 'declined'
+          : 'saved'
+        : inactive
+          ? 'inactive'
+          : undefined;
+    if (!confirmed) return response;
+    if (reachable && status === 204 && origin.startsWith('https:'))
       notifyDirectOriginRecovered(mx, origin);
-    return response;
+    // An edit or sign-out may already have removed the lock while the write was in flight.
+    if (clearMarker && !isClientDeactivated(mx) && read() === 'unknown') {
+      if (!setStorageItemSafe(storage, key, confirmed)) throw unknownAnswer();
+    }
+    clearMarker = false;
+    return undefined;
   } catch (error) {
     if (error instanceof MindroomServerError && error.outcomeUnknown) clearMarker = false;
     throw error;
   } finally {
-    if (clearMarker) removeStorageItemSafe(storage, key);
+    if (clearMarker && !isClientDeactivated(mx) && read() === 'unknown')
+      removeStorageItemSafe(storage, key);
     unregister();
     attempts.delete(key);
     changed(key);

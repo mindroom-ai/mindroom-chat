@@ -349,9 +349,16 @@ it.each(['direct', 'matrix'] as const)(
   }
 );
 
-it.each(['probe', 'POST'])(
-  'observes the same attempt when remounted during the %s',
-  async (step) => {
+it.each([
+  ['probe', 'Decline', 401, undefined],
+  ['POST', 'Decline', 401, undefined],
+  ['POST', 'Save', 204, 'Saved, waiting for the agent'],
+  ['POST', 'Save', 204, 'unknown'],
+  ['POST', 'Decline', 204, 'Declined, waiting for the agent'],
+  ['POST', 'Save', 404, 'This request is no longer active. Ask the agent again.'],
+] as const)(
+  'observes the same attempt when remounted during %s: %s receives %i',
+  async (step, label, status, receipt) => {
     const net = network();
     const t = setup();
     const request = keyRequest();
@@ -361,7 +368,7 @@ it.each(['probe', 'POST'])(
     if (step === 'probe') net.post.mockResolvedValueOnce(new Response(null, { status: 401 }));
     const stalled = step === 'probe' ? net.health : net.post;
     stalled.mockReturnValueOnce(resume.promise);
-    await answerCard('Decline');
+    await answerCard(label);
     await waitFor(() => expect(stalled).toHaveBeenCalledOnce());
     card.rerender(view(t));
     card.rerender(view(t, request));
@@ -369,11 +376,31 @@ it.each(['probe', 'POST'])(
     const decline = screen.getByRole('button', { name: 'Decline' });
     expect(decline.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(decline);
+    if (receipt === 'unknown')
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('Marker update refused');
+      });
     await act(async () =>
-      resume.resolve(new Response(null, { status: step === 'probe' ? 200 : 401 }))
+      resume.resolve(
+        status === 404
+          ? Response.json({ detail: 'This request is no longer active.' }, { status })
+          : new Response(null, { status: step === 'probe' ? 200 : status })
+      )
     );
     expect(net.post).toHaveBeenCalledOnce();
     expect(net.health).toHaveBeenCalledOnce();
+    if (receipt === 'unknown') {
+      expect(screen.getByRole('alert').textContent).toContain('Wait for the agent');
+      expect(decline.getAttribute('aria-disabled')).toBe('true');
+      expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(true);
+      return;
+    }
+    if (receipt) {
+      expect(screen.getByRole('status').textContent).toBe(receipt);
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();
+      return;
+    }
     expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
     expect(decline.hasAttribute('aria-disabled')).toBe(false);
     fireEvent.click(decline);

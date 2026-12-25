@@ -6,6 +6,7 @@ import { deferred } from '../threads/open/test-utils/deferred';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import { ClientSessions, MindroomServerError } from '../computer/clientSessions';
@@ -45,7 +46,7 @@ const env = vi.hoisted(() => ({
   binding: true as boolean | undefined,
   // The servers the room's agents published, newest first.
   published: [] as AgentServer[],
-  send: vi.fn(),
+  send: vi.fn<ClientSessions['send']>(),
   clientSessions: vi.fn(),
 }));
 const matrixClientFixture = vi.hoisted(() => ({
@@ -123,7 +124,10 @@ beforeEach(() => {
   env.send.mockReset();
   env.clientSessions.mockReset();
   env.clientSessions.mockImplementation(() => ({
-    send: env.send,
+    send: (...args: Parameters<ClientSessions['send']>) => {
+      args[4]?.beforeDispatch?.();
+      return env.send(...args);
+    },
     probe: async () => answer(200),
     abortPendingSignIn: () => undefined,
   }));
@@ -564,10 +568,7 @@ describe('SecretRequestCard', () => {
 
   const pauseAnswerPost = () => {
     const response = deferred<Response>();
-    env.send.mockImplementation((...args: Parameters<ClientSessions['send']>) => {
-      args[4]?.beforeDispatch?.();
-      return response.promise;
-    });
+    env.send.mockReturnValue(response.promise);
     return async (value: Response) => {
       response.resolve(value);
       await settle();
@@ -696,11 +697,15 @@ describe('SecretRequestCard', () => {
       act(() => input()?.focus());
       await pressEnter();
 
-      render({ ...value, status: 'saved' });
+      const key = secretAnswerStorageKey(ALICE, PATH);
+      expect(localStorage.getItem(key)).not.toBeNull();
+      render({ ...value, status: 'saved' }, true);
+      expect(localStorage.getItem(key)).toBeNull();
       expect(document.activeElement).toBe(row());
       await respond(answer(204));
 
       expect(chip()).toBe('Saved');
+      expect(localStorage.getItem(key)).toBeNull();
       expect(document.activeElement).toBe(row());
     });
 
@@ -906,7 +911,12 @@ describe('SecretRequestCard', () => {
   });
 
   it('keeps the key for a retry when MindRoom cannot be reached', async () => {
-    env.send.mockRejectedValue(new MindroomServerError('MindRoom could not be reached.', 0));
+    env.clientSessions.mockReturnValueOnce({
+      probe: async () => answer(200),
+      send: async () => {
+        throw new MindroomServerError('MindRoom could not be reached.', 0);
+      },
+    });
     render();
 
     await save();

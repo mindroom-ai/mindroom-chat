@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { ConnectionError, MatrixError } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
 import { clientSessions } from '../computer/clientSessions';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { readSecretRequestPins } from '../computer/secretRequestPins';
@@ -11,6 +13,7 @@ import {
   ORIGIN,
   ELSEWHERE,
   ROOM,
+  PATH,
   SAMPLE,
   pin,
   setup,
@@ -48,6 +51,27 @@ it('rewarms pins after a confirmed direct answer recovers from startup failure',
   expect(net.exchange).toHaveBeenCalledTimes(2);
   reply.resolve(Response.json({ v: 1, devices: [pin] }));
   await warmed();
+});
+
+it('does not recreate an answer marker removed by sign-out during a POST', async () => {
+  const net = network();
+  const t = setup();
+  const card = render(view(t, keyRequest()));
+  await warmed();
+  const response = deferred<Response>();
+  net.post.mockReturnValueOnce(response.promise);
+  await answerCard('Save');
+  await waitFor(() => expect(net.post).toHaveBeenCalledOnce());
+  const key = secretAnswerStorageKey(VIEWER, PATH);
+  expect(localStorage.getItem(key)).not.toBeNull();
+
+  card.unmount();
+  await act(async () => {
+    markClientDeactivated(t.mx);
+    localStorage.removeItem(key);
+    response.resolve(new Response(null, { status: 204 }));
+  });
+  expect(localStorage.getItem(key)).toBeNull();
 });
 
 it.each([500, 502, 503, 504, 524, 'timeout'])(
