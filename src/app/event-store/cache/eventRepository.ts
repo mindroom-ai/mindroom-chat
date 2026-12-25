@@ -1443,10 +1443,14 @@ export const persistRoomChunkWithPreferLive = async ({
       })
     );
   };
+  // A durable redaction can prevent a bundled edit from materializing, but
+  // the wire bundle still identifies the owner that resolves the pending relation.
+  const embeddedIds = collectEmbeddedRelationEventIds(chunk);
+  const hasRedactedBundle = (id: string) => embeddedIds.has(id) && isKnownRedactedEventId(room, id);
   // Retry only relations made relevant by this chunk; the controller owns the rest of the backlog.
   await resolve(
     Object.entries(progress.unresolvedRelations ?? {}).flatMap(([id, targetId]) =>
-      byId.has(targetId) || bundled.has(targetId) ? [id] : []
+      byId.has(targetId) || bundled.has(targetId) || hasRedactedBundle(targetId) ? [id] : []
     )
   );
   const observed = [...byId.values()].flatMap((event) => {
@@ -1457,17 +1461,12 @@ export const persistRoomChunkWithPreferLive = async ({
   });
   await resolve(observed.map(({ targetId }) => targetId));
   // Only relations in the chunk or its pending retries add new durable retry work.
-  // A durable redaction can prevent a bundled edit from materializing. The wire
-  // bundle still identifies its owner, so stop retrying that resolved redaction.
-  const embeddedIds = collectEmbeddedRelationEventIds(chunk);
   const unresolved = Object.fromEntries(
     observed.flatMap(({ id, targetId }) => {
       if (
         !id ||
         bundled.has(targetId) ||
-        (embeddedIds.has(targetId) &&
-          byId.get(id)?.isRedaction() &&
-          isKnownRedactedEventId(room, targetId))
+        (hasRedactedBundle(targetId) && byId.get(id)?.isRedaction())
       )
         return [];
       const target = byId.get(targetId);
