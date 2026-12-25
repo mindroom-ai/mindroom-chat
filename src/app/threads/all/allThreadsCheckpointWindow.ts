@@ -50,7 +50,7 @@ import {
 } from './allThreadsRoomSnapshot';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
-const INITIAL_READ_ROOMS = 4; // The IndexedDB lane does not bound detached decryption.
+const SEARCH_ROOM_LIMIT = 4; // The IndexedDB lane does not bound detached decryption.
 
 export const checkpointLocation = ({
   scrollTop,
@@ -237,8 +237,9 @@ export const readCheckpointWindow = async (
         });
     }
   };
+  // Queue visible cards and waiting evidence for every room before newer writes.
   if (!catchUp)
-    await readRooms(rooms.keys(), INITIAL_READ_ROOMS, (roomId) => {
+    await readRooms(rooms.keys(), rooms.size, (roomId) => {
       const previews = (id: string) => visible.has(getCrossRoomThreadIndexKey(roomId, id));
       if (!includeOffscreenSignals && !visibleRooms.has(roomId)) return;
       const rows = [...facts(roomId)].filter(
@@ -286,7 +287,7 @@ export const readCheckpointWindow = async (
         });
         timing.save_wait_ms = Math.round(performance.now() - start);
       }
-      const limit = includeOffscreenSignals && !catchUp ? INITIAL_READ_ROOMS : 1;
+      const limit = includeOffscreenSignals && !catchUp ? SEARCH_ROOM_LIMIT : 1;
       await readRooms(searchRoomIds, limit, searchRoom);
     } finally {
       finish?.(timing);

@@ -149,8 +149,8 @@ it('finds an offscreen root whose save still waited behind a scan when the searc
 });
 
 it('opens every chunk of every room before an overlapping writer finishes', async () => {
-  const rooms = [ROOM, '!meadow:example.org'];
-  // 42 distinct IDs per room: two bounded chunks each.
+  const rooms = Array.from({ length: 6 }, (_, n) => `!meadow${n}:example.org`);
+  // 42 distinct IDs per room: two chunks each, all within the 16-slot lane.
   const { read } = open(rooms, 20);
   await Promise.all(
     rooms.map((id) =>
