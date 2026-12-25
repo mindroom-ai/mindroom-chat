@@ -30,6 +30,19 @@ describe('Matrix SDK display name folding', () => {
     );
   });
 
+  it('folds display names on WebViews without Object.hasOwn', () => {
+    const hasOwn = Object.getOwnPropertyDescriptor(Object, 'hasOwn')!;
+    let folded: string;
+    try {
+      Reflect.deleteProperty(Object, 'hasOwn');
+      folded = removeHiddenChars('MindRoom DevAgent');
+    } finally {
+      Object.defineProperty(Object, 'hasOwn', hasOwn);
+    }
+
+    expect(folded).toBe('MindRoornDevAgent');
+  });
+
   it('folds display names without running a table-sized regex', () => {
     const replace = vi.spyOn(String.prototype, 'replace');
     let folded: string;
