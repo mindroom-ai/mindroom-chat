@@ -6591,6 +6591,11 @@ index 0df3e63..af8e954 100644
  
      // Handle leaves (e.g. kicked rooms)
      await Promise.all(leaveRooms.map(async leaveObj => {
+@@ -1280,3 +1456,3 @@
+         stateAfterEvents
+-      } = await this.mapAndInjectRoomEvents(leaveObj);
++      } = await this.mapAndInjectRoomEvents(leaveObj, syncEventData);
+       const accountDataEvents = this.mapSyncEventsFormat(leaveObj.account_data);
 @@ -1357,6 +1533,8 @@ export class SyncApi {
      }
      if (!this.connectionReturnedResolvers) {
@@ -6638,6 +6643,31 @@ index 0df3e63..af8e954 100644
          // treat this as a success because the server probably just doesn't
          // support /versions: point is, we're getting a response.
          // We wait a short time though, just in case somehow the server
+@@ -1506,3 +1679,3 @@
+   }
+-  async mapAndInjectRoomEvents(wrappedRoom) {
++  async mapAndInjectRoomEvents(wrappedRoom, syncEventData) {
+     const stateEvents = this.mapSyncEventsFormat(wrappedRoom.state, wrappedRoom.room);
+@@ -1510,2 +1683,19 @@
+     const timelineEvents = this.mapSyncEventsFormat(wrappedRoom.timeline, wrappedRoom.room);
++    const { room, timeline } = wrappedRoom;
++    if (syncEventData && !syncEventData.fromCache && !wrappedRoom.isBrandNewRoom && timeline?.limited) {
++      const timelineSet = room.getUnfilteredTimelineSet();
++      const overlap = timelineEvents.findLastIndex(event => {
++        const id = event.getId();
++        const unfiltered = timelineSet.getTimelineForEvent(id);
++        if (unfiltered && timelineSet.isTimelineInLiveChain(unfiltered)) return true;
++        const existing = room.getTimelineForEvent(id);
++        return existing?.getTimelineSet().isTimelineInLiveChain(existing);
++      });
++      if (overlap >= 0) {
++        timelineEvents.splice(0, overlap);
++      } else {
++        room.resetLiveTimeline(timeline.prev_batch, this.syncOpts.canResetEntireTimeline(room.roomId) ? null : syncEventData.oldSyncToken ?? null);
++        this.client.resetNotifTimelineSet();
++      }
++    }
+     if ("state_after" in wrappedRoom) {
 diff --git a/node_modules/matrix-js-sdk/lib/thread-utils.js b/node_modules/matrix-js-sdk/lib/thread-utils.js
 index 926ae75..ecc9cfd 100644
 --- a/node_modules/matrix-js-sdk/lib/thread-utils.js
@@ -12783,6 +12813,11 @@ index 5213a32..7be11cc 100644
  
          // Handle leaves (e.g. kicked rooms)
          await Promise.all(
+@@ -1521,3 +1708,3 @@
+                 const room = leaveObj.room;
+-                const { timelineEvents, stateEvents, stateAfterEvents } = await this.mapAndInjectRoomEvents(leaveObj);
++                const { timelineEvents, stateEvents, stateAfterEvents } = await this.mapAndInjectRoomEvents(leaveObj, syncEventData);
+                 const accountDataEvents = this.mapSyncEventsFormat(leaveObj.account_data);
 @@ -1606,6 +1793,8 @@ export class SyncApi {
          }
          if (!this.connectionReturnedResolvers) {
@@ -12834,6 +12869,35 @@ index 5213a32..7be11cc 100644
                          // treat this as a success because the server probably just doesn't
                          // support /versions: point is, we're getting a response.
                          // We wait a short time though, just in case somehow the server
+@@ -1781,2 +1965,5 @@
+-    private async mapAndInjectRoomEvents(wrappedRoom: WrappedRoom<ILeftRoom>): Promise<{
++    private async mapAndInjectRoomEvents(
++        wrappedRoom: WrappedRoom<ILeftRoom>,
++        syncEventData?: ISyncStateData,
++    ): Promise<{
+         timelineEvents: MatrixEvent[];
+@@ -1788,1 +1975,21 @@
+         const timelineEvents = this.mapSyncEventsFormat(wrappedRoom.timeline, wrappedRoom.room);
++        const { room, timeline } = wrappedRoom;
++        if (syncEventData && !syncEventData.fromCache && !wrappedRoom.isBrandNewRoom && timeline?.limited) {
++            const timelineSet = room.getUnfilteredTimelineSet();
++            const overlap = timelineEvents.findLastIndex((event) => {
++                const id = event.getId()!;
++                const unfiltered = timelineSet.getTimelineForEvent(id);
++                if (unfiltered && timelineSet.isTimelineInLiveChain(unfiltered)) return true;
++                const existing = room.getTimelineForEvent(id);
++                return existing?.getTimelineSet().isTimelineInLiveChain(existing);
++            });
++            if (overlap >= 0) {
++                timelineEvents.splice(0, overlap);
++            } else {
++                room.resetLiveTimeline(
++                    timeline.prev_batch,
++                    this.syncOpts.canResetEntireTimeline!(room.roomId) ? null : (syncEventData.oldSyncToken ?? null),
++                );
++                this.client.resetNotifTimelineSet();
++            }
++        }
 diff --git a/node_modules/matrix-js-sdk/src/thread-utils.ts b/node_modules/matrix-js-sdk/src/thread-utils.ts
 index 7422fb4..d7550b1 100644
 --- a/node_modules/matrix-js-sdk/src/thread-utils.ts
