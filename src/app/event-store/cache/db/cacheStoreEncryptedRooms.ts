@@ -13,7 +13,8 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork } from './cacheScheduler';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 import {
   ENCRYPTED_THREAD_SUMMARY_META_PREFIX,

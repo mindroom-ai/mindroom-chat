@@ -5,7 +5,8 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
-import { enqueueCacheBackgroundWork, transactionComplete } from './cacheStorePages';
+import { transactionComplete } from './cacheStorePages';
+import { enqueueCacheBackgroundWork } from './cacheScheduler';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
   EMBEDDED_EVENTS_STORE,

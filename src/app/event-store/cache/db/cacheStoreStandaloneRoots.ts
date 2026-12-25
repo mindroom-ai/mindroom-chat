@@ -6,7 +6,8 @@ import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
 import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor } from './cacheStoreEvents';
-import { enqueueCacheBackgroundWork, yieldMacrotask } from './cacheStorePages';
+import { yieldMacrotask } from './cacheStorePages';
+import { enqueueCacheBackgroundWork } from './cacheScheduler';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
 import { readRoomOfflineProgress } from './cacheStoreMeta';
 import {

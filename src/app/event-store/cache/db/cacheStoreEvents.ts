@@ -24,7 +24,8 @@ import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
 import { loadKnownRedactedRelationEventIds, loadBatchRedactions } from './cacheStoreRedactions';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
-import { enqueueCacheBackgroundWork, transactionComplete, yieldMacrotask } from './cacheStorePages';
+import { transactionComplete, yieldMacrotask } from './cacheStorePages';
+import { enqueueCacheBackgroundWork, enqueueCacheWrite } from './cacheScheduler';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -1062,22 +1063,6 @@ const scheduleEventPutsWithLedger = ({
       finishPut();
     };
   });
-};
-
-// Queue in JS, not IDB, so foreground reads can run between pages across DB reconnects.
-const cacheWriteFlight = new Map<string, Promise<void>>();
-
-const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
-  const result = (cacheWriteFlight.get(sessionId) ?? Promise.resolve()).then(run);
-  const flight = result.then(
-    () => undefined,
-    () => undefined
-  );
-  cacheWriteFlight.set(sessionId, flight);
-  void flight.then(() => {
-    if (cacheWriteFlight.get(sessionId) === flight) cacheWriteFlight.delete(sessionId);
-  });
-  return result;
 };
 
 type RoomDelete =
