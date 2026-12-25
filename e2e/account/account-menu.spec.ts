@@ -128,6 +128,9 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   const manageItem = menu.getByRole('menuitem', { name: 'Manage accounts', exact: true });
   const settingsItem = menu.getByRole('menuitem', { name: 'Settings', exact: true });
   const logoutItem = menu.getByRole('menuitem', { name: 'Log out', exact: true });
+  // A mouse gets compact rows; the phone-sized window below gets finger-sized ones.
+  const rowHeight = async () => (await settingsItem.boundingBox())!.height;
+  await expect.poll(rowHeight).toBeLessThan(40);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
@@ -191,6 +194,7 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   await expect(firstAccount).toBeInViewport({ ratio: 1 });
   // The keys are for a keyboard, which a phone lacks.
   await expect(settingsItem.locator('kbd')).toBeHidden();
+  await expect.poll(rowHeight).toBeGreaterThanOrEqual(44);
   for (const item of [addItem, manageItem, settingsItem, logoutItem]) {
     await page.keyboard.press('ArrowDown');
     await expect(item).toBeFocused();
