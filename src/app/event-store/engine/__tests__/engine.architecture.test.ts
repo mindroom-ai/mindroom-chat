@@ -167,7 +167,7 @@ describe('ISSUE-207 P3.3 engine boundary architecture', () => {
     expect(nonEngineImporters).toEqual([]);
   });
 
-  it('limits thread relation requests to one SDK adapter and two fallback call sites', () => {
+  it('limits relation requests outside the engine to named SDK adapters and probes', () => {
     // Parse only the files that name a relations call: parsing all of src/app is slow.
     const files = tsFiles().filter((file) => readFileSync(file, 'utf8').includes('Relations'));
     const perFileCounts: Record<string, number> = {};
@@ -185,6 +185,8 @@ describe('ISSUE-207 P3.3 engine boundary architecture', () => {
       'event-store/sdk/threadBootstrapSdk.ts': 1,
       // One m.reference page for explicit link markers, not thread-reply paging.
       [linkHistory]: 1,
+      // At most three pages to recover an encrypted mention, detached from thread history.
+      'matrix/client/threadMentionRecovery.ts': 1,
       // The receipts limit-1 probe noted in the fetchAllThreadRelations guard above.
       'notifications/readReceipts.ts': 1,
       // Jump to Time in a thread: a lookup of one reply by time, which pages back only until a
