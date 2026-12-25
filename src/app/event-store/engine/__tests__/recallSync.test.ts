@@ -1,15 +1,25 @@
 import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import {
+  ClientEvent,
   createClient,
+  KnownMembership,
+  type MatrixClient,
   MatrixEvent,
   MemoryStore,
   Room,
+  RoomEvent,
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { bindRecallAccess } from '../../cache/db/cacheStoreRecallAccess';
+import {
+  bindRecallAccess,
+  captureRecallObservation,
+  recordRecallSync,
+  RECALL_ACCESS_SCOPE,
+} from '../../cache/db/cacheStoreRecallAccess';
+import { readMetaRecord } from '../../cache/db/cacheStoreMeta';
 import { putLegacyRows } from '../../cache/db/__tests__/legacyRows';
 import { captureCacheStoreWriteLease } from '../../cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreSaves';
@@ -83,6 +93,104 @@ const response = (events: (typeof original | typeof standalone)[]) => ({
       },
     },
   },
+});
+
+const joinedRoom = (mx: MatrixClient, eventId = '$join', ts = 1) => {
+  const room = new Room(roomId, mx, reader);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      event_id: eventId,
+      origin_server_ts: ts,
+      room_id: roomId,
+      type: 'm.room.member',
+      state_key: reader,
+      sender: reader,
+      content: { membership: 'join' },
+    }),
+  ]);
+  room.recalculate();
+  mx.store.storeRoom(room);
+  return room;
+};
+
+it('rejects a stale tab with the same join after another tab leaves', async () => {
+  const options = { baseUrl: 'https://recall-leave.example.test', userId: reader };
+  const mx = createClient({ ...options });
+  const stale = createClient({ ...options });
+  const room = joinedRoom(mx);
+  const staleRoom = joinedRoom(stale);
+  mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+  const engine = createSyncEngine({ mx });
+  const { sessionId } = engine;
+  const access = async () =>
+    (await readMetaRecord(sessionId, roomId, RECALL_ACCESS_SCOPE))?.recallAccess;
+  const receipts = (generation: string | null) =>
+    filterRecallObservations(sessionId, roomId, generation, [original.event_id]);
+  engine.start();
+  try {
+    const observed = await captureRecallObservation(sessionId, mx, room);
+    expect(typeof observed.generation).toBe('string');
+    expect(await bindRecallAccess(sessionId, stale, staleRoom)).toBe(observed.generation);
+    await recordRecallSync(sessionId, roomId, observed.forEvents([original]));
+    expect(await receipts(observed.generation)).toEqual(new Set([original.event_id]));
+
+    const { event } = room.getMember(reader)!.events.member!;
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...event,
+        event_id: '$leave',
+        origin_server_ts: 2,
+        content: { membership: 'leave' },
+        unsigned: { replaces_state: '$join', prev_content: { membership: 'join' } },
+      }),
+    ]);
+    room.recalculate();
+    expect(room.getMyMembership()).toBe(KnownMembership.Leave);
+    await vi.waitFor(async () => expect(await access()).toMatchObject({ memberId: null }));
+    const revoked = await access();
+    expect(revoked?.generation).not.toBe(observed.generation);
+    expect(await receipts(observed.generation)).toEqual(new Set());
+
+    mx.store.removeRoom(roomId);
+    mx.emit(ClientEvent.DeleteRoom, roomId);
+    expect(await access()).toEqual(revoked);
+    expect(await bindRecallAccess(sessionId, stale, staleRoom)).toBeNull();
+    expect(await access()).toEqual(revoked);
+
+    const rejoined = joinedRoom(mx, '$rejoin', 3);
+    const generation = await bindRecallAccess(sessionId, mx, rejoined);
+    expect(typeof generation).toBe('string');
+    expect(generation).not.toBe(revoked?.generation);
+    expect(generation).not.toBe(observed.generation);
+    expect(await receipts(generation)).toEqual(new Set());
+    expect(await access()).not.toHaveProperty('endedMemberId');
+  } finally {
+    engine.stop();
+  }
+});
+
+it('allows the same membership to bind after the SDK replaces its Room', async () => {
+  const mx = createClient({ baseUrl: 'https://recall-replacement.example.test', userId: reader });
+  const room = joinedRoom(mx);
+  const engine = createSyncEngine({ mx });
+  const { sessionId } = engine;
+  engine.start();
+  try {
+    const initial = await bindRecallAccess(sessionId, mx, room);
+    expect(typeof initial).toBe('string');
+    const replacement = joinedRoom(mx);
+    mx.emit(ClientEvent.Room, replacement);
+    await vi.waitFor(async () =>
+      expect(await readMetaRecord(sessionId, roomId, RECALL_ACCESS_SCOPE)).toMatchObject({
+        recallAccess: { memberId: null },
+      })
+    );
+    const rebound = await bindRecallAccess(sessionId, mx, replacement);
+    expect(typeof rebound).toBe('string');
+    expect(rebound).not.toBe(initial);
+  } finally {
+    engine.stop();
+  }
 });
 
 it.each([false, true])(

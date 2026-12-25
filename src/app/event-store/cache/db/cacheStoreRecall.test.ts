@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import {
   captureCacheStoreWriteLease,
+  deleteCacheStoreDb,
+  getCacheStoreDbName,
   openCacheStore,
   readRoomTextBytes,
   readSessionTotalCachedBytes,
@@ -10,6 +12,8 @@ import { loadCachedRoomEvent } from './cacheStoreEvents';
 import { saveRoomEventsToCacheCommitted } from './cacheStoreSaves';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { clearRoomCachedContent } from './cacheEviction';
+import { enqueueCacheWork } from './cacheScheduler';
+import { purgeRecallVectors } from './cacheStoreRecall';
 import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';
 
 it('charges one copy and rejects a revoked, changed or encrypted source without disturbing history', async () => {
@@ -72,4 +76,23 @@ it('charges one copy and rejects a revoked, changed or encrypted source without 
   expect((await readRecallVectorBlock(session, room)).rows).toEqual([]);
   expect(recallRawEvidence({ ...original, type: 'm.room.encrypted' })).toBeUndefined();
   expect((await openCacheStore(session))?.version).toBe(10);
+});
+
+it('does not recreate a deleted database when a queued purge starts late', async () => {
+  const session = 'recall-queued-purge';
+  const name = getCacheStoreDbName(session);
+  expect(await openCacheStore(session)).toBeDefined();
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  void enqueueCacheWork(session, 'background', () => blocked);
+  const purge = purgeRecallVectors(session).catch(() => undefined);
+  try {
+    await deleteCacheStoreDb(session);
+  } finally {
+    release();
+    await purge;
+  }
+  expect(await indexedDB.databases()).not.toContainEqual(expect.objectContaining({ name }));
 });
