@@ -1004,12 +1004,15 @@ describe('limited leaves from SDK sync', () => {
       await apply('join', null, rejoined);
       const reply = {
         ...missed,
+        room_id: roomId,
         content: {
           ...missed.content,
           'm.relates_to': { rel_type: 'm.thread', event_id: first.event_id },
         },
       };
-      const http = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [reply] });
+      const http = vi
+        .spyOn(mx.http, 'authedRequest')
+        .mockResolvedValue({ chunk: [reply], next_batch: 'older' });
       const onBootstrap = vi.fn();
       await expect(
         runThreadOpenSdkBootstrap({
@@ -1025,10 +1028,11 @@ describe('limited leaves from SDK sync', () => {
         })
       ).resolves.toBe(true);
       expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
-      expect(http).toHaveBeenCalledOnce();
-      const request = new URL(http.mock.calls[0]![1], baseUrl);
-      expect(request.pathname).toContain('/relations/');
-      expect(request.searchParams.get('from')).toBe('before-leave');
+      const pages = http.mock.calls.map(([, path]) => new URL(path, baseUrl));
+      expect(pages.map(({ pathname }) => pathname)).toEqual([
+        expect.stringContaining('/relations/'),
+      ]);
+      expect(pages.map(({ searchParams }) => searchParams.get('from'))).toEqual(['before-leave']);
       expect(thread.liveTimeline.getEvents().map((event) => event.getId())).toContain('$missed');
       expect(old.getPaginationToken(Direction.Forward)).toBe('batch-join-initial');
       expect(messages).toHaveBeenCalledTimes(2);

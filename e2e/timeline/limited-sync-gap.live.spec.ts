@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
 import {
   createDefaultThreadFilterState,
   createPrivateRoom,
@@ -688,7 +689,10 @@ test.use({
 
 test('limited sync tokens page thread relations', async () => {
   const [{ accessToken }, writer] = await Promise.all([register('reader'), register('writer')]);
-  const roomId = await createPrivateRoom(homeserver, writer.accessToken, { preset: 'public_chat' });
+  const roomId = await createRoom(homeserver, writer.accessToken, {
+    name: 'Thread cursor room',
+    preset: 'public_chat',
+  });
   await joinRoom(homeserver, accessToken, roomId);
   const root = await send(writer.accessToken, roomId, note('Thread root'));
   const sendReply = (body: string) => send(writer.accessToken, roomId, reply(root, body));
