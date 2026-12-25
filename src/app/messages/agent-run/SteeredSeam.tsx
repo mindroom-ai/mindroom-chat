@@ -1,6 +1,7 @@
 import { Icon, Icons } from 'folds';
 import { mergeRefs } from 'react-aria/mergeRefs';
 import { useTranslation } from 'react-i18next';
+import { stopPropagation } from '../../lib/keyboard';
 import { settingsAtom } from '../../preferences/settings';
 import { useSetting } from '../../preferences/useSetting';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
@@ -31,6 +32,10 @@ function SteeredSeamSettings() {
       label={label}
       panelClassName={css.ModeMenu}
       focusOnOpen={focusFirstMode}
+      onKeyDown={(event) => {
+        // A portal bubbles through the row before the native trap sees Escape.
+        if (event.key === 'Escape' && stopPropagation(event)) close();
+      }}
       trigger={
         <IconTooltip label={label} hidden={open}>
           {(tooltipRef) => (
