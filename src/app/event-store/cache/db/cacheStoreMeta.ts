@@ -1,3 +1,4 @@
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 /** Transaction helpers for shared cache metadata. */
 import {
   openCacheStore,
@@ -139,13 +140,15 @@ export const updateRoomOfflineProgress = async (
   const writable = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
   if (!writable()) return false;
   try {
-    return await updateMetaRecord(
+    let coverageChanged = false;
+    const committed = await updateMetaRecord(
       sessionId,
       roomId,
       OFFLINE_SCOPE,
       (existing, store) => {
         const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
         if (!changed) return true;
+        coverageChanged = !!offline.exhausted !== !!existing?.offline?.exhausted;
         store.put({
           metaKey: buildMetaKey(roomId, OFFLINE_SCOPE),
           roomId,
@@ -157,6 +160,9 @@ export const updateRoomOfflineProgress = async (
       },
       writable
     );
+    if (committed && coverageChanged)
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [], coverageChanged });
+    return committed;
   } catch (error) {
     if (writable()) reportCacheWriteError('offline.progress', error);
     return false;

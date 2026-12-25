@@ -1,5 +1,7 @@
+import type { RecallAccessRecord } from './cacheStoreRecallAccess';
 import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreThreadFacts';
 import type { IEvent } from 'matrix-js-sdk';
+import { isEventId } from '../../../lib/matrixIds';
 import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 
 // The unified CacheStore originated at schema v3 with event, metadata,
@@ -18,8 +20,8 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 // `getCacheStoreDbName` in `cacheStoreDb.ts` via `getSessionScopedStorageKey`.
 
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
-// Schema v9 indexes thread facts by room/activity and by referenced event in meta.
-export const CACHE_STORE_DB_VERSION = 9;
+// Schema v10 adds optional history-search vectors without rewriting existing cache stores.
+export const CACHE_STORE_DB_VERSION = 10;
 export const META_THREAD_INDEX = 'by_thread';
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
@@ -28,6 +30,7 @@ export const ATTACHMENT_REFERENCES_BY_OWNER_INDEX = 'by_owner';
 export const ATTACHMENTS_STORE = 'attachments';
 export const ATTACHMENT_REFERENCES_STORE = 'attachment_references';
 export const EVENTS_STORE = 'events';
+export const RECALL_VECTORS_STORE = 'recall_vectors';
 export const META_STORE = 'meta';
 export const META_BY_ROOM_OPENED_INDEX = 'by_room_opened';
 export const ROOM_LEDGER_STORE = 'room_ledger';
@@ -49,6 +52,7 @@ export const THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX = 'by_room_event';
 //   `cacheKey`), meta row (`EMBED_OWNER_META`, its `metaKey`), or plain-room summary row
 //   (`EMBED_OWNER_SUMMARY`, its `cacheKey`) that uses the event. A meta row is also listed under
 //   its root's ID. A key may outlive its row or the copy in it: readers check the row.
+// - `[roomId, targetId, EMBED_REPLACEMENT, ts, editId]`: a standalone replacement lookup.
 // - `[roomId]`: every row of the room is listed (`buildRoomEmbedsListedKey`).
 // - `PRE_V7_ROWS_KEY`: the database held rows before this store existed, so only the rooms with
 //   a `[roomId]` key are fully listed. A database created at v7 or later lists every row.
@@ -56,6 +60,7 @@ export const EMBEDDED_EVENTS_STORE = 'embedded_events';
 export const EMBED_OWNER_EVENT = 0;
 export const EMBED_OWNER_META = 1;
 export const EMBED_OWNER_SUMMARY = 2;
+export const EMBED_REPLACEMENT = 3;
 export const PRE_V7_ROWS_KEY: IDBValidKey = ['__pre-v7'];
 export const ATTACHMENT_REFERENCES_BY_ROOM_INDEX = 'by_room';
 export const ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX = 'by_attachment';
@@ -150,6 +155,8 @@ export type CachedEventRecord = {
 
 export type CachedMetaRecord = {
   offline?: RoomOfflineProgress;
+  recallAccess?: RecallAccessRecord;
+  recallGeneration?: string;
   // `${roomId}|${scope}` — one meta row per (room, scope). Room-timeline
   // rows use scope=='' and thread rows use scope==threadId.
   metaKey: string;
@@ -231,6 +238,7 @@ export type CachedRoomLedgerRecord = {
   approxBytes: number;
   /** Portion of approxBytes attributable to indexed facts, not event history. */
   threadBytes?: number;
+  recallBytes?: number;
   eventCount: number;
   lastActivityTs: number;
   federated?: boolean;
@@ -296,11 +304,39 @@ export const buildEmbeddedEventKey = (
   ownerKey: string
 ): IDBValidKey => [roomId, embeddedEventId, ownerKind, ownerKey];
 
-/** Every key that lists an owner of `embeddedEventId` (an array sorts after any string). */
+/** Discovery only, from serialized wire content, never from a decrypted event. */
+export const standaloneReplacementKey = (roomId: string, raw: Partial<IEvent>) => {
+  const { event_id: id, origin_server_ts: ts, type, content } = raw;
+  const relation = content?.['m.relates_to'];
+  const target = relation?.event_id;
+  if (
+    relation?.rel_type === 'm.replace' &&
+    isEventId(target) &&
+    isEventId(id) &&
+    target !== id &&
+    typeof ts === 'number' &&
+    Number.isFinite(ts) &&
+    ts > 0 &&
+    (type === 'm.room.message' || type === 'm.room.encrypted') &&
+    (raw.room_id === undefined || raw.room_id === roomId) &&
+    raw.state_key === undefined &&
+    !raw.unsigned?.redacted_because
+  )
+    return [roomId, target, EMBED_REPLACEMENT, ts, id];
+  return undefined;
+};
+
+/** Every owner of `embeddedEventId`, excluding standalone replacement lookups. */
 export const buildEmbeddedEventOwnersRange = (
   roomId: string,
   embeddedEventId: string
-): IDBKeyRange => IDBKeyRange.bound([roomId, embeddedEventId], [roomId, embeddedEventId, []]);
+): IDBKeyRange =>
+  IDBKeyRange.bound(
+    [roomId, embeddedEventId],
+    [roomId, embeddedEventId, EMBED_REPLACEMENT],
+    false,
+    true
+  );
 
 export const buildEmbeddedSummaryOwnersRange = (
   roomId: string,

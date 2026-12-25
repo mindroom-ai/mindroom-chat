@@ -188,6 +188,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     eventId,
     threadReadingMemory
   );
+  const [focusItem, updateFocusItem] = useState<RoomTimelineFocusItem>();
+  const focusToken = useRef<RoomTimelineFocusItem>(undefined);
+  const setFocusItem = useCallback<typeof updateFocusItem>((next) => {
+    // Expiry and clearing a highlight do not start another jump.
+    if (next && typeof next !== 'function') focusToken.current = next;
+    updateFocusItem(next);
+  }, []);
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && !threadUserScrolled;
@@ -292,11 +299,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isForkDraft: !!forkAt,
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
       onThreadHistoryUnavailable,
+      subscribeRoomRecovery: engine.subscribeRoomRecovery,
+      onDetachedTargetWithdrawn: (id) =>
+        setFocusItem((current) => (current?.eventId === id ? undefined : current)),
       readInitialPlace: () => (readerScrolledRef.current.value ? undefined : readingPlace.current),
+      readGestureGeneration: () => readerScrolledRef.current.generation ?? 0,
+      readFocusToken: () => focusToken.current,
     }),
     [
       beginThreadCacheWrite,
       engine.scheduler,
+      engine.subscribeRoomRecovery,
       forkAt,
       mx,
       onThreadHistoryUnavailable,
@@ -306,6 +319,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room,
       route,
       sessionId,
+      setFocusItem,
     ]
   );
   const threadDebugTraceId = runtime.debugTraceId;
@@ -318,7 +332,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
-  const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
   const focusEventId = focusItem?.eventId;
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);

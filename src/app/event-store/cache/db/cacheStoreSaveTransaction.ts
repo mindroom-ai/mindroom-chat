@@ -1,5 +1,12 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { purgeRecallVectors } from './cacheStoreRecall';
+import {
+  scheduleRecallReceipts,
+  scheduleUnverifiedHistory,
+  type RecallObservation,
+} from './cacheStoreRecallAccess';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -32,6 +39,7 @@ import {
   buildEventCacheKey,
   buildMetaKey,
   estimateRawEventBytes,
+  standaloneReplacementKey,
   type CachedEventRecord,
   type CachedMetaRecord,
 } from './cacheStoreSchema';
@@ -144,7 +152,7 @@ type SchedulePutsOptions = {
   probeKey: 'roomEventPuts' | 'threadEventPuts';
   attachmentOwners: readonly SnapshotAttachmentOwner[];
   onComplete: (earliestPersistedEventId: string | undefined) => void;
-  onChanged?: () => void;
+  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
   onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
@@ -191,11 +199,12 @@ const scheduleEventPutsWithLedger = ({
         previous,
         relationSnapshotMode
       );
-      if (onChanged && JSON.stringify(previous?.rawEvent) !== JSON.stringify(eventRecord.rawEvent))
-        onChanged();
+      onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
       countCacheProbe(probeKey);
       if (ledger) ledger.notePut(eventRecord, previous);
       eventStore.put(eventRecord);
+      const replacement = standaloneReplacementKey(roomId, eventRecord.rawEvent);
+      if (replacement) embeddedStore.put(1, replacement);
       listEmbeddedEvents(
         embeddedStore,
         roomId,
@@ -244,6 +253,7 @@ export type ChunkProgress = {
   skipEvictionCheck?: boolean;
   writeLease: CacheStoreWriteLease;
   offlineProgressPatch?: RoomOfflineProgressPatch;
+  recallObservation?: RecallObservation | null;
 };
 
 export const hasCurrentLease = ({ writeLease }: ChunkProgress) =>
@@ -251,6 +261,7 @@ export const hasCurrentLease = ({ writeLease }: ChunkProgress) =>
 
 export const runSaveRoomAndThreadBatchTxn = (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   roomSave: PreparedRoomSave | undefined,
   threadSaves: readonly PreparedThreadSave[],
@@ -275,7 +286,7 @@ export const runSaveRoomAndThreadBatchTxn = (
         META_STORE,
         EMBEDDED_EVENTS_STORE,
         ...attachmentScope.stores,
-        ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
+        ...(hasEvents || chunk?.recallObservation?.ids.length ? [ROOM_LEDGER_STORE] : []),
       ],
       chunk ? 'save_room_events' : 'save_thread_events'
     );
@@ -285,6 +296,9 @@ export const runSaveRoomAndThreadBatchTxn = (
     const ledgerStore = hasEvents ? transaction.objectStore(ROOM_LEDGER_STORE) : undefined;
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
     const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
+    let coverageChanged = false;
+    const historyChanges = new Set<string>();
+    let recallReceipts: string[] = [];
     const changed = new Set<string>();
     const fail = () => {
       /* Request errors abort the transaction; wait for onabort. */
@@ -358,8 +372,10 @@ export const runSaveRoomAndThreadBatchTxn = (
           const nextRoot = cacheableRootEvent
             ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
             : previousRoot;
-          if (!changed.has(scope) && rootRevisionChanged(previousRoot, nextRoot))
+          if (rootRevisionChanged(previousRoot, nextRoot)) {
             changed.add(scope);
+            historyChanges.add(scope);
+          }
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
@@ -413,10 +429,18 @@ export const runSaveRoomAndThreadBatchTxn = (
         relationSnapshotMode,
         probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',
         onComplete: scheduleMetaPut,
-        onChanged: thread ? () => changed.add(scope) : undefined,
+        onChanged: (raw, previous) => {
+          if (thread && JSON.stringify(previous) !== JSON.stringify(raw)) changed.add(scope);
+          if (!rootRevisionChanged(previous, raw)) return;
+          if (raw.event_id) historyChanges.add(raw.event_id);
+          const relation = raw.content?.['m.relates_to'];
+          if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
+            historyChanges.add(relation.event_id);
+        },
       });
     };
     const finish = () => {
+      // Queue the event ledger write before receipts read it to add their charge.
       if (ledger && ledgerStore) ledger.finalize(ledgerStore);
       // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
       const pendingOwners = new Map<string, Promise<void>>();
@@ -425,6 +449,21 @@ export const runSaveRoomAndThreadBatchTxn = (
           .get(save)
           ?.forEach((owner) => writeAttachmentOwner(transaction, owner, pendingOwners))
       );
+      if (chunk?.recallObservation) {
+        const observation = chunk.recallObservation;
+        scheduleRecallReceipts(metaStore, roomId, observation, (ids) => {
+          if (!ids) abortTransaction(transaction);
+          else {
+            recallReceipts = ids;
+            // Refresh recall coverage even if ordinary download coverage did not change.
+            coverageChanged ||= !!observation.verification?.exhausted;
+          }
+        });
+      } else if (chunk?.recallObservation === null) {
+        scheduleUnverifiedHistory(metaStore, roomId, () => {
+          coverageChanged = true;
+        });
+      }
       if (chunk?.offlineProgressPatch) {
         const { offlineProgressPatch, writeLease } = chunk;
         const metaKey = buildMetaKey(roomId, OFFLINE_SCOPE);
@@ -439,6 +478,7 @@ export const runSaveRoomAndThreadBatchTxn = (
             existing?.offline,
             offlineProgressPatch
           );
+          coverageChanged ||= !!offline.exhausted !== !!existing?.offline?.exhausted;
           if (changed)
             metaStore.put({
               metaKey,
@@ -489,7 +529,16 @@ export const runSaveRoomAndThreadBatchTxn = (
       }
       attachmentScope.schedule(transaction, scheduleBatch);
     };
-    transaction.oncomplete = () => resolve([...changed]);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, {
+        roomId,
+        ids: [...new Set([...historyChanges, ...recallReceipts])],
+        coverageChanged,
+      });
+      if (historyChanges.size)
+        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve([...changed]);
+    };
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });

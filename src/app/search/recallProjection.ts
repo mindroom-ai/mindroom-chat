@@ -1,0 +1,144 @@
+import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  isThreadSummaryContent,
+  pickLatestThreadSummaryInfo,
+  type ThreadSummaryInfo,
+} from '../matrix/protocol/threadSummary';
+import {
+  projectRecallMessage,
+  projectRecallTitle,
+  recallThreadRootId,
+  type RecallDocument,
+  type RecallSidecarReader,
+} from './recallSources';
+import type { RecallBatchEditSources } from './recallRoomSources';
+
+export const editTarget = (event: MatrixEvent) => {
+  const relation = event.getRelation();
+  return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
+};
+export const addTo = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
+  const values = map.get(key) ?? new Set();
+  values.add(value);
+  map.set(key, values);
+};
+
+export const createRecallProjection = () => ({
+  edits: new Map<string, Set<string>>(),
+  editOwners: new Map<string, string>(),
+  notices: new Map<string, Set<string>>(),
+  noticeRoots: new Map<string, string>(),
+});
+
+/** A page can contain edits, title notices or replies whose originals arrive independently. */
+export async function projectRecallBatch(
+  projection: ReturnType<typeof createRecallProjection>,
+  room: Room,
+  ids: string[],
+  events: Map<string, MatrixEvent>,
+  winners: ReadonlyMap<string, ThreadSummaryInfo>,
+  ignored: Set<string>,
+  mx: MatrixClient | undefined,
+  load: (ids: string[]) => Promise<Map<string, MatrixEvent>>,
+  readSidecar?: RecallSidecarReader,
+  editSources?: RecallBatchEditSources
+) {
+  const dirty = new Set(ids);
+  // Unreceipted replacements can discover an owner, but cannot serve as prose evidence.
+  const contentEvent = (id: string) =>
+    !editSources || editSources.admitted.has(id) ? events.get(id) : undefined;
+  for (const id of ids) {
+    const event = events.get(id);
+    const previousOwner = projection.editOwners.get(id);
+    if (previousOwner) dirty.add(previousOwner);
+    const owner = event && editTarget(event);
+    if (owner) {
+      projection.editOwners.set(id, owner);
+      addTo(projection.edits, owner, id);
+      dirty.add(owner);
+    } else if (previousOwner) {
+      projection.editOwners.delete(id);
+      projection.edits.get(previousOwner)?.delete(id);
+    }
+    const noticeRoot = projection.noticeRoots.get(owner ?? previousOwner ?? id);
+    if (noticeRoot) dirty.add(noticeRoot);
+  }
+  const collect = async (needed: Iterable<string>) => {
+    const unread = [...new Set(needed)].filter((id) => !events.has(id) && !ids.includes(id));
+    if (unread.length) (await load(unread)).forEach((event, id) => events.set(id, event));
+  };
+  await collect(dirty);
+  // An edit or title can be the only new row. Resolve its owning root first.
+  for (const id of dirty) {
+    const event = contentEvent(id);
+    const root = recallThreadRootId(event);
+    if (root && root !== id && event && isThreadSummaryContent(event.getOriginalContent())) {
+      addTo(projection.notices, root, id);
+      projection.noticeRoots.set(id, root);
+      dirty.add(root);
+    }
+  }
+  const noticesFor = (id: string) => {
+    const known = new Set(projection.notices.get(id));
+    const winner = winners.get(id)?.eventId;
+    if (winner) known.add(winner);
+    return known;
+  };
+  const needed = [...dirty].flatMap((id) => {
+    const notices = [...noticesFor(id)];
+    const winnerEdit = winners.get(id)?.replacingEventId;
+    return [
+      id,
+      ...(winnerEdit ? [winnerEdit] : []),
+      ...notices,
+      ...[id, ...notices].flatMap((target) => [...(projection.edits.get(target) ?? [])]),
+    ];
+  });
+  await collect(needed);
+  // An edit-only receipt has no standalone row, so route it to the discovered bundle owner.
+  editSources?.bundledEdits.forEach((edit, owner) => {
+    const id = edit.getId();
+    if (id) projection.editOwners.set(id, owner);
+  });
+  const candidates: RecallDocument[] = [];
+  const editsFor = (id: string) => {
+    const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
+      (editId) => events.get(editId) ?? []
+    );
+    const bundled = editSources?.bundledEdits.get(id);
+    return bundled ? [...standalone, bundled] : standalone;
+  };
+  for (const id of dirty) {
+    const event = contentEvent(id);
+    const message =
+      event &&
+      projectRecallMessage(room, event, editsFor(id), ignored, mx, readSidecar, editSources);
+    // A page can contain many large downloaded sidecars. Read them one at a time.
+    // eslint-disable-next-line no-await-in-loop
+    const document = message instanceof Promise ? await message : message;
+    if (document) candidates.push(document);
+    if (!event) continue;
+    const titles = [...noticesFor(id)].flatMap((noticeId) => {
+      const notice = contentEvent(noticeId);
+      if (!notice || recallThreadRootId(notice) !== id) return [];
+      const winnerEdit = winners.get(id)?.replacingEventId;
+      const edits = editsFor(noticeId);
+      if (winnerEdit && events.has(winnerEdit)) edits.push(events.get(winnerEdit)!);
+      const title = projectRecallTitle(room, event, notice, edits, ignored, mx, editSources);
+      return title ? [title] : [];
+    });
+    // The title owner can know about a revision whose notice is not downloaded. A cache
+    // hit must never substitute older text when it cannot verify that winning revision.
+    const authoritative = winners.get(id);
+    const winner = pickLatestThreadSummaryInfo(...titles.map(({ info }) => info), authoritative);
+    const title = titles.find(
+      ({ info }) =>
+        info === winner ||
+        (info.eventId === winner?.eventId &&
+          info.replacingEventId === winner?.replacingEventId &&
+          info.summaryText === winner?.summaryText)
+    );
+    if (title) candidates.push(title.document);
+  }
+  return { dirty, candidates };
+}

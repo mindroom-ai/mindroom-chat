@@ -56,7 +56,7 @@ export const useRoomCachedBackState = ({
 }): void => {
   useEffect(() => {
     if (paused) return undefined;
-    if (threadId) {
+    if (threadId || timeline.cachedPermalinkEventId) {
       setRoomHasMoreCachedBack(false);
       return undefined;
     }
@@ -119,6 +119,7 @@ export const useRoomCachedBackState = ({
     setTimeline,
     threadId,
     threadIdRef,
+    timeline.cachedPermalinkEventId,
     timeline.linkedTimelines,
   ]);
 };

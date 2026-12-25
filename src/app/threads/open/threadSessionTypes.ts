@@ -1,4 +1,5 @@
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import type { SyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
@@ -80,7 +81,11 @@ export type ThreadOpenRuntime = {
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onThreadHistoryUnavailable?: () => void;
+  onDetachedTargetWithdrawn?: (id: string) => void;
+  subscribeRoomRecovery?: SyncEngine['subscribeRoomRecovery'];
   readInitialPlace?: () => InitialThreadPlace | undefined;
+  readGestureGeneration?: () => number;
+  readFocusToken?: () => { eventId?: string } | undefined;
 };
 export type ThreadPageCommit =
   | {

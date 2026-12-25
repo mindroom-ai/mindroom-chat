@@ -1,4 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { purgeRecallVectors } from './cacheStoreRecall';
 import {
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -94,6 +96,7 @@ export const runScrubRedactedRelationsTxn = async (
 ): Promise<ReadonlySet<string>> =>
   new Promise((resolve, reject) => {
     const changedRoots = new Set<string>();
+    const historyChanges = new Set(redactedEventIds);
     const transaction = db.transaction(
       [
         EVENTS_STORE,
@@ -188,6 +191,11 @@ export const runScrubRedactedRelationsTxn = async (
       const rawEvent = repairRawEvent(before, eventId);
       // A reconciled root edit may live in the tail instead of the root metadata.
       const relation = before.content?.['m.relates_to'];
+      if (rawEvent !== before) {
+        historyChanges.add(eventId);
+        if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
+          historyChanges.add(relation.event_id);
+      }
       if (
         scope !== ROOM_SCOPE &&
         relation?.rel_type === 'm.replace' &&
@@ -238,6 +246,7 @@ export const runScrubRedactedRelationsTxn = async (
       if (listed) list();
       else listAfterCursors.push(list);
       if (rootEvent !== previousRoot) {
+        if (previousRoot.event_id) historyChanges.add(previousRoot.event_id);
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
         if (!isOtherRoomEvent(previousRoot, roomId) && rootRevisionChanged(previousRoot, rootEvent))
           changedRoots.add(currentMeta.scope);
@@ -346,7 +355,15 @@ export const runScrubRedactedRelationsTxn = async (
       };
     });
 
-    transaction.oncomplete = () => resolve(changedRoots);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, {
+        roomId,
+        ids: [...historyChanges],
+        removed: [...redactedEventIds],
+      });
+      void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve(changedRoots);
+    };
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });

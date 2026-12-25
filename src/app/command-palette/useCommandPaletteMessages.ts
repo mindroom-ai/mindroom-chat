@@ -1,3 +1,4 @@
+import { recallTargetKey } from '../search/recallSources';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
@@ -244,6 +245,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
       return {
         id: `message:${roomId}:${event.event_id}`,
         kind: 'message',
+        recallKey: recallTargetKey(
+          isTitle && rootId ? 'title' : 'message',
+          roomId,
+          isTitle && rootId ? rootId : id
+        ),
         senderName:
           (room && getMemberDisplayName(room, event.sender)) ??
           getMxIdLocalPart(event.sender) ??
@@ -253,9 +259,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (text, enabl
           rootId && !isTitle
             ? title || (rootId === id ? '' : getRootPreview(room, rootId, entry?.rootPreviewText))
             : undefined,
-        // A thread's titles list once (`collapseThreadTitleHits`), as the one it has now.
-        // Its thread's row has this id (`useCommandPaletteSource`).
-        ...(isTitle && key ? { titleOfThreadId: `thread:${key}` } : {}),
         snippet: (isTitle && title) || getPlainSnippet(event, highlights, t),
         highlights,
         timestamp: event.origin_server_ts,

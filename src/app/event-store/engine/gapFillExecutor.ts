@@ -13,6 +13,8 @@ import {
   loadLatestCachedRoomEvents,
   loadRoomTailDiscontinuity,
 } from '../cache/db';
+import { captureRecallObservation } from '../cache/db/cacheStoreRecallAccess';
+import { isOtherRoomEvent } from '../cache/db/cacheStoreNormalize';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import type { ReserveHistoryPage } from './deepHistoryJob';
 import type { BackfillScheduler } from './backfillScheduler';
@@ -80,6 +82,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
   ): Promise<GapFillTurn> => {
     const room: Room | null | undefined = mx.getRoom?.(job.roomId);
     if (!room) return;
+    const running = () => !stopped && !signal.aborted && isCacheStoreWriteLeaseCurrent(writeLease);
     let durableMarker;
     try {
       durableMarker = await loadDiscontinuity(sessionId, job.roomId);
@@ -114,7 +117,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
       }
       overlapEventIds = collectOverlapEventIds(cachedTail.events);
       if (durableMarker) {
-        if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
+        if (!running()) return 'policy-deferred';
         const boundaryCheckpointed = await checkpointRoomTailDiscontinuity(
           sessionId,
           job.roomId,
@@ -129,9 +132,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (options.pageAllowance(job.roomId) === 0) return 'policy-deferred';
 
     const overlapEventIdSet = new Set(overlapEventIds);
-    if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
+    if (!running()) return 'policy-deferred';
     if (!(await options.canSavePage(job.roomId))) return 'policy-deferred';
-    if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
+    if (!running()) return 'policy-deferred';
     const cursorKey = JSON.stringify([generation, fromToken]);
     if (visited.has(cursorKey)) return 'continuation-deferred';
     visited.add(cursorKey);
@@ -139,6 +142,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     if (!reservation) return 'policy-deferred';
     let committedCount = 0;
     try {
+      const observed = await captureRecallObservation(sessionId, mx, room);
+      if (!running() || !observed.current()) return 'policy-deferred';
       let response;
       try {
         response = await mx.createMessagesRequest(
@@ -151,8 +156,11 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         // Keep intent for the next connection/focus change, without looping.
         return 'continuation-deferred';
       }
-      if (signal.aborted) return 'policy-deferred';
-      const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk) ? response.chunk : [];
+      if (!running() || !(await observed.settle()) || !running()) return 'policy-deferred';
+      // The cache mapper stamps the room ID, so reject explicitly foreign events first.
+      const chunk: Partial<IEvent>[] = Array.isArray(response?.chunk)
+        ? response.chunk.filter((event: Partial<IEvent>) => !isOtherRoomEvent(event, room.roomId))
+        : [];
       const overlapsCachedTail = chunk.some(
         (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
       );
@@ -168,6 +176,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             beforeTokenForEarliest: response.end ?? null,
             writeLease,
             roomTailLoaded: true,
+            recallObservation: observed.forEvents(chunk) ?? null,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
           onCommitted(page?.events);
@@ -175,9 +184,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
           return 'continuation-deferred';
         }
         committedCount = chunk.length;
-        if (signal.aborted || stopped) return 'policy-deferred';
       }
-      if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
+      if (!running() || !observed.current()) return 'policy-deferred';
       // Only committed overlap or exhaustion proves continuity.
       if (overlapsCachedTail || !response.end) {
         const cleared = await clearRoomTailDiscontinuity(sessionId, job.roomId, generation).catch(

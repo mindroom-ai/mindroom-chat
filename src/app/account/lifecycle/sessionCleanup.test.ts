@@ -48,6 +48,7 @@ import {
 import {
   SESSION_STORE_KEY,
   createSessionId,
+  getSessionScopedStorageKey,
   putSession,
   removeSession,
 } from '../../matrix/session/sessions';
@@ -68,6 +69,23 @@ import {
   deleteSessionCaches,
   getSessionIndexedDbNames,
 } from './sessionCleanup';
+
+const recallFeature = vi.hoisted(() => ({ loaded: false }));
+vi.mock('../../search/recallSettings', () => {
+  recallFeature.loaded = true;
+  return { clearRecallSettings: vi.fn() };
+});
+
+it('clears just the departing recall settings without loading the search feature', () => {
+  const values = stubLocalStorage();
+  const key = (session: string) => getSessionScopedStorageKey(session, 'history-search-v1');
+  values.set(key('departing'), '{"mode":"keywords"}');
+  values.set(key('remaining'), '{"mode":"keywords"}');
+  clearSessionUiState('departing');
+  expect(recallFeature.loaded).toBe(false);
+  expect(values.get(key('departing'))).toBeUndefined();
+  expect(values.get(key('remaining'))).toBe('{"mode":"keywords"}');
+});
 
 vi.mock('../../matrix/protocol/longText', () => ({
   clearLongTextHydrationCache: vi.fn(),

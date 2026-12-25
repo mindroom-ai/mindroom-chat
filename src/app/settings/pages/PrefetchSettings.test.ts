@@ -126,11 +126,10 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
 
     let renderer: ReactTestRenderer | undefined;
     act(() => {
-      renderer = create(React.createElement(PrefetchSettings, { className: 'settings-card' }));
+      renderer = create(React.createElement(PrefetchSettings));
     });
 
-    // One SequenceCard renders as `<section className="settings-card">`.
-    expect(renderer!.root.findByType('section').props.className).toBe('settings-card');
+    expect(renderer!.root.findAllByType('section')).toHaveLength(1);
     expect(renderer!.root.findByProps({ 'data-title': 'Prefetch scope' })).toBeDefined();
     expect(
       renderer!.root.findByProps({

@@ -284,13 +284,17 @@ export const loadCachedEventsAcrossRoomScopes = async (
   roomId: string,
   eventIds: readonly string[],
   lane: 'interactive' | 'background',
-  roomScopeIds?: Set<string>
+  roomScopeIds?: Set<string>,
+  requireCache = false
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
   if (!uniqueIds.length) return loaded;
-  const db = await openCacheStore(sessionId);
-  if (!db) return loaded;
+  const db = await openCacheStore(sessionId, !requireCache);
+  if (!db) {
+    if (requireCache) throw new Error('History cache unavailable');
+    return loaded;
+  }
   const reads: Promise<void>[] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
@@ -361,18 +365,23 @@ export const loadRoomOfflineEventBatch = async (
   sessionId: string,
   roomId: string,
   afterEventId?: string,
-  limit = 200
+  limit = 200,
+  requireCache = false
 ): Promise<{
   events: Partial<IEvent>[];
   roomScopeIds: ReadonlySet<string>;
   nextEventId?: string;
 }> => {
   const roomScopeIds = new Set<string>();
-  const db = await openCacheStore(sessionId);
-  if (!db) return { events: [], roomScopeIds };
+  const db = await openCacheStore(sessionId, !requireCache);
+  if (!db) {
+    if (requireCache) throw new Error('History cache unavailable');
+    return { events: [], roomScopeIds };
+  }
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(EVENTS_STORE, 'readonly');
     const events = new Map<string, Partial<IEvent>>();
+    let nextEventId: string | undefined;
     const request = transaction
       .objectStore(EVENTS_STORE)
       .index(EVENTS_BY_ROOM_EVENT_INDEX)
@@ -381,21 +390,14 @@ export const loadRoomOfflineEventBatch = async (
       );
     request.onsuccess = () => {
       const cursor = request.result;
-      if (!cursor) {
-        resolve({ events: [...events.values()], roomScopeIds });
-        return;
-      }
+      if (!cursor) return;
       const row = cursor.value as CachedEventRecord;
       if (isOtherRoomEvent(row.rawEvent, roomId)) {
         cursor.continue();
         return;
       }
       if (!events.has(row.eventId) && events.size >= limit) {
-        resolve({
-          events: [...events.values()],
-          roomScopeIds,
-          nextEventId: [...events.keys()].at(-1),
-        });
+        nextEventId = [...events.keys()].at(-1);
         return;
       }
       if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
@@ -403,5 +405,12 @@ export const loadRoomOfflineEventBatch = async (
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('History read aborted'));
+    transaction.oncomplete = () =>
+      resolve({
+        events: [...events.values()],
+        roomScopeIds,
+        ...(nextEventId && { nextEventId }),
+      });
   });
 };

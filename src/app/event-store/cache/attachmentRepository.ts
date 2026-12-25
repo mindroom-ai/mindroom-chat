@@ -18,6 +18,7 @@ import { loadCachedScaledPicture, putCachedScaledPicture } from './db/cacheStore
 
 import {
   parseLongTextJsonSidecar,
+  readLongTextSidecarContent,
   getCachedLongTextContent,
   hydrateLongTextSource,
   type LongTextSource,
@@ -33,6 +34,7 @@ import {
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
 import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
+import { notifyHistoryCacheChange } from './historyCacheChanges';
 
 export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent };
 
@@ -276,7 +278,7 @@ export const downloadCachedAttachment = async (
       (!options.essential || metadata.essential) &&
       (!options.roomId || hasCachedReference(metadata, options));
     if (options.roomId && options.eventId && !satisfied) {
-      await awaitWithSignal(
+      const status = await awaitWithSignal(
         putCachedAttachment(
           sessionId,
           { bytes: raw.bytes, mimeType: raw.mimeType, mxcUri: source.mxcUri },
@@ -285,6 +287,8 @@ export const downloadCachedAttachment = async (
         options.signal
       );
       if (options.signal?.aborted) throw abortError();
+      if (status === 'committed' && source.isV2ContentJson)
+        notifyHistoryCacheChange(sessionId, { roomId: options.roomId, ids: [options.eventId] });
       if (!options.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);
     }
     return consumerBlob;
@@ -404,6 +408,20 @@ export const prefetchEventAttachments = async (
         }
       }
     }
+  }
+};
+
+/** Read an already-downloaded body for this exact event revision without a network fallback. */
+export const readDownloadedLongText = async (sessionId: string, source: LongTextSource) => {
+  const { owner, mxcUri } = source;
+  if (!owner || !hasCachedReference(await getCachedAttachmentMetadata(sessionId, mxcUri), owner))
+    return undefined;
+  const raw = await loadCachedAttachment(sessionId, mxcUri);
+  if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES) return undefined;
+  try {
+    return readLongTextSidecarContent(await (await toConsumerBlob(raw, source)).text());
+  } catch {
+    return undefined;
   }
 };
 

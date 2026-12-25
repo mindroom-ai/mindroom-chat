@@ -10,12 +10,14 @@ import type { ParseKeys } from 'i18next';
 type TranslationKey = ParseKeys;
 
 /** Where a setting's value is stored, so where a change applies. */
-export type SettingScope = 'device' | 'account' | 'room-personal' | 'room-shared';
+export type SettingScope =
+  'device' | 'account' | 'account-device' | 'room-personal' | 'room-shared';
 
 /** The label each scope shows next to its settings. */
 export const SETTING_SCOPE_LABEL_KEYS = {
   device: 'featureUi.settings.scope.device',
   account: 'featureUi.settings.scope.account',
+  'account-device': 'featureUi.settings.scope.accountDevice',
   'room-personal': 'featureUi.settings.scope.roomPersonal',
   'room-shared': 'featureUi.settings.scope.roomShared',
 } as const satisfies Record<SettingScope, TranslationKey>;
@@ -894,6 +896,13 @@ export const SETTINGS = [
     hidden: (context) => !context.localMindroom,
   },
   // System
+  {
+    id: 'recall',
+    page: 'storage',
+    labelKey: 'recall.title',
+    descriptionKey: 'recall.description',
+    scope: 'account-device',
+  },
   {
     id: 'prefetchScope',
     page: 'storage',

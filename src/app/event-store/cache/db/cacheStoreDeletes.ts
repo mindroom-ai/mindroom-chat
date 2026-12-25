@@ -1,4 +1,6 @@
 import { countCacheProbe } from '../cacheProbe';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { purgeRecallVectors } from './cacheStoreRecall';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { enqueueCacheWork } from './cacheScheduler';
 import {
@@ -118,6 +120,7 @@ const runRoomDeleteBatchTxn = (
       ledger
     );
     const scopesByEventId = new Map<string, Set<string>>();
+    const historyChanges = new Set(removedIds);
     const deleteScopedKeys = () => {
       let pendingReads = scopedKeys.size;
       if (!pendingReads) {
@@ -131,6 +134,7 @@ const runRoomDeleteBatchTxn = (
           const previous = request.result as CachedEventRecord | undefined;
           if (previous) {
             ledger.noteDelete(previous);
+            historyChanges.add(previous.eventId);
             eventStore.delete(key);
           }
           if (--pendingReads === 0) ledger.finalize(ledgerStore);
@@ -165,7 +169,12 @@ const runRoomDeleteBatchTxn = (
         };
       });
     });
-    transaction.oncomplete = () => resolve(scopesByEventId);
+    transaction.oncomplete = () => {
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
+      if (historyChanges.size)
+        void purgeRecallVectors(sessionId, roomId, [...historyChanges]).catch(() => undefined);
+      resolve(scopesByEventId);
+    };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });

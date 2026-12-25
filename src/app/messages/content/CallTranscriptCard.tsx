@@ -17,6 +17,7 @@ import {
   callTranscriptSpeakersTrusted,
   clipTurnText,
   groupCallTranscriptTurns,
+  hasCallTranscriptNotes,
   speakerMemberships,
   type CallTranscript,
   type CallTranscriptGroup,
@@ -280,12 +281,12 @@ export function CallTranscriptCard({
   const turnsId = useId();
   const toggleLabelId = useId();
   const toggleCountId = useId();
-  const { durationSeconds, turns, callId, summaryOnly, moreTurns } = transcript;
+  const { durationSeconds, turns, callId, moreTurns } = transcript;
   const externalTitle = useExternalCallTitle(transcript);
   // A call between people: the message's body is its notes, not the transcript again; without a
   // notes model it is only the summary the row already gives.
   const peopleCall = callId !== undefined;
-  const withNotes = peopleCall && !summaryOnly;
+  const withNotes = hasCallTranscriptNotes(transcript);
   const [open, setOpen] = useState(
     () =>
       !!highlightRegex &&

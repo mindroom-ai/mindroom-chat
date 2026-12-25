@@ -1,0 +1,369 @@
+import type { IEvent } from 'matrix-js-sdk';
+import { isCacheWritable } from './cacheHealth';
+import { isRecord } from '../../lib/isRecord';
+import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
+import {
+  isCacheStoreWriteLeaseCurrent,
+  openCacheStore,
+  type CacheStoreWriteLease,
+} from './db/cacheStoreDb';
+import {
+  accessForGeneration,
+  RECALL_ACCESS_SCOPE,
+  recallReceiptScope,
+} from './db/cacheStoreRecallAccess';
+import { enqueueCacheWork } from './db/cacheScheduler';
+import { requestResult } from './db/cacheStorePages';
+import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
+import { isEncryptedRoom } from './db/cacheStoreEncryption';
+import { maybeScheduleEvictionCheck } from './db/cacheEviction';
+import { adjustRecallBytes } from './db/cacheStoreLedger';
+import {
+  RECALL_VECTORS_STORE,
+  META_STORE,
+  EMBEDDED_EVENTS_STORE,
+  EMBED_REPLACEMENT,
+  EVENTS_STORE,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  ROOM_LEDGER_STORE,
+  buildMetaKey,
+  buildRedactedRelationMetaKey,
+  type CachedMetaRecord,
+  type CachedEventRecord,
+} from './db/cacheStoreSchema';
+
+import {
+  openRecallVectorStore,
+  enqueueRecallVectorWork,
+  recallVectorCost,
+  recallVectorRoomRange,
+  type CachedRecallVector,
+} from './db/cacheStoreRecall';
+import {
+  setHistoryCacheChangePublisher,
+  type HistoryCacheChange,
+  type HistoryCacheChangeListener,
+} from './historyCacheChanges';
+
+const listeners = new Map<string, Set<HistoryCacheChangeListener>>();
+let channel: BroadcastChannel | undefined;
+const deliver = (sessionId: string, change: HistoryCacheChange) =>
+  listeners.get(sessionId)?.forEach((listener) => {
+    try {
+      listener(change);
+    } catch {
+      /* Optional readers cannot interrupt the committed write. */
+    }
+  });
+
+export const subscribeHistoryCacheChanges = (
+  sessionId: string,
+  listener: HistoryCacheChangeListener
+) => {
+  const group = listeners.get(sessionId) ?? new Set();
+  group.add(listener);
+  listeners.set(sessionId, group);
+  const safeIds = (value: unknown) =>
+    Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : undefined;
+  if (!channel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel('mindroom-cache-history');
+    } catch {
+      /* Local reads remain available. */
+    }
+    if (channel)
+      channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (
+          isRecord(data) &&
+          typeof data.sessionId === 'string' &&
+          typeof data.roomId === 'string' &&
+          (data.ids === null ||
+            (Array.isArray(data.ids) && data.ids.every((id) => typeof id === 'string')))
+        )
+          deliver(data.sessionId, {
+            roomId: data.roomId,
+            ids: data.ids,
+            removed: safeIds(data.removed),
+            accessChanged: data.accessChanged === true,
+            coverageChanged: data.coverageChanged === true,
+          });
+      };
+  }
+  return () => {
+    group.delete(listener);
+    if (!group.size) listeners.delete(sessionId);
+    if (!listeners.size) {
+      channel?.close();
+      channel = undefined;
+    }
+  };
+};
+
+setHistoryCacheChangePublisher((message) => {
+  deliver(message.sessionId, message);
+  if (!channel) return false;
+  channel.postMessage(message);
+  return true;
+});
+
+export type { CachedRecallVector };
+
+export const enqueueRecallHistoryScan = <T>(sessionId: string, read: () => Promise<T>) =>
+  enqueueCacheWork(sessionId, 'background', read);
+
+async function readRecallReceipts(
+  meta: IDBObjectStore,
+  roomId: string,
+  generation: string,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const [access, observed] = await Promise.all([
+    requestResult<CachedMetaRecord | undefined>(
+      meta.get(buildMetaKey(roomId, RECALL_ACCESS_SCOPE))
+    ),
+    Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const row = await requestResult<CachedMetaRecord | undefined>(
+          meta.get(buildMetaKey(roomId, recallReceiptScope(id)))
+        );
+        return row?.recallGeneration === generation ? id : undefined;
+      })
+    ),
+  ]);
+  if (!accessForGeneration(access, generation)) return new Set();
+  return new Set(observed.filter((id): id is string => id !== undefined));
+}
+
+/** Read independent tombstones and any required receipts in the same snapshot. */
+export async function readExactRecallEvidence(
+  sessionId: string,
+  roomId: string,
+  ids: readonly string[],
+  generation?: string | null
+) {
+  if (!ids.length) return { admitted: new Set<string>(), redacted: new Set<string>() };
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const [admitted, redacted] = await Promise.all([
+    generation ? readRecallReceipts(meta, roomId, generation, ids) : new Set<string>(),
+    new Promise<ReadonlySet<string>>((resolve, reject) =>
+      loadKnownRedactedRelationEventIds(meta, roomId, new Set(ids), new Set(), resolve, reject)
+    ),
+  ]);
+  return {
+    admitted: redacted.size ? new Set([...admitted].filter((id) => !redacted.has(id))) : admitted,
+    redacted,
+  };
+}
+
+/** Only this target's candidate keys, newest first. The rows still need validation. */
+export async function* readRecallReplacementPages(sessionId: string, roomId: string, id: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) throw new Error('History cache unavailable');
+  const prefix = [roomId, id, EMBED_REPLACEMENT];
+  let before: IDBValidKey = [...prefix, []];
+  while (true) {
+    const page: [string, string, number, number, string][] = [];
+    // eslint-disable-next-line no-await-in-loop
+    await enqueueCacheWork(
+      sessionId,
+      'interactive',
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction(EMBEDDED_EVENTS_STORE);
+          const request = transaction
+            .objectStore(EMBEDDED_EVENTS_STORE)
+            .openKeyCursor(IDBKeyRange.bound(prefix, before, true, true), 'prev');
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor || page.length === 32) return;
+            page.push(cursor.key as (typeof page)[number]);
+            cursor.continue();
+          };
+          transaction.oncomplete = () => resolve();
+          transaction.onabort = () =>
+            reject(transaction.error ?? new Error('History read aborted'));
+        })
+    );
+    if (page.length) yield page;
+    if (page.length < 32) return;
+    before = page[page.length - 1]!;
+  }
+}
+
+/** Transient proof of an input's committed revision. Never written to the vector store. */
+export const recallRawEvidence = (raw: Partial<IEvent> | undefined) => {
+  if (!raw || raw.type !== 'm.room.message' || raw.unsigned?.redacted_because) return undefined;
+  const { replacement } = describeRawEventRevision(raw);
+  const bundled = raw.unsigned?.['m.relations']?.['m.replace'] as Partial<IEvent> | undefined;
+  if (bundled?.type === 'm.room.encrypted') return undefined;
+  return JSON.stringify([
+    raw.sender,
+    raw.origin_server_ts,
+    raw.content,
+    replacement,
+    bundled?.content,
+  ]);
+};
+
+/** Ranking pages by room; indexing can check exact passage keys in one bounded transaction. */
+export async function readRecallVectorBlock(
+  sessionId: string,
+  requested: string | readonly (readonly [roomId: string, key: string])[],
+  after?: string
+) {
+  const db = await openRecallVectorStore(sessionId);
+  return enqueueRecallVectorWork(
+    sessionId,
+    () => readRecallVectorBlockTxn(db, requested, after),
+    typeof requested === 'string' ? 'interactive' : 'background'
+  );
+}
+
+const readRecallVectorBlockTxn = (
+  db: IDBDatabase,
+  requested: string | readonly (readonly [roomId: string, key: string])[],
+  after?: string
+) =>
+  new Promise<{ rows: CachedRecallVector[]; next?: string }>((resolve, reject) => {
+    const transaction = db.transaction(RECALL_VECTORS_STORE);
+    const store = transaction.objectStore(RECALL_VECTORS_STORE);
+    const rows: CachedRecallVector[] = [];
+    let bytes = 0;
+    let next: string | undefined;
+    const rowValue = (value: CachedRecallVector & { sources?: string[][] }) => {
+      const { sources: _sources, ...row } = value;
+      return row;
+    };
+    transaction.oncomplete = () => resolve({ rows, next });
+    transaction.onabort = () => reject(transaction.error);
+    if (typeof requested !== 'string') {
+      for (const key of requested) {
+        const get = store.get([...key]);
+        get.onsuccess = () => {
+          if (get.result) rows.push(rowValue(get.result));
+        };
+      }
+      return;
+    }
+    const cursorRequest = store.openCursor(recallVectorRoomRange(requested, after));
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      const row = rowValue(cursor.value);
+      bytes += recallVectorCost(row);
+      if (rows.length && (rows.length >= 4000 || bytes > 4 * 1024 * 1024)) {
+        next = rows.at(-1)?.key;
+        return;
+      }
+      rows.push(row);
+      cursor.continue();
+    };
+  });
+
+export async function writeRecallVectors(
+  sessionId: string,
+  roomId: string,
+  lease: CacheStoreWriteLease,
+  evidence: ReadonlyMap<string, string>,
+  rows: CachedRecallVector[],
+  authorize: () => boolean
+) {
+  const current = () =>
+    isCacheWritable() &&
+    authorize() &&
+    isCacheStoreWriteLeaseCurrent(lease) &&
+    !isEncryptedRoom(sessionId, roomId);
+  if (
+    !rows.length ||
+    !evidence.size ||
+    lease.sessionId !== sessionId ||
+    lease.roomId !== roomId ||
+    !current() ||
+    rows.some((row) => row.roomId !== roomId)
+  )
+    return false;
+  const db = await openRecallVectorStore(sessionId);
+  const changed = await enqueueRecallVectorWork(sessionId, () =>
+    current() ? writeRecallVectorsTxn(db, roomId, evidence, rows, current) : Promise.resolve(false)
+  );
+  if (changed) maybeScheduleEvictionCheck(sessionId);
+  return changed;
+}
+
+const writeRecallVectorsTxn = (
+  db: IDBDatabase,
+  roomId: string,
+  evidence: ReadonlyMap<string, string>,
+  rows: CachedRecallVector[],
+  current: () => boolean
+) =>
+  new Promise<boolean>((resolve, reject) => {
+    const transaction = db.transaction(
+      [RECALL_VECTORS_STORE, EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE],
+      'readwrite'
+    );
+    const store = transaction.objectStore(RECALL_VECTORS_STORE);
+    const meta = transaction.objectStore(META_STORE);
+    const events = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+    const requests = [...evidence].map(([id, proof]) => ({
+      proof,
+      copies: events.getAll([roomId, id]),
+      root: meta.get(buildMetaKey(roomId, id)),
+      removed: meta.getKey(buildRedactedRelationMetaKey(roomId, id)),
+    }));
+    let remaining = requests.length;
+    let accepted = false;
+    const verify = () => {
+      if (--remaining || !current()) return;
+      if (
+        !requests.every(({ proof, copies, root, removed }) => {
+          if (removed.result !== undefined) return false;
+          const raw = (copies.result as CachedEventRecord[]).reduce<Partial<IEvent> | undefined>(
+            (raw, copy) => mergeRawEventRevisions(raw, copy.rawEvent),
+            (root.result as CachedMetaRecord | undefined)?.rootEvent
+          );
+          const revision = describeRawEventRevision(raw ?? {});
+          if (revision.replacement) {
+            const removedEdit = meta.getKey(
+              buildRedactedRelationMetaKey(roomId, revision.replacement.eventId)
+            );
+            removedEdit.onsuccess = () => {
+              if (removedEdit.result !== undefined) transaction.abort();
+            };
+          }
+          return recallRawEvidence(raw) === proof;
+        })
+      )
+        return;
+      let waiting = rows.length;
+      let delta = 0;
+      for (const row of rows) {
+        const get = store.get([roomId, row.key]);
+        get.onsuccess = () => {
+          if (!current()) {
+            transaction.abort();
+            return;
+          }
+          const old = get.result as CachedRecallVector | undefined;
+          delta += recallVectorCost(row) - (old ? recallVectorCost(old) : 0);
+          store.put({ ...row, sources: row.sourceIds.map((id) => [roomId, id]) });
+          if (--waiting === 0) {
+            adjustRecallBytes(transaction, roomId, delta);
+            accepted = true;
+          }
+        };
+      }
+    };
+    // Requests are issued in order. Each final getKey follows the two reads it guards.
+    requests.forEach(({ removed }) => {
+      removed.onsuccess = verify;
+    });
+    transaction.oncomplete = () => resolve(accepted && current());
+    transaction.onabort = () => {
+      // An intentional stale-proof abort is not a failure of vector storage.
+      if (transaction.error) reject(transaction.error);
+      else resolve(false);
+    };
+  });

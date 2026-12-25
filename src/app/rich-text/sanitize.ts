@@ -89,6 +89,17 @@ const PASTE_MARKER_ATTRIBUTES = [
   'data-mindroom-paste-file',
 ];
 
+/** The renderer discards these elements together with their text. */
+export const nonTextTags = [
+  'style',
+  'script',
+  'textarea',
+  'option',
+  'noscript',
+  'iframe',
+  'mx-reply',
+];
+
 /**
  * What MindRoom messages need on top of the Matrix formatting tags: the agents' block tags
  * (`<think>`, `<plan>`, ...; rendered as collapsible blocks), Matrix math (`data-mx-maths`), and
@@ -348,7 +359,7 @@ const buildOptions = ({
       policy?.transformTags
     ),
     // Reply fallbacks (MSC2781) and executable or invisible content are dropped with their text.
-    nonTextTags: ['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'mx-reply'],
+    nonTextTags,
     // An image left without a source (`mxc://`, or what `imageSource` returned) is dropped.
     exclusiveFilter: (frame) => {
       // sanitize-html stores a renamed tag on frame.name and keeps the original on frame.tag.

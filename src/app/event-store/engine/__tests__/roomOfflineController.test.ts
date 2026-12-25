@@ -1,7 +1,9 @@
+import { filterRecallObservations } from '../../cache/db/__tests__/recallObservations';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { EventEmitter } from 'node:events';
 import {
+  KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
@@ -46,6 +48,7 @@ import {
   persistThreadEventCacheSnapshotCommitted,
 } from '../../cache/eventRepository';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
+import { bindRecallAccess, readRecallVerification } from '../../cache/db/cacheStoreRecallAccess';
 
 const roomId = '!opened:test';
 const raw = (id: string) => ({
@@ -86,10 +89,17 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
     getLastActiveTimestamp: () => 0,
   } as unknown as Room;
   const emitter = new EventEmitter();
+  const membership = new MatrixEvent({ event_id: '$join', origin_server_ts: 1 });
+  const join = () =>
+    Object.assign(room, {
+      getMyMembership: () => KnownMembership.Join,
+      getMember: () => ({ events: { member: membership } }),
+    });
   const mx = Object.assign(emitter, {
     getHomeserverUrl: () => 'https://test',
     getSafeUserId: () => '@alice:test',
-    getRoom: (id: string) => ({ ...room, roomId: id }),
+    getUserId: () => '@alice:test',
+    getRoom: (id: string) => (id === roomId ? room : { ...room, roomId: id }),
     getRooms: () => [room, { ...room, roomId: '!unopened:test' }],
     getSyncState: () => 'SYNCING',
     getEventMapper: () => (event: object) => new MatrixEvent(event),
@@ -127,6 +137,7 @@ const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
   };
   return {
     make,
+    join,
     request,
     mx,
     room,
@@ -157,6 +168,81 @@ it('new engine resumes committed history without fetching unopened rooms', async
   await vi.waitFor(() => expect(next.offline.getSnapshot(roomId).historyExhausted).toBe(true));
   expect(request.mock.calls.map((call) => call[1])).toEqual([null, 'older-1', 'older-1']);
   expect(request.mock.calls.every((call) => call[0] === roomId)).toBe(true);
+});
+
+it.each(['automatic', 'explicit', 'media-only'] as const)(
+  'ordinary %s work does not consume legacy search verification',
+  async (intent) => {
+    const f = fixture(vi.fn().mockResolvedValue({ chunk: [raw('$older')] }));
+    f.join();
+    const engine = f.make();
+    const { offline, sessionId } = engine;
+    const mediaOnly = intent === 'media-only';
+    await updateRoomOfflineProgress(sessionId, roomId, {
+      savedEvents: 250,
+      exhausted: mediaOnly,
+      nextToken: mediaOnly ? null : 'ordinary-older',
+    });
+    // The grant exists even when search is Off; its presence is not an intent to verify.
+    const generation = await bindRecallAccess(sessionId, f.mx, f.room);
+    if (intent === 'automatic') engine.noteRoomFocused(roomId);
+    else offline.download(roomId, { includeAllMedia: mediaOnly });
+    await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('ready'));
+    expect(f.request.mock.calls.map(([, from]) => from)).toEqual(
+      mediaOnly ? [] : ['ordinary-older']
+    );
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({
+      savedEvents: mediaOnly ? 250 : 251,
+      exhausted: true,
+      nextToken: null,
+    });
+    expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({});
+  }
+);
+
+it('verifies only the selected legacy room and retries from its own committed cursor', async () => {
+  const f = fixture(
+    vi
+      .fn()
+      .mockResolvedValueOnce({ chunk: [raw('$head')], end: 'verify-older' })
+      .mockRejectedValueOnce(new Error('retry later'))
+      .mockResolvedValue({ chunk: [raw('$old')] })
+  );
+  f.join();
+  const { offline, sessionId } = f.make();
+  const checkpoint = { opened: true, savedEvents: 250, nextToken: 'ordinary-older' };
+  await updateRoomOfflineProgress(sessionId, roomId, checkpoint);
+  const stop = offline.subscribe(roomId, () => undefined);
+  try {
+    await vi.waitFor(() => expect(offline.getSnapshot(roomId).verificationGeneration).toBeTruthy());
+    expect(f.request).not.toHaveBeenCalled();
+    offline.verifyHistory(roomId);
+    await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('error'));
+    const generation = await bindRecallAccess(sessionId, f.mx, f.room);
+    expect(
+      await filterRecallObservations(sessionId, roomId, generation, ['$head', '$old'])
+    ).toEqual(new Set(['$head']));
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(checkpoint);
+    offline.verifyHistory(roomId);
+    await vi.waitFor(() => expect(offline.getSnapshot(roomId).status).toBe('ready'));
+    expect(f.request.mock.calls.map(([room, from]) => [room, from])).toEqual([
+      [roomId, null],
+      [roomId, 'verify-older'],
+      [roomId, 'verify-older'],
+    ]);
+    expect(await readRoomOfflineProgress(sessionId, roomId)).toEqual(checkpoint);
+    expect(await readRecallVerification(sessionId, roomId, generation)).toEqual({
+      exhausted: true,
+    });
+    expect(
+      await filterRecallObservations(sessionId, roomId, generation, ['$head', '$old'])
+    ).toEqual(new Set(['$head', '$old']));
+    expect(offline.getSnapshot(roomId).verificationGeneration).toBeUndefined();
+    offline.verifyHistory(roomId);
+    expect(f.request).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
 });
 
 it('clear rejects pending event and cursor writes', async () => {

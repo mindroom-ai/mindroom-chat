@@ -146,7 +146,8 @@ const saveCacheScopes = async (
         // Release the slot so the marker can commit before this room batch retries.
         if (gapPending()) return Promise.resolve(null);
         const live = writes.filter(hasCurrentLease);
-        if (!room && !live.length && !chunk?.offlineProgressPatch) return Promise.resolve([]);
+        const hasCheckpoint = chunk?.offlineProgressPatch || chunk?.recallObservation;
+        if (!room && !live.length && !hasCheckpoint) return Promise.resolve([]);
         const owners = [
           ...(room?.attachmentOwners ?? []),
           ...live.flatMap((save) => save.attachmentOwners ?? []),
@@ -154,8 +155,8 @@ const saveCacheScopes = async (
         return withAttachmentWriteScope(db, roomId, owners, (scope) => {
           if (!writable()) return Promise.resolve(undefined);
           const ready = live.filter(hasCurrentLease);
-          return room || ready.length || chunk?.offlineProgressPatch
-            ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+          return room || ready.length || hasCheckpoint
+            ? runSaveRoomAndThreadBatchTxn(db, sessionId, roomId, room, ready, scope, chunk)
             : Promise.resolve([]);
         });
       });
@@ -190,6 +191,7 @@ export const saveRoomChunkToCacheCommitted = async ({
   threadSaves = [],
   writeLease,
   offlineProgressPatch,
+  recallObservation,
   skipEvictionCheck,
 }: ChunkProgress & {
   sessionId: string;
@@ -206,6 +208,7 @@ export const saveRoomChunkToCacheCommitted = async ({
       return saveCacheScopes(sessionId, roomId, roomSave, entries, {
         writeLease,
         offlineProgressPatch,
+        recallObservation,
         skipEvictionCheck,
       });
     });

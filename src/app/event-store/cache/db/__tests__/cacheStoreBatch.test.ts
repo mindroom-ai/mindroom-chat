@@ -44,6 +44,8 @@ import {
   updateRoomOfflineProgress,
 } from '../cacheStoreMeta';
 import { putLegacyRows } from './legacyRows';
+import { readRecallVectorBlock } from '../../recallRepository';
+import { RECALL_VECTORS_STORE } from '../cacheStoreSchema';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 
 const SESSION_ID = 'cache-batch-session';
@@ -512,6 +514,7 @@ describe('room delete batching', () => {
     const kept = rawEvent('$kept', 2);
     await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$shared', 1), kept]);
     await save('$root', '$shared', 1);
+    await readRecallVectorBlock(SESSION_ID, ROOM_ID); // Drain cleanup from setup writes.
     const db = (await openCacheStore(SESSION_ID))!;
     const transactions = vi.spyOn(db, 'transaction');
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
@@ -521,8 +524,12 @@ describe('room delete batching', () => {
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
     ]);
-    expect(transactions.mock.calls).toEqual([
+    // The reader waits for the optional post-commit purge before opening its own transaction.
+    expect((await readRecallVectorBlock(SESSION_ID, ROOM_ID)).rows).toEqual([]);
+    expect(transactions.mock.calls.map(([stores, mode = 'readonly']) => [stores, mode])).toEqual([
       [[EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite'],
+      [RECALL_VECTORS_STORE, 'readonly'], // Purge existence check, with no vectors to delete.
+      [RECALL_VECTORS_STORE, 'readonly'], // The reader above.
     ]);
     expect(
       gets.mock.contexts.filter((store) => (store as IDBObjectStore).name === ROOM_LEDGER_STORE)
@@ -622,7 +629,10 @@ describe('room chunk batching', () => {
       Array.from({ length: 2 }, () => [[EVENTS_STORE, META_STORE], 'readonly'])
     );
     expect(paged).toEqual(
-      new Map([...roomEvents.map((event) => [event.event_id, event] as const), ...loaded])
+      new Map<string, Partial<IEvent>>([
+        ...roomEvents.map((event): [string, Partial<IEvent>] => [event.event_id, event]),
+        ...loaded,
+      ])
     );
   });
 

@@ -36,6 +36,13 @@ const WEB: SettingsContext = {
 const translated = (key: string | undefined) => !!key && translateFromEn(key) !== key;
 
 describe('settings registry', () => {
+  it('does not describe downloaded history approval as synced across devices', () => {
+    const scope = SETTINGS.find(({ id }) => id === 'recall')?.scope;
+    expect(scope && translateFromEn(SETTING_SCOPE_LABEL_KEYS[scope])).toBe(
+      'Your account on this device'
+    );
+  });
+
   it('names every page, group and setting once', () => {
     const pageIds = SETTINGS_PAGES.map((page) => page.id);
     const settingIds = SETTINGS.map((setting) => setting.id);
