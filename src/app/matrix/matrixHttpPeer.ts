@@ -58,7 +58,7 @@ export const currentHttpPeer = async (
   (await isCurrentModelRuntime(mx, runtime)) &&
   candidates(mx, target).includes(runtime.userId);
 
-const waitForHttpReply = <T>(
+export const waitForHttpReply = <T>(
   mx: MatrixClient,
   eventType: string,
   parse: (value: unknown) => T | undefined,
@@ -127,7 +127,7 @@ const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
   return count;
 };
 
-const withinHelloWindow = async <T>(
+export const withinHelloWindow = async <T>(
   stop: AbortSignal,
   run: (signal: AbortSignal) => Promise<T>
 ) => {
@@ -235,19 +235,18 @@ export const discoverHttpPeer = async (
   }
 };
 
-/** Encrypt once; a homeserver's explicit rate limit is the only safe retransmit. */
-export const dispatchHttpRequest = async (
+export const encryptHttpToDevice = async (
   mx: MatrixClient,
-  { runtime, hello }: HttpPeer,
-  envelope: HttpRequest,
+  eventType: string,
+  runtime: ModelRuntime,
+  envelope: Record<string, unknown>,
   signal: AbortSignal,
-  checkPeer: () => Promise<void>,
-  markAmbiguous: (sent: boolean) => void
+  exactCurve = false
 ) => {
   const crypto = mx.getCrypto();
   if (!crypto) throw cannotReachPeer();
   const encrypted = await untilAborted(
-    crypto.encryptToDeviceMessages(HTTP_REQUEST_TYPE, [runtime], envelope),
+    crypto.encryptToDeviceMessages(eventType, [runtime], envelope),
     signal
   );
   const [chunk] = encrypted.batch;
@@ -259,9 +258,24 @@ export const dispatchHttpRequest = async (
     chunk.deviceId !== runtime.deviceId ||
     chunk.payload.algorithm !== 'm.olm.v1.curve25519-aes-sha2' ||
     !isRecord(chunk.payload.ciphertext) ||
-    !Object.hasOwn(chunk.payload.ciphertext, runtime.curveKey)
+    !Object.hasOwn(chunk.payload.ciphertext, runtime.curveKey) ||
+    (exactCurve && Object.keys(chunk.payload.ciphertext).length !== 1)
   )
     throw cannotReachPeer();
+  return chunk;
+};
+
+/** Encrypt once; only generic requests may retransmit on an explicit homeserver rate limit. */
+export const dispatchHttpRequest = async (
+  mx: MatrixClient,
+  { runtime, hello }: HttpPeer,
+  envelope: HttpRequest,
+  signal: AbortSignal,
+  checkPeer: () => Promise<void>,
+  markAmbiguous: (sent: boolean) => void,
+  once = false
+) => {
+  const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal, once);
   const txnId = mx.makeTxnId();
   const { response } = await waitForHttpReply(
     mx,
@@ -281,7 +295,7 @@ export const dispatchHttpRequest = async (
           await sending;
           return;
         } catch (error) {
-          const delay = toDeviceRateLimitDelay(error, attempt);
+          const delay = once ? undefined : toDeviceRateLimitDelay(error, attempt);
           if (delay === undefined) throw error;
           markAmbiguous(false);
           await abortableDelay(delay, signal);

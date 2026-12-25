@@ -47,7 +47,7 @@ const env = vi.hoisted(() => ({
   send: vi.fn(),
   clientSessions: vi.fn(),
 }));
-const mx = vi.hoisted(() => ({
+const matrixClientFixture = vi.hoisted(() => ({
   getUserId: () => env.viewer,
   getRoom: () => ({
     getMember: (userId: string) =>
@@ -59,12 +59,15 @@ const mx = vi.hoisted(() => ({
   }),
 }));
 
+let mx = matrixClientFixture;
+
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../computer/useAgentServers', () => ({
   useOpenIdBindingState: () =>
     env.binding === undefined ? 'pending' : env.binding ? 'bound' : 'unbound',
   useOpenIdBinding: () => env.binding,
   useRoomAgentServers: () => env.published,
+  roomAgentServers: () => env.published,
 }));
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
@@ -108,6 +111,7 @@ const setPersonalServer = (value: string | null, userId = env.viewer) =>
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mx = { ...matrixClientFixture };
   env.viewer = ALICE;
   env.binding = true;
   // By default the agent published nothing and the deployment names its server.
@@ -119,6 +123,7 @@ beforeEach(() => {
   env.clientSessions.mockReset();
   env.clientSessions.mockImplementation(() => ({
     send: env.send,
+    probe: async () => answer(200),
     abortPendingSignIn: () => undefined,
   }));
   host = document.createElement('div');
@@ -549,12 +554,19 @@ describe('SecretRequestCard', () => {
     await pressEnter();
 
     expect(env.send).toHaveBeenCalledTimes(1);
-    expect(env.send).toHaveBeenCalledWith(PATH, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret: 'ghp_secret' }),
-      redirect: 'error',
-    });
+    expect(env.send).toHaveBeenCalledWith(
+      PATH,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: 'ghp_secret' }),
+        redirect: 'error',
+        signal: expect.any(AbortSignal),
+      },
+      undefined,
+      expect.any(Function),
+      expect.objectContaining({ awaitingResponse: expect.any(Function) })
+    );
   });
 
   it('declines without a key', async () => {
@@ -563,12 +575,19 @@ describe('SecretRequestCard', () => {
 
     await act(async () => button('Decline')?.click());
 
-    expect(env.send).toHaveBeenCalledWith(PATH, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decline: true }),
-      redirect: 'error',
-    });
+    expect(env.send).toHaveBeenCalledWith(
+      PATH,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decline: true }),
+        redirect: 'error',
+        signal: expect.any(AbortSignal),
+      },
+      undefined,
+      expect.any(Function),
+      expect.objectContaining({ awaitingResponse: expect.any(Function) })
+    );
     await settle();
     expect(status()?.textContent).toBe('Declined, waiting for the agent');
   });
@@ -791,13 +810,14 @@ describe('SecretRequestCard', () => {
     });
   });
 
-  it('refuses a redirect, which would replay the key to another origin, and keeps the key', async () => {
+  it('refuses a redirect and waits for the agent without offering a retry', async () => {
     // As a browser does: `redirect: 'error'` fails the request on the 307; following it would
     // send the body to the other origin, which answers 204.
     const elsewhere = vi.fn(() => answer(204));
     const fetchStub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).endsWith('/api/client-sessions'))
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      if (String(url).endsWith('/health')) return answer(200);
       if (init?.redirect === 'error') throw new TypeError('Failed to fetch');
       return elsewhere();
     });
@@ -820,10 +840,12 @@ describe('SecretRequestCard', () => {
 
     expect(elsewhere).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't reach the server. Check your connection and try again."
+      "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
     );
     expect(chip()).toBe('Waiting for you');
-    expect(input()?.value).toBe('ghp_secret');
+    expect(input()?.value).toBe('');
+    await act(async () => button('Decline')?.click());
+    expect(fetchStub.mock.calls.filter(([url]) => String(url).endsWith(PATH))).toHaveLength(1);
   });
 
   it('keeps saying it waits for the agent after the deadline passes', async () => {
@@ -839,6 +861,17 @@ describe('SecretRequestCard', () => {
 
     expect(chip()).toBe('Saved');
     expect(status()?.textContent).toBe('Saved, waiting for the agent');
+  });
+
+  it('does not fold a pending card when the direct server does not have the route', async () => {
+    env.send.mockResolvedValue(answer(404, { detail: 'Not Found' }));
+    render();
+
+    await save();
+
+    expect(chip()).toBe('Waiting for you');
+    expect(input()?.value).toBe('ghp_secret');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('drops the key after a 404 and says the request is gone', async () => {

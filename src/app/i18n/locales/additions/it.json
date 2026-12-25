@@ -2115,6 +2115,8 @@
         "savedWaiting": "Salvata, in attesa dell’agente",
         "declinedWaiting": "Rifiutata, in attesa dell’agente",
         "noLongerActive": "Questa richiesta non è più attiva. Chiedi di nuovo all’agente.",
+        "outcomeUnknown": "Il server non ha confermato la tua risposta. Attendi che l’agente aggiorni questa scheda prima di riprovare.",
+        "tooLargeOffline": "Questa risposta è troppo grande per essere inviata tramite Matrix. Riconnettiti al tuo server MindRoom e riprova.",
         "unavailable": "L’inserimento delle chiavi non è disponibile su questo server.",
         "unavailableHint": "Per inserire chiavi qui, salva il tuo server MindRoom in Impostazioni → {{page}}.",
         "replaces": "Sostituisce la chiave salvata ora.",

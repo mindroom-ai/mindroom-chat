@@ -21,7 +21,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { formatLifetime } from '../lib/time';
 import {
   effectiveSecretRequestStatus,
-  secretRequestPath,
   type ProposedService,
   type ProposedServiceAuth,
   type SecretKeep,
@@ -31,7 +30,11 @@ import {
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
-import { clientSessions, MindroomServerError } from '../computer/clientSessions';
+import { MindroomServerError } from '../lib/mindroomRequestError';
+import {
+  isSecretAnswerUnconfirmed,
+  sendSecretRequestAnswer,
+} from '../computer/sendSecretRequestAnswer';
 import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
 import { KitButton } from '../ui/kit/Button';
@@ -129,7 +132,7 @@ function SecretRequestAnswer({
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
   const openSettings = useSetAtom(settingsModalAtom);
-  const { apiUrl, pending } = useAgentMindroomServer(mx, roomId, agentUserId);
+  const { apiUrl, pending, isCurrentOrigin } = useAgentMindroomServer(mx, roomId, agentUserId);
   const unavailable = !pending && !apiUrl;
   const temporary = request.kind === 'temporary' ? request : undefined;
   // A new service this client cannot show is never saved here, but the person can still decline.
@@ -143,7 +146,16 @@ function SecretRequestAnswer({
   useReportUnsavedAnswer(!unavailable && !declineOnly && hasKey);
   const [visible, setVisible] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [uncertain, setUncertain] = useState(() =>
+    isSecretAnswerUnconfirmed(mx, roomId, request.requestId)
+  );
+  const attempt = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(
+    () => () => attempt.current?.abort(),
+    [mx, roomId, agentUserId, request.requestId, apiUrl]
+  );
+  const [feedback, setError] = useState<string>();
+  const error = uncertain ? t('mindroomUi.messages.secretRequestCard.outcomeUnknown') : feedback;
   const errorId = useId();
   const area = useRef<HTMLDivElement>(null);
   // A second press before the first answer arrives sends nothing, on a busy button too.
@@ -213,7 +225,7 @@ function SecretRequestAnswer({
     const secret = field.current?.value ?? '';
     const byPointer = pointerPress.current;
     pointerPress.current = false;
-    if (pending || !apiUrl || sendingRef.current) return;
+    if (pending || !apiUrl || sendingRef.current || uncertain) return;
     if (!decline && secret.trim() === '') return;
     sendingRef.current = true;
     keyboardAnswer.current = !byPointer;
@@ -221,24 +233,26 @@ function SecretRequestAnswer({
     setSending(true);
     setError(undefined);
     try {
-      const response = await clientSessions(mx, apiUrl).send(
-        secretRequestPath(roomId, request.requestId),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            // Only a temporary secret has a keep to choose.
-            decline ? { decline: true } : keep ? { secret, keep } : { secret }
-          ),
-          // A redirect would replay the body, the key, to wherever it points; it fails instead,
-          // as a request with no answer does, and the key stays for a retry.
-          redirect: 'error',
-        }
+      const stop = new AbortController();
+      attempt.current = stop;
+      const response = await sendSecretRequestAnswer(
+        mx,
+        apiUrl,
+        roomId,
+        agentUserId,
+        request,
+        // Only a temporary secret has a keep to choose.
+        JSON.stringify(decline ? { decline: true } : keep ? { secret, keep } : { secret }),
+        () => isCurrentOrigin(apiUrl),
+        stop.signal
       );
-      if (response.ok || response.status === 404) {
+      const inactive =
+        response.status === 404 &&
+        (await readDetail(response)) === 'This request is no longer active.';
+      if (response.status === 204 || inactive) {
         answered = true;
         if (field.current) field.current.value = '';
-        onAnswer(response.status === 404 ? 'inactive' : decline ? 'declined' : 'saved');
+        onAnswer(inactive ? 'inactive' : decline ? 'declined' : 'saved');
         return;
       }
       const detail =
@@ -247,14 +261,22 @@ function SecretRequestAnswer({
         detail ?? t(response.status >= 500 ? 'errors.serverProblem' : 'errors.serverRefused')
       );
     } catch (caught) {
-      // No answer may come next time; a refused sign-in (a homeserver that does not bind tokens
-      // to this server, or a server that does not take them) will not.
-      setError(
-        caught instanceof MindroomServerError && caught.status === 0
-          ? t('errors.noConnection')
-          : t('mindroomUi.messages.secretRequestCard.unavailable')
-      );
+      if (caught instanceof MindroomServerError && caught.outcomeUnknown) {
+        if (field.current) field.current.value = '';
+        setHasKey(false);
+        setVisible(false);
+        setUncertain(true);
+      } else {
+        setError(
+          caught instanceof MindroomServerError && caught.status === 413
+            ? t('mindroomUi.messages.secretRequestCard.tooLargeOffline')
+            : caught instanceof MindroomServerError && caught.status === 0
+              ? t('errors.noConnection')
+              : t('mindroomUi.messages.secretRequestCard.unavailable')
+        );
+      }
     } finally {
+      attempt.current = undefined;
       sendingRef.current = false;
       // The form stays for a retry; nothing is on its way any more.
       if (!answered) keyboardAnswer.current = false;
@@ -372,6 +394,7 @@ function SecretRequestAnswer({
                   ? t('mindroomUi.messages.secretRequestCard.temporary.placeholder')
                   : t('mindroomUi.messages.secretRequestCard.placeholder'))
               }
+              readOnly={uncertain}
               onChange={(event) => setHasKey(event.currentTarget.value.trim() !== '')}
               // Not a sign-in field: browsers and password managers neither fill nor save it.
               autoComplete="off"
@@ -403,7 +426,7 @@ function SecretRequestAnswer({
             tone="critical"
             className={css.Busy}
             disabled={!ready}
-            aria-disabled={sending || undefined}
+            aria-disabled={sending || uncertain || undefined}
             aria-describedby={declineOnly && error ? errorId : undefined}
             onClick={(event) => {
               notePress(event);
@@ -419,8 +442,8 @@ function SecretRequestAnswer({
               // Busy, not disabled, while the answer is on its way: a disabled button would drop its
               // keyboard focus to the page.
               className={css.Busy}
-              disabled={!ready || !hasKey}
-              aria-disabled={sending || undefined}
+              disabled={!ready || (!hasKey && !uncertain)}
+              aria-disabled={sending || uncertain || undefined}
               onClick={notePress}
             >
               {saveLabel}
@@ -782,6 +805,7 @@ export function SecretRequestCard({
       )}
       {formShown && (
         <SecretRequestAnswer
+          key={request.requestId}
           request={request}
           roomId={roomId}
           agentUserId={agentUserId}

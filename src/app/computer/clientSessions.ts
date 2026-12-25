@@ -246,7 +246,8 @@ export class ClientSessions {
     path: string,
     init: RequestInit = {},
     onSignInFailure?: () => void,
-    authorize?: DispatchAuthority
+    authorize?: DispatchAuthority,
+    policy?: { retryUnauthorized?: boolean; awaitingResponse?: (waiting: boolean) => void }
   ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
@@ -263,6 +264,7 @@ export class ClientSessions {
       assertDispatchAuthorized(authorize);
       let response: Response;
       try {
+        policy?.awaitingResponse?.(true);
         response = await this.fetch(url, {
           ...init,
           ...(authorize ? { redirect: 'error' } : {}),
@@ -272,8 +274,10 @@ export class ClientSessions {
         if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
         throw error;
       }
+      policy?.awaitingResponse?.(false);
       if (response.status !== 401 || attempt > 0) return response;
       this.forget(session);
+      if (policy?.retryUnauthorized === false) return response;
     }
   }
 

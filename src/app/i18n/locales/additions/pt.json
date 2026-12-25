@@ -2115,6 +2115,8 @@
         "savedWaiting": "Guardada, a aguardar o agente",
         "declinedWaiting": "Recusada, a aguardar o agente",
         "noLongerActive": "Este pedido já não está ativo. Peça novamente ao agente.",
+        "outcomeUnknown": "O servidor não confirmou a sua resposta. Aguarde até o agente atualizar este cartão antes de tentar novamente.",
+        "tooLargeOffline": "Esta resposta é demasiado grande para ser enviada por Matrix. Volte a ligar-se ao seu servidor MindRoom e tente novamente.",
         "unavailable": "Não é possível introduzir chaves neste servidor.",
         "unavailableHint": "Para introduzir chaves aqui, guarde o seu servidor MindRoom em Definições → {{page}}.",
         "replaces": "Substitui a chave guardada agora.",

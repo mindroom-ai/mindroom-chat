@@ -343,7 +343,7 @@ test('the requester saves a key to the MindRoom server only, and another member 
   await otherContext.close();
 });
 
-test('a redirect from the MindRoom server sends the key nowhere else, and the key stays for a retry', async ({
+test('a redirect sends the key nowhere else and the card waits for the agent', async ({
   context,
   page,
 }) => {
@@ -377,11 +377,12 @@ test('a redirect from the MindRoom server sends the key nowhere else, and the ke
   await card.getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect(card.getByRole('alert')).toHaveText(
-    "Couldn't reach the server. Check your connection and try again."
+    "The server didn't confirm your answer. Wait for the agent to update this card before trying again."
   );
   await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'waitingForYou');
   await expect(card.getByRole('status')).toHaveText('');
-  await expect(field).toHaveValue(key);
+  await expect(field).toHaveValue('');
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   expect(answers).toEqual([answerUrl]);
   expect(elsewhere).toEqual([]);
   expect(leaks).toEqual([]);

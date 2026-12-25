@@ -2085,6 +2085,8 @@
         "savedWaiting": "Kaydedildi, ajan bekleniyor",
         "declinedWaiting": "Geri çevrildi, ajan bekleniyor",
         "noLongerActive": "Bu istek artık etkin değil. Ajandan yeniden isteyin.",
+        "outcomeUnknown": "Sunucu yanıtınızı onaylamadı. Yeniden denemeden önce aracının bu kartı güncellemesini bekleyin.",
+        "tooLargeOffline": "Bu yanıt Matrix üzerinden gönderilemeyecek kadar büyük. MindRoom sunucunuza yeniden bağlanıp tekrar deneyin.",
         "unavailable": "Bu sunucuda anahtar girilemez.",
         "unavailableHint": "Burada anahtar girmek için MindRoom sunucunuzu Ayarlar → {{page}} bölümünde kaydedin.",
         "replaces": "Şu an kayıtlı anahtarın yerini alır.",

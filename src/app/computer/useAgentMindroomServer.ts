@@ -1,13 +1,45 @@
 import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { useClientConfig } from '../config/useClientConfig';
+import { getClientConfig, useClientConfig, type ClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
-import { isLoopbackOrigin, trustedServerOrigins, trustedServers } from './agentServer';
-import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import {
+  isLoopbackOrigin,
+  trustedServerOrigins,
+  trustedServers,
+  type AgentServer,
+} from './agentServer';
+import {
+  getComputerServicePreferenceAtom,
+  loadComputerServicePreference,
+} from './computerServiceSettings';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
-import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
+import { roomAgentServers, useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+
+const agentOrigin = (
+  computers: NonNullable<ClientConfig['mindroom']>['computers'],
+  preference: string | null,
+  publishedServer: AgentServer | undefined,
+  trust: 'chosen' | 'room'
+) => {
+  const personal = preference ? resolveComputerApiUrl(preference) : undefined;
+  let origin = resolveComputerApiUrl(computers?.apiUrl) ?? personal;
+  const published = publishedServer?.apiUrl;
+  if (published) {
+    const trusted = trustedServerOrigins(computers);
+    origin =
+      trust === 'room' && trusted === undefined
+        ? trustedServers([publishedServer], undefined)[0]?.apiUrl
+        : trusted?.has(published) || published === personal
+          ? published
+          : undefined;
+  }
+  return trust === 'chosen' && origin?.startsWith('http:') && !isLoopbackOrigin(origin)
+    ? undefined
+    : origin;
+};
 
 /**
  * One agent's MindRoom server in a room, for requests that must reach that agent's own server
@@ -48,30 +80,33 @@ export const useAgentMindroomServer = (
   const publishedServer = useRoomAgentServers(room).find(
     (server) => server.agentUserId === agentUserId
   );
-  // An unusable deployment value counts as unset, as it does in Settings.
-  const configured = resolveComputerApiUrl(computers?.apiUrl);
-  const personal = preference ? resolveComputerApiUrl(preference) : undefined;
-  let apiUrl = configured ?? personal;
-  if (binding === true && publishedServer?.apiUrl) {
-    const trusted = trustedServerOrigins(computers);
-    const published = publishedServer.apiUrl;
-    if (trust === 'room' && trusted === undefined) {
-      apiUrl = trustedServers([publishedServer], undefined)[0]?.apiUrl;
-    } else {
-      apiUrl = trusted?.has(published) || published === personal ? published : undefined;
-    }
-  }
+  const currentBinding = useLatestRef(binding);
+  const apiUrl = agentOrigin(computers, preference, binding ? publishedServer : undefined, trust);
+  const isCurrentOrigin = (origin: string) => {
+    const binds = currentBinding.current;
+    if (binds === undefined || trust !== 'chosen') return false;
+    const currentRoom = mx.getRoom(roomId);
+    const published =
+      binds && currentRoom
+        ? roomAgentServers(currentRoom).find((server) => server.agentUserId === agentUserId)
+        : undefined;
+    return (
+      agentOrigin(
+        getClientConfig()?.mindroom?.computers,
+        loadComputerServicePreference(userId),
+        published,
+        'chosen'
+      ) === origin
+    );
+  };
   const matrix =
     trust === 'room' &&
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
   return {
-    // Secret-bearing requests use a chosen direct origin: HTTPS or loopback HTTP only.
-    apiUrl:
-      trust === 'chosen' && apiUrl?.startsWith('http:') && !isLoopbackOrigin(apiUrl)
-        ? undefined
-        : apiUrl,
+    apiUrl,
+    isCurrentOrigin,
     transport: matrix
       ? mindroomTransport(mx, {
           directOrigin: apiUrl,

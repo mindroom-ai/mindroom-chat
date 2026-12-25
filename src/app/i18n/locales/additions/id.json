@@ -2055,6 +2055,8 @@
         "savedWaiting": "Tersimpan, menunggu agen",
         "declinedWaiting": "Ditolak, menunggu agen",
         "noLongerActive": "Permintaan ini sudah tidak aktif. Minta lagi kepada agen.",
+        "outcomeUnknown": "Server tidak mengonfirmasi jawaban Anda. Tunggu agen memperbarui kartu ini sebelum mencoba lagi.",
+        "tooLargeOffline": "Jawaban ini terlalu besar untuk dikirim melalui Matrix. Sambungkan kembali ke server MindRoom Anda dan coba lagi.",
         "unavailable": "Memasukkan kunci tidak tersedia di server ini.",
         "unavailableHint": "Untuk memasukkan kunci di sini, simpan server MindRoom Anda di Pengaturan → {{page}}.",
         "replaces": "Menggantikan kunci yang tersimpan sekarang.",

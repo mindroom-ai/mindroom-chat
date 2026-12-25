@@ -96,6 +96,28 @@ export const signedModelDevices = async (
   return devices;
 };
 
+export type MatrixDevicePin = {
+  user_id: string;
+  device_id: string;
+  ed25519: string;
+  curve25519: string;
+};
+
+/** Only consider HTTPS-pinned devices, not a user's other signed devices. */
+export const matchesLiveDevicePin = async (mx: MatrixClient, pin: MatrixDevicePin) => {
+  const crypto = mx.getCrypto();
+  if (!crypto) return false;
+  const { user_id: userId, device_id: deviceId, ed25519, curve25519 } = pin;
+  const device = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
+  return (
+    device?.userId === userId &&
+    device.deviceId === deviceId &&
+    device.getFingerprint() === ed25519 &&
+    device.getIdentityKey() === curve25519 &&
+    (await deviceSignedByOwner(crypto, userId, deviceId)) === true
+  );
+};
+
 export const isCurrentModelRuntime = async (
   mx: MatrixClient,
   runtime: ModelRuntime

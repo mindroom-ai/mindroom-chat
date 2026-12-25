@@ -31,6 +31,7 @@ vi.mock('../computer/useAgentServers', () => ({
   useOpenIdBindingState: () => 'bound',
   useOpenIdBinding: () => true,
   useRoomAgentServers: () => [],
+  roomAgentServers: () => [],
 }));
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),

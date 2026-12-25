@@ -2085,6 +2085,8 @@
         "savedWaiting": "Opgeslagen, wacht op de agent",
         "declinedWaiting": "Geweigerd, wacht op de agent",
         "noLongerActive": "Dit verzoek is niet meer actief. Vraag het de agent opnieuw.",
+        "outcomeUnknown": "De server heeft je antwoord niet bevestigd. Wacht tot de agent deze kaart bijwerkt voordat je het opnieuw probeert.",
+        "tooLargeOffline": "Dit antwoord is te groot om via Matrix te versturen. Maak opnieuw verbinding met je MindRoom-server en probeer het opnieuw.",
         "unavailable": "Sleutels invoeren is op deze server niet beschikbaar.",
         "unavailableHint": "Sla je MindRoom-server op via Instellingen → {{page}} om hier sleutels in te voeren.",
         "replaces": "Vervangt de sleutel die nu is opgeslagen.",

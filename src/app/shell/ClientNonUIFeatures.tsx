@@ -1,3 +1,4 @@
+import { SecretRequestPinsFeature } from '../computer/secretRequestPins';
 import { DiscoverableMindroomAgentsFeature } from '../computer/useDiscoverableMindroomAgents';
 import { Suspense, lazy, useEffect } from 'react';
 import { useSetAtom, useStore } from 'jotai';
@@ -170,6 +171,7 @@ export function ClientNonUIFeatures() {
     <>
       <ActiveSpacePrefetchFeature />
       <DiscoverableMindroomAgentsFeature />
+      <SecretRequestPinsFeature />
       <CrossRoomThreadIndexFeature />
       <RecallFeature />
       <ActivityRowsFeature />

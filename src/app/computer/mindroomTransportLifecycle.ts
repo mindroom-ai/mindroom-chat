@@ -22,7 +22,8 @@ import type { ClientSessions } from './clientSessions';
 import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
-const PROBE_TIMEOUT_MS = 2_000;
+export const PROBE_TIMEOUT_MS = 2_000;
+export const CLIENT_SESSION_HEALTH_PATH = '/api/client-sessions/health';
 const RESUME_MIN_HIDDEN_MS = 2_000;
 const HEADER_WATCHDOG_MS = 1_500;
 const DIRECT_FRESH_MS = 2_000;
@@ -157,7 +158,7 @@ const checkProbe = async (direct: ClientSessions, stop: AbortSignal): Promise<bo
   const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
   let response: Response | undefined;
   try {
-    response = await direct.probe('/api/client-sessions/health', {
+    response = await direct.probe(CLIENT_SESSION_HEALTH_PATH, {
       method: 'GET',
       redirect: 'error',
       signal: deadline.signal,
@@ -192,6 +193,8 @@ export class DirectOriginHealth {
     promise: Promise<boolean>;
   };
 
+  constructor(private readonly recovered?: () => void) {}
+
   get probing() {
     return this.inFlightProbe !== undefined;
   }
@@ -223,7 +226,9 @@ export class DirectOriginHealth {
 
   recordDirectOk(generation: number) {
     if (generation !== this.linkGeneration) return;
+    const recovering = this.state.kind !== 'direct' || this.state.unverified;
     this.state = { kind: 'direct', lastOkAt: Date.now(), unverified: false };
+    if (recovering) this.recovered?.();
   }
 
   demoteToMatrix(generation: number, reason: 'unreachable' | 'signin') {
@@ -328,6 +333,8 @@ export class DirectOriginHealth {
 type ClientTransports = {
   routes: Map<string, MindroomTransport>;
   origins: Map<string, DirectOriginHealth>;
+  recovered: (origin?: string) => void;
+  recoveryListeners: Map<(origin?: string) => void, () => void>;
   stopWatching: () => void;
 };
 export const mindroomTransports = new WeakMap<MatrixClient, ClientTransports>();
@@ -337,11 +344,15 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   if (existing) return existing;
   const routes = new Map<string, MindroomTransport>();
   const origins = new Map<string, DirectOriginHealth>();
+  const recoveryListeners = new Map<(origin?: string) => void, () => void>();
+  const recovered = (origin?: string) =>
+    recoveryListeners.forEach((_stop, refresh) => refresh(origin));
   let stopped = false;
   const changed = () => {
     if (stopped) return;
     const configured = configuredComputerServiceOrigins(mx.getUserId() ?? '');
     origins.forEach((health, origin) => health.linkChanged(configured.includes(origin)));
+    recovered();
   };
   const native = Capacitor.isNativePlatform();
   let hiddenAt: number | undefined;
@@ -374,8 +385,12 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   const state = {
     routes,
     origins,
+    recovered,
+    recoveryListeners,
     stopWatching: () => {
       stopped = true;
+      recoveryListeners.forEach((stop) => stop());
+      recoveryListeners.clear();
       window?.removeEventListener('online', changed, true);
       document?.removeEventListener('visibilitychange', visibility, true);
       handles.forEach(
