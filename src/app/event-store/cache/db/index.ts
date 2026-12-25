@@ -80,6 +80,8 @@ export {
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
+} from './cacheStoreDeletes';
+export {
   loadCachedRoomEvent,
   loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEventsBefore,
@@ -93,16 +95,17 @@ export {
   readCachedThreadSnapshot,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
-  noteRoomOpened,
-  noteThreadOpened,
+  type CachedRoomEventPage,
+  type CachedThreadEventPage,
+} from './cacheStoreEvents';
+export { noteRoomOpened, noteThreadOpened } from './cacheStoreOpenStamps';
+export {
   saveRoomEventsToCache,
   saveRoomEventsToCacheCommitted,
   saveRoomChunkToCacheCommitted,
   saveThreadEventsToCache,
   saveThreadEventsToCacheCommitted,
-  type CachedRoomEventPage,
-  type CachedThreadEventPage,
-} from './cacheStoreEvents';
+} from './cacheStoreSaves';
 
 export { readLedgerSnapshot } from './cacheStoreLedger';
 export {

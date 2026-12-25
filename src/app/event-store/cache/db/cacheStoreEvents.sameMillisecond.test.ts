@@ -15,9 +15,8 @@ import {
   loadCachedRoomEventsBefore,
   loadCachedThreadEventsBefore,
   loadLatestCachedThreadEvents,
-  saveRoomEventsToCache,
-  saveThreadEventsToCache,
 } from './cacheStoreEvents';
+import { saveRoomEventsToCache, saveThreadEventsToCache } from './cacheStoreSaves';
 import { loadCachedThreadEventsInSpan } from './cacheStoreThreadSpan';
 import { findEarliestLoadedThreadReplyByCacheOrder } from '../../timeline/threadPaginationUtils';
 import { mergeThreadRenderEvents } from '../../threads/threadRenderUtils';

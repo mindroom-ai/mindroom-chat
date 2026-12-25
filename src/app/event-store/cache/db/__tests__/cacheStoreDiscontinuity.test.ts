@@ -14,7 +14,7 @@ import {
 } from '../cacheStoreDiscontinuity';
 import { resetCacheStoreForTesting } from '../cacheStoreDb';
 import { updateRoomOfflineProgress } from '../cacheStoreMeta';
-import { saveThreadEventsToCache } from '../cacheStoreEvents';
+import { saveThreadEventsToCache } from '../cacheStoreSaves';
 
 const SESSION_ID = 'session-p32';
 const ROOM_ID = '!room:example.org';

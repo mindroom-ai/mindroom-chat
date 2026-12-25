@@ -2,10 +2,8 @@ import 'fake-indexeddb/auto';
 import { forceCloseDatabase } from 'fake-indexeddb';
 import { afterEach, expect, it } from 'vitest';
 import { deleteCacheStoreDb, openCacheStore } from '../cacheStoreDb';
-import {
-  loadLatestCachedThreadEvents,
-  saveThreadEventsToCacheCommitted,
-} from '../cacheStoreEvents';
+import { loadLatestCachedThreadEvents } from '../cacheStoreEvents';
+import { saveThreadEventsToCacheCommitted } from '../cacheStoreSaves';
 
 const sessionId = 'unexpected-close';
 const roomId = '!room:example.org';
