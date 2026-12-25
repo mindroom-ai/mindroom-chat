@@ -27,7 +27,7 @@ const renderStorage = () => {
   return client;
 };
 
-it('places one prefetch picker below its description, next to the history guidance', () => {
+it('places one prefetch picker in its own card next to the history guidance', () => {
   renderStorage();
   const pickers = screen
     .getAllByRole('button')
@@ -35,7 +35,6 @@ it('places one prefetch picker below its description, next to the history guidan
   expect(pickers).toHaveLength(1);
   const picker = pickers[0]!;
   const guidance = screen.getByText('Include more history');
-  const description = screen.getByText('Which rooms are kept ready in the background');
 
   const tile = picker.closest('[data-setting-id]');
   expect(tile?.getAttribute('data-setting-id')).toBe('prefetchScope');
@@ -44,7 +43,6 @@ it('places one prefetch picker below its description, next to the history guidan
   expect(historyCard?.parentElement?.nextElementSibling).toBe(prefetchCard?.parentElement);
   expect(historyCard?.parentElement?.children).toHaveLength(1);
   expect(prefetchCard?.parentElement?.children).toHaveLength(1);
-  expect(description.parentElement?.nextElementSibling).toBe(picker.parentElement);
 });
 
 it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
