@@ -382,6 +382,12 @@ describe('useDictationServer', () => {
         temporarilyUnavailable: !onDevice,
       });
       if (persisted) expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+      if (onDevice) {
+        state.send.mockResolvedValue(statusOk());
+        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
+        expect(result.current).toMatchObject({ mode: 'server', confirmed: true });
+      }
     }
   );
 

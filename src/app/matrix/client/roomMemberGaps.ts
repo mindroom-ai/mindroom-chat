@@ -1,8 +1,8 @@
 import {
   ClientEvent,
-  EventType,
-  KnownMembership,
   RoomEvent,
+  RoomStateEvent,
+  type IStateEventWithRoomId,
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
@@ -10,116 +10,107 @@ import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import { isClientClosed } from './closeClient';
 
 const readers = new WeakMap<Room, Set<() => void>>();
-const stale = new WeakSet<Room>();
+const onUse = new WeakMap<Room, () => void>();
+
+export const refreshStaleMembers = (room: Room) => onUse.get(room)?.();
 
 export const watchMemberList = (room: Room, read: () => void) => {
   const listeners = readers.get(room) ?? new Set<() => void>();
   readers.set(room, listeners);
   listeners.add(read);
+  refreshStaleMembers(room);
   return () => listeners.delete(read);
 };
 
-// A candidate lookup is synchronous and may scan rooms we never opened. Only revisit a loaded list.
-export const refreshStaleMembers = (room: Room) => {
-  if (stale.has(room)) void room.loadMembersIfNeeded().catch(() => undefined);
+const joined = (room: Room) =>
+  room.client.clientRunning && !isClientClosed(room.client) && room.getMyMembership() === 'join';
+
+// Unlike the SDK's initial request, include departures. Only map known leavers, so a long-lived
+// public room's former members don't all become RoomMembers or go into the saved snapshot.
+const refreshMembers = async (room: Room) => {
+  const { client, roomId } = room;
+  const before = new Map(room.getMembers().map((m) => [m.userId, m.events.member]));
+  const { chunk } = await client.members(roomId);
+  if (!joined(room) || !room.membersLoaded()) return;
+  if (!chunk) throw new Error('Missing members');
+  const changes = chunk.filter((e) => {
+    const id = e.state_key;
+    const previous = before.get(id);
+    return (
+      id !== room.myUserId &&
+      e.room_id === roomId &&
+      e.type === 'm.room.member' &&
+      noUnsafeEventProps(e) &&
+      (e.content.membership !== 'leave' || previous) &&
+      previous?.getId() !== e.event_id &&
+      room.getMember(id)?.events.member === previous
+    );
+  });
+  if (changes.length) {
+    room.currentState.setStateEvents(changes.map(client.getEventMapper()));
+    for (const e of changes) room.getMember(e.state_key)?.markOutOfBand();
+    room.recalculate();
+    readers.get(room)?.forEach((read) => read());
+  }
+  // IndexedDB puts by state key rather than replacing the room.
+  await client.store.clearOutOfBandMembers(roomId);
+  if (joined(room))
+    await client.store.setOutOfBandMembers(
+      roomId,
+      room
+        .getMembers()
+        .filter((m) => m.isOutOfBand() && m.membership !== 'leave')
+        .map((m) => m.events.member?.event as IStateEventWithRoomId)
+    );
 };
 
-// The SDK remembers a successful load forever, even across a timeline reset. Keep its contract
-// for callers (notably encryption waits for the server), but show the saved list while it loads.
-export const keepRoomMembersFresh = (mx: MatrixClient) => {
-  const { store } = mx;
-  const install = (room: Room) => {
-    if (room.membersLoaded()) return;
-    const { roomId } = room;
-    let loading: Promise<boolean> | undefined;
-    let generation = 0;
-    const publish = () => {
-      room.recalculate();
-      readers.get(room)?.forEach((read) => read());
-    };
-    const load = async (started: number) => {
-      const map = mx.getEventMapper();
-      if (!room.membersLoaded()) {
-        const saved = await store.getOutOfBandMembers(roomId);
-        if (saved && started === generation) {
-          room.currentState.markOutOfBandMembersStarted();
-          room.currentState.setOutOfBandMembers(saved.filter(noUnsafeEventProps).map(map));
-          publish();
-        }
-      }
-      if (started !== generation || isClientClosed(mx)) throw new Error('Superseded member load');
-      const before = new Map(room.getMembers().map((m) => [m.userId, m.events.member]));
-      // The saved sync token can itself be hours old when replayed on launch.
-      const { chunk } = await mx.members(roomId, undefined, KnownMembership.Leave);
-      if (started !== generation || isClientClosed(mx)) throw new Error('Superseded member load');
-      if (
-        !chunk?.every(
-          (e) => e.type === 'm.room.member' && e.room_id === roomId && noUnsafeEventProps(e)
-        )
-      )
-        throw new Error('Invalid member list');
-      const state = room.currentState;
-      const unchanged = (id: string) => state.getMember(id)?.events.member === before.get(id);
-      const fresh = chunk.filter((e) => unchanged(e.state_key));
-      const present = new Set(chunk.map((e) => e.state_key));
-      if (room.getMyMembership() === 'join' && !present.has(room.myUserId))
-        throw new Error('Incomplete member list');
-      // Update in place before pruning. Clearing all OOB members first replaces even unchanged
-      // RoomMembers and emits membership events while the list is only partially rebuilt.
-      const changes = fresh.filter((e) => before.get(e.state_key)?.getId() !== e.event_id);
-      if (changes.length) state.setStateEvents(changes.map(map));
-      for (const e of changes) state.getMember(e.state_key)?.markOutOfBand();
-      for (const [id, event] of before) {
-        if (present.has(id) || !unchanged(id) || event?.getContent().membership === 'leave')
-          continue;
-        delete state.members[id];
-        state.events.get(EventType.RoomMember)?.delete(id);
-      }
-      if (!room.membersLoaded()) {
-        state.markOutOfBandMembersStarted();
-        state.setOutOfBandMembers([]);
-      }
-      publish();
-      // IndexedDB puts by state key, it doesn't replace a room's snapshot.
-      await store.clearOutOfBandMembers(roomId);
-      if (started === generation)
-        await store.setOutOfBandMembers(
-          roomId,
-          fresh.filter((e) => state.getMember(e.state_key)?.isOutOfBand())
-        );
-      return true;
-    };
-    room.loadMembersIfNeeded = () => {
-      if (!loading || stale.has(room)) {
-        stale.delete(room);
-        const started = generation;
-        loading = (loading?.catch(() => false) ?? Promise.resolve(false))
-          .then(() => load(started))
-          .catch((error: unknown) => {
-            if (started === generation) {
-              loading = undefined;
-              if (room.membersLoaded()) stale.add(room);
-            }
-            throw error;
-          });
-      }
-      return loading;
-    };
-    room.clearLoadedMembersIfNeeded = async () => {
-      generation++;
-      loading = undefined;
-      stale.delete(room);
-      room.currentState.clearOutOfBandMembers();
-      await store.clearOutOfBandMembers(roomId);
-    };
-    room.on(RoomEvent.TimelineReset, (_, timeline) => {
-      if ((!loading && !room.membersLoaded()) || timeline !== room.getUnfilteredTimelineSet())
-        return;
-      generation++;
-      stale.add(room);
-      if (readers.get(room)?.size) refreshStaleMembers(room);
-    });
+const install = (room: Room) => {
+  if (onUse.has(room)) return;
+  let running = false;
+  let stale = false;
+  let retryAt = 0;
+  const refresh = () => {
+    if (!stale || running || Date.now() < retryAt || !joined(room) || !room.membersLoaded()) return;
+    stale = false;
+    running = true;
+    void refreshMembers(room)
+      .catch(() => {
+        if (!stale) retryAt = Date.now() + 30_000;
+        stale = true;
+      })
+      .finally(() => {
+        running = false;
+        if (stale) refresh();
+      });
   };
+  onUse.set(room, refresh);
+  // The SDK emits Update after installing the whole list. Its memoized promise resolves to
+  // fromServer, so observing it here neither starts a load nor changes what callers await.
+  const loaded = () => {
+    if (!room.currentState.outOfBandMembersReady()) return;
+    room.off(RoomStateEvent.Update, loaded);
+    const gap = stale;
+    void room.loadMembersIfNeeded().then(
+      (fromServer) => {
+        if ((!fromServer || gap) && !running) {
+          stale = true;
+          refresh();
+        }
+      },
+      () => undefined
+    );
+  };
+  room.on(RoomStateEvent.Update, loaded);
+  loaded();
+  room.on(RoomEvent.TimelineReset, (_, timeline) => {
+    if (timeline !== room.getUnfilteredTimelineSet() || room.currentState.needsOutOfBandMembers())
+      return;
+    stale = true;
+    if (readers.get(room)?.size) refresh();
+  });
+};
+
+export const keepRoomMembersFresh = (mx: MatrixClient) => {
   mx.getRooms().forEach(install);
   mx.on(ClientEvent.Room, install);
 };

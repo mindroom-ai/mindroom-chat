@@ -43,8 +43,8 @@ export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefin
   return { id: runtimeIdentityId(userId, deviceId, curveKey), userId, deviceId, curveKey };
 };
 
-export const joinedModelCandidates = (mx: MatrixClient, room: Room): string[] => {
-  refreshStaleMembers(room);
+export const joinedModelCandidates = (mx: MatrixClient, room: Room, mode?: 'cached'): string[] => {
+  if (mode !== 'cached') refreshStaleMembers(room);
   const viewer = mx.getUserId();
   if (!viewer || room.getMember(viewer)?.membership !== 'join') return [];
   return room

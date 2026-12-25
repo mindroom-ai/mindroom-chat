@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { watchMemberList, refreshStaleMembers } from '../client/roomMemberGaps';
+import { watchMemberList } from '../client/roomMemberGaps';
 import type { Room } from 'matrix-js-sdk';
 
 /**
@@ -15,8 +15,7 @@ export const useMemberListSettled = (room: Room | null): boolean => {
       if (!disposed) setSettledRoom(room);
     };
     const stop = watchMemberList(room, settle);
-    if (room.membersLoaded()) refreshStaleMembers(room);
-    else room.loadMembersIfNeeded().then(settle, settle);
+    if (!room.membersLoaded()) room.loadMembersIfNeeded().then(settle, settle);
     return () => {
       disposed = true;
       stop();
