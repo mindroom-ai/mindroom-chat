@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { deferred } from '../open/test-utils/deferred';
 import { openCacheStore, resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
@@ -113,7 +113,7 @@ it('restores the saved card before queued background reads drain', async () => {
   expect(finishedAtRestore).toBeLessThan(scans.length);
 });
 
-it('lets only the search of an opening go ahead of background reads', async () => {
+it('finds an offscreen root whose save still waited behind a scan when the search began', async () => {
   const { mx, room, read } = open([ROOM], 1);
   enableEncryption(room);
   vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
@@ -121,29 +121,18 @@ it('lets only the search of an opening go ahead of background reads', async () =
     const { type, content } = message(event.getId()!, 'Weed the bed') as IEvent;
     event['setClearData']({ clearEvent: { type, content } });
   });
-  await saveRoomEventsToCache(
-    SESSION,
-    ROOM,
-    ['$bench', '$bed0'].map((id) => ({ ...message(id, ''), type: 'm.room.encrypted', content: {} }))
-  );
   const scan = deferred<void>();
-  const scanned = enqueueCacheWork(SESSION, 'background', () => scan.promise);
-  onTestFinished(() => scan.resolve());
-  const search = { searchRoomIds: new Set([ROOM]), signal: new AbortController().signal };
-  let changedDone = false;
-  const changed = read({ ...search, includeOffscreenSignals: false }).then((result) => {
-    changedDone = true;
-    return result;
-  });
-
-  const opening = await read(search);
-  const offscreen = getCrossRoomThreadIndexKey(ROOM, '$bed0');
-  expect(opening.searched).toEqual(new Set([ROOM]));
-  expect(opening.events.get(offscreen)?.root?.getContent().body).toBe('Weed the bed');
-  expect(changedDone).toBe(false);
+  void enqueueCacheWork(SESSION, 'background', () => scan.promise);
+  void saveRoomEventsToCache(SESSION, ROOM, [
+    { ...message('$bed0', ''), type: 'm.room.encrypted', content: {} },
+  ]);
+  const { signal } = new AbortController();
+  const searching = read({ searchRoomIds: new Set([ROOM]), signal });
+  // A search that passes the save finishes here, without the root.
+  await Promise.race([searching, new Promise((resolve) => setTimeout(resolve, 100))]);
   scan.resolve();
-  await scanned;
-  expect((await changed).events.has(offscreen)).toBe(true);
+  const root = (await searching).events.get(getCrossRoomThreadIndexKey(ROOM, '$bed0'))?.root;
+  expect(root?.getContent().body).toBe('Weed the bed');
 });
 
 it('opens every chunk of every room before an overlapping writer finishes', async () => {

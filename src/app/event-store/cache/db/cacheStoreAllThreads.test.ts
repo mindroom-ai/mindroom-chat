@@ -548,10 +548,7 @@ const deleteDuringScan = async (eventId: string) => {
   const scan = deferred<void>();
   const running = enqueueCacheWork(SESSION, 'background', () => scan.promise);
   const deleted = deleteRoomEventsFromCache(SESSION, ORCHARD, [eventId]);
-  for (let turn = 0; turn < 20; turn++) {
-    // eslint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  await new Promise((resolve) => setImmediate(resolve));
   return {
     finishScan: async () => {
       scan.resolve();

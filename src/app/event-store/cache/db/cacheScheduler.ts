@@ -7,12 +7,12 @@
  * `interactive`: reads that something on screen waits for.
  * `write`: event saves, deletes and open stamps, one at a time.
  * `background`: every other queued read and save, one at a time. The final transaction of an event
- * save or open stamp takes a turn here too. A delete takes none, so it never waits for a scan.
+ * save or open stamp takes a turn here too. A delete needs no background turn.
  *
  * A `write` job may wait for a `background` turn, never the reverse. No job waits for its own lane,
  * the network or the user. A job checks its leases when it starts, and again in its transaction.
  */
-export type CacheLane = 'interactive' | 'write' | 'background';
+type CacheLane = 'interactive' | 'write' | 'background';
 
 /** A new write waits for the reads already running, so this is how many reads it can wait for. */
 const MAX_INTERACTIVE_READS = 16;
