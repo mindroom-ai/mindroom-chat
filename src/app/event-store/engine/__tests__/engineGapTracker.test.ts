@@ -987,9 +987,9 @@ describe('limited leaves from SDK sync', () => {
   it('resumes the saved leave gap after restarting and rejoining with overlap', async () => {
     const { mx, apply } = await prepare();
     const engine = createSyncEngine({ mx });
-    const restarted = makeSyncClient();
+    const { mx: restartedMx, apply: applyRestarted } = makeSyncClient();
     const restartedEngine = createSyncEngine({
-      mx: restarted.mx,
+      mx: restartedMx,
       connection: {
         getSnapshot: () => ({ connected: true, unmetered: true }),
         subscribe: () => () => undefined,
@@ -1017,18 +1017,18 @@ describe('limited leaves from SDK sync', () => {
     engine.stop();
 
     const messages = vi
-      .spyOn(restarted.mx, 'createMessagesRequest')
+      .spyOn(restartedMx, 'createMessagesRequest')
       .mockImplementation(async (_room, from) => ({
         start: from ?? '',
         chunk: from === 'before-leave' ? [missed, before] : [],
       }));
     restartedEngine.start();
-    await restarted.apply(undefined, null);
-    restarted.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
-    expect(restarted.mx.getRoom(roomId)).toBeNull();
+    await applyRestarted(undefined, null);
+    restartedMx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    expect(restartedMx.getRoom(roomId)).toBeNull();
     expect(messages).not.toHaveBeenCalled();
 
-    await restarted.apply('join', 'before-rejoin', leftTail, rejoined);
+    await applyRestarted('join', 'before-rejoin', leftTail, rejoined);
     await vi.waitFor(() =>
       expect(messages.mock.calls.map((call) => call[1])).toContain('before-leave')
     );
