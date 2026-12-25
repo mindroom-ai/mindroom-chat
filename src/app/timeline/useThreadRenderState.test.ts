@@ -9,6 +9,7 @@ import {
   KnownMembership,
   type MatrixClient,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   Thread,
@@ -290,8 +291,13 @@ describe('useThreadRenderState', () => {
     });
     const row = (id: string) => getSnapshot().threadEvents.find((event) => event.getId() === id);
     const body = (id: string) => row(id)?.getContent<{ body?: string }>().body;
-    const remove = makeThreadReplyEvent('$remove', 1, threadId);
-    const keep = makeThreadReplyEvent('$keep', 2, threadId);
+    const mapper = mx.getEventMapper({ decrypt: false });
+    const remove = mapper(makeThreadReplyEvent('$remove', 1, threadId).event);
+    const keep = mapper(makeThreadReplyEvent('$keep', 2, threadId).event);
+    const announcedRedactions: (string | undefined)[] = [];
+    room.on(MatrixEventEvent.BeforeRedaction, (event) => {
+      announcedRedactions.push(event.getId());
+    });
     try {
       act(() => getSnapshot().setSupplementalThreadEvents(threadId, [remove, keep]));
       expect(room.findEventById('$remove')).toBeUndefined();
@@ -302,6 +308,7 @@ describe('useThreadRenderState', () => {
       await redact('$remove', author);
       expect(body('$remove')).toBeUndefined();
       expect(row('$remove')?.isRedacted() ?? true).toBe(true);
+      expect(announcedRedactions).toEqual([]);
       expect(body('$keep')).toBe('$keep');
       await redact('$keep', visitor);
       expect(body('$keep')).toBe('$keep');

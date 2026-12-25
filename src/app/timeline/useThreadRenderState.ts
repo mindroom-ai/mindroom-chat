@@ -13,6 +13,7 @@ import {
   EventStatus,
   EventTimelineSet,
   MatrixEvent,
+  MatrixEventEvent,
   RelationType,
   Room,
   RoomEvent,
@@ -425,8 +426,11 @@ export const useThreadRenderState = ({
       if (!targetId || !sender || fallback.threadId !== threadId || room.findEventById(targetId))
         return;
       const row = fallback.events.find((row) => row.getId() === targetId);
-      if (row && room.currentState.maySendRedactionForEvent(row, sender))
+      if (row && room.currentState.maySendRedactionForEvent(row, sender)) {
+        // The cache write announces this deletion; the rendered copy must not lower the count again.
+        room.reEmitter.stopReEmitting(row, [MatrixEventEvent.BeforeRedaction]);
         setSupplementalThreadEvents(threadId, [mEvent]);
+      }
     };
     const mx = room.client;
     mx.on(ClientEvent.Event, handleRedaction);
