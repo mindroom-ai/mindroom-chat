@@ -391,6 +391,39 @@ describe('useDictationServer', () => {
     }
   );
 
+  it.each(['ios', 'web', 'refused'])(
+    'handles a shared deployment origin with an advertised Matrix route: %s',
+    async (scenario) => {
+      if (scenario !== 'web') installNativeIOSAudio();
+      const { mx, onHello } = setupMatrixHttp();
+      vi.mocked(mx.getRoom).mockRestore();
+      const roomId = '!hybrid:example.org';
+      const room = await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      room.currentState.setStateEvents([
+        stateEvent(roomId, MINDROOM_SERVER_EVENT, httpAgent, { matrix_http: { v: 1 } }),
+      ]);
+      onHello.mockImplementation(() => undefined);
+      if (scenario === 'refused') state.send.mockResolvedValue(new Response(null, { status: 403 }));
+      else state.send.mockRejectedValue(new MindroomServerError('Network unavailable', 0));
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, {
+        roomId,
+        computers: { apiUrl: 'https://deployment.example' },
+      });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
+      expect(state.send).toHaveBeenCalledOnce();
+      if (scenario !== 'refused') expect(onHello).toHaveBeenCalled();
+      expect(result.current).toMatchObject({
+        available: scenario !== 'refused',
+        mode: scenario === 'ios' ? 'native-ios' : undefined,
+        temporarilyUnavailable: scenario === 'web',
+      });
+      if (scenario === 'refused') expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['online', 'backoff'] as const)(
     'rediscovers the Matrix peer after an unreachable direct fallback (%s)',
     async (retry) => {

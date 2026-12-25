@@ -40,22 +40,17 @@ const refreshMembers = async (room: Room) => {
       room.getMember(id)?.events.member === previous
     );
   });
-  if (changes.length) {
-    room.currentState.setStateEvents(changes.map(client.getEventMapper()));
-    for (const e of changes) room.getMember(e.state_key)?.markOutOfBand();
-    room.recalculate();
-    readers.get(room)?.forEach((read) => read());
-  }
-  // IndexedDB puts by state key rather than replacing the room.
-  await client.store.clearOutOfBandMembers(roomId);
-  if (joined(room))
-    await client.store.setOutOfBandMembers(
-      roomId,
-      room
-        .getMembers()
-        .filter((m) => m.isOutOfBand() && m.membership !== 'leave')
-        .map((m) => m.events.member?.event as IStateEventWithRoomId)
-    );
+  if (!changes.length) return;
+  room.currentState.setStateEvents(changes.map(client.getEventMapper()));
+  for (const e of changes) room.getMember(e.state_key)?.markOutOfBand();
+  room.recalculate();
+  readers.get(room)?.forEach((read) => read());
+  // One transaction: known leaves overwrite saved joins. Memory replaces the whole list.
+  const snapshot = room.getMembers().filter((m) => m.isOutOfBand());
+  await client.store.setOutOfBandMembers(
+    roomId,
+    snapshot.map((m) => m.events.member?.event as IStateEventWithRoomId)
+  );
 };
 
 const install = (room: Room) => {
@@ -86,11 +81,9 @@ const install = (room: Room) => {
   const loaded = () => {
     if (!room.currentState.outOfBandMembersReady()) return;
     room.off(RoomStateEvent.Update, loaded);
-    const gap = stale;
     const ready = room.loadMembersIfNeeded().then(
       (fromServer) => {
-        if (!fromServer && !running) markStale();
-        else if (gap) refresh();
+        if ((!fromServer || stale) && !running) markStale();
       },
       () => undefined
     );

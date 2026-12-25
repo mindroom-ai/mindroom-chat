@@ -115,7 +115,8 @@ const writePersistedDictationAvailability = (
  * - A failed OpenID binding check for an eligible server preserves the mic without probing native
  *   speech while discovery retries.
  * - After a transient 503/network status failure, keeps the mic button visible and disabled
- *   (`temporarilyUnavailable: true`) when this room previously had dictation persisted, and
+ *   for previously confirmed rooms or an unanswered advertised Matrix route. An unanswered
+ *   room can use native speech instead if server dictation was never confirmed. The hook
  *   automatically retries with bounded exponential backoff (30 s -> 60 s -> 120 s -> 240 s -> 5 min),
  *   paused while hidden and resuming on `visibilitychange`, `focus`, and `online`.
  */
@@ -309,7 +310,11 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       : false);
   const reason = sessions && (readCachedDictationReason(sessions, roomId) ?? matchedProbed?.reason);
   // An offline Settings server says nothing about the room's unanswered Matrix hello.
-  const unansweredRoom = !!roomRoute && needsFallback && shouldRetryDictationProbe(reason);
+  const unansweredRoom =
+    !!roomRoute?.hasMatrix &&
+    !roomRoute.hasMatrixPeer &&
+    (reason === 'no-peer' ||
+      (reason === 'transient' && (needsFallback || roomRoute.matrixAdvertised)));
   const canProbeNative =
     supported &&
     !discoveryPending &&
