@@ -17,6 +17,7 @@ const SESSIONS_PATH = '/api/client-sessions';
 const SESSION_RENEW_MARGIN_MS = 60_000;
 /** Signing in (the token and the exchange) gives up after this long; the next request tries again. */
 const SIGN_IN_TIMEOUT_MS = 15_000;
+const SIGN_IN_TIMED_OUT = Symbol('client session deadline');
 /** Sign-out waits this long at most for what must reach the server before it ends the session. */
 const LAST_REQUESTS_WAIT_MS = 3_000;
 /** A websocket offers this subprotocol, and this one followed by `.<session token>`. */
@@ -24,20 +25,23 @@ const SESSION_PROTOCOL = 'mindroom-session';
 /** A websocket closes with this code once its session ends. */
 const SESSION_ENDED = 4401;
 
+/** A transport failure or deadline, not merely a status-0 error. */
+export class ClientSessionConnectivityError extends MindroomServerError {
+  constructor(message: string) {
+    super(message, 0);
+  }
+}
+
 /**
  * A homeserver that could not be asked, or failed (also with a proxy's page that is not JSON), may
  * answer later. One that refused for good, such as one that does not bind tokens to their audience,
  * never lets MindRoom sign this person in.
  */
-/** Preserve the existing status reported by token acquisition while distinguishing auth refusal. */
-export class ClientSessionOpenIdRefusal extends MindroomServerError {}
-
 export const tokenError = (error: unknown): MindroomServerError => {
   if (error instanceof MindroomServerError) return error;
-  if (error instanceof HTTPError && (error.httpStatus === 401 || error.httpStatus === 403))
-    return new ClientSessionOpenIdRefusal('The homeserver could not give a sign-in token.', 0);
-  if (error instanceof ConnectionError || error instanceof HTTPError)
-    return noAnswer('The homeserver could not give a sign-in token.');
+  if (error instanceof ConnectionError)
+    return new ClientSessionConnectivityError('The homeserver could not give a sign-in token.');
+  if (error instanceof HTTPError) return noAnswer('The homeserver could not give a sign-in token.');
   return new MindroomServerError('The homeserver will not sign in to MindRoom.', 403);
 };
 
@@ -119,7 +123,7 @@ export class ClientSessions {
       );
     } catch (error) {
       if (init.signal?.aborted || isMindroomAbort(error)) throw cancelled();
-      throw noAnswer('MindRoom could not be reached.');
+      throw new ClientSessionConnectivityError('MindRoom could not be reached.');
     }
   }
 
@@ -138,12 +142,15 @@ export class ClientSessions {
     onRefusal: (status: number) => void,
     authorize: DispatchAuthority
   ): Promise<ClientSession> {
-    const timer = setTimeout(() => stop.abort(), SIGN_IN_TIMEOUT_MS);
+    const timer = setTimeout(() => stop.abort(SIGN_IN_TIMED_OUT), SIGN_IN_TIMEOUT_MS);
     try {
       return await this.exchange(stop.signal, onRefusal, authorize);
     } catch (error) {
-      if (stop.signal.aborted && isMindroomAbort(error))
-        throw noAnswer('MindRoom sign-in timed out.');
+      if (stop.signal.aborted && isMindroomAbort(error)) {
+        if (stop.signal.reason === SIGN_IN_TIMED_OUT)
+          throw new ClientSessionConnectivityError('MindRoom sign-in timed out.');
+        throw noAnswer('MindRoom sign-in cancelled.');
+      }
       throw error;
     } finally {
       clearTimeout(timer);

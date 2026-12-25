@@ -5,7 +5,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   type DispatchAuthority,
 } from '../lib/mindroomHttp';
-import { isMindroomAbort, MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
+import { MindroomServerError, noAnswer } from '../lib/mindroomRequestError';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
@@ -15,7 +15,11 @@ import {
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { secretRequestPath, type SecretRequest } from '../matrix/protocol/secretRequest';
 import { secretAnswerStorageKey } from '../preferences/accountStorageKeys';
-import { ClientSessionOpenIdRefusal, clientSessions, type ClientSessions } from './clientSessions';
+import {
+  ClientSessionConnectivityError,
+  clientSessions,
+  type ClientSessions,
+} from './clientSessions';
 import {
   CLIENT_SESSION_HEALTH_PATH,
   isGatewayError,
@@ -40,8 +44,7 @@ const directReachable = async (sessions: ClientSessions, stop: AbortSignal) => {
     return !isGatewayError(response.status);
   } catch (error) {
     stop.throwIfAborted();
-    if (deadline.expired() || (error instanceof MindroomServerError && error.status === 0))
-      return false;
+    if (deadline.expired() || error instanceof ClientSessionConnectivityError) return false;
     throw error;
   } finally {
     deadline.stop();
@@ -111,10 +114,8 @@ const sendDirect = async (
       signInFailed &&
       sessions.apiUrl.startsWith('https:') &&
       !signal.aborted &&
-      error instanceof MindroomServerError &&
-      !(error instanceof ClientSessionOpenIdRefusal) &&
-      !isMindroomAbort(error) &&
-      (error.status === 0 || isGatewayError(error.status))
+      (error instanceof ClientSessionConnectivityError ||
+        (error instanceof MindroomServerError && isGatewayError(error.status)))
     )
       return undefined;
     throw error;

@@ -393,6 +393,7 @@ Signing out clears the pins, and HTTP origins, even loopback, never authorize th
 
 After a bounded safe reachability check, the card sends the same direct POST for key answers, temporary secrets, and declines, with no automatic retry on a 401 and no fallback on authorization failures or after attempting a direct write.
 Only when direct HTTPS is unreachable or the session exchange fails with a connection or gateway error before the POST can the card send that JSON once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
+A refused, cancelled, or invalid sign-in response does not by itself authorize a Matrix send.
 The version 1 hello goes to that same device, not to a room election, and room state and hello never grant authority.
 Before encrypting and again before dispatch, the client rechecks the selected origin, pin expiry, room membership and live device, and only sends an encrypted singleton with ciphertext for that Curve25519 key alone.
 The answer route is excluded from generic HTTP-over-Matrix, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.

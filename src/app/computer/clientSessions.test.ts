@@ -4,6 +4,7 @@ import type { IOpenIDToken, MatrixClient } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import {
+  ClientSessionConnectivityError,
   ClientSessions,
   MindroomServerError,
   clientSessions,
@@ -354,13 +355,15 @@ describe('ClientSessions.send', () => {
         return json({ session_token: 'replacement', expires_at: Date.now() / 1000 + 3600 });
       });
     const direct = sessions(server);
-    const first = expect(direct.token()).rejects.toMatchObject({ status: 0 });
+    const first = direct.token().catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(0);
     const oldSignal = server.request.mock.calls[0]?.[1]?.signal;
     direct.abortPendingSignIn();
     expect(oldSignal?.aborted).toBe(true);
     const next = direct.token();
-    await first;
+    const cancelled = await first;
+    expect(cancelled).toMatchObject({ status: 0 });
+    expect(cancelled).not.toBeInstanceOf(ClientSessionConnectivityError);
     const joins = direct.token();
     replacement.resolve();
     await expect(Promise.all([next, joins])).resolves.toEqual(['replacement', 'replacement']);
@@ -397,6 +400,7 @@ describe('ClientSessions.send', () => {
     expect(rejected).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ status: 0, message: 'MindRoom sign-in timed out.' })
     );
+    expect(rejected.mock.calls[0]?.[0]).toBeInstanceOf(ClientSessionConnectivityError);
 
     await expect(store.send('/api/plugins')).resolves.toMatchObject({ ok: true });
     expect(server.request.mock.calls.map(([url]) => url)).toEqual([

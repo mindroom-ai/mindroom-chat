@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MatrixError, MatrixEvent } from 'matrix-js-sdk';
+import { ConnectionError, MatrixError, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { clientSessions } from '../computer/clientSessions';
 import { isSecretAnswerUnconfirmed } from '../computer/sendSecretRequestAnswer';
 import { decodeBase64 } from '../matrix/matrixHttpEncoding';
 import { P2_RESPONSE, P6_MXC } from '../matrix/matrixHttp.testFixtures';
@@ -397,7 +398,17 @@ it.each(['direct', 'matrix'] as const)(
   }
 );
 
-it.each(['exchange gateway', 'exchange offline', 'exchange 401', 'exchange 403', 'OpenID 403'])(
+it.each([
+  'exchange gateway',
+  'exchange offline',
+  'exchange 401',
+  'exchange 403',
+  'exchange malformed',
+  'exchange cancelled',
+  'OpenID offline',
+  'OpenID 403',
+  'OpenID 429',
+])(
   'uses pins after a healthy probe only for connectivity failures before the POST: %s',
   async (failure) => {
     const net = network();
@@ -409,9 +420,16 @@ it.each(['exchange gateway', 'exchange offline', 'exchange 401', 'exchange 403',
       net.exchange.mockResolvedValue(new Response(null, { status: 503 }));
     else if (failure === 'exchange offline')
       net.exchange.mockRejectedValue(new TypeError('Network offline'));
-    else if (failure === 'OpenID 403')
+    else if (failure === 'exchange malformed') net.exchange.mockResolvedValue(Response.json({}));
+    else if (failure === 'exchange cancelled')
+      net.exchange.mockImplementation(() => new Promise(() => undefined));
+    else if (failure === 'OpenID offline')
+      vi.mocked(t.mx.http.authedRequest).mockRejectedValue(new ConnectionError('Network offline'));
+    else if (failure === 'OpenID 403' || failure === 'OpenID 429')
       vi.mocked(t.mx.http.authedRequest).mockRejectedValue(
-        new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
+        failure === 'OpenID 403'
+          ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
+          : new MatrixError({ errcode: 'M_LIMIT_EXCEEDED' }, 429)
       );
     else
       net.exchange.mockResolvedValue(
@@ -420,7 +438,11 @@ it.each(['exchange gateway', 'exchange offline', 'exchange 401', 'exchange 403',
 
     render(view(t, keyRequest(), undefined, false));
     await answerCard('Save');
-    if (failure === 'exchange gateway' || failure === 'exchange offline') {
+    if (failure === 'exchange cancelled') {
+      await waitFor(() => expect(net.exchange).toHaveBeenCalledTimes(2));
+      await act(async () => clientSessions(t.mx, ORIGIN).abortPendingSignIn());
+    }
+    if (['exchange gateway', 'exchange offline', 'OpenID offline'].includes(failure)) {
       await screen.findByText('Saved, waiting for the agent');
       expect(t.put).toHaveBeenCalledTimes(2);
     } else {
