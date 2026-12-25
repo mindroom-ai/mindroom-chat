@@ -261,7 +261,7 @@ export class ProviderUsageController {
       for (const room of batch) {
         const loaded = hasLoadedMembers(room);
         if (!loaded) sawUnloaded = true;
-        const users = joinedModelCandidates(this.mx, room, 'cached');
+        const users = joinedModelCandidates(this.mx, room);
         if (!users.length) {
           if (loaded) this.probedRooms.add(room.roomId);
           continue;
@@ -294,7 +294,7 @@ export class ProviderUsageController {
       // A delayed cohort can mark the room probed only if it still covers all candidates.
       if (
         hasLoadedMembers(room) &&
-        joinedModelCandidates(this.mx, room, 'cached').every((u) => users.includes(u))
+        joinedModelCandidates(this.mx, room).every((u) => users.includes(u))
       ) {
         this.probedRooms.add(room.roomId);
       }
@@ -366,9 +366,7 @@ export class ProviderUsageController {
     if (!this.canAutoProbe()) return;
     const updated = new Set(users);
     const rooms = this.orderedJoinedRooms();
-    if (
-      rooms.some((r) => joinedModelCandidates(this.mx, r, 'cached').some((id) => updated.has(id)))
-    ) {
+    if (rooms.some((r) => joinedModelCandidates(this.mx, r).some((id) => updated.has(id)))) {
       void this.probe('startup', rooms);
     }
   };

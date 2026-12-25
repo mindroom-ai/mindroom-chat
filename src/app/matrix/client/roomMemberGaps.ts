@@ -6,7 +6,7 @@ import { isClientClosed } from './closeClient';
 const readers = new WeakMap<Room, Set<() => void>>();
 const onUse = new WeakMap<Room, () => void>();
 
-export const refreshStaleMembers = (room: Room) => onUse.get(room)?.();
+export const refreshStaleMembers = (room: Room | null) => room && onUse.get(room)?.();
 
 export const watchMemberList = (room: Room, read: () => void) => {
   const listeners = readers.get(room) ?? new Set<() => void>();
@@ -82,29 +82,26 @@ const install = (room: Room) => {
     if (readers.get(room)?.size) refresh();
   };
   onUse.set(room, refresh);
-  // The SDK emits Update after installing the whole list. Its memoized promise resolves to
-  // fromServer, so observing it here neither starts a load nor changes what callers await.
+  // At Update the SDK has installed the list and memoized its fromServer promise.
   const loaded = () => {
     if (!room.currentState.outOfBandMembersReady()) return;
     room.off(RoomStateEvent.Update, loaded);
     const gap = stale;
     const ready = room.loadMembersIfNeeded().then(
       (fromServer) => {
-        onUse.set(room, refresh);
         if (!fromServer && !running) markStale();
         else if (gap) refresh();
       },
       () => undefined
     );
-    // A caller already awaiting the SDK load can look up candidates before our callback runs.
+    // A discovery already awaiting the SDK load may resume before our callback.
     onUse.set(room, () => void ready.then(refresh));
   };
   room.on(RoomStateEvent.Update, loaded);
   loaded();
   room.on(RoomEvent.TimelineReset, (_, timeline) => {
-    if (timeline !== room.getUnfilteredTimelineSet() || room.currentState.needsOutOfBandMembers())
-      return;
-    markStale();
+    if (timeline === room.getUnfilteredTimelineSet() && !room.currentState.needsOutOfBandMembers())
+      markStale();
   });
 };
 
