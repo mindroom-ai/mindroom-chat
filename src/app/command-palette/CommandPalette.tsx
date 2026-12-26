@@ -96,8 +96,8 @@ const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {} };
 type OpenPage = { id: CommandPalettePageId; query: string; cursor: Cursor };
 const PAGE_LIMIT = 50;
 
-const isPhrase = (item: ExecutableCommandPaletteItem) =>
-  !!item.recallRank && item.recallRank.tier >= PHRASE_TIER;
+const phraseTier = ({ recallRank }: ExecutableCommandPaletteItem) =>
+  recallRank && recallRank.tier >= PHRASE_TIER ? recallRank.tier : 0;
 const isRelated = (item: ExecutableCommandPaletteItem) => item.related;
 const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
   a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
@@ -337,7 +337,7 @@ export function CommandPalette({
       shown,
       ranked,
       limit,
-      (row) => (!cursor.interacted && isPhrase(row) ? (row.recallRank?.tier ?? 0) : 0),
+      (row) => (cursor.interacted ? 0 : phraseTier(row)),
       grow
     );
     const ids = rows.map((row) => row.id);
@@ -394,7 +394,12 @@ export function CommandPalette({
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
     for (const row of [...extra, ...messages.items]) {
-      if (!listed.has(row.id) && !isRelated(row) && !ranked.has(row.id) && (ready || isPhrase(row)))
+      if (
+        !listed.has(row.id) &&
+        !isRelated(row) &&
+        !ranked.has(row.id) &&
+        (ready || phraseTier(row))
+      )
         ranked.set(row.id, row);
     }
     const items = hold(
@@ -404,14 +409,10 @@ export function CommandPalette({
       !cursor.interacted || !snapshot.settled
     );
     const note = messageNote(messages, parsed, recall, items.length, complete, t);
-    if (
-      !messagesFirst &&
-      tab === 'all' &&
-      parsed.whole &&
-      !cursor.interacted &&
-      items.some(isPhrase)
-    )
-      messagesFirst = !localSections.some(({ phrase }) => phrase);
+    if (!messagesFirst && tab === 'all' && parsed.whole && !cursor.interacted)
+      messagesFirst =
+        Math.max(0, ...items.map(phraseTier)) >
+        Math.max(0, ...localSections.map(({ phrase }) => phrase));
     if (searchText && complete)
       items.push({
         id: 'search-page',

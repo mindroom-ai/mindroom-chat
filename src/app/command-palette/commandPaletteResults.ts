@@ -24,7 +24,8 @@ type LocalSectionId = Exclude<CommandPaletteSectionId, 'messages'>;
 export type CommandPaletteLocalSection = {
   id: LocalSectionId;
   items: ExecutableCommandPaletteItem[];
-  phrase: boolean;
+  /** The best phrase tier of a row's name, 0 without one. */
+  phrase: number;
   /** By row ID. */
   marks: ReadonlyMap<string, CommandPaletteMarks>;
 };
@@ -160,7 +161,7 @@ export const getCommandPaletteLocalSections = (
     .map(({ id, matches }) => ({
       id,
       items: matches.map(({ item }) => item),
-      phrase: matches.some(({ phrase }) => !!phrase),
+      phrase: Math.max(0, ...matches.map(({ phrase = 0 }) => phrase)),
       marks: new Map(matches.map(({ item, marks }) => [item.id, marks])),
     }));
 };

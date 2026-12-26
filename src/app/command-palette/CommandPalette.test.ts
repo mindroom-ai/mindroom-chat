@@ -2002,6 +2002,18 @@ it.each(['blue spar', 'blue spark'])(
   }
 );
 
+it('puts a whole phrase in Messages above a local name that only starts with it', async () => {
+  const local = { ...FIXTURE_SOURCE.threads[0]!, id: 'local-thread', summaryText: 'Blue sparkler' };
+  const whole = {
+    ...messageHit(1),
+    recallRank: { key: 'whole', start: 0, tier: 5, score: 0, ts: 1 },
+  };
+  setMessages({ status: 'done', items: [whole] });
+  const view = renderPalette({ source: { ...FIXTURE_SOURCE, threads: [local] } });
+  await type(view, 'blue spark');
+  expect(optionIds(view)).toEqual([whole.id, 'search-page', local.id]);
+});
+
 it('shows a meaning-only thread title in Related after Messages', async () => {
   const title = { ...FIXTURE_SOURCE.threads[0]!, id: 'semantic-title', related: true };
   const reply = messageHit(1);
