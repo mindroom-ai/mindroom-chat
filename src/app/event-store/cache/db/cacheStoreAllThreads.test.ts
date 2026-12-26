@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { requestResult } from './cacheStorePages';
-import { readLedgerSnapshot } from './cacheStoreLedger';
+import { createLedgerTracker, readLedgerSnapshot } from './cacheStoreLedger';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
@@ -15,6 +15,7 @@ import {
   discardAllThreadsRoom,
   isAllThreadsEventRemoved,
   recordAllThreadsRemovals,
+  removeAllThreadsFactsForEvents,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
@@ -200,6 +201,27 @@ describe('All threads checkpoint', () => {
       expect(removed('$revoked')).toBe(false);
     }
   );
+
+  it('scrubs accumulated removals from a shared fact after an aborted transaction', async () => {
+    const row = { ...fact(), titleId: '$title' };
+    await save(ORCHARD, row);
+    const db = (await openCacheStore(SESSION))!;
+    const txn = db.transaction(META_STORE, 'readwrite');
+    removeAllThreadsFactsForEvents(
+      txn.objectStore(META_STORE),
+      SESSION,
+      ORCHARD,
+      new Set(['$edit']),
+      createLedgerTracker(ORCHARD)
+    );
+    txn.abort();
+    expect(await stored()).toEqual(row);
+    expect(isAllThreadsEventRemoved(SESSION, ORCHARD, '$edit')).toBe(true);
+
+    await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$title']);
+    expect((await stored())?.titleId).toBeUndefined();
+    expect((await stored())?.replyEdit).toBeUndefined();
+  });
 
   it('finishes an encryption scrub after stop without reopening a deleted cache', async () => {
     await save(ORCHARD, fact());

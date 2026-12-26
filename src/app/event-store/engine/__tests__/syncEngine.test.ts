@@ -254,7 +254,7 @@ describe('SyncEngine (ISSUE-207 P3.1)', () => {
     engine.stop();
   });
 
-  it('saves a confirmed local echo once, except redactions and events a timeline saved', () => {
+  it('saves a confirmed local echo unless a timeline already saved it', () => {
     const mx = createMockClient(SyncState.Syncing);
     const writeThrough: EngineWriteThrough = { handleLiveEvent: vi.fn(), flush: vi.fn() };
     const engine = createSyncEngine({ mx, writeThrough });
@@ -272,14 +272,6 @@ describe('SyncEngine (ISSUE-207 P3.1)', () => {
       'sending'
     );
     mx.__emit(RoomEvent.LocalEchoUpdated, confirmed(), room, '~1', undefined);
-    // The Redaction channel saves confirmed redactions.
-    mx.__emit(
-      RoomEvent.LocalEchoUpdated,
-      confirmed({ isRedaction: () => true }),
-      room,
-      '~2',
-      'sent'
-    );
     expect(writeThrough.handleLiveEvent).not.toHaveBeenCalled();
 
     const message = confirmed();

@@ -3257,6 +3257,104 @@ it('ignores a failed chronological redaction of a listed thread until its echo',
   }
 });
 
+it.each(['$root', '$answer'] as const)(
+  'persists an acknowledged redaction of %s before the sync echo',
+  async (id) => {
+    const { mx, roomById } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const engine = createSyncEngine({
+      mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    });
+    const { sessionId } = engine;
+    const parent = root();
+    parent.event.sender = ME;
+    const answer = reply('$answer', 200, 'Use compost');
+    answer.event.sender = ME;
+    const listed = listRoot(room, parent, answer);
+    await room.addLiveEvents([parent], { addToState: false });
+    await saveRoomEventsToCache(sessionId, ORCHARD, [parent.event]);
+    await saveThreadEventsToCache(sessionId, ORCHARD, '$root', [answer.event], parent.event);
+    await seedFacts(captureAllThreadsWriteLease(sessionId, ORCHARD), [
+      { ...captureLive(room, listed), indexed: true },
+    ]);
+    const factRow = () => readMetaRecord(sessionId, ORCHARD, `${CHECKPOINT_SCOPE}:$root`);
+    const target = id === '$root' ? parent : answer;
+    const loadTarget = () =>
+      id === '$root'
+        ? loadCachedRoomEvent(sessionId, ORCHARD, id)
+        : loadCachedThreadEvent(sessionId, ORCHARD, '$root', id);
+    const loadRedaction = (eventId: string) =>
+      loadCachedThreadEvent(sessionId, ORCHARD, '$root', eventId);
+    const raw = redactedCopy(target).unsigned.redacted_because;
+    const pending = new MatrixEvent({ ...raw, event_id: '~withdraw' });
+    pending.setTxnId('withdraw');
+    pending.setStatus(EventStatus.SENDING);
+    mx.reEmitter.reEmit(room, [
+      RoomEvent.Timeline,
+      RoomEvent.Redaction,
+      RoomEvent.LocalEchoUpdated,
+    ]);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+    try {
+      const before = await loadTarget();
+      expect(before?.content?.body).toBe(target.getContent().body);
+      expect((await factRow())?.fact?.id).toBe('$root');
+      mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing, {});
+      room.addPendingEvent(pending, 'withdraw');
+      expect(await loadTarget()).toEqual(before);
+      expect(eventRepository.isAllThreadsEventRemoved(sessionId, ORCHARD, id)).toBe(false);
+      const serverId = raw.event_id;
+      room.updatePendingEvent(pending, EventStatus.SENT, serverId);
+      expect.soft(eventRepository.isAllThreadsEventRemoved(sessionId, ORCHARD, id)).toBe(true);
+      const expectPersisted = async () => {
+        expect((await loadRedaction(serverId))?.event_id).toBe(serverId);
+        expect(await loadRedaction('~withdraw')).toBeUndefined();
+        const cached = await loadTarget();
+        expect(cached?.unsigned?.redacted_because?.event_id).toBe(serverId);
+        expect(cached?.content?.body).toBeUndefined();
+        if (id === '$root') {
+          expect((await factRow())?.fact).toBeUndefined();
+          expect(
+            (await loadCachedThreadEvent(sessionId, ORCHARD, id, id))?.content?.body
+          ).toBeUndefined();
+        }
+      };
+      await waitFor(expectPersisted);
+      expect(pending.status).toBe(EventStatus.SENT);
+      expect(room.findEventById('~withdraw')).toBeUndefined();
+      if (id === '$root') {
+        const cold = setup();
+        vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+        const view = render(cold.page(false));
+        try {
+          await waitFor(() => expect(cold.frames.at(-1)).toBe('empty'));
+        } finally {
+          view.unmount();
+        }
+      }
+      const echo = mx.getEventMapper({ decrypt: false })({
+        ...raw,
+        unsigned: { transaction_id: 'withdraw' },
+      });
+      await room.addLiveEvents([echo], { addToState: false });
+      mx.emit(ClientEvent.Event, echo);
+      expect(pending.status).toBeNull();
+      await room.addLiveEvents(
+        [new MatrixEvent({ ...parent.event, event_id: '$read-barrier', unsigned: {} })],
+        { addToState: false }
+      );
+      await waitFor(async () =>
+        expect(await loadCachedRoomEvent(sessionId, ORCHARD, '$read-barrier')).toBeDefined()
+      );
+      await expectPersisted();
+    } finally {
+      engine.stop();
+    }
+  }
+);
+
 it('does not restore offscreen previews from a committed reread after search is cleared', async () => {
   const visit = await encryptedParticipationVisit();
   const { multi, store } = visit;

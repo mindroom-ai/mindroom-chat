@@ -1,6 +1,7 @@
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
+  EventStatus,
   RoomEvent,
   RoomStateEvent,
   MatrixEventEvent,
@@ -352,11 +353,8 @@ export const createSyncEngine = ({
     effectiveWriteThrough.handleLiveEvent(event, room, meta);
   };
 
-  // The SDK confirms a sent event in place: the remote echo updates the local
-  // echo, and only a thread timeline announces it again, while the pending
-  // echo itself was not saved. Without this, the user's own room messages,
-  // thread roots included, reached the room cache only through other paths.
-  // Redactions are confirmed through the Redaction channel.
+  // Save own events updated in place, since the timeline may not announce them
+  // again (e.g. redactions of unplaced targets). Redactions can also commit at SENT.
   const handleLocalEchoUpdated: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (
     event,
     room,
@@ -364,7 +362,8 @@ export const createSyncEngine = ({
     oldStatus
   ) => {
     trackPendingThreadEvent(event, room);
-    if (!liveMode || !oldStatus || event.status || event.isRedaction()) return;
+    if (!liveMode || !oldStatus) return;
+    if (event.status && (event.status !== EventStatus.SENT || !event.isRedaction())) return;
     if (confirmedTimelineEvents.has(event)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);

@@ -1,4 +1,5 @@
-import { EventTimelineSet, IEvent, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import type { EventTimelineSet, IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
+import { EventStatus, RelationType } from 'matrix-js-sdk';
 import { Relations } from 'matrix-js-sdk/lib/models/relations';
 import {
   cloneRawEvent,
@@ -119,7 +120,7 @@ export const applyCachedRedactions = (
       eventById.set(eventId, mEvent);
     }
 
-    if (!mEvent.isRedaction()) return;
+    if (!mEvent.isRedaction() || (mEvent.status && mEvent.status !== EventStatus.SENT)) return;
     const targetEventId = mEvent.getAssociatedId();
     if (!targetEventId) return;
 
@@ -415,7 +416,9 @@ export const serializeEventsForCache = (
   // SDK pending status is not part of the wire event. Keep the previous durable
   // row until confirmation, rather than replay a local revision as server truth.
   const confirmedEvents = events.filter(
-    (event) => !event.status && !event.replacingEvent()?.status
+    (event) =>
+      (event.status === EventStatus.SENT && event.isRedaction()) ||
+      (!event.status && !event.replacingEvent()?.status)
   );
 
   const serializedEvents = new Map<string, Partial<IEvent>>();

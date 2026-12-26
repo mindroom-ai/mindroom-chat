@@ -152,7 +152,8 @@ export const removeAllThreadsFactsForEvents = (
   ledger: LedgerTracker
 ) => {
   if (!ids.size) return;
-  recordAllThreadsRemovals(captureCacheStoreWriteLease(sessionId, roomId), ids);
+  const lease = captureAllThreadsWriteLease(sessionId, roomId);
+  recordAllThreadsRemovals(lease, ids);
   const seen = new Set<string>();
   const index = meta.index(META_THREAD_INDEX);
   for (const id of ids) {
@@ -163,7 +164,7 @@ export const removeAllThreadsFactsForEvents = (
         seen.add(row.metaKey);
         const fact = normalizeFact(stored(roomId, row), isEncryptedRoom(sessionId, roomId));
         if (!fact) continue;
-        const clean = scrubAllThreadsFact(fact, (id) => ids.has(id));
+        const clean = scrubAllThreadsFact(fact, (id) => lease.fence.removed.has(id));
         ledger.noteFacts(replaceFact(meta, roomId, row, clean));
       }
     };

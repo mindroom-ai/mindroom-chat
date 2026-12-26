@@ -34,7 +34,7 @@
  */
 
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
-import { RelationType } from 'matrix-js-sdk';
+import { EventStatus, RelationType } from 'matrix-js-sdk';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { countCacheProbe } from '../cache/cacheProbe';
 import {
@@ -206,7 +206,7 @@ export const createEngineWriteThrough = (
       redactedEventId: cleanupPlan.redactedEventId,
     });
 
-    if (event.status) return; // Pending redactions only affect in-memory reactions.
+    if (event.status && event.status !== EventStatus.SENT) return; // Wait for server acceptance.
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const removed = new Set([cleanupPlan.redactedEventId]);
     recordAllThreadsRemovals(lease, removed);

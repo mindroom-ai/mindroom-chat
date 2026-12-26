@@ -75,55 +75,114 @@ const redaction = (id: string, target: string, sender: string, ts: number) =>
 const rootBodies = (room: Room) =>
   getRoomStandaloneRoots(room).map((root) => root.getContent<{ body?: string }>().body);
 
-it('hides a pending reaction withdrawal immediately but only removes the cached reaction on confirmation', async () => {
+it.each(['ack first', 'echo first', 'cancelled'] as const)(
+  'hides a pending reaction withdrawal immediately and commits it only on acceptance (%s)',
+  async (order) => {
+    const { mx, room } = makeRoom();
+    const engine = makeEngine(mx);
+    const { sessionId } = engine;
+    const parent = text('$parent', 'Orchard bench', 100);
+    const reaction = {
+      ...text('$reaction', '', 101),
+      type: 'm.reaction',
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$parent', key: '🌿' } },
+    };
+    await room.addLiveEvents([new MatrixEvent(parent), new MatrixEvent(reaction)], {
+      addToState: false,
+    });
+    await saveRoomEventsToCache(sessionId, roomId, [parent, reaction]);
+    const load = (id: string) => loadCachedRoomEvent(sessionId, roomId, id);
+    mx.reEmitter.reEmit(room, [
+      RoomEvent.Timeline,
+      RoomEvent.Redaction,
+      RoomEvent.LocalEchoUpdated,
+    ]);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+    try {
+      const reactions = room
+        .getUnfilteredTimelineSet()
+        .relations.getChildEventsForEvent('$parent', RelationType.Annotation, 'm.reaction');
+      const reactionIds = () => reactions?.getRelations().map((event) => event.getId());
+      expect(reactionIds()).toEqual(['$reaction']);
+      const cached = await load('$reaction');
+      expect(cached?.content).toEqual(reaction.content);
+      const pending = redaction('~withdraw', '$reaction', author, 102);
+      pending.setTxnId('withdraw');
+      pending.setStatus(EventStatus.SENDING);
+      room.addPendingEvent(pending, 'withdraw');
+      expect.soft(reactionIds()).toEqual([]);
+      expect(room.getLiveTimeline().getEvents()).toContain(pending);
+      room.updatePendingEvent(pending, EventStatus.QUEUED);
+      room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+      if (order === 'cancelled') room.updatePendingEvent(pending, EventStatus.CANCELLED);
+      await room.addLiveEvents([new MatrixEvent(text('$barrier', 'Write barrier', 103))], {
+        addToState: false,
+      });
+      await vi.waitFor(async () => expect(await load('$barrier')).toBeDefined());
+      await enqueueCacheWork(sessionId, 'write', async () => {});
+      expect.soft(isAllThreadsEventRemoved(sessionId, roomId, '$reaction')).toBe(false);
+      expect.soft(await load('$reaction')).toEqual(cached);
+      expect(await load('~withdraw')).toBeUndefined();
+      if (order === 'cancelled') return;
+      room.updatePendingEvent(pending, EventStatus.SENDING);
+      const expectPersisted = async () => {
+        expect((await load('$confirmed'))?.event_id).toBe('$confirmed');
+        expect(await load('~withdraw')).toBeUndefined();
+        expect((await load('$reaction'))?.content?.['m.relates_to']).toBeUndefined();
+      };
+      if (order === 'ack first') {
+        room.updatePendingEvent(pending, EventStatus.SENT, '$confirmed');
+        await vi.waitFor(expectPersisted);
+        expect(pending.status).toBe(EventStatus.SENT);
+      }
+      const confirmed = redaction('$confirmed', '$reaction', author, 104);
+      confirmed.setUnsigned({ transaction_id: 'withdraw' });
+      await room.addLiveEvents([confirmed], { addToState: false });
+      mx.emit(ClientEvent.Event, confirmed);
+      expect(pending.status).toBeNull();
+      await vi.waitFor(expectPersisted);
+      if (order === 'echo first') room.updatePendingEvent(pending, EventStatus.SENT, '$confirmed');
+      expect(pending.status).toBeNull();
+      await room.addLiveEvents([new MatrixEvent(text('$after-echo', 'Write barrier', 105))], {
+        addToState: false,
+      });
+      await vi.waitFor(async () => expect(await load('$after-echo')).toBeDefined());
+      await expectPersisted();
+    } finally {
+      engine.stop();
+      await deleteCacheStoreDb(sessionId);
+    }
+  }
+);
+
+it('persists an echo-first redaction of a cached target the SDK does not hold', async () => {
   const { mx, room } = makeRoom();
   const engine = makeEngine(mx);
   const { sessionId } = engine;
-  const parent = text('$parent', 'Orchard bench', 100);
-  const reaction = {
-    ...text('$reaction', '', 101),
-    type: 'm.reaction',
-    content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$parent', key: '🌿' } },
-  };
-  await room.addLiveEvents([new MatrixEvent(parent), new MatrixEvent(reaction)], {
-    addToState: false,
-  });
-  await saveRoomEventsToCache(sessionId, roomId, [parent, reaction]);
+  await saveRoomEventsToCache(sessionId, roomId, [text('$target', 'Saved but not loaded', 100)]);
   const load = (id: string) => loadCachedRoomEvent(sessionId, roomId, id);
-  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
+  expect(room.findEventById('$target')).toBeUndefined();
+  const pending = redaction('~withdraw', '$target', author, 105);
+  pending.setTxnId('withdraw');
+  pending.setStatus(EventStatus.SENDING);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.LocalEchoUpdated]);
   engine.start();
   mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
   try {
-    const reactions = room
-      .getUnfilteredTimelineSet()
-      .relations.getChildEventsForEvent('$parent', RelationType.Annotation, 'm.reaction');
-    const reactionIds = () => reactions?.getRelations().map((event) => event.getId());
-    expect(reactionIds()).toEqual(['$reaction']);
-    const cached = await load('$reaction');
-    expect(cached?.content).toEqual(reaction.content);
-    const pending = redaction('~withdraw', '$reaction', author, 102);
-    pending.setTxnId('withdraw');
-    pending.setStatus(EventStatus.SENDING);
     room.addPendingEvent(pending, 'withdraw');
-    expect.soft(reactionIds()).toEqual([]);
-    expect(room.getLiveTimeline().getEvents()).toContain(pending);
-    room.updatePendingEvent(pending, EventStatus.NOT_SENT);
-    await room.addLiveEvents([new MatrixEvent(text('$barrier', 'Write barrier', 103))], {
-      addToState: false,
-    });
-    await vi.waitFor(async () => expect(await load('$barrier')).toBeDefined());
-    await enqueueCacheWork(sessionId, 'write', async () => {});
-    expect.soft(isAllThreadsEventRemoved(sessionId, roomId, '$reaction')).toBe(false);
-    expect.soft(await load('$reaction')).toEqual(cached);
-    const confirmed = redaction('$confirmed', '$reaction', author, 104);
-    confirmed.setUnsigned({ transaction_id: 'withdraw' });
-    await room.addLiveEvents([confirmed], { addToState: false });
-    mx.emit(ClientEvent.Event, confirmed);
+    const echo = redaction('$withdraw', '$target', author, 105);
+    echo.setUnsigned({ transaction_id: 'withdraw' });
+    await room.addLiveEvents([echo], { addToState: false });
+    mx.emit(ClientEvent.Event, echo);
     expect(pending.status).toBeNull();
     await vi.waitFor(async () => {
-      expect(await load('$confirmed')).toBeDefined();
-      expect((await load('$reaction'))?.content?.['m.relates_to']).toBeUndefined();
+      expect((await load('$withdraw'))?.event_id).toBe('$withdraw');
+      expect((await load('$target'))?.unsigned?.redacted_because?.event_id).toBe('$withdraw');
+      expect(await load('~withdraw')).toBeUndefined();
     });
+    room.updatePendingEvent(pending, EventStatus.SENT, '$withdraw');
+    expect(pending.status).toBeNull();
   } finally {
     engine.stop();
     await deleteCacheStoreDb(sessionId);
