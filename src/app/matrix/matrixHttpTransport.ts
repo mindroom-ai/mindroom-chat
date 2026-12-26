@@ -49,8 +49,8 @@ import {
   requestError,
   type HttpRequest,
 } from './matrixHttpProtocol';
-import { isMatrixHttpRoute, requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
-import { isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
+import { requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
+import { isMatrixHttpRoute, isPinnedSecretRequestRoute } from './isMatrixHttpRoute';
 
 const invalidRequest = () => new MindroomServerError('Invalid MindRoom Matrix HTTP request.', 400);
 const timedOut = () => noAnswer('MindRoom Matrix HTTP request timed out.');

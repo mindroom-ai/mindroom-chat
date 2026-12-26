@@ -46,13 +46,7 @@ export const cannotReachPeer = () =>
 const candidates = (mx: MatrixClient, target: MatrixHttpTargetSpec) => {
   const room = mx.getRoom(target.roomId);
   const joined = room ? joinedModelCandidates(mx, room) : [];
-  const { pinned } = target;
-  return target.scope === 'agent'
-    ? joined.filter(
-        (id) =>
-          id === target.agentUserId && (!pinned || pinned.pins().some((pin) => pin.user_id === id))
-      )
-    : joined;
+  return target.scope === 'agent' ? joined.filter((id) => id === target.agentUserId) : joined;
 };
 
 export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string) =>
@@ -197,8 +191,22 @@ export const discoverHttpPeer = async (
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
-    const send = (peers: ModelRuntime[]) =>
-      sendEncryptedToDeviceRequest(
+    const send = async (peers: ModelRuntime[]) => {
+      if (target.pinned) {
+        const [runtime] = peers;
+        if (!runtime) throw cannotReachPeer();
+        const chunk = await encryptHttpToDevice(
+          mx,
+          HTTP_HELLO_REQUEST_TYPE,
+          runtime,
+          request,
+          signal
+        );
+        if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
+          throw cannotReachPeer();
+        return sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal);
+      }
+      return sendEncryptedToDeviceRequest(
         mx,
         HTTP_HELLO_REQUEST_TYPE,
         peers,
@@ -212,6 +220,7 @@ export const discoverHttpPeer = async (
           admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
         }
       );
+    };
     const { response, runtime } = await waitForHttpReply(
       mx,
       HTTP_HELLO_RESPONSE_TYPE,
@@ -233,7 +242,7 @@ export const discoverHttpPeer = async (
   };
 
   try {
-    if (!backgroundPeer)
+    if (!backgroundPeer || target.pinned)
       return await withinHelloWindow(stop, async (signal) => {
         const { first, remaining } = await devicesForRoom(signal);
         return probe(first, remaining, signal);
@@ -265,8 +274,9 @@ export const discoverHttpPeer = async (
       if (peer) return peer;
     }
     throw cannotReachPeer();
-  } catch {
+  } catch (error) {
     stop.throwIfAborted();
+    if (target.pinned) throw pinnedRateLimitError(error) ?? error;
     throw new MatrixHttpDiscoveryError();
   }
 };

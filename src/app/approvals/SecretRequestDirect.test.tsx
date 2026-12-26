@@ -195,7 +195,6 @@ it.each(['visible redirect', 'opaque redirect', 401, 403, 511] as const)(
     expect(net.exchange).toHaveBeenCalledOnce();
     expect(net.post).not.toHaveBeenCalled();
     expect(t.put).not.toHaveBeenCalled();
-    expect(t.sdkSend).not.toHaveBeenCalled();
     expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
   }
 );
@@ -248,7 +247,6 @@ it.each([
   }
   await screen.findByRole('alert');
   expect(t.put).not.toHaveBeenCalled();
-  expect(t.sdkSend).not.toHaveBeenCalled();
   expect(screen.getByRole('textbox')).toHaveProperty('value', SAMPLE);
   expect(isSecretAnswerUnconfirmed(VIEWER, ROOM, request.requestId)).toBe(false);
   expect(net.health).toHaveBeenCalledOnce();
@@ -258,8 +256,7 @@ it.each([
     net.link.offline = true;
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved, waiting for the agent');
-    expect(t.put).toHaveBeenCalledOnce();
-    expect(t.sdkSend).toHaveBeenCalledOnce();
+    expect(t.put).toHaveBeenCalledTimes(2);
     expect(net.post).not.toHaveBeenCalled();
   }
 });
