@@ -4,21 +4,30 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
 import { isDesktopApp } from '../lib/nativeShell';
 import { onNextFrame } from '../lib/nextPaint';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
 import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import {
   getLocationRoomThreadExitTarget,
+  getPreviousThreads,
   getRoomThreadExitTargetFromHistoryState,
   getRoutedPendingThreadOrigin,
   getRouterHistoryIndex,
   setRoomThreadExitTargetForHistoryState,
   withoutPendingThreadOriginState,
+  withPreviousThreads,
   type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
-import { decodeRouteParam, joinPathComponent } from '../routes/pathUtils';
+import {
+  decodeRouteParam,
+  isRoomIdOrAliasSegment,
+  joinPathComponent,
+  withSearchParam,
+} from '../routes/pathUtils';
 import {
   findHistoryOrigin,
   historyAt,
@@ -28,6 +37,7 @@ import {
   isSpaceThreadsPage,
   isThreadOverviewPage,
   returnToRoomState,
+  showsRoom,
   type HistoryPage,
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
@@ -46,6 +56,7 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
   preserveRoomOrigin?: boolean;
+  resolvingRoomEventRoute?: boolean;
   overviewCard?: RoomThreadExitTarget['overviewCard'];
   /** Card order at open; passing the active order with replace steps within that visit. */
   listOrder?: ThreadListOrder;
@@ -63,6 +74,7 @@ type OverviewRoute = {
   directRooms: ReadonlySet<string>;
   location: Location;
   currentThreadId?: string;
+  nativePhone?: boolean;
 };
 
 export type ThreadOverviewIdentity = { kind: 'all' } | { kind: 'space'; spaceId: string };
@@ -219,6 +231,79 @@ export const resolveOverviewOrigin = (
   return { overview, target: { ...target, returnToOrigin: true } };
 };
 
+const matchingThreadExit = (route: OverviewRoute, roomId: string, sessionId?: string) => {
+  const target = getLocationRoomThreadExitTarget(route.location);
+  return target?.roomId === roomId &&
+    (target.threadId === route.currentThreadId ||
+      target.threadId === threadOnPage(route.location)) &&
+    sameSession(target, sessionId)
+    ? target
+    : undefined;
+};
+
+/** Capture the visit being left, not the route (possibly a room event) that will replace it. */
+export const recordPreviousThread = (
+  route: OverviewRoute,
+  sessionId: string | undefined,
+  state: unknown
+) => {
+  const { mx, location } = route;
+  const roomId = roomOnPage(mx, location);
+  const search = new URLSearchParams(location.search);
+  const routedId = search.get('threadId');
+  if (!roomId || !routedId || !sessionId || search.has('forkAt')) return state;
+  const threadId = route.currentThreadId ?? routedId;
+  const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
+  const exit = overview ?? matchingThreadExit(route, roomId, sessionId);
+  const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
+  const history =
+    overview || exit?.useRecordedExit
+      ? undefined
+      : findHistoryOrigin(
+          historyAt(location, sessionId),
+          (page) => !showsRoom(page, addresses, [routedId, threadId])
+        );
+  const visit = { roomId, threadId, sessionId };
+  const { homeRoomReveal, threadListVisit } = isRecord(location.state) ? location.state : {};
+  const visitState = { homeRoomReveal, threadListVisit };
+  const frame = {
+    ...visit,
+    path: withSearchParam(location.pathname.split('/').slice(0, 3).join('/'), { threadId }),
+    state: withRoomThreadExitTargetState(visitState, {
+      ...exit,
+      ...visit,
+      useHistoryBack: false,
+      exitPath: history?.path ?? exit?.exitPath,
+    }),
+  };
+  return withPreviousThreads(state, [frame, ...getPreviousThreads(location.state)]);
+};
+
+export const resolvePreviousThread = (
+  mx: MatrixClient,
+  state: unknown,
+  roomId: string,
+  threadId: string,
+  sessionId: string
+) => {
+  const frames = getPreviousThreads(state);
+  const index = frames.findIndex((frame) => frame.roomId !== roomId || frame.threadId !== threadId);
+  const frame = frames[index];
+  if (!frame || frame.sessionId !== sessionId) return undefined;
+  const room = mx.getRoom(frame.roomId);
+  if (!room || !isJoinedRoom(room) || isKnownRedactedEventId(room, frame.threadId))
+    return undefined;
+  const space = decodeRouteParam(historyPageOf(frame.path).pathname.split('/')[1] ?? '');
+  if (isRoomIdOrAliasSegment(space)) {
+    const spaceRoom = mx.getRoom(resolveKnownRoomId(mx, space) ?? '');
+    if (!isJoinedRoom(spaceRoom) || !spaceRoom?.isSpaceRoom()) return undefined;
+  }
+  const target = getRoomThreadExitTargetFromHistoryState({ usr: frame.state });
+  if (!target) return undefined;
+  const restored = withRoomThreadExitTargetState(frame.state, { ...target, useRecordedExit: true });
+  return { ...frame, state: withPreviousThreads(restored, frames.slice(index + 1)) };
+};
+
 const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?: string) => {
   // An overview can be a Back destination even when it cannot host a kept thread.
   const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
@@ -271,6 +356,7 @@ export const navigateToRoomThread = ({
     returnToOrigin,
     preserveOverviewOrigin,
     preserveRoomOrigin,
+    resolvingRoomEventRoute,
     overviewCard,
     listOrder,
     ...navigateOpts
@@ -324,8 +410,11 @@ export const navigateToRoomThread = ({
     !origin && push && returnToOrigin && location && isThreadOverviewPage(location)
       ? getRouterHistoryIndex(getHistoryState())
       : undefined;
+  // A new visit inherits the exit address, not the source's swipe return.
+  const { useRecordedExit: _swipe, ...exitFromOrigin }: Partial<RoomThreadExitTarget> =
+    origin ?? {};
   const exitTarget = origin
-    ? { ...origin, roomId, threadId, ...(listOrigin?.overviewCard && { overviewCard }) }
+    ? { ...exitFromOrigin, roomId, threadId, ...(listOrigin?.overviewCard && { overviewCard }) }
     : push
       ? {
           exitPath: location && joinPathComponent(location),
@@ -339,7 +428,7 @@ export const navigateToRoomThread = ({
           ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;
-  const nextOpts = exitTarget
+  let nextOpts = exitTarget
     ? {
         ...routerOpts,
         ...(replaceInherited ? { replace: true } : {}),
@@ -353,6 +442,37 @@ export const navigateToRoomThread = ({
         ),
       }
     : routerOpts;
+
+  if (overviewRoute?.nativePhone) {
+    const { mx, location: source, currentThreadId } = overviewRoute;
+    const routedId = threadOnPage(source);
+    const frames = getPreviousThreads(source.state);
+    const sameRoom = roomOnPage(mx, source) === roomId;
+    const sessionId = getSessionId();
+    let state: unknown = nextOpts?.state;
+    const previous = frames[0];
+    if (sameRoom && routerOpts?.replace && !routedId && previous && resolvingRoomEventRoute) {
+      // A room-event link records its source before knowing whether it was a reply jump.
+      state =
+        previous.roomId === roomId &&
+        previous.threadId === threadId &&
+        previous.sessionId === sessionId
+          ? withPreviousThreads(previous.state, frames.slice(1))
+          : withPreviousThreads(state, frames);
+    } else if (
+      sameRoom &&
+      (routerOpts?.replace || preserveOverviewOrigin || preserveRoomOrigin) &&
+      (currentThreadId ?? routedId) === threadId
+    ) {
+      const exit = matchingThreadExit(overviewRoute, roomId, sessionId);
+      if (exit?.useRecordedExit)
+        state = withRoomThreadExitTargetState(state, { ...exit, threadId });
+      if (frames.length) state = withPreviousThreads(state, frames);
+    } else if (!routerOpts?.replace && preserveOverviewOrigin) {
+      state = recordPreviousThread(overviewRoute, sessionId, state);
+    }
+    if (state !== nextOpts?.state) nextOpts = { ...nextOpts, state };
+  }
 
   // A step back (the browser's Back) to the room at an event, when that is the page left here,
   // stays the room: the event may be in this thread, and would open it again.

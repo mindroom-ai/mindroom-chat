@@ -1,15 +1,23 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { createClient, Room, type MatrixClient } from 'matrix-js-sdk';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import * as sessions from '../matrix/session/sessions';
 import { BrowserRouter, HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useOpenPin } from '../messages/pins/useOpenPin';
-import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
+import {
+  getPreviousThreads,
+  getRoutedPendingThreadOrigin,
+  getRoomThreadExitTargetFromHistoryState,
+} from '../routes/roomNavigateState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { HOME_ROOM_PATH } from '../routes/paths';
 import { useRoomEventRouteOpenController } from '../timeline/roomEventOpenController';
+import { resolvePreviousThread } from './threadNavigation';
 import { useRoomNavigate } from './useRoomNavigate';
 import { useRoomRouteParams } from './useRoomRouteParams';
 
@@ -227,5 +235,291 @@ describe("a thread's recorded return address", () => {
     });
     click('Back');
     expect(address()).toBe(overview);
+  });
+});
+
+const OTHER_ROOM = '!studio:example.org';
+const OTHER_THREAD = '$ceramics';
+const EDIT = '$edit:example.org';
+const THIRD_THREAD = '$paper';
+const ACCOUNT = 'sample-session';
+const internalLink = { preserveOverviewOrigin: true };
+const resolveEventRoute = { replace: true, resolvingRoomEventRoute: true };
+
+function ThreadHops({ mx }: { mx: MatrixClient }) {
+  useHistoryStackRecorder(ACCOUNT);
+  const location = useLocation();
+  const threadId = new URLSearchParams(location.search).get('threadId');
+  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openPin = useOpenPin(OTHER_ROOM);
+  const swipe = () => {
+    const frame =
+      threadId &&
+      resolvePreviousThread(
+        mx,
+        location.state,
+        threadId === THREAD ? ROOM : OTHER_ROOM,
+        threadId,
+        ACCOUNT
+      );
+    if (frame) navigatePath(frame.path, { replace: true, state: frame.state });
+  };
+  const actions = {
+    'Open A': () =>
+      navigateRoomThread(
+        ROOM,
+        THREAD,
+        undefined,
+        location.pathname === '/threads/'
+          ? { returnToOrigin: true, overviewCard: 'first-card' }
+          : undefined
+      ),
+    'Open B fresh': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD),
+    'Pin B reply': () => openPin(REPLY, OTHER_THREAD),
+    'Pin C reply': () => openPin(REPLY, THIRD_THREAD),
+    'Link within B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, internalLink),
+    'Replace with C': () =>
+      navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, { replace: true }),
+    'Open B ID in A room': () => navigateRoomThread(ROOM, OTHER_THREAD, REPLY, { replace: true }),
+    'Resolve B with A ID': () => navigateRoomThread(OTHER_ROOM, THREAD, REPLY, resolveEventRoute),
+    'Link to B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, internalLink),
+    'Link to room message': () => navigateRoom(OTHER_ROOM, '$plain-message', internalLink),
+    'Link to B root by event': () => navigateRoom(OTHER_ROOM, OTHER_THREAD, internalLink),
+    'Link to B reply': () => navigateRoom(OTHER_ROOM, REPLY, internalLink),
+    'Link to B edit': () => navigateRoom(OTHER_ROOM, EDIT, internalLink),
+    'Resolve B root': () =>
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, resolveEventRoute),
+    'Jump to B reply from room': () =>
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, { replace: true }),
+    'Resolve B reply': () =>
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, {
+        ...resolveEventRoute,
+        ...(getRoutedPendingThreadOrigin(location) && internalLink),
+      }),
+    Latest: () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true }),
+    'Link within A': () => navigateRoomThread(ROOM, THREAD, REPLY, internalLink),
+    'Link to A': () => navigateRoomThread(ROOM, THREAD, undefined, internalLink),
+    'Link to C': () => navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, internalLink),
+    'Link to A reply': () => navigateRoom(ROOM, REPLY, internalLink),
+    'Resolve A reply': () => navigateRoomThread(ROOM, THREAD, REPLY, resolveEventRoute),
+    Swipe: swipe,
+    Back: () => {
+      const target = getRoomThreadExitTargetFromHistoryState(window.history.state);
+      if (target?.exitPath) navigatePath(target.exitPath, { replace: true });
+    },
+  };
+  return (
+    <>
+      {Object.entries(actions).map(([label, action]) => (
+        <button key={label} type="button" onClick={action}>
+          {label}
+        </button>
+      ))}
+      <output>{threadId ?? 'room'}</output>
+    </>
+  );
+}
+
+const openHops = (
+  platform: string,
+  size = ScreenSize.Mobile,
+  startPath = getHomeRoomPath(ROOM),
+  otherRoomAlias?: string
+) => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(platform !== 'web');
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+  const baseUrl = 'https://example.org';
+  const userId = '@reader:example.org';
+  vi.spyOn(sessions, 'getActiveSession').mockReturnValue({
+    sessionId: ACCOUNT,
+    baseUrl,
+    userId,
+    accessToken: '',
+    deviceId: 'sample',
+    lastUsedAt: 0,
+  });
+  const mx = createClient({ baseUrl, userId });
+  const rooms = [ROOM, OTHER_ROOM].map((id) => new Room(id, mx, userId));
+  rooms.forEach((room) => vi.spyOn(room, 'getMyMembership').mockReturnValue('join'));
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) => rooms.find((room) => room.roomId === id) ?? null
+  );
+  vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
+  if (otherRoomAlias) vi.spyOn(rooms[1]!, 'getCanonicalAlias').mockReturnValue(otherRoomAlias);
+  window.history.replaceState({ idx: 0, key: `${platform}-${size}-${startPath}` }, '', startPath);
+  render(
+    <MatrixClientProvider value={mx}>
+      <ScreenSizeProvider value={size}>
+        <BrowserRouter>
+          <ThreadHops mx={mx} />
+        </BrowserRouter>
+      </ScreenSizeProvider>
+    </MatrixClientProvider>
+  );
+  click('Open A');
+  return () => getPreviousThreads((window.history.state as { usr?: unknown }).usr);
+};
+
+describe('native iOS thread link history', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('carries room-origin links through event resolution, skips same-thread links and unwinds A, B, A', () => {
+    const previous = openHops('ios');
+    click('Link to B reply');
+    expect(address()).toBe('room');
+    expect(previous()).toMatchObject([{ path: THREAD_ADDRESS }]);
+    click('Resolve B reply');
+    click('Latest');
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Link within B');
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Link to B reply');
+    click('Resolve B reply');
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Link to A');
+    expect(address()).toBe(THREAD);
+    click('Swipe');
+    expect(address()).toBe(OTHER_THREAD);
+    expect(location.pathname).toBe(getHomeRoomPath(OTHER_ROOM));
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    expect(previous()).toEqual([]);
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)?.exitPath).toBe(
+      getHomeRoomPath(ROOM)
+    );
+    click('Link to B root by event');
+    click('Resolve B root');
+    expect(previous()[0]?.threadId).toBe(THREAD);
+    click('Open B fresh');
+    expect(previous()).toEqual([]);
+  });
+
+  it.each([
+    { origin: 'A', alreadyInB: false, alias: undefined },
+    { origin: 'B', alreadyInB: true, alias: undefined },
+    { origin: 'A via a room alias', alreadyInB: false, alias: '#studio:example.org' },
+  ])('keeps the swipe chain for an edit link from $origin', ({ alreadyInB, alias }) => {
+    const previous = openHops('ios', ScreenSize.Mobile, undefined, alias);
+    if (alreadyInB) click('Link to B');
+    click('Link to B edit');
+    expect(location.pathname).toBe(getHomeRoomPath(alias ?? OTHER_ROOM, EDIT));
+    click('Resolve B reply');
+    expect(location.pathname).toBe(getHomeRoomPath(alias ?? OTHER_ROOM, REPLY));
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+  });
+
+  it.each([
+    ['Link to B', 'Replace with C'],
+    ['Link to B', 'Pin C reply'],
+    ['Link to B', 'Open B ID in A room'],
+    ['Link to B reply', 'Open B ID in A room'],
+    ['Link to B reply', 'Open B fresh'],
+    ['Link to room message', 'Jump to B reply from room'],
+  ])('does not carry a link visit through %s then %s', (link, open) => {
+    const previous = openHops('ios');
+    click(link);
+    click(open);
+    expect(previous()).toEqual([]);
+  });
+
+  it('can swipe back after the first pin jump within a linked thread', () => {
+    const previous = openHops('ios', ScreenSize.Mobile, '/threads/');
+    click('Link to B');
+    const index = window.history.state.idx;
+    click('Pin B reply');
+    expect(window.history.state).toMatchObject({ idx: index + 1 });
+    expect(location.pathname).toBe(getHomeRoomPath(OTHER_ROOM, REPLY));
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    click('Link to B');
+    click('Pin B reply');
+    click('Open B fresh');
+    expect(previous()).toEqual([]);
+  });
+
+  it('does not collapse a reply link into its source when only the ID matches', () => {
+    const previous = openHops('ios');
+    click('Link to B reply');
+    click('Resolve B with A ID');
+    expect(previous()).toMatchObject([{ roomId: ROOM, threadId: THREAD }]);
+  });
+
+  it('does not restore a late self-link exit from another account', () => {
+    openHops('ios');
+    click('Link to A reply');
+    vi.mocked(sessions.getActiveSession).mockReturnValue({
+      ...sessions.getActiveSession()!,
+      sessionId: 'other-account',
+    });
+    click('Resolve A reply');
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toBeUndefined();
+  });
+
+  it('keeps the original room exit after a late self-link on a swipe-restored thread', () => {
+    const origin = `${getHomeRoomPath(ROOM)}?search=paper`;
+    const previous = openHops('ios', ScreenSize.Mobile, origin);
+    click('Link to B');
+    click('Link to C');
+    expect(window.history.state).toMatchObject({ idx: 3 });
+    click('Swipe');
+    expect(address()).toBe(OTHER_THREAD);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    click('Link within A');
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      exitPath: origin,
+      useRecordedExit: true,
+    });
+    click('Link to A reply');
+    expect(address()).toBe('room');
+    expect(previous()[0]?.threadId).toBe(THREAD);
+    click('Resolve A reply');
+    expect(address()).toBe(THREAD);
+    expect(previous()).toEqual([]);
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      exitPath: origin,
+      useRecordedExit: true,
+    });
+    click('Back');
+    expect(location.pathname + location.search).toBe(origin);
+  });
+
+  it('keeps the overview exit on link resolution and swipe, but does not mark a link reopen as a return', () => {
+    const overview = '/threads/?filter=sample';
+    openHops('ios', ScreenSize.Mobile, overview);
+    click('Link to B reply');
+    click('Resolve B reply');
+    const expectOverviewExit = (isReturn?: true) => {
+      const target = getRoomThreadExitTargetFromHistoryState(window.history.state);
+      expect(target).toMatchObject({
+        exitPath: overview,
+        overviewCard: 'first-card',
+        returnToOrigin: true,
+      });
+      expect(target?.useRecordedExit).toBe(isReturn);
+    };
+    expectOverviewExit();
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    expectOverviewExit(true);
+    click('Link to B');
+    expect(address()).toBe(OTHER_THREAD);
+    expectOverviewExit();
+  });
+
+  it.each([
+    ['android', ScreenSize.Mobile],
+    ['web', ScreenSize.Mobile],
+    ['ios', ScreenSize.Tablet],
+  ])('records nothing on %s (%s)', (platform, size) => {
+    const previous = openHops(platform, size);
+    click('Link to B reply');
+    expect(previous()).toEqual([]);
+    click('Resolve B reply');
+    click('Link to A');
+    expect(previous()).toEqual([]);
   });
 });

@@ -43,7 +43,12 @@ const REPLY = '$reply';
 const EDIT = '$edit';
 const inThread = { content: { 'm.relates_to': { rel_type: 'm.thread', event_id: ROOT } } };
 const replaces = { content: { 'm.relates_to': { rel_type: 'm.replace', event_id: REPLY } } };
-const toThread = (eventId?: string) => ['!room:example.org', ROOT, eventId, { replace: true }];
+const toThread = (eventId?: string, fromRoute = true) => [
+  '!room:example.org',
+  ROOT,
+  eventId,
+  { replace: true, ...(fromRoute && { resolvingRoomEventRoute: true }) },
+];
 
 /** A room mounted once: `show` moves it to another route. */
 const mountRoom = async (
@@ -199,7 +204,7 @@ describe('RoomTimeline at the address the app’s Back returned to', () => {
     });
     await settled(() => context.settle(makeTimeline([makeEvent(REPLY, { threadRootId: ROOT })])));
 
-    expect(navigateRoomThreadMock).toHaveBeenCalledWith(...toThread(REPLY));
+    expect(navigateRoomThreadMock).toHaveBeenCalledWith(...toThread(REPLY, false));
   });
 
   it.each(['success', 'failure'])(
@@ -300,7 +305,7 @@ describe('RoomTimeline resolving an event link from a parked overview', () => {
     '!room:example.org',
     ROOT,
     eventId,
-    { replace: true, preserveOverviewOrigin: true },
+    { replace: true, resolvingRoomEventRoute: true, preserveOverviewOrigin: true },
   ];
   const cleared = (eventId: string) => [
     `/home/!room:example.org/${eventId}`,

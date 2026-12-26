@@ -3,6 +3,7 @@ import React from 'react';
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import type { ThreadReadingMemory } from './roomTimelineScroll';
 import {
   isTurnAnswer,
   isTurnCard,
@@ -311,7 +312,11 @@ describe('isTurnCard', () => {
 
 describe('useThreadTurnFolds', () => {
   const RUN = { 'io.mindroom.ai_run': { version: 1, status: 'completed' } };
-  const folded = (events: MatrixEvent[], skipped: ReadonlySet<string> = new Set()) => {
+  const folded = (
+    events: MatrixEvent[],
+    skipped: ReadonlySet<string> = new Set(),
+    readingMemory?: ThreadReadingMemory
+  ) => {
     const relations = { getChildEventsForEvent: () => undefined };
     const room = {
       roomId: ROOM,
@@ -319,7 +324,7 @@ describe('useThreadTurnFolds', () => {
     } as unknown as Room;
     let result: ReturnType<typeof useThreadTurnFolds> | undefined;
     function Probe() {
-      result = useThreadTurnFolds({
+      const current = useThreadTurnFolds({
         room,
         threadId: '$q',
         events,
@@ -330,7 +335,9 @@ describe('useThreadTurnFolds', () => {
         isQuietMarker: () => false,
         pinnedIds: new Set<string>(),
         backgroundState: undefined,
+        readingMemory,
       });
+      result ??= current;
       return null;
     }
     act(() => {
@@ -366,6 +373,19 @@ describe('useThreadTurnFolds', () => {
       message('$follow-up', RUN),
     ];
     expect(folded(events)).toEqual([['$tool', '$note'], ['$reply']]);
+  });
+
+  it('opens recalled turns on the first render, but not on a subsequent mount', () => {
+    const events = [
+      message('$q', {}, PERSON),
+      message('$earlier', {}),
+      message('$link', {}),
+      message('$answer', {}),
+    ];
+    const memory: ThreadReadingMemory = { recalledTurnKeys: new Set(['$q']) };
+    expect(folded(events, undefined, memory)).toEqual([[], ['$earlier']]);
+    expect(memory.openTurnKeys).toEqual(new Set(['$q']));
+    expect(folded(events, undefined, memory)).toEqual([['$link'], ['$earlier']]);
   });
 
   it('reveals the break row and hidden rows idempotently without pinning them', () => {

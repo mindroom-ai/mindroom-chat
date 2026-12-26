@@ -1034,6 +1034,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isQuietMarker: isTurnQuietMarker,
     pinnedIds: pinnedRowIds,
     backgroundState,
+    readingMemory: threadReadingMemory,
   });
   const closedBreakKeys = useMemo(
     () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),

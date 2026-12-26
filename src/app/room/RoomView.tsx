@@ -22,6 +22,8 @@ import { Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { desktopBridge } from '../lib/nativeShell';
+import { isNativeIOS } from '../native/nativeSso';
+import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
@@ -398,7 +400,16 @@ export function RoomView(props: RoomViewProps) {
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
-  const navigationType = useContext(UNSAFE_LocationContext)?.navigationType;
+  const route = useContext(UNSAFE_LocationContext);
+  const navigationType = route?.navigationType;
+  const returnedThread =
+    phone && columnFills && isNativeIOS() && navigationType === NavigationType.Replace && route
+      ? getRoomThreadExitTargetFromHistoryState({ usr: route.location.state })
+      : undefined;
+  const swipeReturn =
+    returnedThread?.useRecordedExit === true &&
+    returnedThread.roomId === roomId &&
+    returnedThread.threadId === openThreadId;
   const [prevRoomColumn, setPrevRoomColumn] = useState({ roomId, columnFills });
   if (prevRoomColumn.roomId !== roomId || prevRoomColumn.columnFills !== columnFills) {
     const sameRoom = prevRoomColumn.roomId === roomId;
@@ -445,10 +456,10 @@ export function RoomView(props: RoomViewProps) {
   useLayoutEffect(() => {
     const committedBack = pendingBackHandoff.current === room && !columnFills;
     pendingBackHandoff.current = undefined;
-    if (committedBack || (columnFills && peekingForwardThreadId !== null)) {
+    if (swipeReturn || committedBack || (columnFills && peekingForwardThreadId !== null)) {
       completeLiveSlideHandoff();
     }
-  }, [columnFills, peekingForwardThreadId, room]);
+  }, [columnFills, openThreadId, peekingForwardThreadId, room, swipeReturn]);
 
   useLayoutEffect(() => {
     if (!phone || !slidingForward) return undefined;
@@ -873,6 +884,7 @@ export function RoomView(props: RoomViewProps) {
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
                 appOwned={!peekingForwardOnly && !isForkDraft}
+                restoreReadingPlace={swipeReturn}
                 draftAppendRef={peekingForwardOnly || isForkDraft ? undefined : mainThreadDraftRef}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
                 threadId={crossRoomFork ? crossRoomFork.threadId : renderedThreadId!}

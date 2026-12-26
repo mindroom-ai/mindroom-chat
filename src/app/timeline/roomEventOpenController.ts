@@ -186,9 +186,10 @@ export const useRoomEventOpenController = (opts: {
       const o = optsRef.current;
       o.navigateRoomThread(o.room.roomId, target.threadId, target.eventId, {
         replace: true,
-        ...(routedEventId && o.hasPendingThreadOrigin?.(routedEventId)
-          ? { preserveOverviewOrigin: true }
-          : {}),
+        ...(routedEventId && {
+          resolvingRoomEventRoute: true,
+          ...(o.hasPendingThreadOrigin?.(routedEventId) && { preserveOverviewOrigin: true }),
+        }),
       });
     },
     [optsRef]

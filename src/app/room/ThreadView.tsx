@@ -100,6 +100,7 @@ export function ThreadView({
   draftAppendRef,
   fileDropContainerRef,
   appOwned = false,
+  restoreReadingPlace = false,
   pluginView = false,
   findEnabled = true,
   findPanePriority,
@@ -135,6 +136,7 @@ export function ThreadView({
   fileDropContainerRef?: RefObject<HTMLElement | null>;
   /** Only the app's main and kept slots share handoff state. Plugin views keep their own drafts. */
   appOwned?: boolean;
+  restoreReadingPlace?: boolean;
   /** The SDK keeps its own Reply for each thread it shows without changing panes. */
   pluginView?: boolean;
   findEnabled?: boolean;
@@ -211,7 +213,8 @@ export function ThreadView({
     client,
     room,
     threadId,
-    appOwned && !passive && !sourceRoom && !forkAt
+    appOwned && !passive && !sourceRoom && !forkAt,
+    restoreReadingPlace
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;

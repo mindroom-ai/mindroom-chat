@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { claimAttachmentBatch } from '../composer/roomInputAttachmentAccess';
 import { EventEmitter } from 'node:events';
 import { Provider, atom, createStore } from 'jotai';
@@ -47,6 +48,7 @@ const makeItem = (file: File): TUploadItem => ({
 const harnesses: Array<() => void> = [];
 afterEach(async () => {
   await act(async () => harnesses.splice(0).forEach((cleanup) => cleanup()));
+  vi.restoreAllMocks();
 });
 
 const setup = () => {
@@ -62,13 +64,15 @@ const setup = () => {
     root,
     inRoom,
     using,
+    restore,
   }: {
     slot: number;
     root: string;
     inRoom: Room;
     using: MatrixClient;
+    restore: boolean;
   }) => {
-    views[slot] = useAppThreadDraft(using, inRoom, root, true);
+    views[slot] = useAppThreadDraft(using, inRoom, root, true, restore);
     return null;
   };
   const Frame = ({
@@ -76,23 +80,25 @@ const setup = () => {
     keep,
     inRoom,
     using,
+    restore,
   }: {
     roots: string[];
     keep?: string;
     inRoom: Room;
     using: MatrixClient;
+    restore: boolean;
   }) => {
     useRetainKeptThread(using, keep ? { roomId: inRoom.roomId, rootId: keep } : undefined);
     return roots.map((root, slot) => (
-      <View key={slot} slot={slot} root={root} inRoom={inRoom} using={using} />
+      <View key={slot} slot={slot} root={root} inRoom={inRoom} using={using} restore={restore} />
     ));
   };
   let renderer: ReactTestRenderer | undefined;
-  const show = (roots: string[], keep?: string, inRoom = room, using = client) =>
+  const show = (roots: string[], keep?: string, inRoom = room, using = client, restore = false) =>
     act(async () => {
       const tree = (
         <Provider store={store}>
-          <Frame roots={roots} keep={keep} inRoom={inRoom} using={using} />
+          <Frame roots={roots} keep={keep} inRoom={inRoom} using={using} restore={restore} />
         </Provider>
       );
       if (renderer) renderer.update(tree);
@@ -104,6 +110,49 @@ const setup = () => {
   });
   return { store, client, mx, room, other, source, views, show };
 };
+
+it.each([
+  { state: 'scrolled up', place: { eventId: '$sample-marker', offset: -8 } },
+  { state: 'at Latest', place: undefined },
+])('restores a reading and open turns only on swipe return ($state)', async ({ place }) => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  const { client, room, other, views, show, store } = setup();
+  const openTurnKeys = new Set(['$turn']);
+  await show([rootId]);
+  views[0]!.reading.place = place;
+  views[0]!.reading.openTurnKeys = openTurnKeys;
+  await show([]);
+  expect(store.get(appThreadDraftsAtom).size).toBe(0);
+  await show([rootId], undefined, other, client, true);
+  expect(views[0]?.reading.place).toBeUndefined();
+  expect(views[0]?.reading.recalledTurnKeys).toBeUndefined();
+  await show([rootId], undefined, room, client, true);
+  expect(views[0]?.reading.place).toEqual(place);
+  expect(views[0]?.reading.recalledTurnKeys).toEqual(openTurnKeys);
+  views[0]!.reading.openTurnKeys = openTurnKeys;
+  await show([]);
+  await show([rootId]);
+  expect(views[0]?.reading.place).toBeUndefined();
+  expect(views[0]?.reading.recalledTurnKeys).toBeUndefined();
+});
+
+it('does not remount an unsent draft when a recalled reading place is consumed', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  const { store, client, room, views, show } = setup();
+  await show([rootId]);
+  const [draft] = store.get(appThreadDraftsAtom).values();
+  const mount = vi.spyOn(draft!, 'mount');
+  store.set(composerReplyDraftAtom(roomId, draft!.view), exactReply);
+  const place = { eventId: exactReply.eventId, offset: -8 };
+  views[0]!.reading.place = place;
+  await show([]);
+  await show([rootId], undefined, room, client, true);
+  expect(views[0]?.reading.place).toEqual(place);
+  await show([rootId], undefined, room, client, true);
+  expect(mount).toHaveBeenCalledOnce();
+});
 
 it('hands reading and draft state across a swap and kept side, then expires only reading on exit', async () => {
   const { store, client, views, show, other } = setup();
