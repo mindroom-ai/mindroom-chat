@@ -209,7 +209,7 @@ export const createEngineWriteThrough = (
     // Pending redactions only affect in-memory reactions.
     // `SENT` only acknowledges the send, so wait for confirmation from sync or a server history page.
     // Cleaning up at `SENT` left reply counts too high, or hid the redaction when a limited sync skipped its echo.
-    // For new bugs here, first read the revert note on `useAllThreadsCheckpoint`.
+    // Keep this check even if #1921 is reverted; see the revert note on `useAllThreadsCheckpoint`.
     if (event.status) return;
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const removed = new Set([cleanupPlan.redactedEventId]);

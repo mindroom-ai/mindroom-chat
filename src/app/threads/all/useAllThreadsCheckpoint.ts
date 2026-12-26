@@ -80,6 +80,8 @@ type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
  * In the benchmark with 120 encrypted rooms and filters on, median time to first cards only fell from 7.7 s to 5.7 s.
  * Review found several regressions in delete handling.
  * If this code causes another bug, prefer reverting #1921 (dadb978520) over patching it again.
+ * When reverting, keep the `event.status` check in `handleRedactionLive`, the reaction cleanup above it, and their tests.
+ * That part fixed an older bug: a delete that was still sending, or had failed, already erased the saved copy.
  */
 export function useAllThreadsCheckpoint({
   mx,

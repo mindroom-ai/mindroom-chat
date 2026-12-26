@@ -1,18 +1,22 @@
-import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import {
   EventType,
   type IEventWithRoomId,
   type IResultContext,
   type ISearchRequestBody,
+  type ISearchResponse,
   type ISearchResult,
   RelationType,
   SearchOrderBy,
 } from 'matrix-js-sdk';
+import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { findFirstHighlight } from './highlightRegex';
 import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
+import { recallTextTier, type RecallQuery } from './recallIndex';
+import { trimReplyFromBody } from '../matrix/room';
 import { splitSearchTerms } from './searchWords';
 
 /** One server search hit with the messages around it. */
@@ -21,6 +25,7 @@ export type ResultItem = {
   context: IResultContext;
   /** The server's relevance score for this hit. */
   rank: number;
+  editedAway?: boolean;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -98,25 +103,19 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-/**
- * Drops hits the server found in a message's first text that its latest edit no longer has.
- * Servers index each event as it was sent, so an agent's reply that began as "Thinking..." stays a
- * hit for "Thinking" after it was edited to its answer. Compare both texts by whole words and
- * CJK substrings. A hit whose original text does not match any term (the server may stem words)
- * is kept, since there is nothing to compare.
- */
-export const dropEditedAwayResults = (results: ISearchResult[], term: string): ISearchResult[] => {
-  const words = splitSearchTerms(term);
-  if (words.length === 0) return results;
-  const has = (text: string) => findFirstHighlight(text, words) >= 0;
-  return results.filter((result) => {
-    const edit = getSameSenderBundledEdit(result.result);
-    if (!edit || editTarget(result) !== undefined) return true;
-    // The edit's text as the app shows it: an agent's tool calls are in it, as the server
-    // indexed them in the first text.
-    const latest = bodyOf(getSearchResultEffectiveContent(result.result));
-    return !has(bodyOf(result.result.content)) || has(latest);
-  });
+const searchHitText = (event: IEventWithRoomId): string =>
+  event.unsigned?.redacted_because
+    ? ''
+    : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
+
+// Servers can index a message's first text even after an edit changes it.
+const wasEditedAway = (result: ISearchResult, words: string[]) => {
+  const event = result.result;
+  if (!getSameSenderBundledEdit(event) || editTarget(result) !== undefined) return false;
+  return (
+    findFirstHighlight(bodyOf(event.content), words) >= 0 &&
+    findFirstHighlight(bodyOf(getSearchResultEffectiveContent(event)), words) < 0
+  );
 };
 
 /** Starts a new group whenever the room changes, so the order of the results is kept. */
@@ -131,30 +130,58 @@ const groupByRoom = (items: readonly ResultItem[]): ResultGroup[] => {
   return groups;
 };
 
+export const projectMessageSearchPage = (
+  roomEvents: ISearchResponse['search_categories']['room_events'],
+  searchTerm: string
+): MessageSearchPage => {
+  const results = roomEvents.results ?? [];
+  const shown = deduplicateResults(results);
+  const words = splitSearchTerms(searchTerm);
+  return {
+    highlights: roomEvents.highlights ?? [],
+    groups: groupByRoom(
+      shown.map((hit) => ({
+        rank: hit.rank,
+        event: hit.result,
+        context: hit.context,
+        editedAway: wasEditedAway(hit, words),
+      }))
+    ),
+    count: roomEvents.count,
+    hidden: results.length - shown.length,
+    nextToken: roomEvents.next_batch,
+  };
+};
+
 /**
  * One title per thread over all pages: each retitle is a notice of its own, so a word in every
  * title listed the thread once per title. The first stays where the server ranked it; the rest
- * count as hidden. What people and agents wrote stays one hit per message.
+ * count as hidden. What people and agents wrote stays one hit per message. Quotes have to be in
+ * the title the thread has now (`titles`), which is the one shown.
  */
 export const collapseThreadTitleHits = (
-  data: InfiniteData<MessageSearchPage, string | undefined>
-): InfiniteData<MessageSearchPage, string | undefined> => {
+  pages: readonly MessageSearchPage[],
+  query: RecallQuery,
+  titles: ThreadSummaryStateMaps
+): MessageSearchPage[] => {
   const listed = new Set<string>();
-  const isFirstOfThread = ({ event }: ResultItem) => {
-    const { threadTitle, threadRootId } = getSearchResultOpenTarget(event);
+  const keep = ({ event, editedAway }: ResultItem) => {
+    if (editedAway) return false;
+    const { threadTitle, threadRootId = '' } = getSearchResultOpenTarget(event);
+    const current = threadTitle && titles.get(event.room_id)?.get(threadRootId)?.summaryText;
+    if (query.strict && !recallTextTier(query, current || searchHitText(event))) return false;
     const key = `${event.room_id}\u0000${threadRootId}`;
     if (!threadTitle) return true;
     const first = !listed.has(key);
     listed.add(key);
     return first;
   };
-  const pages = data.pages.map((page) => {
+  return pages.map((page) => {
     const items = page.groups.flatMap((group) => group.items);
-    const kept = items.filter(isFirstOfThread);
+    const kept = items.filter(keep);
     const dropped = items.length - kept.length;
     return dropped ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped } : page;
   });
-  return { ...data, pages };
 };
 
 /** Server-side message search (`POST /search`), one page at a time. */
@@ -172,7 +199,6 @@ export const useMessageSearch = ({
     enabled: searchTerm.length > 0,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: MessageSearchPage) => lastPage.nextToken,
-    select: collapseThreadTitleHits,
     // A newer term replaces this query, which then has no observer and aborts its request.
     queryFn: async ({ pageParam, signal }): Promise<MessageSearchPage> => {
       const body: ISearchRequestBody = {
@@ -189,18 +215,7 @@ export const useMessageSearch = ({
         },
       };
       const response = await mx.search({ body, next_batch: pageParam }, signal);
-      const roomEvents = response.search_categories.room_events;
-      const results = roomEvents.results ?? [];
-      const shown = dropEditedAwayResults(deduplicateResults(results), searchTerm);
-      return {
-        highlights: roomEvents.highlights ?? [],
-        groups: groupByRoom(
-          shown.map((hit) => ({ rank: hit.rank, event: hit.result, context: hit.context }))
-        ),
-        count: roomEvents.count,
-        hidden: results.length - shown.length,
-        nextToken: roomEvents.next_batch,
-      };
+      return projectMessageSearchPage(response.search_categories.room_events, searchTerm);
     },
   });
 };

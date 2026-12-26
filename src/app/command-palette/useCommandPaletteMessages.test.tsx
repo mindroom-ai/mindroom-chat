@@ -17,6 +17,12 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { parseRecallQuery } from '../search/recallIndex';
+import {
+  captureCacheStoreWriteLease,
+  recordAllThreadsRemovals,
+} from '../event-store/cache/eventRepository';
 import { recallTargetKey } from '../search/recallSources';
 import { hasEncryptedRooms, useCommandPaletteMessages } from './useCommandPaletteMessages';
 
@@ -27,25 +33,40 @@ type PendingSearch = {
   reject: (error: Error) => void;
 };
 
-const { client, navigate, openResult, pending, roomEvents } = vi.hoisted(() => {
+const { accountData, client, navigate, openResult, pending, roomEvents, rooms } = vi.hoisted(() => {
   const searches: PendingSearch[] = [];
   const loaded = new Map<string, unknown>();
+  const makeRoom = (roomId: string) => ({
+    roomId,
+    name: `Room ${roomId.slice(1, roomId.indexOf(':'))}`,
+    getMember: () => null,
+    hasEncryptionStateEvent: () => false,
+    membersLoaded: () => true,
+    getMyMembership: vi.fn(() => 'join'),
+    isSpaceRoom: () => false,
+    getAccountData: () => undefined,
+    currentState: { getStateEvents: () => null },
+    findEventById: (id: string) => {
+      const event = loaded.get(`${roomId}:${id}`);
+      return event ? { isRedacted: () => false, ...event } : undefined;
+    },
+    getThread: () => undefined,
+  });
+  const rooms = new Map<string, ReturnType<typeof makeRoom>>();
   return {
+    rooms,
     pending: searches,
     roomEvents: loaded,
     navigate: vi.fn(),
     openResult: vi.fn(),
+    accountData: { ignored: [] as string[] },
     client: {
       getUserId: () => '@me:example.org',
-      getRoom: (roomId: string) => ({
-        roomId,
-        name: `Room ${roomId.slice(1, roomId.indexOf(':'))}`,
-        getMember: () => null,
-        hasEncryptionStateEvent: () => false,
-        membersLoaded: () => true,
-        findEventById: (id: string) => loaded.get(`${roomId}:${id}`),
-        getThread: () => undefined,
-      }),
+      getRoom: (roomId: string) => {
+        if (!rooms.has(roomId)) rooms.set(roomId, makeRoom(roomId));
+        return rooms.get(roomId)!;
+      },
+      isUserIgnored: vi.fn(() => false),
       fetchRoomEvent: vi.fn(),
       search: vi.fn(
         (
@@ -65,6 +86,7 @@ const { client, navigate, openResult, pending, roomEvents } = vi.hoisted(() => {
   };
 });
 
+vi.mock('../matrix/hooks/useIgnoredUsers', () => ({ useIgnoredUsers: () => accountData.ignored }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: () => ({ sessionId: 'test-session' }),
@@ -124,6 +146,7 @@ const renderMessages = (
   enabled = true,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 ) => {
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -131,7 +154,7 @@ const renderMessages = (
   );
   return renderHook(
     (props: { text: string; enabled: boolean }) =>
-      useCommandPaletteMessages(props.text, props.enabled),
+      useCommandPaletteMessages(parseRecallQuery(props.text), props.enabled),
     { wrapper, initialProps: { text, enabled } }
   );
 };
@@ -147,6 +170,9 @@ afterEach(() => {
   cleanup();
   pending.length = 0;
   roomEvents.clear();
+  rooms.clear();
+  client.isUserIgnored.mockReset();
+  accountData.ignored = [];
   clearThreadSummarySharedState();
   store.set(crossRoomThreadIndexAtom, emptyCrossRoomThreadIndexSnapshot());
   client.search.mockClear();
@@ -179,7 +205,9 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.status).toBe('done'));
     await act(async () => older?.resolve(responseWith('$old', 'a wallaby')));
 
-    expect(result.current.items.map((item) => item.id)).toEqual(['message:!ops:example.org:$new']);
+    expect(result.current.items.map((item) => item.id)).toEqual([
+      recallTargetKey('message', ROOM, '$new'),
+    ]);
     expect(result.current.items[0]).toMatchObject({
       senderName: 'alice',
       roomName: 'Room ops',
@@ -279,6 +307,38 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items[0]?.snippet).toBe('…then the plain walrus here.');
   });
 
+  it.each([
+    { query: 'blue spark', early: 'blue car', phrase: 'blue spark', highlights: ['blue', 'spark'] },
+    {
+      query: '"blue spark"',
+      early: 'blue car',
+      phrase: 'blue spark',
+      highlights: ['blue', 'spark'],
+    },
+    {
+      query: 'wait, what',
+      early: 'wait a moment',
+      phrase: 'wait, what',
+      highlights: ['wait', 'what'],
+    },
+    { query: 'AI研究', early: 'AI notes', phrase: 'AI研究', highlights: ['AI', '研究'] },
+  ])(
+    'shows the server phrase for $query instead of an earlier single term',
+    async ({ query, early, phrase, highlights }) => {
+      const { result } = renderMessages(query);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const response = responseWith('$phrase', `${early} ${'garden '.repeat(48)}${phrase}`);
+      response.search_categories.room_events.highlights = highlights;
+      await act(async () => pending[0]?.resolve(response));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+
+      const snippet = result.current.items[0]?.snippet ?? '';
+      expect(snippet).toContain(phrase);
+      expect(snippet.indexOf(phrase)).toBeLessThanOrEqual(21);
+      expect(result.current.items[0]?.highlights).toEqual(highlights);
+    }
+  );
+
   // The first pass keeps 2,000 characters from 599 before the real match, which falls inside
   // "subwalrus" (or inside the two halves of "𝐀" in "sub𝐀walrus"); the cut-off tail must not
   // become the match the second pass centers on.
@@ -330,14 +390,98 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.status).toBe('done'));
 
     expect(result.current.items).toMatchObject([
-      { id: 'message:!ops:example.org:$new', snippet: 'Walrus launch plan', threadName: undefined },
-      { id: 'message:!ops:example.org:$said', threadName: 'Walrus launch plan' },
-    ]);
-    expect(result.current.items.map((item) => item.recallKey)).toEqual([
-      recallTargetKey('title', ROOM, '$root'),
-      recallTargetKey('message', ROOM, '$said'),
+      {
+        id: recallTargetKey('title', ROOM, '$root'),
+        snippet: 'Walrus launch plan',
+        threadName: undefined,
+      },
+      { id: recallTargetKey('message', ROOM, '$said'), threadName: 'Walrus launch plan' },
     ]);
   });
+
+  it.each(['blue spark', 'blue sparkle'])(
+    'matches and ranks a title now named %s',
+    async (name) => {
+      setIndex([makeEntry('$root', name)]);
+      const { result } = renderMessages('"blue spark"');
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const title = hitOf('$old', name === 'blue spark' ? 'Blue glass' : 'Blue spark', {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+      await act(async () => pending[0]?.resolve(responseOf(title)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+        name === 'blue spark' ? [name] : []
+      );
+    }
+  );
+
+  it.each([false, true])('uses the server rename when it is newer (%s)', async (newer) => {
+    const title = hitOf('$rename', 'Blue spark', {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Blue spark' },
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    });
+    storeThreadSummaryInState('test-session', ROOM, '$root', {
+      summaryText: 'Blue glass',
+      eventId: '$known',
+      eventTs: title.result.origin_server_ts + (newer ? -1 : 1),
+    });
+    const { result } = renderMessages('"blue spark"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(title)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
+  });
+
+  it.each(['Blue spark', 'New harbor'])(
+    'matches %s against the newest title revision',
+    async (query) => {
+      const titleContent = (summary: string) => ({
+        msgtype: 'm.notice',
+        body: summary,
+        'io.mindroom.thread_summary': { version: 1, summary },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
+      storeThreadSummaryInState('test-session', ROOM, '$root', {
+        summaryText: 'Old harbor',
+        eventId: '$known',
+        eventTs: title.result.origin_server_ts + 1,
+      });
+      const edited = hitOf('$notice', 'Blue spark', title.result.content, {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$title-edit',
+            sender: title.result.sender,
+            origin_server_ts: title.result.origin_server_ts + 2,
+            content: { 'm.new_content': titleContent('New harbor') },
+          },
+        },
+      });
+      const { result } = renderMessages(`"${query}"`);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(edited)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+        query === 'New harbor' ? [query] : []
+      );
+      if (query === 'New harbor') {
+        result.current.items[0]?.onSelect();
+        expect(openResult).toHaveBeenCalledWith(
+          ROOM,
+          { mainEventId: '$notice', threadRootId: '$root', threadTitle: true },
+          { authorize: expect.any(Function) }
+        );
+        const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+        expect(authorize()).toBe(true);
+        act(() => recordRedaction('$title-edit'));
+        expect(authorize()).toBe(false);
+      }
+    }
+  );
 
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {
     setIndex(
@@ -364,8 +508,12 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledTimes(2));
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
-    first.result.current.items[0]?.onSelect?.();
-    expect(openResult).toHaveBeenCalledWith(ROOM, { mainEventId: '$repA', threadRootId: '$rA' });
+    first.result.current.items[0]?.onSelect();
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      { mainEventId: '$repA', threadRootId: '$rA' },
+      { authorize: expect.any(Function) }
+    );
     first.unmount();
 
     client.fetchRoomEvent.mockResolvedValueOnce({
@@ -384,8 +532,12 @@ describe('useCommandPaletteMessages', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
-    result.current.items[1]?.onSelect?.();
-    expect(openResult).toHaveBeenCalledWith(ROOM, { mainEventId: '$rU', threadRootId: '$rU' });
+    result.current.items[1]?.onSelect();
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      { mainEventId: '$rU', threadRootId: '$rU' },
+      { authorize: expect.any(Function) }
+    );
   });
 
   it('resolves titles from threadSummaryState and drops them cleanly on redaction', async () => {
@@ -469,4 +621,148 @@ describe('hasEncryptedRooms', () => {
     expect(hasEncryptedRooms([room(false), undefined, null])).toBe(false);
     expect(hasEncryptedRooms([room(false), room(true)])).toBe(true);
   });
+});
+
+it('sends quotes unchanged and keeps literal candidates from effective visible text', async () => {
+  const { result } = renderMessages('“blue spark”');
+  await waitFor(() => expect(pending[0]?.term).toBe('“blue spark”'));
+  await act(async () =>
+    pending.shift()?.resolve(
+      responseOf(
+        hitOf('$literal', 'A blué, spark appeared.'),
+        hitOf('$reversed', 'A spark that was blue.'),
+        hitOf(
+          '$edited',
+          'A blue spark',
+          {},
+          {
+            'm.relations': {
+              'm.replace': {
+                event_id: '$edit',
+                sender: '@alice:example.org',
+                content: {
+                  msgtype: 'm.text',
+                  body: '* The spark was blue',
+                  'm.new_content': { msgtype: 'm.text', body: 'The spark was blue' },
+                  'm.relates_to': { rel_type: 'm.replace', event_id: '$edited' },
+                },
+              },
+            },
+          }
+        )
+      )
+    )
+  );
+  await waitFor(() =>
+    expect(result.current.items.map((row) => row.id)).toEqual([
+      recallTargetKey('message', ROOM, '$literal'),
+    ])
+  );
+});
+
+it('keeps the server hit for a quoted vowel mark between digits', async () => {
+  const { result } = renderMessages('"ー"');
+  await waitFor(() => expect(pending[0]?.term).toBe('"ー"'));
+  await act(async () =>
+    pending.shift()?.resolve(responseOf(hitOf('$match', '3ー0'), hitOf('$other', '3-0')))
+  );
+  await waitFor(() => expect(result.current.status).toBe('done'));
+  expect(result.current.items.map((row) => row.id)).toEqual([
+    recallTargetKey('message', ROOM, '$match'),
+  ]);
+});
+
+const recordRedaction = (id: string) =>
+  recordAllThreadsRemovals(captureCacheStoreWriteLease('test-session', ROOM), new Set([id]));
+
+it('filters a cached server copy when a redaction arrives for an unloaded event', async () => {
+  const view = await searchHits(responseWith('$vanished', 'walrus search hit'));
+  await waitFor(() => expect(view.result.current.items).toHaveLength(1));
+  act(() => recordRedaction('$vanished'));
+  expect(view.result.current.items).toHaveLength(0);
+});
+
+it('withdraws and revokes a server title, but not a reply, when its root is redacted', async () => {
+  const rootId = '$removed-title-root';
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+  const { result } = await searchHits(
+    responseOf(
+      hitOf('$notice', 'Walrus title', {
+        ...relation,
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+      }),
+      hitOf('$reply', 'Walrus reply', relation)
+    )
+  );
+  const titleId = recallTargetKey('title', ROOM, rootId);
+  const replyId = recallTargetKey('message', ROOM, '$reply');
+  const ids = () => result.current.items.map(({ id }) => id);
+  await waitFor(() => expect(ids()).toEqual([titleId, replyId]));
+  const checks = result.current.items.map((row) => {
+    row.onSelect();
+    return openResult.mock.lastCall?.[2].authorize as () => boolean;
+  });
+  expect(checks.map((authorize) => authorize())).toEqual([true, true]);
+  act(() => recordRedaction(rootId));
+  expect(ids()).toEqual([replyId]);
+  expect(checks.map((authorize) => authorize())).toEqual([false, true]);
+});
+
+it('starts opening a server hit without waiting for the event fetch', async () => {
+  openResult.mockReturnValueOnce(new Promise<boolean>(() => {}));
+  const { result } = await searchHits(responseWith('$slow', 'Walrus reply'));
+  await waitFor(() => expect(result.current.items).toHaveLength(1));
+  const row = result.current.items[0]!;
+  expect(row).toMatchObject({ onSelect: expect.any(Function) });
+  expect(row).not.toHaveProperty('openRecall');
+  expect(row.onSelect()).toBeUndefined();
+  expect(openResult).toHaveBeenCalledWith(
+    ROOM,
+    { mainEventId: '$slow' },
+    { authorize: expect.any(Function) }
+  );
+});
+
+it('withdraws the text of a bundled edit when the edit is redacted', async () => {
+  const { result } = await searchHits(
+    responseOf(
+      hitOf(
+        '$original',
+        'Original text',
+        {},
+        {
+          'm.relations': {
+            'm.replace': {
+              event_id: '$edit',
+              sender: '@alice:example.org',
+              content: {
+                msgtype: 'm.text',
+                'm.new_content': { msgtype: 'm.text', body: 'walrus edit' },
+              },
+            },
+          },
+        }
+      )
+    )
+  );
+  await waitFor(() => expect(result.current.items[0]?.snippet).toBe('walrus edit'));
+  act(() => recordRedaction('$edit'));
+  expect(result.current.items).toEqual([]);
+});
+
+it.each(['ignored', 'left'])('filters cached search rows when the sender is %s', async (reason) => {
+  const view = await searchHits(responseWith('$hit', 'walrus search hit'));
+  await waitFor(() => expect(view.result.current.items).toHaveLength(1));
+  act(() => {
+    if (reason === 'ignored') {
+      client.isUserIgnored.mockReturnValue(true);
+      accountData.ignored = ['@alice:example.org'];
+    } else {
+      client.getRoom(ROOM).getMyMembership.mockReturnValue('leave');
+      store.set(allRoomsAtom, { type: 'DELETE', roomId: ROOM });
+    }
+  });
+  view.rerender({ text: 'walrus', enabled: true });
+  expect(view.result.current.items).toHaveLength(0);
 });
