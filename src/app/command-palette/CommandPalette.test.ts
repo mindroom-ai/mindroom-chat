@@ -2126,6 +2126,56 @@ it('shows a shortened local thread title above Messages with both words on All',
   expect(optionIds(view)).toEqual([local.id, ...items.map(({ id }) => id), 'search-page']);
 });
 
+it.each(['automatic', 'interacted', 'normal', 'pending'] as const)(
+  'places whole-word history titles among local Threads (%s)',
+  async (mode) => {
+    const base = FIXTURE_SOURCE.threads[0]!;
+    const local = { ...base, id: 'short', summaryText: 'Cam conf sheet', onSelect: vi.fn() };
+    const normal = { ...base, id: 'normal', summaryText: 'Camera setup config', onSelect: vi.fn() };
+    const history = (id: string, summaryText: string, tier: number) => ({
+      ...base,
+      id,
+      summaryText,
+      recallRank: { key: id, tier, ts: 1, score: 0, start: 0 },
+      openRecall: vi.fn(async () => true),
+    });
+    const weak = history('weak', 'Cam configure', 2);
+    const whole = history('whole', 'Camera Config', 5);
+    const words = history('words', 'Config for the camera', 3);
+    let items = [weak];
+    const leading = mode === 'normal' ? [normal] : [];
+    const props = {
+      initialTab: 'threads' as const,
+      source: { ...FIXTURE_SOURCE, threads: [...leading, local] },
+      useRecall: () => ({ items, ready: items.length > 1 }),
+    };
+    const view = renderPalette(props);
+    await type(view, 'camera config');
+    expect(optionIds(view)).toEqual([...leading.map(({ id }) => id), local.id, weak.id]);
+    if (mode === 'pending') {
+      await press(view, 'Enter');
+      expect(local.onSelect).toHaveBeenCalledOnce();
+      return;
+    }
+    if (mode === 'interacted') {
+      await press(view, 'ArrowDown');
+      await press(view, 'ArrowUp');
+    }
+    items = [whole, words, weak];
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toEqual(
+      mode === 'interacted'
+        ? ['short', 'weak', 'whole', 'words']
+        : [...leading.map(({ id }) => id), 'whole', 'words', 'short', 'weak']
+    );
+    expect(selectedId(view)).toBe(leading[0]?.id ?? (mode === 'interacted' ? local.id : whole.id));
+    await press(view, 'Enter');
+    expect(whole.openRecall).toHaveBeenCalledTimes(Number(mode === 'automatic'));
+    expect(local.onSelect).toHaveBeenCalledTimes(Number(mode === 'interacted'));
+    expect(normal.onSelect).toHaveBeenCalledTimes(Number(mode === 'normal'));
+  }
+);
+
 it.each(['blue spar', 'blue spark'])(
   'keeps a local phrase above Messages at "%s"',
   async (text) => {
@@ -2190,15 +2240,20 @@ it.each(['directory', 'messages'])(
   }
 );
 
-it.each([false, true])(
-  'puts a late exact message before partial local titles only before interaction (%s)',
-  async (interacted) => {
+it.each([
+  ['Spark behind blue glass', 'blue spark', false, false],
+  ['Spark behind blue glass', 'blue spark', true, false],
+  ['Cam conf sheet', 'camera config', false, true],
+  ['Cam conf sheet', 'camera config', true, true],
+] as const)(
+  'puts a late exact message before %s for %s only before interaction (%s)',
+  async (summaryText, query, interacted, shortened) => {
     const local = {
       id: 'local-thread',
       kind: 'thread' as const,
       roomId: '!local:example.org',
       threadId: '$local',
-      summaryText: 'Spark behind blue glass',
+      summaryText,
       roomName: 'Studio',
     };
     const phrase = {
@@ -2208,13 +2263,13 @@ it.each([false, true])(
     const props = { source: { ...FIXTURE_SOURCE, threads: [local] } };
     setMessages({ status: 'loading' });
     const view = renderPalette(props);
-    await type(view, 'blue spark');
+    await type(view, query);
     expect(optionIds(view)).toEqual([local.id]);
     if (interacted) await press(view, 'ArrowDown');
     setMessages({ status: 'done', items: [phrase] });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)[0]).toBe(interacted ? local.id : phrase.id);
-    expect(selectedId(view)).toBe(local.id);
+    expect(selectedId(view)).toBe(shortened && !interacted ? phrase.id : local.id);
     setMessages({ items: [] });
     await act(async () => view.update(paletteElement(props)));
     expect(optionIds(view)[0]).toBe(interacted ? local.id : 'search-page');

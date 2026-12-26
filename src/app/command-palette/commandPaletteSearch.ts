@@ -44,7 +44,7 @@ export type CommandPaletteSearchField<T> = {
   weight: number;
   /** What a row is called by: it also matches by initials and by abbreviation. */
   name?: boolean;
-  shortenedWords?: boolean;
+  shortenedWords?: (item: T) => boolean;
   /**
    * What a row belongs to, such as its page: it matches a typed word only beside another word
    * that matches one of the row's other fields, so typing it alone does not list every such row.
@@ -68,7 +68,7 @@ export type CommandPaletteSearchConfig<T> = {
 /** What matched in a row, by field key: ranges of the field's text as written. */
 export type CommandPaletteMarks = Readonly<Record<string, readonly TextRange[]>>;
 
-type MatchedRow<T> = { item: T; score: number; phrase?: number };
+type MatchedRow<T> = { item: T; score: number; phrase?: number; shortened?: boolean };
 
 /**
  * A row that matches typed text: the way it matches as a score (0 without text; the scores of
@@ -192,8 +192,13 @@ export const commandPaletteSearchConfig = {
   } satisfies CommandPaletteSearchConfig<CommandPaletteUserItem>,
   threads: {
     fields: [
-      // A thread's title matches words, including shortened words, but not initials.
-      { key: 'summaryText', get: (item) => item.summaryText, weight: 1, shortenedWords: true },
+      {
+        key: 'summaryText',
+        get: (item) => item.summaryText,
+        weight: 1,
+        // Only real titles can match shortened words, and no summary takes initials.
+        shortenedWords: (item) => !item.isFallbackSummary,
+      },
       { key: 'tags', get: (item) => item.tags, weight: 0.7 },
       { key: 'roomName', get: (item) => item.roomName, weight: 0.5 },
       { key: 'participantNames', get: (item) => item.participantNames, weight: 0.5 },
@@ -238,7 +243,7 @@ const prepareRows = <T>(
         written: single ? written : undefined,
       };
       row.texts.push(text);
-      if (field.shortenedWords) row.shortened = text;
+      if (field.shortenedWords?.(item)) row.shortened = text;
     };
     fields.forEach((field) => {
       const value = field.get(item);
@@ -313,13 +318,13 @@ const scoreRow = <T>(
     if (exact) return phraseMatch(exact);
   }
   const found: Found[] = [];
-  let shortenedScore = 0;
+  let usedShortened = false;
   for (const word of words) {
     let best = findBest(word, texts);
     if (!best && shortened && minShortenedLength) {
       const match = matchShortenedWord(word, shortened.prepared, minShortenedLength);
       if (match) {
-        shortenedScore = match.score;
+        usedShortened = true;
         best = { text: shortened, ...match };
       }
     }
@@ -339,17 +344,13 @@ const scoreRow = <T>(
   const mean = (part: (entry: Found) => number): number =>
     found.reduce((sum, entry) => sum + part(entry), 0) / found.length;
   const score = mean((entry) => entry.score);
-  // Keep even mixed matches below every regular thread match and out of the phrase tiers.
-  if (shortenedScore) {
-    const weak = (score / MATCH_SCORE.exact) * shortenedScore;
-    return { item, score: weak, detail: mean((entry) => entry.detail), found, index, phrase: 0 };
-  }
-  if (phrase) {
+  if (phrase && !usedShortened) {
     // The typed words together, in order, in one field.
     const whole = findBest(phrase, texts, true);
     if (whole && whole.score >= score) return phraseMatch(whole);
   }
-  return { item, score, detail: mean((entry) => entry.detail), found, index };
+  const detail = mean((entry) => entry.detail);
+  return { item, score, detail, found, index, shortened: usedShortened };
 };
 
 const marksOf = (found: readonly Found[]): CommandPaletteMarks => {
@@ -433,14 +434,16 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     )
       return;
     const result = scoreRow(row, index, words, phrase, minShortenedLength);
-    if (result)
-      scored.push({ ...result, phrase: result.phrase ?? Math.max(...row.texts.map(phraseTier)) });
-    else if (ordered) unmatched.push(row.item);
+    if (result) {
+      result.phrase = result.shortened ? 0 : Math.max(...row.texts.map(phraseTier));
+      scored.push(result);
+    } else if (ordered) unmatched.push(row.item);
   });
 
   return scored
     .sort(
       (left, right) =>
+        Number(!!left.shortened) - Number(!!right.shortened) ||
         (right.phrase ?? 0) - (left.phrase ?? 0) ||
         right.score - left.score ||
         (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
@@ -449,11 +452,12 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
         (ordered ? left.index - right.index : compareId(left.item.id, right.item.id))
     )
     .slice(0, config.limit)
-    .map<CommandPaletteMatch<T>>(({ item, score, found, phrase }) => ({
+    .map<CommandPaletteMatch<T>>(({ item, score, found, phrase, shortened }) => ({
       item,
       score,
       marks: marksOf(found),
       phrase,
+      shortened,
     }))
     .concat(unmatched.map(unmarked))
     .slice(0, config.limit);

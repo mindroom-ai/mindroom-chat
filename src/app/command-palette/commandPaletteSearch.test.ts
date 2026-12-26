@@ -331,6 +331,12 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'camera "sheet"')).toEqual([]);
   });
 
+  it('matches generated thread labels normally, but not as shortened titles', () => {
+    const items = [thread('$fallback', 'Thread in Conf', { isFallbackSummary: true })];
+    expect(searchThreads(items, 'thread conf')).toEqual(['$fallback']);
+    expect(searchThreads(items, 'configuration')).toEqual([]);
+  });
+
   it('ranks recent and unresolved threads ahead of older or pinned resolved ones', () => {
     const entry = (
       id: string,
