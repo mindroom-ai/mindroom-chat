@@ -51,8 +51,6 @@ globalStyle(`${ChronologicalRows} [data-find-searchable] [data-checked-message-l
 export const VirtualGeometry = style({ transitionProperty: 'none' });
 globalStyle(`${VirtualGeometry} > [data-index]`, { transitionProperty: 'none' });
 
-export const timelineFloatZIndex = 2;
-
 /** A control that hovers over the timeline, centered at its top or bottom edge. */
 export const TimelineFloat = recipe({
   base: {
@@ -61,7 +59,7 @@ export const TimelineFloat = recipe({
     marginInline: 'auto',
     width: 'max-content',
     maxWidth: `calc(100% - ${config.space.S400} * 2)`,
-    zIndex: timelineFloatZIndex,
+    zIndex: 2,
     display: 'flex',
     gap: config.space.S200,
     pointerEvents: 'auto',

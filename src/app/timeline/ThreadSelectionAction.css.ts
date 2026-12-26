@@ -3,14 +3,15 @@ import { config } from 'folds';
 import * as overlay from '../ui/styles/RoomOverlay.css';
 import { MIN_TARGET } from '../ui/styles/touchTarget';
 import { CollapsibleStickyFooter } from './CollapsibleMessage.css';
-import { FloatingAction, timelineFloatZIndex } from './RoomTimeline.css';
+import { FloatingAction } from './RoomTimeline.css';
 
 // Reserve Jump's highest lane, even when Jump is hidden or shares the dock row.
 const lane = `calc(${overlay.footerInset} + ${config.space.S400} + max(${MIN_TARGET}, 2.5rem) + ${config.space.S200})`;
 
 export const Docked = style({
   position: 'absolute',
-  zIndex: timelineFloatZIndex - 1,
+  // Below TimelineFloat and the rest of the conversation chrome.
+  zIndex: 1,
   pointerEvents: 'none',
   display: 'grid',
   justifyItems: 'center',
