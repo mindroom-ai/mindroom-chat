@@ -3091,7 +3091,6 @@
     "replyInThread": "Répondre dans le fil…",
     "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
-    "modelChangeDraftEdited": "Le brouillon a été modifié pendant le changement de modèle. Relisez-le, puis renvoyez-le.",
     "modelChangePending": "Message non envoyé. Attendez la fin du changement de modèle, puis renvoyez-le.",
     "modelChangeNotConfirmed": "Votre message n’a pas été envoyé, car le changement de modèle n’a pas été confirmé.",
     "modelChangeSending": "Envoi après le changement de modèle…",

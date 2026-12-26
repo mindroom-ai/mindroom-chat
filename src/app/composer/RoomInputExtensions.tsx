@@ -29,7 +29,7 @@ type RoomInputThreadIndicatorProps = {
 type RoomInputReplyContextProps = {
   children?: React.ReactNode;
   leading?: React.ReactNode;
-  pendingSend?: boolean | string;
+  pendingSend?: boolean;
   relation: IReplyDraft['relation'] | undefined;
   room: Room;
 };
@@ -155,9 +155,7 @@ export function RoomInputReplyContext({
       <Box direction="Row" gap="200" alignItems="Center" style={{ minWidth: 0 }}>
         <RoomInputThreadIndicator room={room} relation={relation} />
         {children}
-        {pendingSend && (
-          <PendingSendIndicator label={typeof pendingSend === 'string' ? pendingSend : undefined} />
-        )}
+        {pendingSend && <PendingSendIndicator />}
       </Box>
     </Box>
   );

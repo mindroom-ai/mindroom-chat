@@ -2903,7 +2903,6 @@
     "replyInThread": "스레드에 답장…",
     "newThread": "새 스레드…",
     "newThreadIn": "{{room}}에 새 스레드…",
-    "modelChangeDraftEdited": "모델이 바뀌기를 기다리는 동안 초안이 변경되었습니다. 내용을 확인한 뒤 다시 보내세요.",
     "modelChangePending": "메시지가 전송되지 않았습니다. 모델 변경이 끝나면 다시 보내세요.",
     "modelChangeNotConfirmed": "모델 변경이 확인되지 않아 메시지가 전송되지 않았습니다.",
     "modelChangeSending": "모델 변경 후 전송…",

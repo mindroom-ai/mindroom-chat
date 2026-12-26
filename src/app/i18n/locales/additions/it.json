@@ -3091,7 +3091,6 @@
     "replyInThread": "Rispondi nel thread…",
     "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
-    "modelChangeDraftEdited": "La bozza è stata modificata durante il cambio di modello. Controllala e inviala di nuovo.",
     "modelChangePending": "Messaggio non inviato. Attendi che il cambio di modello sia completato, poi invia di nuovo il messaggio.",
     "modelChangeNotConfirmed": "Il tuo messaggio non è stato inviato perché il cambio di modello non è stato confermato.",
     "modelChangeSending": "Invio dopo il cambio di modello…",

@@ -2903,7 +2903,6 @@
     "replyInThread": "Balas di utas…",
     "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
-    "modelChangeDraftEdited": "Draf berubah saat menunggu pergantian model. Periksa draf lalu kirim lagi.",
     "modelChangePending": "Pesan tidak terkirim. Tunggu hingga pergantian model selesai, lalu kirim lagi.",
     "modelChangeNotConfirmed": "Pesan Anda tidak terkirim karena pergantian model tidak dikonfirmasi.",
     "modelChangeSending": "Dikirim setelah model berganti…",

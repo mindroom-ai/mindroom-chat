@@ -2997,7 +2997,6 @@
     "replyInThread": "Antwoorden in thread…",
     "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
-    "modelChangeDraftEdited": "Het concept is gewijzigd tijdens het wachten op de modelwissel. Controleer het en verstuur het opnieuw.",
     "modelChangePending": "Niet verstuurd. Wacht tot het model is gewijzigd en verstuur het bericht daarna opnieuw.",
     "modelChangeNotConfirmed": "Je bericht is niet verstuurd omdat de modelwissel niet is bevestigd.",
     "modelChangeSending": "Versturen na modelwissel…",
