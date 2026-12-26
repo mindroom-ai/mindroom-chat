@@ -13,17 +13,29 @@ const cjkWords =
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
 const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu;
-const matchesWord = (word: string, term: string, title: boolean) =>
-  word === term ||
-  (!cjk.test(term) &&
-    (word.startsWith(term) || (title && word.length >= 3 && term.startsWith(word))));
-const tokenize = (passage: string, wanted?: string[], title = false) => {
+const matchStrength = (word: string, term: string, title: boolean) => {
+  if (word === term) return 3;
+  if (cjk.test(term)) return 0;
+  if (word.startsWith(term)) return 2;
+  return title && word.length >= 3 && term.startsWith(word) ? 1 : 0;
+};
+const tokenize = (passage: string, wanted?: ReadonlySet<string>, title = false) => {
   const text = passage.normalize('NFKC');
   const terms: string[] = [];
-  const ranges: TextRange[] = [];
+  const matches = wanted && new Map<string, { strength: number; ranges: TextRange[] }>();
   const emit = (term: string, start: number, end: number) => {
-    if (!wanted) terms.push(term);
-    else if (wanted.some((query) => matchesWord(term, query, title))) ranges.push([start, end]);
+    if (!wanted || !matches) {
+      terms.push(term);
+      return;
+    }
+    for (const query of wanted) {
+      const strength = matchStrength(term, query, title);
+      if (!strength) continue;
+      const prior = matches.get(query);
+      if (strength === prior?.strength) prior.ranges.push([start, end]);
+      else if (!prior || strength > prior.strength)
+        matches.set(query, { strength, ranges: [[start, end]] });
+    }
   };
   for (const { 0: word, index } of text.matchAll(wordPattern)) {
     if (cjkWords && cjk.test(word)) {
@@ -32,6 +44,9 @@ const tokenize = (passage: string, wanted?: string[], title = false) => {
       }
     } else emit(fold(word), index, index + word.length);
   }
+  const ranges = matches
+    ? [...matches.values()].flatMap((match) => match.ranges).sort(([a], [b]) => a - b)
+    : [];
   if (!ranges.length || text === passage) return { terms, ranges: mergeRanges(ranges) };
   // Decomposed lengths align even when compatibility normalization joins two characters.
   const length = (value: string) => value.normalize('NFKD').length;
@@ -41,7 +56,7 @@ const tokenize = (passage: string, wanted?: string[], title = false) => {
 };
 export const recallTerms = (text: string) => tokenize(text).terms;
 export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) =>
-  tokenize(passage, [...terms], title).ranges;
+  tokenize(passage, terms, title).ranges;
 export const recallQueryTerms = (text: string) =>
   [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
