@@ -20,7 +20,9 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { ChoiceMenu } from '../ui/ChoiceMenu';
 import { RoomAvatar } from '../avatars/RoomAvatar';
 import { ScrollTopContainer } from '../ui/ScrollTopContainer';
+import { useThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { makeHighlightRegex } from './highlightRegex';
@@ -32,7 +34,8 @@ import { getMessageSearchRenderState } from './messageSearchRenderState';
 import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messageSearchScope';
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
-import { useMessageSearch } from './useMessageSearch';
+import { parseRecallQuery } from './recallIndex';
+import { collapseThreadTitleHits, useMessageSearch } from './useMessageSearch';
 import { useOpenSearchResult } from './useOpenSearchResult';
 import * as css from './MessageSearch.css';
 
@@ -120,28 +123,33 @@ export function MessageSearch({
   if (global) rooms = undefined;
 
   const search = useMessageSearch({ term, rooms, order });
-  const pages = search.data?.pages;
+  const found = search.data?.pages;
+  const roomIds = useMemo(
+    () => [...new Set(found?.flatMap(({ groups }) => groups.map(({ roomId }) => roomId)))],
+    [found]
+  );
+  const titles = useThreadSummaryStateMaps(useActiveSession()?.sessionId, roomIds);
+  const pages = useMemo(
+    () => collapseThreadTitleHits(found ?? [], parseRecallQuery(term), titles),
+    [found, term, titles]
+  );
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {
-    const loaded = pages ?? [];
-    const allGroups = loaded.flatMap((page) => page.groups);
-    const matchedTerms = [...new Set(loaded.flatMap((page) => page.highlights))];
+    const allGroups = pages.flatMap((page) => page.groups);
+    const matchedTerms = [...new Set(pages.flatMap((page) => page.highlights))];
     return {
       groups: allGroups,
       rows: flattenMessageSearchRows(allGroups),
       highlights: matchedTerms,
       highlightRegex: makeHighlightRegex(matchedTerms),
       shownCount: allGroups.reduce((sum, group) => sum + group.items.length, 0),
-      hiddenCount: loaded.reduce((sum, page) => sum + page.hidden, 0),
+      hiddenCount: pages.reduce((sum, page) => sum + page.hidden, 0),
     };
   }, [pages]);
 
   // Senders are named from their rooms' members, loaded here for rooms the user has not opened;
   // rows render again as each list arrives.
-  useLoadedRoomMembers(
-    client,
-    groups.map((group) => group.roomId)
-  );
+  useLoadedRoomMembers(client, roomIds);
 
   const virtualizer = useVirtualizer({
     overscan: 4,
@@ -159,23 +167,11 @@ export function MessageSearch({
     virtualItemCount: virtualItems.length,
   });
 
-  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = search;
-  // Nothing loads by itself while an error shows, or a list too short to scroll would ask again at
-  // once. A failed next page of this search offers Retry; other errors show at the top.
-  const searchKey = JSON.stringify([term, rooms, order]);
-  const [failedPageOf, setFailedPageOf] = useState<string>();
-  const pageFailed = failedPageOf === searchKey && isError;
-  // Any success ends that failure; a later error is classified afresh.
-  useEffect(() => {
-    if (!isError) setFailedPageOf(undefined);
-  }, [isError]);
-  const loadNext = useCallback(async () => {
-    const result = await fetchNextPage({ cancelRefetch: false });
-    setFailedPageOf(result.isError ? searchKey : undefined);
-  }, [fetchNextPage, searchKey]);
+  const { hasNextPage, isFetchingNextPage, isError, fetchNextPage, isFetchNextPageError } = search;
+  const loadNext = useCallback(() => fetchNextPage({ cancelRefetch: false }), [fetchNextPage]);
   // The results there are: those shown once every page is in, else the server's total less
   // the hits the loaded pages left out.
-  const serverCount = pages?.at(-1)?.count;
+  const serverCount = pages.at(-1)?.count;
   let total: number | undefined;
   if (!hasNextPage) total = shownCount;
   else if (serverCount !== undefined) total = Math.max(serverCount - hiddenCount, shownCount);
@@ -462,8 +458,8 @@ export function MessageSearch({
           {t('mindroomUi.message-search.messageSearch.searchDescription')}
         </Text>
       )}
-      {search.status === 'error' && !pageFailed && searchFailed}
-      {term && search.status === 'success' && groups.length === 0 && (
+      {search.status === 'error' && !isFetchNextPageError && searchFailed}
+      {term && search.status === 'success' && groups.length === 0 && !hasNextPage && (
         <Text size="T300" priority="300">
           {t('mindroomUi.message-search.messageSearch.noResultsFor', { term })}
         </Text>
@@ -504,16 +500,23 @@ export function MessageSearch({
             .map((row, index) => <React.Fragment key={row.key}>{renderRow(index)}</React.Fragment>)}
       </div>
 
-      {pageFailed && (
+      {(isFetchNextPageError ||
+        (hasNextPage && !groups.length && !isFetchingNextPage && !isError)) && (
         <Box gap="300" alignItems="Center">
-          {searchFailed}
+          {isFetchNextPageError && searchFailed}
           <Chip
             variant="Secondary"
             radii="400"
             disabled={search.isFetching}
             onClick={() => void loadNext()}
           >
-            <Text size="B300">{t('mindroomUi.message-search.messageSearch.retry')}</Text>
+            <Text size="B300">
+              {t(
+                isFetchNextPageError
+                  ? 'mindroomUi.message-search.messageSearch.retry'
+                  : 'featureUi.agentAudit.loadMore'
+              )}
+            </Text>
           </Chip>
         </Box>
       )}

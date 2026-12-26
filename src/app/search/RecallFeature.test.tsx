@@ -14,7 +14,7 @@ import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
-import { RecallIndex } from './recallIndex';
+import { parseRecallQuery, RecallIndex } from './recallIndex';
 import { setRecallSettings } from './recallSettings';
 import type { RecallWorkInput } from './recall.worker';
 
@@ -28,11 +28,7 @@ vi.mock('./recallWorkerClient', () => ({
         if (work.action === 'search') return { ranks: index.search(work.query, work.titlesOnly) };
         if (work.action !== 'update') return undefined;
         work.removes.forEach((key) => index.remove(key));
-        return {
-          admitted: work.puts
-            .filter(({ key, parts }) => index.put(key, parts))
-            .map(({ key }) => key),
-        };
+        return index.update(work.puts);
       },
     };
   },
@@ -127,7 +123,13 @@ it.each(['other tab', 'fresh scan', 'late sync edit'] as const)(
         await vi.waitFor(() => expect(runtime?.history.coverage().warming).toBe(false));
       });
     const hits = async (query: string) =>
-      (await runtime?.history.worker.send({ action: 'search', query, titlesOnly: false }))?.ranks;
+      (
+        await runtime?.history.worker.send({
+          action: 'search',
+          query: parseRecallQuery(query),
+          titlesOnly: false,
+        })
+      )?.ranks;
     const entry = () =>
       [...(runtime?.history.entries.values() ?? [])].find(
         ({ eventId }) => eventId === original.event_id

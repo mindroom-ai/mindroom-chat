@@ -1,128 +1,243 @@
 import { mergeRanges, originalRanges, type TextRange } from '../lib/fuzzyMatch';
+import { CJK_CHAR_PATTERN } from './searchWords';
 
-export type RecallRank = { key: string; start: number; exact?: boolean };
-export type RecallRankedHit = RecallRank & { related: boolean };
-export type RecallIndexPart = { start: number; text: string };
+export type RecallRank = { key: string; start: number };
+export type RecallWordRank = RecallRank & { ts: number; tier: number; score: number };
 export type QuantizedRecallVector = { vector: Int8Array; scale: number };
 export type RecallVectorPart = QuantizedRecallVector & RecallRank & { revision: string };
 
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const cjk = new RegExp(`^${CJK_CHAR_PATTERN}`, 'u');
 const cjkWords =
   typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(['ja', 'zh'], { granularity: 'word' })
     : undefined;
-const wordPattern = /[\p{L}\p{M}\p{N}]+(?:[_-][\p{L}\p{M}\p{N}]+)*/gu;
-const tokenize = (passage: string, wanted?: ReadonlySet<string>) => {
-  const text = passage.normalize('NFKC');
-  const terms: string[] = [];
-  const ranges: TextRange[] = [];
-  const emit = (term: string, start: number, end: number) => {
-    if (!wanted) terms.push(term);
-    else if (wanted.has(term)) ranges.push([start, end]);
-  };
+const wordPattern = new RegExp(
+  `${CJK_CHAR_PATTERN}+|(?:(?!${CJK_CHAR_PATTERN})[\\p{L}\\p{M}\\p{N}])+`,
+  'gu'
+);
+const matchStrength = (word: string, term: string, title: boolean) => {
+  if (word === term) return 3;
+  if (word.startsWith(term)) return 2;
+  return title && word.length >= 3 && term.startsWith(word) ? 1 : 0;
+};
+const tokenize = (text: string, emit: (word: string, start: number, end: number) => void) => {
   for (const { 0: word, index } of text.matchAll(wordPattern)) {
-    if (cjkWords && cjk.test(word)) {
-      for (const { segment, index: i, isWordLike } of cjkWords.segment(word)) {
-        if (isWordLike) emit(segment.toLowerCase(), index + i, index + i + segment.length);
-      }
-    } else emit(fold(word), index, index + word.length);
+    const term = cjk.test(word) ? word : fold(word);
+    if (term) emit(term, index, index + word.length);
   }
-  if (!ranges.length || text === passage) return { terms, ranges: mergeRanges(ranges) };
+};
+export const recallTerms = (text: string) => {
+  const terms: string[] = [];
+  tokenize(text.normalize('NFKC'), (word) => terms.push(word));
+  return terms;
+};
+export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, title = false) => {
+  const text = passage.normalize('NFKC');
+  const substrings: TextRange[] = [];
+  const matches = new Map<string, { strength: number; ranges: TextRange[] }>();
+  tokenize(text, (word, start, end) => {
+    const unspaced = cjk.test(word);
+    for (const term of terms) {
+      if (unspaced) {
+        for (let at = word.indexOf(term); term && at >= 0; at = word.indexOf(term, at + 1))
+          substrings.push([start + at, start + at + term.length]);
+        continue;
+      }
+      const strength = matchStrength(word, term, title);
+      if (!strength) continue;
+      const prior = matches.get(term);
+      if (strength === prior?.strength) prior.ranges.push([start, end]);
+      else if (!prior || strength > prior.strength)
+        matches.set(term, { strength, ranges: [[start, end]] });
+    }
+  });
+  const ranges = substrings.concat(...[...matches.values()].map(({ ranges }) => ranges));
+  ranges.sort(([a], [b]) => a - b);
+  if (!ranges.length || text === passage) return mergeRanges(ranges);
   // Decomposed lengths align even when compatibility normalization joins two characters.
   const length = (value: string) => value.normalize('NFKD').length;
   const offset = (at: number) => length(text.slice(0, at));
-  const spans = ranges.map(([a, b]): TextRange => [offset(a), offset(b)]);
-  return { terms, ranges: originalRanges(passage, spans, length) };
+  return originalRanges(
+    passage,
+    ranges.map(([a, b]) => [offset(a), offset(b)]),
+    length
+  );
 };
-export const recallTerms = (text: string) => tokenize(text).terms;
-export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>) =>
-  tokenize(passage, terms).ranges;
-export const recallQueryTerms = (text: string) =>
-  [...new Set(recallTerms(text.slice(0, 2000)))].slice(0, 40);
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const limit = 50;
 
-type Part = RecallRank & { length: number; textBytes: number; terms: string[] };
-const partCost = (part: Part) =>
-  64 + part.textBytes + part.terms.reduce((bytes, term) => bytes + 64 + term.length * 2, 0);
+const isTitle = (key: string) => key.startsWith('["title",');
+export type RecallPut = { key: string; text: string; starts: number[]; ts: number };
+type Document = { text: string; offsets: number[]; starts: number[]; size: number; ts: number };
 
-/** The worker keeps postings and lengths, not a second copy of the body. */
+// These characters decompose to a starter that cannot compose backward.
+const nfkcBoundary =
+  /[ -~\u00c0-\u024f\u1100-\u115f\u3041-\u3096\u30a1-\u30fa\uac00-\ud7a3\uff66-\uff9d\p{Unified_Ideograph}]/u;
+const normalizeStarts = (raw: string, starts: number[]) => {
+  let base = 0;
+  let length = 0;
+  return starts.map((start) => {
+    let cut = start;
+    while (cut > base && !nfkcBoundary.test(String.fromCodePoint(raw.codePointAt(cut) ?? 32)))
+      cut--;
+    length += raw.slice(base, cut).normalize('NFKC').length;
+    base = cut;
+    return length + raw.slice(base, start).normalize('NFKC').length;
+  });
+};
+
+export const PHRASE_TIER = 4;
+const phraseNeedle = (runs: string[]) =>
+  `${cjk.test(runs[0]!) ? '' : ' '}${runs.join(' ')}${cjk.test(runs.at(-1)!) ? '' : ' '}`;
+
+export const parseRecallQuery = (query: string) => {
+  const text = query.trim();
+  const sample = text.slice(0, 2000);
+  const required = [...sample.matchAll(/"([^"“”]*)"|“([^"“”]*)”/gu)]
+    .map((m) => recallTerms(m[1] ?? m[2] ?? ''))
+    .filter((phrase) => phrase.length)
+    .map(phraseNeedle);
+  const runs = recallTerms(sample);
+  const words = runs.flatMap((run) =>
+    cjkWords && cjk.test(run) ? Array.from(cjkWords.segment(run), ({ segment }) => segment) : [run]
+  );
+  const terms = [...new Set(words)].slice(0, 40).map((term) => {
+    if (cjk.test(term)) return { needle: term, exact: term, reverse: [] };
+    const reverse = Array.from(
+      { length: Math.max(0, term.length - 3) },
+      (_, i) => ` ${term.slice(0, i + 3)} `
+    );
+    return { needle: ` ${term}`, exact: ` ${term} `, reverse };
+  });
+  const whole = words.length > 1 ? phraseNeedle(runs) : undefined;
+  const anchor = required[0] ?? whole;
+  const phrase = anchor ? [text.replace(/["“”]/gu, '').trim(), anchor.trim()] : [];
+  return { text, terms, strict: !!required[0], required, whole, prefix: whole?.trimEnd(), phrase };
+};
+export type RecallQuery = ReturnType<typeof parseRecallQuery>;
+const folded = (text: string) => ` ${recallTerms(text).join(' ')} `;
+const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uint8Array) => {
+  const find = (needle: string | undefined) => (needle ? text.indexOf(needle) : -1);
+  if (query.required.some((needle) => !text.includes(needle))) return { tier: 0, at: 0 };
+  const whole = find(query.required[0] ?? query.whole);
+  if (whole >= 0) return { tier: PHRASE_TIER + 1, at: whole };
+  const prefix = find(query.prefix);
+  if (prefix >= 0) return { tier: PHRASE_TIER, at: prefix };
+  let coverage = 0;
+  let wholeWords = 0;
+  let best = 0;
+  let at = 0;
+  query.terms.forEach(({ needle, exact, reverse }, i) => {
+    const found = text.indexOf(needle);
+    const exactAt = found < 0 || needle === exact ? found : text.indexOf(exact, found);
+    const short = found < 0 && title ? reverse.find((word) => text.includes(word)) : undefined;
+    const strength = exactAt >= 0 ? 3 : found >= 0 ? 2 : short ? 1 : 0;
+    if (strengths) strengths[i] = strength;
+    coverage += Number(strength > 0);
+    wholeWords += Number(strength === 3);
+    if (strength > best) {
+      best = strength;
+      at = exactAt >= 0 ? exactAt : found >= 0 ? found : text.indexOf(short!);
+    }
+  });
+  const all = coverage === query.terms.length;
+  return { tier: !coverage ? 0 : all ? 2 + Number(wholeWords === coverage) : 1, at };
+};
+export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
+  match(query, folded(text), title).tier;
+export const compareRecallWords = (a: RecallWordRank, b: RecallWordRank) =>
+  b.tier - a.tier ||
+  (a.tier === 1 ? b.score - a.score : 0) ||
+  Number(isTitle(b.key)) - Number(isTitle(a.key)) ||
+  b.ts - a.ts ||
+  order(a.key, b.key);
+
+/** One folded document, with offsets back to the original excerpt passages. */
 export class RecallIndex {
-  private readonly terms = new Map<string, Map<Part, number>>();
-  private readonly docs = new Map<string, Part[]>();
-  private length = 0;
-  private partCount = 0;
+  private readonly docs = new Map<string, Document>();
   private bytes = 0;
 
-  constructor(private readonly budget = 24 * 1024 * 1024) {}
+  constructor(private budget = 64 * 1024 * 1024) {}
 
   remove(key: string) {
-    for (const part of this.docs.get(key) ?? []) {
-      for (const term of part.terms) {
-        const posting = this.terms.get(term)!;
-        posting.delete(part);
-        if (!posting.size) this.terms.delete(term);
-      }
-      this.length -= part.length;
-      this.partCount--;
-      this.bytes -= partCost(part);
-    }
+    this.bytes -= this.docs.get(key)?.size ?? 0;
     this.docs.delete(key);
   }
 
-  put(key: string, parts: RecallIndexPart[]) {
-    this.remove(key);
-    const next = parts.map(({ start, text }) => {
-      const tokens = recallTerms(text);
-      const counts = new Map<string, number>();
-      for (const term of tokens) counts.set(term, (counts.get(term) ?? 0) + 1);
-      const terms = [...counts.keys()];
-      const part = { key, start, length: tokens.length, textBytes: text.length * 2, terms };
-      return { part, counts };
-    });
-    const size = next.reduce((sum, { part }) => sum + partCost(part), 0);
-    if (this.bytes + size > this.budget) return false;
-    this.bytes += size;
-    this.docs.set(
-      key,
-      next.map(({ part }) => part)
-    );
-    for (const { part, counts } of next) {
-      this.length += part.length;
-      this.partCount++;
-      for (const [term, count] of counts) {
-        const postings = this.terms.get(term) ?? new Map();
-        this.terms.set(term, postings);
-        postings.set(part, count);
+  update(puts: RecallPut[], budget = this.budget) {
+    this.budget = budget;
+    const evicted = new Set<string>();
+    const trim = () => {
+      if (this.bytes <= budget) return;
+      const oldest = [...this.docs]
+        .filter(([key]) => !isTitle(key))
+        .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
+      for (const [key] of oldest) {
+        if (this.bytes <= budget * 0.95) break;
+        this.remove(key);
+        evicted.add(key);
       }
+    };
+    for (const { key, text: raw, starts, ts } of puts) {
+      this.remove(key);
+      const normalized = raw.normalize('NFKC');
+      const normalizedStarts = normalized === raw ? starts : normalizeStarts(raw, starts);
+      const offsets: number[] = [];
+      let text = ' ';
+      tokenize(normalized, (term, at, end) => {
+        const edge = cjk.test(term) ? end - 1 : at;
+        while ((normalizedStarts[offsets.length] ?? Infinity) <= edge) {
+          const start = normalizedStarts[offsets.length]!;
+          offsets.push(start <= at ? text.length - 1 : text.length + start - at);
+        }
+        text += `${term} `;
+      });
+      const size = 64 + 2 * (key.length + text.length) + 16 * starts.length;
+      if (size > budget && !isTitle(key)) continue;
+      this.docs.set(key, { text, starts, offsets, size, ts });
+      this.bytes += size;
+      evicted.delete(key);
+      trim();
     }
-    return true;
+    trim();
+    return {
+      admitted: puts.flatMap(({ key }) => (this.docs.has(key) ? [key] : [])),
+      evicted: [...evicted],
+    };
   }
 
-  search(query: string, titlesOnly = false): RecallRank[] {
-    const terms = recallQueryTerms(query);
-    const average = Math.max(1, this.length / Math.max(1, this.partCount));
-    const scores = new Map<Part, number>();
-    for (const term of terms) {
-      const postings = this.terms.get(term);
-      if (!postings) continue;
-      const idf = Math.log1p((this.partCount - postings.size + 0.5) / (postings.size + 0.5));
-      for (const [part, count] of postings) {
-        if (titlesOnly && !part.key.startsWith('["title",')) continue;
-        const normalization = 1.2 * (0.25 + (0.75 * part.length) / average);
-        scores.set(part, (scores.get(part) ?? 0) + (idf * count * 2.2) / (count + normalization));
+  search(query: RecallQuery, titlesOnly = false): RecallWordRank[] {
+    if (!query.terms.length) return [];
+    const frequencies = new Uint32Array(query.terms.length);
+    const strengths = new Uint8Array(query.terms.length);
+    const winners: RecallWordRank[] = [];
+    const partial: { hit: RecallWordRank; strengths: Uint8Array }[] = [];
+    let documents = 0;
+    for (const [key, doc] of this.docs) {
+      const title = isTitle(key);
+      if (titlesOnly && !title) continue;
+      documents++;
+      const { tier, at } = match(query, doc.text, title, strengths);
+      if (!tier) continue;
+      if (!query.strict) {
+        for (let i = 0; i < frequencies.length; i++) {
+          if (tier >= PHRASE_TIER || strengths[i]) frequencies[i] = frequencies[i]! + 1;
+        }
       }
+      const start = doc.starts[doc.offsets.findLastIndex((offset) => offset <= at)] ?? 0;
+      const hit = { key, ts: doc.ts, tier, start, score: 0 };
+      if (tier === 1) partial.push({ hit, strengths: strengths.slice() });
+      winners.push(hit);
     }
-    const winners = new Map<string, RecallRank & { score: number }>();
-    const exact = terms.length === 1;
-    for (const [part, score] of scores) {
-      if (score > (winners.get(part.key)?.score ?? 0))
-        winners.set(part.key, { key: part.key, start: part.start, score, exact });
+    const weights = Array.from(frequencies, (count) => 1 + Math.log((documents + 1) / (count + 1)));
+    for (const { hit, strengths: matched } of partial) {
+      hit.score = matched.reduce(
+        (sum, strength, i) => sum + (strength ? 4096 + strength * weights[i]! : 0),
+        0
+      );
     }
-    return [...winners.values()]
-      .sort((a, b) => b.score - a.score || order(a.key, b.key))
-      .slice(0, limit);
+    return winners.sort(compareRecallWords).slice(0, limit);
   }
 }
 
@@ -144,21 +259,6 @@ export const recallCosine = (query: Float32Array, row: QuantizedRecallVector) =>
   let dot = 0;
   for (let i = 0; i < query.length; i++) dot += query[i]! * row.vector[i]!;
   return dot * row.scale;
-};
-
-export const fuseRecallRanks = (word: RecallRank[], meaning: RecallRank[]): RecallRankedHit[] => {
-  const hits = new Map<string, RecallRankedHit & { score: number }>();
-  word.forEach((entry, rank) =>
-    hits.set(entry.key, { ...entry, related: false, score: 1 / (61 + rank) })
-  );
-  meaning.forEach((entry, rank) => {
-    const previous = hits.get(entry.key);
-    if (previous) previous.score += 1 / (61 + rank);
-    else hits.set(entry.key, { ...entry, related: true, score: 1 / (61 + rank) });
-  });
-  return [...hits.values()].sort(
-    (a, b) => Number(!!b.exact) - Number(!!a.exact) || b.score - a.score || order(a.key, b.key)
-  );
 };
 
 export function rankRecallVectors(

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
-import { createElement } from 'react';
+import { createElement, useMemo } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { parseRecallQuery } from './recallIndex';
 import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
 import {
   reportCacheWriteError,
@@ -68,7 +69,11 @@ it('sends only the latest offline question on reconnect, not on indexing revisio
   const meaning = createRuntime(() => true);
   const embed = vi.fn(async () => [Float32Array.of(1, 0)]);
   const Probe = ({ query }: { query: string }) => {
-    useCommandPaletteRecall(query, true, false);
+    useCommandPaletteRecall(
+      useMemo(() => parseRecallQuery(query), [query]),
+      true,
+      false
+    );
     return null;
   };
   const view = (query: string, revision: number) => {
@@ -196,6 +201,37 @@ const documentRuntime = (session = 'fixture', durable = false) => {
   runtime.ready(testProvider(embed));
   return { runtime, entry, changed, embed, history, raw };
 };
+
+it('embeds pending titles first and messages newest first', async () => {
+  const { runtime, entry, embed, history } = documentRuntime();
+  const newest = { ...entry, key: 'newest', timestamp: 3, text: 'Newest document' };
+  const title = {
+    ...entry,
+    key: 'title',
+    timestamp: 2,
+    text: 'Thread title',
+    kind: 'title' as const,
+  };
+  const queued = [entry, newest, title];
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  vi.mocked(writeRecallVectors).mockResolvedValue(true);
+  embed.mockResolvedValue(queued.map(() => Float32Array.of(1, 0)));
+  try {
+    queued.forEach((candidate) => {
+      history.entries.set(candidate.key, candidate);
+      runtime.put(candidate);
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(embed.mock.calls[0]).toEqual([
+      'document',
+      [title.text, newest.text, entry.text],
+      expect.anything(),
+      expect.any(Function),
+    ]);
+  } finally {
+    runtime.stop();
+  }
+});
 
 it.each([429, 503])(
   'handles a document HTTP %s while a live question is in flight',

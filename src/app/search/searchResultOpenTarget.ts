@@ -117,7 +117,8 @@ export const resolveSearchThreadTitle = (
   rootHitEvent: IEventWithRoomId | undefined,
   rootId: string,
   summaries: ReadonlyMap<string, ThreadSummaryInfo>,
-  extraSummaryInfo?: ThreadSummaryInfo
+  extraSummaryInfo?: ThreadSummaryInfo,
+  titleHitEvent?: IEventWithRoomId
 ): string | undefined => {
   const thread = room?.getThread?.(rootId);
   const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
@@ -126,6 +127,7 @@ export const resolveSearchThreadTitle = (
       ? new MatrixEvent(rootHitEvent)
       : undefined;
   return pickLatestThreadSummaryInfo(
+    titleHitEvent ? getThreadSummaryEventInfo(new MatrixEvent(titleHitEvent)) : undefined,
     extraSummaryInfo,
     summaries.get(rootId),
     resolveThreadSummaryInfo({ thread }),

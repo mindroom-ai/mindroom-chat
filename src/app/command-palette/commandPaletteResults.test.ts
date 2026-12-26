@@ -1,3 +1,4 @@
+import { parseRecallQuery } from '../search/recallIndex';
 import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { translateFromEn } from '../../test/utils/i18n';
@@ -57,10 +58,9 @@ const SOURCE = {
 };
 
 const sections = (searchText: string, tab: CommandPaletteTab = 'all', source = SOURCE) =>
-  getCommandPaletteLocalSections({ source, tab, searchText }).map(({ id, items }) => [
-    id,
-    ...items.map((item) => item.id),
-  ]);
+  getCommandPaletteLocalSections({ source, tab, query: parseRecallQuery(searchText) }).map(
+    ({ id, items }) => [id, ...items.map((item) => item.id)]
+  );
 
 describe('getCommandPaletteLocalSections', () => {
   it('lists threads, rooms, the first actions and people before anything is typed', () => {
@@ -88,6 +88,18 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('dark').map(([id]) => id)).toEqual(['actions', 'threads', 'rooms', 'users']);
   });
 
+  it('puts a name that holds the phrase above names that only hold its words on All', () => {
+    const source = {
+      ...SOURCE,
+      threads: [thread('thread:apart', 'Spark Blue')],
+      rooms: [room('room:phrase', 'Blue Spark Launch')],
+    };
+    expect(sections('blue spark', 'all', source)[0]).toEqual(['rooms', 'room:phrase']);
+    expect(sections('blue spa', 'all', source)[0]).toEqual(['rooms', 'room:phrase']);
+    const half = { ...source, threads: [thread('thread:half', 'Blue sparkler')] };
+    expect(sections('blue spark', 'all', half)[0]).toEqual(['rooms', 'room:phrase']);
+  });
+
   it.each([
     ['Cedar Lab threads', 'threads', getSpaceThreadsPath],
     ['overview Cedar Lab', 'overview', getSpaceLobbyPath],
@@ -105,7 +117,11 @@ describe('getCommandPaletteLocalSections', () => {
         ),
         threads: [thread('thread:partial', `${query} for December`)],
       };
-      const [first] = getCommandPaletteLocalSections({ source, tab: 'all', searchText: query });
+      const [first] = getCommandPaletteLocalSections({
+        source,
+        tab: 'all',
+        query: parseRecallQuery(query),
+      });
       expect(first?.items[0]?.id).toBe(`space-${destination}:${roomId}`);
       first?.items[0]?.onSelect?.();
       expect(navigate).toHaveBeenCalledWith(path(roomId));
@@ -220,7 +236,7 @@ describe('getCommandPaletteLocalSections', () => {
     const [first] = getCommandPaletteLocalSections({
       source: SOURCE,
       tab: 'rooms',
-      searchText: 'gen',
+      query: parseRecallQuery('gen'),
     });
     expect(first?.marks.get('room:general')).toEqual({ name: [[0, 3]] });
   });
@@ -228,7 +244,7 @@ describe('getCommandPaletteLocalSections', () => {
 
 describe('rankCommandPalettePeople', () => {
   const rank = (people: CommandPaletteUserItem[], query: string) =>
-    rankCommandPalettePeople(people, query).map(({ item }) => item.id);
+    rankCommandPalettePeople(people, parseRecallQuery(query)).map(({ item }) => item.id);
 
   it('ranks local and server people together by how well they match', () => {
     const local = [user('johnny', 'Johnny Appleseed', 10), user('alice', 'Alice Johnson')];
