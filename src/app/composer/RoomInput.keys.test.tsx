@@ -1567,6 +1567,23 @@ describe('composer', () => {
     expect(await pressEnterAfterMention()).toBe(true);
   });
 
+  it('requires a fresh Enter press to send after focus moves into the composer', async () => {
+    state.mentionHasSuggestions = false;
+    state.plainText = 'Review draft';
+    await mountComposer([{ type: 'paragraph', children: [{ text: state.plainText }] }]);
+    const preventDefault = vi.fn();
+    await act(async () => {
+      state.editorProps?.onKeyDown?.({ key: 'Enter', repeat: true, preventDefault });
+    });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(state.startSendSession).not.toHaveBeenCalled();
+
+    await pressEnter();
+    expect(state.startSendSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ textContent: expect.objectContaining({ body: 'Review draft' }) })
+    );
+  });
+
   describe('slash commands', () => {
     const typed = [
       { type: 'paragraph', children: [{ text: '/invite @bob:example.org -r come in' }] },

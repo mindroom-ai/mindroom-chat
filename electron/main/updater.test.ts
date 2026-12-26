@@ -45,6 +45,7 @@ describe('startUpdater', () => {
     const fake = new FakeAutoUpdater();
     const native = new EventEmitter();
     const order: string[] = [];
+    const onInstallFailed = vi.fn();
     Object.defineProperty(fake, 'autoDownload', {
       set: (value: boolean) => {
         expect(value).toBe(false);
@@ -58,6 +59,7 @@ describe('startUpdater', () => {
     const updater = startUpdater(fake, () => order.push('onChange'), {
       nativeUpdater: native,
       onBeforeInstall: () => order.push('onBeforeInstall'),
+      onInstallFailed,
     });
     expect(fake.autoInstallOnAppQuit).toBe(true);
     await expect(updater.check()).resolves.toBe('found');
@@ -83,6 +85,8 @@ describe('startUpdater', () => {
     expect(fake.downloadUpdate).toHaveBeenCalledOnce(); // The metadata arrived during quit.
 
     updater.cancelInstallAttempt();
+    updater.cancelInstallAttempt();
+    expect(onInstallFailed).toHaveBeenCalledOnce();
     expect(updater.readyVersion()).toBe(A);
     updater.install();
     expect(fake.quitAndInstall).toHaveBeenCalledTimes(2);

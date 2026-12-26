@@ -10,8 +10,8 @@ import { shouldUseLongTextSearchResultBody } from '../messages/content/searchRes
 import { parseInlineMD } from '../rich-text/markdown/inline/parser';
 import { parseBlockMD } from '../rich-text/markdown/block/parser';
 import { matchesEnum } from '../lib/matchesEnum';
-import { WORD_CHAR_PATTERN } from '../lib/regex';
 import { findFirstHighlight } from './highlightRegex';
+import { SPACED_WORD_CHAR_PATTERN, WORD_CHAR_PATTERN } from './searchWords';
 
 const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ').trim();
 export const SEARCH_RESULT_BODY_CHAR_LIMIT = 1600;
@@ -26,20 +26,20 @@ const withBody = (label: string, body?: string): string => {
   return normalizedBody ? `${label}: ${normalizedBody}` : label;
 };
 
-const WORD_CHAR = new RegExp(`^${WORD_CHAR_PATTERN}$`, 'u');
+const WORD_CHAR = new RegExp(`^${SPACED_WORD_CHAR_PATTERN}$`, 'u');
 // Use lookbehind: V8 14.6 (Node 26) misses astral letters in `[...]$` under /u.
-const ENDS_IN_WORD_CHAR = new RegExp(`(?<=${WORD_CHAR_PATTERN})$`, 'u');
-const STARTS_WITH_WORD_CHAR = new RegExp(`^${WORD_CHAR_PATTERN}`, 'u');
+const ENDS_IN_WORD_CHAR = new RegExp(`(?<=${SPACED_WORD_CHAR_PATTERN})$`, 'u');
+const STARTS_WITH_WORD_CHAR = new RegExp(`^${SPACED_WORD_CHAR_PATTERN}`, 'u');
 const HAS_WORD_CHAR = new RegExp(WORD_CHAR_PATTERN, 'u');
 
-/** Whether `at` falls between two letters or digits of `text`, inside one word. */
+/** Whether `at` falls inside a spaced-script word. CJK text can be cut between characters. */
 const cutsWord = (text: string, at: number): boolean =>
   at > 0 &&
   at < text.length &&
   ENDS_IN_WORD_CHAR.test(text.slice(Math.max(0, at - 2), at)) &&
   STARTS_WITH_WORD_CHAR.test(text.slice(at, at + 2));
 
-/** How many UTF-16 units the letters and digits at the start of `chars` take. */
+/** How many UTF-16 units the spaced word at the start of `chars` takes. */
 const wordRunLength = (chars: readonly string[]): number => {
   let length = 0;
   for (const char of chars) {

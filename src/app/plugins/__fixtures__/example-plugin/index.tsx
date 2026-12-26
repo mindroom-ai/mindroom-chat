@@ -142,6 +142,7 @@ import {
   useRoomHref,
   useRoomNavigate,
   useShownThread,
+  useAppendToShownThread,
   useThreadTitle,
   ThreadBoard,
   ThreadView,
@@ -893,6 +894,47 @@ const itemOf = (request: unknown): string | undefined =>
     ? request.item
     : undefined;
 
+function ExampleComposerAppend() {
+  const append = useAppendToShownThread();
+  const [captured, setCaptured] = useState<typeof append>();
+  const [result, setResult] = useState<string>();
+  const addNotes = (write: NonNullable<typeof append>) =>
+    setResult(
+      write(
+        'Review notes for @room and @mindroom_wren:example.org\n\n```diff\n+ Add a moss garden\n```'
+      )
+        ? 'Notes added to the draft'
+        : 'Draft append refused'
+    );
+  return (
+    <>
+      <p>{append ? 'Main thread composer available' : 'No main thread composer'}</p>
+      {append && (
+        <>
+          <SDKButton size="sm" onClick={() => addNotes(append)}>
+            Append review notes
+          </SDKButton>
+          <SDKButton
+            size="sm"
+            onClick={() => {
+              setCaptured(() => append);
+              setResult(undefined);
+            }}
+          >
+            Hold draft callback
+          </SDKButton>
+        </>
+      )}
+      {captured && (
+        <SDKButton size="sm" onClick={() => addNotes(captured)}>
+          Try held draft callback
+        </SDKButton>
+      )}
+      {result && <p role="status">{result}</p>}
+    </>
+  );
+}
+
 function ExamplePanel({ roomId, request }: { roomId: string; request?: unknown }) {
   const client = useMatrixClient();
   const members = useRoomMembers(client, roomId);
@@ -952,6 +994,7 @@ function ExamplePanel({ roomId, request }: { roomId: string; request?: unknown }
         Example item
       </p>
       <ServerGreeting roomId={roomId} />
+      {itemOf(request) === 'composer-example' && <ExampleComposerAppend />}
       {/* A session belongs to its room, so another room's panel starts without one. */}
       <RoomComputers key={roomId} roomId={roomId} />
       {room && (

@@ -251,6 +251,14 @@ describe('getSearchResultBodySnippet', () => {
     expect(snippet.endsWith('…')).toBe(true);
   });
 
+  it('keeps unbroken CJK context on both sides of a highlight without splitting surrogate pairs', () => {
+    const body = `${'𠮷'.repeat(100)}预算，请再补充材料。${'𠀀'.repeat(100)}`;
+
+    expect(getSearchResultBodySnippet(body, ['预算'], 40)).toBe(
+      `…${'𠮷'.repeat(5)}预算，请再补充材料。${'𠀀'.repeat(8)}…`
+    );
+  });
+
   it('anchors around the earliest matching highlight regardless of highlight order', () => {
     const body = `${'a'.repeat(1200)} ISSUE-023 ${'b'.repeat(800)} ISSUE-024 ${'c'.repeat(1200)}`;
 

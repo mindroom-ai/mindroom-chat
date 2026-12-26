@@ -24,7 +24,7 @@ import { presets, type useComposerAiEdit } from './useComposerAiEdit';
 import { wordDiff } from './wordDiff';
 import * as css from './ComposerAiEdit.css';
 
-type AiEdit = ReturnType<typeof useComposerAiEdit>;
+type AiEdit = Omit<ReturnType<typeof useComposerAiEdit>, 'isActive'>;
 const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
 const selectionPress = { onPointerDown: keepSelection, onMouseDown: keepSelection };
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();

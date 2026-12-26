@@ -44,7 +44,7 @@ const clients: ReturnType<typeof createClient>[] = [];
 
 export const disposeFixtures = () => clients.splice(0).forEach(disposeMindroomTransports);
 
-export const setup = () => {
+export const setup = (expectedDevice = () => pin) => {
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: VIEWER,
@@ -103,6 +103,7 @@ export const setup = () => {
   );
   const outbound: { type: string; envelope: Record<string, unknown> }[] = [];
   const encrypt: CryptoApi['encryptToDeviceMessages'] = async (type, recipients, envelope) => {
+    const pin = expectedDevice();
     const index = outbound.push({ type, envelope }) - 1;
     expect(recipients.map(({ userId, deviceId }) => [userId, deviceId])).toEqual([
       [AGENT, pin.device_id],
@@ -135,17 +136,18 @@ export const setup = () => {
     hello: { ...P2_RESPONSE, v: 1 },
     post: { status: 204, headers: {} },
   };
-  const deliver = (type: string, content: Record<string, unknown>, senderDevice = pin.device_id) =>
+  const deliver = (type: string, content: Record<string, unknown>) =>
     mx.emit(ClientEvent.ReceivedToDeviceMessage, {
       message: { sender: AGENT, type, content },
       encryptionInfo: {
         sender: AGENT,
-        senderDevice,
-        senderCurve25519KeyBase64: pin.curve25519,
+        senderDevice: expectedDevice().device_id,
+        senderCurve25519KeyBase64: expectedDevice().curve25519,
         senderVerified: false,
       },
     });
   const matrix = async (url: RequestInfo | URL, init?: RequestInit) => {
+    const pin = expectedDevice();
     expect(String(url)).toContain('/sendToDevice/m.room.encrypted/');
     expect(init).toMatchObject({ method: 'PUT', redirect: 'error', cache: 'no-store' });
     expect(String(init?.body)).not.toContain(SAMPLE);
@@ -177,6 +179,7 @@ export const setup = () => {
     outbound,
     put,
     matrix,
+    deliver,
     queue,
     sdkSend,
     upload,

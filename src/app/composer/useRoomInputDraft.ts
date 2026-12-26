@@ -1,6 +1,7 @@
 import { useStore } from 'jotai';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { createEditor, Editor, Transforms } from 'slate';
+import { HistoryEditor } from 'slate-history';
 import {
   createParagraphElement,
   isEmptyEditor,
@@ -8,7 +9,8 @@ import {
   resetEditorHistory,
   withInlineElements,
 } from '../editor/utils';
-import { roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
+import { getSafeLocalStorage } from '../lib/safeLocalStorage';
+import { getMsgDraftStorageKey, roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
 
 // The drafts mounted composers show, each counted once per composer.
 const shownDrafts = new Map<string, number>();
@@ -57,7 +59,7 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
       if (savingRef.current) return;
       const draft = store.get(draftAtom);
       resetEditor(editor);
-      if (draft.length > 0) Transforms.insertFragment(editor, JSON.parse(JSON.stringify(draft)));
+      if (draft.length > 0) Transforms.insertFragment(editor, structuredClone(draft));
       resetEditorHistory(editor);
     };
     // Slate has already rendered these nodes on mount. Replacing them here can leave focus
@@ -81,5 +83,33 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
     };
   }, [draftAtom, draftKey, editor, initialDraft, initialValue, saveDraft, store]);
 
-  return { initialValue, saveDraft };
+  const appendDraft = useCallback(
+    (text: string) => {
+      if (activeRef.current?.editor !== editor || activeRef.current.atom !== draftAtom)
+        return false;
+      // The mounted atom does not see another tab's writes. Check before saving anything.
+      const saved = store.get(draftAtom);
+      try {
+        const stored = getSafeLocalStorage()?.getItem(getMsgDraftStorageKey(draftKey));
+        if (stored !== (saved.length ? JSON.stringify(saved) : null)) return false;
+      } catch {
+        return false;
+      }
+      const paragraphs = text.split(/\r\n?|\n/).map(createParagraphElement);
+      const insert = () =>
+        Editor.withoutNormalizing(editor, () => {
+          if (editor.children.length && isEmptyEditor(editor))
+            Transforms.removeNodes(editor, { at: [0] });
+          Transforms.insertNodes(editor, paragraphs, { at: [editor.children.length] });
+          Transforms.select(editor, Editor.end(editor, []));
+        });
+      if (HistoryEditor.isHistoryEditor(editor)) HistoryEditor.withNewBatch(editor, insert);
+      else insert();
+      saveDraft();
+      return true;
+    },
+    [draftAtom, draftKey, editor, saveDraft, store]
+  );
+
+  return { initialValue, saveDraft, appendDraft };
 };

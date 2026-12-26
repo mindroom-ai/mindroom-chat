@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { startsWithUnspacedScript, type TextRange } from '../lib/fuzzyMatch';
+import type { TextRange } from '../lib/fuzzyMatch';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
 import { useRecallRuntime } from '../search/RecallFeature';
@@ -10,6 +10,7 @@ import type { RecallRank, RecallWordRank } from '../search/recallIndex';
 import { recallTargetKey, splitRecallText } from '../search/recallSources';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
+import { safeSnippetOffset, snippetLeadStart, touchesUnspacedScript } from './snippetLead';
 
 export type CommandPaletteRecall = {
   items: ExecutableCommandPaletteItem[];
@@ -24,22 +25,14 @@ export type UseCommandPaletteRecall = (
 ) => CommandPaletteRecall | undefined;
 
 const SNIPPET_CHARS = 240;
-const CJK_LEAD = 8;
 const excerpt = (text: string, ranges: TextRange[]) => {
   const [first, last] = ranges[0] ?? [0, 0];
   if (!last) return { snippet: getSearchResultBodySnippet(text, [], SNIPPET_CHARS), ranges };
-  const safe = (at: number) => Math.max(0, at - Number(/[\uDC00-\uDFFF]/u.test(text.charAt(at))));
-  const unspaced = (at: number) =>
-    startsWithUnspacedScript(text.slice(at, at + 2)) ||
-    startsWithUnspacedScript(text.slice(safe(at - 1), at));
-  const cjkLead = [...text.slice(safe(first - CJK_LEAD), first)].some(startsWithUnspacedScript);
-  const lead = safe(first - (cjkLead ? CJK_LEAD : 20));
-  const space = text.indexOf(' ', lead);
-  const start = !lead || unspaced(lead) ? lead : Math.min(first, space < 0 ? first : space + 1);
+  const start = snippetLeadStart(text, first);
   const shift = start ? 1 - start : 0;
   const limit = SNIPPET_CHARS - shift - 1;
-  const edge = safe(limit);
-  const cut = unspaced(edge) ? edge : text.lastIndexOf(' ', edge);
+  const edge = safeSnippetOffset(text, limit);
+  const cut = touchesUnspacedScript(text, edge) ? edge : text.lastIndexOf(' ', edge);
   const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
   return {
     snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,

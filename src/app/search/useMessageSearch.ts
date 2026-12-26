@@ -17,6 +17,7 @@ import { getSearchResultOpenTarget } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { parseRecallQuery, recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
+import { splitSearchTerms } from './searchWords';
 
 /** One server search hit with the messages around it. */
 export type ResultItem = {
@@ -108,10 +109,6 @@ const searchHitText = (event: IEventWithRoomId): string =>
     ? ''
     : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
 
-/** The words of a search term, as the server splits them: at anything but a letter or digit. */
-const searchTermWords = (term: string): string[] =>
-  term.split(/[^\p{Alphabetic}\p{N}]+/u).filter(Boolean);
-
 // Servers can index a message's first text even after an edit changes it.
 const wasEditedAway = (result: ISearchResult, words: string[]) => {
   const event = result.result;
@@ -140,7 +137,7 @@ export const projectMessageSearchPage = (
 ): MessageSearchPage => {
   const results = roomEvents.results ?? [];
   const shown = deduplicateResults(results);
-  const words = searchTermWords(searchTerm);
+  const words = splitSearchTerms(searchTerm);
   return {
     highlights: roomEvents.highlights ?? [],
     groups: groupByRoom(

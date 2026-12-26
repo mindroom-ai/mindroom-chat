@@ -14,6 +14,8 @@ import { ErrorCode } from './cs-errorcode';
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
+  matchesLiveDevicePin,
+  modelRuntime,
   parseOlmToDeviceResponse,
   signedModelDevices,
   type ModelRuntime,
@@ -54,12 +56,30 @@ export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
   runtime: ModelRuntime
-) =>
-  candidates(mx, target).includes(runtime.userId) &&
-  (await isCurrentModelRuntime(mx, runtime)) &&
-  candidates(mx, target).includes(runtime.userId);
+) => {
+  const joined = () => candidates(mx, target).includes(runtime.userId);
+  if (!joined()) return false;
+  const { pinned } = target;
+  if (!pinned) return (await isCurrentModelRuntime(mx, runtime)) && joined();
+  const currentPin = () =>
+    pinned
+      .pins()
+      .find(
+        (pin) =>
+          pin.user_id === runtime.userId &&
+          pin.device_id === runtime.deviceId &&
+          pin.curve25519 === runtime.curveKey
+      );
+  const pin = currentPin();
+  return (
+    !!pin &&
+    (await matchesLiveDevicePin(mx, pin)) &&
+    currentPin()?.ed25519 === pin.ed25519 &&
+    joined()
+  );
+};
 
-export const waitForHttpReply = <T>(
+const waitForHttpReply = <T>(
   mx: MatrixClient,
   eventType: string,
   parse: (value: unknown) => T | undefined,
@@ -128,7 +148,7 @@ const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
   return count;
 };
 
-export const withinHelloWindow = async <T>(
+const withinHelloWindow = async <T>(
   stop: AbortSignal,
   run: (signal: AbortSignal) => Promise<T>
 ) => {
@@ -150,6 +170,15 @@ export const discoverHttpPeer = async (
 ): Promise<HttpPeer> => {
   const devicesForRoom = async (signal: AbortSignal) => {
     refreshStaleMembers(mx.getRoom(target.roomId));
+    if (target.scope === 'agent' && target.pinned) {
+      for (const pin of target.pinned.pins()) {
+        if (pin.user_id !== target.agentUserId) continue;
+        const runtime = modelRuntime(pin.user_id, pin.device_id, pin.curve25519);
+        if (await untilAborted(currentHttpPeer(mx, target, runtime), signal))
+          return { first: [runtime], remaining: [] };
+      }
+      throw cannotReachPeer();
+    }
     const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
     const active = devices.filter((device) => eligible.includes(device.userId));
@@ -162,8 +191,22 @@ export const discoverHttpPeer = async (
     const active = [...first, ...remaining];
     const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
     if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
-    const send = (peers: ModelRuntime[]) =>
-      sendEncryptedToDeviceRequest(
+    const send = async (peers: ModelRuntime[]) => {
+      if (target.pinned) {
+        const [runtime] = peers;
+        if (!runtime) throw cannotReachPeer();
+        const chunk = await encryptHttpToDevice(
+          mx,
+          HTTP_HELLO_REQUEST_TYPE,
+          runtime,
+          request,
+          signal
+        );
+        if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
+          throw cannotReachPeer();
+        return sendEncryptedToDeviceOnce(mx, chunk, mx.makeTxnId(), signal);
+      }
+      return sendEncryptedToDeviceRequest(
         mx,
         HTTP_HELLO_REQUEST_TYPE,
         peers,
@@ -177,6 +220,7 @@ export const discoverHttpPeer = async (
           admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
         }
       );
+    };
     const { response, runtime } = await waitForHttpReply(
       mx,
       HTTP_HELLO_RESPONSE_TYPE,
@@ -230,19 +274,19 @@ export const discoverHttpPeer = async (
       if (peer) return peer;
     }
     throw cannotReachPeer();
-  } catch {
+  } catch (error) {
     stop.throwIfAborted();
+    if (target.pinned) throw pinnedRateLimitError(error) ?? error;
     throw new MatrixHttpDiscoveryError();
   }
 };
 
-export const encryptHttpToDevice = async (
+const encryptHttpToDevice = async (
   mx: MatrixClient,
   eventType: string,
   runtime: ModelRuntime,
   envelope: Record<string, unknown>,
-  signal: AbortSignal,
-  exactCurve = false
+  signal: AbortSignal
 ) => {
   const crypto = mx.getCrypto();
   if (!crypto) throw cannotReachPeer();
@@ -260,14 +304,14 @@ export const encryptHttpToDevice = async (
     chunk.payload.algorithm !== 'm.olm.v1.curve25519-aes-sha2' ||
     !isRecord(chunk.payload.ciphertext) ||
     !Object.hasOwn(chunk.payload.ciphertext, runtime.curveKey) ||
-    (exactCurve && Object.keys(chunk.payload.ciphertext).length !== 1)
+    Object.keys(chunk.payload.ciphertext).length !== 1
   )
     throw cannotReachPeer();
   return chunk;
 };
 
 /** Only a definitive homeserver refusal leaves a pinned secret answer safe to retry. */
-export const pinnedRateLimitError = (error: unknown) =>
+const pinnedRateLimitError = (error: unknown) =>
   error instanceof MatrixError &&
   error.httpStatus === 429 &&
   error.errcode === ErrorCode.M_LIMIT_EXCEEDED
@@ -282,9 +326,9 @@ export const dispatchHttpRequest = async (
   signal: AbortSignal,
   checkPeer: () => Promise<void>,
   markAmbiguous: (sent: boolean) => void,
-  once = false
+  pinned?: { beforeDispatch: () => void }
 ) => {
-  const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal, once);
+  const chunk = await encryptHttpToDevice(mx, HTTP_REQUEST_TYPE, runtime, envelope, signal);
   const txnId = mx.makeTxnId();
   const { response } = await waitForHttpReply(
     mx,
@@ -298,13 +342,14 @@ export const dispatchHttpRequest = async (
     async () => {
       for (let attempt = 1; ; attempt += 1) {
         await checkPeer();
+        pinned?.beforeDispatch();
         try {
           const sending = sendEncryptedToDeviceOnce(mx, chunk, txnId, signal);
           markAmbiguous(true);
           await sending;
           return;
         } catch (error) {
-          if (once) {
+          if (pinned) {
             const limited = pinnedRateLimitError(error);
             if (limited) markAmbiguous(false);
             throw limited ?? error;

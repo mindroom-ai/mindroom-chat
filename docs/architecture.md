@@ -390,7 +390,7 @@ A successful read replaces that viewer and origin's device set for at most 30 da
 Removing a Settings choice clears its pins unless the deployment still trusts the origin, and a fresh deployment config overrides cached trust even if the current page must keep its old routing.
 Signing out clears the pins, and HTTP origins, even loopback, never authorize the Matrix route.
 
-Each click to answer makes one bounded, credential-free health probe and rejects redirects without following them or sending an answer.
+Each click to answer uses `checkProbe` in `computer/mindroomTransportLifecycle.ts` for one bounded, credential-free health probe and rejects redirects without following them or sending an answer.
 A visible 5xx health response means HTTPS is unavailable, except 511 Network Authentication Required, which stops the attempt like 401 or 403.
 A health response the browser cannot expose, including one blocked by cross-origin policy, is indistinguishable from an outage at this probe and does not replace the independent pin and authorization checks for Matrix.
 Only if that probe finds the chosen HTTPS server unreachable can the card send the answer once over Matrix, inline and encrypted with Olm to the asking agent's joined and owner-signed device whose ID, Ed25519 key and Curve25519 key match the chosen HTTPS server's pin.
@@ -399,9 +399,9 @@ If connectivity is lost during sign-in, the field stays available and only a new
 A confirmed direct HTTPS answer lets the account rewarm pins without waiting for a browser connectivity event, but only fresh deployment policy or an explicit current Settings choice can authorize a pin read.
 While cached deployment policy awaits a fresh verdict it cannot authorize answers or pin refresh, and the client keeps existing pins until that verdict.
 If the policy load fails, the shown deployment can still accept direct answers or use its already bootstrapped pins, without refreshing them from cached policy alone.
-The version 1 hello goes to that same device, not to a room election, and room state and hello never grant authority.
+A request-local `lazyMatrixHttpCarrier` sends the version 1 hello to that same device, not to a room election, and room state and hello never grant authority.
 Before encrypting and again before dispatch, the client rechecks the selected origin, pin expiry, room membership and live device, and only sends an encrypted singleton with ciphertext for that Curve25519 key alone.
-The answer route is excluded from generic HTTP-over-Matrix, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.
+The answer route is excluded from HTTP-over-Matrix without a device-pinned target, and the card never queues the answer, uploads an MXC sidecar, or logs or persists the value.
 The agent must have been eligible when an authenticated HTTPS pin read succeeded, and missing or expired pins prevent a Matrix answer.
 A submitted answer can finish after the card leaves view, and a remounted card follows the same in-flight attempt without starting another.
 Signing out stops the attempt, and the sender still checks its authorization before dispatch.
