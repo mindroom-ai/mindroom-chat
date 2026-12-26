@@ -19,6 +19,7 @@ import {
   isLocalEchoEventId,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
+import { threadForkDraftId } from '../event-store/threads/threadFork';
 import { isEventId } from '../lib/matrixIds';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -40,7 +41,6 @@ import {
   type PluginThreadDraftView,
 } from '../navigation/conversationView';
 import {
-  composerReplyDraftAtom,
   forgetConversationComposerDraft,
   forgetConversationReply,
 } from '../composer/roomInputDrafts';
@@ -182,9 +182,15 @@ export function ThreadView({
   const outOfSight = folded || hidden || loadingRoot;
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
-  const roomsShown = useRef(new Map<string, Map<string, PluginThreadDraftView>>()).current;
-  const threadsShown = roomsShown.get(roomId) ?? new Map<string, PluginThreadDraftView>();
-  roomsShown.set(roomId, threadsShown);
+  const roomsShown = useRef(
+    new Map<string, { threads: Map<string, PluginThreadDraftView>; forks: Set<string> }>()
+  ).current;
+  const shownRoom = roomsShown.get(roomId) ?? {
+    threads: new Map<string, PluginThreadDraftView>(),
+    forks: new Set<string>(),
+  };
+  roomsShown.set(roomId, shownRoom);
+  const { threads: threadsShown } = shownRoom;
   let pluginThread: PluginThreadDraftView | undefined;
   if (pluginView) {
     const rootId = isLocalEchoEventId(threadId)
@@ -206,11 +212,6 @@ export function ThreadView({
     room,
     threadId,
     appOwned && !passive && !sourceRoom && !forkAt
-  );
-  const [composerWork] = useState(createComposerWorkSignal);
-  const draftView = useMemo(
-    () => ({ view: draft?.view, getDraftKey: draft?.getDraftKey, pluginThread, composerWork }),
-    [draft?.view, draft?.getDraftKey, pluginThread, composerWork]
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
@@ -238,8 +239,9 @@ export function ThreadView({
         const current = lifetime.current;
         if (current !== lease && current?.store === store && current.view === view) return;
         last.current.onUnmount?.(last.current.threadId);
-        roomsShown.forEach((threads, shownRoomId) => {
+        roomsShown.forEach(({ threads, forks }, shownRoomId) => {
           forgetConversationComposerDraft(store, shownRoomId, view);
+          forks.forEach((fork) => forgetConversationComposerDraft(store, shownRoomId, fork));
           new Set(threads.values()).forEach((owner) => forgetConversationReply(shownRoomId, owner));
         });
       });
@@ -248,7 +250,6 @@ export function ThreadView({
   // The fork draft: the thread up to the fork point, read-only, and a composer whose first message
   // starts the fork, then opens it in the draft's place. A point that is not among the thread's
   // messages makes a fork without its parent's messages, as a missing reference does.
-  const { navigateRoomThread } = useRoomNavigate();
   const draftForkAt = isEventId(forkAt) ? forkAt : undefined;
   const forkFrom = useMemo(
     () =>
@@ -261,15 +262,26 @@ export function ThreadView({
         : undefined,
     [draftForkAt, isCrossRoomDraft, readRoom.roomId, threadId]
   );
+  const forkView = forkFrom ? JSON.stringify([view, threadForkDraftId(forkFrom)]) : undefined;
+  if (forkView) shownRoom.forks.add(forkView);
+  const [composerWork] = useState(createComposerWorkSignal);
+  const draftView = useMemo(
+    () => ({
+      view: draft?.view,
+      getDraftKey: draft?.getDraftKey,
+      forkView,
+      pluginThread,
+      composerWork,
+    }),
+    [draft?.view, draft?.getDraftKey, forkView, pluginThread, composerWork]
+  );
+  const { navigateRoomThread } = useRoomNavigate();
   const openFork = useCallback(
     (forkRootId: string) => {
-      // A reply chosen in the thread before the draft would take the fork's next message back
-      // into the thread: the fork starts without it.
-      store.set(composerReplyDraftAtom(roomId, view), undefined);
       navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
       return true;
     },
-    [navigateRoomThread, roomId, store, view]
+    [navigateRoomThread, roomId]
   );
 
   const focusConversation = useCallback(() => ReactEditor.focus(editor), [editor]);
@@ -294,10 +306,9 @@ export function ThreadView({
     if (autoFocusRef.current && !rootConfirmed) focusConversation();
   }, [autoFocusRef, focusConversation, loadingRoot, room, threadId]);
   // A fork draft opens to its composer.
-  const forkKey = forkFrom && `${forkFrom.roomId ?? ''}\n${forkFrom.threadId}\n${forkFrom.eventId}`;
   useEffect(() => {
-    if (forkKey) focusConversation();
-  }, [focusConversation, forkKey]);
+    if (forkView) focusConversation();
+  }, [focusConversation, forkView]);
 
   const notice = (
     <ComposerNotice

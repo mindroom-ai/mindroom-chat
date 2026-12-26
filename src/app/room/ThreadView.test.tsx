@@ -7,16 +7,21 @@ import {
   type RefObject,
 } from 'react';
 import { getDefaultStore } from 'jotai';
+import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type RoomMember } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import { Editable, ReactEditor, Slate } from 'slate-react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { ComposerActionsMenu } from '../composer/ComposerActionsMenu';
 import type { RoomInputProps } from '../composer/RoomInput';
+import * as uploadPreparation from '../matrix/send/roomInputUploadPreparation';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
 import {
   composerReplyDraftAtom,
+  composersHoldUnsavedWork,
   composerUploadItemsAtom,
   getRoomInputDraftKey,
   roomIdToMsgDraftAtomFamily,
@@ -35,7 +40,8 @@ import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import { PanelFrameProvider } from '../ui/panels/panelFrameContext';
 import { ThreadView } from './ThreadView';
 
-const mx = createClient({ baseUrl: 'https://matrix.example.org', userId: '@alice:example.org' });
+const baseUrl = 'https://matrix.example.org';
+const mx = createClient({ baseUrl, userId: '@alice:example.org' });
 const room = new Room('!room:example.org', mx, '@alice:example.org');
 const THREAD = '$root';
 type ApprovalProps = ComponentProps<typeof ThreadApprovalProvider>;
@@ -55,6 +61,7 @@ const state = vi.hoisted(() => ({
   replyReader: undefined as ReturnType<typeof composerReplyDraftAtom> | undefined,
   composerHidden: undefined as boolean | undefined,
   showActionsMenu: false,
+  realComposer: false,
   approvals: undefined as Omit<ApprovalProps, 'children'> | undefined,
   composer: undefined as
     | {
@@ -138,9 +145,10 @@ vi.mock('../messages/FailedSendActions', () => ({
 vi.mock('./RoomTombstone', () => ({
   RoomTombstone: () => <div data-testid="tombstone" />,
 }));
-// The composer is its Slate text box.
-vi.mock('../composer/RoomInput', () => ({
-  RoomInput: ({
+// Most tests only need the composer's Slate text box.
+vi.mock('../composer/RoomInput', async (importOriginal) => {
+  const { RoomInput } = await importOriginal<typeof import('../composer/RoomInput')>();
+  const SlateComposer = ({
     room: inputRoom,
     roomId: inputRoomId,
     editor,
@@ -185,8 +193,12 @@ vi.mock('../composer/RoomInput', () => ({
         </Slate>
       </>
     );
-  },
-}));
+  };
+  return {
+    RoomInput: (props: RoomInputProps) =>
+      state.realComposer ? <RoomInput {...props} /> : <SlateComposer {...props} />,
+  };
+});
 
 beforeEach(() => {
   state.mayPost = true;
@@ -200,6 +212,7 @@ beforeEach(() => {
   state.replyReader = undefined;
   state.composerHidden = undefined;
   state.showActionsMenu = false;
+  state.realComposer = false;
   state.approvals = undefined;
   state.composer = undefined;
   state.navigateRoomThread.mockReset();
@@ -604,6 +617,61 @@ it('takes the focus to its reply box as it opens only when asked to', () => {
 });
 
 describe('a fork draft', () => {
+  it('keeps attachments in the fork draft they were attached to', async () => {
+    state.realComposer = true;
+    vi.spyOn(mx, 'uploadContent').mockResolvedValue({ content_uri: 'mxc://example.org/notes' });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const view = (forkAt?: string) => (
+      <MemoryRouter>
+        <ClientConfigProvider value={{}}>
+          <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: baseUrl } }}>
+            <ThreadView appOwned room={room} threadId={THREAD} forkAt={forkAt} />
+          </AutoDiscoveryInfoProvider>
+        </ClientConfigProvider>
+      </MemoryRouter>
+    );
+    const { container, rerender, unmount } = render(view('$point-a'));
+    const show = (point?: string) => act(async () => rerender(view(point)));
+    const attach = (name: string) =>
+      act(async () => {
+        fireEvent.drop(container.firstElementChild!, {
+          dataTransfer: { types: ['Files'], files: [new File(['Notes'], name)] },
+        });
+      });
+    await attach('notes.txt');
+    expect(screen.getByTitle('notes.txt')).toBeDefined();
+
+    let finishPreparation!: () => void;
+    const prepared = new Promise<void>((resolve) => {
+      finishPreparation = resolve;
+    });
+    const original = uploadPreparation.createRoomUploadItems;
+    const prepare = vi
+      .spyOn(uploadPreparation, 'createRoomUploadItems')
+      .mockImplementationOnce(async (...args) => {
+        await prepared;
+        return original(...args);
+      });
+    await attach('late.txt');
+    expect(prepare).toHaveBeenCalledOnce();
+    await show();
+    expect.soft(screen.queryByTitle('notes.txt')?.textContent).toBeUndefined();
+    await show('$point-b');
+    await act(async () => finishPreparation());
+    expect.soft(screen.queryByTitle('notes.txt')?.textContent).toBeUndefined();
+    expect.soft(screen.queryByTitle('late.txt')?.textContent).toBeUndefined();
+    const store = getDefaultStore();
+    expect(composersHoldUnsavedWork(store)).toBe(true);
+    await show('$point-a');
+    expect(screen.getByTitle('notes.txt')).toBeDefined();
+    expect(screen.getByTitle('late.txt')).toBeDefined();
+    await show();
+    await act(async () => unmount());
+    expect(composersHoldUnsavedWork(store)).toBe(false);
+  });
+
   it('shows the thread up to the fork point, then a focused composer that starts a new thread there', () => {
     const focus = vi.spyOn(ReactEditor, 'focus');
     const header = <b>Banner</b>;
@@ -627,20 +695,6 @@ describe('a fork draft', () => {
       replace: true,
     });
     focus.mockRestore();
-  });
-
-  it('drops the reply chosen in its thread once the fork starts, so it takes nothing back there', () => {
-    const store = getDefaultStore();
-    render(<ThreadView room={room} threadId={THREAD} forkAt="$point" />);
-    const replyAtom = composerReplyDraftAtom(room.roomId, state.composerViews.at(-1));
-    act(() => {
-      store.set(replyAtom, { userId: '@bob:example.org', eventId: '$reply', body: 'Reply' });
-    });
-
-    act(() => {
-      state.composer?.onRoomMessageSent?.('$fork');
-    });
-    expect(store.get(replyAtom)).toBeUndefined();
   });
 
   it('asks the timeline for no draft at a point the server has not confirmed', () => {
@@ -703,10 +757,10 @@ describe('a fork draft', () => {
       <ThreadView room={room} sourceRoom={sourceRoom} threadId={THREAD} forkAt="$point" />
     );
 
-    const view = state.composerViews.at(-1);
-    expect(view).toBeDefined();
-    // Registered by view only: neither roomId nor threadId is claimed on targetRoom or sourceRoom.
-    expect(store.get(shownConversationViewsAtom)).toStrictEqual([{ view }]);
+    // Registered by pane only: neither roomId nor threadId is claimed on targetRoom or sourceRoom.
+    const shown = store.get(shownConversationViewsAtom);
+    expect(shown).toStrictEqual([{ view: expect.any(String) }]);
+    expect(shown[0]?.view).not.toBe(state.composerViews.at(-1));
     expect(state.composerHidden).toBe(false);
 
     // Mobile More actions menu (Attach files, Formatting, Emoji) opens and stays open.
