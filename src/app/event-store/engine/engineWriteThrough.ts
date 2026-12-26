@@ -206,7 +206,10 @@ export const createEngineWriteThrough = (
       redactedEventId: cleanupPlan.redactedEventId,
     });
 
-    if (event.status) return; // Pending redactions only affect in-memory reactions.
+    // Pending redactions only affect in-memory reactions.
+    // Cleaning up at `SENT` broke reply counts and hid deletes after a limited sync.
+    // For new bugs here, first read the revert note on `useAllThreadsCheckpoint`.
+    if (event.status) return;
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const removed = new Set([cleanupPlan.redactedEventId]);
     recordAllThreadsRemovals(lease, removed);
