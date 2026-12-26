@@ -16,6 +16,7 @@ import {
   detachedDictationSendsAtom,
   discardAppThreadComposerDraft,
   getRoomInputDraftKey,
+  queuedModelSendsAtom,
   voiceComposerKey,
   type AppThreadDraft,
 } from '../composer/roomInputDrafts';
@@ -55,6 +56,7 @@ const createDraft = (
       !!get(reply) ||
       get(uploads).length > 0 ||
       get(uploads.pendingStaging) > 0 ||
+      get(queuedModelSendsAtom).get(draftKey())?.mx === mx ||
       get(detachedDictationSendsAtom).has(appThreadDictationSendKey(draftKey())) ||
       get(pendingUploadSendsAtom).has(draftKey())
   );

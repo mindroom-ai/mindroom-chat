@@ -34,6 +34,7 @@ const HEADLINE_KEYS = {
   failed: 'composer.dictation.noticeFailed',
   noSpeech: 'composer.dictation.noticeNoSpeech',
   modelChangeNotConfirmed: 'composer.modelChangeNotConfirmed',
+  modelChangeDraftEdited: 'composer.modelChangeDraftEdited',
 } as const;
 
 function ErrorCard({ failure }: { failure: DetachedDictationError }) {

@@ -3045,6 +3045,29 @@ describe('model mutation acknowledgement', () => {
     expect(h.snapshot().override).toBe('fast');
     expect(h.snapshot('$other').override).toBeNull();
   });
+  it.each(['one agent leaves', 'last agent leaves'])(
+    'revalidates a pending room offer when %s',
+    async (exit) => {
+      const h = setup();
+      const otherAgent = '@mindroom_linden:test';
+      const agentUserIds = exit === 'last agent leaves' ? [helper] : [helper, otherAgent];
+      if (agentUserIds.includes(otherAgent)) h.member(otherAgent, 'join');
+      await h.discover({ agent_user_ids: agentUserIds }, h.room, '$earlier');
+      h.controller.subscribe(h.room, '$root', () => {});
+      h.controller.selectModel(h.room, '$root', 'fast');
+      await flush();
+      expect(h.send).toHaveBeenCalledTimes(1);
+      h.member(helper, 'leave');
+      h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(helper)!, 'join');
+      await flush();
+      const intact = exit === 'one agent leaves';
+      expect(h.snapshot().pending).toBe(intact);
+      h.ack();
+      await flush();
+      expect(h.snapshot().override).toBe(intact ? 'fast' : null);
+    }
+  );
+
   it('waits for a joined agent result for the typed !model, even from another runtime', async () => {
     const h = setup();
     await h.discover(undefined, h.room, '$earlier');

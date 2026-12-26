@@ -859,8 +859,24 @@ export type DetachedDictationErrorTarget =
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
-  readonly kind: 'failed' | 'noSpeech' | 'modelChangeNotConfirmed';
+  readonly kind: 'failed' | 'noSpeech' | ModelSendProblem;
   readonly target: DetachedDictationErrorTarget;
+};
+
+export type ModelSendProblem = 'modelChangeNotConfirmed' | 'modelChangeDraftEdited';
+
+export type QueuedModelSend = {
+  mx: MatrixClient;
+  cancel: () => boolean;
+  cancelIfEdited: () => boolean;
+  abort: () => void;
+};
+
+/** Sends waiting for a picker confirmation, keyed by their persisted text draft. */
+export const queuedModelSendsAtom = atom<ReadonlyMap<string, QueuedModelSend>>(new Map());
+
+export const abortQueuedModelSends = (store: JotaiStore): void => {
+  store.get(queuedModelSendsAtom).forEach((entry) => entry.abort());
 };
 
 /** App threads recover a dictation separately from SDK views of the same text draft. */
@@ -921,6 +937,7 @@ export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
   store.get(captureDiscardsInFlightAtom) > 0 ||
   store.get(voiceAutoSendPendingAtom) ||
   store.get(detachedDictationSendsAtom).size > 0 ||
+  store.get(queuedModelSendsAtom).size > 0 ||
   [...roomIdToUploadItemsAtomFamily.getParams()].some((roomId) => {
     const items = roomIdToUploadItemsAtomFamily(roomId);
     return store.get(items).length > 0 || store.get(items.pendingStaging) > 0;
@@ -957,6 +974,7 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   dropEveryEntry(homeAskPendingAtomFamily);
   store.set(voiceAutoSendPendingAtom, false);
   endLiveCapturesOfAccount(store);
+  abortQueuedModelSends(store);
   store.get(pendingUploadSendsAtom).forEach((pending) => pending.finish('dispose'));
   store.get(detachedDictationSendsAtom).forEach((entry) => entry.abort());
   store.set(detachedDictationSendsAtom, new Map());

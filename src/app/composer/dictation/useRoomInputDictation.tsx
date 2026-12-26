@@ -458,7 +458,10 @@ export const useRoomInputDictation = ({
     setLocalNotice(undefined);
     const failure = store.get(detachedDictationErrorAtom);
     // A restored draft has no inline retry controls to explain an unconfirmed model change.
-    if (failure?.ownerKey === sendKey && failure.kind !== 'modelChangeNotConfirmed') {
+    if (
+      failure?.ownerKey === sendKey &&
+      (failure.kind === 'failed' || failure.kind === 'noSpeech')
+    ) {
       store.set(detachedDictationErrorAtom, undefined);
     }
     const unregister = registerMountedDictationOwner(store, sendKey, {

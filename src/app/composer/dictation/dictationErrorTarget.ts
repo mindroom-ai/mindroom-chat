@@ -1,3 +1,4 @@
+import type { createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
   getThreadPrimarySummaryText,
@@ -11,6 +12,8 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { revealDirectionControls } from '../../ui/directional';
 import {
   ALL_THREADS_SCOPE_KEY,
+  detachedDictationErrorAtom,
+  type DetachedDictationError,
   parseSpaceThreadsDraftKey,
   type DetachedDictationErrorTarget,
 } from '../roomInputDrafts';
@@ -89,4 +92,18 @@ export const resolveErrorTarget = ({
   }
   // An upload can create a thread for the send, but the retry still lives in the original composer.
   return { kind: 'room', roomId };
+};
+
+export const reportDetachedSendProblem = (
+  store: ReturnType<typeof createStore>,
+  kind: DetachedDictationError['kind'],
+  destination: Parameters<typeof resolveErrorTarget>[0] & { roomName: string }
+): void => {
+  const { ownerKey, roomName } = destination;
+  store.set(detachedDictationErrorAtom, {
+    ownerKey,
+    roomName,
+    kind,
+    target: resolveErrorTarget(destination),
+  });
 };

@@ -1398,8 +1398,22 @@ export class ModelController {
     // Missing roster entries during lazy hydration are not evidence that an agent left.
     const { roomId, userId, membership } = member;
     if (membership !== 'join') {
-      const keep = ({ runtime, agentUserIds }: RoomCatalog) =>
-        userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId);
+      // An offer that authorized an in-flight pick is still valid while its participants are.
+      const commandOffers = new Set<RoomCatalog>();
+      this.scopes.forEach((scope) => {
+        const command = scope.command;
+        if (
+          scope.room.roomId === roomId &&
+          command?.offer &&
+          hasJoinedModelAgent(this.mx, scope.room, command.runtime, command.agentUserIds)
+        )
+          commandOffers.add(command.offer);
+      });
+      const keep = (catalog: RoomCatalog) =>
+        commandOffers.has(catalog) ||
+        (userId !== this.userId &&
+          userId !== catalog.runtime.userId &&
+          !catalog.agentUserIds.includes(userId));
       this.pruneRoomCatalogs(roomId, keep, false);
     }
     this.scopes.forEach((scope) => {
@@ -1436,6 +1450,13 @@ export class ModelController {
 
   /** `keepUnshown`: a membership change, after which a thread no composer shows keeps its button. */
   private invalidateAndRefresh(scope: Scope, keepUnshown = false, keepDraft = keepUnshown): void {
+    const command = scope.command;
+    if (
+      keepUnshown &&
+      command &&
+      hasJoinedModelAgent(this.mx, scope.room, command.runtime, command.agentUserIds)
+    )
+      return;
     // Revalidate behind a shown button while its runtime and one of its agents stay joined, and
     // behind a button no composer shows while each of its runtimes and all their agents do.
     const shown = scope.listeners.size > 0;

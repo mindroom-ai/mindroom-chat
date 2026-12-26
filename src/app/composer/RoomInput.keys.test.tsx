@@ -12,13 +12,14 @@ import {
   MatrixEvent,
   RelationType,
   Room,
+  RoomMemberEvent,
   createClient,
   type MatrixClient,
   type IContent,
   type UploadResponse,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
-import { markClientDeactivated } from '../matrix/client/closeClient';
+import { markClientClosed, markClientDeactivated } from '../matrix/client/closeClient';
 import type { TUploadContent } from '../matrix/matrix';
 import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
@@ -43,13 +44,16 @@ import {
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { claimAttachmentBatch, hasSendableStagedFiles } from './roomInputAttachmentAccess';
+import { pendingUploadSendsAtom } from './pendingUploadSend';
 import {
   composerReplyDraftAtom,
+  composersHoldUnsavedWork,
   composerUploadItemsAtom,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
   getRoomInputDraftKey,
+  queuedModelSendsAtom,
   restoreKeptReplyDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
@@ -315,7 +319,17 @@ vi.mock('./useRoomInputAttachments', () => ({
   },
 }));
 vi.mock('./useRoomInputDraft', () => ({
-  useRoomInputDraft: (editor: Editor) => ({ initialValue: editor.children, saveDraft: vi.fn() }),
+  useRoomInputDraft: (editor: Editor, key: string) => {
+    const store = useStore();
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    return {
+      initialValue: editor.children,
+      saveDraft: () => {
+        if (JSON.stringify(store.get(draft)) !== JSON.stringify(editor.children))
+          store.set(draft, structuredClone(editor.children));
+      },
+    };
+  },
 }));
 vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
@@ -457,30 +471,41 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
   return state.startSendSession.mock.calls.length > 0;
 };
 
+const leaveComposer = () => {
+  act(() => renderer!.unmount());
+  renderer = undefined;
+};
+
 const modelThread = '$model-thread';
 const modelRouter = '@mindroom_router:example.org';
 const modelFollowUp = 'Summarize the tradeoffs';
 const followUpDraft = [
   { type: 'paragraph', children: [{ text: modelFollowUp }] },
 ] satisfies Descendant[];
-const setupModelChange = async () => {
+const modelDraftAtom = (room: Room, threadId = modelThread) =>
+  roomIdToMsgDraftAtomFamily(
+    getRoomInputDraftKey(state.client!.getUserId()!, room.roomId, threadId)
+  );
+
+const setupModelChange = async (...otherThreads: string[]) => {
   vi.useFakeTimers();
   const userId = '@alice:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId, deviceId: 'LOCAL' });
   state.client = mx;
   const room = new Room('!models:example.org', mx, userId);
-  room.currentState.setStateEvents(
-    [userId, modelRouter].map(
-      (sender) =>
-        new MatrixEvent({
-          type: 'm.room.member',
-          room_id: room.roomId,
-          sender,
-          state_key: sender,
-          content: { membership: 'join' },
-        })
-    )
-  );
+  const member = (sender: string, membership: 'join' | 'leave') => {
+    const event = new MatrixEvent({
+      type: EventType.RoomMember,
+      room_id: room.roomId,
+      sender,
+      state_key: sender,
+      content: { membership },
+    });
+    room.currentState.setStateEvents([event]);
+    mx.emit(RoomMemberEvent.Membership, event, room.getMember(sender)!);
+  };
+  member(userId, 'join');
+  member(modelRouter, 'join');
   const device = new Device({
     userId: modelRouter,
     deviceId: 'ROUTER',
@@ -498,7 +523,10 @@ const setupModelChange = async () => {
     }),
   } as unknown as CryptoApi);
   vi.spyOn(mx, 'sendToDevice').mockImplementation(async (_type, messages) => {
-    const request = messages.get(modelRouter)?.get('ROUTER')?.encrypted as { request_id: string };
+    const request = messages.get(modelRouter)?.get('ROUTER')?.encrypted as {
+      request_id: string;
+      thread_id: string;
+    };
     mx.emit(ClientEvent.ReceivedToDeviceMessage, {
       message: {
         sender: modelRouter,
@@ -507,7 +535,7 @@ const setupModelChange = async () => {
           version: 1,
           request_id: request.request_id,
           room_id: room.roomId,
-          thread_id: modelThread,
+          thread_id: request.thread_id,
           capabilities: ['model_selection'],
           catalog_revision: 'v1',
           agent_user_ids: [modelRouter],
@@ -532,28 +560,33 @@ const setupModelChange = async () => {
     });
     return {};
   });
-  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$command' });
+  const send = vi.spyOn(mx, 'sendMessage').mockImplementation(async (_roomId, threadOrContent) => ({
+    event_id:
+      typeof threadOrContent === 'string' && otherThreads.includes(threadOrContent)
+        ? '$other-command'
+        : '$command',
+  }));
   const controller = getModelController(mx);
-  controller.subscribe(room, modelThread, () => {});
+  for (const thread of [modelThread, ...otherThreads]) controller.subscribe(room, thread, () => {});
   await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
   expect(controller.getSnapshot(room, modelThread).canMutate).toBe(true);
-  const ack = (changes: object = {}) =>
+  const ack = (changes: object = {}, threadId = modelThread): void => {
     mx.emit(
       ClientEvent.Event,
       new MatrixEvent({
-        event_id: '$result',
+        event_id: threadId === modelThread ? '$result' : '$other-result',
         room_id: room.roomId,
         type: 'm.room.message',
         sender: modelRouter,
         content: {
           body: 'Model changed',
           msgtype: 'm.notice',
-          'm.relates_to': { rel_type: 'm.thread', event_id: modelThread },
+          'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
           [MODEL_RESULT]: {
             version: 1,
-            command_event_id: '$command',
+            command_event_id: threadId === modelThread ? '$command' : '$other-command',
             room_id: room.roomId,
-            thread_id: modelThread,
+            thread_id: threadId,
             runtime_user_id: modelRouter,
             runtime_device_id: 'ROUTER',
             operation: 'set',
@@ -565,9 +598,10 @@ const setupModelChange = async () => {
         },
       })
     );
+  };
   state.mentionHasSuggestions = false;
   state.plainText = modelFollowUp;
-  return { room, controller, send, getUserDeviceInfo, devices, ack };
+  return { room, controller, send, getUserDeviceInfo, devices, ack, member };
 };
 
 importBeforeTests(() => import('./RoomInput'));
@@ -639,6 +673,151 @@ describe('sending after a thread model pick', () => {
     );
   });
 
+  it.each(['unmount', 'same composer on another thread'])(
+    'sends once to the original thread after %s',
+    async (navigation) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      const draft = modelDraftAtom(room);
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      expect(send).toHaveBeenCalledTimes(1);
+      const otherDraft = modelDraftAtom(room, '$other');
+      const otherDocument = [
+        { type: 'paragraph', children: [{ text: 'Other draft' }] },
+      ] satisfies Descendant[];
+      store.set(otherDraft, otherDocument);
+      if (navigation === 'unmount') leaveComposer();
+      else {
+        await mountComposer(otherDocument, { room, threadId: '$other', store });
+        expect(modelWaitStatuses()).toHaveLength(0);
+      }
+      expect(store.get(draft)).toEqual(followUpDraft);
+      expect(composersHoldUnsavedWork(store)).toBe(true);
+      await act(async () => {
+        ack();
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith(
+        room.roomId,
+        expect.objectContaining({
+          body: modelFollowUp,
+          'm.relates_to': expect.objectContaining({ event_id: modelThread, rel_type: 'm.thread' }),
+        }),
+        expect.any(String)
+      );
+      expect(store.get(draft)).toEqual([]);
+      expect(store.get(otherDraft)).toEqual(otherDocument);
+      expect(composersHoldUnsavedWork(store)).toBe(false);
+    }
+  );
+
+  it('does not clear a newer draft when Matrix takes the captured message', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const editor = createEditor();
+    editor.children = structuredClone(followUpDraft);
+    editor.onChange = () => state.editorProps?.onChange?.(editor.children);
+    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    let delivered!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          delivered = () => resolve({ event_id: '$follow-up' });
+        })
+    );
+    await act(async () => ack());
+    expect(send).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      Transforms.insertText(editor, ' and the costs', { at: Editor.end(editor, []) });
+    });
+    await act(async () => delivered());
+    expect(store.get(modelDraftAtom(room)).map((node) => Node.string(node))).toEqual([
+      `${modelFollowUp} and the costs`,
+    ]);
+    expect(store.get(queuedModelSendsAtom).size).toBe(0);
+  });
+
+  it.each(['rejection', 'timeout'])(
+    'keeps the draft and names the thread after %s away',
+    async (failure) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      leaveComposer();
+      await act(async () => {
+        if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
+        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+      expect(store.get(queuedModelSendsAtom).size).toBe(0);
+      expect(store.get(detachedDictationErrorAtom)).toMatchObject({
+        kind: 'modelChangeNotConfirmed',
+        roomName: room.name,
+        target: { kind: 'thread', roomId: room.roomId, threadId: modelThread },
+      });
+    }
+  );
+
+  it('delivers two queued threads independently when the confirmations arrive out of order', async () => {
+    const other = '$second-thread';
+    const { room, controller, send, ack } = await setupModelChange(other);
+    const store = createStore();
+    for (const threadId of [modelThread, other]) {
+      controller.selectModel(room, threadId, 'new', 'high');
+      await mountComposer(followUpDraft, { room, threadId, store });
+      await pressEnter();
+    }
+    leaveComposer();
+    expect(send).toHaveBeenCalledTimes(2);
+    await act(async () => ack({}, other));
+    expect(store.get(modelDraftAtom(room, other))).toEqual([]);
+    expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+    await act(async () => ack());
+    expect(send.mock.calls.slice(2).map(([, content]) => content)).toEqual(
+      [other, modelThread].map((threadId) =>
+        expect.objectContaining({
+          body: modelFollowUp,
+          'm.relates_to': expect.objectContaining({ event_id: threadId }),
+        })
+      )
+    );
+    expect(store.get(modelDraftAtom(room))).toEqual([]);
+  });
+
+  it.each(['unrelated join', 'agent leaves', 'viewer leaves'])(
+    'releases the message only if the switch is still valid after %s',
+    async (membership) => {
+      const { room, controller, send, ack, member } = await setupModelChange();
+      const store = createStore();
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+      await pressEnter();
+      leaveComposer();
+      const stillJoined = membership === 'unrelated join';
+      await act(async () => {
+        if (stillJoined) member('@jules:example.org', 'join');
+        else
+          member(membership === 'agent leaves' ? modelRouter : state.client!.getUserId()!, 'leave');
+      });
+      expect(store.get(queuedModelSendsAtom).size).toBe(stillJoined ? 1 : 0);
+      await act(async () => ack());
+      expect(send).toHaveBeenCalledTimes(stillJoined ? 2 : 1);
+      expect(store.get(modelDraftAtom(room))).toEqual(stillJoined ? [] : followUpDraft);
+      expect(store.get(detachedDictationErrorAtom)?.kind).toBe(
+        stillJoined ? undefined : 'modelChangeNotConfirmed'
+      );
+    }
+  );
+
   it.each(['rejection', 'timeout', 'disposal'])(
     'keeps the held draft intact on %s',
     async (failure) => {
@@ -669,23 +848,27 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it('does not release a held send during logout before sync stops', async () => {
-    const { room, controller, send, ack } = await setupModelChange();
-    await mountComposer(followUpDraft, { room, threadId: modelThread });
-    controller.selectModel(room, modelThread, 'new', 'high');
-    await pressEnter();
-    expect(send).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      markClientDeactivated(state.client!);
-      ack();
-    });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(state.resetEditor).not.toHaveBeenCalled();
-    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-      'wasn’t confirmed'
-    );
-  });
+  it.each(['logout', 'account switch', 'client close'])(
+    'cancels the queued send on %s',
+    async (exit) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      leaveComposer();
+      await act(async () => {
+        if (exit === 'logout') markClientDeactivated(state.client!);
+        else if (exit === 'client close') markClientClosed(state.client!);
+        else forgetComposerStateOfSession(store);
+      });
+      expect(store.get(queuedModelSendsAtom).size).toBe(0);
+      await act(async () => ack());
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+    }
+  );
 
   it('clears the model warning after retrying a captionless attachment', async () => {
     const { room, controller, send, ack } = await setupModelChange();
@@ -703,14 +886,15 @@ describe('sending after a thread model pick', () => {
     controller.selectModel(room, modelThread, 'new', 'high');
     await pressEnter();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-      'Wait for the model change'
-    );
+    expect(modelWaitStatuses()).toHaveLength(1);
     await act(async () => {
-      ack();
+      ack({ status: 'rejected', override: undefined });
     });
     expect(send).toHaveBeenCalledTimes(1);
 
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'wasn’t confirmed'
+    );
     await pressEnter();
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith(
@@ -873,14 +1057,17 @@ describe('sending after a thread model pick', () => {
     expect(state.resetEditor).not.toHaveBeenCalled();
   });
 
-  it('cancels a held send on edit even if undo restores the original text', async () => {
+  it('cancels a held send after returning and editing, even if undo restores the original text', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const editor = withHistory(createEditor());
     editor.children = structuredClone(followUpDraft);
     editor.onChange = () => state.editorProps?.onChange?.(editor.children);
-    await mountComposer(undefined, { editor, room, threadId: modelThread });
+    const store = createStore();
+    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
     controller.selectModel(room, modelThread, 'new', 'high');
-    await pressSend();
+    await pressEnter();
+    leaveComposer();
+    await mountComposer(undefined, { editor, room, threadId: modelThread, store });
 
     await act(async () => {
       Transforms.select(editor, Editor.end(editor, []));
@@ -889,6 +1076,10 @@ describe('sending after a thread model pick', () => {
     await act(async () => {
       Transforms.insertText(editor, ' in detail');
     });
+    expect(modelWaitStatuses()).toHaveLength(0);
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'The draft changed'
+    );
     await act(async () => {
       editor.undo();
     });
@@ -928,7 +1119,7 @@ describe('sending after a thread model pick', () => {
   });
 
   it.each([false, true])(
-    'keeps a new attachment and its held caption for manual retry (pressed Send again: %s)',
+    'sends a later attachment and caption only after a fresh press (pressed again: %s)',
     async (pressedAgain) => {
       const { room, controller, send, ack } = await setupModelChange();
       await mountComposer(followUpDraft, { room, threadId: modelThread });
@@ -942,24 +1133,17 @@ describe('sending after a thread model pick', () => {
         { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
       ];
       state.uploads = [{ file, status: UploadStatus.Success, mxc }];
-      if (pressedAgain) {
-        await pressSend();
-        expect(modelWaitStatuses()).toHaveLength(0);
-        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-          'Wait for the model change'
-        );
-      }
-      await act(async () => {
-        ack();
-      });
+      if (pressedAgain) await pressSend();
       expect(send).toHaveBeenCalledTimes(1);
-      expect(state.resetEditor).not.toHaveBeenCalled();
-      expect(state.staged.map((item) => item.file)).toEqual([file]);
-      expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-        pressedAgain ? 'Wait for the model change' : 'The draft changed'
-      );
-
-      await pressSend();
+      await act(async () => ack());
+      if (!pressedAgain) {
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(state.staged.map((item) => item.file)).toEqual([file]);
+        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+          'The draft changed'
+        );
+        await pressSend();
+      }
       expect(send).toHaveBeenCalledTimes(3);
       expect(send).toHaveBeenNthCalledWith(
         2,
@@ -1206,30 +1390,59 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it.each(['attachment', 'voice'])(
-    'leaves a pending %s send intact without replay',
-    async (media) => {
+  it.each(['applied', 'rejected'])(
+    'settles a claimed attachment and caption after leaving (%s)',
+    async (status) => {
       const { room, controller, send, ack } = await setupModelChange();
-      if (media === 'attachment') {
-        const file = new File(['chart'], 'chart.png', { type: 'image/png' });
-        state.staged = [
-          { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
-        ];
-        state.uploads = [{ file, status: UploadStatus.Success, mxc: 'mxc://example.org/chart' }];
-      }
-      state.hasVoice = media === 'voice';
-      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      const store = createStore();
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      const mxc = 'mxc://example.org/notes';
+      state.staged = [
+        { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+      ];
+      state.uploads = [{ file, status: UploadStatus.Success, mxc }];
+      await mountComposer(followUpDraft, { room, threadId: modelThread, store });
       controller.selectModel(room, modelThread, 'new', 'high');
       await pressEnter();
-      await act(async () => {
-        ack();
-      });
+      leaveComposer();
       expect(send).toHaveBeenCalledTimes(1);
-      expect(state.resetEditor).not.toHaveBeenCalled();
-      expect(state.sendAtPress).not.toHaveBeenCalled();
-      expect(state.detachDictation).not.toHaveBeenCalled();
+      expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+      expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+      await act(async () => ack(status === 'applied' ? {} : { status, override: undefined }));
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      if (status === 'rejected') {
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(store.get(modelDraftAtom(room))).toEqual(followUpDraft);
+        expect(state.staged.map((item) => item.file)).toEqual([file]);
+        expect(store.get(detachedDictationErrorAtom)?.kind).toBe('modelChangeNotConfirmed');
+      } else {
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(send.mock.calls.slice(1).map(([, content]) => content)).toEqual(
+          [{ msgtype: 'm.file', url: mxc }, { body: modelFollowUp }].map((content) =>
+            expect.objectContaining({
+              ...content,
+              'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+            })
+          )
+        );
+        expect(store.get(modelDraftAtom(room))).toEqual([]);
+        expect(state.staged).toHaveLength(0);
+      }
     }
   );
+
+  it('refuses to replay a voice message submitted during the model switch', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    state.hasVoice = true;
+    await mountComposer(followUpDraft, { room, threadId: modelThread });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    await act(async () => ack());
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(state.sendAtPress).not.toHaveBeenCalled();
+    expect(state.detachDictation).not.toHaveBeenCalled();
+  });
 });
 
 const findPollAction = () =>
