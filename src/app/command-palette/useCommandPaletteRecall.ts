@@ -139,8 +139,10 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (query, enabled,
         text: t('recall.semanticCoverage', { count: status.count }),
       });
     if (!navigator.onLine) notes.push({ id: 'offline', text: t('recall.offline') });
-    if (lexical?.key !== key) notes.push({ id: 'searching', text: t('recall.warming'), busy: true });
-    else if (coverage.warming) notes.push({ id: 'indexing', text: t('recall.indexing'), busy: true });
+    if (lexical?.key !== key)
+      notes.push({ id: 'searching', text: t('recall.warming'), busy: true });
+    else if (coverage.warming)
+      notes.push({ id: 'indexing', text: t('recall.indexing'), busy: true });
     if (coverage.partial) notes.push({ id: 'partial', text: t('recall.partial') });
     if (coverage.missingKeys) notes.push({ id: 'keys', text: t('recall.missingKeys') });
     if (coverage.limited || status?.cacheLimited)
