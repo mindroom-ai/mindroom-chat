@@ -910,7 +910,7 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
       removeListener: vi.fn(),
     } as unknown as MatrixClient;
     const filters = roomFilters(room);
-    let shown: ReturnType<typeof visibleIds>;
+    let shown: ReturnType<typeof visibleIds> | undefined;
     let updateTimeline!: Dispatch<SetStateAction<Timeline>>;
     const setTimeline = vi.fn((update: SetStateAction<Timeline>) => updateTimeline(update));
     const arrive = (id: string) => {

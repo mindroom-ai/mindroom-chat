@@ -31,9 +31,12 @@ import {
   type SyncEngine,
 } from '../../event-store/engine';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
+import type { useVirtualPaginator } from '../useVirtualPaginator';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { MatchedRenderer, MessageRenderer, PluginEvent } from '../../plugins/messageRenderers';
 import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+
+type PaginatorRangeChange = Parameters<typeof useVirtualPaginator>[0]['onRangeChange'];
 
 const {
   passthrough,
@@ -193,7 +196,7 @@ const {
       | {
           count: number;
           range: { start: number; end: number };
-          onRangeChange: (range: { start: number; end: number }) => void;
+          onRangeChange: PaginatorRangeChange;
           onEnd?: (backwards: boolean) => Promise<void> | void;
         }
       | undefined,
@@ -437,7 +440,7 @@ vi.mock('../useVirtualPaginator', async (importOriginal) => ({
   useVirtualPaginator: (options: {
     count: number;
     range: { start: number; end: number };
-    onRangeChange: (range: { start: number; end: number }) => void;
+    onRangeChange: PaginatorRangeChange;
   }) => {
     virtualPaginatorState.callCount += 1;
     virtualPaginatorState.lastOptions = options;
@@ -1499,6 +1502,60 @@ const makeTimeline = (
   };
 };
 
+const makeThread = (
+  threadId: string,
+  rootEvent: ReturnType<typeof makeEvent> | undefined,
+  events: ReturnType<typeof makeEvent>[] = []
+) => {
+  const threadEvents = [...events];
+  const threadLiveTimeline = makeTimeline(threadEvents);
+  const threadTimelineSet = {
+    addEventsToTimeline: (
+      incoming: ReturnType<typeof makeEvent>[],
+      _backwards: boolean,
+      _state: boolean,
+      timeline: ReturnType<typeof makeTimeline>,
+      token: string | null
+    ) => {
+      incoming.forEach((event) => {
+        if (!threadEvents.some((existing) => existing.getId() === event.getId()))
+          threadEvents.unshift(event);
+      });
+      timeline.setPaginationToken(token, Direction.Backward);
+    },
+    getLiveTimeline: () => threadLiveTimeline,
+    getTimelines: () => [threadLiveTimeline],
+    getTimelineForEvent: (eventId: string) =>
+      threadEvents.some((event) => event.getId() === eventId) ? threadLiveTimeline : undefined,
+  };
+  Object.assign(threadLiveTimeline, { getTimelineSet: () => threadTimelineSet });
+  return {
+    id: threadId,
+    rootEvent,
+    events: threadEvents,
+    initialEventsFetched: false,
+    initialize: vi.fn(() => undefined),
+    replayEvents: [] as ReturnType<typeof makeEvent>[] | null,
+    timeline: threadEvents,
+    get length() {
+      return threadEvents.length;
+    },
+    setEventMetadata: vi.fn(),
+    flushPendingTimelineReset: vi.fn(),
+    addEvents: vi.fn((newEvents: ReturnType<typeof makeEvent>[], toStart: boolean) => {
+      if (toStart) {
+        threadEvents.unshift(...newEvents);
+        return;
+      }
+      threadEvents.push(...newEvents);
+    }),
+    getUnfilteredTimelineSet: () => threadTimelineSet,
+    lastReply: () => threadEvents.at(-1) ?? null,
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  };
+};
+
 const makeRoom = ({
   roomId = '!room:example.org',
   joinedMembers = [],
@@ -1554,53 +1611,7 @@ const makeRoom = ({
       const existingThread = threads.find((thread) => thread.id === threadId);
       if (existingThread) return existingThread;
 
-      const threadEvents = [...events];
-      const threadLiveTimeline = makeTimeline(threadEvents);
-      const threadTimelineSet = {
-        addEventsToTimeline: (
-          incoming: ReturnType<typeof makeEvent>[],
-          _backwards: boolean,
-          _state: boolean,
-          timeline: ReturnType<typeof makeTimeline>,
-          token: string | null
-        ) => {
-          incoming.forEach((event) => {
-            if (!threadEvents.some((existing) => existing.getId() === event.getId()))
-              threadEvents.unshift(event);
-          });
-          timeline.setPaginationToken(token, Direction.Backward);
-        },
-        getLiveTimeline: () => threadLiveTimeline,
-        getTimelines: () => [threadLiveTimeline],
-        getTimelineForEvent: (eventId: string) =>
-          threadEvents.some((event) => event.getId() === eventId) ? threadLiveTimeline : undefined,
-      };
-      Object.assign(threadLiveTimeline, { getTimelineSet: () => threadTimelineSet });
-      const thread = {
-        id: threadId,
-        rootEvent,
-        events: threadEvents,
-        initialEventsFetched: false,
-        initialize: vi.fn(() => undefined),
-        replayEvents: [] as ReturnType<typeof makeEvent>[] | null,
-        timeline: threadEvents,
-        get length() {
-          return threadEvents.length;
-        },
-        setEventMetadata: vi.fn(),
-        flushPendingTimelineReset: vi.fn(),
-        addEvents: vi.fn((newEvents: ReturnType<typeof makeEvent>[], toStart: boolean) => {
-          if (toStart) {
-            threadEvents.unshift(...newEvents);
-            return;
-          }
-          threadEvents.push(...newEvents);
-        }),
-        getUnfilteredTimelineSet: () => threadTimelineSet,
-        lastReply: () => threadEvents.at(-1) ?? null,
-        on: vi.fn(),
-        removeListener: vi.fn(),
-      };
+      const thread = makeThread(threadId, rootEvent, events);
       threads.push(thread);
       return thread;
     }
@@ -2063,6 +2074,7 @@ export {
   makeCachedRoomEvent,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   matrixClientMock,
   mentionClickMock,

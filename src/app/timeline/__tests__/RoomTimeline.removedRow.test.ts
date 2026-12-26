@@ -11,6 +11,7 @@ import {
   loadCachedRoomPaginationTokenMock,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   matrixClientMock,
   roomTimelineVirtualizerState,
@@ -434,11 +435,11 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
       const tree = (activityMode: 'visible' | 'hidden') =>
-        React.createElement(
-          React.Activity,
-          { mode: activityMode },
-          React.createElement(Controlled, { room })
-        );
+        // eslint-disable-next-line react/no-children-prop -- Activity requires children in its props type.
+        React.createElement(React.Activity, {
+          mode: activityMode,
+          children: React.createElement(Controlled, { room }),
+        });
       let renderer!: ReturnType<typeof create>;
       await act(async () => {
         renderer = create(tree('visible'));
@@ -473,13 +474,14 @@ describe('RoomTimeline rows that leave the room timeline', () => {
     async (action) => {
       const root = makeEvent('$root', { ts: 1 });
       const live = makeTimeline([root, ...makeEvents(250), makeEvent('$tail', { ts: 300 })]);
-      const room = makeRoom({ liveTimeline: live });
-      room.threadsTimelineSets = [];
       const known = makeEvent('$known', { ts: 280, threadRootId: '$root' });
-      const thread = room.createThread('$root', root, [known]);
-      const set = thread.getUnfilteredTimelineSet();
-      const threadTimeline = set.getLiveTimeline();
-      thread.liveTimeline = threadTimeline;
+      const thread = makeThread('$root', root, [known]);
+      const room = Object.assign(makeRoom({ liveTimeline: live, threads: [thread] }), {
+        threadsTimelineSets: [],
+      });
+      const timelineSet = thread.getUnfilteredTimelineSet();
+      const threadTimeline = timelineSet.getLiveTimeline();
+      Object.assign(thread, { liveTimeline: threadTimeline });
       const { renderer, emit } = await renderRoom(live, 'classic', { room });
       expect(getRenderedEventIds(renderer)).toContain('$known');
       act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: 150 }));
@@ -487,7 +489,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
 
       const backfill = makeEvent('$backfill', { ts: 270, threadRootId: '$root' });
       await act(async () => {
-        set.addEventsToTimeline([backfill], true, false, threadTimeline, null);
+        timelineSet.addEventsToTimeline([backfill], true, false, threadTimeline, null);
         emit(RoomEvent.Timeline, backfill, room, true, false, {
           timeline: threadTimeline,
           liveEvent: false,
