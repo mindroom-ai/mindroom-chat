@@ -227,7 +227,7 @@ Modified dependencies
     src/rust-crypto/rust-crypto.ts, src/scheduler.ts,
     src/store/indexeddb-backend.ts, src/store/indexeddb-local-backend.ts,
     src/store/indexeddb.ts,
-    src/sync-accumulator.ts, src/sync.ts, src/thread-utils.ts,
+    src/sync-accumulator.ts, src/sync.ts, src/thread-utils.ts, src/utils.ts,
     and the compiled files built from them:
     lib/@types/requests.d.ts, lib/client.d.ts, lib/client.js,
     lib/common-crypto/CryptoBackend.d.ts, lib/event-mapper.js,
@@ -252,7 +252,8 @@ Modified dependencies
     lib/store/indexeddb-local-backend.d.ts,
     lib/store/indexeddb-local-backend.js, lib/store/indexeddb.d.ts,
     lib/store/indexeddb.js, lib/sync-accumulator.d.ts,
-    lib/sync-accumulator.js, lib/sync.d.ts, lib/sync.js, lib/thread-utils.js.
+    lib/sync-accumulator.js, lib/sync.d.ts, lib/sync.js, lib/thread-utils.js,
+    lib/utils.js.
 
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.

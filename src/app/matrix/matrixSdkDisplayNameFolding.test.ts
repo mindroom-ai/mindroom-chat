@@ -112,6 +112,17 @@ describe('Matrix SDK display name folding', () => {
     expect(folds).toBe(2);
   });
 
+  it.each([
+    ['a long name', '\u200B'.repeat(257), ''],
+    ['a name with a long result', 'm'.repeat(129), 'rn'.repeat(129)],
+  ])('does not retain %s', (_case, name, expected) => {
+    const folds = countFolds(name, () => {
+      expect(removeHiddenChars(name)).toBe(expected);
+      expect(removeHiddenChars(name)).toBe(expected);
+    });
+    expect(folds).toBe(2);
+  });
+
   it('folds display names without running a table-sized regex', () => {
     const replace = vi.spyOn(String.prototype, 'replace');
     let folded: string;
