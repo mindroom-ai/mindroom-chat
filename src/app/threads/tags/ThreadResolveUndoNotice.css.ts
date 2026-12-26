@@ -1,6 +1,7 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { noticeMotionFromBelow } from '../../ui/noticeMotion.css';
+import { noticeRowActions } from '../../ui/noticeSlots.css';
 
 export const Card = style({
   ...noticeMotionFromBelow,
@@ -15,6 +16,8 @@ export const Card = style({
   boxSizing: 'border-box',
   pointerEvents: 'auto',
 });
+
+globalStyle(`${Card} > button`, noticeRowActions);
 
 // Keep the message gap, but let the two native touch targets meet edge to edge.
 globalStyle(`${Card} > button + button`, {
