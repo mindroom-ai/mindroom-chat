@@ -11,6 +11,9 @@ import {
   setupRecallFixture,
 } from './recallFixture';
 
+// Several cases load the dev app more than once before the actual search assertions.
+test.describe.configure({ timeout: 120_000 });
+
 async function closeSettings(page: Page, phone = false) {
   if (phone) await page.getByRole('button', { name: 'Back', exact: true }).tap();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -222,7 +225,6 @@ for (const tab of ['All', 'Messages'] as const) {
     page,
     browserName,
   }) => {
-    test.setTimeout(120_000);
     await page.addInitScript(() => {
       window.Worker = class extends Worker {
         constructor(url: string | URL, options?: WorkerOptions) {

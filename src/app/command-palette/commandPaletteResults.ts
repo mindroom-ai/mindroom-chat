@@ -170,7 +170,7 @@ export const getCommandPaletteLocalSections = (
  */
 export const rankCommandPalettePeople = <T extends CommandPaletteUserItem>(
   people: readonly T[],
-  query: string | RecallQuery
+  query: RecallQuery
 ): CommandPaletteMatch<T>[] =>
   matchCommandPaletteSection({
     items: people,

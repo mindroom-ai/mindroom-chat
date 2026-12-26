@@ -232,7 +232,7 @@ describe('getCommandPaletteLocalSections', () => {
 
 describe('rankCommandPalettePeople', () => {
   const rank = (people: CommandPaletteUserItem[], query: string) =>
-    rankCommandPalettePeople(people, query).map(({ item }) => item.id);
+    rankCommandPalettePeople(people, parseRecallQuery(query)).map(({ item }) => item.id);
 
   it('ranks local and server people together by how well they match', () => {
     const local = [user('johnny', 'Johnny Appleseed', 10), user('alice', 'Alice Johnson')];
