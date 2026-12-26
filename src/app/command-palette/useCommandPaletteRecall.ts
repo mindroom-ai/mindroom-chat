@@ -34,7 +34,8 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
   const limit = SNIPPET_CHARS - shift - 1;
   const edge = safeSnippetOffset(text, limit);
   const cut = touchesUnspacedScript(text, edge) ? edge : text.lastIndexOf(' ', edge);
-  const end = text.length <= limit + 1 ? text.length : Math.max(last, cut);
+  const matchEnd = ranges.find(([, b]) => b > start)?.[1] ?? start;
+  const end = text.length <= limit + 1 ? text.length : Math.max(matchEnd, cut);
   return {
     snippet: `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`,
     ranges: ranges.flatMap(([a, b]): TextRange[] =>

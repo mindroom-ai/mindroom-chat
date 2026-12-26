@@ -164,6 +164,18 @@ it('centers the excerpt on the accented match and highlights it as written', asy
   expect(await expectExcerpt(result, 'Zévrulik')).toMatch(/^…/);
 });
 
+it('keeps the phrase when a long link leaves no nearby place to cut the excerpt', async () => {
+  const phrase = '京都旅行';
+  const body = `京都 春 ${'春の景色'.repeat(75)}${phrase}https://example.org/${'a'.repeat(300)}`;
+  const hit = makeEntry('message', '$reply', body);
+  const { result } = renderRecall([], undefined, { query: phrase, hit });
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  expect(result.current.recall?.items[0]).toMatchObject({
+    kind: 'message',
+    snippet: expect.stringContaining(phrase),
+  });
+});
+
 it.each([
   { query: 'blue spark', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
   { query: '"blue spark"', body: `blue car ${filler}blue spark`, phrase: 'blue spark', lead: 21 },
