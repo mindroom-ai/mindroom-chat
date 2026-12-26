@@ -14,7 +14,7 @@ export function useOpenPin(roomId: string) {
           replace: true,
           preserveRoomOrigin: true,
         });
-      } else navigateRoomThread(roomId, threadRootId, eventId);
+      } else navigateRoomThread(roomId, threadRootId, eventId, { preserveRoomOrigin: true });
       return;
     }
     const open = () => navigateRoomFocusEvent(roomId, eventId);

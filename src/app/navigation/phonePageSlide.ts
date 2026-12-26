@@ -571,10 +571,12 @@ const createLiveSwipeScene = (opts: {
 /** 1:1 edge-swipe back scene over a live under-layer, or neutral backdrop on cold reload. */
 export const createLiveBackSwipeScene = ({
   enterLiveUnder,
+  fillBackdrop,
   onCommit,
   dirSign,
 }: {
   enterLiveUnder: () => LiveThreadBackUnder | null;
+  fillBackdrop?: (backdrop: HTMLElement) => void;
   onCommit: () => void;
   dirSign?: 1 | -1;
 }): InteractiveSwipeScene | null => {
@@ -598,6 +600,7 @@ export const createLiveBackSwipeScene = ({
   const top =
     stage.querySelector<HTMLElement>('[data-phone-top-bar]')?.getBoundingClientRect().height ?? 0;
   const backdrop = mountLayer(stage, SWIPE_BACKDROP, top);
+  fillBackdrop?.(backdrop);
   stage.setAttribute(SWIPE_STAGE, 'back');
   return createLiveSwipeScene({
     direction: 'back',

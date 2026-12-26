@@ -2,6 +2,7 @@ import { useCallback, useContext, useMemo } from 'react';
 import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { RelationType, type MatrixClient } from 'matrix-js-sdk';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getActiveSession } from '../matrix/session/sessions';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -26,6 +27,7 @@ import {
 import {
   currentThreadOverviewPath,
   navigateToRoomThread,
+  recordPreviousThread,
   resolveOverviewOrigin,
   useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
@@ -149,6 +151,7 @@ export const useRoomNavigate = ({
   const navigate = useNavigate();
   const locationRef = useLatestRef(useLocation());
   const desktopThreadHistory = useDesktopThreadHistory();
+  const nativePhone = useScreenSizeContext() === ScreenSize.Mobile && isNativeIOS();
   const keptOverviewLinks = useContext(KeptOverviewLinksContext);
   const overviewRoute = useCallback(
     () => ({
@@ -157,8 +160,9 @@ export const useRoomNavigate = ({
       directRooms: directChats,
       location: locationRef.current,
       currentThreadId,
+      nativePhone,
     }),
-    [client, currentThreadId, directChats, locationRef, roomToParents]
+    [client, currentThreadId, directChats, locationRef, nativePhone, roomToParents]
   );
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
@@ -242,15 +246,11 @@ export const useRoomNavigate = ({
    */
   const navigateRoomThread = useCallback(
     (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
-      const route =
-        opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin || opts?.listOrder || eventId
-          ? overviewRoute()
-          : undefined;
+      const route = overviewRoute();
       const startsAtOverview =
         keptOverviewLinks &&
         opts?.preserveOverviewOrigin &&
         !opts.replace &&
-        route &&
         currentThreadOverviewPath(route, roomId);
       navigateToRoomThread({
         navigateRoomThreadDirect,
@@ -278,6 +278,8 @@ export const useRoomNavigate = ({
       const location = locationRef.current;
       const route = overviewRoute();
       const activeSessionId = getActiveSession()?.sessionId;
+      if (route.nativePhone && !routerOpts.replace)
+        routerOpts.state = recordPreviousThread(route, activeSessionId, routerOpts.state);
       const inherited = resolveOverviewOrigin(route, roomId, activeSessionId)?.target;
       const overviewPath =
         !inherited && keptOverviewLinks && !routerOpts.replace
