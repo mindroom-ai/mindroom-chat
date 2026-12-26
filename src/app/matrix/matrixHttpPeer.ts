@@ -242,7 +242,7 @@ export const discoverHttpPeer = async (
   };
 
   try {
-    if (!backgroundPeer || target.pinned)
+    if (!backgroundPeer)
       return await withinHelloWindow(stop, async (signal) => {
         const { first, remaining } = await devicesForRoom(signal);
         return probe(first, remaining, signal);
