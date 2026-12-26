@@ -1121,6 +1121,29 @@ describe('CommandPalette people from the server', () => {
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
+  it('keeps downloaded hits when canceling a new chat on All', async () => {
+    const person = serverPerson('Quentin');
+    const reply = messageHit(1);
+    let ready = true;
+    setPeople({ status: 'done', items: [person] });
+    setMessages({ status: 'done' });
+    const view = renderPalette({
+      useRecall: (text, enabled) => {
+        if (!text) return undefined;
+        if (!enabled) ready = false;
+        return { items: ready ? [reply] : [], ready };
+      },
+    });
+    await type(view, 'quentin');
+    expect(optionIds(view)).toContain(reply.id);
+    await hover(view, 'user:@quentin:example.org');
+    await press(view, 'Enter');
+    expect(optionIds(view)).toEqual(['start-chat:@quentin:example.org']);
+    await press(view, 'Escape');
+    expect(optionIds(view)).toContain(reply.id);
+    expect(selectedId(view)).toBe('user:@quentin:example.org');
+  });
+
   it('starts the chat when the question is clicked, and goes back when the text changes', async () => {
     const requestClose = vi.fn();
     const quentin = serverPerson('Quentin');
@@ -1410,6 +1433,28 @@ describe('CommandPalette pages and rows that keep it open', () => {
     expect(requestClose).not.toHaveBeenCalled();
     await press(renderer, 'Escape');
     expect(requestClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows downloaded hits again when going back from an action page', async () => {
+    const reply = messageHit(1);
+    let ready = true;
+    const props = {
+      useRecall: (text: string, enabled: boolean) =>
+        text && enabled ? { items: ready ? [reply] : [], ready } : undefined,
+    };
+    setMessages({ status: 'done' });
+    const view = renderPalette(props);
+    await type(view, 'theme');
+    expect(optionIds(view)).toContain(reply.id);
+    await openThemePage(view);
+    ready = false;
+    await press(view, 'Escape');
+    expect(selectedId(view)).toBe('page-theme');
+    expect(optionIds(view)).not.toContain(reply.id);
+    ready = true;
+    await act(async () => view.update(paletteElement(props)));
+    expect(optionIds(view)).toContain(reply.id);
+    expect(selectedId(view)).toBe('page-theme');
   });
 
   it('Backspace in the empty field goes back', async () => {
@@ -1723,6 +1768,29 @@ describe('CommandPalette recent visit sub-headers', () => {
     await type(renderer, '');
     expect(sectionSubgroups(renderer, 'rooms')).toHaveLength(2);
   });
+});
+
+it('inserts a late whole phrase above a longer word without stealing Enter', async () => {
+  const whole = {
+    ...messageHit(1),
+    snippet: 'blue spark',
+    recallRank: { key: 'whole', ts: 1, tier: 5, score: 0, start: 0 },
+  };
+  const prefix = {
+    ...messageHit(2),
+    snippet: 'blue sparkle',
+    recallRank: { key: 'prefix', ts: 2, tier: 4, score: 0, start: 0 },
+  };
+  const props = { initialTab: 'messages' as const, useRecall: () => ({ items: [prefix] }) };
+  setMessages({ status: 'loading' });
+  const view = renderPalette(props);
+  await type(view, 'blue spark');
+  expect(selectedId(view)).toBe(prefix.id);
+  setMessages({ status: 'done', items: [whole] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([whole.id, prefix.id, 'search-page']);
+  await press(view, 'Enter');
+  expect(prefix.onSelect).toHaveBeenCalledOnce();
 });
 
 it('settles weak rows, accepts a late phrase without stealing Enter, and clears a removed target', async () => {

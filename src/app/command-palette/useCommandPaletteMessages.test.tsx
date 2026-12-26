@@ -363,6 +363,24 @@ describe('useCommandPaletteMessages', () => {
     }
   );
 
+  it.each([false, true])('uses the server rename when it is newer (%s)', async (newer) => {
+    const title = hitOf('$rename', 'Blue spark', {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Blue spark' },
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    });
+    storeThreadSummaryInState('test-session', ROOM, '$root', {
+      summaryText: 'Blue glass',
+      eventId: '$known',
+      eventTs: title.result.origin_server_ts + (newer ? -1 : 1),
+    });
+    const { result } = renderMessages('"blue spark"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(title)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
+  });
+
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {
     setIndex(
       [makeEntry('$rA', 'Loaded'), makeEntry('$rB', 'Indexed'), makeEntry('$rC', 'Fetched')],
