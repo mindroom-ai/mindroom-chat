@@ -186,6 +186,12 @@ export const collectEmbeddedRelationEventIds = (
   return eventIds;
 };
 
+/** The cache may know about our ACK while the room still owns the live redaction transition. */
+export const awaitsRedactionEcho = (room: Room, targetId?: string, redactionId?: string) =>
+  !!targetId &&
+  !!redactionId &&
+  room.getPendingAssociations?.(targetId).some((event) => event.getId() === redactionId);
+
 /** Whether the SDK redacted this event in place or accepted its redaction from a bundle alone. */
 export const isKnownRedactedEventId = (room: Room, eventId: string): boolean =>
   // Optional: room stand-ins in tests have no record.
@@ -656,6 +662,7 @@ export const mergeSameIdEventRevision = ({
 
   const rawRedactedBecause = rawEvent.unsigned?.redacted_because;
   if (rawRedactedBecause && !liveEvent.isRedacted()) {
+    if (awaitsRedactionEcho(room, liveEvent.getId(), rawRedactedBecause.event_id)) return liveEvent;
     liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room, false);
   }
 

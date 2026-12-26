@@ -33,8 +33,9 @@
  *     no longer key off "the currently open thread".
  */
 
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
-import { EventStatus, RelationType } from 'matrix-js-sdk';
+import type { EventTimelineSet, Room } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { cloneRawEvent } from '../../matrix/editEvent';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { countCacheProbe } from '../cache/cacheProbe';
 import {
@@ -55,7 +56,11 @@ import {
   removeAggregatedReactionByEventId,
 } from './redactionCacheLifecycle';
 import type { EngineLiveEventHandler, EngineLiveEventMeta } from './types';
-import { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from '../cache/db';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  saveRoomChunkToCacheCommitted,
+} from '../cache/db';
 
 export type EngineWriteThroughOptions = {
   sessionId: string;
@@ -197,29 +202,46 @@ export const createEngineWriteThrough = (
       sdkThreadIdHint,
     });
     if (!cleanupPlan) return;
+    const { redactedEventId, threadCacheTargetId, deleteRecords } = cleanupPlan;
     // Use the plan's thread scope when available, and always scan the room's
     // unfiltered timelineSet.
     const candidateParentIds = collectRoomEventIds(room);
     removeAggregatedReactionByEventId({
-      timelineSets: collectRedactionTimelineSets(room, cleanupPlan.threadCacheTargetId),
+      timelineSets: collectRedactionTimelineSets(room, threadCacheTargetId),
       candidateParentIds,
-      redactedEventId: cleanupPlan.redactedEventId,
+      redactedEventId,
     });
 
     if (event.status && event.status !== EventStatus.SENT) return; // Wait for server acceptance.
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-    const removed = new Set([cleanupPlan.redactedEventId]);
+    const removed = new Set([redactedEventId]);
     recordAllThreadsRemovals(lease, removed);
-    forgetRedactedThreadSummaries(sessionId, room.roomId, removed);
+    if (!event.status) forgetRedactedThreadSummaries(sessionId, room.roomId, removed);
+
+    const persistRedaction = (threadId?: string) => {
+      // Thread redactions carry no tail-state evidence; room redactions don't extend it.
+      if (!event.status) return persist(room, [event], threadId ? undefined : false, threadId);
+      // Save the ACK without running live hydration: the SDK still needs the original
+      // target and its relations when the echo triggers BeforeRedaction.
+      const target = room.findEventById(redactedEventId);
+      const tombstone = target && new MatrixEvent(cloneRawEvent(target.event));
+      tombstone?.makeRedacted(event, room, false);
+      const rawEvents = tombstone ? [event.event, tombstone.event] : [event.event];
+      void saveRoomChunkToCacheCommitted({
+        sessionId,
+        roomId: room.roomId,
+        writeLease: lease,
+        roomSave: threadId ? undefined : { rawEvents },
+        threadSaves: threadId ? [{ threadId, rawEvents }] : [],
+      }).catch(() => undefined);
+    };
 
     // Room-scoped record for the redacted target (if any) is always
     // cleared for reactions — a reaction can technically exist as a
     // room-cache record too if it was ever persisted outside a thread
     // scope. Cheap, and preserves legacy semantics.
-    if (cleanupPlan.deleteRecords) {
-      deleteRoomEventsFromCache(sessionId, room.roomId, [cleanupPlan.redactedEventId]).catch(
-        () => undefined
-      );
+    if (deleteRecords) {
+      deleteRoomEventsFromCache(sessionId, room.roomId, [redactedEventId]).catch(() => undefined);
     }
 
     // Reaction cache cleanup has two paths:
@@ -230,27 +252,19 @@ export const createEngineWriteThrough = (
     //       cache-derived attribution, layer 1), and persist the
     //       redaction tombstone to each. If the walker returned no
     //       scopes, fall through to room-scope persist.
-    if (cleanupPlan.deleteRecords && !cleanupPlan.threadCacheTargetId) {
+    if (deleteRecords && !threadCacheTargetId) {
       // Layer 1: cache-derived attribution.
-      void deleteThreadEventFromCacheByEventId(sessionId, room.roomId, cleanupPlan.redactedEventId)
+      void deleteThreadEventFromCacheByEventId(sessionId, room.roomId, redactedEventId)
         .catch(() => [] as string[])
         .then((scopes) => {
           if (!isCacheStoreWriteLeaseCurrent(lease)) return;
           if (scopes.length > 0) {
-            scopes.forEach((threadId) => {
-              persistThread(
-                room,
-                threadId,
-                [event],
-                // No-downgrade: redactions must not assert tail state.
-                undefined
-              );
-            });
+            scopes.forEach(persistRedaction);
             return;
           }
           // Nothing in the cache → the redaction really is unattributed.
           // Persist to room scope so hydration at least has the tombstone.
-          persistRoom(room, [event]);
+          persistRedaction();
         });
       return;
     }
@@ -258,23 +272,12 @@ export const createEngineWriteThrough = (
     // Persist the redaction event itself. Every case: homeservers can
     // serve stale un-pruned copies of the redacted event, so the cached
     // redaction record lets hydration re-apply it locally (I2).
-    if (cleanupPlan.threadCacheTargetId) {
-      if (cleanupPlan.deleteRecords) {
-        deleteThreadEventsFromCache(sessionId, room.roomId, cleanupPlan.threadCacheTargetId, [
-          cleanupPlan.redactedEventId,
-        ]).catch(() => undefined);
-      }
-      persistThread(
-        room,
-        cleanupPlan.threadCacheTargetId,
-        [event],
-        // No-downgrade: redactions must not assert tail state either
-        // way (the redaction can arrive without any tail context).
-        undefined
-      );
-    } else {
-      persistRoom(room, [event]);
+    if (deleteRecords && threadCacheTargetId) {
+      deleteThreadEventsFromCache(sessionId, room.roomId, threadCacheTargetId, [
+        redactedEventId,
+      ]).catch(() => undefined);
     }
+    persistRedaction(threadCacheTargetId);
   };
 
   const handleTimelineLive = (event: MatrixEvent, room: Room) => {
