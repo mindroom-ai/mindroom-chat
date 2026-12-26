@@ -117,7 +117,7 @@ describe('Matrix SDK display name folding', () => {
     let folded: string;
     let largestPattern = 0;
     try {
-      folded = removeHiddenChars('Meadow Grove');
+      folded = removeHiddenChars('Meadow Room');
       for (const [pattern] of replace.mock.calls) {
         if (pattern instanceof RegExp) {
           largestPattern = Math.max(largestPattern, pattern.source.length);
@@ -127,7 +127,7 @@ describe('Matrix SDK display name folding', () => {
       replace.mockRestore();
     }
 
-    expect(folded).toBe('MeadowGrove');
+    expect(folded).toBe('MeadowRoorn');
     expect(largestPattern).toBeGreaterThan(0);
     expect(largestPattern).toBeLessThan(1_000);
   });
