@@ -1,9 +1,17 @@
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { helpMenuOpenAtom } from '../../navigation/tourState';
 import { useOpenDestination } from '../../navigation/destinationContext';
+import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { Suspense, useCallback, useLayoutEffect, useState, type RefCallback } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useState,
+  type MouseEvent,
+  type RefCallback,
+} from 'react';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { lazyPart } from '../../lib/lazyPart';
@@ -29,8 +37,8 @@ type HelpTabProps = {
 };
 
 /**
- * The `?` Help & guides trigger for the desktop icon rail and phone top bar. Shows a subtle
- * accent dot when a contextual tip applies and opens the Help & guides popover on click.
+ * The `?` Help & guides trigger for the icon rail and phone top bar.
+ * Shows an accent dot when a contextual tip applies and opens the popover on click.
  */
 export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const { t } = useTranslation();
@@ -39,27 +47,42 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const [button, setButton] = useState<HTMLElement | null>(null);
   const openDestination = useOpenDestination();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const active = phone === inTopBar;
-  const menuButton = open && active ? button : null;
+  const drawerOpen = useAtomValue(phoneNavDrawerOpenAtom);
+  const isDefault = phone === inTopBar;
+  const canAnchor = isDefault || (phone && drawerOpen);
+  const menuButton = canAnchor && (open === button || (open === true && isDefault)) ? button : null;
   const closeMenu = useCallback(() => setOpen(false), [setOpen]);
+  const closeAtButton = useCallback(() => {
+    setOpen((current) => {
+      if (current === button || (current === true && isDefault)) return false;
+      return current;
+    });
+  }, [button, isDefault, setOpen]);
   useLayoutEffect(() => {
-    if (active) return closeMenu;
+    if (canAnchor && button) return closeAtButton;
     return undefined;
-  }, [active, closeMenu]);
+  }, [button, canAnchor, closeAtButton]);
   const railMenuProps = useRailVisibilityMenuTrigger('help', {
     disabled: inTopBar,
     onBeforeOpen: closeMenu,
   });
-  const toggleMenu = () => {
-    if (open) closeMenu();
-    else openDestination({ destination: 'menu/help' });
+  const toggleMenu = (event: MouseEvent<HTMLElement>) => {
+    if (!canAnchor) return;
+    if (menuButton) {
+      closeAtButton();
+      return;
+    }
+    const anchor = event.currentTarget;
+    openDestination({ destination: 'menu/help' });
+    // Only replace the default anchor if the dispatcher accepted the open.
+    setOpen((current) => (current === true ? anchor : current));
   };
 
   const hasDot = tip !== undefined && !menuButton;
   const label = tip ? t('tour.help.buttonWithTip') : t('tour.help.button');
   const helpMenu = menuButton && (
     <Suspense fallback={null}>
-      <HelpMenu anchor={menuButton} below={inTopBar} onClose={closeMenu} />
+      <HelpMenu anchor={menuButton} below={inTopBar} onClose={closeAtButton} />
     </Suspense>
   );
 
@@ -88,7 +111,8 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (
     <SidebarAvatar
       ref={(element) => {
-        setButton(element);
+        // The composed ref can briefly detach on rerenders; only a new node changes the anchor.
+        if (element && element !== button) setButton(element);
         tooltipAnchor(element);
       }}
       as="button"
