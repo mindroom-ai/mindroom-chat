@@ -240,6 +240,7 @@ describe("a thread's recorded return address", () => {
 
 const OTHER_ROOM = '!studio:example.org';
 const OTHER_THREAD = '$ceramics';
+const THIRD_THREAD = '$paper';
 const ACCOUNT = 'sample-session';
 const internalLink = { preserveOverviewOrigin: true };
 
@@ -270,6 +271,7 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
           ? { returnToOrigin: true, overviewCard: 'first-card' }
           : undefined
       ),
+    'Link to B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, internalLink),
     'Link to B reply': () => navigateRoom(OTHER_ROOM, REPLY, internalLink),
     'Resolve B reply': () =>
       navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, {
@@ -279,7 +281,14 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
     Latest: () =>
       navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true, ...internalLink }),
     'Link to A': () => navigateRoomThread(ROOM, THREAD, undefined, internalLink),
+    'Link to C': () => navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, internalLink),
+    'Link to A reply': () => navigateRoom(ROOM, REPLY, internalLink),
+    'Resolve A reply': () => navigateRoomThread(ROOM, THREAD, REPLY, { replace: true }),
     Swipe: swipe,
+    Back: () => {
+      const target = getRoomThreadExitTargetFromHistoryState(window.history.state);
+      if (target?.exitPath) navigatePath(target.exitPath, { replace: true });
+    },
   };
   return (
     <>
@@ -361,6 +370,30 @@ describe('native iOS thread link history', () => {
     expect(previous()).toBeUndefined();
   });
 
+  it('keeps the original room exit after a late self-link on a swipe-restored thread', () => {
+    const origin = `${getHomeRoomPath(ROOM)}?search=paper`;
+    const previous = openHops('ios', ScreenSize.Mobile, origin);
+    click('Link to B');
+    click('Link to C');
+    expect(window.history.state).toMatchObject({ idx: 3 });
+    click('Swipe');
+    expect(address()).toBe(OTHER_THREAD);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    click('Link to A reply');
+    expect(address()).toBe('room');
+    expect(previous()?.threadId).toBe(THREAD);
+    click('Resolve A reply');
+    expect(address()).toBe(THREAD);
+    expect(previous()).toBeUndefined();
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      exitPath: origin,
+      useRecordedExit: true,
+    });
+    click('Back');
+    expect(location.pathname + location.search).toBe(origin);
+  });
+
   it('keeps the overview URL and opening card through cross-room thread visits', () => {
     const overview = '/threads/?filter=sample';
     openHops('ios', ScreenSize.Mobile, overview);
@@ -376,6 +409,24 @@ describe('native iOS thread link history', () => {
     click('Swipe');
     expect(address()).toBe(THREAD);
     expectOverviewExit();
+  });
+
+  it('does not mark an ordinary link reopen as a swipe return', () => {
+    const overview = '/threads/?filter=sample';
+    const previous = openHops('ios', ScreenSize.Mobile, overview);
+    click('Link to B');
+    click('Swipe');
+    expect(address()).toBe(THREAD);
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)?.useRecordedExit).toBe(
+      true
+    );
+    click('Link to B');
+    expect(address()).toBe(OTHER_THREAD);
+    expect(window.history.state).toMatchObject({ idx: 1 });
+    const reopened = getRoomThreadExitTargetFromHistoryState(window.history.state);
+    expect(reopened).toMatchObject({ exitPath: overview, overviewCard: 'first-card' });
+    expect(reopened?.useRecordedExit).toBeUndefined();
+    expect(previous()?.threadId).toBe(THREAD);
   });
 
   it.each([

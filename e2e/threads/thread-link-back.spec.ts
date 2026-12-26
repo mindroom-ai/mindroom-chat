@@ -50,7 +50,7 @@ test.beforeEach(async () => {
 const topic = (index: number) => `Sample topic ${index}: sort the placeholder items for review`;
 const reply = (index: number) => `Noted sample topic ${index}; the placeholder list is ready.`;
 
-const seed = async (label: string, readingRows = false) => {
+const seed = async (label: string, { readingRows = false, acrossSpaces = false } = {}) => {
   const suffix = `${label}_${RUN}${test.info().repeatEachIndex}`;
   const reader = await registerDisposableUser(`tlb_reader_${suffix}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, `tlb_agent_${suffix}`);
@@ -66,6 +66,19 @@ const seed = async (label: string, readingRows = false) => {
   });
   await addRoomToSpace(HOMESERVER, reader.accessToken, spaceId, roomId);
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  const seedOutsideThread = async () => {
+    const token = reader.accessToken;
+    const space = await createRoom(HOMESERVER, token, { name: 'Sample studio', space: true });
+    const room = await createRoom(HOMESERVER, token, { name: 'Sample clay room' });
+    await addRoomToSpace(HOMESERVER, token, space, room);
+    const thread = await sendThreadInRoom(HOMESERVER, token, room, {
+      rootBody: 'Make a sample tile',
+      replyBody: 'The tile is ready',
+    });
+    return { ...thread, space };
+  };
+  const outside = acrossSpaces ? await seedOutsideThread() : undefined;
+  const sourceIndex = outside ? 10 : TOPICS;
   const roots: string[] = [];
   const replies: string[] = [];
   for (let index = 1; index <= TOPICS; index += 1) {
@@ -75,8 +88,10 @@ const seed = async (label: string, readingRows = false) => {
       body: topic(index),
     });
     roots.push(rootId);
-    const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1] ?? ''}?via=localhost`;
-    const linking = index === TOPICS;
+    const href = outside
+      ? `https://matrix.to/#/${outside.roomId}/${outside.replyId}`
+      : `https://matrix.to/#/${roomId}/${roots[LINKED - 1] ?? ''}?via=localhost`;
+    const linking = index === sourceIndex;
     // eslint-disable-next-line no-await-in-loop
     const replyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
@@ -102,7 +117,7 @@ const seed = async (label: string, readingRows = false) => {
       await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Sample note ${index}: ${topic(index)}. ${reply(index)} ${topic(index + 1)}.`,
-        ...threadRelation(roots[TOPICS - 1]!),
+        ...threadRelation(roots[sourceIndex - 1]!),
       });
     }
   }
@@ -110,9 +125,10 @@ const seed = async (label: string, readingRows = false) => {
     reader,
     roomId,
     spaceId,
-    sourceRootId: roots[TOPICS - 1] ?? '',
+    outside,
+    sourceRootId: roots[sourceIndex - 1] ?? '',
     linkedRootId: roots[LINKED - 1] ?? '',
-    sourceReplyId: replies[TOPICS - 1] ?? '',
+    sourceReplyId: replies[sourceIndex - 1] ?? '',
     linkedReplyId: replies[LINKED - 1] ?? '',
   };
 };
@@ -209,7 +225,7 @@ const followLinkAndBack = async (
   label: string
 ) => {
   const { reader, roomId, spaceId, sourceRootId, linkedRootId, sourceReplyId, linkedReplyId } =
-    await seed(label, ios);
+    await seed(label, { readingRows: ios });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   if (ios) await enableFakeIOS(context, page);
   await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
@@ -445,6 +461,50 @@ const openFromOverview = async (
   }
   return { overview, sourceCard };
 };
+
+test.describe('native iOS room-origin swipe history across Spaces', () => {
+  test.use(PHONE);
+
+  test('the final swipe restores the original Compact room list position', async ({
+    context,
+    page,
+  }) => {
+    const { reader, roomId, spaceId, sourceRootId, sourceReplyId, outside } = await seed(
+      'ios_room_spaces',
+      { acrossSpaces: true }
+    );
+    if (!outside) throw new Error('Expected a fixture in another Space');
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    await enableFakeIOS(context, page);
+    await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
+    const list = compactRoom(page);
+    const sourceCard = card(page, sourceRootId);
+    await expect(list).toBeVisible({ timeout: 60_000 });
+    await sourceCard.scrollIntoViewIfNeeded({ timeout: 30_000 });
+    const scrollTop = () => list.evaluate((node) => node.scrollTop);
+    const initial = await scrollTop();
+    expect(initial).toBeGreaterThan(100);
+    const origin = page.url();
+    await sourceCard.tap();
+    await expectThread(page, sourceRootId, sourceReplyId, 'the room card opens the first thread');
+    await page.locator(`a[data-mention-event-id="${outside.replyId}"]${LIVE}`).tap();
+    await expectThread(
+      page,
+      outside.rootId,
+      outside.replyId,
+      'the link opens a thread in another Space'
+    );
+    await expect(page).toHaveURL(
+      (url) => decodeURIComponent(url.pathname.split('/')[1] ?? '') === outside.space
+    );
+    await swipeBack(page);
+    await expectThread(page, sourceRootId, sourceReplyId, 'swipe returns to the first thread');
+    await swipeBack(page);
+    await expect(page).toHaveURL(origin);
+    await expect(list).toBeVisible();
+    await expect.poll(async () => Math.abs((await scrollTop()) - initial)).toBeLessThan(16);
+  });
+});
 
 test.describe('native iOS All Threads swipe history', () => {
   test.use(PHONE);

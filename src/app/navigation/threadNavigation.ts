@@ -23,7 +23,13 @@ import {
   type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
-import { decodeRouteParam, joinPathComponent, withSearchParam } from '../routes/pathUtils';
+import {
+  decodeRouteParam,
+  getHomeRoomPath,
+  isRoomIdOrAliasSegment,
+  joinPathComponent,
+  withSearchParam,
+} from '../routes/pathUtils';
 import {
   findHistoryOrigin,
   historyAt,
@@ -268,7 +274,6 @@ export const recordPreviousThread = (route: OverviewRoute, sessionId: string | u
     threadId,
     sessionId,
     useHistoryBack: false,
-    useRecordedExit: true,
     exitPath: history?.path ?? exit?.exitPath,
   });
   const path = withSearchParam(location.pathname.split('/').slice(0, 3).join('/'), { threadId });
@@ -288,9 +293,44 @@ export const resolvePreviousThread = (
   }
   if (!frame || frame.sessionId !== sessionId) return undefined;
   const room = mx.getRoom(frame.roomId);
-  return room && isJoinedRoom(room) && !isKnownRedactedEventId(room, frame.threadId)
-    ? frame
-    : undefined;
+  if (!room || !isJoinedRoom(room) || isKnownRedactedEventId(room, frame.threadId))
+    return undefined;
+
+  const [, space, address] = historyPageOf(frame.path).pathname.split('/').map(decodeRouteParam);
+  let path = frame.path;
+  const target = getRoomThreadExitTargetFromHistoryState({ usr: frame.state });
+  let exitPath = target?.exitPath;
+  if (space && isRoomIdOrAliasSegment(space)) {
+    const spaceId = resolveKnownRoomId(mx, space);
+    const spaceRoom = spaceId ? mx.getRoom(spaceId) : null;
+    if (!isJoinedRoom(spaceRoom) || !spaceRoom?.isSpaceRoom()) {
+      // A joined room also has a Home route. Its old Space wrapper would show a join page.
+      path = withSearchParam(getHomeRoomPath(frame.roomId), { threadId: frame.threadId });
+      if (exitPath) {
+        const exit = historyPageOf(exitPath);
+        const [, exitSpace, exitRoom, event] = exit.pathname.split('/').map(decodeRouteParam);
+        // Keep an addressed room exit, but not an overview of a Space we can no longer show.
+        if (exitSpace === space || (spaceId && resolveKnownRoomId(mx, exitSpace) === spaceId)) {
+          const sameRoom =
+            exitRoom === address || resolveKnownRoomId(mx, exitRoom) === frame.roomId;
+          exitPath = sameRoom ? getHomeRoomPath(frame.roomId, event) + exit.search : undefined;
+        }
+      }
+    }
+  }
+  return {
+    ...frame,
+    path,
+    state: withRoomThreadExitTargetState(frame.state, {
+      ...target,
+      roomId: frame.roomId,
+      threadId: frame.threadId,
+      sessionId,
+      exitPath,
+      useHistoryBack: false,
+      useRecordedExit: true,
+    }),
+  };
 };
 
 const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?: string) => {
@@ -400,8 +440,11 @@ export const navigateToRoomThread = ({
     !origin && push && returnToOrigin && location && isThreadOverviewPage(location)
       ? getRouterHistoryIndex(getHistoryState())
       : undefined;
+  // Inherit the destination, not the fact that a swipe restored the source visit.
+  const { useRecordedExit: _restored, ...originDestination }: Partial<RoomThreadExitTarget> =
+    origin ?? {};
   const exitTarget = origin
-    ? { ...origin, roomId, threadId, ...(listOrigin?.overviewCard && { overviewCard }) }
+    ? { ...originDestination, roomId, threadId, ...(listOrigin?.overviewCard && { overviewCard }) }
     : push
       ? {
           exitPath: location && joinPathComponent(location),
@@ -433,17 +476,37 @@ export const navigateToRoomThread = ({
   if (phone && overviewRoute && isNativeIOSDevice()) {
     const source = overviewRoute.location;
     const sourceThreadId = threadOnPage(source);
+    const sourceFrame = getPreviousThreadFrame(source.state);
+    const sourceRoomId = roomOnPage(overviewRoute.mx, source);
+    const sameRoom = sourceRoomId === roomId;
+    const settlingEvent =
+      sameRoom && routerOpts?.replace && !sourceThreadId && !!source.pathname.split('/')[3];
     const sameThread = sourceThreadId === threadId || overviewRoute.currentThreadId === threadId;
-    const sameVisit = sameThread
-      ? routerOpts?.replace || preserveOverviewOrigin
-      : routerOpts?.replace &&
-        !sourceThreadId &&
-        !!source.pathname.split('/')[3] &&
-        roomOnPage(overviewRoute.mx, source) === roomId;
-    const target = sameVisit ? getLocationRoomThreadExitTarget(source) : undefined;
-    const restored = target?.useRecordedExit ? target : undefined;
+    // A late-resolved reply in the thread we just left is the same visit, not a new hop.
+    const selfLink =
+      settlingEvent &&
+      sourceFrame?.roomId === roomId &&
+      sourceFrame.threadId === threadId &&
+      sourceFrame.sessionId === getSessionId();
+    const sameVisit =
+      settlingEvent ||
+      (sameThread && (routerOpts?.replace || (sameRoom && preserveOverviewOrigin)));
+    const target = selfLink
+      ? getRoomThreadExitTargetFromHistoryState({ usr: sourceFrame.state })
+      : sameVisit
+        ? getLocationRoomThreadExitTarget(source)
+        : undefined;
+    const restored =
+      target?.useRecordedExit &&
+      target.roomId === sourceRoomId &&
+      (target.threadId === sourceThreadId || target.threadId === threadId) &&
+      sameSession(target, getSessionId())
+        ? target
+        : undefined;
     const previous = sameVisit
-      ? getPreviousThreadFrame(source.state)
+      ? selfLink
+        ? getPreviousThreadFrame(sourceFrame.state)
+        : sourceFrame
       : !routerOpts?.replace && preserveOverviewOrigin
         ? recordPreviousThread(overviewRoute, getSessionId())
         : undefined;
