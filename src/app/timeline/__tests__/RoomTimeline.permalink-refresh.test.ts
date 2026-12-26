@@ -311,7 +311,7 @@ describe('RoomTimeline', () => {
           room.roomId,
           threadRoot.getId(),
           undefined,
-          { replace: true }
+          { replace: true, resolvingRoomEventRoute: true }
         );
       });
 
@@ -349,7 +349,7 @@ describe('RoomTimeline', () => {
           room.roomId,
           threadRoot.getId(),
           '$unloaded-reply',
-          { replace: true }
+          { replace: true, resolvingRoomEventRoute: true }
         );
       });
 
@@ -399,7 +399,7 @@ describe('RoomTimeline', () => {
               room.roomId,
               '$root',
               eventId === '$root' ? undefined : eventId,
-              { replace: true }
+              { replace: true, resolvingRoomEventRoute: true }
             );
           } else {
             expect(navigateRoomThreadMock).not.toHaveBeenCalled();
@@ -468,7 +468,7 @@ describe('RoomTimeline', () => {
               room.roomId,
               root.getId(),
               undefined,
-              { replace: true }
+              { replace: true, resolvingRoomEventRoute: true }
             );
           } else {
             expect(navigateRoomThreadMock).not.toHaveBeenCalled();

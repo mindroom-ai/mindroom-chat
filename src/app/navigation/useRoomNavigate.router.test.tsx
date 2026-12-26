@@ -240,9 +240,11 @@ describe("a thread's recorded return address", () => {
 
 const OTHER_ROOM = '!studio:example.org';
 const OTHER_THREAD = '$ceramics';
+const EDIT = '$edit:example.org';
 const THIRD_THREAD = '$paper';
 const ACCOUNT = 'sample-session';
 const internalLink = { preserveOverviewOrigin: true };
+const resolveEventRoute = { replace: true, resolvingRoomEventRoute: true };
 
 function ThreadHops({ mx }: { mx: MatrixClient }) {
   useHistoryStackRecorder(ACCOUNT);
@@ -279,18 +281,19 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
     'Replace with C': () =>
       navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, { replace: true }),
     'Open B ID in A room': () => navigateRoomThread(ROOM, OTHER_THREAD, REPLY, { replace: true }),
-    'Resolve B with A ID': () => navigateRoomThread(OTHER_ROOM, THREAD, REPLY, { replace: true }),
+    'Resolve B with A ID': () => navigateRoomThread(OTHER_ROOM, THREAD, REPLY, resolveEventRoute),
     'Link to B': () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, internalLink),
     'Link to room message': () => navigateRoom(OTHER_ROOM, '$plain-message', internalLink),
     'Link to B root by event': () => navigateRoom(OTHER_ROOM, OTHER_THREAD, internalLink),
     'Link to B reply': () => navigateRoom(OTHER_ROOM, REPLY, internalLink),
+    'Link to B edit': () => navigateRoom(OTHER_ROOM, EDIT, internalLink),
     'Resolve B root': () =>
-      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true }),
+      navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, resolveEventRoute),
     'Jump to B reply from room': () =>
       navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, { replace: true }),
     'Resolve B reply': () =>
       navigateRoomThread(OTHER_ROOM, OTHER_THREAD, REPLY, {
-        replace: true,
+        ...resolveEventRoute,
         ...(getRoutedPendingThreadOrigin(location) && internalLink),
       }),
     Latest: () => navigateRoomThread(OTHER_ROOM, OTHER_THREAD, undefined, { replace: true }),
@@ -298,7 +301,7 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
     'Link to A': () => navigateRoomThread(ROOM, THREAD, undefined, internalLink),
     'Link to C': () => navigateRoomThread(OTHER_ROOM, THIRD_THREAD, undefined, internalLink),
     'Link to A reply': () => navigateRoom(ROOM, REPLY, internalLink),
-    'Resolve A reply': () => navigateRoomThread(ROOM, THREAD, REPLY, { replace: true }),
+    'Resolve A reply': () => navigateRoomThread(ROOM, THREAD, REPLY, resolveEventRoute),
     Swipe: swipe,
     Back: () => {
       const target = getRoomThreadExitTargetFromHistoryState(window.history.state);
@@ -320,7 +323,8 @@ function ThreadHops({ mx }: { mx: MatrixClient }) {
 const openHops = (
   platform: string,
   size = ScreenSize.Mobile,
-  startPath = getHomeRoomPath(ROOM)
+  startPath = getHomeRoomPath(ROOM),
+  otherRoomAlias?: string
 ) => {
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(platform !== 'web');
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
@@ -340,6 +344,8 @@ const openHops = (
   vi.spyOn(mx, 'getRoom').mockImplementation(
     (id) => rooms.find((room) => room.roomId === id) ?? null
   );
+  vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
+  if (otherRoomAlias) vi.spyOn(rooms[1]!, 'getCanonicalAlias').mockReturnValue(otherRoomAlias);
   window.history.replaceState({ idx: 0, key: `${platform}-${size}-${startPath}` }, '', startPath);
   render(
     <MatrixClientProvider value={mx}>
@@ -386,6 +392,22 @@ describe('native iOS thread link history', () => {
     expect(previous()[0]?.threadId).toBe(THREAD);
     click('Open B fresh');
     expect(previous()).toEqual([]);
+  });
+
+  it.each([
+    { origin: 'A', alreadyInB: false, alias: undefined },
+    { origin: 'B', alreadyInB: true, alias: undefined },
+    { origin: 'A via a room alias', alreadyInB: false, alias: '#studio:example.org' },
+  ])('keeps the swipe chain for an edit link from $origin', ({ alreadyInB, alias }) => {
+    const previous = openHops('ios', ScreenSize.Mobile, undefined, alias);
+    if (alreadyInB) click('Link to B');
+    click('Link to B edit');
+    expect(location.pathname).toBe(getHomeRoomPath(alias ?? OTHER_ROOM, EDIT));
+    click('Resolve B reply');
+    expect(location.pathname).toBe(getHomeRoomPath(alias ?? OTHER_ROOM, REPLY));
+    expect(previous()).toMatchObject([{ threadId: THREAD }]);
+    click('Swipe');
+    expect(address()).toBe(THREAD);
   });
 
   it.each([

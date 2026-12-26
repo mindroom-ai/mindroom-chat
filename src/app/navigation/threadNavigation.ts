@@ -56,6 +56,7 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
   preserveRoomOrigin?: boolean;
+  resolvingRoomEventRoute?: boolean;
   overviewCard?: RoomThreadExitTarget['overviewCard'];
   /** Card order at open; passing the active order with replace steps within that visit. */
   listOrder?: ThreadListOrder;
@@ -355,6 +356,7 @@ export const navigateToRoomThread = ({
     returnToOrigin,
     preserveOverviewOrigin,
     preserveRoomOrigin,
+    resolvingRoomEventRoute,
     overviewCard,
     listOrder,
     ...navigateOpts
@@ -449,9 +451,7 @@ export const navigateToRoomThread = ({
     const sessionId = getSessionId();
     let state: unknown = nextOpts?.state;
     const previous = frames[0];
-    const routedEventId = decodeRouteParam(source.pathname.split('/')[3] ?? '');
-    const settlesEvent = !!routedEventId && routedEventId === (eventId ?? threadId);
-    if (sameRoom && routerOpts?.replace && !routedId && previous && settlesEvent) {
+    if (sameRoom && routerOpts?.replace && !routedId && previous && resolvingRoomEventRoute) {
       // A room-event link records its source before knowing whether it was a reply jump.
       state =
         previous.roomId === roomId &&
