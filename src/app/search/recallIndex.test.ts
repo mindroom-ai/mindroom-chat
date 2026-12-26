@@ -119,6 +119,46 @@ it('does not shift a later passage start when normalization composes across an e
   expect(text.slice(start, end)).toContain('blue spark');
 });
 
+const mixedText = 'plain Café Cafe\u0301 … 京都 ｶﾞ 각 한글 😀';
+const everySeventhStart = (text: string) =>
+  Array.from({ length: Math.ceil(text.length / 7) }, (_, i) => i * 7);
+
+it('maps mixed-script passage cuts like normalizing each complete prefix', () => {
+  const text = mixedText.repeat(47);
+  const starts = everySeventhStart(text);
+  const expected = new RecallIndex();
+  expected.update([
+    {
+      key: 'mixed',
+      text: text.normalize('NFKC'),
+      starts: starts.map((start) => text.slice(0, start).normalize('NFKC').length),
+      ts: 0,
+    },
+  ]);
+  const index = new RecallIndex();
+  index.update([{ key: 'mixed', text, starts, ts: 0 }]);
+  expect(index['docs'].get('mixed')?.offsets).toEqual(expected['docs'].get('mixed')?.offsets);
+});
+
+it.each([mixedText, '山京都', '각', 'Café'])('normalizes linear text for %s', (seed) => {
+  const text = `${seed.repeat(500)}…`;
+  let normalized = 0;
+  const normalize = String.prototype.normalize;
+  const spy = vi.spyOn(String.prototype, 'normalize').mockImplementation(function (
+    this: string,
+    form
+  ) {
+    if (form === 'NFKC') normalized += this.length;
+    return normalize.call(this, form);
+  });
+  try {
+    new RecallIndex().update([{ key: 'long', text, starts: everySeventhStart(text), ts: 0 }]);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(normalized).toBeLessThanOrEqual(text.length * 3);
+});
+
 it.each([
   { change: 'shrinks', text: `${'ｶﾞ'.repeat(450)}紅葉`, term: '紅葉' },
   {
@@ -263,6 +303,30 @@ it('makes enough space for another document at the eviction watermark', () => {
   }));
   expect(index.update(docs).evicted).toEqual(['00', '01', '02']);
   expect(index.update([{ ...docs[31]!, key: '32', ts: 32 }]).evicted).toEqual([]);
+});
+
+it('evicts during a long batch and never reports a readmitted key as evicted', () => {
+  const budget = 500;
+  const index = new RecallIndex(budget);
+  const docs = Array.from({ length: 100 }, (_, i) => ({
+    key: String(i).padStart(3, '0'),
+    text: 'word',
+    starts: [0],
+    ts: i,
+  }));
+  const one = new RecallIndex();
+  one.update([docs[0]!]);
+  const remove = index.remove.bind(index);
+  let peak = 0;
+  vi.spyOn(index, 'remove').mockImplementation((key) => {
+    peak = Math.max(peak, index['bytes']);
+    remove(key);
+  });
+  const result = index.update([...docs, { ...docs[0]!, ts: docs.length }]);
+  expect(peak).toBeLessThanOrEqual(budget + one['bytes']);
+  expect(result.admitted).toContain('000');
+  expect(result.evicted).not.toContain('000');
+  expect(result.evicted.every((key) => !result.admitted.includes(key))).toBe(true);
 });
 
 it('matches typed prefixes in titles and messages, with whole words first', () => {

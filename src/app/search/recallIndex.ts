@@ -71,6 +71,22 @@ const isTitle = (key: string) => key.startsWith('["title",');
 export type RecallPut = { key: string; text: string; starts: number[]; ts: number };
 type Document = { text: string; offsets: number[]; starts: number[]; size: number; ts: number };
 
+// These characters decompose to a starter that cannot compose backward.
+const nfkcBoundary =
+  /[ -~\u00c0-\u024f\u1100-\u115f\u3041-\u3096\u30a1-\u30fa\uac00-\ud7a3\uff66-\uff9d\p{Unified_Ideograph}]/u;
+const normalizeStarts = (raw: string, starts: number[]) => {
+  let base = 0;
+  let length = 0;
+  return starts.map((start) => {
+    let cut = start;
+    while (cut > base && !nfkcBoundary.test(String.fromCodePoint(raw.codePointAt(cut) ?? 32)))
+      cut--;
+    length += raw.slice(base, cut).normalize('NFKC').length;
+    base = cut;
+    return length + raw.slice(base, start).normalize('NFKC').length;
+  });
+};
+
 export const PHRASE_TIER = 4;
 const phraseNeedle = (runs: string[]) =>
   `${cjk.test(runs[0]!) ? '' : ' '}${runs.join(' ')}${cjk.test(runs.at(-1)!) ? '' : ' '}`;
@@ -151,12 +167,25 @@ export class RecallIndex {
 
   update(puts: RecallPut[], budget = this.budget) {
     this.budget = budget;
+    const evicted = new Set<string>();
+    const trim = () => {
+      if (this.bytes <= budget) return;
+      const oldest = [...this.docs]
+        .filter(([key]) => !isTitle(key))
+        .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
+      for (const [key] of oldest) {
+        if (this.bytes <= budget * 0.95) break;
+        this.remove(key);
+        evicted.add(key);
+      }
+    };
     for (const { key, text: raw, starts, ts } of puts) {
       this.remove(key);
-      const normalizedStarts = starts.map((start) => raw.slice(0, start).normalize('NFKC').length);
+      const normalized = raw.normalize('NFKC');
+      const normalizedStarts = normalized === raw ? starts : normalizeStarts(raw, starts);
       const offsets: number[] = [];
       let text = ' ';
-      tokenize(raw.normalize('NFKC'), (term, at, end) => {
+      tokenize(normalized, (term, at, end) => {
         const edge = cjk.test(term) ? end - 1 : at;
         while ((normalizedStarts[offsets.length] ?? Infinity) <= edge) {
           const start = normalizedStarts[offsets.length]!;
@@ -168,19 +197,14 @@ export class RecallIndex {
       if (size > budget && !isTitle(key)) continue;
       this.docs.set(key, { text, starts, offsets, size, ts });
       this.bytes += size;
+      evicted.delete(key);
+      trim();
     }
-    const evicted: string[] = [];
-    if (this.bytes > budget) {
-      const oldest = [...this.docs]
-        .filter(([key]) => !isTitle(key))
-        .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
-      for (const [key] of oldest) {
-        if (this.bytes <= budget * 0.95) break;
-        this.remove(key);
-        evicted.push(key);
-      }
-    }
-    return { admitted: puts.flatMap(({ key }) => (this.docs.has(key) ? [key] : [])), evicted };
+    trim();
+    return {
+      admitted: puts.flatMap(({ key }) => (this.docs.has(key) ? [key] : [])),
+      evicted: [...evicted],
+    };
   }
 
   search(query: RecallQuery, titlesOnly = false): RecallWordRank[] {
